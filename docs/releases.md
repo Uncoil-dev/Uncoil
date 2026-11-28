@@ -8,6 +8,8 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Features
 - Alerts can be sent to a Discord channel. Paste a Discord webhook link under Settings, Integrations; each message names the project, the rule that fired, the failing step and links to the run. A failed run posts once, however many error steps it has.
+- The pricing page now shows three example monthly bills and a table of retention, daily and monthly limits per plan, plus what happens when a limit is hit.
+- Both SDK clients read `UNCOIL_API_KEY` (and other `UNCOIL_*` values) from `.env.local` and `.env` in the working folder when it is not set in the environment. Real environment values always win.
 - Failed runs have a Copy fix prompt button in the run header. It copies a ready-to-paste prompt for a coding agent with the first failing step, its error and input, with secrets redacted.
 - Steps sent with `UNCOIL_CAPTURE_CONTENT=false` show "Content not recorded" on the run page instead of an empty input and output.
 - Error groups have a Resolve button. Resolved groups are hidden from the list (Show resolved brings them back), and a group that errors again after it was resolved reappears with a Came back tag.

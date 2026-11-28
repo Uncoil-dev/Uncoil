@@ -1,10 +1,10 @@
 "use client";
 
-import { BaseEdge, EdgeLabelRenderer, getStraightPath, useStore, type EdgeProps } from "@xyflow/react";
+import { BaseEdge, EdgeLabelRenderer, getStraightPath, useViewportStore, type EdgeProps } from "@xyflow/react";
 
 /** Direct straight connectors; self-repeats use an open, square loop above their card. */
 export function TraceMapEdge(props: EdgeProps) {
-  const zoom = useStore((state) => state.transform[2]);
+  const zoom = useViewportStore((state) => state.transform[2]);
   const data = props.data ?? {};
   const onActivate = data.onActivate as (() => void) | undefined;
   let path: string;

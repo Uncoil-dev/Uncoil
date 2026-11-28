@@ -84,6 +84,12 @@ export function previewText(raw: string | null | undefined) {
   return text.replace(/\s+/g, " ").trim().slice(0, 160);
 }
 
+/** True when the SDK left message content out on purpose (UNCOIL_CAPTURE_CONTENT=false marks span metadata with contentRecorded: false). */
+export function contentNotRecorded(metadata: string | object | null | undefined): boolean {
+  const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
+  return typeof parsed === "object" && parsed !== null && (parsed as { contentRecorded?: unknown }).contentRecorded === false;
+}
+
 export function parsePayload(raw: string | null | undefined): unknown {
   if (raw === null || raw === undefined || raw === "") return "";
   try {
@@ -129,4 +135,18 @@ export function stepKind(type: string) {
 /** Accessible name for a trace row: its name (or short run id), whether it failed, and when it started. */
 export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string }) {
   return `${row.traceName || row.runId.slice(0, 12)}, ${Number(row.errorCount) > 0 ? "failed" : "succeeded"}, ${formatTime(row.startedAt)}`;
+}
+
+
+export type EmptyTraces = { kind: "setup" } | { kind: "filtered" } | { kind: "range"; title: string };
+
+/**
+ * Picks the empty state for a trace list with no rows. The setup guide only shows when the
+ * widest range (90 days) is empty, so a quiet short range never looks like a project with no data.
+ */
+export function emptyTracesState({ filtered, range, rangeLabel, custom }: { filtered: boolean; range?: string; rangeLabel?: string; custom: boolean }): EmptyTraces {
+  if (filtered) return { kind: "filtered" };
+  if (custom || !rangeLabel) return { kind: "range", title: "No traces in this time window" };
+  if (range === "90d") return { kind: "setup" };
+  return { kind: "range", title: `No traces in the ${rangeLabel.toLowerCase()}` };
 }

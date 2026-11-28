@@ -84,6 +84,7 @@ export const processSpan = inngest.createFunction(
             type: "run_failed",
             message: `Run ${span.runId} encountered an error span.`,
             triggeredAt: new Date().toISOString(),
+            failingStep: span.toolName || undefined,
           },
         });
       }
@@ -132,6 +133,7 @@ export const processAlert = inngest.createFunction(
         type: alert.type,
         message: alert.message,
         triggeredAt: alert.triggeredAt,
+        failingStep: typeof alert.failingStep === "string" ? alert.failingStep : undefined,
       });
     });
 

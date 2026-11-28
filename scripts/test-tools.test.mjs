@@ -24,7 +24,6 @@ const PREVIOUSLY_LISTED = [
   "src/components/dashboard/tracing/format.test.ts",
   "src/components/dashboard/widgets/board-store.test.ts",
   "src/components/marketing/landing-sample-run.test.ts",
-  "src/components/marketing/landing/trace-reach.test.ts",
   "src/components/marketing/section-library-data.test.ts",
   "src/components/marketing/tools/samples.test.ts",
   "src/inngest/topics.test.ts",

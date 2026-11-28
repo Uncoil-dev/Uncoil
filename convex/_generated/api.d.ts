@@ -31,6 +31,7 @@ import type * as datasets from "../datasets.js";
 import type * as deviceLogins from "../deviceLogins.js";
 import type * as discordAlert from "../discordAlert.js";
 import type * as discordAlerts from "../discordAlerts.js";
+import type * as errorGroups from "../errorGroups.js";
 import type * as evaluation from "../evaluation.js";
 import type * as evaluationEngine from "../evaluationEngine.js";
 import type * as evaluators from "../evaluators.js";
@@ -96,6 +97,7 @@ declare const fullApi: ApiFromModules<{
   deviceLogins: typeof deviceLogins;
   discordAlert: typeof discordAlert;
   discordAlerts: typeof discordAlerts;
+  errorGroups: typeof errorGroups;
   evaluation: typeof evaluation;
   evaluationEngine: typeof evaluationEngine;
   evaluators: typeof evaluators;

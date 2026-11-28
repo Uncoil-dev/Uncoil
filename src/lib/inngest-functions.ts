@@ -8,7 +8,7 @@ import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { getUncoilRegion } from "@/lib/regions";
 import { runRetention } from "@/lib/retention-job";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
-import { renderNoTraceEmail } from "@/lib/email-templates";
+import { renderNoTraceEmail, renderNoTraceFollowUpEmail } from "@/lib/email-templates";
 
 /**
  * Milestone 2 activation pipeline:
@@ -84,6 +84,7 @@ export const processSpan = inngest.createFunction(
             type: "run_failed",
             message: `Run ${span.runId} encountered an error span.`,
             triggeredAt: new Date().toISOString(),
+            failingStep: span.toolName || undefined,
           },
         });
       }
@@ -102,9 +103,18 @@ export const onboardingReminder = inngest.createFunction(
     const origin = getUncoilRegion().origin;
     const email = renderNoTraceEmail({ name: event.data.name, projectName: event.data.projectName, projectId: event.data.projectId, origin });
     await step.run("send-reminder", async () => sendTransactionalEmail({ to: event.data.email, ...email, idempotencyKey: `onboarding-reminder-${event.data.projectId}` }));
-    return { skipped: false };
+    // Day three: one shorter follow-up from the founder, only if there is still no trace.
+    await step.sleep("wait-two-more-days", "2d");
+    const later = await step.run("check-activation-again", async () => getConvexClient().query(api.agentRuns.getProjectOnboardingState, { projectId: event.data.projectId as Id<"projects"> }));
+    if (later?.hasReceivedFirstSpan) return { skipped: false, followUp: false };
+    const followUp = renderNoTraceFollowUpEmail({ name: event.data.name, projectId: event.data.projectId, origin });
+    await step.run("send-follow-up", async () => sendTransactionalEmail({ to: event.data.email, ...followUp, idempotencyKey: `onboarding-follow-up-${event.data.projectId}` }));
+    return { skipped: false, followUp: true };
   },
 );
+
+/** A webhook that does not answer within this time is cut off, so it cannot hold the alert job. */
+const WEBHOOK_TIMEOUT_MS = 10_000;
 
 export const processAlert = inngest.createFunction(
   {
@@ -115,16 +125,20 @@ export const processAlert = inngest.createFunction(
   async ({ event, step }) => {
     const alert = event.data;
 
-    await step.run("log-to-convex", async () => {
+    const logged = await step.run("log-to-convex", async () => {
       const convex = getConvexClient();
-      await convex.mutation(api.alerts.create, {
+      return await convex.mutation(api.alerts.create, {
         projectId: alert.projectId as Id<"projects">,
         runId: alert.runId,
         type: alert.type,
         message: alert.message,
         triggeredAt: alert.triggeredAt,
+        failingStep: typeof alert.failingStep === "string" ? alert.failingStep : undefined,
       });
     });
+
+    // Every error span in a run raises this event; only the first one for the run posts to Slack and Teams.
+    if (!logged.created) return { ok: true, duplicate: true };
 
     await step.run("notify-slack", async () => {
       const convex = getConvexClient();
@@ -136,6 +150,7 @@ export const processAlert = inngest.createFunction(
         await fetch(project.slackWebhookUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
           body: JSON.stringify({
             blocks: [
               {
@@ -183,6 +198,7 @@ export const processAlert = inngest.createFunction(
         await fetch(project.teamsWebhookUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
           body: JSON.stringify({
             "@type": "MessageCard",
             "@context": "http://schema.org/extensions",

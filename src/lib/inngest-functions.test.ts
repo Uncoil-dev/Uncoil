@@ -24,7 +24,7 @@ const stubs: Record<string, string> = {
   "@/lib/regions": `export const getUncoilRegion = () => ({ origin: "https://www.uncoil.dev" });`,
   "@/lib/retention-job": `export const runRetention = async () => ({});`,
   "@/lib/transactional-email": `export const sendTransactionalEmail = async () => {};`,
-  "@/lib/email-templates": `export const renderNoTraceEmail = () => ({});`,
+  "@/lib/email-templates": `export const renderNoTraceEmail = () => ({}); export const renderNoTraceFollowUpEmail = () => ({});`,
 };
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};

@@ -12,6 +12,7 @@
     "scratch",
     "scripts",
     "packages/playwright",
+    "packages/ts-sdk",
     "packages/*/templates",
     ".next/dev",
     ".next-cloud/dev",

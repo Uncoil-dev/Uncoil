@@ -4,7 +4,10 @@ import { SavedViews } from "./saved-views";
 import { DEMO_BASE_PATH, DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { columnsFromUrl } from "@/lib/saved-view-state";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useMutation } from "convex/react";
+import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
 import { stepLabel } from "./agent-map";
 import { PAGE_SIZES, listPaging } from "./format";
 import { traceCsv } from "@/lib/trace-csv";
@@ -21,7 +24,7 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, type ErrorGroups } from
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
-import { compactNumber, downloadFile, formatCost, formatDuration, formatTime, parseTime, previewText, relativeTime, traceRowLabel } from "./format";
+import { compactNumber, downloadFile, emptyTracesState, formatCost, formatDuration, formatTime, parseTime, previewText, relativeTime, traceRowLabel } from "./format";
 import { EmptyNotice } from "../empty/empty-notice";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
 
@@ -68,6 +71,22 @@ function readColumns(): string[] {
   return DEFAULT_COLUMNS;
 }
 
+type PanelProps = ComponentProps<typeof ErrorGroupsPanel>;
+
+/** The error groups list with resolving wired to the project; the public demo project stays read-only. */
+function GroupsPanel({ projectId, onResolved, onToggleShowResolved, ...props }: Omit<PanelProps, "onResolve"> & { projectId: string; onResolved: () => void }) {
+  if (projectId === DEMO_PROJECT_ID) return <ErrorGroupsPanel {...props} />;
+  return <ResolvableGroupsPanel projectId={projectId} onResolved={onResolved} onToggleShowResolved={onToggleShowResolved} {...props} />;
+}
+
+function ResolvableGroupsPanel({ projectId, onResolved, ...props }: Omit<PanelProps, "onResolve"> & { projectId: string; onResolved: () => void }) {
+  const resolve = useMutation(api.errorGroups.resolve);
+  return <ErrorGroupsPanel {...props} onResolve={async (group) => {
+    await resolve({ projectId: projectId as Id<"projects">, signature: group.id });
+    onResolved();
+  }} />;
+}
+
 export function TracingExplorer({ projectId, initialQuery }: { projectId: string; initialQuery: TraceQuery }) {
   // Next.js syncs our history.replaceState calls into its router and can remount this page with the search
   // params it was first rendered with. The live URL is authoritative in the browser: merging stale server
@@ -76,6 +95,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const [data, setData] = useState<ListResponse | null>(null);
   const [facets, setFacets] = useState<FacetCounts>({});
   const [settledKey, setSettledKey] = useState<string | null>(null);
+  // Bumped after resolving a group so the list reloads even when the time window is fixed.
+  const [refreshKey, setRefreshKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [searchDraft, setSearchDraft] = useState(query.q ?? "");
   const [searchError, setSearchError] = useState("");
@@ -184,7 +205,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
         setError(reason instanceof Error ? reason.message : "Could not load traces");
         setSettledKey(requestKey);
       });
-  }, [listParams, projectId, requestKey]);
+  }, [listParams, projectId, requestKey, refreshKey]);
 
   // Live updates: for relative ranges, quietly refetch the list with the window moved forward so new traces
   // appear without pressing Refresh. Skipped while paused, for fixed from/to windows, hidden tabs, and while a
@@ -333,6 +354,12 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     ...(query.node ? [{ key: "node", label: `Step: ${stepLabel(query.node)}` }] : []),
     ...(query.edge ? [{ key: "edge", label: `Path: ${query.edge.split(EDGE_SEPARATOR).map(stepLabel).join(" → ")}` }] : []),
   ];
+  const emptyState = emptyTracesState({
+    filtered: activeFilters.length > 0 || Boolean(query.q),
+    range: query.range ?? "90d",
+    rangeLabel: RANGES.find((item) => item.id === (query.range ?? "90d"))?.label,
+    custom: Boolean(query.from || query.to),
+  });
 
   const costScale = useMemo(() => {
     const costs = rows.map((row) => Number(row.totalCostUsd) || 0).filter((cost) => cost > 0).sort((a, b) => a - b);
@@ -419,7 +446,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           {chartMode ? null : <TracesOverTime histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} />}
 
           {chartMode ? null : (
-            <ErrorGroupsPanel data={data ? data.errorGroups : undefined} open={errorsOpen} loading={loading} active={query.errorGroup} clock={clock}
+            <GroupsPanel projectId={projectId} data={data ? data.errorGroups : undefined} open={errorsOpen} loading={loading} active={query.errorGroup} clock={clock}
+              showResolved={query.showResolved === "1"} onResolved={() => setRefreshKey((key) => key + 1)} onToggleShowResolved={() => update({ showResolved: query.showResolved === "1" ? "" : "1" })}
               onToggle={toggleErrors} onSuggest={(group) => { if (!group.sampleRunId) return; setFix({ runId: group.sampleRunId, question: fixQuestion(group) }); update({ trace: group.sampleRunId }, false); }} onSelect={(group) => { setPickedGroup({ id: group.id, label: errorGroupLabel(group) }); update({ errorGroup: query.errorGroup === group.id ? "" : group.id }); }} />
           )}
 
@@ -428,8 +456,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               <LoadError message={error} onRetry={() => setNow(Date.now())} />
             ) : chartMode ? (
               <TraceCharts projectId={projectId} filterParams={activityParams} histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} />
-            ) : !loading && rows.length === 0 && !activeFilters.length && !query.q && projectId !== DEMO_PROJECT_ID ? (
+            ) : !loading && rows.length === 0 && emptyState.kind === "setup" && projectId !== DEMO_PROJECT_ID ? (
               <FirstTraceEmpty projectId={projectId} title="Every run of your agent will land here" description="Each trace shows the steps, the model calls, what it cost and where it failed. Send one and this page fills in within seconds." />
+            ) : !loading && rows.length === 0 && emptyState.kind === "range" ? (
+              <div className="my-10"><EmptyNotice art="filtered" title={emptyState.title} description="Older traces may still be in this project. Widen the time range to see them."
+                action="Show 90 days" onClick={() => { setNow(Date.now()); update({ range: "90d", from: "", to: "" }); }} /></div>
             ) : !loading && rows.length === 0 ? (
               <div className="my-10"><EmptyNotice art="filtered" title="No traces in this range" description={activeFilters.length || query.q ? "Try removing a filter or widening the time range." : "Send traces with the Uncoil SDK and they appear here within seconds."}
                 {...(activeFilters.length || query.q

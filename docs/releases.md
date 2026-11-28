@@ -7,8 +7,20 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Features
+- Alerts can be sent to a Discord channel. Paste a Discord webhook link under Settings, Integrations; each message names the project, the rule that fired, the failing step and links to the run. A failed run posts once, however many error steps it has.
+- New How we work page at /how-we-work: public pricing, the MIT license, where data is stored, export and deletion, support by email, and what Uncoil does not do. Each line links to the page that shows it.
+- The pricing page now shows three example monthly bills and a table of retention, daily and monthly limits per plan, plus what happens when a limit is hit.
+- Both SDK clients read `UNCOIL_API_KEY` (and other `UNCOIL_*` values) from `.env.local` and `.env` in the working folder when it is not set in the environment. Real environment values always win.
+- Failed runs have a Copy fix prompt button in the run header. It copies a ready-to-paste prompt for a coding agent with the first failing step, its error and input, with secrets redacted.
+- Steps sent with `UNCOIL_CAPTURE_CONTENT=false` show "Content not recorded" on the run page instead of an empty input and output.
+- Error groups have a Resolve button. Resolved groups are hidden from the list (Show resolved brings them back), and a group that errors again after it was resolved reappears with a Came back tag.
+- Error groups show the release they started in and, when different, the latest release they were seen in. Groups without release data look the same as before. The public demo shows it too.
+- The run page has a search box above the step list. It filters steps by name, tool, model or error text, keeps parent steps visible, highlights the match, and Enter / Shift+Enter jump between matches. Press / to focus it.
+- Very large step inputs and outputs (over 20,000 characters) open collapsed in the run view, with a preview and the size. Show all reveals the full text, and Copy still copies all of it.
 - The TypeScript and Python SDKs now fill in the release when none is set: from `UNCOIL_RELEASE`, then the commit variable of Vercel, Railway, Render, Netlify, Cloudflare Pages, GitHub Actions or GitLab CI, then the local git commit. An explicit `release` option still wins.
 - Pro and Team plan cards, the in-app upgrade card and the usage banner now show the free trial: 7 days free, once per project.
+- New homepage, told as one example agent run: it fails at step 06, Uncoil walks it back to the step that caused it at step 04, and the page follows that run through your logs, the trace view, the fix, setup and pricing. The sign-in and sign-up pages share its pixel art. On phones, the menu is now a full-screen view of the site drawn as a trace.
+- Homepage: pick what broke in the hero (an empty search, a retry loop, a hung tool or the wrong tool) and the whole page tells that run, from where it broke through the logs, the trace view and the fix. The page moves from night to morning as the run gets fixed, a small robot walks the margin with you and jumps between chapters, and the page is about a third shorter.
 - New topics endpoint, `GET /api/projects/{projectId}/topics`, groups the traces matching the traces-list filters by what they were asked to do, with error rates and example traces. The public demo shows topics too.
 - Codex and OpenCode plugins send each finished coding-agent turn to Uncoil as a trace, with tool calls, token use and cost. Install steps are in the docs.
 - The pricing page calculator now links to the tracing bill calculator, which compares the monthly bill across tools for the same traffic.

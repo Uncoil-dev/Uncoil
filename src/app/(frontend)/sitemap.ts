@@ -11,9 +11,10 @@ import type { MetadataRoute } from "next";
 // Baseline review date for static pages. Add route-specific dates below for pages changed later.
 const SITE_REVIEWED = new Date("2026-10-25T00:00:00.000Z");
 const PAGE_LAST_MODIFIED: Record<string, Date> = {
-  "/": new Date("2026-11-08T03:29:55.000Z"),
+  "/": new Date("2026-11-27T00:00:00.000Z"),
   "/pricing": new Date("2026-11-08T03:29:55.000Z"),
   "/about": new Date("2026-11-08T03:29:55.000Z"),
+  "/how-we-work": new Date("2026-11-27T00:00:00.000Z"),
   "/contact": new Date("2026-11-08T03:29:55.000Z"),
   "/security": new Date("2026-11-08T03:29:55.000Z"),
   "/startups": new Date("2026-11-21T00:00:00.000Z"),
@@ -61,6 +62,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${baseUrl}/tools`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.8 },
     ...tools.map((t) => ({ url: `${baseUrl}/tools/${t.slug}`, lastModified: SITE_REVIEWED, changeFrequency: (t.slug === "ai-api-status" ? "daily" : "monthly") as "daily" | "monthly", priority: 0.8 })),
     { url: `${baseUrl}/about`, lastModified: pageLastModified("/about"), changeFrequency: "monthly", priority: 0.6 },
+    { url: `${baseUrl}/how-we-work`, lastModified: pageLastModified("/how-we-work"), changeFrequency: "monthly", priority: 0.5 },
     { url: `${baseUrl}/answers`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.7 },
     ...answers.map((a) => ({ url: `${baseUrl}/answers/${a.slug}`, lastModified: SITE_REVIEWED, changeFrequency: "monthly" as const, priority: 0.7 })),
     { url: `${baseUrl}/glossary`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.7 },

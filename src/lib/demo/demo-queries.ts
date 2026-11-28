@@ -1,6 +1,6 @@
 import { groupReleases } from "@/lib/error-group-release";
 import { FACET_KEYS, TOPIC_TRACE_LIMIT, activityTimeZone, type ActivityDay, type ErrorGroup, type FacetCounts, type FacetKey, type HistogramBucket, type TraceListFilters, type TraceStats } from "@/lib/tinybird";
-import { groupTraceTopics, mergeTopicsByName, topicRunIds } from "@/lib/trace-topics";
+import { groupTraceTopics, mergeTopicsByName } from "@/lib/trace-topics";
 import { flowGraph, flowPairId, type FlowStep } from "@/lib/trace-flow";
 import { validTraceSort } from "@/lib/trace-sort";
 import type { GroupFilters, GroupKind } from "@/lib/group-filters";
@@ -61,9 +61,8 @@ export function demoFilter(filters: TraceListFilters, ownFacet?: FacetKey, nowMs
   if (filters.minTokens !== undefined) runs = runs.filter((run) => tokens(run) >= filters.minTokens!);
   if (filters.maxTokens !== undefined) runs = runs.filter((run) => tokens(run) <= filters.maxTokens!);
   if (filters.topic) {
-    // Same membership rule as the real query: topics are grouped over the newest matching runs.
-    const newest = [...runs].sort((a, b) => b.startMs - a.startMs).slice(0, TOPIC_TRACE_LIMIT);
-    const members = new Set(topicRunIds(newest.map((run) => ({ runId: run.runId, input: run.input, hasError: run.errorCount > 0, timedOut: run.timeouts > 0 })), filters.topic));
+    // Same grouping as the Topics page (including tiles merged by name), so a tile opens exactly its own runs.
+    const members = new Set(demoTopics(runs).topics.find((topic) => topic.id === filters.topic)?.runIds);
     runs = runs.filter((run) => members.has(run.runId));
   }
   return runs;

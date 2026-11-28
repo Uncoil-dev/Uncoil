@@ -209,3 +209,11 @@ test("demoFilter with a topic keeps only that topic's runs", () => {
   assert.ok(filtered.length < runs.length);
   assert.deepEqual(queries.demoFilter({ ...WEEK, topic: "deadbeef" }, undefined, NOW), []);
 });
+
+test("demoFilter with a topic matches every Topics page tile, including tiles merged by name", () => {
+  const runs = queries.demoFilter(WEEK, undefined, NOW);
+  for (const topic of queries.demoTopics(runs).topics) {
+    const filtered = queries.demoFilter({ ...WEEK, topic: topic.id }, undefined, NOW);
+    assert.deepEqual(filtered.map((run) => run.runId).sort(), [...topic.runIds].sort(), topic.name);
+  }
+});

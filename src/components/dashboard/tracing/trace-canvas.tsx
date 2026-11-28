@@ -5,7 +5,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
-  useStore,
+  useViewportStore,
   type Edge,
   type EdgeTypes,
   type Node,
@@ -203,8 +203,8 @@ function TraceCanvasViewport({
           maxZoom={4}
           fitView={false}
           panOnDrag
-          paneClickDistance={4}
-          nodeClickDistance={4}
+          paneDragThreshold={4}
+          nodeDragThreshold={4}
           panOnScroll={false}
           zoomOnScroll
           zoomOnPinch
@@ -245,7 +245,7 @@ function TraceCanvasViewport({
 /** Shares the flow provider; shown as a small overlay above the canvas controls when switched on. */
 function CanvasMinimap({ label }: { label: string }) {
   const flow = useReactFlow();
-  const narrow = useStore((state) => state.width < 500);
+  const narrow = useViewportStore((state) => state.width < 500);
   return (
     <MiniMap
       pannable

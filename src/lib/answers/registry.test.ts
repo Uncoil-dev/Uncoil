@@ -64,7 +64,7 @@ test("links into /answers/ resolve to a registered answer", () => {
   }
 });
 
-test("answers name the services the self-hosting guide lists", () => {
+test("answers do not name Tinybird as a self-hosting service", () => {
   // Spans are stored in ClickHouse; Tinybird is no longer part of a self-hosted install.
   for (const a of answers) {
     const text = JSON.stringify(a);

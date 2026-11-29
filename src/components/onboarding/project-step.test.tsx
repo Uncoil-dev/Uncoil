@@ -14,6 +14,7 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 const { ProjectStep } = await import("./project-step");
+const { queuedSubmitAction, verificationSentMessage } = await import("./project-step-queue");
 
 describe("ProjectStep", () => {
   it("starts with a project name so the first step is one click", () => {
@@ -22,5 +23,17 @@ describe("ProjectStep", () => {
     const submit = html.match(/<button[^>]*type="submit"[^>]*>/)?.[0] ?? "";
     expect(submit).toContain('type="submit"');
     expect(submit).not.toMatch(/\sdisabled(=|\s|>)/);
+  });
+
+  it("holds a submit made while the workspace loads and runs it once ready", () => {
+    expect(queuedSubmitAction(false, "loading")).toBe("none");
+    expect(queuedSubmitAction(true, "loading")).toBe("wait");
+    expect(queuedSubmitAction(true, "authenticated")).toBe("run");
+    expect(queuedSubmitAction(true, "unauthenticated")).toBe("fail");
+    expect(queuedSubmitAction(true, "error")).toBe("fail");
+  });
+
+  it("names the address the confirmation email went to", () => {
+    expect(verificationSentMessage("a@example.com")).toContain("a@example.com");
   });
 });

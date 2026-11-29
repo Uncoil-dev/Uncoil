@@ -118,7 +118,7 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
 
   const shownEnv = keyEnvLines(`${project?.apiKeyPrefix || `uncoil_sk_live_${region.id}_`}••••••••${project?.apiKeyLast4 || "••••"}`, region.id);
   const copyEnv = keyEnvLines(apiKey || "YOUR_API_KEY", region.id);
-  const agentPrompt = buildAgentPrompt({ lang, region: region.id });
+  const agentPrompt = buildAgentPrompt({ lang, region: region.id, projectId });
   function pickLang(value: Lang) {
     setPickedLang(value);
     if (projectId) void updateProgress({ projectId: projectId as Id<"projects">, sdk: value }).catch(() => undefined);

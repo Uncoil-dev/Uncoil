@@ -1,6 +1,7 @@
 """One-line setup: `uncoil.init()` traces OpenAI, Anthropic and LangChain/LangGraph without wrapping anything."""
 import functools
 import importlib
+import warnings
 
 from .integrations import _inside_wrapped, _traced_call
 
@@ -85,6 +86,12 @@ def init(**options):
                     _patch(provider, cls, base, method, options)
         if provider not in active:
             active.append(provider)
+    if not active:
+        warnings.warn(
+            "uncoil.init() found no supported library to trace (openai, anthropic, langchain). "
+            "Install one, or record calls manually with uncoil.wrap_openai(), uncoil.wrap_anthropic() or the steps API.",
+            stacklevel=2,
+        )
     return active
 
 

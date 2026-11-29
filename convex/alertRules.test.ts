@@ -2,6 +2,7 @@ import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
+import { alertEmailBody } from "./alertRules";
 const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
@@ -163,4 +164,11 @@ test("only people on the project can snooze or change quiet hours", async () => 
   await expect(outsider.mutation(api.alertRules.setQuietHours, { projectId, enabled: true, startMinute: 0, endMinute: 60, timezone: "UTC" })).rejects.toThrow();
   await expect(owner.mutation(api.alertRules.setQuietHours, { projectId, enabled: true, startMinute: 60, endMinute: 60, timezone: "UTC" })).rejects.toThrow();
   await expect(owner.mutation(api.alertRules.setQuietHours, { projectId, enabled: true, startMinute: 0, endMinute: 60, timezone: "Nowhere/Land" })).rejects.toThrow();
+});
+
+test("the alert email links to the project's alerts page in both bodies", () => {
+  const body = alertEmailBody("Failed runs: 3 <b>", "proj123");
+  expect(body.text).toContain("/dashboard/proj123/alerts");
+  expect(body.html).toContain('href="https://www.uncoil.dev/dashboard/proj123/alerts"');
+  expect(body.html).toContain("&lt;b&gt;");
 });

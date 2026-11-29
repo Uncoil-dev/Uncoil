@@ -104,16 +104,16 @@ const runsFromSlider = (v: number) => {
 };
 const sliderFromRuns = (runs: number) => Math.round((Math.log(runs / MIN_RUNS) / Math.log(MAX_RUNS / MIN_RUNS)) * 100);
 
-type EstimateState = { slider: number; steps: number };
+// Runs are kept as typed by a preset, so "Side project" shows 3,000 and not the nearest slider stop.
+type EstimateState = { runs: number; steps: number };
 
-function estimateSpans({ slider, steps }: EstimateState) {
-  return runsFromSlider(slider) * steps;
+function estimateSpans({ runs, steps }: EstimateState) {
+  return runs * steps;
 }
 
 function Calculator({ value, onChange, interval, locale, t }: { value: EstimateState; onChange: (v: EstimateState) => void; interval: BillingInterval; locale: Locale; t: PricingCopy }) {
   const c = t.calc;
-  const { slider, steps } = value;
-  const runs = runsFromSlider(slider);
+  const { runs, steps } = value;
   const spans = estimateSpans(value);
   const match = planForSpans(spans);
   const reduce = useReducedMotion();
@@ -139,7 +139,7 @@ function Calculator({ value, onChange, interval, locale, t }: { value: EstimateS
                 <label htmlFor="runs-per-month">{c.runs}</label>
                 <output htmlFor="runs-per-month" className="font-pixel text-3xl normal-case tracking-[-0.05em] text-[#eceae3]">{runs.toLocaleString(numberLocale)}</output>
               </div>
-              <input id="runs-per-month" type="range" min={0} max={100} value={slider} onChange={(e) => onChange({ ...value, slider: Number(e.target.value) })} className="pricing-range mt-4 w-full" aria-valuetext={`${runs.toLocaleString(numberLocale)} ${c.runs}`} />
+              <input id="runs-per-month" type="range" min={0} max={100} value={sliderFromRuns(runs)} onChange={(e) => onChange({ ...value, runs: runsFromSlider(Number(e.target.value)) })} className="pricing-range mt-4 w-full" aria-valuetext={`${runs.toLocaleString(numberLocale)} ${c.runs}`} />
             </div>
             <div>
               <div className="flex items-baseline justify-between font-mono text-[10px] uppercase tracking-[0.14em] text-white/55">
@@ -151,7 +151,7 @@ function Calculator({ value, onChange, interval, locale, t }: { value: EstimateS
 
             <div className="flex flex-wrap gap-2" role="group" aria-label={c.examples}>
               {c.presets.map(([label, r, st]) => (
-                <button key={label} type="button" onClick={() => onChange({ slider: sliderFromRuns(r), steps: st })} className="min-h-11 border border-white/30 px-4 font-mono text-[10px] uppercase tracking-[0.12em] hover:bg-[#f4d44d] hover:text-black">
+                <button key={label} type="button" onClick={() => onChange({ runs: r, steps: st })} className="min-h-11 border border-white/30 px-4 font-mono text-[10px] uppercase tracking-[0.12em] hover:bg-[#f4d44d] hover:text-black">
                   {label}
                 </button>
               ))}
@@ -410,7 +410,7 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
       </section>
 
       <Suspense>
-        <Calculator value={estimate ?? { slider: sliderFromRuns(8000), steps: 8 }} onChange={setEstimate} interval={interval} locale={locale} t={t} />
+        <Calculator value={estimate ?? { runs: 8000, steps: 8 }} onChange={setEstimate} interval={interval} locale={locale} t={t} />
       </Suspense>
       <Suspense>
         <SpanCounter t={t} />

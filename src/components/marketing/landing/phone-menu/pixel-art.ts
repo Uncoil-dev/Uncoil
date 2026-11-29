@@ -52,6 +52,7 @@ export class Px {
     rows.forEach((row, j) => [...row].forEach((ch, i) => ch in MAP && this.set(x + i, y + j, MAP[ch])));
   }
   blit(ctx: CanvasRenderingContext2D) {
+    if (!this.w || !this.h) return;
     const img = ctx.createImageData(this.w, this.h);
     new Uint32Array(img.data.buffer).set(this.buf);
     ctx.putImageData(img, 0, 0);

@@ -39,3 +39,23 @@ describe("the dawn robot", () => {
       for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) if (!set.has(`${x + dx},${y + dy}`)) expect(at(x, y), `edge ${x},${y}`).toBe(cream);
   });
 });
+
+describe("Px.blit", () => {
+  it("skips drawing when the buffer has no width or height, as the browser rejects empty image data", () => {
+    let puts = 0;
+    const ctx = {
+      createImageData(w: number, h: number) {
+        if (!w || !h) throw new Error("IndexSizeError: The source width is zero or not a number.");
+        return { data: new Uint8ClampedArray(w * h * 4) };
+      },
+      putImageData() {
+        puts++;
+      },
+    } as unknown as CanvasRenderingContext2D;
+    expect(() => new Px(0, 12).blit(ctx)).not.toThrow();
+    expect(() => new Px(12, 0).blit(ctx)).not.toThrow();
+    expect(puts).toBe(0);
+    new Px(2, 2).blit(ctx);
+    expect(puts).toBe(1);
+  });
+});

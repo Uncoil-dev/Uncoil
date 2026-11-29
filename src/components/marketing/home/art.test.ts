@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { describe, expect, it } from "vitest";
 import { robotInFront } from "./hero-art";
 import { CREAM, Px } from "./pixels";
@@ -37,5 +38,44 @@ describe("the dawn robot", () => {
     // A covered cell with an uncovered neighbour is on the edge: it must be cream.
     for (const [x, y] of cells)
       for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) if (!set.has(`${x + dx},${y + dy}`)) expect(at(x, y), `edge ${x},${y}`).toBe(cream);
+  });
+});
+
+describe("small scenes for the stack and fit sections", () => {
+  it("the fit strip uses yellow only in the Uncoil column and red only on the failed step", async () => {
+    const { fitLayout } = await import("./fit-layout");
+    const { drawFit } = await import("./fit-art");
+    const { YELLOW, RED } = await import("./pixels");
+    for (const [cols, cell] of [[70, 4], [150, 5], [213, 6]] as const) {
+      const l = fitLayout(cols, cell);
+      const px = new Px(cols, 16);
+      drawFit(px, l, 99);
+      const [a, , c] = l.rooms;
+      let yellow = 0;
+      let red = 0;
+      for (let y = 0; y < px.h; y++)
+        for (let x = 0; x < cols; x++) {
+          const v = px.buf[y * cols + x];
+          if (v === YELLOW >>> 0) {
+            yellow++;
+            assert.ok(x >= a.x1 && x < c.x0, `${cols}: yellow at ${x},${y} is outside the Uncoil column`);
+          }
+          if (v === RED >>> 0) red++;
+        }
+      assert.ok(yellow > 0 && red === 9, `${cols}: the cause is yellow and the failed step is one red plate`);
+    }
+  });
+
+  it("the stack strip lights only the selected plate", async () => {
+    const { stackLayout } = await import("./stack-layout");
+    const { drawStack } = await import("./stack-art");
+    const { YELLOW } = await import("./pixels");
+    const l = stackLayout(100);
+    for (let sel = 0; sel < 6; sel++) {
+      const px = new Px(100, 11);
+      drawStack(px, l, sel, -1);
+      const lit = l.centers.map((cx) => px.buf[l.ropeY * 100 + cx - 2] === YELLOW >>> 0);
+      expect(lit.map((v, i) => (v ? i : -1)).filter((i) => i >= 0)).toEqual([sel]);
+    }
   });
 });

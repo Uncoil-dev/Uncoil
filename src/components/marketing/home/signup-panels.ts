@@ -24,11 +24,26 @@ export const PLAN_NOTES = {
 
 const modelCallsOf = (run: readonly ExampleSpan[]) => run.filter((s) => s.spanType === "llm_call");
 
+/**
+ * The run of model calls under one retry step, when there is one: the costs screen brackets them
+ * under a label that reads as the fix section's, "7 retries, $0.41 of it". Null when the run has
+ * no such loop (a hung tool, the wrong tool).
+ */
+function retryGroup(run: readonly ExampleSpan[], calls: readonly ExampleSpan[]) {
+  const loop = run.find((s) => /retry/i.test(s.name) && calls.filter((k) => k.parentSpanId === s.spanId).length >= 3);
+  if (!loop) return null;
+  const at = calls.map((k, i) => (k.parentSpanId === loop.spanId ? i : -1)).filter((i) => i >= 0);
+  if (at[at.length - 1] - at[0] !== at.length - 1) return null;
+  const cost = at.reduce((n, i) => n + calls[i].costUsd, 0);
+  return { from: at[0], count: at.length, label: `${at.length} retries, ${usd(cost)} of it` };
+}
+
 /** The Costs screen: the run's total, then what each model call cost, in run order. */
 export function costPanel(c: Case) {
   const calls = modelCallsOf(c.run);
   const max = Math.max(...calls.map((s) => s.costUsd));
   return {
+    retries: retryGroup(c.run, calls),
     total: usd(totalCost(c.run)),
     calls: calls.length,
     tokens: calls.reduce((n, s) => n + tokens(s), 0),

@@ -506,3 +506,90 @@ test("every comparison row and every FAQ item has text for every column", async 
   }
   assert.equal(new Set(FAQS.map(([q]) => q)).size, FAQS.length);
 });
+
+// ── Art for the stack, after-sign-up and fit sections ────────────────────────────────────────
+
+test("the stack strip's six plates keep their order, never touch and leave a cable into the board, at every panel width", async () => {
+  const { stackLayout, STACK_PLATE, STACK_ROWS, pulseAt, PULSE } = await import("./stack-layout.ts");
+  // Narrowest panel (a 320 px phone: 280 px / 4) to the widest (2560 px: about 780 px / 6).
+  for (let cols = 70; cols <= 140; cols++) {
+    const l = stackLayout(cols);
+    assert.equal(l.centers.length, 6);
+    const half = STACK_PLATE >> 1;
+    for (let i = 0; i < 6; i++) {
+      assert.ok(l.centers[i] - half >= 0, `${cols}: plate ${i} starts inside the strip`);
+      if (i > 0) assert.ok(l.centers[i] - l.centers[i - 1] >= STACK_PLATE + 2, `${cols}: two cells of cable between plates ${i - 1} and ${i}`);
+    }
+    assert.ok(l.board.x - (l.centers[5] + half + 1) >= 3, `${cols}: cable between the last plate and the board`);
+    assert.equal(l.board.x + l.board.w, cols - 1, `${cols}: the board ends one cell inside the panel`);
+    assert.ok(l.board.y >= 0 && l.board.y + l.board.h <= STACK_ROWS, `${cols}: the board fits the rows`);
+    assert.equal(l.board.y + (l.board.h >> 1), l.ropeY, `${cols}: the cable meets the board at its middle`);
+    // The pulse starts on the chosen plate and ends at the board, never before or after.
+    for (let sel = 0; sel < 6; sel++) {
+      assert.equal(pulseAt(l, sel, 0), l.centers[sel]);
+      assert.equal(pulseAt(l, sel, PULSE.travel), l.board.x);
+      assert.equal(pulseAt(l, sel, -1), null);
+      assert.equal(pulseAt(l, sel, PULSE.travel + 0.01), null);
+    }
+  }
+});
+
+test("the trail's rope is unbroken from the first row's plate to the last and every plate sits on it inside the rail", async () => {
+  const { trailLayout, RAIL, TRAIL_PLATE } = await import("./trail-layout.ts");
+  for (const rows of [[50, 400, 760], [40, 330, 600], [70, 520, 1000]]) {
+    const l = trailLayout(rows);
+    assert.deepEqual(l.plates.map((p) => p.y), rows);
+    assert.deepEqual(l.rope.map((c) => c.y), Array.from({ length: rows[2] - rows[0] + 1 }, (_, k) => rows[0] + k), "one rope cell on every row");
+    l.rope.forEach((c, i) => {
+      assert.ok(c.x >= 0 && c.x < RAIL, "rope inside the rail");
+      if (i > 0) assert.ok(Math.abs(c.x - l.rope[i - 1].x) <= 1, "rope never jumps a column");
+    });
+    for (const p of l.plates) {
+      assert.equal(l.rope.find((c) => c.y === p.y)!.x, p.x, "the rope passes through each plate's centre");
+      assert.ok(p.x - (TRAIL_PLATE >> 1) >= 0 && p.x + (TRAIL_PLATE >> 1) < RAIL);
+    }
+  }
+});
+
+test("the three fit scenes stay inside their columns, stand on one row and only the Uncoil scene is wide enough for the robot", async () => {
+  const { fitLayout, FOOT, FIT_ROWS, ROBOT, BOND, STEP, scanFrame, SCAN_STEP } = await import("./fit-layout.ts");
+  for (const cell of [4, 5, 6]) {
+    // Page widths that use this cell, as the page's content width in cells (280 px at 320 to 1280 px at 1920).
+    const lo = cell === 4 ? 70 : cell === 5 ? 95 : 175;
+    const hi = cell === 4 ? 150 : cell === 5 ? 200 : 214;
+    for (let cols = lo; cols <= hi; cols++) {
+      const l = fitLayout(cols, cell);
+      const [a, b, c] = l.rooms;
+      assert.ok(a.x1 <= b.x0 && b.x1 <= c.x0 && a.x0 >= 0 && c.x1 <= cols, `${cell}/${cols}: rooms do not overlap`);
+      assert.ok(l.logs.x >= a.x0 && l.logs.x + l.logs.w <= a.x1, `${cell}/${cols}: logs fit their room`);
+      const { n, xs } = l.steps;
+      assert.ok(n >= 3 && n <= 6 && l.steps.marked < n - 1, `${cell}/${cols}: the marked step is before the failed one`);
+      assert.ok(xs[0] >= b.x0 && xs[n - 1] + STEP.plate <= b.x1, `${cell}/${cols}: steps fit their room`);
+      if (l.robot) assert.ok(l.robot.x - (ROBOT.w >> 1) > xs[n - 1] + STEP.plate && l.robot.x + (ROBOT.w >> 1) <= b.x1, `${cell}/${cols}: the robot fits beside the steps`);
+      assert.ok(l.wall.x >= c.x0 && l.wall.x + BOND + l.wall.tilesAcross * 4 - 2 <= c.x1, `${cell}/${cols}: the wall fits its room`);
+      // Every scene's lowest cell is the one foot row.
+      assert.equal(l.logs.lines[0], FOOT);
+      assert.equal(l.steps.plateTop + STEP.plate + STEP.post - 1, FOOT);
+      assert.ok(Math.min(...l.logs.lines) >= 0 && FOOT === FIT_ROWS - 1);
+      if (cell === 4 && cols <= 100) assert.equal(l.robot, null, "no robot where the three scenes share a phone's width");
+    }
+  }
+  // The frame reads back from the failed step one step at a time and stops on the marked one.
+  const l = fitLayout(180, 6);
+  assert.equal(scanFrame(l, 0).at, l.steps.n - 1);
+  assert.equal(scanFrame(l, SCAN_STEP * 1.1).at, l.steps.n - 2);
+  assert.deepEqual(scanFrame(l, 99), { at: l.steps.marked, found: true });
+  assert.equal(scanFrame(l, 0).found, false);
+});
+
+test("the costs screen brackets the retry calls under the same words the fix section uses, and only when the run has a loop", async () => {
+  const { costPanel } = await import("./signup-panels.ts");
+  for (const c of CASES) {
+    const p = costPanel(c);
+    const loop = /^\d+ retries, /.test(c.fix.why);
+    assert.equal(p.retries !== null, loop, `${c.id}: bracket only for a retry loop`);
+    if (!p.retries) continue;
+    assert.equal(p.retries.label, c.fix.why, `${c.id}: same wording as the fix section`);
+    assert.ok(p.retries.from >= 1 && p.retries.from + p.retries.count === p.rows.length, `${c.id}: the retries are the last calls and the first call stands apart`);
+  }
+});

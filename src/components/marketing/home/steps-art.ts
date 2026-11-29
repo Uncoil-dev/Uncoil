@@ -2,8 +2,8 @@
 // scene: where each step sits on the path, the board that carries its number, and the hollow
 // stone that stands for an empty result. All numerals on the page come from the one 3x5 face here.
 
-import { CREAM, INK, YELLOW, type Px } from "./pixels";
-import { BOARD } from "./where-layout";
+import { CREAM, INK, YELLOW, type Px } from "./pixels.ts";
+import { BOARD } from "./where-layout.ts";
 
 const GLYPHS: Record<string, string> = {
   "0": "111101101101111",

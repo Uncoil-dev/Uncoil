@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Eyebrow } from "./eyebrow";
+import { FitScenes } from "./fit-scenes";
 import { FIT_COLUMNS, FIT_ROWS, NOT_FOR_YOU } from "./fit-rows";
 import { AFTER_EYEBROW, BODY, H2, H3, LABEL, SECTION, WRAP } from "./ui";
 
@@ -21,8 +22,10 @@ export function Fit() {
           <p className={`max-w-md text-black/75 ${BODY}`}>Three ways to see what your agent did, side by side. Pick the one that fits the size of the problem.</p>
         </div>
 
+        <FitScenes />
+
         {/* Wide screens: one real table. The Uncoil column is dark and rises above the header line. */}
-        <table className="mt-10 hidden w-full table-fixed border-separate border-spacing-0 text-left lg:table">
+        <table className="hidden w-full table-fixed border-separate border-spacing-0 text-left lg:table">
           <caption className="sr-only">Plain logs, Uncoil and a full observability suite compared</caption>
           <thead>
             <tr>
@@ -52,7 +55,7 @@ export function Fit() {
         </table>
 
         {/* Narrow screens: one block per question, the three answers under it. */}
-        <div className="mt-8 lg:hidden">
+        <div className="lg:hidden">
           {FIT_ROWS.map((row, r) => (
             <section key={row.label} className="border-t-2 border-[#090909] py-5" aria-label={row.label}>
               <h3 className={`flex items-baseline gap-3 ${LABEL}`}>

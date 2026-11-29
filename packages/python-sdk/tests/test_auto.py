@@ -102,3 +102,21 @@ async def test_init_reads_usage_from_async_raw_responses():
     spans = llms(recorder)
     assert len(spans) == 1 and spans[0]['inputTokens'] == 8 and spans[0]['outputTokens'] == 3
     await raw.close()
+
+
+def test_init_warns_once_when_no_library_is_importable(monkeypatch):
+    import uncoil.auto as auto
+
+    def missing(name):
+        raise ImportError(name)
+
+    monkeypatch.setattr(auto.importlib, "import_module", missing)
+    monkeypatch.setattr(auto, "_hook_langchain", lambda options: missing("langchain"))
+    with pytest.warns(UserWarning, match="no supported library") as caught:
+        assert uncoil.init() == []
+    assert len(caught) == 1
+
+
+def test_init_does_not_warn_when_a_library_is_present(recwarn):
+    assert uncoil.init(client=Recorder())
+    assert not [w for w in recwarn if "no supported library" in str(w.message)]

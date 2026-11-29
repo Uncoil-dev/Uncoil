@@ -141,3 +141,21 @@ describe("alert-when-ai-agent-spends-too-much", () => {
     }
   });
 });
+
+describe("trace-a-multi-agent-system", () => {
+  const a = answers.find((x) => x.slug === "trace-a-multi-agent-system");
+
+  it("links the trace anatomy docs and the handoff glossary entry", () => {
+    expect(a?.link.href).toBe("/docs/trace-anatomy");
+    expect(a?.related.map((l) => l.href)).toContain("/glossary/agent-handoff");
+  });
+
+  it("uses only SDK names that the package exports", async () => {
+    const sdk = await import("../../packages/ts-sdk/src/index");
+    const code = a?.code?.[0]?.text ?? "";
+    const imported = /import \{([^}]+)\} from "@uncoil\.dev\/sdk"/.exec(code)?.[1] ?? "";
+    const names = imported.split(",").map((n) => n.trim()).filter(Boolean);
+    expect(names.length).toBeGreaterThan(0);
+    for (const n of names) expect(sdk, n).toHaveProperty(n);
+  });
+});

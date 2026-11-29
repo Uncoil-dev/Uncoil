@@ -368,7 +368,7 @@ function MenuPanel({ name, index, cell, hereLink, onPoint, onPick, children }: {
   }, [cell, name]);
 
   return (
-    <div className="mx-auto grid max-w-[1440px] grid-cols-[minmax(0,1fr)_minmax(300px,360px)] gap-8 px-8 pb-8 pt-5 xl:grid-cols-[minmax(0,1fr)_400px] xl:gap-12">
+    <div className="mx-auto grid max-w-[1440px] grid-cols-[minmax(0,1fr)_minmax(300px,360px)] gap-8 px-8 pb-8 pt-5 min-[1100px]:grid-cols-[minmax(0,1fr)_400px] xl:gap-12">
       <div onMouseLeave={() => onPoint(null)}>
         <p className={`${mono} flex items-center justify-between gap-4 border-b border-[#eceae3]/15 pb-3 text-[10px] text-[#eceae3]/55`}>
           <span>

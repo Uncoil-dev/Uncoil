@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOARD_PITCH, SunTrack, deviceShift, footerRuler, placeSun, restX, skyStars, skySun, waterfallBar } from "./chrome-layout";
+import { BOARD_PITCH, SunTrack, deviceShift, footerRuler, navRuler, placeSun, restX, skyStars, skySun, waterfallBar } from "./chrome-layout";
 
 describe("navbar menu waterfall", () => {
   it("steps each page's bar down from where the one before it ended, inside the lane", () => {
@@ -101,6 +101,23 @@ describe("sun and robot", () => {
     }
     // A tall enough card gets a sun that reads as one.
     expect(skySun(66, 34)!.r).toBeGreaterThanOrEqual(6);
+  });
+
+  it("fits all five boards inside the menu card with 2 cells to spare each side, at every width from 1024 to 2560", () => {
+    // The card is 360px wide below 1100px and 400px from there on, with a 1px border; a cell is 5px below 1100px and 6px above.
+    for (let vw = 1024; vw <= 2560; vw += 4) {
+      const cell = vw < 1100 ? 5 : 6;
+      const cells = Math.floor(((vw < 1100 ? 360 : 400) - 2) / cell);
+      const { ox, pitch } = navRuler(cells, 25);
+      // Boards hang at the start of each section (pages 0, 6, 12, 18, 24) and are 11 cells wide.
+      const first = ox;
+      const last = ox + 24 * pitch + 10;
+      expect(first, `${vw}px`).toBeGreaterThanOrEqual(2);
+      expect(cells - 1 - last, `${vw}px: last board's right edge`).toBeGreaterThanOrEqual(2);
+      // The robot standing on the first page is not cut at the left.
+      expect(restX(ox, pitch, 0, 1) - 6, `${vw}px`).toBeGreaterThanOrEqual(0);
+      for (let b = 1; b < 5; b++) expect(pitch * 6, `${vw}px: boards overlap`).toBeGreaterThanOrEqual(11);
+    }
   });
 
   it("puts the robot over its board when the pitch has room for one", () => {

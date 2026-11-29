@@ -66,6 +66,14 @@ export function placeSun(w: number, ruler: number, rest: number, scale = 1, side
 }
 
 /**
+ * The ruler of the navbar menus' scene: `pages` pages, a whole number of cells each, starting
+ * `ox` cells in: the robot (6 cells left of its centre, one cell into the first page) is then not cut at the left.
+ */
+export function navRuler(cells: number, pages: number) {
+  return { ox: 5, pitch: lanePitch(cells - 8, pages) };
+}
+
+/**
  * The sun of the navbar menus: one full disc high in the sky at the right, the same size and place
  * whichever menu is open and wherever the robot stands. Its lowest row stays 3 empty rows above the
  * tallest the robot reaches (13 rows above the horizon with its outline and hop), so it clears the

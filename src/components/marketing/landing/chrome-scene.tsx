@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { snapCell, targetCell } from "@/components/marketing/home/grid";
 import { Px, drawScene } from "./phone-menu/pixel-art";
-import { SunTrack, deviceShift, lanePitch, restX, rowsBelow, skySun } from "./chrome-layout";
+import { SunTrack, deviceShift, navRuler, restX, rowsBelow, skySun } from "./chrome-layout";
 
 export type Ruler = { ox: number; pitch: number; boards: boolean; scale?: number };
 
@@ -44,9 +44,7 @@ function useReduced() {
 }
 
 const defaultRuler = (cells: number, pages: number): Ruler => {
-  // Six cells in, so the robot (ten cells wide, centred on its page) is never cut at the left.
-  const pitch = lanePitch(cells - 8, pages);
-  return { ox: 6, pitch, boards: true };
+  return { ...navRuler(cells, pages), boards: true };
 };
 
 /**

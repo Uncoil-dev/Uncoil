@@ -18,7 +18,7 @@ export const keepTracesInEu: Answer = {
     { heading: "Keep content out entirely", body: "Set UNCOIL_CAPTURE_CONTENT=false where your code runs, and the SDKs send timing, tokens and errors without prompts or answers." },
     { heading: "Full control", body: "The code is MIT licensed. Self-hosting keeps every service on infrastructure you choose." },
   ],
-  link: { href: "/security#data", label: "See every place your data sits" },
+  link: { href: "/security", label: "See every place your data sits" },
   related: [
     { href: "/how-we-work", label: "How we work" },
     { href: "/docs/redaction", label: "Redaction docs" },

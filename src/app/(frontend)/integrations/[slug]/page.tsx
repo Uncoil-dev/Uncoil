@@ -83,6 +83,7 @@ export default async function IntegrationPage({ params }: { params: Promise<{ sl
         ) : (
           <CodePanel className="mt-10" code={p.code} label={p.language} />
         )}
+        <p className="mt-6 text-sm text-black/70">First trace not showing? <Link className="underline" href="/docs/troubleshooting">Troubleshoot your first trace</Link>.</p>
         {p.notes?.length ? (
           <div className="mt-10 grid gap-px border-2 border-black bg-black md:grid-cols-2">
             {p.notes.map((note) => (

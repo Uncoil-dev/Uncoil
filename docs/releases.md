@@ -44,6 +44,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
 
 ### Fixes
+- The Switch to Uncoil page now states the real Free plan (10k spans a month), and the comparison pages take their Uncoil prices and limits from the pricing page.
 - A new Pro or Team subscription could show as Free right after checkout when Stripe's payment events arrived in a certain order. The paid plan now stays in place.
 - Homepage polish: the robot at dawn has a thin outline, not a block around it; the sun in the hero keeps clear of the numbered sign; the sun in the desktop menus sets and rises on the other side, never crossing the robot; on phones the log view has no gap, the menu no longer scrolls the page behind it and the closing scene has a full-size sun.
 - The homepage no longer shows an error page when one of its pixel drawings is measured at zero width, for example in a hidden or very narrow window.

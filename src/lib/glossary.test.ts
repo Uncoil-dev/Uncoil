@@ -9,6 +9,14 @@ describe("glossaryTerms", () => {
     expect(slugs).toContain("span");
   });
 
+  it("lists red teaming in the safety group, linked to related safety terms", () => {
+    const term = glossaryTerms.find((t) => t.slug === "red-teaming");
+    expect(term?.group).toBe(glossaryTerms.find((t) => t.slug === "jailbreak")?.group);
+    expect(term?.related).toEqual(
+      expect.arrayContaining(["jailbreak", "prompt-injection", "evals", "guardrails"]),
+    );
+  });
+
   it("has unique, url-safe slugs", () => {
     const slugs = glossaryTerms.map((t) => t.slug);
     expect(new Set(slugs).size).toBe(slugs.length);

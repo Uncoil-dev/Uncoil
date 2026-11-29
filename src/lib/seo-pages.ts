@@ -1,4 +1,5 @@
 import { integrationGuides, KEY_STEP, verify } from "./integration-guides";
+import { plans } from "./pricing-plans";
 /**
  * Content for the /compare and /integrations/[slug] landing pages.
  * Competitor statements are deliberately high level and conservative; each page tells readers to check the other
@@ -34,11 +35,22 @@ export type Comparison = {
   sources?: readonly { label: string; href: string }[];
 };
 
+const [free, pro, team] = plans;
+
 export const uncoilPlans = [
-  { name: "Free", price: "$0", includes: "10k spans a month, 7 days of history, 1 member, 2 projects" },
-  { name: "Pro", price: "$19 a month", includes: "500k spans a month, 30 days of history, 5 members, evaluations, Slack alerts" },
-  { name: "Team", price: "$39 a month", includes: "2m spans a month, 90 days of history, 20 members, unlimited projects, release gates" },
+  { name: free.name, price: "$0", includes: `${free.spans} spans a month, ${free.retention} of history, ${free.members} member, ${free.projects} projects` },
+  { name: pro.name, price: `$${pro.monthly} a month`, includes: `${pro.spans} spans a month, ${pro.retention} of history, ${pro.members} members, evaluations, Slack alerts` },
+  { name: team.name, price: `$${team.monthly} a month`, includes: `${team.spans} spans a month, ${team.retention} of history, ${team.members} members, unlimited projects, release gates` },
 ] as const;
+
+/** FAQ on the /switch page. */
+export const switchFaq = [
+  { q: "Do I have to rewrite my instrumentation?", a: "Usually not. Uncoil accepts OpenTelemetry (OTLP) over HTTP, so instrumentation that already exports OpenTelemetry spans only needs a new endpoint and key. Otherwise add the TypeScript or Python SDK." },
+  { q: "Can I run Uncoil next to my current tool?", a: "Yes, and we suggest it. Send traces to both for a week, check that runs and tool calls look right, then switch the old one off." },
+  { q: "Will my old traces move over?", a: "No. Uncoil starts with new traces. Keep your old tool read-only for as long as you want the history." },
+  { q: "What does it cost?", a: `Free for ${free.spans} spans a month. Pro is a flat $${pro.monthly} and Team a flat $${team.monthly}. Use the bill calculator to compare your own traffic.` },
+  { q: "Does Uncoil sit in my request path?", a: "No. Uncoil receives traces after the work is done, so it cannot slow or break a model call." },
+];
 
 const uncoilRows = {
   tracing: "Traces for agent runs, model calls and tool calls, ingested over OpenTelemetry (OTLP) or the TypeScript and Python SDKs",
@@ -69,7 +81,7 @@ export const comparisons: readonly Comparison[] = [
       { q: "Is Uncoil an alternative to Langfuse?", a: "Yes. Both trace LLM applications and agents and track cost and quality. Langfuse is open source; Uncoil is a managed platform with an EU region, alerts and evaluation built in." },
       { q: "Can I use OpenTelemetry with Uncoil instead of a proprietary SDK?", a: "Yes. Uncoil accepts spans over OTLP HTTP, so any OpenTelemetry-instrumented library can send traces. The TypeScript and Python SDKs are optional." },
       { q: "Who owns Langfuse now?", a: "Langfuse's site says it has joined ClickHouse, and its footer is marked ClickHouse, Inc. The product and the self-hosted edition are still published. We have not read the announcement, so check Langfuse's own blog for what it means for roadmap and pricing." },
-      { q: "Which is cheaper, Langfuse or Uncoil?", a: "It depends on your volume and what you count. Langfuse bills in units from $29 a month (Core, 100k units, then $8 per extra 100k). Uncoil bills flat from $19 a month for 500k spans. A unit and a span are not the same thing, so run your real traffic through both before you decide." },
+      { q: "Which is cheaper, Langfuse or Uncoil?", a: `It depends on your volume and what you count. Langfuse bills in units from $29 a month (Core, 100k units, then $8 per extra 100k). Uncoil bills flat from $${pro.monthly} a month for ${pro.spans} spans. A unit and a span are not the same thing, so run your real traffic through both before you decide.` },
     ],
     plans: [
       { name: "Hobby", price: "Free", includes: "50k units a month, 30 days of data, 2 users, 2 alerts" },
@@ -118,7 +130,7 @@ export const comparisons: readonly Comparison[] = [
       { q: "Do I need LangChain to use Uncoil?", a: "No. Uncoil works with any code that emits OpenTelemetry spans, and wraps for OpenAI, Anthropic and LangGraph are in the docs." },
       { q: "Is Uncoil a LangSmith alternative?", a: "Yes, for teams who want framework-neutral tracing, cost tracking and evaluation in one managed product." },
       { q: "How long does LangSmith keep traces?", a: "LangSmith's pricing FAQ says base traces are kept for 14 days and extended traces for 180 days. Upgrading a trace to extended costs extra. Uncoil keeps 7 days on Free, 30 on Pro and 90 on Team." },
-      { q: "Does LangSmith charge per seat?", a: "Yes. Plus is $39 per seat per month. Uncoil Pro is a flat $19 a month for up to 5 members, and Team is a flat $39 a month for up to 20." },
+      { q: "Does LangSmith charge per seat?", a: `Yes. Plus is $39 per seat per month. Uncoil Pro is a flat $${pro.monthly} a month for up to ${pro.members} members, and Team is a flat $${team.monthly} a month for up to ${team.members}.` },
     ],
     plans: [
       { name: "Developer", price: "$0 per seat", includes: "1 seat, up to 5k base traces a month, then pay as you go" },

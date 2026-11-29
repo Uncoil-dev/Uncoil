@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { integrationGuides, KEY_STEP } from "./integration-guides";
-import { comparisons, formatLastChecked, integrationPages } from "./seo-pages";
+import { plans } from "./pricing-plans";
+import { comparisons, formatLastChecked, integrationPages, switchFaq, uncoilPlans } from "./seo-pages";
 
 test("every comparison has a valid lastChecked date", () => {
   for (const c of comparisons) {
@@ -9,6 +10,17 @@ test("every comparison has a valid lastChecked date", () => {
     const d = new Date(`${c.lastChecked}T00:00:00Z`);
     expect(Number.isNaN(d.getTime()), c.slug).toBe(false);
     expect(d.toISOString().slice(0, 10)).toBe(c.lastChecked);
+  }
+});
+
+test("compare and switch pages quote the plans from the pricing page", () => {
+  const [free, pro, team] = plans;
+  const cost = switchFaq.find((f) => f.q === "What does it cost?")?.a ?? "";
+  expect(cost).toContain(`Free for ${free.spans} spans a month`);
+  expect(cost).toContain(`Pro is a flat $${pro.monthly} and Team a flat $${team.monthly}`);
+  for (const plan of plans) {
+    const row = uncoilPlans.find((p) => p.name === plan.name);
+    expect(row?.includes, plan.name).toContain(`${plan.spans} spans a month, ${plan.retention} of history`);
   }
 });
 

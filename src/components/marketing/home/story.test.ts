@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { promptLines } from "./story.ts";
-import { RUN_A, RUN_B, PLAN_CALL, modelCalls, tokens, totalCost, type ExampleSpan } from "./run-data.ts";
+import { RUN_A, RUN_B, PLAN_CALL, modelCalls, tokens, totalCost, usd, type ExampleSpan } from "./run-data.ts";
 import { CASES, topSteps } from "./cases.ts";
 import { logLines } from "./logs.ts";
 import { BREAK_AT, FIXED_AT, HERO_LOOP, breakTarget, focusStep, heroState, scanAt, scanPath, type HeroPhase } from "./hero-clock.ts";
@@ -442,4 +442,67 @@ test("a sky sun between the copy and the flag never touches either, and gives wa
     assert.ok(sun.cy - sun.r >= copyEnd + 3 && sun.cy + sun.r <= flagTop - 4, `copy ends at ${copyEnd}: the sun leaves the gap`);
     assert.ok(sun.r <= 10 && sun.r >= 5);
   }
+});
+
+// ── Stack, after-sign-up, fit and FAQ sections ────────────────────────────────────────────────
+
+test("every stack tab has a code sample copied from its setup guide, and a guide to link to", async () => {
+  const { STACKS } = await import("./stacks.ts");
+  // The guides use extensionless imports Node cannot load, so they are read as source text.
+  const { readFileSync } = await import("node:fs");
+  const readme = ["ts-sdk", "python-sdk"].map((p) => readFileSync(new URL(`../../../../packages/${p}/README.md`, import.meta.url), "utf8")).join("\n");
+  const source = ["seo-pages.ts", "integration-guides.ts"].map((f) => readFileSync(new URL(`../../../lib/${f}`, import.meta.url), "utf8")).join("\n");
+  assert.equal(new Set(STACKS.map((s) => s.id)).size, STACKS.length);
+  for (const s of STACKS) {
+    const lines = s.code.split("\n");
+    assert.ok(lines.length >= 3 && lines.length <= 8, `${s.id}: ${lines.length} lines`);
+    assert.ok(s.note.length > 0 && s.name.length > 0, `${s.id}: needs a name and a note`);
+    const start = source.indexOf(`slug: "${s.slug}"`);
+    assert.ok(start >= 0, `${s.id}: /integrations/${s.slug} has no guide`);
+    // A guide runs from its slug to the next one.
+    const next = source.indexOf("slug: \"", start + 10);
+    const guide = source.slice(start, next < 0 ? undefined : next);
+    for (const line of lines.filter((l) => l.trim())) assert.ok(guide.includes(line), `${s.id}: "${line}" is not in the ${s.slug} guide`);
+    // The install line comes from the guide, or from the SDK README for guides that only show code.
+    if (s.install) assert.ok((guide + readme).includes(s.install), `${s.id}: "${s.install}" is not an install step of the guide or the README`);
+  }
+});
+
+test("the three after-sign-up panels show the example run's own numbers, for every example", async () => {
+  const { alertPanel, askPanel, costPanel, planFor } = await import("./signup-panels.ts");
+  for (const c of CASES) {
+    const cost = costPanel(c);
+    assert.equal(cost.total, usd(totalCost(c.run)), `${c.id}: total`);
+    assert.equal(cost.calls, modelCalls(c.run), `${c.id}: model calls`);
+    assert.equal(cost.tokens, c.run.reduce((n, s) => n + (s.spanType === "llm_call" ? tokens(s) : 0), 0), `${c.id}: tokens`);
+    assert.ok(Math.abs(cost.rows.reduce((n, r) => n + r.cost, 0) - totalCost(c.run)) < 1e-9, `${c.id}: bars add up to the total`);
+    const alert = alertPanel(c);
+    const failed = c.run.filter((s) => s.errorType);
+    assert.equal(alert.value, 1);
+    assert.ok(failed.length > 0 && alert.error.includes(failed[0].errorMessage!), `${c.id}: the alert quotes the failing step's error`);
+    const ask = askPanel(c);
+    assert.ok(Number(ask.part.slice(1)) <= Number(ask.total.slice(1)) + 1e-9 && ask.count <= ask.of, `${c.id}: the answer is a part of the whole`);
+    assert.ok(ask.answer.includes(ask.part) && ask.answer.includes(ask.total));
+  }
+  assert.equal(planFor(/^Cost visibility/), "On every plan");
+  assert.equal(planFor(/^Alerts/), "From Pro, $19 a month");
+});
+
+test("every comparison row and every FAQ item has text for every column", async () => {
+  const { FIT_COLUMNS, FIT_ROWS, NOT_FOR_YOU } = await import("./fit-rows.ts");
+  const { FAQS } = await import("./faq-data.ts");
+  assert.equal(FIT_COLUMNS.length, 3);
+  assert.ok(FIT_ROWS.length >= 5 && FIT_ROWS.length <= 6);
+  for (const r of FIT_ROWS) {
+    assert.ok(r.label.trim(), "a row needs a label");
+    assert.equal(r.cells.length, FIT_COLUMNS.length, `${r.label}: one cell per column`);
+    for (const cell of r.cells) assert.ok(cell.trim().length > 10, `${r.label}: empty cell`);
+  }
+  assert.ok(NOT_FOR_YOU.length >= 2 && NOT_FOR_YOU.length <= 3);
+  assert.ok(FAQS.length >= 8 && FAQS.length <= 10);
+  for (const [q, a] of FAQS) {
+    assert.ok(q.endsWith("?") && a.trim().length > 20, `${q}: needs a question and an answer`);
+    assert.ok(a.split(/(?<=[.!?])\s+/).length <= 4, `${q}: answer too long`);
+  }
+  assert.equal(new Set(FAQS.map(([q]) => q)).size, FAQS.length);
 });

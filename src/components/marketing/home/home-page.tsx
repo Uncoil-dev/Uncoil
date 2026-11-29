@@ -6,7 +6,9 @@ import { SmoothScroll } from "@/components/marketing/landing/smooth-scroll";
 import { ClosingWorld } from "./closing-world";
 import { syncCaseFromUrl, useCase, usePicks } from "./case-state";
 import { Dawn } from "./dawn";
+import { AfterSignup } from "./signup";
 import { Faq } from "./faq";
+import { Fit } from "./fit";
 import { Fix } from "./fix";
 import { FounderNote } from "./founder";
 import { HeroWorld } from "./hero";
@@ -14,7 +16,7 @@ import { Inventory } from "./inventory";
 import { Price } from "./price";
 import { Product } from "./product";
 import { Setup } from "./setup";
-import { Tools } from "./tools";
+import { Stack } from "./stack";
 import { Where } from "./where";
 
 /** One visually hidden live region: says which example the page now tells after the visitor picks one. */
@@ -45,13 +47,15 @@ export function HomePage() {
         <SmoothScroll />
         <CaseAnnouncer />
         <HeroWorld />
-        <Tools />
         <Where />
         <Product />
         <Dawn />
         <Fix />
+        <AfterSignup />
         <Inventory />
+        <Stack />
         <Setup />
+        <Fit />
         <Price />
         <Faq />
         <FounderNote />

@@ -7,6 +7,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Features
+- Homepage: three new sections and a fuller FAQ. "After you sign up" shows the cost, alert and Ask AI screens with the example run, "Does it work with my stack" has a tab per stack with the real first lines of its setup guide, and "Is this for me" compares plain logs, Uncoil and a full observability suite, with who should look elsewhere. The FAQ now has nine answers, and the section numbers run 01 to 10.
 - Alerts can be sent to a Discord channel. Paste a Discord webhook link under Settings, Integrations; each message names the project, the rule that fired, the failing step and links to the run. A failed run posts once, however many error steps it has.
 - New How we work page at /how-we-work: public pricing, the MIT license, where data is stored, export and deletion, support by email, and what Uncoil does not do. Each line links to the page that shows it.
 - The pricing page now shows three example monthly bills and a table of retention, daily and monthly limits per plan, plus what happens when a limit is hit.

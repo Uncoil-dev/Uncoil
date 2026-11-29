@@ -61,7 +61,7 @@ export function Setup() {
   return (
     <section id="pw-setup" className={`scroll-mt-16 bg-[#eceae3] text-[#090909] ${SECTION_FLUSH}`} aria-labelledby="mix-setup-title">
       <div className={WRAP}>
-        <Eyebrow n="05" on="cream">Setup</Eyebrow>
+        <Eyebrow n="07" on="cream">Setup</Eyebrow>
         <div className={`${AFTER_EYEBROW} grid gap-8 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)] lg:gap-14`}>
           <div>
             <h2 id="mix-setup-title" className={H2}>One prompt sets it up.</h2>

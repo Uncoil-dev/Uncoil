@@ -1,21 +1,8 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { plans } from "@/lib/pricing-plans";
 import { Eyebrow } from "./eyebrow";
+import { FAQS } from "./faq-data";
 import { AFTER_EYEBROW, H2, LABEL, SECTION, WRAP } from "./ui";
-
-const plan = (id: string) => plans.find((p) => p.id === id)!;
-const [free, pro, team] = [plan("free"), plan("pro"), plan("team")];
-
-// Each answer is grounded in the repo: the SDK READMEs for setup, the /security page for where
-// data lives, and src/lib/pricing-plans.ts for retention and seats.
-const FAQS: readonly (readonly [string, string])[] = [
-  ["What is a span?", "One recorded step in a run: a model call, a tool call, a retrieval. Plans are sized by spans per month."],
-  ["Do I have to rewrite my agent?", "No. Call init() once at startup and every OpenAI and Anthropic call is traced, with no client wrapping; in Python that covers LangChain and LangGraph too. In TypeScript, LangChain takes one callback handler and the Vercel AI SDK one middleware."],
-  ["Where is my data kept?", "Traces are stored in a database we run ourselves in Frankfurt, Germany. Queued span events pass through a service in the United States, so there is no claim of end-to-end EU residency. Email, phone, card, SSN and API-key patterns are removed before they leave the EU region. The security page lists every place."],
-  ["How long are traces kept?", `${free.retention} on ${free.name}, ${pro.retention} on ${pro.name} and ${team.retention} on ${team.name}. Enterprise sets its own retention.`],
-  ["Can my team look at the same runs?", `Yes. ${pro.name} has room for ${pro.members} members and ${team.name} for ${team.members}, all looking at the same projects and traces.`],
-];
 
 /** A pixel plus that turns into a minus when its question is open. */
 function Toggle() {
@@ -31,7 +18,7 @@ export function Faq() {
   return (
     <section id="faq" className={`scroll-mt-16 bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="mix-faq-title">
       <div className={WRAP}>
-        <Eyebrow n="06" on="cream">Questions</Eyebrow>
+        <Eyebrow n="10" on="cream">Questions</Eyebrow>
         <div className={`${AFTER_EYEBROW} grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16`}>
           <div className="flex flex-col">
             <h2 id="mix-faq-title" className={H2}>Quick answers.</h2>

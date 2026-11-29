@@ -438,19 +438,34 @@ class UncoilClient:
         self._report(UncoilError(code, f"This project reached its {period} plan limit{limit_text}, so new spans are not saved (429).", f"Data is saved again {resets}. To keep recording now, upgrade the plan: {upgrade_url}", 429))
         return True
 
-    def _check_response(self, status: int):
+    @staticmethod
+    def _response_body(response: Any, status: int) -> Dict[str, Any]:
+        """The JSON body of a 4xx response, or an empty dict when there is none."""
+        if response is None or not 400 <= status < 500:
+            return {}
+        try:
+            body = response.json()
+        except Exception:
+            return {}
+        return body if isinstance(body, dict) else {}
+
+    def _check_response(self, status: int, response: Any = None):
         if status < 400:
             return
-        if status == 401:
+        body = self._response_body(response, status)
+        reason = f": {body['error']}" if isinstance(body.get("error"), str) and body["error"] else ""
+        if status == 403 and body.get("code") == "key_paused":
+            self._report(UncoilError("key_paused", "This API key was paused after repeated rate-limit errors (403).", "Create a new key on the API keys page of your dashboard and update UNCOIL_API_KEY.", status))
+        elif status == 401:
             self._report(UncoilError("bad_key", "Uncoil rejected the API key (401).", "The key is wrong, was revoked, or belongs to another region. Check UNCOIL_API_KEY and UNCOIL_REGION.", status))
         elif status == 403:
-            self._report(UncoilError("forbidden", "This API key is not allowed to send data (403).", "Check that the key belongs to the project you expect and has not been disabled.", status))
+            self._report(UncoilError("forbidden", f"This API key is not allowed to send data (403{reason}).", "Check that the key belongs to the project you expect and has not been disabled.", status))
         elif status == 429:
             self._report(UncoilError("rate_limited", "Uncoil is receiving too much data from this app (429).", "Lower the volume with sample_rate (for example 0.2), or upgrade your plan.", status))
         elif status >= 500:
             self._report(UncoilError("server_error", f"Uncoil had a problem on its side ({status}).", "Your app is not affected; data from this moment may be missing. Check the status page if it keeps happening.", status))
         else:
-            self._report(UncoilError("rejected", f"Uncoil did not accept a span ({status}).", "Update the SDK to the latest version; if it still happens, contact support.", status))
+            self._report(UncoilError("rejected", f"Uncoil did not accept a span ({status}{reason}).", "Update the SDK to the latest version; if it still happens, contact support.", status))
 
     def _announce_failed_run(self, run_id: str, step_name: str):
         """Print where a run failed, with a link to it when the project is known. Called by root steps."""
@@ -522,7 +537,7 @@ class UncoilClient:
             status = getattr(response, "status_code", 200)
             if status == 429 and self._report_plan_limit(response):
                 return
-            self._check_response(status)
+            self._check_response(status, response)
         except Exception as e:
             self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", "Check your internet connection and the host setting. Your app keeps running; these spans are dropped."))
 

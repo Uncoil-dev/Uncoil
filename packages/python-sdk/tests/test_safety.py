@@ -138,6 +138,23 @@ def test_status_codes_map_to_helpful_messages():
     assert [e.code for e in seen] == ["forbidden", "rate_limited", "server_error", "rejected"]
 
 
+def test_paused_key_says_to_create_a_new_one_and_other_rejections_pass_the_reason():
+    class Body:
+        def __init__(self, body):
+            self.body = body
+
+        def json(self):
+            return self.body
+
+    seen = []
+    client = UncoilClient(api_key=KEY, on_error=seen.append)
+    client._check_response(403, Body({"error": "This API key was paused.", "code": "key_paused"}))
+    client._check_response(422, Body({"error": "spanType is required"}))
+    assert seen[0].code == "key_paused"
+    assert "Create a new key" in seen[0].hint
+    assert "spanType is required" in str(seen[1])
+
+
 def test_plan_limit_explains_the_reset_and_upgrade_link(monkeypatch):
     body = {"error": "This project has used its 10,000 free spans for the month.", "code": "plan_limit_reached", "limit": 10000, "retryAfterSeconds": 86400, "upgradeUrl": "https://www.uncoil.dev/pricing"}
 

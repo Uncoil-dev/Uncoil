@@ -115,4 +115,18 @@ describe("wrap clients", () => {
     expect(sent[0].metadata.finishReason).toBe("end_turn");
     expect(sent[0].ttftMs).toBeGreaterThanOrEqual(0);
   });
+
+  it("records streamed openai tool calls and tags replies cut off at the length limit", async () => {
+    const { sent, client } = telemetry();
+    async function* chunks() {
+      yield { model: "g", choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "lookup", arguments: "{\"q\":" } }] } }] };
+      yield { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: "\"x\"}" } }] } }] };
+      yield { choices: [{ delta: {}, finish_reason: "length" }] };
+    }
+    const wrapped = wrapOpenAI({ chat: { completions: { create: async () => chunks() } } }, { client });
+    const stream = await wrapped.chat.completions.create({ model: "g", messages: [], stream: true });
+    for await (const _ of stream) void _;
+    expect(sent[0].metadata.toolCalls).toEqual([{ id: "c1", name: "lookup", arguments: "{\"q\":\"x\"}" }]);
+    expect(sent[0].tags).toContain("truncated");
+  });
 });

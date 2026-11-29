@@ -16,6 +16,20 @@ function capture(obs: Observation, value: Value) {
     value.delta?.text ??
     (value.type === "response.output_text.delta" ? value.delta : undefined);
   if (typeof delta === "string" && delta) obs.token();
+  const toolDeltas = value.choices?.[0]?.delta?.tool_calls;
+  if (Array.isArray(toolDeltas)) {
+    obs.token();
+    const calls: Value[] = [...(obs.data.metadata?.toolCalls ?? [])];
+    for (const part of toolDeltas) {
+      const index = part.index ?? 0;
+      const call = (calls[index] ??= { name: "", arguments: "" });
+      if (part.id) call.id = part.id;
+      if (part.function?.name) call.name += part.function.name;
+      if (part.function?.arguments)
+        call.arguments = (call.arguments + part.function.arguments).slice(0, 10000);
+    }
+    obs.data.metadata = { ...obs.data.metadata, toolCalls: calls };
+  }
   if (value.type === "message_start")
     obs.usage(value.message?.usage, value.message?.model);
   if (value.type === "message_delta" && value.usage)
@@ -25,7 +39,15 @@ function capture(obs: Observation, value: Value) {
     value.delta?.stop_reason ??
     result.stop_reason ??
     (value.type === "response.completed" ? "completed" : undefined);
-  if (finishReason) obs.data.metadata = { ...obs.data.metadata, finishReason };
+  if (finishReason) {
+    obs.data.metadata = { ...obs.data.metadata, finishReason };
+    // A reply that hit the token limit is cut off; the tag makes those easy to filter for.
+    if (
+      (finishReason === "length" || finishReason === "max_tokens") &&
+      !obs.data.tags?.includes("truncated")
+    )
+      obs.data.tags = [...(obs.data.tags ?? []), "truncated"];
+  }
   if (value.type === "response.failed" || value.type === "error") {
     const e = new Error(
       value.error?.message ??

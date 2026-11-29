@@ -22,6 +22,7 @@ import { callCost, getModel } from "../../../lib/tools/models.ts";
 import { productFeatureSlugs } from "../../../lib/product-features.ts";
 import { integrationGuides } from "../../../lib/integration-guides.ts";
 import { HOME_LINKS, KIT_LINKS } from "./links.ts";
+import { STACKS, langsOf } from "./stacks.ts";
 
 test("every inventory item has a square 12-cell sprite drawn only in cream and yellow", () => {
   assert.equal(new Set(KIT.map((k) => k.id)).size, KIT.length);
@@ -460,4 +461,16 @@ test("every link the homepage sections end on leads to a page that exists", () =
     else assert.fail(`${href}: unknown area`);
   }
   for (const id of Object.keys(KIT_LINKS)) assert.ok(KIT.some((k) => k.id === id), `${id}: not an inventory item`);
+});
+
+test("every stack's code uses only calls the SDK READMEs document, and links to a real setup page", () => {
+  const readme = { ts: readFileSync("packages/ts-sdk/README.md", "utf8"), py: readFileSync("packages/python-sdk/README.md", "utf8") };
+  assert.equal(new Set(STACKS.map((s) => s.id)).size, STACKS.length);
+  for (const s of STACKS) {
+    assert.ok(langsOf(s).length > 0, `${s.id}: no code`);
+    assert.ok(HOME_LINKS.includes(s.href), `${s.id}: ${s.href} is not a checked homepage link`);
+    const imported = /import \{([^}]+)\} from "@uncoil\.dev\/sdk"/.exec(s.code.ts ?? "")?.[1].split(",").map((n) => n.trim()) ?? [];
+    for (const name of imported) assert.ok(readme.ts.includes(name), `${s.id}: ${name} is not in the TypeScript README`);
+    for (const [call] of (s.code.py ?? "").matchAll(/uncoil\.\w+\(/g)) assert.ok(readme.py.includes(call), `${s.id}: ${call} is not in the Python README`);
+  }
 });

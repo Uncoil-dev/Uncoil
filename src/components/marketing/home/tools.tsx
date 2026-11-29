@@ -4,8 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { Pause, Play } from "lucide-react";
-import { SECTION_LINKS, TOOL_LINKS, TOOLS } from "./links";
-import { MoreLinks } from "./more-links";
+import { TOOL_LINKS, TOOLS } from "./links";
+import { StackPicker } from "./stack-picker";
 import { LABEL } from "./ui";
 import { useCalm } from "./use-calm";
 import { useCell } from "./use-grid";
@@ -60,9 +60,8 @@ export function Tools() {
   return (
     <section className="relative bg-[#090909] pt-4 text-[#eceae3] md:pt-5" aria-labelledby="mix-tools-title">
       <div className={`mx-auto flex max-w-[1360px] items-center gap-4 px-5 md:px-10 ${LABEL}`}>
-        <h2 id="mix-tools-title">Works with what you already use</h2>
+        <p>Works with what you already use</p>
         <span className="h-px flex-1 bg-[#eceae3]" />
-        <MoreLinks links={SECTION_LINKS.tools} on="ink" className="hidden sm:flex" />
         {!reduce && (
           <button type="button" onClick={() => setPaused((p) => !p)} aria-pressed={paused} aria-label={paused ? "Play the list of integrations" : "Pause the list of integrations"} className="grid size-11 shrink-0 place-items-center border border-[#eceae3]/40 hover:border-[#eceae3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f4d44d]">
             {paused ? <Play className="size-3.5" aria-hidden="true" /> : <Pause className="size-3.5" aria-hidden="true" />}
@@ -75,14 +74,12 @@ export function Tools() {
             <Link href={TOOL_LINKS[n]}>{n}</Link>
           </li>
         ))}
-        <li>
-          <Link href={SECTION_LINKS.tools[0].href}>{SECTION_LINKS.tools[0].label}</Link>
-        </li>
       </ul>
-      {/* One strip: a single line between the hero and the story, not a section of its own. */}
+      {/* The strip of names opens the section; the picker under it answers the question for one stack. */}
       <div aria-hidden="true" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)} className="mt-4 bg-[#f4d44d] py-3 md:mt-5">
         <Row items={TOOLS} lit calm={calm || hover} />
       </div>
+      <StackPicker />
     </section>
   );
 }

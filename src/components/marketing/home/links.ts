@@ -28,7 +28,6 @@ export const KIT_LINKS: Record<string, string> = {
 
 /** The links that close a section of the story. */
 export const SECTION_LINKS = {
-  tools: [{ href: "/integrations", label: "All integrations" }],
   where: [{ href: "/product/failures", label: "How Uncoil finds the failing step" }],
   fix: [{ href: "/product/trace-viewer", label: "More on the trace viewer" }],
   kit: [{ href: "/security", label: "How your data is handled" }],
@@ -41,5 +40,6 @@ export const SECTION_LINKS = {
 export const HOME_LINKS: readonly string[] = [
   ...Object.values(TOOL_LINKS),
   ...Object.values(KIT_LINKS),
+  "/integrations",
   ...Object.values(SECTION_LINKS).flatMap((links) => links.map((l) => l.href)),
 ];

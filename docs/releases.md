@@ -50,6 +50,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - Homepage polish: the robot at dawn has a thin outline, not a block around it; the sun in the hero keeps clear of the numbered sign; the sun in the desktop menus sets and rises on the other side, never crossing the robot; on phones the log view has no gap, the menu no longer scrolls the page behind it and the closing scene has a full-size sun.
 - The pricing calculator now shows the exact run counts of its examples (3,000, 25,000 and 150,000 runs) and of its starting estimate, instead of the nearest slider stop.
 - The homepage no longer shows an error page when one of its pixel drawings is measured at zero width, for example in a hidden or very narrow window.
+- In the Developers menu, the "Open the quickstart" card now opens the quickstart guide instead of the docs home.
 - The traces list topic filter is faster on repeat loads, and the list response now says when a topic was worked out from the newest traces only. The demo project's traces list respects the topic filter.
 - Links to the pricing page shared in chat apps and social posts now show the page's own title and description instead of an older summary.
 

@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { NAV_MENUS, NAV_PRICING } from "../nav-links";
 import { barCells, buildTrace, findHere, onLine, pitch, reaches } from "./trace";
@@ -12,6 +13,15 @@ describe("phone menu: the site as a trace", () => {
     ];
     expect(desktop.filter((href) => !reaches(sections, href))).toEqual([]);
     expect(sections.map((s) => s.name)).toEqual([...Object.keys(NAV_MENUS), NAV_PRICING.label]);
+  });
+
+  it("sends the Developers quickstart card to a docs page marked as a quickstart", () => {
+    const dir = new URL("../../../../../content/docs/", import.meta.url);
+    const quickstarts = readdirSync(dir)
+      .map((f) => readFileSync(new URL(f, dir), "utf8"))
+      .filter((doc) => /^contentType: quickstart$/m.test(doc))
+      .map((doc) => `/docs/${doc.match(/^slug: (.+)$/m)?.[1]}`);
+    expect(quickstarts).toContain(NAV_MENUS.Developers.feature.href);
   });
 
   it("lays every page end to end, one cell each, in menu order", () => {

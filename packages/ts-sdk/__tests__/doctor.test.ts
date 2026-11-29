@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatReport, maskKey, runDoctor } from "../src/index";
 
@@ -43,6 +46,28 @@ describe("setup checker", () => {
     const report = await runDoctor({ apiKey: KEY });
     expect(report.traceUrl).toBeUndefined();
     expect(formatReport(report)).toContain("Uncoil setup check");
+  });
+  it("reports the SDK version and which model libraries are installed", async () => {
+    mockFetch();
+    const dir = mkdtempSync(join(tmpdir(), "doctor-libs-"));
+    mkdirSync(join(dir, "node_modules", "openai"), { recursive: true });
+    writeFileSync(join(dir, "node_modules", "openai", "package.json"), '{"name":"openai","version":"1.0.0"}');
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
+    try {
+      const checks = (await runDoctor({ apiKey: KEY })).checks;
+      expect(checks.find((c) => c.id === "sdk")?.message).toMatch(/^@uncoil\.dev\/sdk \d+\.\d+\.\d+/);
+      const libs = checks.find((c) => c.id === "libraries");
+      expect(libs?.status).toBe("ok");
+      expect(libs?.message).toContain("Found openai;");
+      expect(libs?.message).toContain("not found: @anthropic-ai/sdk");
+      cwd.mockReturnValue(tmpdir());
+      const none = (await runDoctor({ apiKey: KEY })).checks.find((c) => c.id === "libraries");
+      expect(none?.status).toBe("warn");
+      expect(none?.hint).toContain("npm install");
+    } finally {
+      cwd.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   it("reads the key from the environment", async () => {
     mockFetch();

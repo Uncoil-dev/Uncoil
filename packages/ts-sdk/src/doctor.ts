@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
 
 export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
 
 export interface DoctorCheck {
-  id: "runtime" | "key" | "region" | "network" | "project" | "trace";
+  id: "runtime" | "sdk" | "libraries" | "key" | "region" | "network" | "project" | "trace";
   title: string;
   status: DoctorStatus;
   message: string;
@@ -46,6 +48,24 @@ export function maskKey(apiKey: string) {
   return `${apiKey.slice(0, 16)}…${apiKey.slice(-4)}`;
 }
 
+/** Model libraries the SDK can trace automatically. */
+const MODEL_LIBRARIES = ["openai", "@anthropic-ai/sdk", "@langchain/core", "ai"];
+
+function sdkVersion() {
+  try {
+    return (JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8")) as { version?: string }).version ?? "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Supported model libraries that resolve from the folder the check runs in. */
+function foundLibraries() {
+  return MODEL_LIBRARIES.filter((name) => {
+    try { require.resolve(`${name}/package.json`, { paths: [process.cwd()] }); return true; } catch { return false; }
+  });
+}
+
 function id() {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -77,6 +97,11 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     return report();
   }
   add({ id: "runtime", title: "Runtime", status: "ok", message: `Node ${process.versions.node}` });
+  add({ id: "sdk", title: "SDK", status: "ok", message: `@uncoil.dev/sdk ${sdkVersion()}` });
+  const libraries = foundLibraries();
+  add(libraries.length
+    ? { id: "libraries", title: "Model libraries", status: "ok", message: `Found ${libraries.join(", ")}; not found: ${MODEL_LIBRARIES.filter((n) => !libraries.includes(n)).join(", ") || "none"}.` }
+    : { id: "libraries", title: "Model libraries", status: "warn", message: `None found (looked for ${MODEL_LIBRARIES.join(", ")}).`, hint: "Run the check from your project folder, or install the library your agent calls (for example `npm install openai`)." });
 
   if (!apiKey) {
     add({ id: "key", title: "API key", status: "fail", message: "No API key was found.", hint: "Run `npx @uncoil.dev/sdk login` in this folder to save your key, or set the UNCOIL_API_KEY environment variable, or run with --key. Create a key on the API keys page of your dashboard." });

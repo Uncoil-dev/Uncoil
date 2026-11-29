@@ -44,7 +44,7 @@ import {
 } from "lucide-react";
 import { RunsTable } from "./runs-table";
 import { OrchestrationSavings } from "./orchestration-savings";
-import { spendDetail } from "./overview-metrics";
+import { buildLaunchPlan, spendDetail } from "./overview-metrics";
 import { FailOpenAlert } from "./fail-open-alert";
 import { useProjectStats } from "@/hooks/use-project-stats";
 import { AnalyticsRefreshControl } from "./analytics-refresh-control";
@@ -174,28 +174,13 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
   const runTrend = buildRunTrendSeries(range, recentRuns);
   const qualityTrend = buildQualityTrendSeries(range, evaluationOverview?.recentResults ?? []);
 
-  const launchPlan = [
-    {
-      label: "Capture a first trace",
-      complete: recentRuns.length > 0,
-      href: tracingHref(projectId, range),
-    },
-    {
-      label: "Review runtime cost",
-      complete: totalSpend > 0,
-      href: `/dashboard/${projectId}/costs`,
-    },
-    {
-      label: "Add an evaluation",
-      complete: Boolean(evaluationOverview?.resultCount),
-      href: `/dashboard/${projectId}/evaluation`,
-    },
-    {
-      label: "Set alert coverage",
-      complete: Boolean(summary?.totals.alertCount),
-      href: `/dashboard/${projectId}/settings`,
-    },
-  ];
+  const launchPlan = buildLaunchPlan(projectId, {
+    hasRuns: recentRuns.length > 0,
+    hasSpend: totalSpend > 0,
+    hasEvaluation: Boolean(evaluationOverview?.resultCount),
+    hasAlerts: Boolean(summary?.totals.alertCount),
+    tracingHref: tracingHref(projectId, range),
+  });
 
   // ---- Loading state ----
 

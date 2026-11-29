@@ -53,17 +53,29 @@ export function uncoilMiddleware(options: IntegrationOptions = {}) {
         throw error;
       }
       let text = "";
+      let finishReason: unknown;
+      const toolCalls: string[] = [];
+      const record = () => {
+        const metadata: Value = { ...obs.data.metadata };
+        if (finishReason !== undefined) metadata.finishReason = finishReason;
+        if (toolCalls.length) metadata.toolCalls = toolCalls;
+        obs.data.metadata = metadata;
+      };
       const watcher = new TransformStream({
         transform(part: Value, controller) {
           if (part?.type === "text-delta") {
             obs.token();
             text = (text + (part.delta ?? part.textDelta ?? "")).slice(0, 10000);
-          } else if (part?.type === "finish" && part.usage) obs.usage(usageOf(part.usage));
-          else if (part?.type === "error") obs.finish(text, part.error ?? new Error("Stream failed"));
+          } else if (part?.type === "tool-call") {
+            if (typeof part.toolName === "string") toolCalls.push(part.toolName);
+          } else if (part?.type === "finish") {
+            finishReason = part.finishReason;
+            if (part.usage) obs.usage(usageOf(part.usage));
+          } else if (part?.type === "error") obs.finish(text, part.error ?? new Error("Stream failed"));
           controller.enqueue(part);
         },
-        flush() { obs.finish(text); },
-        cancel() { obs.finish(text, undefined, true); },
+        flush() { record(); obs.finish(text); },
+        cancel() { record(); obs.finish(text, undefined, true); },
       } as Transformer & { cancel?: () => void });
       return { ...result, stream: result.stream.pipeThrough(watcher) };
     },

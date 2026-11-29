@@ -54,6 +54,18 @@ describe("uncoilMiddleware wrapStream", () => {
     expect(llmSpans()[0]).toMatchObject({ output: "ok", inputTokens: 11, outputTokens: 7 });
   });
 
+  it("records the finish reason and tool call names from the stream", async () => {
+    const parts = [
+      { type: "tool-call", toolName: "search", input: "{}" },
+      { type: "finish", finishReason: "tool-calls", usage: { inputTokens: 3, outputTokens: 2 } },
+    ];
+    const streamed = await middleware().wrapStream({ model, params: {}, doStream: streamOf(parts) });
+    await drain(streamed.stream);
+    await flush();
+    expect(llmSpans()[0].metadata).toMatchObject({ finishReason: "tool-calls", toolCalls: ["search"] });
+    expect(llmSpans()[0]).toMatchObject({ inputTokens: 3, outputTokens: 2 });
+  });
+
   it("records the step as failed when an error part arrives", async () => {
     const parts = [
       { type: "text-delta", delta: "part" },

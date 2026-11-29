@@ -37,3 +37,55 @@ def test_exit_code_comes_from_the_setup_check(monkeypatch, doctor_main, code):
     _, result = doctor_main
     result["code"] = code
     assert run_module(monkeypatch, "doctor", "--no-send") == code
+
+
+@pytest.fixture
+def topics_server():
+    """A local stand-in for /api/sdk/topics that answers 401 unless the key is right."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    payload = {"total": 12, "sampled": False, "topics": [
+        {"id": "t1", "name": "Refund requests", "count": 9, "errorRate": 0.25, "sampleRunIds": ["r1"]},
+        {"id": "t2", "name": "Search", "count": 3, "errorRate": 0, "sampleRunIds": ["r2"]},
+    ]}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            ok = self.path == "/api/sdk/topics" and self.headers.get("Authorization") == "Bearer uncoil_sk_live_good"
+            body = json.dumps(payload if ok else {"error": "Invalid API key."}).encode()
+            self.send_response(200 if ok else 401)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}", payload
+    server.shutdown()
+
+
+def test_topics_prints_a_table(monkeypatch, capsys, topics_server):
+    host, _ = topics_server
+    assert run_module(monkeypatch, "topics", "--key", "uncoil_sk_live_good", "--host", host) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split() == ["TOPIC", "COUNT", "ERROR", "RATE"]
+    assert lines[1].split() == ["Refund", "requests", "9", "25%"]
+    assert lines[2].split() == ["Search", "3", "0%"]
+
+
+def test_topics_json_prints_the_response(monkeypatch, capsys, topics_server):
+    import json
+    host, payload = topics_server
+    assert run_module(monkeypatch, "topics", "--json", "--key", "uncoil_sk_live_good", "--host", host) == 0
+    assert json.loads(capsys.readouterr().out) == payload
+
+
+def test_topics_exits_1_with_the_server_message_on_401(monkeypatch, capsys, topics_server):
+    host, _ = topics_server
+    assert run_module(monkeypatch, "topics", "--key", "uncoil_sk_live_bad", "--host", host) == 1
+    assert "Invalid API key." in capsys.readouterr().err

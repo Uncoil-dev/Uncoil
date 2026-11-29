@@ -134,6 +134,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   let output: string | undefined;
   let costUsd: number | undefined;
   let modelId: string | undefined;
+  let systemId: string | undefined;
   let toolName: string | undefined;
   let spanType: string | undefined;
   let sessionId: string | undefined;
@@ -160,6 +161,8 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
     switch (attr.key) {
       // GenAI semantic conventions (OpenLLMetry, etc.)
       case "gen_ai.system":
+        systemId = val;
+        break;
       case "gen_ai.request.model":
       case "ai.model.id":
         modelId = val;
@@ -260,6 +263,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
     }
   }
 
+  modelId ??= systemId;
   return { input, output, costUsd, modelId, toolName, spanType, sessionId, endUserId, environment, release, tags, traceName, inputTokens, outputTokens, ttftMs, retryCount, isStreamChunk, streamSequence, streamFinal, payloadFormat, stackTrace, timedOut, timeoutMs, metadata };
 }
 

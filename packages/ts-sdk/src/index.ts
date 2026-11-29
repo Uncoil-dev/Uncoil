@@ -112,6 +112,7 @@ export interface SpanData {
   retryCount?: number;
   errorType?: string;
   errorMessage?: string;
+  stackTrace?: string;
   isStreamChunk?: boolean;
   streamSequence?: number;
   streamFinal?: boolean;
@@ -171,6 +172,7 @@ export function currentSpanId() {
 }
 
 export const MAX_PAYLOAD_CHARS = 10_000;
+export const MAX_STACK_TRACE_CHARS = 4_000;
 const SECRET_PATTERNS: RegExp[] = [
   /\bbearer\s+[a-z0-9._~+/=-]{12,}/gi,
   /\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g,
@@ -823,6 +825,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
         errorMessage: payload(error instanceof Error ? error.message : String(error)),
+        ...(error instanceof Error && error.stack ? { stackTrace: error.stack.slice(0, MAX_STACK_TRACE_CHARS) } : {}),
       } : {}),
     });
   };

@@ -64,6 +64,15 @@ describe("steps", () => {
     expect(client.sent[0]).toMatchObject({ toolName: "lookup", errorType: "TypeError", errorMessage: "boom" });
   });
 
+  it("sends a capped stack trace for thrown errors", async () => {
+    const client = new Recorder();
+    const error = new Error("deep");
+    error.stack = `Error: deep\n${"    at frame (file.ts:1:1)\n".repeat(1000)}`;
+    await expect(span("lookup", () => { throw error; }, { type: "tool", client })).rejects.toThrow("deep");
+    expect(client.sent[0].stackTrace).toMatch(/^Error: deep\n {4}at frame/);
+    expect(client.sent[0].stackTrace.length).toBe(4000);
+  });
+
   it("keeps concurrent runs apart", async () => {
     const client = new Recorder();
     const run = (tag: number) => span(`root-${tag}`, () => span(`child-${tag}`, () => new Promise((r) => setTimeout(r, 5 * (4 - tag))), { client }), { client, runId: `run-${tag}`, root: true });

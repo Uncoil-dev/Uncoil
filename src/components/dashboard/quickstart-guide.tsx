@@ -13,6 +13,7 @@ import { buildAgentPrompt } from "@/lib/quickstart-agent-prompt";
 import { keyEnvLines } from "@/lib/quickstart-env";
 import { scoreSnippet } from "@/lib/score-snippets";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
+import { latestAgentRun } from "@/lib/onboarding-runs";
 
 type Lang = "python" | "typescript";
 
@@ -93,7 +94,7 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
   const region = getUncoilRegion(getDeploymentRegion());
   const project = useQuery(api.projects.getProjectById, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
   const runs = useQuery(api.agentRuns.listByProject, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
-  const firstRun = useMemo(() => (runs ?? []).filter((run) => !run.runId.startsWith("onboarding-")).at(-1) ?? null, [runs]);
+  const firstRun = useMemo(() => latestAgentRun(runs ?? []), [runs]);
   const arrived = Boolean(firstRun);
 
   const updateProgress = useMutation(api.projects.updateOnboardingProgress);

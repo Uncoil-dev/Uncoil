@@ -17,6 +17,12 @@ function disallowed(): string[] {
   return Array.isArray(d) ? d : [d];
 }
 
+describe("robots.txt", () => {
+  it("blocks shared traces and the CLI login page", () => {
+    expect(disallowed()).toEqual(expect.arrayContaining(["/share/", "/cli/login"]));
+  });
+});
+
 describe("sitemap crawlability", () => {
   it("lists every product page from the shared product list", async () => {
     const products = (await sitemap()).map((e) => e.url).filter((url) => url.startsWith(`${BASE}/product/`));

@@ -9,6 +9,9 @@ export type UncoilRegion = {
   hostname: string;
   location: string;
   infrastructure: string;
+  /** Where the region's servers are, in degrees, for the region map. */
+  lat: number;
+  lon: number;
   /**
    * Whether this region is offered to customers. The US deployment exists but must not
    * take production traffic until every US stateful provider has a verified US location,
@@ -30,6 +33,8 @@ export const UNCOIL_REGIONS: Record<UncoilRegionId, UncoilRegion> = {
     hostname: "eu.cloud.uncoil.dev",
     location: "Ireland",
     infrastructure: "EU West",
+    lat: 53.3,
+    lon: -6.3,
     available: true,
   },
   us: {
@@ -41,6 +46,8 @@ export const UNCOIL_REGIONS: Record<UncoilRegionId, UncoilRegion> = {
     hostname: "us.cloud.uncoil.dev",
     location: "Virginia",
     infrastructure: "US East",
+    lat: 38.9,
+    lon: -77.4,
     available: false,
   },
 };

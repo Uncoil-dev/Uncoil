@@ -27,7 +27,29 @@ $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 
 The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch`.
 
-3. Instrument your agent:
+3. Call `uncoil.init()` once at startup, then make a model call as usual. Every OpenAI, Anthropic and LangChain / LangGraph call is traced, sync and async, with no client wrapping:
+
+```python
+import uncoil
+from openai import OpenAI
+
+uncoil.init()
+
+client = OpenAI()
+reply = client.chat.completions.create(
+    model="gpt-4o",
+    messages=[{"role": "user", "content": "Say hello"}],
+)
+print(reply.choices[0].message.content)
+```
+
+To group several calls into one run, or to record steps yourself, see [Manual instrumentation](#manual-instrumentation).
+
+4. Run `python -m uncoil doctor` to [check your setup](#setup-checker).
+
+## Manual instrumentation
+
+Use `trace_agent`, `llm_call` and `tool_call` when you want to record a run and its steps yourself:
 
 ```python
 from uncoil import trace_agent, llm_call, tool_call
@@ -42,7 +64,7 @@ async def my_agent(query: str):
         cost_usd=0.002,
         latency_ms=800
     )
-    
+
     # Tool Use
     tool_call(
         tool_name="web_search",
@@ -50,11 +72,9 @@ async def my_agent(query: str):
         output_data="Found results...",
         latency_ms=1200
     )
-    
+
     return "Final Answer"
 ```
-
-4. Run `python -m uncoil doctor` to [check your setup](#setup-checker).
 
 ## Steps
 

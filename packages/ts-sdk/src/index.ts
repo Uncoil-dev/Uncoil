@@ -825,7 +825,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
         errorMessage: payload(error instanceof Error ? error.message : String(error)),
-        ...(error instanceof Error && error.stack ? { stackTrace: error.stack.slice(0, MAX_STACK_TRACE_CHARS) } : {}),
+        ...(error instanceof Error && error.stack ? { stackTrace: payload(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
       } : {}),
     });
   };

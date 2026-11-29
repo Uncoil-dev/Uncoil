@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import { promptLines } from "./story.ts";
@@ -18,6 +19,9 @@ import { PLATE, boardBox, ropeCells, scanReach, scanStop, scanStopIndex, scanSto
 import { pebbles } from "./soil.ts";
 import { PLANK_LEFT, PLANK_STUB, spriteCells } from "./plank.ts";
 import { callCost, getModel } from "../../../lib/tools/models.ts";
+import { productFeatureSlugs } from "../../../lib/product-features.ts";
+import { integrationGuides } from "../../../lib/integration-guides.ts";
+import { HOME_LINKS, KIT_LINKS } from "./links.ts";
 
 test("every inventory item has a square 12-cell sprite drawn only in cream and yellow", () => {
   assert.equal(new Set(KIT.map((k) => k.id)).size, KIT.length);
@@ -442,4 +446,18 @@ test("a sky sun between the copy and the flag never touches either, and gives wa
     assert.ok(sun.cy - sun.r >= copyEnd + 3 && sun.cy + sun.r <= flagTop - 4, `copy ends at ${copyEnd}: the sun leaves the gap`);
     assert.ok(sun.r <= 10 && sun.r >= 5);
   }
+});
+
+test("every link the homepage sections end on leads to a page that exists", () => {
+  const guide = readFileSync("public/llms.txt", "utf8");
+  const features: readonly string[] = productFeatureSlugs;
+  for (const href of HOME_LINKS) {
+    const [, area, slug] = href.split("/");
+    if (!slug) assert.ok(existsSync(`src/app/(frontend)/${area}/page.tsx`), `${href}: no such page`);
+    else if (area === "product") assert.ok(features.includes(slug), `${href}: not a feature page`);
+    else if (area === "integrations") assert.ok(integrationGuides.some((g) => g.slug === slug), `${href}: not an integration guide`);
+    else if (area === "docs") assert.ok(guide.includes(`https://www.uncoil.dev${href})`), `${href}: not a listed docs page`);
+    else assert.fail(`${href}: unknown area`);
+  }
+  for (const id of Object.keys(KIT_LINKS)) assert.ok(KIT.some((k) => k.id === id), `${id}: not an inventory item`);
 });

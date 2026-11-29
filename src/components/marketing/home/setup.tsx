@@ -4,6 +4,8 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import { ManualCopy, useCopy } from "./copy-prompt";
 import { Eyebrow } from "./eyebrow";
+import { SECTION_LINKS } from "./links";
+import { MoreLinks } from "./more-links";
 import { promptLines } from "./story";
 import { AGENTS, BY_HAND, promptFor, type Agent } from "./prompt";
 import { AFTER_EYEBROW, BODY, H2, LABEL, SECTION_FLUSH, WRAP } from "./ui";
@@ -66,6 +68,7 @@ export function Setup() {
           <div>
             <h2 id="mix-setup-title" className={H2}>One prompt sets it up.</h2>
             <p className={`mt-6 max-w-md text-black/75 ${BODY}`}>Paste it into your coding agent. It installs Uncoil, signs you in in the browser and sends a first trace. About five minutes, start to finish.</p>
+            <MoreLinks links={SECTION_LINKS.setup} on="cream" className="mt-4" />
           </div>
 
         <div className="min-w-0">

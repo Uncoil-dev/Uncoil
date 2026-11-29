@@ -8,6 +8,8 @@ import { Eyebrow } from "./eyebrow";
 import { modelCalls } from "./run-data";
 import { useCase } from "./case-state";
 import { type Case } from "./cases";
+import { SECTION_LINKS } from "./links";
+import { MoreLinks } from "./more-links";
 import { AFTER_EYEBROW, BODY, H2, LABEL, SECTION, WRAP } from "./ui";
 import { useCalm } from "./use-calm";
 import { segment } from "./math";
@@ -83,6 +85,7 @@ export function Fix() {
               <CompareWindow c={c} rows={6} />
             </div>
             <p className={`mt-3 text-black/55 ${LABEL}`}>The Compare view, two runs · example data</p>
+            <MoreLinks links={SECTION_LINKS.fix} on="cream" className="mt-2" />
           </div>
         </div>
       </div>

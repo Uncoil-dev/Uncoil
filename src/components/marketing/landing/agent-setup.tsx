@@ -21,7 +21,7 @@ const PM = [
 const WHY = [
   ["0", "docs to read"],
   ["0", "keys to copy"],
-  ["30s", "to first trace"],
+  ["5 min", "to first trace"],
 ] as const;
 
 function useCopy() {

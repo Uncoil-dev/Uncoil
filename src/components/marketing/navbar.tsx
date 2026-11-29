@@ -275,7 +275,7 @@ function MobilePanel({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="max-h-[calc(100dvh-54px)] overflow-y-auto border-t border-black bg-[#eceae3] md:hidden">
+    <div data-lenis-prevent className="max-h-[calc(100dvh-54px)] overflow-y-auto overscroll-contain border-t border-black bg-[#eceae3] md:hidden">
       {(Object.keys(menus) as MenuName[]).map((name, sectionIndex) => {
         const expanded = activeSection === name;
         const meta = mobileMenuMeta[name];

@@ -7,6 +7,9 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Features
+- The homepage has two more sections and three more quick answers. "After you sign up" shows the cost, alerts and error-group screens with a link to each. "Is this for me?" compares a log file with Uncoil and lists who it suits and who it does not.
+- The homepage has a "Does it work with my stack?" section: pick OpenAI, Anthropic, LangChain / LangGraph, the Vercel AI SDK or OpenTelemetry and see the code that turns tracing on, with a copy button and a link to the full setup.
+- The homepage sections now lead somewhere: each name in the "works with" strip opens its setup page, the four "what you get" cards open their feature or docs page, and the story, fix and setup sections end on a link to read more.
 - Alerts can be sent to a Discord channel. Paste a Discord webhook link under Settings, Integrations; each message names the project, the rule that fired, the failing step and links to the run. A failed run posts once, however many error steps it has.
 - New How we work page at /how-we-work: public pricing, the MIT license, where data is stored, export and deletion, support by email, and what Uncoil does not do. Each line links to the page that shows it.
 - The pricing page now shows three example monthly bills and a table of retention, daily and monthly limits per plan, plus what happens when a limit is hit.
@@ -40,6 +43,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
 
 ### Fixes
+- Homepage polish: the robot at dawn has a thin outline, not a block around it; the sun in the hero keeps clear of the numbered sign; the sun in the desktop menus sets and rises on the other side, never crossing the robot; on phones the log view has no gap, the menu no longer scrolls the page behind it and the closing scene has a full-size sun.
 - The homepage no longer shows an error page when one of its pixel drawings is measured at zero width, for example in a hidden or very narrow window.
 - The traces list topic filter is faster on repeat loads, and the list response now says when a topic was worked out from the newest traces only. The demo project's traces list respects the topic filter.
 

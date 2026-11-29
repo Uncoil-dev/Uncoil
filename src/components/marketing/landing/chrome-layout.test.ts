@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOARD_PITCH, SunTrack, deviceShift, footerRuler, placeSun, restX, skyStars, waterfallBar } from "./chrome-layout";
+import { BOARD_PITCH, SunTrack, deviceShift, fixedSun, footerRuler, laneRuler, placeSun, restX, skyStars, waterfallBar } from "./chrome-layout";
 
 describe("navbar menu waterfall", () => {
   it("steps each page's bar down from where the one before it ended, inside the lane", () => {
@@ -75,6 +75,23 @@ describe("sun and robot", () => {
     expect(t.moving).toBe(true);
     expect(t.update(2000, 87, 18, 67, 1, false)!.cx).toBe(10 - 2);
     expect(t.moving).toBe(false);
+  });
+
+  it("keeps the menus' sun in one place and every resting spot at least 3 cells from it, at every width", () => {
+    for (let w = 50; w <= 300; w += 3) {
+      for (const horizon of [14, 20, 32, 60]) {
+        const sun = fixedSun(w, horizon, 1)!;
+        // The sun does not depend on where the robot rests, so it cannot slide between menus.
+        expect(fixedSun(w, horizon, 1)).toEqual(sun);
+        const { ox, pitch } = laneRuler(w, 6, 1);
+        for (let page = 0; page < 6; page++) {
+          const rest = restX(ox, pitch, page, 1);
+          // The robot covers 6 cells left of its centre and 5 right.
+          expect(rest - 6, `${w}: robot cut at the left`).toBeGreaterThanOrEqual(0);
+          expect(sun.cx - sun.r - (rest + 5) - 1, `${w}x${horizon} page ${page}`).toBeGreaterThanOrEqual(3);
+        }
+      }
+    }
   });
 
   it("puts the robot over its board when the pitch has room for one", () => {

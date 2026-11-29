@@ -12,15 +12,22 @@ import { useCell } from "@/components/marketing/home/use-grid";
 import { NAV_MENUS, NAV_PRICING } from "./nav-links";
 import { PhoneMenu } from "./phone-menu/phone-menu";
 import { buildTrace, findHere } from "./phone-menu/trace";
-import { ChromeScene } from "./chrome-scene";
-import { deviceShift, waterfallBar } from "./chrome-layout";
+import { ChromeScene, type Ruler } from "./chrome-scene";
+import { deviceShift, laneRuler, waterfallBar } from "./chrome-layout";
 import s from "./landing-nav.module.css";
 
 const menus = NAV_MENUS;
 type MenuName = keyof typeof menus;
 const names = Object.keys(menus) as MenuName[];
-const { sections: SECTIONS, total: PAGES } = buildTrace();
-const MARKS = SECTIONS.map((x) => x.start);
+const { sections: SECTIONS } = buildTrace();
+// A menu's scene shows its own section's pages with one board, and the sun stays where it is.
+const ONE_BOARD = [0];
+const lanes = new Map<number, (cells: number) => Ruler>();
+const laneFor = (pages: number) => {
+  let f = lanes.get(pages);
+  if (!f) lanes.set(pages, (f = (cells) => ({ ...laneRuler(cells, pages), boards: true })));
+  return f;
+};
 
 const mono = "font-mono uppercase tracking-[0.14em]";
 // One focus ring for the whole bar: yellow on black, drawn inside so nothing clips it.
@@ -315,7 +322,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
                   onFocus={() => setPoint(null)}
                   className={`group flex flex-col border border-[#eceae3]/15 hover:border-[#eceae3]/40 ${ring}`}
                 >
-                  <ChromeScene fill rows={26} pages={PAGES} marks={MARKS} lit={sectionIndex} target={robotAt} className="border-b border-[#eceae3]/15" />
+                  <ChromeScene fill rows={26} pages={section.len} marks={ONE_BOARD} firstNumber={sectionIndex + 1} lit={0} target={robotAt - section.start} ruler={laneFor(section.len)} fixedSun className="border-b border-[#eceae3]/15" />
                   <span className="flex flex-col p-5">
                     <span className={`${mono} text-[10px] text-[#eceae3]/55`}>
                       Featured · step <span className="text-[#f4d44d]">0{sectionIndex + 1}</span> of 05

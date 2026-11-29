@@ -40,6 +40,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
 
 ### Fixes
+- Homepage and site menu finish: the dawn robot is outlined by its own shape instead of a box, the closing scene on phones has a full-size sun and a balanced headline, the sun keeps clear of the numbered sign and stays put between the desktop menus, the logs tab on phones starts under the tabs, the open phone menu no longer scrolls the page behind it, and the old homepage says about five minutes to a first trace.
 - The traces list topic filter is faster on repeat loads, and the list response now says when a topic was worked out from the newest traces only. The demo project's traces list respects the topic filter.
 
 ### SDK changes

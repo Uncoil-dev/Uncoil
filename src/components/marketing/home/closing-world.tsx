@@ -16,7 +16,7 @@ import { topSteps } from "./cases";
 import { causeStone, stepStones } from "./steps-art";
 import { BODY, HERO, LABEL, primary, secondary } from "./ui";
 import { useCalm } from "./use-calm";
-import { flagKeepOut, skySun } from "./sun";
+import { flagKeepOut, signKeepOut, skySun } from "./sun";
 
 /**
  * The closing scene pays off the journey in full morning: the sky is cream, the sun stands high
@@ -66,9 +66,9 @@ export function ClosingWorld() {
       }
       // The sun keeps clear of the gantry, the flag, the cause's sign and the copy.
       const cause = c.cause < 6 ? stepStones(gap0)[c.cause - 1] : -1;
-      const posts: [number, number][] = [[gap0 + 11, gap1 + 1], flagKeepOut(goal)];
+      const posts: [number, number][] = [signKeepOut(gap0 + 12, gap1), flagKeepOut(goal)];
       if (cause > 2) posts.push([cause - 2, cause + 12]);
-      const sunSpot = fitSun(px.w, px.h, groundY, day, Math.min(px.w - r - 2, Math.max(px.w * (narrow ? 0.78 : 0.8), right + r + 4)), posts, toBuffer(copy.current, scale, 2));
+      const sunSpot = fitSun(px.w, px.h, groundY, day, Math.min(px.w - r - 5, Math.max(px.w * (narrow ? 0.78 : 0.8), right + r + 4)), posts, toBuffer(copy.current, scale, 2));
       // Where no room is left beside the flag the sun stands above its top instead, under the copy.
       const flagTop = groundY - 3 - 29;
       let spot = sunSpot;
@@ -77,7 +77,7 @@ export function ClosingWorld() {
         const sky = skySun(copyEnd, flagTop, spot.r);
         if (sky) {
           day = { ...day, sun: (groundY - px.h * 0.08 - sky.cy) / (px.h * 0.12 + sky.r * 0.6) };
-          spot = { cx: Math.min(px.w - sky.r - 3, Math.round(px.w * 0.8)), r: sky.r };
+          spot = { cx: Math.min(px.w - sky.r - 6, Math.round(px.w * 0.78)), r: sky.r };
         } else day = { ...day, sun: -1 };
       }
       landscapeUnder(s, spot.cx / px.w, narrow ? 0.45 : 0.7, words, day, spot.r);
@@ -107,8 +107,8 @@ export function ClosingWorld() {
       <div className="mx-auto w-full max-w-[1360px] px-5 pt-10 md:px-10 md:pt-12">
         <p data-clear className={`w-fit text-black/60 ${LABEL}`}>Run passed · {steps} / {steps} · morning · your turn</p>
         <h2 id="mix-close-title" className={`mt-6 ${HERO}`}>
-          <span data-clear className="block w-fit">Know which step broke.</span>
-          <span data-clear className="block w-fit">Before your users do.</span>
+          <span data-clear className="block w-fit text-balance">Know which step broke.</span>
+          <span data-clear className="block w-fit text-balance">Before your users do.</span>
         </h2>
         <p data-clear className={`mt-6 max-w-xl text-balance text-black/80 ${BODY}`}>Every run recorded. When one fails, the step that caused it is marked.</p>
         <div data-clear className="mt-8 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap">
@@ -118,7 +118,7 @@ export function ClosingWorld() {
           <CopyPromptButton wide className={secondary("cream")} />
         </div>
         {/* On phones the copy fills the width, so the scene gets its own room below it. */}
-        <div className="h-[clamp(16rem,46svh,21rem)] md:hidden" aria-hidden="true" />
+        <div className="h-[clamp(20rem,52svh,26rem)] md:hidden" aria-hidden="true" />
       </div>
     </section>
   );

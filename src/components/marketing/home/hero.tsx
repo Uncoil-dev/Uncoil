@@ -15,7 +15,7 @@ import { NIGHT, clearStars, fitSun, landscapeUnder, placeCallout, sunBox, toBuff
 import { causeStone, stepStones } from "./steps-art";
 import { DUR, EASE, HERO, primary, secondary } from "./ui";
 import { useCalm } from "./use-calm";
-import { flagKeepOut } from "./sun";
+import { flagKeepOut, signKeepOut } from "./sun";
 import { topSteps, two, type Case } from "./cases";
 import { useCase, usePicks } from "./case-state";
 import { CasePicker } from "./case-picker";
@@ -143,7 +143,7 @@ export function HeroWorld() {
       const rx = Math.round(start + track(st.phase, st.local, edge) * (goal - 8 - start));
 
       // The sun stands clear of the bridge's gantry and the goal flag, and of the copy.
-      const sunSpot = fitSun(px.w, px.h, groundY, NIGHT, px.w * 0.8, [[plankX - 2, gap1 + 2], flagKeepOut(goal)], toBuffer(copy.current, scale, 3));
+      const sunSpot = fitSun(px.w, px.h, groundY, NIGHT, px.w * 0.8, [signKeepOut(plankX, gap1), flagKeepOut(goal)], toBuffer(copy.current, scale, 3));
       const sunX = sunSpot.cx / px.w;
       // No star ever sits behind a word, and the far ridge never climbs into the copy: if it
       // would, the hills are drawn a little lower.

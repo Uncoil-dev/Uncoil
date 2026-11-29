@@ -9,7 +9,7 @@ import { BREAK_AT, FIXED_AT, HERO_LOOP, breakTarget, focusStep, heroState, scanA
 import { KIT, SPRITE, spritePaths } from "./kit.ts";
 import { promptFor } from "./prompt.ts";
 import { snapCell, targetCell } from "./grid.ts";
-import { flagKeepOut, placeSun, skySun } from "./sun.ts";
+import { flagKeepOut, placeSun, signKeepOut, skySun } from "./sun.ts";
 import { CARRY_FROM, carrierX, exitProgress, riseOf, standingX } from "./handoff.ts";
 import { compare } from "./compare.ts";
 import { drawGround } from "./morning.ts";
@@ -382,8 +382,17 @@ test("the sun keeps at least four cells clear of the flag and its pole at every 
       if (label === "closing, narrow" ? w >= 140 : label === "closing" && w < 140) continue;
       const goal = Math.round(w * frac);
       const r0 = Math.min(Math.round(w * 0.11), 30);
-      const sun = placeSun(w, r0, [flagKeepOut(goal)], w * 0.8);
+      // The hero's gantry sign hangs from plankX to the post at gap1; the sun keeps clear of it too.
+      const gap0 = Math.round(w * (w < 200 ? 0.62 : 0.58));
+      const [plankX, gap1] = [gap0 + 12, gap0 + 36];
+      const posts = label === "hero" ? [signKeepOut(plankX, gap1), flagKeepOut(goal)] : [flagKeepOut(goal)];
+      const sun = placeSun(w, r0, posts, w * 0.8);
       assert.ok(sun, `${vw}px: no place for the sun`);
+      if (label === "hero") {
+        // Empty cells between the disc and the sign's outline, its arm and its post.
+        const signGap = sun.cx + sun.r < plankX - 1 ? plankX - 1 - (sun.cx + sun.r) - 1 : sun.cx - sun.r - (gap1 + 1) - 1;
+        assert.ok(signGap >= 4, `${vw}px: only ${signGap} cells between the sun and the sign`);
+      }
       const left = sun.cx - sun.r;
       const right = sun.cx + sun.r;
       assert.ok(left >= 0 && right < w, `${vw}px: the sun leaves the screen`);

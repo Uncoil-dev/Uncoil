@@ -65,6 +65,33 @@ export function placeSun(w: number, ruler: number, rest: number, scale = 1, side
   return { cx: at === 1 ? w - r + 2 : r - 2, r, side: at };
 }
 
+/** The largest sun the scene can hold at this width, whatever the height: the lane planner assumes it. */
+const sunBound = (w: number, scale: number) => Math.min(14 * scale - (scale > 1 ? 4 : 0), Math.floor((w - 2 - 12 * scale) / 4));
+
+/**
+ * The sun of the navbar menus: always at the right end, the same size and place whichever menu is
+ * open and wherever the robot stands. `laneRuler` keeps every resting spot clear of it.
+ */
+export function fixedSun(w: number, ruler: number, scale = 1): SunPlace | null {
+  const r = Math.min(Math.max(8, Math.min(ruler - 8, 14 * scale - (scale > 1 ? 4 : 0))), sunBound(w, scale));
+  return r < 4 ? null : { cx: w - r + 2, r, side: 1 };
+}
+
+/**
+ * A ruler of `pages` pages that ends well short of the fixed sun: the widest whole-cell pitch whose
+ * last resting spot keeps the robot (12 cells wide with its outline) 3 empty cells from the sun's
+ * left edge, so no page the robot can walk to shares a column with the sun. It starts 6 cells in,
+ * so the robot is never cut at the left.
+ */
+export function laneRuler(w: number, pages: number, scale = 1) {
+  const ox = 6 * scale;
+  const r = Math.max(4, sunBound(w, scale));
+  const lastRest = w - 2 * r + 2 - 3 - 6 * scale;
+  let pitch = 1;
+  while (restX(ox, pitch + 1, pages - 1, scale) <= lastRest && pitch < BOARD_PITCH * scale) pitch++;
+  return { ox, pitch };
+}
+
 export type Box = { x0: number; x1: number; y0: number; y1: number };
 
 /**

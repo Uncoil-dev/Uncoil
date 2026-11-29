@@ -94,6 +94,21 @@ export const modelTerms: readonly Term[] = [
       "Put the stable parts of a prompt first and the changing parts last, so the provider can reuse the start. Check the cache hit rate in your traces. If it is low, something early in the prompt changes on every call.",
   },
   {
+    slug: "semantic-cache",
+    term: "Semantic cache",
+    group,
+    definition:
+      "A semantic cache stores past model answers and returns one again when a new question has nearly the same meaning as an earlier one, without calling the model. Unlike an exact-match cache, the wording does not have to be identical.",
+    expansion:
+      "Each question is turned into an embedding and compared with the embeddings of cached questions. If the closest match is above a similarity threshold, the stored answer is returned. A threshold that is too low returns wrong answers for different questions, and one that is too high rarely hits. It differs from prompt caching, which still calls the model but reuses the processed start of the prompt.",
+    example:
+      "\"How do I reset my password?\" and \"I forgot my password, how can I change it?\" have close embeddings. The second one is answered from the cache, so the trace shows no model call and no token cost.",
+    related: ["prompt-caching", "embeddings", "token", "llm-cost-tracking"],
+    link: { href: "/docs/costs", label: "Track model cost and latency" },
+    inPractice:
+      "Record cache hits and misses as separate spans so you can see the hit rate and the cost saved. Review a sample of hits to check that the returned answer fits the new question, and raise the threshold if it does not. Skip the cache for questions that depend on the user or on fresh data.",
+  },
+  {
     slug: "temperature",
     term: "Temperature",
     group,

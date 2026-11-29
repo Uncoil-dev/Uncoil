@@ -36,7 +36,26 @@ $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 
 The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch`.
 
-3. Instrument your agent:
+3. Call `init()` once at startup, then make a normal model call. Every OpenAI and Anthropic call is traced, with no client wrapping:
+
+```typescript
+import OpenAI from "openai";
+import { init } from "@uncoil.dev/sdk";
+
+await init().ready;
+
+const openai = new OpenAI();
+const reply = await openai.responses.create({ model: process.env.OPENAI_MODEL!, input: "Hello" });
+console.log(reply.output_text);
+```
+
+   The call shows up as a trace with its model, input, output, latency and tokens. `init()` also patches `@anthropic-ai/sdk`; see [Framework one-liners](#framework-one-liners) for LangChain, LangGraph and the Vercel AI SDK. To record steps by hand, see [Manual instrumentation](#manual-instrumentation).
+
+4. Run `npx @uncoil.dev/sdk doctor` to [check your setup](#setup-checker).
+
+## Manual instrumentation
+
+Record steps yourself with `traceAgent`, `llmCall` and `toolCall` when you call a model the SDK cannot patch, or want to log a step by hand:
 
 ```typescript
 import { traceAgent, llmCall, toolCall } from '@uncoil.dev/sdk';
@@ -65,8 +84,6 @@ const agent = traceAgent(async (query: string) => {
 
 `llmCall`, `toolCall` and `decision` made inside a `traceAgent` function are sent with that agent's settings,
 such as an `apiKey` passed to it. Outside one, they use `UNCOIL_API_KEY`.
-
-4. Run `npx @uncoil.dev/sdk doctor` to [check your setup](#setup-checker).
 
 ## Steps
 

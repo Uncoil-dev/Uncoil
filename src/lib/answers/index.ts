@@ -3,6 +3,7 @@ import { trackAgentCosts } from "./entries/track-ai-agent-costs";
 import { debugFailingAgentRun } from "./entries/debug-failing-ai-agent-run";
 import { whatIsAgentObservability } from "./entries/what-is-ai-agent-observability";
 import { findCostliestCall } from "./entries/find-costliest-tool-or-model-call";
+import { codingAgentTraces } from "./entries/see-what-your-coding-agent-did";
 import { addTracingToAgent } from "./entries/add-tracing-to-openai-or-langgraph-agent";
 import { freeOpenSourceMonitoring } from "./entries/free-open-source-ai-agent-monitoring";
 import { alertOnAgentSpend } from "./entries/alert-when-ai-agent-spends-too-much";
@@ -22,6 +23,7 @@ export const answers: readonly Answer[] = [
   debugFailingAgentRun,
   whatIsAgentObservability,
   findCostliestCall,
+  codingAgentTraces,
   addTracingToAgent,
   freeOpenSourceMonitoring,
   alertOnAgentSpend,

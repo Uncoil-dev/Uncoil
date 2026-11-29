@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import { Pause, Play } from "lucide-react";
+import { INTEGRATION_LINKS } from "./links";
 import { LABEL } from "./ui";
 import { useCalm } from "./use-calm";
 import { useCell } from "./use-grid";
@@ -26,21 +28,36 @@ function Plank({ lit, ink, cell }: { lit?: boolean; ink?: boolean; cell: number 
 
 function Row({ items, reverse, lit, calm }: { items: readonly string[]; reverse?: boolean; lit?: boolean; calm: boolean }) {
   const cell = useCell();
+  const box = useRef<HTMLDivElement>(null);
+  // A focused name may be scrolled into view by the browser; start the slide from the left again.
+  useEffect(() => {
+    if (!calm && box.current) box.current.scrollLeft = 0;
+  }, [calm]);
   // Four copies keep the strip wider than a 1920 screen while it slides by half its width.
+  // Only the first copy is reachable by keyboard and screen reader; the others are filler.
   const run = [...items, ...items, ...items, ...items];
   return (
-    <div className="overflow-hidden">
+    <div ref={box} className="overflow-hidden">
       <motion.div
         className="flex w-max items-center gap-[0.55em] whitespace-nowrap font-pixel text-[clamp(2rem,4.4vw,4rem)] leading-none tracking-[-0.06em]"
         animate={calm ? undefined : { x: reverse ? ["-50%", "0%"] : ["0%", "-50%"] }}
         transition={{ duration: reverse ? 46 : 72, ease: "linear", repeat: Infinity }}
       >
-        {run.map((name, i) => (
-          <span key={`${name}-${i}`} className={`flex items-center gap-[0.55em] ${lit ? "text-[#090909]" : ""}`}>
-            {name}
-            <Plank lit={!lit && i % items.length === 0} ink={lit} cell={cell} />
-          </span>
-        ))}
+        {run.map((name, i) => {
+          const first = i < items.length;
+          return (
+            <span key={`${name}-${i}`} aria-hidden={first ? undefined : true} className={`flex items-center gap-[0.55em] ${lit ? "text-[#090909]" : ""}`}>
+              <Link
+                href={INTEGRATION_LINKS[name] ?? "/integrations"}
+                tabIndex={first ? undefined : -1}
+                className="inline-flex min-h-11 items-center px-[0.15em] hover:bg-[#090909] hover:text-[#f4d44d] focus-visible:bg-[#090909] focus-visible:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]"
+              >
+                {name}
+              </Link>
+              <Plank lit={!lit && i % items.length === 0} ink={lit} cell={cell} />
+            </span>
+          );
+        })}
       </motion.div>
     </div>
   );
@@ -49,7 +66,9 @@ function Row({ items, reverse, lit, calm }: { items: readonly string[]; reverse?
 export function Tools() {
   const reduce = useCalm();
   const [paused, setPaused] = useState(false);
-  const calm = reduce || paused;
+  // The strip also holds still while a name is under the pointer or has focus, so it can be clicked.
+  const [engaged, setEngaged] = useState(false);
+  const calm = reduce || paused || engaged;
   return (
     <section className="relative bg-[#090909] pt-4 text-[#eceae3] md:pt-5" aria-labelledby="mix-tools-title">
       <div className={`mx-auto flex max-w-[1360px] items-center gap-4 px-5 md:px-10 ${LABEL}`}>
@@ -61,15 +80,10 @@ export function Tools() {
           </button>
         )}
       </div>
-      <ul className="sr-only">
-        {[...MODELS, ...WIRES].map((n) => (
-          <li key={n}>{n}</li>
-        ))}
-      </ul>
       {/* One strip: a single line between the hero and the story, not a section of its own. */}
-      <div aria-hidden="true" className="mt-4 bg-[#f4d44d] py-3 md:mt-5">
+      <nav aria-label="Integrations" onPointerEnter={() => setEngaged(true)} onPointerLeave={() => setEngaged(false)} onFocus={() => setEngaged(true)} onBlur={() => setEngaged(false)} className="mt-4 bg-[#f4d44d] py-3 md:mt-5">
         <Row items={[...MODELS, ...WIRES]} lit calm={calm} />
-      </div>
+      </nav>
     </section>
   );
 }

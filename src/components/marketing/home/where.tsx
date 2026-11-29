@@ -1,11 +1,15 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
+import { appHref } from "@/lib/app-links";
 import { motion, useInView, useMotionValue, useMotionValueEvent, useScroll, useTransform, type MotionValue } from "framer-motion";
 import { Eyebrow } from "./eyebrow";
 import { useCase } from "./case-state";
 import { type Case } from "./cases";
-import { AFTER_EYEBROW, AFTER_HEADLINE, DUR, EASE, H2, LABEL, SECTION, WRAP } from "./ui";
+import { BREAK_LINKS, isAppPath } from "./links";
+import { AFTER_EYEBROW, AFTER_HEADLINE, DUR, EASE, H2, LABEL, SECTION, WRAP, textLink } from "./ui";
 import { useCalm } from "./use-calm";
 import { useCell, useGridCanvas } from "./use-grid";
 import { ENTER, NIGHT_INK, drawWhere } from "./where-art";
@@ -124,6 +128,13 @@ export function Where() {
             <span className="text-[#eceae3]/55">Fig. 1 · one run, example data</span>
           </figcaption>
         </figure>
+        <p className="mt-4 flex flex-wrap items-center gap-x-8 gap-y-1">
+          {BREAK_LINKS.map(({ href, label }) => (
+            <Link key={href} href={isAppPath(href) ? appHref(href) : href} className={textLink("ink")}>
+              {label} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+            </Link>
+          ))}
+        </p>
       </div>
     </section>
   );

@@ -42,6 +42,13 @@ export function secondary(on: "ink" | "cream") {
   }`;
 }
 
+/** A text link with an arrow, at least 44px tall; `on` is the colour of the ground it sits on. */
+export function textLink(on: "ink" | "cream") {
+  return `group inline-flex min-h-11 items-center gap-2 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 ${LABEL} ${
+    on === "ink" ? "hover:text-[#f4d44d] focus-visible:outline-[#f4d44d]" : "hover:text-black/60 focus-visible:outline-[#090909]"
+  }`;
+}
+
 /** Shared reveal timing: one easing curve and three durations. */
 export const EASE = [0.23, 1, 0.32, 1] as const;
 export const DUR = { fast: 0.25, base: 0.5, slow: 0.9 } as const;

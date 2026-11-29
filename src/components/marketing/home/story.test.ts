@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import { promptLines } from "./story.ts";
@@ -17,6 +18,8 @@ import { PALE, INK, YELLOW, Px } from "./pixels.ts";
 import { PLATE, boardBox, ropeCells, scanReach, scanStop, scanStopIndex, scanStops, tailCells, whereLayout } from "./where-layout.ts";
 import { pebbles } from "./soil.ts";
 import { PLANK_LEFT, PLANK_STUB, spriteCells } from "./plank.ts";
+import { homeDestinations } from "./links.ts";
+import { productFeatureSlugs } from "../../../lib/product-features.ts";
 import { callCost, getModel } from "../../../lib/tools/models.ts";
 
 test("every inventory item has a square 12-cell sprite drawn only in cream and yellow", () => {
@@ -442,4 +445,20 @@ test("a sky sun between the copy and the flag never touches either, and gives wa
     assert.ok(sun.cy - sun.r >= copyEnd + 3 && sun.cy + sun.r <= flagTop - 4, `copy ends at ${copyEnd}: the sun leaves the gap`);
     assert.ok(sun.r <= 10 && sun.r >= 5);
   }
+});
+
+test("every link on the homepage body leads to a page that exists", () => {
+  const root = new URL("../../../../", import.meta.url);
+  const source = (file: string) => readFileSync(new URL(file, root), "utf8");
+  const integrations = new Set([...source("src/lib/seo-pages.ts").matchAll(/^\s+slug: "([\w-]+)"/gm), ...source("src/lib/integration-guides.ts").matchAll(/^\s+slug: "([\w-]+)"/gm)].map((m) => m[1]));
+  const exists = (href: string) => {
+    const [family, slug] = href.split("/").filter(Boolean);
+    if (family === "product" && slug) return (productFeatureSlugs as readonly string[]).includes(slug);
+    if (family === "integrations" && slug) return integrations.has(slug);
+    if (family === "docs" && slug) return existsSync(new URL(`content/docs/${slug}.mdoc`, root));
+    return existsSync(new URL(`src/app/(frontend)${href}/page.tsx`, root));
+  };
+  const hrefs = homeDestinations();
+  assert.ok(hrefs.length >= 15, "the homepage body should link out from every section");
+  assert.deepEqual(hrefs.filter((h) => !h.startsWith("/") || !exists(h)), []);
 });

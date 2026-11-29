@@ -1,12 +1,14 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, Copy } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, Check, Copy } from "lucide-react";
 import { ManualCopy, useCopy } from "./copy-prompt";
 import { Eyebrow } from "./eyebrow";
 import { promptLines } from "./story";
+import { SETUP_LINK } from "./links";
 import { AGENTS, BY_HAND, promptFor, type Agent } from "./prompt";
-import { AFTER_EYEBROW, BODY, H2, LABEL, SECTION_FLUSH, WRAP } from "./ui";
+import { AFTER_EYEBROW, BODY, H2, LABEL, SECTION_FLUSH, WRAP, textLink } from "./ui";
 import { MorningGround } from "./morning-ground";
 
 function ByHand() {
@@ -66,6 +68,9 @@ export function Setup() {
           <div>
             <h2 id="mix-setup-title" className={H2}>One prompt sets it up.</h2>
             <p className={`mt-6 max-w-md text-black/75 ${BODY}`}>Paste it into your coding agent. It installs Uncoil, signs you in in the browser and sends a first trace. About five minutes, start to finish.</p>
+            <Link href={SETUP_LINK.href} className={`mt-4 ${textLink("cream")}`}>
+              {SETUP_LINK.label} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+            </Link>
           </div>
 
         <div className="min-w-0">

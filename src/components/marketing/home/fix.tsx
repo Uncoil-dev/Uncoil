@@ -1,6 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import { useRef, useState } from "react";
 import { useMotionValue, useMotionValueEvent, useScroll, useTransform } from "framer-motion";
 import { SUGGESTED_QUESTIONS } from "@/lib/ask-ai";
@@ -8,7 +10,8 @@ import { Eyebrow } from "./eyebrow";
 import { modelCalls } from "./run-data";
 import { useCase } from "./case-state";
 import { type Case } from "./cases";
-import { AFTER_EYEBROW, BODY, H2, LABEL, SECTION, WRAP } from "./ui";
+import { FIX_LINK } from "./links";
+import { AFTER_EYEBROW, BODY, H2, LABEL, SECTION, WRAP, textLink } from "./ui";
 import { useCalm } from "./use-calm";
 import { segment } from "./math";
 import type { Pt } from "./dissolve";
@@ -68,6 +71,9 @@ export function Fix() {
             <p className={`mt-6 min-h-[7rem] max-w-xl text-black/75 lg:min-h-0 ${BODY}`}>
               {c.fix.body} Compare puts both runs side by side: {modelCalls(c.run)} model {modelCalls(c.run) === 1 ? "call" : "calls"} {modelCalls(c.run) === modelCalls(c.fix.after) ? "stay" : "become"} {modelCalls(c.fix.after)}, and {c.fix.passes}.
             </p>
+            <Link href={FIX_LINK.href} className={`mt-2 ${textLink("cream")}`}>
+              {FIX_LINK.label} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+            </Link>
           </div>
 
           <div ref={ref} className="min-w-0">

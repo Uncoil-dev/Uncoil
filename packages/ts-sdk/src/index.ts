@@ -367,6 +367,10 @@ export class UncoilClient {
     try { new URL(this.host); } catch {
       throw new UncoilError("bad_host", `The host "${this.host}" is not a valid web address.`, 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use region: "eu" or "us".');
     }
+    const { protocol, hostname } = new URL(this.host);
+    if (protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname)) {
+      this.report(new UncoilError("insecure_host", `The host "${this.host}" uses http, so your API key is sent unencrypted.`, 'Use an https:// address. Plain http is only safe for local development on localhost.'));
+    }
     this.ingestUrl = `${this.host}/api/ingest`;
     this.checkCostUrl = `${this.host}/api/orchestration/check-cost`;
   }

@@ -7,6 +7,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Features
+- On the homepage, each plan in the price strip is now a link: Free goes to sign-up, Pro and Team go to their own checkout.
 - The homepage has two more sections and three more quick answers. "After you sign up" shows the cost, alerts and error-group screens with a link to each. "Is this for me?" compares a log file with Uncoil and lists who it suits and who it does not.
 - The homepage has a "Does it work with my stack?" section: pick OpenAI, Anthropic, LangChain / LangGraph, the Vercel AI SDK or OpenTelemetry and see the code that turns tracing on, with a copy button and a link to the full setup.
 - The homepage sections now lead somewhere: each name in the "works with" strip opens its setup page, the four "what you get" cards open their feature or docs page, and the story, fix and setup sections end on a link to read more.
@@ -43,6 +44,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
 
 ### Fixes
+- A new Pro or Team subscription could show as Free right after checkout when Stripe's payment events arrived in a certain order. The paid plan now stays in place.
 - Homepage polish: the robot at dawn has a thin outline, not a block around it; the sun in the hero keeps clear of the numbered sign; the sun in the desktop menus sets and rises on the other side, never crossing the robot; on phones the log view has no gap, the menu no longer scrolls the page behind it and the closing scene has a full-size sun.
 - The homepage no longer shows an error page when one of its pixel drawings is measured at zero width, for example in a hidden or very narrow window.
 - The traces list topic filter is faster on repeat loads, and the list response now says when a topic was worked out from the newest traces only. The demo project's traces list respects the topic filter.

@@ -9,6 +9,7 @@ import re
 import sys
 import uuid
 from datetime import datetime, timezone
+from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
 REGION_HOSTS = {
@@ -61,6 +62,15 @@ def _get_json(url: str, timeout: float, headers: Optional[Dict[str, str]] = None
     return data if isinstance(data, dict) else None
 
 
+def _sdk_version() -> str:
+    """Returns the installed uncoil-sdk version, or "unknown" when it is not installed as a package."""
+    try:
+        from importlib.metadata import version
+        return version("uncoil-sdk")
+    except Exception:
+        return "unknown"
+
+
 def _error_text(error: BaseException) -> str:
     text = str(error) or error.__class__.__name__
     return text if len(text) < 160 else text[:157] + "..."
@@ -87,6 +97,7 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
         return {"ok": not any(c["status"] == "fail" for c in checks), "host": target, "checks": checks, "runId": state["runId"]}
 
     add("runtime", "Runtime", "ok", f"Python {sys.version.split()[0]}")
+    add("sdk", "SDK", "ok", f"uncoil-sdk {_sdk_version()}")
 
     if not key:
         add("key", "API key", "fail", "No API key was found.", "Set the UNCOIL_API_KEY environment variable, add it to .env or .env.local in this folder, or run with --key. Create a key on the API keys page of your dashboard.")
@@ -142,7 +153,11 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
         return report()
     if 200 <= code < 300:
         state["runId"] = run_id
-        add("trace", "Test trace", "ok", f'Accepted. Look for "Uncoil setup check" (run {run_id}) in your dashboard.')
+        if who and who.get("projectId"):
+            link = f"{target}/dashboard/{quote(str(who['projectId']), safe='')}/runs/{quote(run_id, safe='')}"
+            add("trace", "Test trace", "ok", f"Accepted. Open it: {link}")
+        else:
+            add("trace", "Test trace", "ok", f'Accepted. Look for "Uncoil setup check" (run {run_id}) in your dashboard.')
     elif code == 401:
         add("trace", "Test trace", "fail", "Uncoil rejected the API key (401).", "The key is wrong, was revoked, or belongs to another region. Create a fresh one on the API keys page.")
     elif code == 403:

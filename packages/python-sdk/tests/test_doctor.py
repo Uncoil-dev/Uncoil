@@ -133,3 +133,14 @@ def test_uncoil_command_runs_doctor_without_a_key(calls, capsys):
 
     assert main(["doctor", "--no-send"]) == 1
     assert "UNCOIL_API_KEY" in capsys.readouterr().out
+
+
+def test_links_the_test_trace_and_shows_the_sdk_version(calls, monkeypatch):
+    calls.fake(whoami={"projectId": "proj_1", "projectName": "My agent"})
+    monkeypatch.setattr(doctor, "_sdk_version", lambda: "9.8.7")
+    result = doctor.run_doctor(api_key=KEY)
+    trace = next(c for c in result["checks"] if c["id"] == "trace")
+    assert f"https://eu.cloud.uncoil.dev/dashboard/proj_1/runs/{result['runId']}" in trace["message"]
+    sdk = next(c for c in result["checks"] if c["id"] == "sdk")
+    assert sdk["status"] == "ok" and "9.8.7" in sdk["message"]
+    assert "uncoil-sdk 9.8.7" in doctor.format_report(result)

@@ -37,3 +37,12 @@ def test_exit_code_comes_from_the_setup_check(monkeypatch, doctor_main, code):
     _, result = doctor_main
     result["code"] = code
     assert run_module(monkeypatch, "doctor", "--no-send") == code
+
+
+def test_flush_waits_ten_seconds_by_default_for_module_and_client():
+    import inspect
+
+    import uncoil
+
+    assert inspect.signature(uncoil.flush).parameters["timeout"].default == 10
+    assert inspect.signature(uncoil.UncoilClient.flush).parameters["timeout"].default == 10

@@ -160,7 +160,7 @@ export type SceneState = {
   /** Light the ruler behind the robot: off when the page is not on the trace. */
   trail: boolean;
   /** The sun's centre column and radius, or none; see `placeSun`. */
-  sun: { cx: number; r: number } | null;
+  sun: { cx: number; r: number; sink?: number } | null;
   /** Boards and robot are drawn at this many times their size (1 or 2), on the same grid. */
   scale?: number;
 };
@@ -187,14 +187,15 @@ export function drawScene(px: Px, s: SceneState) {
 
   // The homepage sun, setting at one end of the timeline, cut by the horizon.
   if (s.sun) {
-    const { cx, r } = s.sun;
-    for (let y = -r; y < 0; y++) {
+    const { cx, r, sink = 0 } = s.sun;
+    // A setting sun is the same disc, lower: only the rows still above the horizon are drawn.
+    for (let y = -r; y < -sink; y++) {
       const band = y > -r * 0.55 && (y + r) % 4 === 3 - Math.min(2, Math.floor((y + r * 0.55) / 3));
       if (band) continue;
       for (let x = -r; x <= r; x++) {
         const d = Math.sqrt(x * x + y * y) / r;
         if (d > 1) continue;
-        px.set(cx + x, R + y, d > 0.84 && dith(cx + x, R + y, 0.5) ? PALE : YELLOW);
+        px.set(cx + x, R + y + sink, d > 0.84 && dith(cx + x, R + y + sink, 0.5) ? PALE : YELLOW);
       }
     }
   }

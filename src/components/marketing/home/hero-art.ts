@@ -183,8 +183,10 @@ function silhouette(plank: boolean, legs: readonly string[], top: number, legsY:
   ROBOT_TOP.forEach((line, j) => row(line, top + j, true));
   legs.forEach((line, j) => row(line, legsY + j, false));
   if (plank) {
-    for (let y = top - 5; y < top; y++) for (let x = -7; x <= 6; x++) cells.add(`${x},${y}`);
-    for (let y = top + 1; y <= top + 9; y++) for (const x of [-6, 5]) cells.add(`${x},${y}`);
+    // The plank and the raised arms themselves: growing them by one cell gives the same thin
+    // outline as the body, not a wider block around the head.
+    for (let y = top - 4; y < top - 1; y++) for (let x = -6; x <= 5; x++) cells.add(`${x},${y}`);
+    for (let y = top - 1; y <= top + 8; y++) for (let x = -5; x <= 4; x++) cells.add(`${x},${y}`);
   }
   const out = new Set(cells);
   for (const key of cells) {

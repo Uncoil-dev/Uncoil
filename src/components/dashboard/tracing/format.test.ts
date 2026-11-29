@@ -192,3 +192,16 @@ test("contentNotRecorded: only spans the SDK marked with contentRecorded false",
   assert.equal(contentNotRecorded("not json"), false);
   assert.equal(contentNotRecorded(undefined), false);
 });
+
+test("chatMessages: shows OpenAI tool calls and Anthropic tool_use / tool_result blocks", () => {
+  const openai = chatMessages([{ role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "search", arguments: "{\"q\":\"x\"}" } }] }]);
+  assert.deepEqual(openai, [{ role: "assistant", content: "tool_call search({\"q\":\"x\"})" }]);
+  const anthropic = chatMessages([
+    { role: "assistant", content: [{ type: "text", text: "Looking" }, { type: "tool_use", id: "t1", name: "search", input: { q: "x" } }] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "found" }] }] },
+  ]);
+  assert.deepEqual(anthropic, [
+    { role: "assistant", content: "Looking\ntool_use search({\"q\":\"x\"})" },
+    { role: "user", content: "tool_result: found" },
+  ]);
+});

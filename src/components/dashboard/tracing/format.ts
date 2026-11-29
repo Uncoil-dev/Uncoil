@@ -106,6 +106,28 @@ function tryJson(value: string): unknown {
 
 export type ChatMessage = { role: string; content: string };
 
+function stringify(value: unknown) {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/** Text of one content part: plain text, an Anthropic tool_use or tool_result block, or nothing. */
+function partText(part: unknown): string {
+  if (!part || typeof part !== "object") return "";
+  const p = part as { type?: unknown; text?: unknown; name?: unknown; input?: unknown; content?: unknown };
+  if (p.type === "tool_use") return `tool_use ${String(p.name ?? "")}(${stringify(p.input ?? {})})`;
+  if (p.type === "tool_result") {
+    const inner = Array.isArray(p.content) ? p.content.map(partText).filter(Boolean).join("\n") : p.content === undefined || p.content === null ? "" : stringify(p.content);
+    return `tool_result: ${inner}`;
+  }
+  return "text" in p ? String(p.text) : "";
+}
+
+function openAiCallText(call: unknown): string {
+  const fn = call && typeof call === "object" ? (call as { function?: { name?: unknown; arguments?: unknown } }).function : undefined;
+  if (!fn || typeof fn.name !== "string") return "";
+  return `tool_call ${fn.name}(${stringify(fn.arguments ?? "")})`;
+}
+
 /** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`). */
 export function chatMessages(value: unknown): ChatMessage[] | null {
   const list = Array.isArray(value) ? value : value && typeof value === "object" && Array.isArray((value as { messages?: unknown }).messages) ? (value as { messages: unknown[] }).messages : null;
@@ -114,9 +136,12 @@ export function chatMessages(value: unknown): ChatMessage[] | null {
   for (const item of list) {
     if (!item || typeof item !== "object" || typeof (item as { role?: unknown }).role !== "string") return null;
     const content = (item as { content?: unknown }).content;
-    const text = typeof content === "string" ? content
-      : Array.isArray(content) ? content.map((part) => (part && typeof part === "object" && "text" in part ? String((part as { text: unknown }).text) : "")).join("\n")
+    const base = typeof content === "string" ? content
+      : Array.isArray(content) ? content.map(partText).filter(Boolean).join("\n")
       : content === undefined || content === null ? "" : JSON.stringify(content, null, 2);
+    const calls = (item as { tool_calls?: unknown }).tool_calls;
+    const callText = Array.isArray(calls) ? calls.map(openAiCallText).filter(Boolean).join("\n") : "";
+    const text = [base, callText].filter(Boolean).join("\n");
     messages.push({ role: (item as { role: string }).role, content: text });
   }
   return messages;

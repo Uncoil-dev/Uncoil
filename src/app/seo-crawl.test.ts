@@ -7,6 +7,8 @@ import robots from "./robots";
 import sitemap from "./(frontend)/sitemap";
 import nextConfig from "../../next.config";
 import { useCases } from "@/lib/use-cases";
+import { metadata as cliLoginMetadata } from "./(frontend)/cli/login/layout";
+import { generateMetadata as shareMetadata } from "./(frontend)/share/[token]/page";
 
 const BASE = "https://www.uncoil.dev";
 
@@ -16,6 +18,15 @@ function disallowed(): string[] {
   const d = star?.disallow ?? [];
   return Array.isArray(d) ? d : [d];
 }
+
+describe("utility routes outside robots.txt", () => {
+  it("serve noindex so crawlers can read the tag", async () => {
+    expect(cliLoginMetadata.robots).toMatchObject({ index: false });
+    const share = await shareMetadata({ params: Promise.resolve({ token: "missing" }) });
+    expect(share.robots).toMatchObject({ index: false });
+    expect(disallowed()).not.toContain("/share/");
+  });
+});
 
 describe("sitemap crawlability", () => {
   it("lists every product page from the shared product list", async () => {

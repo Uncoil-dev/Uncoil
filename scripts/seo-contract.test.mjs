@@ -109,3 +109,12 @@ test("product pages link the demo at its final URL, not the redirecting /demo fr
   // /demo redirects twice before landing on /demo/project (see src/lib/app-links.ts).
   assert.doesNotMatch(read(`${app}/product/[feature]/page.tsx`), /["'`]\/demo["'`]/);
 });
+
+test("security.txt lists a contact, a future expiry and the canonical URL", () => {
+  const file = read("public/.well-known/security.txt");
+  assert.match(file, /^Contact: mailto:security@uncoil\.dev$/m);
+  const expires = file.match(/^Expires: (.+)$/m)?.[1];
+  assert.ok(expires, "Expires missing");
+  assert.ok(Date.parse(expires) > Date.now(), "Expires must be in the future");
+  assert.match(file, /^Canonical: https:\/\/www\.uncoil\.dev\/\.well-known\/security\.txt$/m);
+});

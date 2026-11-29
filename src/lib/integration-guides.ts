@@ -554,6 +554,71 @@ reply = openrouter.chat.completions.create(
     ],
   },
   {
+    slug: "deepseek",
+    name: "DeepSeek",
+    title: "Trace DeepSeek API calls",
+    description: "Trace DeepSeek requests in Uncoil: model, tokens, latency and errors, with the OpenAI client pointed at DeepSeek in Python or TypeScript.",
+    answer: "To trace DeepSeek with Uncoil, point the OpenAI client at DeepSeek's base URL and wrap it with the Uncoil SDK. Each request is recorded with the model, tokens, latency and any error.",
+    captures: ["The model name you requested", "Token usage and latency", "Provider errors and rate limits", "Calls grouped into the agent run"],
+    language: "typescript",
+    code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const deepseek = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.DEEPSEEK_API_KEY,
+    baseURL: "https://api.deepseek.com",
+  }),
+);
+
+const reply = await deepseek.chat.completions.create({
+  model: "deepseek-flash",
+  messages: [{ role: "user", content: "Hello" }],
+});`,
+    steps: [
+      { title: "Install", body: "DeepSeek's API is OpenAI-compatible, so it uses the OpenAI library.", language: "bash", code: `npm install @uncoil.dev/sdk openai` },
+      KEY_STEP,
+      { title: "Wrap the client", body: "Set DeepSeek's base URL and your DeepSeek key, then wrap the client.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const deepseek = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.DEEPSEEK_API_KEY,
+    baseURL: "https://api.deepseek.com",
+  }),
+);
+
+const reply = await deepseek.chat.completions.create({
+  model: "deepseek-flash",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      { title: "Or in Python", body: "The same wrap in Python.", language: "python", code: `import os
+import uncoil
+from openai import OpenAI
+
+deepseek = uncoil.wrap_openai(OpenAI(
+    api_key=os.environ["DEEPSEEK_API_KEY"],
+    base_url="https://api.deepseek.com",
+))
+
+reply = deepseek.chat.completions.create(
+    model="deepseek-flash",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      verify("Your DeepSeek call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      COST_NOTE,
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("DeepSeek"),
+      { q: "Which model names can I use?", a: "Any model name DeepSeek accepts. Uncoil stores the name exactly as you send it, so check DeepSeek's API docs for the current list." },
+      { q: "Do I need a separate SDK for DeepSeek?", a: "No. The Uncoil wrapper works on the OpenAI client, which DeepSeek's API is compatible with." },
+    ],
+  },
+  {
     slug: "mistral",
     name: "Mistral",
     title: "Trace Mistral API calls",

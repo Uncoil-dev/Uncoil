@@ -1,5 +1,6 @@
 import { coreAnswers } from "./core";
 import { trackAgentCosts } from "./entries/track-ai-agent-costs";
+import { noPerSeatPricing } from "./entries/ai-agent-observability-without-per-seat-pricing";
 import { debugFailingAgentRun } from "./entries/debug-failing-ai-agent-run";
 import { whatIsAgentObservability } from "./entries/what-is-ai-agent-observability";
 import { findCostliestCall } from "./entries/find-costliest-tool-or-model-call";
@@ -19,6 +20,7 @@ export type { Answer };
 export const answers: readonly Answer[] = [
   ...coreAnswers,
   trackAgentCosts,
+  noPerSeatPricing,
   debugFailingAgentRun,
   whatIsAgentObservability,
   findCostliestCall,

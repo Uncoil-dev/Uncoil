@@ -6,6 +6,7 @@ import { findCostliestCall } from "./entries/find-costliest-tool-or-model-call";
 import { addTracingToAgent } from "./entries/add-tracing-to-openai-or-langgraph-agent";
 import { freeOpenSourceMonitoring } from "./entries/free-open-source-ai-agent-monitoring";
 import { alertOnAgentSpend } from "./entries/alert-when-ai-agent-spends-too-much";
+import { keepTracesInEu } from "./entries/keep-ai-agent-traces-in-the-eu";
 import { faqJsonLd } from "@/lib/seo";
 import type { Answer } from "./types";
 
@@ -15,7 +16,17 @@ export type { Answer };
  * Registry of answer pages. To add one, create a file in ./entries that exports
  * an Answer, then import it and add it to this list.
  */
-export const answers: readonly Answer[] = [...coreAnswers, trackAgentCosts, debugFailingAgentRun, whatIsAgentObservability, findCostliestCall, addTracingToAgent, freeOpenSourceMonitoring, alertOnAgentSpend];
+export const answers: readonly Answer[] = [
+  ...coreAnswers,
+  trackAgentCosts,
+  debugFailingAgentRun,
+  whatIsAgentObservability,
+  findCostliestCall,
+  addTracingToAgent,
+  freeOpenSourceMonitoring,
+  alertOnAgentSpend,
+  keepTracesInEu,
+];
 
 /** FAQPage structured data for an answer page: its question and answer. */
 export function answerFaqJsonLd(a: Pick<Answer, "question" | "answer">) {

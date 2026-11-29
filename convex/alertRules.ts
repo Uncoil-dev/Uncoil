@@ -308,6 +308,15 @@ function dashboardUrl(projectId: string) {
   return `${SITE}/dashboard/${projectId}/alerts`;
 }
 
+/** Plain-text and HTML bodies for a fired-alert email, linking to the project's alerts page. */
+export function alertEmailBody(message: string, projectId: string) {
+  const url = dashboardUrl(projectId);
+  return {
+    text: `${message}\n\nOpen your Uncoil dashboard to see what happened: ${url}`,
+    html: `<p>${escapeHtml(message)}</p><p><a href="${escapeHtml(url)}">Open your Uncoil dashboard</a> to see what happened.</p>`,
+  };
+}
+
 /** Writes one delivery row and keeps only the newest few per rule. */
 export const recordDelivery = internalMutation({
   args: { projectId: v.id("projects"), ruleId: v.id("alertRules"), channel: v.union(v.literal("slack"), v.literal("webhook")), kind: v.union(v.literal("fired"), v.literal("resolved"), v.literal("test")), ok: v.boolean(), status: v.optional(v.number()), error: v.optional(v.string()) },
@@ -354,8 +363,7 @@ export const checkAll = internalAction({
           sends.push(sendEmail({
             to: result.emailTo,
             subject: `Uncoil alert: ${result.name}`,
-            text: `${result.message}\n\nOpen your Uncoil dashboard to see what happened.`,
-            html: `<p>${escapeHtml(result.message)}</p><p>Open your Uncoil dashboard to see what happened.</p>`,
+            ...alertEmailBody(result.message, result.projectId),
             idempotencyKey: `alert-${ruleId}-${Date.now()}`,
           }));
         }

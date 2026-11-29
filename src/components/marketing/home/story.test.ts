@@ -13,6 +13,8 @@ import { snapCell, targetCell } from "./grid.ts";
 import { flagKeepOut, placeSun, skySun } from "./sun.ts";
 import { CARRY_FROM, carrierX, exitProgress, riseOf, standingX } from "./handoff.ts";
 import { compare } from "./compare.ts";
+import { planAction, planPath } from "./price-links.ts";
+import { plans } from "../../../lib/pricing-plans.ts";
 import { drawGround } from "./morning.ts";
 import { PALE, INK, YELLOW, Px } from "./pixels.ts";
 import { PLATE, boardBox, ropeCells, scanReach, scanStop, scanStopIndex, scanStops, tailCells, whereLayout } from "./where-layout.ts";
@@ -24,7 +26,6 @@ import { integrationGuides } from "../../../lib/integration-guides.ts";
 import { HOME_LINKS, KIT_LINKS } from "./links.ts";
 import { STACKS, langsOf } from "./stacks.ts";
 import { FOR_YOU, NOT_FOR_YOU, SCREENS, SPEND } from "./after-data.ts";
-import { plans } from "../../../lib/pricing-plans.ts";
 
 test("every inventory item has a square 12-cell sprite drawn only in cream and yellow", () => {
   assert.equal(new Set(KIT.map((k) => k.id)).size, KIT.length);
@@ -449,6 +450,17 @@ test("a sky sun between the copy and the flag never touches either, and gives wa
     assert.ok(sun.cy - sun.r >= copyEnd + 3 && sun.cy + sun.r <= flagTop - 4, `copy ends at ${copyEnd}: the sun leaves the gap`);
     assert.ok(sun.r <= 10 && sun.r >= 5);
   }
+});
+
+test("every plan on the price strip leads somewhere: Free to sign-up, paid plans to their own monthly checkout", () => {
+  const paths = plans.map((plan) => planPath(plan.id));
+  assert.equal(paths[0], "/sign-up");
+  assert.equal(new Set(paths).size, plans.length);
+  for (const plan of plans.filter((p) => p.id !== "free")) {
+    assert.match(planPath(plan.id), new RegExp(`plan=${plan.id}&interval=monthly$`));
+    assert.equal(planAction(plan), `Choose ${plan.name}`);
+  }
+  assert.equal(planAction(plans[0]), "Start free");
 });
 
 test("every link the homepage sections end on leads to a page that exists", () => {

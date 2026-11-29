@@ -11,9 +11,9 @@ export function FounderNote() {
       <div className="mx-auto max-w-[50rem] border-t-2 border-[#090909] pt-8">
         <h2 id="mix-note-title" className={`text-black/60 ${LABEL}`}>A note from the builder</h2>
         <div className="mt-5 space-y-3 text-lg leading-8">
-          <p>I build Uncoil on my own.</p>
-          <p>I started it because agents fail quietly. The run ends, the log looks fine, and the step that actually went wrong sits a few lines up with nothing marking it. I wanted to see that step.</p>
-          <p>If something breaks, confuses you or is missing, tell me. You will be writing to the person who builds it.</p>
+          <p>I built Uncoil by myself.</p>
+          <p>I made it because agents fail quietly. A run ends, the log looks fine, and the step that actually went wrong is a few lines up with nothing pointing at it. I wanted to see that step, so I built something that shows it.</p>
+          <p>It&apos;s still just me. If something&apos;s broken, confusing or missing, email me. I&apos;m the one who reads it, and the one who fixes it.</p>
         </div>
         <p className="mt-5 font-pixel text-4xl tracking-[-0.06em]">Kristoffer</p>
         <p className={`mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 ${LABEL}`}>

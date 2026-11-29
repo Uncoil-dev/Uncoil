@@ -49,6 +49,8 @@ describe("device pixel snapping", () => {
   });
 });
 
+const s0 = (t: SunTrack) => t.update(5000, 87, 18, 67, 1, false)!;
+
 describe("sun and robot", () => {
   // The robot is 12 cells wide with its outline (6 cells left of its centre, 5 right at 1x).
   const gap = (w: number, rest: number, scale: number, side: 1 | -1) => {
@@ -67,13 +69,20 @@ describe("sun and robot", () => {
     expect(placeSun(87, 18, 40, 1, -1)!.side).toBe(-1);
   });
 
-  it("jumps at once when still, and otherwise slides to the other side in whole cells", () => {
+  it("jumps at once when still, and otherwise sets where it is and rises on the other side, never in between", () => {
     const t = new SunTrack();
-    expect(t.update(0, 87, 18, 10, 1, true)!.cx).toBe(87 - 10 + 2);
-    const mid = t.update(100, 87, 18, 67, 1, false)!;
-    expect(Number.isInteger(mid.cx)).toBe(true);
-    expect(t.moving).toBe(true);
-    expect(t.update(2000, 87, 18, 67, 1, false)!.cx).toBe(10 - 2);
+    const [right, left] = [87 - 10 + 2, 10 - 2];
+    expect(t.update(0, 87, 18, 10, 1, true)).toMatchObject({ cx: right, sink: 0 });
+    let lowest = 0;
+    for (let now = 100; now <= 800; now += 20) {
+      const s = t.update(now, 87, 18, 67, 1, false)!;
+      expect([right, left]).toContain(s.cx);
+      expect(Number.isInteger(s.sink)).toBe(true);
+      lowest = Math.max(lowest, s.sink);
+    }
+    // It goes fully under the horizon before it shows on the other side.
+    expect(lowest).toBeGreaterThanOrEqual(s0(t).r - 1);
+    expect(t.update(2000, 87, 18, 67, 1, false)).toMatchObject({ cx: left, sink: 0 });
     expect(t.moving).toBe(false);
   });
 

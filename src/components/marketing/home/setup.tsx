@@ -4,6 +4,8 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import { ManualCopy, useCopy } from "./copy-prompt";
 import { Eyebrow } from "./eyebrow";
+import { SECTION_LINKS } from "./links";
+import { MoreLinks } from "./more-links";
 import { promptLines } from "./story";
 import { AGENTS, BY_HAND, promptFor, type Agent } from "./prompt";
 import { AFTER_EYEBROW, BODY, H2, LABEL, SECTION_FLUSH, WRAP } from "./ui";
@@ -61,11 +63,12 @@ export function Setup() {
   return (
     <section id="pw-setup" className={`scroll-mt-16 bg-[#eceae3] text-[#090909] ${SECTION_FLUSH}`} aria-labelledby="mix-setup-title">
       <div className={WRAP}>
-        <Eyebrow n="05" on="cream">Setup</Eyebrow>
+        <Eyebrow n="06" on="cream">Setup</Eyebrow>
         <div className={`${AFTER_EYEBROW} grid gap-8 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)] lg:gap-14`}>
           <div>
             <h2 id="mix-setup-title" className={H2}>One prompt sets it up.</h2>
             <p className={`mt-6 max-w-md text-black/75 ${BODY}`}>Paste it into your coding agent. It installs Uncoil, signs you in in the browser and sends a first trace. About five minutes, start to finish.</p>
+            <MoreLinks links={SECTION_LINKS.setup} on="cream" className="mt-4" />
           </div>
 
         <div className="min-w-0">

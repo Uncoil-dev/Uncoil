@@ -5,6 +5,8 @@ import { motion, useInView, useMotionValue, useMotionValueEvent, useScroll, useT
 import { Eyebrow } from "./eyebrow";
 import { useCase } from "./case-state";
 import { type Case } from "./cases";
+import { SECTION_LINKS } from "./links";
+import { MoreLinks } from "./more-links";
 import { AFTER_EYEBROW, AFTER_HEADLINE, DUR, EASE, H2, LABEL, SECTION, WRAP } from "./ui";
 import { useCalm } from "./use-calm";
 import { useCell, useGridCanvas } from "./use-grid";
@@ -124,6 +126,7 @@ export function Where() {
             <span className="text-[#eceae3]/55">Fig. 1 · one run, example data</span>
           </figcaption>
         </figure>
+        <MoreLinks links={SECTION_LINKS.where} on="ink" className="mt-4" />
       </div>
     </section>
   );

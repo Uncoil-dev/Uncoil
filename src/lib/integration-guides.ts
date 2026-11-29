@@ -572,7 +572,7 @@ const deepseek = wrapOpenAI(
 );
 
 const reply = await deepseek.chat.completions.create({
-  model: "deepseek-flash",
+  model: "deepseek-chat",
   messages: [{ role: "user", content: "Hello" }],
 });`,
     steps: [
@@ -589,7 +589,7 @@ const deepseek = wrapOpenAI(
 );
 
 const reply = await deepseek.chat.completions.create({
-  model: "deepseek-flash",
+  model: "deepseek-chat",
   messages: [{ role: "user", content: "Hello" }],
 });` },
       { title: "Or in Python", body: "The same wrap in Python.", language: "python", code: `import os
@@ -602,7 +602,7 @@ deepseek = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = deepseek.chat.completions.create(
-    model="deepseek-flash",
+    model="deepseek-chat",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       verify("Your DeepSeek call"),

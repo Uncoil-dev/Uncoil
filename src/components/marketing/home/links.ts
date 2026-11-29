@@ -41,5 +41,7 @@ export const HOME_LINKS: readonly string[] = [
   ...Object.values(TOOL_LINKS),
   ...Object.values(KIT_LINKS),
   "/integrations",
+  "/how-we-work",
+  "/product/cost-dashboard",
   ...Object.values(SECTION_LINKS).flatMap((links) => links.map((l) => l.href)),
 ];

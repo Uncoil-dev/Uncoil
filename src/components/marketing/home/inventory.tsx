@@ -34,7 +34,7 @@ export function Inventory() {
   return (
     <section id="kit" className={`scroll-mt-16 bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="mix-kit-title">
       <div className={WRAP}>
-        <Eyebrow n="04" on="cream">What you get</Eyebrow>
+        <Eyebrow n="05" on="cream">What you get</Eyebrow>
         <div className={`${AFTER_EYEBROW} grid gap-10 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.4fr)] lg:gap-14`}>
           <div>
             <h2 id="mix-kit-title" className={`max-w-[14ch] ${H2}`}>Built for reading agent runs.</h2>

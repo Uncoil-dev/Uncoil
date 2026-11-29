@@ -7,6 +7,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Features
+- The homepage has two more sections and three more quick answers. "After you sign up" shows the cost, alerts and error-group screens with a link to each. "Is this for me?" compares a log file with Uncoil and lists who it suits and who it does not.
 - The homepage has a "Does it work with my stack?" section: pick OpenAI, Anthropic, LangChain / LangGraph, the Vercel AI SDK or OpenTelemetry and see the code that turns tracing on, with a copy button and a link to the full setup.
 - The homepage sections now lead somewhere: each name in the "works with" strip opens its setup page, the four "what you get" cards open their feature or docs page, and the story, fix and setup sections end on a link to read more.
 - Alerts can be sent to a Discord channel. Paste a Discord webhook link under Settings, Integrations; each message names the project, the rule that fired, the failing step and links to the run. A failed run posts once, however many error steps it has.

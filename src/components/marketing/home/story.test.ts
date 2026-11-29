@@ -23,6 +23,8 @@ import { productFeatureSlugs } from "../../../lib/product-features.ts";
 import { integrationGuides } from "../../../lib/integration-guides.ts";
 import { HOME_LINKS, KIT_LINKS } from "./links.ts";
 import { STACKS, langsOf } from "./stacks.ts";
+import { FOR_YOU, NOT_FOR_YOU, SCREENS, SPEND } from "./after-data.ts";
+import { plans } from "../../../lib/pricing-plans.ts";
 
 test("every inventory item has a square 12-cell sprite drawn only in cream and yellow", () => {
   assert.equal(new Set(KIT.map((k) => k.id)).size, KIT.length);
@@ -473,4 +475,11 @@ test("every stack's code uses only calls the SDK READMEs document, and links to 
     for (const name of imported) assert.ok(readme.ts.includes(name), `${s.id}: ${name} is not in the TypeScript README`);
     for (const [call] of (s.code.py ?? "").matchAll(/uncoil\.\w+\(/g)) assert.ok(readme.py.includes(call), `${s.id}: ${call} is not in the Python README`);
   }
+});
+
+test("the fit check quotes the real plan prices and retention, and every screen links to a checked page", () => {
+  for (const p of plans) assert.ok(FOR_YOU.some((l) => l.includes(`$${p.monthly}`)), `${p.name}: price missing`);
+  assert.ok(NOT_FOR_YOU.some((l) => l.includes(plans[plans.length - 1].retention)));
+  for (const s of SCREENS) assert.ok(HOME_LINKS.includes(s.href), `${s.id}: ${s.href} is not a checked homepage link`);
+  assert.equal(SPEND.filter((v) => v === Math.max(...SPEND)).length, 1, "one day stands out");
 });

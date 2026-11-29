@@ -22,13 +22,6 @@ export const FOR_YOU: readonly string[] = [
   "You want the code in the open. It is MIT licensed, on GitHub.",
 ];
 
-export const NOT_FOR_YOU: readonly string[] = [
-  "You need a US region. Uncoil Cloud runs in the EU only for now.",
-  "You need end-to-end EU residency. Queued events pass through a queue in the United States.",
-  `You need traces kept longer than ${team.retention} without an Enterprise plan.`,
-  "You want to monitor servers and databases. Uncoil reads agent runs: model calls, tool calls and retrievals.",
-];
-
 /** The same three questions, answered by a log file and by Uncoil. */
 export const VERSUS: readonly (readonly [string, string, string])[] = [
   ["What you see first", "The last error", "The step that caused it"],

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { FOR_YOU, NOT_FOR_YOU, SCREENS, SPEND, VERSUS } from "./after-data";
+import { FOR_YOU, SCREENS, SPEND, VERSUS } from "./after-data";
 import { Eyebrow } from "./eyebrow";
 import { AFTER_EYEBROW, AFTER_HEADLINE, H2, H3, LABEL, SECTION, WRAP } from "./ui";
 
@@ -74,22 +74,21 @@ export function AfterSignup() {
   );
 }
 
-/** A pixel tick or cross, on the page's own square grid. */
-function Mark({ yes }: { yes: boolean }) {
+/** A pixel tick, on the page's own square grid. */
+function Tick() {
   return (
     <svg viewBox="0 0 7 7" shapeRendering="crispEdges" className="mt-1 size-[21px] shrink-0" aria-hidden="true">
-      {yes ? <path d="M0 3h1v1h1v1h1v-1h1v-1h1v-1h1v-1h1v1h-1v1h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1z" fill="#f4d44d" /> : <path d="M0 0h1v1h1v1h1v1h1v-1h1v-1h1v-1h1v1h-1v1h-1v1h-1v1h1v1h1v1h1v1h-1v-1h-1v-1h-1v-1h-1v1h-1v1h-1v1h-1v-1h1v-1h1v-1h1v-1h-1v-1h-1v-1h-1z" fill="currentColor" />}
+      <path d="M0 3h1v1h1v1h1v-1h1v-1h1v-1h1v-1h1v1h-1v1h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1z" fill="#f4d44d" />
     </svg>
   );
 }
 
-/** An honest fit check: logs against Uncoil on three questions, then who it suits and who it does not. */
 export function ForMe() {
   return (
     <section id="fit" className={`scroll-mt-16 bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="mix-fit-title">
       <div className={WRAP}>
         <Eyebrow n="07" on="cream">Is this for me?</Eyebrow>
-        <h2 id="mix-fit-title" className={`${AFTER_EYEBROW} max-w-[16ch] ${H2}`}>Good for some. Wrong for others.</h2>
+        <h2 id="mix-fit-title" className={`${AFTER_EYEBROW} max-w-[16ch] ${H2}`}>A log file, or the step that broke.</h2>
         <table className={`${AFTER_HEADLINE} w-full border-y-2 border-[#090909] text-left`}>
           <thead className={LABEL}>
             <tr><th scope="col" className="py-3 pr-4 font-normal text-black/55"><span className="sr-only">Question</span></th><th scope="col" className="py-3 pr-4 font-normal text-black/55">A log file</th><th scope="col" className="py-3 font-normal"><span className="bg-[#f4d44d] px-1.5 py-0.5">Uncoil</span></th></tr>
@@ -104,15 +103,11 @@ export function ForMe() {
             ))}
           </tbody>
         </table>
-        <div className="mt-10 grid gap-6 lg:grid-cols-2">
-          {([["For you if", FOR_YOU, true], ["Not for you if", NOT_FOR_YOU, false]] as const).map(([title, lines, yes]) => (
-            <div key={title} className={`border-2 border-[#090909] p-6 md:p-8 ${yes ? "bg-[#090909] text-[#eceae3]" : ""}`}>
-              <h3 className={H3}>{title}</h3>
-              <ul className="mt-6 grid gap-4">
-                {lines.map((l) => <li key={l} className="flex gap-4 text-base leading-7 md:text-lg"><Mark yes={yes} /><span className={yes ? "text-[#eceae3]/90" : "text-black/80"}>{l}</span></li>)}
-              </ul>
-            </div>
-          ))}
+        <div className="mt-10 border-2 border-[#090909] bg-[#090909] p-6 text-[#eceae3] md:p-8">
+          <h3 className={H3}>For you if</h3>
+          <ul className="mt-6 grid gap-x-10 gap-y-4 lg:grid-cols-2">
+            {FOR_YOU.map((l) => <li key={l} className="flex gap-4 text-base leading-7 md:text-lg"><Tick /><span className="text-[#eceae3]/90">{l}</span></li>)}
+          </ul>
         </div>
         <Link href="/how-we-work" className={`mt-6 inline-flex min-h-11 items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`}>How we work, line by line <ArrowRight className="size-3.5" aria-hidden="true" /></Link>
       </div>

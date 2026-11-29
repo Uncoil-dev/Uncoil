@@ -1,6 +1,7 @@
 import { coreAnswers } from "./core";
 import { trackAgentCosts } from "./entries/track-ai-agent-costs";
 import { debugFailingAgentRun } from "./entries/debug-failing-ai-agent-run";
+import { traceRetention } from "./entries/how-long-are-ai-agent-traces-kept";
 import { whatIsAgentObservability } from "./entries/what-is-ai-agent-observability";
 import { findCostliestCall } from "./entries/find-costliest-tool-or-model-call";
 import { addTracingToAgent } from "./entries/add-tracing-to-openai-or-langgraph-agent";
@@ -20,6 +21,7 @@ export const answers: readonly Answer[] = [
   ...coreAnswers,
   trackAgentCosts,
   debugFailingAgentRun,
+  traceRetention,
   whatIsAgentObservability,
   findCostliestCall,
   addTracingToAgent,

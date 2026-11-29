@@ -3,6 +3,7 @@ import { trackAgentCosts } from "./entries/track-ai-agent-costs";
 import { noPerSeatPricing } from "./entries/ai-agent-observability-without-per-seat-pricing";
 import { debugFailingAgentRun } from "./entries/debug-failing-ai-agent-run";
 import { whatIsAgentObservability } from "./entries/what-is-ai-agent-observability";
+import { traceWithoutProxy } from "./entries/trace-llm-calls-without-a-proxy";
 import { findCostliestCall } from "./entries/find-costliest-tool-or-model-call";
 import { addTracingToAgent } from "./entries/add-tracing-to-openai-or-langgraph-agent";
 import { freeOpenSourceMonitoring } from "./entries/free-open-source-ai-agent-monitoring";
@@ -23,6 +24,7 @@ export const answers: readonly Answer[] = [
   noPerSeatPricing,
   debugFailingAgentRun,
   whatIsAgentObservability,
+  traceWithoutProxy,
   findCostliestCall,
   addTracingToAgent,
   freeOpenSourceMonitoring,

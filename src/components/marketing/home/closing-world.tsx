@@ -106,9 +106,9 @@ export function ClosingWorld() {
       </div>
       <div className="mx-auto w-full max-w-[1360px] px-5 pt-10 md:px-10 md:pt-12">
         <p data-clear className={`w-fit text-black/60 ${LABEL}`}>Run passed · {steps} / {steps} · morning · your turn</p>
-        <h2 id="mix-close-title" className={`mt-6 ${HERO}`}>
-          <span data-clear className="block w-fit">Know which step broke.</span>
-          <span data-clear className="block w-fit">Before your users do.</span>
+        <h2 id="mix-close-title" className={`mt-6 ${HERO} max-sm:text-[11.4vw]`}>
+          <span data-clear className="block w-fit text-balance">Know which step broke.</span>
+          <span data-clear className="block w-fit text-balance">Before your users do.</span>
         </h2>
         <p data-clear className={`mt-6 max-w-xl text-balance text-black/80 ${BODY}`}>Every run recorded. When one fails, the step that caused it is marked.</p>
         <div data-clear className="mt-8 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap">
@@ -118,7 +118,7 @@ export function ClosingWorld() {
           <CopyPromptButton wide className={secondary("cream")} />
         </div>
         {/* On phones the copy fills the width, so the scene gets its own room below it. */}
-        <div className="h-[clamp(16rem,46svh,21rem)] md:hidden" aria-hidden="true" />
+        <div className="h-[clamp(19rem,52svh,24rem)] md:hidden" aria-hidden="true" />
       </div>
     </section>
   );

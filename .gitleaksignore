@@ -3,3 +3,4 @@
 6dc81b1384466a8317e7ca955b0e788095e47ff0:src/lib/fix-prompt.test.ts:stripe-access-token:30
 13e978c353bc596bbf6d94fde543931610f7a070:src/lib/redaction.test.ts:jwt:113
 13e978c353bc596bbf6d94fde543931610f7a070:src/lib/redaction.test.ts:private-key:118
+7bf0a8cc2cfd94afbcc4dc615a28a19d255e65f0:src/components/marketing/home/stacks.ts:curl-auth-header:55

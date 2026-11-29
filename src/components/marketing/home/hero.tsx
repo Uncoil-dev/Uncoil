@@ -142,8 +142,10 @@ export function HeroWorld() {
       const edge = (gap0 + 5 - start) / (goal - 8 - start);
       const rx = Math.round(start + track(st.phase, st.local, edge) * (goal - 8 - start));
 
-      // The sun stands clear of the bridge's gantry and the goal flag, and of the copy.
-      const sunSpot = fitSun(px.w, px.h, groundY, NIGHT, px.w * 0.8, [[plankX - 2, gap1 + 2], flagKeepOut(goal)], toBuffer(copy.current, scale, 3));
+      // The sun stands clear of the bridge's gantry and the goal flag, and of the copy. The gantry's
+      // keep-out starts where the robot's "!" bubble can reach, so the disc never meets the bubble
+      // or the numbered sign that hangs beside it.
+      const sunSpot = fitSun(px.w, px.h, groundY, NIGHT, px.w * 0.8, [[gap0 - 9, gap1 + 2], flagKeepOut(goal)], toBuffer(copy.current, scale, 3));
       const sunX = sunSpot.cx / px.w;
       // No star ever sits behind a word, and the far ridge never climbs into the copy: if it
       // would, the hills are drawn a little lower.

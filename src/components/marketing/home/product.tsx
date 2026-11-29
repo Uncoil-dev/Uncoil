@@ -144,7 +144,8 @@ export function Product() {
             ))}
           </div>
           <div id="trace-panel" role="tabpanel" aria-labelledby={`trace-tab-${view}`} className="grid grid-cols-[minmax(0,1fr)]">
-            <div className={`min-w-0 [grid-area:1/1] ${view === 0 ? "" : "invisible"}`}>
+            {/* On phones the trace gives up its height while the log is read, so the log has no gap above it. */}
+            <div className={`min-w-0 [grid-area:1/1] ${view === 0 ? "" : "invisible max-md:hidden"}`}>
               <TraceWindow key={c.id} c={c} />
             </div>
             <div className={`min-w-0 [grid-area:1/1] ${view === 1 ? "" : "invisible"}`}>

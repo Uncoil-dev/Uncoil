@@ -12,7 +12,7 @@ test.describe("lead capture", () => {
     const leadResponse = page.waitForResponse((response) => response.url().includes("/api/leads"));
     await page.getByRole("button", { name: "Send request" }).click();
     expect((await leadResponse).status()).toBe(200);
-    await expect(page.getByText("Request received")).toBeVisible();
+    await expect(page.getByRole("status")).toContainText("Request received");
   });
 
   test("accepts the honeypot without creating a visible error", async ({ request }) => {

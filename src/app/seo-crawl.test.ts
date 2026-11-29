@@ -7,6 +7,8 @@ import robots from "./robots";
 import sitemap from "./(frontend)/sitemap";
 import nextConfig from "../../next.config";
 import { useCases } from "@/lib/use-cases";
+import { metadata as cliLoginMetadata } from "./(frontend)/cli/login/layout";
+import { generateMetadata as shareMetadata } from "./(frontend)/share/[token]/page";
 
 const BASE = "https://www.uncoil.dev";
 
@@ -17,9 +19,12 @@ function disallowed(): string[] {
   return Array.isArray(d) ? d : [d];
 }
 
-describe("robots.txt", () => {
-  it("blocks shared traces and the CLI login page", () => {
-    expect(disallowed()).toEqual(expect.arrayContaining(["/share/", "/cli/login"]));
+describe("utility routes outside robots.txt", () => {
+  it("serve noindex so crawlers can read the tag", async () => {
+    expect(cliLoginMetadata.robots).toMatchObject({ index: false });
+    const share = await shareMetadata({ params: Promise.resolve({ token: "missing" }) });
+    expect(share.robots).toMatchObject({ index: false });
+    expect(disallowed()).not.toContain("/share/");
   });
 });
 

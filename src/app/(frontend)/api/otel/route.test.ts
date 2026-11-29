@@ -82,3 +82,17 @@ test("a root span with status code 2 is stored as error", async () => {
 
   assert.deepEqual(g.__sent.map((event) => event.data.spanType), ["error"]);
 });
+
+test("the request model wins over gen_ai.system in either attribute order", async () => {
+  const system = { key: "gen_ai.system", value: { stringValue: "openai" } };
+  const model = { key: "gen_ai.request.model", value: { stringValue: "gpt-4o" } };
+  const input = { key: "ai.input", value: { stringValue: "hi" } };
+  await exportSpans([
+    span({ spanId: "a", parentSpanId: "root", kind: 3, attributes: [system, model, input] }),
+    span({ spanId: "b", parentSpanId: "root", kind: 3, attributes: [model, system, input] }),
+    span({ spanId: "c", parentSpanId: "root", kind: 3, attributes: [system, input] }),
+    span({ spanId: "root" }),
+  ]);
+
+  assert.deepEqual(g.__sent.slice(0, 3).map((event) => event.data.modelId), ["gpt-4o", "gpt-4o", "openai"]);
+});

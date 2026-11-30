@@ -325,6 +325,14 @@ const REQUEST_TIMEOUT_MS = 10_000;
 /** Most spans one client keeps in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
 export const MAX_IN_FLIGHT_SPANS = 1_000;
 
+/** Delay before the single ingest retry: Retry-After as seconds or an HTTP date, defaulting to 1s and capped at 5s. */
+function retryAfterMs(header: string | null): number {
+  const value = header?.trim();
+  let seconds = value ? Number(value) : NaN;
+  if (value && Number.isNaN(seconds)) seconds = (Date.parse(value) - Date.now()) / 1000;
+  return Math.min(Number.isFinite(seconds) ? Math.max(seconds, 0) : 1, 5) * 1000;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -588,8 +596,7 @@ export class UncoilClient {
       const send = fetchOnce().then(async (response) => {
         // A 503 means storage is briefly unavailable and the route asks for a retry; a 502 or 504 is a gateway hiccup in front of it. Try once more after Retry-After (at most 5s).
         if (response.status === 502 || response.status === 503 || response.status === 504) {
-          const retryAfter = Number(response.headers.get("Retry-After") ?? 1);
-          await sleep(Math.min(Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter : 1, 5) * 1000);
+          await sleep(retryAfterMs(response.headers.get("Retry-After")));
           response = await doFetch();
         }
         return this.checkIngestResponse(response);

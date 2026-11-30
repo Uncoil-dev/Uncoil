@@ -162,6 +162,20 @@ describe("clear errors", () => {
       expect(seen).toHaveLength(0);
     }
   });
+  it("waits for a Retry-After given as an HTTP date before retrying", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    const statuses = [503, 202];
+    const fetchMock = vi.fn(async () => new Response("{}", { status: statuses.shift(), headers: { "Retry-After": "Thu, 01 Jan 2026 00:00:03 GMT" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new UncoilClient({ apiKey: KEY });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
   it("retries a span once when the connection drops before a response", async () => {
     let calls = 0;
     const fetchMock = vi.fn(async () => {

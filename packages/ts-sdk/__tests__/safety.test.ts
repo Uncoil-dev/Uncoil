@@ -98,6 +98,19 @@ describe("clear errors", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(seen).toHaveLength(0);
   });
+  it("retries a span once when a gateway answers 502 or 504", async () => {
+    for (const status of [502, 504]) {
+      const statuses = [status, 202];
+      const fetchMock = vi.fn(async () => new Response("", { status: statuses.shift() }));
+      vi.stubGlobal("fetch", fetchMock);
+      const seen: UncoilError[] = [];
+      const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
+      await client.ingest({ spanType: "llm_call", runId: "r1" });
+      await client.flush(5_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(seen).toHaveLength(0);
+    }
+  });
   it("reports an unreachable network without throwing", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
     const seen: UncoilError[] = [];

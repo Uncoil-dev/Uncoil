@@ -7,6 +7,7 @@ import { ControlExplorer } from "@/components/marketing/company/control-explorer
 
 import { RedactionDemo } from "@/components/marketing/company/redaction-demo";
 import { DataLedger, DeletionPromise } from "@/components/marketing/company/data-ledger";
+import { dataPlaceSummary } from "@/lib/data-locations";
 export const metadata = pageMetadata({ title: "Security and EU data residency for AI agent traces", description: "How Uncoil protects AI agent traces and prompts: encryption in transit and at rest, project isolation, access controls, EU data residency and redaction.", path: "/security" });
 
 const faqs = [
@@ -33,6 +34,8 @@ const path = [
   ["Queue", "Inngest Cloud processes queued span events in the United States, which is why we do not claim end-to-end EU residency."],
   ["Storage", "Accounts in Convex and cache in Redis sit in Ireland. Traces go to our own ClickHouse database on a server in Frankfurt, Germany, scoped to the project that owns the key."],
 ] as const;
+
+const places = dataPlaceSummary();
 
 export default function SecurityPage() {
   return (
@@ -94,10 +97,10 @@ export default function SecurityPage() {
       <DarkBand id="data">
         <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
           <div>
-            <Eyebrow>Where your data lives / {6} places</Eyebrow>
+            <Eyebrow>Where your data lives / {places.total} places</Eyebrow>
             <SectionTitle>Every place your data sits. Named.</SectionTitle>
           </div>
-          <p className="max-w-sm text-base leading-7 text-white/65">Account data, cache and backups are in the EU. Two places are outside it, and the table says which.</p>
+          <p className="max-w-sm text-base leading-7 text-white/65">Account data, cache and backups are in the EU. {places.outsideEuWord} {places.outsideEu === 1 ? "place is" : "places are"} outside it, and the table says which.</p>
         </div>
         <DataLedger />
       </DarkBand>

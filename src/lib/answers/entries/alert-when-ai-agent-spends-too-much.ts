@@ -22,7 +22,6 @@ export const alertOnAgentSpend: Answer = {
   link: { href: "/docs/alerts", label: "Read the alerts docs" },
   related: [
     { href: "/docs/costs", label: "Track model cost" },
-    { href: "/glossary/alert-rule", label: "What is an alert rule?" },
     { href: "/pricing", label: "Pricing" },
   ],
 };

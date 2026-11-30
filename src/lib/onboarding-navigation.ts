@@ -1,4 +1,5 @@
 import { hasOneTimeApiKey } from "@/lib/onboarding-client-state";
+import { isSetupCheckRun } from "@/lib/onboarding-runs";
 
 const PROJECT_ID_STORAGE_KEY = "uncoil.onboarding.projectId";
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
@@ -44,8 +45,14 @@ export function getOnboardingHref(projectId?: string) {
 }
 
 /** Where "Continue setup" goes for a project's saved onboarding step. The old waiting page folds into the install step. */
-export function continueSetupHref(projectId: string, step: string | null | undefined) {
+export function continueSetupHref(
+  projectId: string,
+  step: string | null | undefined,
+  runIds: readonly string[] = [],
+) {
   if (!projectId) return "/onboarding/project";
+  // A real run means setup is done, whatever step was saved; setup-check runs do not count.
+  if (runIds.some((runId) => !isSetupCheckRun(runId))) return `/dashboard/${projectId}`;
   if (step === "api-key") return "/onboarding/api-key";
   if (step === "install" || step === "waiting") return "/onboarding/install";
   return `/dashboard/${projectId}/quickstart`;

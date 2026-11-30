@@ -69,10 +69,11 @@ export const promoteTraceToDataset = mutation({
     const dataset = await ctx.db.get(args.datasetId);
     if (!dataset || dataset.projectId !== args.projectId || !canAccessDataset(dataset, identity)) throw new Error("Dataset not found or access denied");
     if (!args.input.trim() || !args.traceId.trim()) throw new Error("Trace and input are required");
-    const existing = await ctx.db.query("datasetItems").withIndex("by_datasetId", (q) => q.eq("datasetId", args.datasetId)).filter((q) => q.eq(q.field("traceId"), args.traceId.trim())).first();
+    const traceId = args.traceId.trim();
+    const existing = await ctx.db.query("datasetItems").withIndex("by_datasetId_and_traceId", (q) => q.eq("datasetId", args.datasetId).eq("traceId", traceId)).first();
     if (existing) return existing._id;
     await ctx.db.patch(args.datasetId, { updatedAt: Date.now(), version: (dataset.version ?? 1) + 1 });
-    return ctx.db.insert("datasetItems", { projectId: args.projectId, datasetId: args.datasetId, traceId: args.traceId.trim(), input: args.input.trim(), expectedOutput: args.expectedOutput?.trim() || undefined, metadata: args.metadata, createdAt: Date.now() });
+    return ctx.db.insert("datasetItems", { projectId: args.projectId, datasetId: args.datasetId, traceId, input: args.input.trim(), expectedOutput: args.expectedOutput?.trim() || undefined, metadata: args.metadata, createdAt: Date.now() });
   },
 });
 

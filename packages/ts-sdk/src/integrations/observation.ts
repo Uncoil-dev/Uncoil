@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import {
   UncoilClient,
   currentTraceContext,
@@ -7,6 +6,11 @@ import {
   integrationPayload,
   type SpanData,
 } from "../index";
+/** Web Crypto is available on Node 19+, edge runtimes and Workers, so no Node-only import is needed. */
+function randomUUID(): string {
+  return globalThis.crypto.randomUUID();
+}
+
 export type IntegrationOptions = {
   client?: UncoilClient;
   name?: string;
@@ -20,6 +24,13 @@ export type IntegrationOptions = {
     usage: Record<string, unknown>;
   }) => number;
 };
+/** Read `name` or `message` from an Error or a plain error-shaped object, so serialized provider errors do not become "[object Object]". */
+function errorField(error: unknown, key: "name" | "message"): string | undefined {
+  if (error === null || typeof error !== "object") return undefined;
+  const value = (error as Record<string, unknown>)[key];
+  return typeof value === "string" && value ? value : undefined;
+}
+
 export function observation(
   provider: string,
   model: string,
@@ -104,15 +115,11 @@ export function observation(
       if (error !== undefined || cancelled) {
         data.errorType = cancelled
           ? "AbortError"
-          : error instanceof Error
-            ? error.name
-            : "Error";
+          : errorField(error, "name") ?? "Error";
         data.errorMessage = integrationPayload(
           cancelled
             ? "Stream cancelled before completion"
-            : error instanceof Error
-              ? error.message
-              : String(error),
+            : (errorField(error, "message") ?? String(error)),
         );
       }
       data.metadata = { ...data.metadata, cancelled };

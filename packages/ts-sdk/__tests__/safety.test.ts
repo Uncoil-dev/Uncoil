@@ -311,6 +311,15 @@ describe("templates", () => {
   });
 });
 
+describe("package README", () => {
+  it("passes only real span types to client.ingest", () => {
+    const readme = readFileSync(join(__dirname, "..", "README.md"), "utf8");
+    const used = [...readme.matchAll(/ingest\(\{\s*spanType:\s*["'](\w+)["']/g)].map((match) => match[1]);
+    expect(used.length).toBeGreaterThan(0);
+    expect(used.filter((type) => !["llm_call", "tool_call", "decision", "run_end", "error"].includes(type))).toEqual([]);
+  });
+});
+
 describe("unserialisable metadata", () => {
   it("still sends the span when metadata holds a BigInt or a circular object", async () => {
     mockFetch();

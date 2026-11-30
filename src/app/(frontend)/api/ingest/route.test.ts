@@ -50,6 +50,12 @@ describe("POST /api/ingest rejections", () => {
     expect((await res.json()).error).toMatch(/must be valid JSON/);
   });
 
+  it("422 says the body is empty instead of blaming JSON syntax", async () => {
+    const res = await call("  ");
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/Empty request body/);
+  });
+
   it("401 points to the API keys page for a missing or unknown key", async () => {
     const missing = await call(JSON.stringify(span), {});
     expect(missing.status).toBe(401);
@@ -75,6 +81,14 @@ describe("POST /api/ingest rejections", () => {
     const body = await res.json();
     expect(body.code).toBe("rate_limit_exceeded");
     expect(body.error).toMatch(/Wait 42 seconds/);
+  });
+
+  it("422 names the field when nesting is too deep to serialize instead of a server error", async () => {
+    const depth = 100_000;
+    const nested = "[".repeat(depth) + "]".repeat(depth);
+    const res = await call(`{"spanId":"s1","runId":"r1","spanType":"llm_call","createdAt":"${span.createdAt}","latencyMs":10,"input":${nested}}`);
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/input is nested too deeply/);
   });
 
   it("202 accepts a valid span", async () => {

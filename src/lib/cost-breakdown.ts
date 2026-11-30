@@ -15,12 +15,14 @@ const bucketStart = (bucket: string) => Date.parse(bucket.includes("T") ? bucket
  */
 export function stackSeries(rows: CostSeriesRow[], bucketSeconds: number, range: { from: number; to: number }, top = 5): StackedSeries {
   const bucketMs = bucketSeconds * 1000;
+  rows = rows.map((row) => (Number.isFinite(row.costUsd) ? row : { ...row, costUsd: 0 }));
   const totals = new Map<string, number>();
   for (const row of rows) totals.set(row.model || NO_MODEL, (totals.get(row.model || NO_MODEL) ?? 0) + row.costUsd);
   const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([model]) => model);
   const named = ranked.slice(0, top);
   const hasOther = ranked.length > top;
-  const models = hasOther ? [...named, OTHER_MODELS] : named;
+  const otherLabel = named.includes(OTHER_MODELS) ? `${OTHER_MODELS} (grouped)` : OTHER_MODELS;
+  const models = hasOther ? [...named, otherLabel] : named;
   const index = new Map(named.map((model, position) => [model, position]));
   const byStart = new Map<number, number[]>();
   const starts = new Set<number>();
@@ -50,6 +52,18 @@ export function cumulative(values: number[]) {
 export function changePercent(current: number, previous: number) {
   if (!(previous > 0)) return null;
   return ((current - previous) / previous) * 100;
+}
+
+/**
+ * Dollar amount with precision that shrinks as the value grows. The tier is picked from the rounded value, so an
+ * amount just under a boundary (0.99999, 0.0099999) prints as "$1.00" / "$0.0100" rather than a longer "$1.0000".
+ */
+export function formatCostUsd(value: number) {
+  if (!value || !Number.isFinite(value)) return "$0.00";
+  if (value >= 99.995) return `$${value.toLocaleString("en", { maximumFractionDigits: 0 })}`;
+  if (value >= 0.99995) return `$${value.toFixed(2)}`;
+  if (value >= 0.0099995) return `$${value.toFixed(4)}`;
+  return `$${value.toFixed(6)}`;
 }
 
 /** Dollars per thousand tokens, or null when no tokens were recorded. */

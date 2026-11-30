@@ -57,6 +57,8 @@ def run_agent(task):
 ## 4. View your Traces
 
 Once your agent runs, traces appear on the [Tracing](/dashboard/${projectId}/tracing) page within a minute.
+
+Read the [full quickstart](https://www.uncoil.dev/docs/quickstart) for every setup path.
     `,
   },
   sdk_python: {
@@ -97,6 +99,8 @@ tool_call(
 \`\`\`
 
 Both also accept \`tags\` and \`metadata\`; \`llm_call\` takes \`input_tokens\` and \`output_tokens\` too.
+
+See the [full Python guide](https://www.uncoil.dev/docs/python) for every option.
     `,
   },
   sdk_ts: {
@@ -124,6 +128,8 @@ async function main() {
   await runAgent("support request");
 }
 \`\`\`
+
+See the [full TypeScript guide](https://www.uncoil.dev/docs/typescript) for every option.
     `,
   },
   observability: {
@@ -144,6 +150,8 @@ Send each partial as a span with \`isStreamChunk: true\`, an increasing \`stream
 ## Privacy and retention
 
 Obvious secrets are removed from inputs and outputs by default. Data older than your plan keeps (Free 7 days, Pro 30, Team 90) is removed every day by a built-in schedule. You can also run it with \`POST /api/retention\` and the \`x-retention-secret\` header; set \`UNCOIL_RETENTION_SECRET\` in the deployment environment.
+
+See the [full observability guide](https://www.uncoil.dev/docs/observability) for details.
     `,
   },
   };
@@ -217,7 +225,7 @@ export function DocsViewer() {
                 href?.startsWith("/") ? (
                   <Link href={href}>{children}</Link>
                 ) : (
-                  <a href={href} {...props}>
+                  <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
                     {children}
                   </a>
                 ),

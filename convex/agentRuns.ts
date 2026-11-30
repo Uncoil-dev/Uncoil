@@ -423,6 +423,12 @@ export const getProjectOnboardingState = query({
         break;
       }
     }
+    // Recent run ids let the client tell real runs from setup-check runs.
+    const recentRuns = await ctx.db
+      .query("agentRuns")
+      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
+      .order("desc")
+      .take(20);
 
     return {
       projectId: project._id,
@@ -434,6 +440,7 @@ export const getProjectOnboardingState = query({
       onboardingSdk: project.onboardingSdk ?? null,
       hasReceivedFirstSpan: firstRun !== null,
       firstRunId: firstRun?.runId ?? null,
+      recentRunIds: recentRuns.map((run) => run.runId),
       firstSpanAt: firstRun?.createdAt ?? firstRun?.startedAt ?? null,
     };
   },

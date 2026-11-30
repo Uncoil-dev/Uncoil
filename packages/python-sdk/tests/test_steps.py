@@ -210,6 +210,17 @@ def test_bad_token_and_cost_values_are_omitted_without_raising(client):
     assert [e.code for e in errors] == ["bad_number"]
 
 
+def test_public_entry_points_are_fully_annotated():
+    import inspect
+    names = ["span", "llm_call", "tool_call", "langgraph_callback", "init", "uninit", "wrap_openai", "wrap_anthropic"]
+    for name in names:
+        func = getattr(uncoil, name)
+        signature = inspect.signature(func)
+        assert signature.return_annotation is not inspect.Signature.empty, f"{name} has no return annotation"
+        for param in signature.parameters.values():
+            assert param.annotation is not inspect.Parameter.empty, f"{name}({param.name}) has no annotation"
+
+
 @pytest.mark.parametrize("exit_signal", [KeyboardInterrupt, GeneratorExit])
 def test_interrupted_root_step_is_not_recorded_as_a_failed_run(client, capsys, exit_signal):
     with pytest.raises(exit_signal):

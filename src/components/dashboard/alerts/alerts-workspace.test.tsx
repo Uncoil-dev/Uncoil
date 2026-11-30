@@ -9,6 +9,7 @@ vi.mock("convex/react", () => ({
   useMutation: () => async () => null,
 }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: null }) } }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }), usePathname: () => "/dashboard/p1/alerts", useSearchParams: () => new URLSearchParams() }));
 
 const { default: AlertsPage } = await import("../../../app/(frontend)/dashboard/[projectId]/alerts/page");
 
@@ -29,5 +30,20 @@ describe("alerts page", () => {
     const html = await renderAlerts({ view: "create" });
     expect(html).not.toContain('aria-label="New alert rule"');
     expect(html).toContain("Get told by email or Slack");
+  });
+});
+
+describe("alert rule filters", () => {
+  const rules = [
+    { name: "Error rate", status: "firing" as const, tags: ["api"], environment: "prod" },
+    { name: "Daily spend", status: "ok" as const, tags: [], environment: null },
+  ];
+
+  it("lists every rule again after a search with no matches is cleared", async () => {
+    const { filterRules, NO_FILTERS, NoRulesMatch } = await import("./alerts-workspace");
+    const searched = { ...NO_FILTERS, query: "zzz" };
+    expect(filterRules(rules, searched)).toEqual([]);
+    expect(renderToStaticMarkup(NoRulesMatch({ onClear: () => {} }))).toContain("Clear filters");
+    expect(filterRules(rules, NO_FILTERS)).toHaveLength(2);
   });
 });

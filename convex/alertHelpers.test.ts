@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
+import { budgetSlackPayload, runAlertSlackPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
 import { describeBreach, metricAt, metricSeries } from "./alertMetrics.ts";
 
 type Run = Parameters<typeof metricAt>[0][number];
@@ -36,11 +36,44 @@ test("slackEscape escapes the three mrkdwn characters", () => {
 
 test("slackPayload builds heading, escaped body and button per event", () => {
   const fired = slackPayload(info);
-  assert.equal(fired.text, ":rotating_light: Alert: Errors &lt;prod&gt; &amp; co. Too many <failures> & more");
+  assert.equal(fired.text, ":rotating_light: Alert: Errors &lt;prod&gt; &amp; co. Too many &lt;failures&gt; &amp; more");
   assert.equal(fired.blocks[0].text?.text, "*:rotating_light: Alert: Errors &lt;prod&gt; &amp; co*\nToo many &lt;failures&gt; &amp; more");
   assert.equal(fired.blocks[1].elements?.[0].url, info.dashboardUrl);
   assert.match(slackPayload({ ...info, event: "alert.resolved" }).text, /^:white_check_mark: Back to normal: /);
   assert.match(slackPayload({ ...info, event: "alert.test" }).text, /^:test_tube: Test message: /);
+});
+
+test("slackPayload keeps a channel mention in the message from being parsed", () => {
+  assert.doesNotMatch(slackPayload({ ...info, message: "<!channel> spend is up" }).text, /<!channel>/);
+});
+
+test("budgetSlackPayload escapes the budget name in the message", () => {
+  const payload = budgetSlackPayload("over", "Budget passed", "<!here> Team & Co passed $50");
+  assert.equal(payload.text, ":rotating_light: *Budget passed*\n&lt;!here&gt; Team &amp; Co passed $50");
+  assert.match(budgetSlackPayload("warning", "Budget warning", "x").text, /^:warning: /);
+});
+
+test("slackPayload trims a long message so the section block stays within Slack's 3000 character limit", () => {
+  const payload = slackPayload({ ...info, message: "x".repeat(5000) });
+  const section = payload.blocks[0] as { text: { text: string } };
+  assert.ok(section.text.text.length <= 3000);
+  assert.ok(section.text.text.endsWith("…"));
+  assert.ok(section.text.text.startsWith("*:rotating_light: Alert: Errors &lt;prod&gt; &amp; co*"));
+});
+
+test("slackPayload trims before escaping so an escape sequence is never cut in half", () => {
+  const payload = slackPayload({ ...info, message: "<".repeat(5000) });
+  const text = (payload.blocks[0] as { text: { text: string } }).text.text;
+  assert.ok(text.length <= 3000);
+  const body = text.split("\n")[1];
+  assert.match(body, /^(&lt;)+…$/);
+});
+
+test("a failed-run Slack message from a long agent error stays within one section block", () => {
+  const payload = runAlertSlackPayload({ label: "run failed", message: "<&".repeat(3000), runUrl: "https://www.uncoil.dev/dashboard/p/runs/r" });
+  const text = (payload.blocks[0] as { text: { text: string } }).text.text;
+  assert.ok(text.length <= 3000);
+  assert.match(text.split("\n")[1], /^(&lt;&amp;)+(&lt;)?…$/);
 });
 
 test("slackPayload throws on an unknown event", () => {
@@ -94,6 +127,11 @@ test("metricAt filters by environment and rounds cost", () => {
   assert.equal(metricAt(runs, "cost_usd", 60, AT), 5.33);
 });
 
+test("metricAt ignores non-finite run costs so one bad run cannot hide a cost breach", () => {
+  const runs = [run({ totalCostUsd: 4 }), run({ totalCostUsd: Number.NaN }), run({ totalCostUsd: 2 })];
+  assert.equal(metricAt(runs, "cost_usd", 60, AT), 6);
+});
+
 test("metricAt computes p95 duration and skips unfinished or negative runs", () => {
   const runs = Array.from({ length: 20 }, (_, i) =>
     run({ startedAt: minutesAgo(10), finishedAt: new Date(AT - 10 * 60_000 + (i + 1) * 1000).toISOString() }),
@@ -120,8 +158,9 @@ test("describeBreach words each metric and window", () => {
   const base = { name: "Rule", threshold: 3, windowMinutes: 60 };
   assert.equal(describeBreach({ ...base, metric: "failed_runs" }, 4), "Rule: 4 failed runs in the last hour (limit 3).");
   assert.equal(describeBreach({ ...base, metric: "cost_usd", windowMinutes: 1440 }, 1.5), "Rule: $1.50 spent in the last day (limit $3).");
-  assert.equal(describeBreach({ ...base, metric: "failed_runs", windowMinutes: 15 }, 1), "Rule: 1 failed runs in the last 15 min (limit 3).");
+  assert.equal(describeBreach({ ...base, metric: "failed_runs", windowMinutes: 15 }, 1), "Rule: 1 failed run in the last 15 min (limit 3).");
   assert.equal(describeBreach({ ...base, metric: "slow_p95_seconds" }, 12.5), "Rule: slowest 5% of runs took 12.5s (limit 3s).");
   assert.equal(describeBreach({ ...base, metric: "minutes_without_runs" }, 30), "Rule: no runs for 30 minutes (limit 3).");
+  assert.equal(describeBreach({ ...base, metric: "minutes_without_runs" }, 1), "Rule: no runs for 1 minute (limit 3).");
   assert.equal(describeBreach({ ...base, metric: "mystery" as never }, 9), "Rule: no runs for 9 minutes (limit 3).");
 });

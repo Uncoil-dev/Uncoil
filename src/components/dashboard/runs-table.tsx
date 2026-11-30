@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
+import { parsePageIndexParam, startedAtAfterForDays } from "@/lib/runs-url-params";
 import {
   Table,
   TableBody,
@@ -26,6 +27,7 @@ import type { SavedRunView } from "./dashboard-contracts";
 import { FilterBuilder, type FilterCondition, type FilterColumnDef } from "./filter-builder";
 import { ColumnVisibilityMenu, useColumnVisibility, type ColumnVisibilityDef } from "./column-visibility-menu";
 import { EmptyState } from "./empty/empty-state";
+import { downloadFile, runsToCsv, parseRunStatusFilter } from"./tracing/format";
 import { SampleRuns } from "./empty/samples";
 
 const RUNS_TABLE_COLUMNS: ColumnVisibilityDef[] = [
@@ -58,7 +60,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
-  const [statusFilter, setStatusFilter] = useState<string>(() => searchParams.get("status") ?? "all");
+  const [statusFilter, setStatusFilter] = useState<string>(() => parseRunStatusFilter(searchParams.get("status")));
   const [sort, setSort] = useState(() => searchParams.get("sort") ?? "newest");
   const [modelFilter, setModelFilter] = useState(() => searchParams.get("model") ?? "");
   const [sessionFilter, setSessionFilter] = useState(() => searchParams.get("session") ?? "");
@@ -67,7 +69,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
   const [minCost, setMinCost] = useState(() => searchParams.get("minCost") ?? "");
   const [minSpans, setMinSpans] = useState(() => searchParams.get("minSpans") ?? "");
   const [days, setDays] = useState(() => searchParams.get("days") ?? "30");
-  const [startedAtAfter, setStartedAtAfter] = useState(() => new Date(Date.now() - Math.max(1, Number(searchParams.get("days") ?? "30")) * 86400000).toISOString());
+  const [startedAtAfter, setStartedAtAfter] = useState(() => startedAtAfterForDays(searchParams.get("days")));
   const [selectedRunIds, setSelectedRunIds] = useState<Set<string>>(new Set());
 
   // Adapts the FilterBuilder's generic condition list onto the individual
@@ -109,7 +111,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
     });
   }
   const initialPageSize = [10, 25, 50].includes(Number(searchParams.get("limit"))) ? Number(searchParams.get("limit")) : 10;
-  const initialPageIndex = Math.max(0, Number(searchParams.get("page") || "1") - 1);
+  const initialPageIndex = parsePageIndexParam(searchParams.get("page"));
   const [pageSize, setPageSize] = useState(initialPageSize);
   const [pageIndex, setPageIndex] = useState(initialPageIndex);
   const [pendingNextPage, setPendingNextPage] = useState(false);
@@ -248,8 +250,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
     setMinCost(view.minCost);
     setMinSpans(view.minSpans);
     setDays(view.days ?? "30");
-    // eslint-disable-next-line react-hooks/purity
-    setStartedAtAfter(new Date(Date.now() - Math.max(1, Number(view.days ?? "30")) * 86400000).toISOString());
+    setStartedAtAfter(startedAtAfterForDays(view.days));
     setPageSize(view.limit);
     setPageIndex(0);
     updateQuery({ q: view.q, status: view.status, sort: view.sort, model: view.model, session: view.session, environment: view.environment, release: view.release, minCost: view.minCost, minSpans: view.minSpans, days: view.days ?? "30", page: 1, limit: view.limit });
@@ -356,18 +357,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
 
   function exportSelectedRuns() {
     const selected = visibleRuns.filter((run) => selectedRunIds.has(run._id));
-    const escapeCsv = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
-    const rows = [
-      ["run_id", "status", "model", "session_id", "spans", "cost_usd", "started_at"],
-      ...selected.map((run) => [run.runId, run.status, run.primaryModel ?? "", run.sessionId ?? "", run.spanCount, run.totalCostUsd, run.startedAt]),
-    ];
-    const csv = rows.map((row) => row.map((value) => escapeCsv(value)).join(",")).join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `uncoil-runs-${new Date().toISOString().slice(0, 10)}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    downloadFile(`uncoil-runs-${new Date().toISOString().slice(0, 10)}.csv`, runsToCsv(selected), "text/csv;charset=utf-8");
   }
 
   return (

@@ -45,7 +45,7 @@ export const SNIPPETS: Record<Lang, { install: string; doctor: string; code: str
 uncoil.init()  # reads UNCOIL_API_KEY, traces OpenAI, Anthropic and LangChain
 
 # Your agent code stays as it is. Run it once to send your first trace.
-# To record your own steps instead: https://www.uncoil.dev/docs/quickstart`,
+# To record your own steps instead: https://www.uncoil.dev/docs/python`,
   },
   typescript: {
     install: "npm install @uncoil.dev/sdk",

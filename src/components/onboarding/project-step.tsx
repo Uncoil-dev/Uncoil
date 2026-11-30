@@ -7,7 +7,7 @@ import { api } from "convex/_generated/api";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { captureAnalytics } from "@/lib/analytics";
-import { projectCreateError } from "@/lib/project-errors";
+import { MAX_PROJECT_NAME_LENGTH, projectCreateError, projectNameError } from "@/lib/project-errors";
 
 import { OnboardingHeader } from "@/components/onboarding/onboarding-shell";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
@@ -49,7 +49,12 @@ export function ProjectStep() {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = name.trim();
-    if (!trimmed || isCreating) return;
+    if (isCreating) return;
+    const nameProblem = projectNameError(trimmed);
+    if (nameProblem) {
+      setError(nameProblem);
+      return;
+    }
 
     if (!isSessionPending && !session) {
       router.push("/sign-in");
@@ -133,6 +138,7 @@ export function ProjectStep() {
         id="project-name"
         value={name}
         autoFocus
+        maxLength={MAX_PROJECT_NAME_LENGTH}
         onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => { setName(event.target.value); publishOnboardingDraft({ name: event.target.value }); }}
         placeholder="research-agent-prod"

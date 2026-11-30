@@ -6,6 +6,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
+import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
 
 const runStatusValidator = v.union(
   v.literal("running"),
@@ -259,8 +260,16 @@ export const getRunsPageByProject = query({
       };
     }
 
+    // Runs past the plan's history window stay hidden even before the daily purge removes them.
+    const days = effectiveRetentionDays(project.planTier, project.retentionDays);
+    const now = Date.now();
+    const withinWindow = <T extends { page: { createdAt?: string; startedAt: string }[] }>(result: T): T => ({
+      ...result,
+      page: result.page.filter((run) => isWithinRetention(run, days, now)),
+    });
+
     if (status !== "all") {
-      return await ctx.db
+      return withinWindow(await ctx.db
         .query("agentRuns")
         .withIndex("by_projectId_status", (q) =>
           q.eq("projectId", projectId).eq("status", status),
@@ -275,10 +284,10 @@ export const getRunsPageByProject = query({
           ...(minSpanCount !== undefined ? [q.gte(q.field("spanCount"), minSpanCount)] : []),
         ))
         .order("desc")
-        .paginate(paginationOpts);
+        .paginate(paginationOpts));
     }
 
-    return await ctx.db
+    return withinWindow(await ctx.db
       .query("agentRuns")
       .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
       .filter((q) => q.and(
@@ -291,7 +300,7 @@ export const getRunsPageByProject = query({
         ...(minSpanCount !== undefined ? [q.gte(q.field("spanCount"), minSpanCount)] : []),
       ))
       .order("desc")
-      .paginate(paginationOpts);
+      .paginate(paginationOpts));
   },
 });
 

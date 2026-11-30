@@ -21,6 +21,21 @@ test("onboarding state ignores setup-check runs when finding the first agent run
   expect(await owner.query(api.agentRuns.getProjectOnboardingState, { projectId })).toMatchObject({ hasReceivedFirstSpan: true, firstRunId: "run_real" });
 });
 
+test("run list hides runs older than the plan window, including right after a downgrade", async () => {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash", apiKeyStatus: "active", planTier: "pro" }));
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  for (const [runId, days] of [["recent", 2], ["twenty", 20], ["fifty", 50]] as const) {
+    await t.run((ctx) => ctx.db.insert("agentRuns", { runId, status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: daysAgo(days), createdAt: daysAgo(days), projectId }));
+  }
+  const list = async () => (await owner.query(api.agentRuns.getRunsPageByProject, { projectId, status: "all", paginationOpts: { numItems: 10, cursor: null } })).page.map((run) => run.runId).sort();
+
+  expect(await list()).toEqual(["recent", "twenty"]);
+  await t.run((ctx) => ctx.db.patch(projectId, { planTier: "free" }));
+  expect(await list()).toEqual(["recent"]);
+});
+
 test("a run takes its session id from the first span that carries one", async () => {
   const t = convexTest(schema, modules);
   const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash", apiKeyStatus: "active" }));

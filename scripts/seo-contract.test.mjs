@@ -135,3 +135,14 @@ test("the retired glossary redirects to live pages and nothing links to it", () 
     assert.doesNotMatch(read(file), /\/glossary/, `${file} still links the glossary`);
   }
 });
+
+test("blog redirects land on published posts", () => {
+  const config = read("next.config.ts");
+  const targets = [...config.matchAll(/destination: "\/blog\/([a-z0-9-]+)"/g)].map((m) => m[1]);
+  assert.ok(targets.length > 20);
+  for (const slug of new Set(targets)) {
+    const file = `content/blog/${slug}.mdoc`;
+    assert.ok(existsSync(file), `${slug} redirect target is missing`);
+    assert.match(read(file), /^draft: false$/m, `${slug} redirect target is unpublished`);
+  }
+});

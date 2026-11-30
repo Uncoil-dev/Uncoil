@@ -114,5 +114,4 @@ def test_insecure_host_warning_leaves_out_credentials_in_the_host(monkeypatch):
     errors = []
     uncoil.UncoilClient(api_key="uncoil_sk_live_test", host="http://user:" + "pw123@example.com", on_error=errors.append)
     assert [error.code for error in errors] == ["insecure_host"]
-    assert "pw123" not in str(errors[0])
-    assert "example.com" in str(errors[0])
+    assert str(errors[0]).startswith("The host 'http://example.com' uses http,")

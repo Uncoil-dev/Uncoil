@@ -3,6 +3,7 @@ import {
   currentTraceContext,
   defaultClient,
   currentRunId,
+  integrationPayload,
   type SpanData,
 } from "../index";
 /** Web Crypto is available on Node 19+, edge runtimes and Workers, so no Node-only import is needed. */
@@ -115,9 +116,11 @@ export function observation(
         data.errorType = cancelled
           ? "AbortError"
           : errorField(error, "name") ?? "Error";
-        data.errorMessage = cancelled
-          ? "Stream cancelled before completion"
-          : (errorField(error, "message") ?? String(error));
+        data.errorMessage = integrationPayload(
+          cancelled
+            ? "Stream cancelled before completion"
+            : (errorField(error, "message") ?? String(error)),
+        );
       }
       data.metadata = { ...data.metadata, cancelled };
       if (scope?.root) data.spanType = data.errorType ? "error" : "run_end";

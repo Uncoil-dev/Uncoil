@@ -7,8 +7,8 @@ from .integrations import _inside_wrapped, _traced_call
 
 # (provider, module, class, methods) - the provider SDKs stay optional; missing ones are skipped.
 _TARGETS = [
-    ("openai", "openai.resources.chat.completions", ["Completions", "AsyncCompletions"], "chat.completions", ["create"]),
-    ("openai", "openai.resources.responses", ["Responses", "AsyncResponses"], "responses", ["create"]),
+    ("openai", "openai.resources.chat.completions", ["Completions", "AsyncCompletions"], "chat.completions", ["create", "parse"]),
+    ("openai", "openai.resources.responses", ["Responses", "AsyncResponses"], "responses", ["create", "parse"]),
     ("anthropic", "anthropic.resources.messages", ["Messages", "AsyncMessages"], "messages", ["create", "stream"]),
     ("anthropic", "anthropic.resources.beta.messages", ["Messages", "AsyncMessages"], "beta.messages", ["create", "stream"]),
 ]

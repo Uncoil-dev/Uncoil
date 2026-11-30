@@ -165,4 +165,17 @@ describe("wrap clients", () => {
     expect(sent[0].metadata.toolCalls).toEqual([{ id: "c1", name: "lookup", arguments: "{\"q\":\"x\"}" }]);
     expect(sent[0].tags).toContain("truncated");
   });
+
+  it("keeps the text streamed so far when the provider sends an error event", async () => {
+    const { sent, client } = telemetry();
+    async function* events() {
+      yield { type: "message_start", message: { model: "c", usage: { input_tokens: 5 } } };
+      yield { type: "content_block_delta", delta: { text: "Partial" } };
+      yield { type: "error", error: { type: "overloaded_error", message: "Overloaded" } };
+    }
+    const wrapped = wrapAnthropic({ messages: { create: async () => events() } }, { client });
+    const stream = (await wrapped.messages.create({ model: "c", messages: [], stream: true })) as AsyncIterable<unknown>;
+    for await (const _ of stream) void _;
+    expect(sent[0]).toMatchObject({ output: "Partial", errorType: "overloaded_error", errorMessage: "Overloaded" });
+  });
 });

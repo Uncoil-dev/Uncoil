@@ -32,14 +32,13 @@ export const create = mutation({
     failingStep: v.optional(v.string()),
   },
   handler: async (ctx, { failingStep, ...args }) => {
-    const existing = await ctx.db
+    const sameRun = await ctx.db
       .query("alerts")
-      .withIndex("by_projectId", (q) => q.eq("projectId", args.projectId))
-      .order("desc")
-      .take(100);
+      .withIndex("by_runId", (q) => q.eq("runId", args.runId))
+      .take(50);
 
-    const duplicate = existing.find(
-      (alert) => alert.runId === args.runId && alert.type === args.type,
+    const duplicate = sameRun.find(
+      (alert) => alert.projectId === args.projectId && alert.type === args.type,
     );
 
     // `created` tells callers whether this is a new alert, so a run with many error spans notifies once.

@@ -156,3 +156,11 @@ test("no Discord post is made when the project has no Discord link", async () =>
   await t.finishAllScheduledFunctions(() => {});
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+test("a run that already alerted does not alert again after 100 newer alerts", async () => {
+  const { t, projectId, addAlert } = await setup();
+  const alert = { projectId, runId: "run-1", type: "error", message: "Run failed", triggeredAt: "2026-01-01T00:00:00.000Z" };
+  expect(await t.mutation(api.alerts.create, alert)).toMatchObject({ created: true });
+  for (let i = 0; i < 100; i++) await addAlert(`other-${i}`);
+  expect(await t.mutation(api.alerts.create, alert)).toMatchObject({ created: false });
+});

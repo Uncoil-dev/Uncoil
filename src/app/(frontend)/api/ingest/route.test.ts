@@ -50,6 +50,14 @@ describe("POST /api/ingest rejections", () => {
     expect((await res.json()).error).toMatch(/must be valid JSON/);
   });
 
+  it("422 says the body must be a JSON object when it is valid JSON of another type", async () => {
+    for (const raw of ["null", "[]", "42", '"text"']) {
+      const res = await call(raw);
+      expect(res.status, raw).toBe(422);
+      expect((await res.json()).error).toMatch(/JSON object/);
+    }
+  });
+
   it("422 says the body is empty instead of blaming JSON syntax", async () => {
     const res = await call("  ");
     expect(res.status).toBe(422);

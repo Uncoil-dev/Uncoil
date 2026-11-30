@@ -11,6 +11,14 @@ export function escapeXml(text: string) {
     .replace(/'/g, "&apos;");
 }
 
+/** Split a release note into plain and `inline code` segments so the page can style code and plain-text consumers can drop the backticks. */
+export function splitInlineCode(text: string): { text: string; code: boolean }[] {
+  return text
+    .split(/`([^`]+)`/)
+    .map((part, i) => ({ text: part, code: i % 2 === 1 }))
+    .filter((part) => part.text !== "");
+}
+
 /** Parse dated releases out of the release log, in file order (newest first). */
 export function parseReleases(source: string): FeedRelease[] {
   return [...source.matchAll(/^## \[(.+?)\] — (\d{4}-\d{2}-\d{2})\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)].map((m) => ({
@@ -24,7 +32,7 @@ export function buildChangelogRss(releases: FeedRelease[]) {
   const items = releases
     .map((r) => {
       const link = `${BASE_URL}/changelog#release-${r.code}`;
-      const summary = r.items.slice(0, 5).join(" ");
+      const summary = r.items.slice(0, 5).map((t) => splitInlineCode(t).map((p) => p.text).join("")).join(" ");
       return `
     <item>
       <title>${escapeXml(`Release ${r.code}`)}</title>

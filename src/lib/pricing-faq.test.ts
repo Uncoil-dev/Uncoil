@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { getCopy } from "@/lib/i18n";
 import { faqJsonLd } from "@/lib/seo";
 import { pricingFaqEntries, pricingFaqItems } from "@/lib/pricing-faq";
+import { plans } from "@/lib/pricing-plans";
 
 describe("pricing FAQ structured data", () => {
   const copy = getCopy("en").pricing;
@@ -18,5 +19,26 @@ describe("pricing FAQ structured data", () => {
 
   it("adds the founding question only when founding", () => {
     expect(pricingFaqEntries(copy, true)).toHaveLength(pricingFaqEntries(copy, false).length + 1);
+  });
+});
+
+describe("pricing copy follows pricing-plans", () => {
+  const copy = getCopy("en").pricing;
+  const free = plans[0];
+  const withCommas = (n: number) => n.toLocaleString("en-US");
+  const row = (label: string) =>
+    copy.compareGroups.flatMap((group) => group.rows).find((r) => r[0] === label);
+
+  it("compare table shows each plan's spans, projects, members and retention", () => {
+    expect(row("Spans per month")?.slice(1, 4)).toEqual(plans.map((p) => withCommas(p.spanLimit)));
+    expect(row("Projects")?.slice(1, 4)).toEqual(plans.map((p) => p.projects));
+    expect(row("Members")?.slice(1, 4)).toEqual(plans.map((p) => p.members));
+    expect(row("Retention")?.slice(1, 4)).toEqual(plans.map((p) => p.retention));
+  });
+
+  it("Free FAQ answers quote the Free span limit, project count and retention", () => {
+    const answers = copy.faqs.map((f) => f[1]).join("\n");
+    expect(answers).toContain(`Free gives you ${withCommas(free.spanLimit)} spans a month, up to ${free.projects} projects and ${free.retention} of history`);
+    expect(answers).toContain(`Free stops saving new data at ${withCommas(free.spanLimit)} spans a month`);
   });
 });

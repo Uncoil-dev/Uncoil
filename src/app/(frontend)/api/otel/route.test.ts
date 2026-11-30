@@ -148,3 +148,22 @@ test("resources without scopeSpans and spans without an end time are accepted", 
   assert.equal(g.__sent[0].data.latencyMs, 0);
   assert.equal(g.__sent[0].data.createdAt, "2023-11-14T22:13:20.000Z");
 });
+
+test("a span without a model falls back to the service name of its own resource", async () => {
+  const resource = (name: string) => ({ attributes: [{ key: "service.name", value: { stringValue: name } }] });
+  const child = (spanId: string) =>
+    span({ spanId, parentSpanId: "root", kind: 3, attributes: [{ key: "ai.input", value: { stringValue: "hi" } }] });
+  const request = new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+    body: JSON.stringify({
+      resourceSpans: [
+        { resource: resource("planner"), scopeSpans: [{ spans: [child("a")] }] },
+        { resource: resource("retriever"), scopeSpans: [{ spans: [child("b")] }] },
+      ],
+    }),
+  });
+  await POST(request as never);
+
+  assert.deepEqual(g.__sent.map((event) => event.data.modelId), ["planner", "retriever"]);
+});

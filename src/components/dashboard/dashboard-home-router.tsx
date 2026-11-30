@@ -10,6 +10,8 @@ import { api } from "convex/_generated/api";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 
+import { readLocalStorage, writeLocalStorage } from "@/lib/safe-storage";
+
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
 
 export function DashboardHomeRouter() {
@@ -28,12 +30,12 @@ export function DashboardHomeRouter() {
     }
     if (!projects?.length) return;
 
-    const storedProjectId = window.localStorage.getItem(LAST_PROJECT_STORAGE_KEY);
+    const storedProjectId = readLocalStorage(LAST_PROJECT_STORAGE_KEY);
     const project =
       projects.find((candidate) => candidate._id === storedProjectId) ??
       projects[0];
 
-    window.localStorage.setItem(LAST_PROJECT_STORAGE_KEY, project._id);
+    writeLocalStorage(LAST_PROJECT_STORAGE_KEY, project._id);
     router.replace(`/dashboard/${project._id}/tracing`);
   }, [auth.status, projects, router]);
 

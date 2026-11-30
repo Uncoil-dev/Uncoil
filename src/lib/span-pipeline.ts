@@ -42,6 +42,7 @@ export async function recordRunSummary(span: SpanEvent) {
     runId: span.runId, projectId: span.projectDocId as Id<"projects">, costUsd: span.costUsd, spanType: span.spanType, createdAt: span.createdAt,
     modelId: span.modelId || undefined, sessionId: span.sessionId || undefined,
     environment: span.environment || undefined, release: span.release || undefined,
+    spanId: span.spanId || undefined,
   });
 }
 
@@ -53,7 +54,7 @@ export async function recordSessionSummary(span: SpanEvent, isNewTrace: boolean)
       projectId: span.projectDocId as Id<"projects">, sessionId: span.sessionId, endUserId: span.endUserId || undefined,
       environment: span.environment || undefined, release: span.release || undefined,
       traceName: span.traceName || undefined, tags: span.tags ?? [], createdAt: span.createdAt,
-      costUsd: span.costUsd, status, isNewTrace,
+      costUsd: span.costUsd, status, isNewTrace, spanId: span.spanId || undefined,
     });
   }
 }

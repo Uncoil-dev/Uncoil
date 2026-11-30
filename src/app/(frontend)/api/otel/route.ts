@@ -388,18 +388,13 @@ export async function POST(request: NextRequest) {
     project.apiKeyLastUsedAt = now;
   }
 
-  // Extract service-level attributes for defaults
-  let defaultServiceName = "";
-  for (const rs of body.resourceSpans) {
-    const name = getAttr(rs.resource?.attributes, "service.name");
-    if (name) { defaultServiceName = name; break; }
-  }
-
   // Map OTel spans → internal span payloads and enqueue
   const enqueued: string[] = [];
   let failed = 0;
 
   for (const resourceSpans of body.resourceSpans) {
+    // A span without a model is labelled with the service of the resource that sent it.
+    const defaultServiceName = getAttr(resourceSpans.resource?.attributes, "service.name") ?? "";
     for (const scopeSpans of resourceSpans.scopeSpans ?? []) {
       for (const otelSpan of scopeSpans.spans ?? []) {
         const attrs = mapSpanAttributes(otelSpan.attributes);

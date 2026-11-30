@@ -158,6 +158,15 @@ test("chatMessages: recognises message arrays and rejects other shapes", () => {
   assert.equal(chatMessages(null), null);
 });
 
+test("chatMessages: image parts show an [image] marker instead of an empty message or base64 data", () => {
+  const data = "A".repeat(5000);
+  const messages = chatMessages([
+    { role: "user", content: [{ type: "text", text: "what is this?" }, { type: "image_url", image_url: { url: `data:image/png;base64,${data}` } }] },
+    { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data } }] },
+  ]);
+  assert.deepEqual(messages, [{ role: "user", content: "what is this?\n[image]" }, { role: "user", content: "[image]" }]);
+});
+
 test("previewText: last chat message, collapsed whitespace, 160 char cap", () => {
   assert.equal(previewText(null), "");
   assert.equal(previewText(""), "");

@@ -76,3 +76,8 @@ test("formatRelativeTime falls back to a locale date after a week", () => {
   const old = Date.now() - 30 * DAY;
   assert.equal(formatRelativeTime(old), new Date(old).toLocaleDateString());
 });
+
+test("formatRelativeTime reports unparseable timestamps as unknown instead of just now", () => {
+  assert.equal(formatRelativeTime("not-a-date"), "Unknown");
+  assert.equal(formatRelativeTime(Number.NaN), "Unknown");
+});

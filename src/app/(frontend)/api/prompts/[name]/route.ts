@@ -1,13 +1,16 @@
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getConvexClient } from "@/lib/convex";
-import { hashApiKey } from "@/lib/api-keys";
+import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 import { decodePromptName } from "@/lib/prompt-utils";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   const authorization = request.headers.get("authorization") || "";
   const token = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
   if (!token) return Response.json({ error: "Bearer API key required" }, { status: 401 });
+  if (!isUncoilApiKey(token)) return Response.json({ error: "Invalid API key" }, { status: 401 });
+  const wrongRegion = getWrongRegionApiKeyResponse(token);
+  if (wrongRegion) return wrongRegion;
   const environment = request.nextUrl.searchParams.get("environment")?.trim() || "production";
   if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(environment)) return Response.json({ error: "Invalid environment" }, { status: 422 });
   const { name } = await params;

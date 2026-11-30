@@ -6,7 +6,7 @@ import { captureAnalytics } from "@/lib/analytics";
 
 import { OnboardingHeader } from "@/components/onboarding/onboarding-shell";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
-import { getOneTimeApiKey } from "@/lib/onboarding-client-state";
+import { getOneTimeApiKey, SDK_ENV_FILE_NOTE } from "@/lib/onboarding-client-state";
 import { copyText } from "@/lib/clipboard";
 import { getDeploymentRegion, getRegionKeyNote, getUncoilRegion } from "@/lib/regions";
 import { useMutation } from "convex/react";
@@ -78,7 +78,7 @@ export function ApiKeyStep() {
     <div>
       <OnboardingHeader
         title="Here's your key."
-        description={`It works like a password for your agent, and you only see it once. Copy it now and keep it in your .env file or secrets manager, never in code. The Python and TypeScript SDKs read UNCOIL_ variables from .env.local or .env in your working folder when no key is set. ${getRegionKeyNote(region)}`}
+        description={`It works like a password for your agent, and you only see it once. Copy it now and keep it in your .env file or secrets manager, never in code. ${SDK_ENV_FILE_NOTE} ${getRegionKeyNote(region)}`}
       />
       {!initialized ? (
         <div className="border border-black/15 bg-[#f3f2ed] p-4 text-sm text-black/60">

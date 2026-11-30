@@ -487,7 +487,9 @@ export class UncoilClient {
     const context = stepContext.getStore();
     const spanId = data.spanId || createId();
     if (this.sampledOut(data.runId || currentRunId(), data)) return;
-    const parentSpanId = data.parentSpanId || (context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
+    // A span recorded under another run id never hangs from the active step, so the tree does not link across runs.
+    const sameRun = !data.runId || data.runId === context?.runId;
+    const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
     const built = {
       ...data,
       spanId,

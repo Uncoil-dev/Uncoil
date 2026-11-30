@@ -545,7 +545,8 @@ class UncoilClient:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return False
-                self._queue.all_tasks_done.wait(remaining)
+                # Condition.wait raises OverflowError for waits beyond the platform limit, such as float('inf').
+                self._queue.all_tasks_done.wait(min(remaining, threading.TIMEOUT_MAX))
         return True
 
     def _post_span(self, span: Dict[str, Any]):

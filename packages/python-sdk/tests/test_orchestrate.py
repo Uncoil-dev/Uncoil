@@ -143,6 +143,15 @@ class TestUncoilClient:
         mock_http.assert_called_once()
 
     @patch(MOCK_TARGET)
+    def test_flush_with_infinite_timeout_waits_for_queued_spans(self, mock_http):
+        mock_http.side_effect = lambda *args, **kwargs: (time.sleep(0.2), MagicMock(status_code=202))[1]
+        client = UncoilClient(api_key="test-key")
+        client.ingest(runId="run-1", spanType="llm_call", input="hello")
+
+        assert client.flush(timeout=float("inf")) is True
+        mock_http.assert_called_once()
+
+    @patch(MOCK_TARGET)
     def test_sender_keeps_sending_when_reporting_an_error_fails(self, mock_http):
         mock_http.side_effect = [RuntimeError("down"), MagicMock(status_code=202)]
         client = UncoilClient(api_key="test-key")

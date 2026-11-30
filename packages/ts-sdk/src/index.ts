@@ -563,6 +563,7 @@ export class UncoilClient {
       metadata: data.metadata && typeof data.metadata === 'object' ? capMetadata(data.metadata) : {},
       input: this.captureContent ? this.clean(data.input) : '',
       output: this.captureContent ? this.clean(data.output) : '',
+      errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
       release: data.release ?? this.release,
       environment: data.environment ?? this.environment,
       deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,

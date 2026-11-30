@@ -37,6 +37,12 @@ function canComment(
   );
 }
 
+function normalizeContent(raw: string) {
+  const content = raw.trim();
+  if (!content || content.length > 4000) throw new Error("Notes must be 1 to 4000 characters");
+  return content;
+}
+
 export const create = mutation({
   args: {
     spanId: v.string(),
@@ -56,13 +62,15 @@ export const create = mutation({
       throw new Error("Developer access required");
     }
 
+    const content = normalizeContent(args.content);
+
     return await ctx.db.insert("comments", {
       spanId: args.spanId,
       projectId: args.projectId,
       runId: args.runId,
       userId: identity.subject,
       userName: identity.name || "User",
-      content: args.content,
+      content,
       createdAt: Date.now(),
     });
   },
@@ -80,13 +88,14 @@ export const listBySpan = query({
     const project = await ctx.db.get(args.projectId);
     if (!project || !canAccessProject(project, identity)) return [];
 
-    return await ctx.db
+    const comments = await ctx.db
       .query("comments")
       .withIndex("by_projectId_spanId", (q) =>
         q.eq("projectId", args.projectId).eq("spanId", args.spanId),
       )
       .order("asc")
       .take(100);
+    return comments.filter((comment) => comment.projectId === args.projectId);
   },
 });
 
@@ -102,13 +111,14 @@ export const listByRun = query({
     const project = await ctx.db.get(args.projectId);
     if (!project || !canAccessProject(project, identity)) return [];
 
-    return await ctx.db
+    const comments = await ctx.db
       .query("comments")
       .withIndex("by_projectId_runId", (q) =>
         q.eq("projectId", args.projectId).eq("runId", args.runId),
       )
       .order("asc")
       .take(200);
+    return comments.filter((comment) => comment.projectId === args.projectId);
   },
 });
 
@@ -123,8 +133,7 @@ export const createRunNote = mutation({
     const project = await ctx.db.get(args.projectId);
     if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
     if (!canComment(project, identity)) throw new Error("Developer access required");
-    const content = args.content.trim();
-    if (!content || content.length > 4000) throw new Error("Notes must be 1 to 4000 characters");
+    const content = normalizeContent(args.content);
     return await ctx.db.insert("comments", {
       spanId: runNoteKey(args.runId),
       projectId: args.projectId,
@@ -144,13 +153,15 @@ export const listRunNotes = query({
     if (!identity) return [];
     const project = await ctx.db.get(args.projectId);
     if (!project || !canAccessProject(project, identity)) return [];
-    return await ctx.db
+    // Take the newest 200 so a long thread never hides recent notes, then show oldest first.
+    const newest = await ctx.db
       .query("comments")
       .withIndex("by_projectId_spanId", (q) =>
         q.eq("projectId", args.projectId).eq("spanId", runNoteKey(args.runId)),
       )
-      .order("asc")
+      .order("desc")
       .take(200);
+    return newest.reverse();
   },
 });
 

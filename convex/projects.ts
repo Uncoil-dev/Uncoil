@@ -1,4 +1,5 @@
 import { planRetentionDays } from "../src/lib/retention";
+import { DEFAULT_REDACTION_RULES } from "../src/lib/redaction";
 import { FREE_MAX_PROJECTS } from "../src/lib/free-plan-limits";
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
@@ -198,8 +199,19 @@ function validateProjectSettings(args: {
   if (args.name !== undefined && args.name.trim().length === 0) {
     throw new Error("Project name is required");
   }
+  for (const rule of args.redactionRules ?? []) {
+    if (!(DEFAULT_REDACTION_RULES as readonly string[]).includes(rule)) {
+      throw new Error(`Unknown redaction rule: ${rule}`);
+    }
+  }
   if (args.name !== undefined && args.name.trim().length > 100) {
     throw new Error("Project name must be 100 characters or fewer");
+  }
+  if (args.clientName !== undefined && args.clientName.trim().length > 100) {
+    throw new Error("Client name must be 100 characters or fewer");
+  }
+  if (args.reportNotes !== undefined && args.reportNotes.trim().length > 1000) {
+    throw new Error("Report notes must be 1000 characters or fewer");
   }
   if (
     args.costThresholdUsd !== undefined &&
@@ -760,6 +772,10 @@ export const getProject = query({
   },
 });
 
+// Upper bound on runs and alerts read per management summary so the totals
+// stay accurate for busy projects while the query remains within read limits.
+const MANAGEMENT_SUMMARY_SCAN_LIMIT = 2000;
+
 export const getProjectManagementSummary = query({
   args: { projectId: v.id("projects"), environment: v.optional(v.string()), days: v.optional(v.number()), traceName: v.optional(v.string()), sessionId: v.optional(v.string()), endUserId: v.optional(v.string()), release: v.optional(v.string()), model: v.optional(v.string()) },
   handler: async (ctx, { projectId, environment, days, traceName, sessionId, endUserId, release, model }) => {
@@ -773,7 +789,7 @@ export const getProjectManagementSummary = query({
       .query("agentRuns")
       .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
       .order("desc")
-      .take(250);
+      .take(MANAGEMENT_SUMMARY_SCAN_LIMIT);
     const sessions = traceName || endUserId
       ? await ctx.db.query("sessions").withIndex("by_projectId_and_lastSeenAt", (q) => q.eq("projectId", projectId)).take(500)
       : [];
@@ -799,7 +815,7 @@ export const getProjectManagementSummary = query({
     const alerts = await ctx.db
       .query("alerts")
       .withIndex("by_projectId", (q) => q.eq("projectId", projectId))
-      .take(250);
+      .take(MANAGEMENT_SUMMARY_SCAN_LIMIT);
 
     const totalRuns = filteredRuns.length;
     const activeRuns = filteredRuns.filter((run) => run.status === "running").length;

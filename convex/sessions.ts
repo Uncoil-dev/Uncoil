@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { RECENT_SPAN_ID_LIMIT } from "./agentRuns";
 
 const sessionStatus = v.union(
   v.literal("running"),
@@ -18,6 +19,13 @@ function canAccessProject(
     project.clerkUserId === identity.subject;
 }
 
+// Spans can be ingested out of order, so session bounds are min/max of span times.
+function isEarlier(a: string, b: string) {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  return Number.isNaN(ta) || Number.isNaN(tb) ? a < b : ta < tb;
+}
+
 export const upsertFromSpan = mutation({
   args: {
     projectId: v.id("projects"),
@@ -31,6 +39,7 @@ export const upsertFromSpan = mutation({
     costUsd: v.number(),
     status: sessionStatus,
     isNewTrace: v.boolean(),
+    spanId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const existing = await ctx.db
@@ -39,6 +48,11 @@ export const upsertFromSpan = mutation({
         q.eq("projectId", args.projectId).eq("sessionId", args.sessionId),
       )
       .unique();
+
+    if (existing && args.spanId && existing.recentSpanIds?.includes(args.spanId)) return existing._id;
+    const recentSpanIds = args.spanId
+      ? [...(existing?.recentSpanIds ?? []), args.spanId].slice(-RECENT_SPAN_ID_LIMIT)
+      : existing?.recentSpanIds;
 
     if (!existing) {
       return await ctx.db.insert("sessions", {
@@ -55,6 +69,7 @@ export const upsertFromSpan = mutation({
         spanCount: 1,
         totalCostUsd: args.costUsd,
         latestStatus: args.status,
+        recentSpanIds,
       });
     }
 
@@ -68,11 +83,13 @@ export const upsertFromSpan = mutation({
       release: existing.release ?? args.release,
       traceName: existing.traceName ?? args.traceName,
       tags: [...new Set([...existing.tags, ...args.tags])].slice(0, 50),
-      lastSeenAt: args.createdAt,
+      firstSeenAt: isEarlier(args.createdAt, existing.firstSeenAt) ? args.createdAt : existing.firstSeenAt,
+      lastSeenAt: isEarlier(existing.lastSeenAt, args.createdAt) ? args.createdAt : existing.lastSeenAt,
       traceCount: existing.traceCount + (args.isNewTrace ? 1 : 0),
       spanCount: existing.spanCount + 1,
       totalCostUsd: existing.totalCostUsd + args.costUsd,
       latestStatus: nextStatus,
+      recentSpanIds,
     });
     return existing._id;
   },

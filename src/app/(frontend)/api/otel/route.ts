@@ -150,6 +150,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   let costUsd: number | undefined;
   let modelId: string | undefined;
   let systemId: string | undefined;
+  let responseModelId: string | undefined;
   let toolName: string | undefined;
   let spanType: string | undefined;
   let sessionId: string | undefined;
@@ -177,6 +178,9 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
       // GenAI semantic conventions (OpenLLMetry, etc.)
       case "gen_ai.system":
         systemId = val;
+        break;
+      case "gen_ai.response.model":
+        responseModelId = val;
         break;
       case "gen_ai.request.model":
       case "ai.model.id":
@@ -278,7 +282,8 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
     }
   }
 
-  modelId ??= systemId;
+  // The request model wins; the response model (the resolved model version) is next, then the provider name.
+  modelId ??= responseModelId || systemId;
   return { input, output, costUsd, modelId, toolName, spanType, sessionId, endUserId, environment, release, tags, traceName, inputTokens, outputTokens, ttftMs, retryCount, isStreamChunk, streamSequence, streamFinal, payloadFormat, stackTrace, timedOut, timeoutMs, metadata };
 }
 
@@ -322,8 +327,8 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Invalid JSON body" }, { status: 422 });
   }
 
-  if (!body.resourceSpans || !Array.isArray(body.resourceSpans)) {
-    return Response.json({ error: "resourceSpans is required" }, { status: 422 });
+  if (!body || typeof body !== "object" || !Array.isArray(body.resourceSpans)) {
+    return Response.json({ error: "Request body must be an OTLP JSON object with a resourceSpans array" }, { status: 422 });
   }
 
   // Resolve project from API key
@@ -388,18 +393,13 @@ export async function POST(request: NextRequest) {
     project.apiKeyLastUsedAt = now;
   }
 
-  // Extract service-level attributes for defaults
-  let defaultServiceName = "";
-  for (const rs of body.resourceSpans) {
-    const name = getAttr(rs.resource?.attributes, "service.name");
-    if (name) { defaultServiceName = name; break; }
-  }
-
   // Map OTel spans → internal span payloads and enqueue
   const enqueued: string[] = [];
   let failed = 0;
 
   for (const resourceSpans of body.resourceSpans) {
+    // A span without a model is labelled with the service of the resource that sent it.
+    const defaultServiceName = getAttr(resourceSpans.resource?.attributes, "service.name") ?? "";
     for (const scopeSpans of resourceSpans.scopeSpans ?? []) {
       for (const otelSpan of scopeSpans.spans ?? []) {
         const attrs = mapSpanAttributes(otelSpan.attributes);

@@ -21,6 +21,8 @@ const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER
 
 const PAYLOAD_TOO_LARGE_MESSAGE = "Payload too large. A request can be at most 1 MB; send fewer spans per request or shorter inputs and outputs.";
 const INVALID_API_KEY_MESSAGE = "Invalid API key. Send it as 'Authorization: Bearer <key>'; create a key on the API keys page of your project dashboard.";
+const WRONG_KEY_PREFIX_MESSAGE = "Invalid API key. Uncoil keys start with 'uncoil_sk_live_'; the value sent does not, so check that you copied the full key and not a key from another service.";
+const EMPTY_BODY_MESSAGE = "Empty request body. Send one span as a JSON object, with 'Content-Type: application/json'.";
 const INVALID_JSON_MESSAGE = "Invalid JSON body. The request body must be valid JSON; check for trailing commas or truncated content.";
 
 function jsonString(value: unknown) {
@@ -41,7 +43,7 @@ export async function POST(request: NextRequest) {
 
   const apiKey = authHeader.slice(7).trim();
   if (!isUncoilApiKey(apiKey)) {
-    return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
+    return Response.json({ error: apiKey ? WRONG_KEY_PREFIX_MESSAGE : INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
   const wrongRegion = getWrongRegionApiKeyResponse(apiKey);
   if (wrongRegion) return wrongRegion;
@@ -54,9 +56,16 @@ export async function POST(request: NextRequest) {
     if (bodyBytes > MAX_BODY_BYTES) {
       return Response.json({ error: PAYLOAD_TOO_LARGE_MESSAGE }, { status: 413 });
     }
+    if (rawBody.trim() === "") {
+      return Response.json({ error: EMPTY_BODY_MESSAGE }, { status: 422 });
+    }
     body = JSON.parse(rawBody) as Record<string, unknown>;
   } catch {
     return Response.json({ error: INVALID_JSON_MESSAGE }, { status: 422 });
+  }
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return Response.json({ error: "Request body must be a JSON object describing one span" }, { status: 422 });
   }
 
   const validation = validatePayload(body);

@@ -50,6 +50,20 @@ describe("POST /api/ingest rejections", () => {
     expect((await res.json()).error).toMatch(/must be valid JSON/);
   });
 
+  it("422 says the body must be a JSON object when it is valid JSON of another type", async () => {
+    for (const raw of ["null", "[]", "42", '"text"']) {
+      const res = await call(raw);
+      expect(res.status, raw).toBe(422);
+      expect((await res.json()).error).toMatch(/JSON object/);
+    }
+  });
+
+  it("422 says the body is empty instead of blaming JSON syntax", async () => {
+    const res = await call("  ");
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/Empty request body/);
+  });
+
   it("401 points to the API keys page for a missing or unknown key", async () => {
     const missing = await call(JSON.stringify(span), {});
     expect(missing.status).toBe(401);
@@ -61,6 +75,12 @@ describe("POST /api/ingest rejections", () => {
     expect((await unknown.json()).error).toMatch(/API keys page/);
   });
 
+  it("401 names the expected key prefix when the key has a different one", async () => {
+    const res = await call(JSON.stringify(span), { authorization: "Bearer sk-abc123" });
+    expect(res.status).toBe(401);
+    expect((await res.json()).error).toMatch(/start with 'uncoil_sk_live_'/);
+  });
+
   it("429 keeps its code and says when to retry", async () => {
     state.quota = { allowed: false, remaining: 0, retryAfterSeconds: 42 };
     const res = await call(JSON.stringify(span));
@@ -69,6 +89,14 @@ describe("POST /api/ingest rejections", () => {
     const body = await res.json();
     expect(body.code).toBe("rate_limit_exceeded");
     expect(body.error).toMatch(/Wait 42 seconds/);
+  });
+
+  it("422 names the field when nesting is too deep to serialize instead of a server error", async () => {
+    const depth = 100_000;
+    const nested = "[".repeat(depth) + "]".repeat(depth);
+    const res = await call(`{"spanId":"s1","runId":"r1","spanType":"llm_call","createdAt":"${span.createdAt}","latencyMs":10,"input":${nested}}`);
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/input is nested too deeply/);
   });
 
   it("202 accepts a valid span", async () => {

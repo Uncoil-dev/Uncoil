@@ -65,6 +65,23 @@ describe("wrap clients", () => {
     expect(calls.map((span) => span.inputTokens)).toEqual([4, 4]);
   });
 
+  it.each([
+    ["https://api.groq.com/openai/v1", "groq"],
+    ["https://api.mistral.ai/v1", "mistral"],
+    ["https://api.together.ai/v1", "together"],
+    ["https://api.together.xyz/v1", "together"],
+    ["https://openrouter.ai/api/v1", "openrouter"],
+    ["https://api.openai.com/v1", "openai"],
+    ["https://proxy.example.com/openrouter.ai/v1", "openai"],
+  ])("labels an OpenAI client at %s as %s", async (baseURL, provider) => {
+    const { sent, client } = telemetry();
+    const create = vi.fn(async () => ({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+    const wrapped = wrapOpenAI({ baseURL, chat: { completions: { create } } }, { client });
+    await wrapped.chat.completions.create({ model: "m", messages: [] });
+    expect(sent[0].metadata.provider).toBe(provider);
+    expect(sent[0].toolName).toBe(`${provider}.m`);
+  });
+
   it("records usage and output from a resolved promise result", async () => {
     const { sent, client } = telemetry();
     const create = vi.fn(async () => ({
@@ -116,6 +133,44 @@ describe("wrap clients", () => {
     expect(sent[0].ttftMs).toBeGreaterThanOrEqual(0);
   });
 
+  it("keeps the model reported at message_start when message_delta adds usage", async () => {
+    const { sent, client } = telemetry();
+    const costed: string[] = [];
+    async function* events() {
+      yield { type: "message_start", message: { model: "claude-sonnet-4-20250514", usage: { input_tokens: 5, cache_read_input_tokens: 3 } } };
+      yield { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 4 } };
+    }
+    const wrapped = wrapAnthropic({ messages: { create: async () => events() } }, {
+      client,
+      calculateCost: ({ model }) => (costed.push(model), 0),
+    });
+    const stream: any = await wrapped.messages.create({ model: "claude-sonnet-4-latest", messages: [], stream: true });
+    for await (const _ of stream) void _;
+    expect(sent[0].modelId).toBe("claude-sonnet-4-20250514");
+    expect(costed.at(-1)).toBe("claude-sonnet-4-20250514");
+    expect(sent[0].inputTokens).toBe(8);
+    expect(sent[0].outputTokens).toBe(4);
+  });
+
+  it("marks an openai stream aborted through its controller as cancelled even though iteration ends quietly", async () => {
+    const { sent, client } = telemetry();
+    const controller = new AbortController();
+    // The OpenAI SDK ends iteration without throwing when the request is aborted.
+    const stream = {
+      controller,
+      async *[Symbol.asyncIterator]() {
+        yield { model: "m", choices: [{ delta: { content: "Hi" } }] };
+        controller.abort();
+      },
+    };
+    const wrapped = wrapOpenAI({ chat: { completions: { create: async () => stream } } }, { client });
+    const result: any = await wrapped.chat.completions.create({ model: "m", messages: [], stream: true });
+    for await (const _ of result) void _;
+    expect(sent[0].output).toBe("Hi");
+    expect(sent[0].errorType).toBe("AbortError");
+    expect(sent[0].metadata.cancelled).toBe(true);
+  });
+
   it("records streamed openai tool calls and tags replies cut off at the length limit", async () => {
     const { sent, client } = telemetry();
     async function* chunks() {
@@ -128,5 +183,18 @@ describe("wrap clients", () => {
     for await (const _ of stream) void _;
     expect(sent[0].metadata.toolCalls).toEqual([{ id: "c1", name: "lookup", arguments: "{\"q\":\"x\"}" }]);
     expect(sent[0].tags).toContain("truncated");
+  });
+
+  it("keeps the text streamed so far when the provider sends an error event", async () => {
+    const { sent, client } = telemetry();
+    async function* events() {
+      yield { type: "message_start", message: { model: "c", usage: { input_tokens: 5 } } };
+      yield { type: "content_block_delta", delta: { text: "Partial" } };
+      yield { type: "error", error: { type: "overloaded_error", message: "Overloaded" } };
+    }
+    const wrapped = wrapAnthropic({ messages: { create: async () => events() } }, { client });
+    const stream = (await wrapped.messages.create({ model: "c", messages: [], stream: true })) as AsyncIterable<unknown>;
+    for await (const _ of stream) void _;
+    expect(sent[0]).toMatchObject({ output: "Partial", errorType: "overloaded_error", errorMessage: "Overloaded" });
   });
 });

@@ -12,9 +12,26 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useProjectStats } from "@/hooks/use-project-stats";
-import { formatCurrency, formatRelativeTime } from "@/lib/utils";
+import { formatAlertType, formatCurrency, formatRelativeTime } from "@/lib/utils";
 
 const REPORT_RANGE_DAYS = 30;
+
+const REPORT_DATE_OPTIONS: Intl.DateTimeFormatOptions = {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+};
+
+export function formatReportPeriod(now: Date, days: number): string {
+  const start = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+  const from = start.toLocaleDateString("en-US", REPORT_DATE_OPTIONS);
+  const to = now.toLocaleDateString("en-US", REPORT_DATE_OPTIONS);
+  return `${from} - ${to}`;
+}
+
+function spanCountLabel(count: number) {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "span" : "spans"}`;
+}
 
 export function ProjectReport({ projectId }: { projectId: string }) {
   const summary = useQuery(api.projects.getProjectManagementSummary, projectId ? {
@@ -60,11 +77,9 @@ export function ProjectReport({ projectId }: { projectId: string }) {
   const topModels = stats?.modelCosts?.slice(0, 5) ?? [];
   const topTools = stats?.toolCosts?.slice(0, 5) ?? [];
   const recentAlerts = alerts.slice(0, 6);
-  const reportDate = new Date().toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+  const now = new Date();
+  const reportDate = now.toLocaleDateString("en-US", REPORT_DATE_OPTIONS);
+  const reportPeriod = formatReportPeriod(now, REPORT_RANGE_DAYS);
 
   return (
     <div className="space-y-6 print:bg-black print:text-white">
@@ -101,9 +116,10 @@ export function ProjectReport({ projectId }: { projectId: string }) {
             </Link>
           </div>
         </div>
-        <div className="mt-6 grid gap-3 border-t border-black/15 pt-5 sm:grid-cols-3 print:border-black">
+        <div className="mt-6 grid gap-3 border-t border-black/15 pt-5 sm:grid-cols-4 print:border-black">
           <ReportMeta label="project" value={summary.project.name} />
           <ReportMeta label="plan" value={summary.project.planTier ?? "free"} />
+          <ReportMeta label="period" value={reportPeriod} />
           <ReportMeta label="generated" value={reportDate} />
         </div>
       </Card>
@@ -122,7 +138,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
           rows={topModels.map((model) => ({
             key: model.modelId,
             label: model.modelId,
-            meta: `${model.spanCount.toLocaleString()} spans`,
+            meta: spanCountLabel(model.spanCount),
             value: formatCurrency(model.totalCostUsd),
           }))}
         />
@@ -132,7 +148,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
           rows={topTools.map((tool) => ({
             key: tool.toolName,
             label: tool.toolName,
-            meta: `${tool.spanCount.toLocaleString()} spans`,
+            meta: spanCountLabel(tool.spanCount),
             value: formatCurrency(tool.totalCostUsd),
           }))}
         />
@@ -151,7 +167,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
                 >
                   <div className="flex items-center justify-between gap-3">
                     <span className="font-mono text-[11px] uppercase tracking-widest text-black print:text-white">
-                      {alert.type.replace("_", " ")}
+                      {formatAlertType(alert.type)}
                     </span>
                     <span className="font-mono text-[10px] text-black/55 print:text-white">
                       {formatRelativeTime(alert.triggeredAt)}
@@ -181,7 +197,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
                   <span className="truncate text-black print:text-white">
                     {run.runId}
                   </span>
-                  <span>{run.spanCount} spans</span>
+                  <span>{spanCountLabel(run.spanCount)}</span>
                   <span className="sm:text-right">
                     {formatCurrency(run.totalCostUsd)}
                   </span>

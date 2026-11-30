@@ -37,14 +37,17 @@ class UncoilCallbackHandler(BaseCallbackHandler):
         # A human-in-the-loop pause raises GraphInterrupt; it ends the step normally instead of failing the run.
         if any(cls.__name__ == "GraphInterrupt" for cls in type(error).__mro__): self._end(run_id, interrupted=True)
         else: self._end(run_id, error=error)
-    def on_tool_start(self, serialized, input_str, *, run_id, parent_run_id=None, **kwargs): self._start("tool_call", kwargs.get("name") or (serialized or {}).get("name") or "tool", input_str, run_id, parent_run_id)
+    def on_tool_start(self, serialized, input_str, *, run_id, parent_run_id=None, **kwargs): self._start("tool_call", kwargs.get("name") or (serialized or {}).get("name") or "tool", kwargs["inputs"] if isinstance(kwargs.get("inputs"), dict) else input_str, run_id, parent_run_id)
     def on_tool_end(self, output, *, run_id, **kwargs): self._end(run_id, output)
     def on_tool_error(self, error, *, run_id, **kwargs): self._end(run_id, error=error)
     def on_retriever_start(self, serialized, query, *, run_id, parent_run_id=None, **kwargs): self._start("retrieval", kwargs.get("name") or (serialized or {}).get("name") or "retriever", query, run_id, parent_run_id)
     def on_retriever_end(self, documents, *, run_id, **kwargs): self._end(run_id, [getattr(doc, "page_content", doc) for doc in documents or []])
     def on_retriever_error(self, error, *, run_id, **kwargs): self._end(run_id, error=error)
     def on_llm_start(self, serialized, prompts, *, run_id, parent_run_id=None, **kwargs):
-        model = (kwargs.get("invocation_params") or {}).get("model") or (serialized or {}).get("name") or "model"
+        params, meta = kwargs.get("invocation_params") or {}, kwargs.get("metadata") or {}
+        # Chat models name the model under different keys; LangChain also copies it to metadata as ls_model_name.
+        found = params.get("model") or params.get("model_name") or params.get("model_id") or meta.get("ls_model_name")
+        model = found if isinstance(found, str) and found else (serialized or {}).get("name") or "model"
         self._start("llm_call", model, prompts, run_id, parent_run_id, model)
     def on_chat_model_start(self, serialized, messages, *, run_id, parent_run_id=None, **kwargs): self.on_llm_start(serialized, messages, run_id=run_id, parent_run_id=parent_run_id, **kwargs)
     def on_llm_new_token(self, token, *, run_id, **kwargs):
@@ -55,8 +58,12 @@ class UncoilCallbackHandler(BaseCallbackHandler):
         if run:
             raw = _dict(response)
             generations = raw.get("generations") or [[]]
-            message = generations[0][0].get("message", {}) if generations and generations[0] else {}
-            usage = (raw.get("llm_output") or {}).get("token_usage") or message.get("usage_metadata")
-            if usage: run.usage(usage)
+            message = (generations[0][0].get("message") if generations and generations[0] else None) or {}
+            output = raw.get("llm_output") or {}
+            usage = output.get("token_usage") or message.get("usage_metadata")
+            # The provider reports the concrete model (e.g. a dated snapshot) that served the call.
+            served = output.get("model_name") or (message.get("response_metadata") or {}).get("model_name")
+            if usage: run.usage(usage, served if isinstance(served, str) and served else None)
+            elif isinstance(served, str) and served: run.data["modelId"] = served
         self._end(run_id, _dict(response))
     def on_llm_error(self, error, *, run_id, **kwargs): self._end(run_id, error=error)

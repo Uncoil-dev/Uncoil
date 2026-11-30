@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, resolveCostUsd, type ModelPrice } from "./modelPricing.ts";
+import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, parsePriceInput, resolveCostUsd, type ModelPrice } from "./modelPricing.ts";
 import { DEFAULT_JUDGE_MODEL, MAX_DAILY_LIMIT, checkTrigger, estimatedGradeCost, judgeCost, judgeModel, startOfUtcDay, stepMatches, type RuleTrigger } from "./autoScoring.ts";
 
 const price = (pattern: string, inputPerM = 1, outputPerM = 2): ModelPrice => ({ pattern, inputPerM, outputPerM });
@@ -23,10 +23,40 @@ test("checkPrices rejects bad lists", () => {
   assert.match(checkPrices(many) ?? "", /at most 50/);
 });
 
+test("a blank price field is flagged instead of being saved as free", () => {
+  assert.ok(Number.isNaN(parsePriceInput("")));
+  assert.ok(Number.isNaN(parsePriceInput("   ")));
+  assert.equal(parsePriceInput(" 0.15 "), 0.15);
+  assert.equal(parsePriceInput("0"), 0);
+  assert.match(checkPrices([price("a", parsePriceInput(""), 1)]) ?? "", /between 0/);
+});
+
 test("findPrice picks the longest matching prefix, case-insensitively", () => {
   assert.equal(findPrice("GPT-4o-mini-2024", SUGGESTED_PRICES)?.pattern, "gpt-4o-mini");
   assert.equal(findPrice("gpt-4o-2024", SUGGESTED_PRICES)?.pattern, "gpt-4o");
   assert.equal(findPrice("  gpt-4.1-nano ", SUGGESTED_PRICES)?.pattern, "gpt-4.1-nano");
+});
+
+test("suggested prices cover current Claude and GPT-5 dated model ids", () => {
+  const rate = (id: string) => {
+    const found = findPrice(id, SUGGESTED_PRICES);
+    return found && [found.inputPerM, found.outputPerM];
+  };
+  assert.deepEqual(rate("claude-sonnet-4-6-20260115"), [3, 15]);
+  assert.deepEqual(rate("claude-haiku-4-5-20251001"), [1, 5]);
+  assert.deepEqual(rate("claude-opus-4-7"), [5, 25]);
+  assert.deepEqual(rate("claude-sonnet-5-5"), [2, 10]);
+  assert.deepEqual(rate("gpt-5-mini-2025-08-07"), [0.25, 2]);
+  assert.deepEqual(rate("gpt-5-2025-08-07"), [1.25, 10]);
+});
+
+test("findPrice matches Bedrock ids with region and vendor prefixes", () => {
+  const prices = [price("claude-3-5-sonnet", 3, 15), price("llama3-70b", 2.65, 3.5)];
+  assert.equal(findPrice("anthropic.claude-3-5-sonnet-20240620-v1:0", prices)?.pattern, "claude-3-5-sonnet");
+  assert.equal(findPrice("us.anthropic.claude-3-5-sonnet-20241022-v2:0", prices)?.pattern, "claude-3-5-sonnet");
+  assert.equal(findPrice("arn:aws:bedrock:us-east-1:123456789012:inference-profile/eu.anthropic.claude-3-5-sonnet-20241022-v2:0", prices)?.pattern, "claude-3-5-sonnet");
+  assert.equal(findPrice("meta.llama3-70b-instruct-v1:0", prices)?.pattern, "llama3-70b");
+  assert.equal(findPrice("publishers/google/models/gemini-1.5-pro", prices), null);
 });
 
 test("findPrice matches gateway-prefixed model ids and still prefers the longest name", () => {

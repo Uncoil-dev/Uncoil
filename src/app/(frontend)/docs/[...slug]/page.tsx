@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { articleJsonLd, breadcrumbJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
+import { articleJsonLd, breadcrumbJsonLd, docMetadata, jsonLdString, pageMetadata } from "@/lib/seo";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowRight, ChevronLeft } from "lucide-react";
@@ -10,7 +10,7 @@ import { ReadPlayhead } from "@/components/reading/read-playhead";
 import { LegalToc } from "@/components/reading/legal-toc";
 import { NewsletterPanel } from "@/components/marketing/newsletter-panel";
 import { MarkdocDoc } from "@/components/docs/markdoc-doc";
-import { getDocBySegments, getDocs, getDocMarkdown } from "@/lib/markdoc-docs";
+import { getAdjacentDocs, getDocBySegments, getDocs, getDocMarkdown } from "@/lib/markdoc-docs";
 
 export function generateStaticParams() {
   return getDocs().map((doc) => ({ slug: [doc.slug] }));
@@ -18,7 +18,7 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string[] }> }): Promise<Metadata> {
   const doc = getDocBySegments((await params).slug);
-  return doc ? pageMetadata({ title: doc.title, description: doc.description, path: `/docs/${doc.slug}` }) : {};
+  return doc ? docMetadata(doc, pageMetadata({ title: doc.title, description: doc.description, path: `/docs/${doc.slug}` })) : {};
 }
 
 export default async function DocsArticlePage({ params }: { params: Promise<{ slug: string[] }> }) {
@@ -28,9 +28,7 @@ export default async function DocsArticlePage({ params }: { params: Promise<{ sl
   const docs = getDocs();
   const navigationDocs = docs.map(({ slug, title, section }) => ({ slug, title, section }));
   const markdown = getDocMarkdown(doc.slug) ?? "";
-  const index = docs.findIndex((item) => item.slug === doc.slug);
-  const previous = docs[index - 1];
-  const next = docs[index + 1];
+  const { previous, next } = getAdjacentDocs(docs, doc.slug);
 
   const structuredData = [
     breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Docs", path: "/docs" }, { name: doc.title, path: `/docs/${doc.slug}` }]),

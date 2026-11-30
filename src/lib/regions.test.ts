@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  classifyRegionProbe,
   getApiKeyRegion,
   getRegionKeyNote,
   UNCOIL_REGIONS,
@@ -8,6 +9,7 @@ import {
   getRegionalApiKeyPrefix,
   getWrongRegion,
   getAvailableRegions,
+  getStatusRegionSummary,
   isRegionAvailable,
   parseUncoilRegion,
 } from "./regions.ts";
@@ -22,6 +24,11 @@ test("maps regional cloud hosts", () => {
   assert.equal(getRegionForHostname("eu.cloud.uncoil.dev"), "eu");
   assert.equal(getRegionForHostname("us.cloud.uncoil.dev:443"), "us");
   assert.equal(getRegionForHostname("www.uncoil.dev"), null);
+});
+
+test("maps a regional host written as a fully qualified name", () => {
+  assert.equal(getRegionForHostname("eu.cloud.uncoil.dev."), "eu");
+  assert.equal(getRegionForHostname("US.Cloud.Uncoil.dev.:443"), "us");
 });
 
 test("binds new keys to a region and assigns legacy keys to EU", () => {
@@ -52,6 +59,15 @@ test("keeps the dormant US region routable for existing accounts and keys", () =
   assert.equal(getWrongRegion("uncoil_sk_live_us_abc", "eu")?.id, "us");
 });
 
+test("classifies regional health responses", () => {
+  assert.equal(classifyRegionProbe("eu", true, { ok: true, region: "eu" }), "operational");
+  assert.equal(classifyRegionProbe("eu", false, { ok: false, region: "eu" }), "degraded");
+  assert.equal(classifyRegionProbe("eu", false, { ok: true, region: "eu" }), "degraded");
+  assert.equal(classifyRegionProbe("eu", true, { ok: true, region: "us" }), "unavailable");
+  assert.equal(classifyRegionProbe("eu", true, null), "unavailable");
+  assert.equal(classifyRegionProbe("eu", true, { region: "eu" }), "unavailable");
+});
+
 test("describes the key step region from the shared region data", () => {
   for (const id of ["eu", "us"] as const) {
     const region = UNCOIL_REGIONS[id];
@@ -60,4 +76,11 @@ test("describes the key step region from the shared region data", () => {
     assert.ok(text.includes(region.location));
     assert.ok(text.includes(region.infrastructure));
   }
+});
+
+test("status summary reflects the regions that are actually probed", () => {
+  const [probes, region] = getStatusRegionSummary();
+  assert.equal(probes[0], String(getAvailableRegions().length));
+  assert.equal(region[0], getAvailableRegions().map((r) => r.shortName).join(" + "));
+  assert.match(region[1], /^(Only region|Regions) available$/);
 });

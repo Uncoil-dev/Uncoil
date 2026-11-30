@@ -63,6 +63,15 @@ def test_openai_stream_usage_and_close():
     assert len(llms(recorder))==2
     raw.close()
 
+def test_openai_stream_records_tool_call_arguments():
+    chunk=lambda calls,reason=None: dict(id='a',object='chat.completion.chunk',created=1,model='test-model',choices=[dict(index=0,delta=dict(tool_calls=calls),finish_reason=reason)])
+    events=[chunk([dict(index=0,id='call_1',type='function',function=dict(name='lookup',arguments=''))]),chunk([dict(index=0,function=dict(arguments='{"city":'))]),chunk([dict(index=0,function=dict(arguments='"Oslo"}'))],'tool_calls')]
+    recorder=Recorder(); raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(events)))
+    list(uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='test-model',messages=[],stream=True))
+    call=json.loads(llms(recorder)[0]['output'])[0]['message']['tool_calls'][0]
+    assert call['id']=='call_1' and call['function']=={'name':'lookup','arguments':'{"city":"Oslo"}'}
+    raw.close()
+
 def test_anthropic_helper_final_message_and_usage():
     recorder=Recorder(); raw=Anthropic(api_key='test',http_client=httpx.Client(transport=streaming_transport(message_events(),True)))
     with uncoil.wrap_anthropic(raw,client=recorder).messages.stream(model='test-model',messages=[],max_tokens=10) as stream:
@@ -79,6 +88,23 @@ async def test_async_anthropic_and_stream():
         assert ''.join([text async for text in stream.text_stream])=='hello'
         assert (await stream.get_final_message()).content[0].text=='hello'
     assert llms(recorder)[0]['inputTokens']==58 and llms(recorder)[0]['outputTokens']==3
+    await raw.close()
+
+def test_anthropic_helper_get_final_text_records_usage_and_output():
+    recorder=Recorder(); raw=Anthropic(api_key='test',http_client=httpx.Client(transport=streaming_transport(message_events(),True)))
+    with uncoil.wrap_anthropic(raw,client=recorder).messages.stream(model='test-model',messages=[],max_tokens=10) as stream:
+        assert stream.get_final_text()=='hello'
+    row=llms(recorder)[0]
+    assert row['inputTokens']==58 and row['outputTokens']==3 and row['metadata']['cancelled'] is False
+    raw.close()
+
+@pytest.mark.asyncio
+async def test_async_anthropic_helper_get_final_text_records_usage_and_output():
+    recorder=Recorder(); raw=AsyncAnthropic(api_key='test',http_client=httpx.AsyncClient(transport=streaming_transport(message_events(),True)))
+    async with uncoil.wrap_anthropic(raw,client=recorder).messages.stream(model='test-model',messages=[],max_tokens=10) as stream:
+        assert await stream.get_final_text()=='hello'
+    row=llms(recorder)[0]
+    assert row['inputTokens']==58 and row['outputTokens']==3 and row['metadata']['cancelled'] is False
     await raw.close()
 
 def test_real_langgraph_nodes_and_tools():
@@ -123,6 +149,15 @@ def test_anthropic_cache_reads_and_writes_are_counted():
     uncoil.wrap_anthropic(raw,client=recorder).messages.create(model='test-model',max_tokens=20,messages=[])
     row=llms(recorder)[0]
     assert row['inputTokens']==58 and row['metadata']['usage']['input_tokens']==8
+    raw.close()
+
+def test_wrapped_anthropic_with_raw_response_is_recorded_and_still_parses():
+    recorder=Recorder(); body=dict(MESSAGE,usage=dict(input_tokens=8,output_tokens=3,cache_read_input_tokens=30))
+    raw=Anthropic(api_key='test',http_client=httpx.Client(transport=transport(body)))
+    reply=uncoil.wrap_anthropic(raw,client=recorder).messages.with_raw_response.create(model='test-model',max_tokens=20,messages=[])
+    assert reply.parse().content[0].text=='hello'
+    row=llms(recorder)[0]
+    assert row['inputTokens']==38 and row['outputTokens']==3 and row['metadata']['finishReason']=='end_turn'
     raw.close()
 
 def test_cut_off_answers_are_tagged_truncated():
@@ -171,4 +206,59 @@ def test_openai_responses_stream_reads_usage_from_completed_event():
     row=llms(recorder)[0]
     assert row['inputTokens']==90 and row['outputTokens']==30
     assert row['metadata']['usage']['output_tokens_details']['reasoning_tokens']==12
+    raw.close()
+
+class DroppingBody(httpx.SyncByteStream):
+    """Sends the first chat chunk, then fails like a connection reset."""
+    def __iter__(self):
+        yield sse(chat_events()[:1]).replace('data: [DONE]\n\n','').encode()
+        raise httpx.ReadError('connection reset')
+
+class AsyncDroppingBody(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield sse(chat_events()[:1]).replace('data: [DONE]\n\n','').encode()
+        raise httpx.ReadError('connection reset')
+
+def test_openai_stream_dropped_mid_response_records_error_and_partial_output():
+    recorder=Recorder()
+    raw=OpenAI(api_key='test',max_retries=0,http_client=httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200,headers={'content-type':'text/event-stream'},stream=DroppingBody(),request=request))))
+    with pytest.raises(Exception):
+        for _ in uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='test-model',messages=[],stream=True): pass
+    span=llms(recorder)[0]
+    assert len(llms(recorder))==1 and span['errorType'] and span['output']=='hello' and span['metadata']['cancelled'] is False
+    raw.close()
+
+@pytest.mark.asyncio
+async def test_async_openai_stream_dropped_mid_response_records_error():
+    recorder=Recorder()
+    raw=AsyncOpenAI(api_key='test',max_retries=0,http_client=httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200,headers={'content-type':'text/event-stream'},stream=AsyncDroppingBody(),request=request))))
+    with pytest.raises(Exception):
+        async for _ in await uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='test-model',messages=[],stream=True): pass
+    assert len(llms(recorder))==1 and llms(recorder)[0]['errorType'] and llms(recorder)[0]['output']=='hello'
+    await raw.close()
+
+def test_openai_stream_abandoned_after_first_chunk_ends_span_as_cancelled():
+    recorder=Recorder(); raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(chat_events())))
+    for _ in uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='test-model',messages=[],stream=True): break
+    span=llms(recorder)[0]
+    assert len(llms(recorder))==1 and span['errorType']=='AbortError' and span['metadata']['cancelled'] is True and span['output']=='hello'
+    raw.close()
+
+def test_openai_responses_error_event_keeps_provider_message():
+    recorder=Recorder()
+    events=[dict(type='response.created',sequence_number=0,response=dict(RESPONSE,status='in_progress',usage=None)),dict(type='error',sequence_number=1,code='server_error',message='The model overloaded',param=None)]
+    raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(events)))
+    list(uncoil.wrap_openai(raw,client=recorder).responses.create(model='test-model',input='hi',stream=True))
+    row=llms(recorder)[0]
+    assert len(llms(recorder))==1 and row['errorMessage']=='The model overloaded' and row['metadata']['cancelled'] is False
+    raw.close()
+
+
+def test_openai_responses_cut_off_by_max_output_tokens_is_tagged_truncated():
+    recorder=Recorder(); recorder.tags=['prod']
+    cut=dict(RESPONSE,status='incomplete',incomplete_details=dict(reason='max_output_tokens'))
+    raw=OpenAI(api_key='test',http_client=httpx.Client(transport=transport(cut)))
+    uncoil.wrap_openai(raw,client=recorder).responses.create(model='test-model',input='hi',max_output_tokens=16)
+    row=llms(recorder)[0]
+    assert row['metadata']['finishReason']=='max_output_tokens' and row['tags']==['prod','truncated']
     raw.close()

@@ -21,6 +21,7 @@ import { stepsShortcut } from "./steps-shortcuts";
 import { TracePanel, TRACE_VIEWS, type TraceView } from "./trace-panel";
 import { TypeIcon } from "./trace-views";
 import { SampleSteps } from "../empty/samples";
+import { readTracingLive } from "./live-toggle";
 
 type Query = Record<string, string>;
 type Result = {
@@ -137,7 +138,7 @@ export function StepsExplorer({
   useEffect(() => {
     // Browser preference hydration is intentionally deferred until mount.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLive(localStorage.getItem("uncoil.tracing.live") !== "paused");
+    setLive(readTracingLive());
     setFiltersOpen(window.innerWidth >= 768);
     const timer = setInterval(() => setClock(Date.now()), 10000);
     return () => clearInterval(timer);
@@ -767,6 +768,8 @@ export function StepsExplorer({
           onFilter={(k, v) =>
             update({ [k]: encodeValues([v]), trace: "", step: "" })
           }
+          hasPrev={rows.findIndex((r) => r.spanId === query.step) > 0}
+          hasNext={rows.findIndex((r) => r.spanId === query.step) < rows.length - 1}
           onStep={(delta) => {
             const i = rows.findIndex((r) => r.spanId === query.step);
             const next = rows[i + delta];

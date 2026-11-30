@@ -1,10 +1,8 @@
 import type { ReactNode } from "react";
 import { EmptyState } from "./empty/empty-state";
 import { SampleTrace } from "./empty/samples";
+import { FirstTraceSnippet } from "./first-trace-snippet";
 import { SampleRuns } from "./sample-runs";
-
-const SNIPPET = `import uncoil
-uncoil.init()  # reads UNCOIL_API_KEY`;
 
 /**
  * Shown on a dashboard page when the project has no data at all yet: says what the page will show
@@ -41,7 +39,7 @@ export function FirstTraceEmpty({
         action={{ label: "Send your first trace", href: `${base}/quickstart` }}
         secondary={{ label: "Look at the demo", href: "/demo" }}
       >
-        {showSnippet ? <pre className="w-full max-w-sm overflow-x-auto border border-[#262C35] bg-[#090909] p-3 text-left font-mono text-xs leading-5 text-[#F4D44D]"><code>{SNIPPET}</code></pre> : null}
+        {showSnippet ? <FirstTraceSnippet /> : null}
       </EmptyState>
       {showSampleRuns ? <SampleRuns /> : null}
     </div>

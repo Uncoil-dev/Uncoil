@@ -4,7 +4,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { noEvaluatorsCache } from "@/lib/ingest-cache";
-import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
+import { recordRunSummary, recordSessionSummary, storeSpanRow, type SpanEvent } from "@/lib/span-pipeline";
 import { getUncoilRegion } from "@/lib/regions";
 import { runRetention } from "@/lib/retention-job";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
@@ -26,8 +26,13 @@ export const processSpan = inngest.createFunction(
 
     // /api/ingest stores spans itself before acknowledging them; only older queued events still need storing here.
     if (!span.persisted) {
-      await step.run("persist-span", async () => {
-        await persistSpan(span as SpanEvent);
+      // Separate steps: a retry after a Convex failure must not write the ClickHouse row again or add the span's cost to the run twice.
+      await step.run("store-span-row", async () => {
+        await storeSpanRow(span as SpanEvent);
+      });
+      const run = await step.run("record-run-summary", async () => recordRunSummary(span as SpanEvent));
+      await step.run("record-session-summary", async () => {
+        await recordSessionSummary(span as SpanEvent, run.created);
       });
     }
 
@@ -97,16 +102,20 @@ export const processSpan = inngest.createFunction(
 export const onboardingReminder = inngest.createFunction(
   { id: "onboarding-reminder", name: "Send onboarding reminder", retries: 3, triggers: [{ event: "uncoil/onboarding.reminder" }] },
   async ({ event, step }) => {
+    // The job has no signed-in user, so it checks for a trace with the shared job secret. Without it, it cannot tell, so it sends nothing.
+    const jobSecret = process.env.UNCOIL_RETENTION_SECRET ?? process.env.TRACIFY_RETENTION_SECRET;
+    if (!jobSecret) return { skipped: true, reason: "UNCOIL_RETENTION_SECRET is not set" };
+    const projectId = event.data.projectId as Id<"projects">;
     await step.sleep("wait-one-day", "1d");
-    const state = await step.run("check-activation", async () => getConvexClient().query(api.agentRuns.getProjectOnboardingState, { projectId: event.data.projectId as Id<"projects"> }));
-    if (state?.hasReceivedFirstSpan) return { skipped: true, reason: "activated" };
+    const activated = await step.run("check-activation", async () => getConvexClient().query(api.agentRuns.jobHasFirstRun, { jobSecret, projectId }));
+    if (activated) return { skipped: true, reason: "activated" };
     const origin = getUncoilRegion().origin;
     const email = renderNoTraceEmail({ name: event.data.name, projectName: event.data.projectName, projectId: event.data.projectId, origin });
     await step.run("send-reminder", async () => sendTransactionalEmail({ to: event.data.email, ...email, idempotencyKey: `onboarding-reminder-${event.data.projectId}` }));
     // Day three: one shorter follow-up from the founder, only if there is still no trace.
     await step.sleep("wait-two-more-days", "2d");
-    const later = await step.run("check-activation-again", async () => getConvexClient().query(api.agentRuns.getProjectOnboardingState, { projectId: event.data.projectId as Id<"projects"> }));
-    if (later?.hasReceivedFirstSpan) return { skipped: false, followUp: false };
+    const activatedLater = await step.run("check-activation-again", async () => getConvexClient().query(api.agentRuns.jobHasFirstRun, { jobSecret, projectId }));
+    if (activatedLater) return { skipped: false, followUp: false };
     const followUp = renderNoTraceFollowUpEmail({ name: event.data.name, projectId: event.data.projectId, origin });
     await step.run("send-follow-up", async () => sendTransactionalEmail({ to: event.data.email, ...followUp, idempotencyKey: `onboarding-follow-up-${event.data.projectId}` }));
     return { skipped: false, followUp: true };

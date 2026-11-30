@@ -24,6 +24,12 @@ describe("quickstart instrument snippets", () => {
     expect(code).not.toContain("What is Uncoil?");
   });
 
+  it("links Python users to the Python guide and TypeScript users to the TypeScript quickstart for recording their own steps", () => {
+    expect(SNIPPETS.python.code).toContain("https://www.uncoil.dev/docs/python");
+    expect(SNIPPETS.python.code).not.toContain("/docs/quickstart");
+    expect(SNIPPETS.typescript.code).toContain("https://www.uncoil.dev/docs/quickstart");
+  });
+
   it("points to the setup check command for each language while waiting for the first trace", () => {
     expect(SNIPPETS.python.doctor).toBe("python -m uncoil doctor");
     expect(SNIPPETS.typescript.doctor).toBe("npx @uncoil.dev/sdk doctor");
@@ -61,7 +67,8 @@ describe("quickstart snippets match the published SDKs", () => {
   });
 
   it("uses score options both SDKs accept", () => {
-    expect(tsIndex).toMatch(/score\(traceId: string, name: string, value: boolean \| number \| string, options: \{ dataType\?:/);
+    expect(tsIndex).toMatch(/score\(traceId: string, name: string, value: boolean \| number \| string, options: ScoreOptions/);
+    expect(tsIndex).toMatch(/interface ScoreOptions \{\s*dataType\?:/);
     expect(pyInit).toMatch(/def score\(self, trace_id: str, name: str, value: .+?, data_type: /);
   });
 

@@ -110,3 +110,41 @@ test("a protobuf body is answered with 415 and the JSON protocol hint", async ()
   assert.match(body.error, /OTEL_EXPORTER_OTLP_PROTOCOL=http\/json/);
   assert.equal(g.__sent.length, 0);
 });
+
+test("boolean and numeric attribute values are read, and arrays are kept as JSON", async () => {
+  await exportSpans([
+    span({
+      spanId: "chunk",
+      parentSpanId: "root",
+      kind: 3,
+      attributes: [
+        { key: "ai.input", value: { stringValue: "hi" } },
+        { key: "uncoil.stream.chunk", value: { boolValue: true } },
+        { key: "uncoil.stream.final", value: { boolValue: false } },
+        { key: "gen_ai.usage.input_tokens", value: { intValue: 12 } },
+        { key: "gen_ai.response.finish_reasons", value: { arrayValue: { values: [{ stringValue: "stop" }] } } },
+      ],
+    }),
+  ]);
+
+  const data = g.__sent[0].data;
+  assert.equal(data.isStreamChunk, true);
+  assert.equal(data.streamFinal, false);
+  assert.equal(data.inputTokens, 12);
+  assert.deepEqual((data.metadata as Record<string, unknown>)["gen_ai.response.finish_reasons"], '[{"stringValue":"stop"}]');
+});
+
+test("resources without scopeSpans and spans without an end time are accepted", async () => {
+  const request = new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+    body: JSON.stringify({
+      resourceSpans: [{ resource: {} }, { scopeSpans: [{ spans: [span({ endTimeUnixNano: undefined })] }, {}] }],
+    }),
+  });
+  const response = await POST(request as never);
+
+  assert.equal(response.status, 202);
+  assert.equal(g.__sent[0].data.latencyMs, 0);
+  assert.equal(g.__sent[0].data.createdAt, "2023-11-14T22:13:20.000Z");
+});

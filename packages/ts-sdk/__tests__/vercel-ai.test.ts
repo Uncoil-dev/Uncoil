@@ -78,6 +78,18 @@ describe("uncoilMiddleware wrapStream", () => {
     expect(llmSpans()[0]).toMatchObject({ output: "part", errorType: "Error", errorMessage: "upstream broke" });
   });
 
+  it("keeps the tool calls seen before an error part on the failed step", async () => {
+    const parts = [
+      { type: "tool-call", toolName: "search" },
+      { type: "error", error: new Error("upstream broke") },
+    ];
+    const streamed = await middleware().wrapStream({ model, params: {}, doStream: streamOf(parts) });
+    await drain(streamed.stream);
+    await flush();
+    expect(llmSpans()[0]).toMatchObject({ errorMessage: "upstream broke" });
+    expect(llmSpans()[0].metadata).toMatchObject({ toolCalls: ["search"] });
+  });
+
   it("records a cancelled stream as aborted", async () => {
     const source = new ReadableStream({ start(c) { c.enqueue({ type: "text-delta", delta: "half" }); } });
     const streamed = await middleware().wrapStream({ model, params: {}, doStream: async () => ({ stream: source }) });

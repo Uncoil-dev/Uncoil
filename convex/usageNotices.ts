@@ -65,7 +65,7 @@ export function usageWarningEmail(item: { name: string; projectId: string; spans
   const free = planById("free");
   const pro = planById("pro");
   const billingUrl = `${SITE}/dashboard/${item.projectId}/billing`;
-  const percent = Math.min(999, Math.round((item.spans / free.spanLimit) * 100));
+  const percent = Math.min(999, Math.floor((item.spans / free.spanLimit) * 100));
   const headline = `"${item.name}" has used ${percent}% of this month's ${free.spans} free spans.`;
   const detail = `When it reaches 100%, new data is not saved until the month resets. Pro is $${pro.monthly} a month for ${pro.spans} spans. Pro starts with a free trial: ${trialLine()}.`;
   return {

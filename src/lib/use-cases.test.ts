@@ -33,3 +33,10 @@ test("every footer use case link points to a page that exists", () => {
   assert.ok(linked.length > 0, "no use case links found in the footer");
   for (const slug of linked) assert.ok(slug in useCases, `footer links to missing use case: ${slug}`);
 });
+
+test("the use case page emits one breadcrumb trail ending at the use case title", () => {
+  const page = readFileSync(new URL("../app/(frontend)/use-cases/[slug]/page.tsx", import.meta.url), "utf8");
+  assert.equal(page.match(/breadcrumbJsonLd\(/g)?.length, 1);
+  assert.match(page, /name: page\.title, path: `\/use-cases\/\$\{slug\}`/);
+  assert.match(page, /application\/ld\+json/);
+});

@@ -28,6 +28,19 @@ describe("client config validation", () => {
     expect(() => make({ host: "not a url" })).toThrowError(expect.objectContaining({ code: "bad_host" }));
   });
 
+  it("rejects an unknown region option or UNCOIL_REGION value", () => {
+    expect(() => make({ region: "uk" })).toThrowError(expect.objectContaining({ code: "bad_region", hint: 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them)' }));
+    const saved = process.env.UNCOIL_REGION;
+    process.env.UNCOIL_REGION = "uk";
+    try {
+      expect(() => make()).toThrowError(expect.objectContaining({ code: "bad_region" }));
+      expect(() => make({ region: "us" })).not.toThrow();
+    } finally {
+      if (saved === undefined) delete process.env.UNCOIL_REGION;
+      else process.env.UNCOIL_REGION = saved;
+    }
+  });
+
   it("rejects a host without an http or https scheme", () => {
     for (const host of ["localhost:3000", "ftp://x"]) {
       expect(() => make({ host })).toThrowError(expect.objectContaining({ code: "bad_host" }));

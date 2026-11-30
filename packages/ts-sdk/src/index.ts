@@ -434,7 +434,11 @@ export class UncoilClient {
     }
     // With no region set, the key's own region picks the host, so a US key works without extra config.
     const keyRegion = apiKeyRegion(this.apiKey);
-    const configuredRegion = config.region ?? parseRegion((readEnv('UNCOIL_REGION') ?? readEnv('TRACIFY_REGION'))) ?? keyRegion ?? "eu";
+    const requestedRegion = config.region ?? (readEnv('UNCOIL_REGION') ?? readEnv('TRACIFY_REGION'));
+    if (requestedRegion !== undefined && requestedRegion !== "" && parseRegion(requestedRegion) === undefined) {
+      throw new UncoilError("bad_region", `The region ${JSON.stringify(requestedRegion)} is not one Uncoil offers.`, 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them)');
+    }
+    const configuredRegion = parseRegion(requestedRegion) ?? keyRegion ?? "eu";
     this.host = (config.host?.trim() || (readEnv('UNCOIL_HOST') ?? readEnv('TRACIFY_HOST'))?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]).replace(/\/+$/, '');
     const selectedHostRegion = Object.entries(UNCOIL_REGION_HOSTS).find(([, host]) => host === this.host)?.[0] as UncoilRegion | undefined;
     if (keyRegion && selectedHostRegion && keyRegion !== selectedHostRegion) {

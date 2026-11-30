@@ -17,6 +17,15 @@ describe("cost breakdown helpers", () => {
     expect(series.buckets.map((bucket) => bucket.total)).toEqual([9, 2.5]);
   });
 
+  it("keeps the grouped slice distinct from a model that is itself called Other", () => {
+    const rows = [
+      { bucket: at(1), model: "Other", costUsd: 5 }, { bucket: at(1), model: "b", costUsd: 3 }, { bucket: at(1), model: "c", costUsd: 1 },
+    ];
+    const series = stackSeries(rows, HOUR, { from: start(1), to: start(1) }, 2);
+    expect(series.models).toEqual(["Other", "b", "Other (grouped)"]);
+    expect(series.buckets[0].parts).toEqual([5, 3, 1]);
+  });
+
   it("fills quiet buckets with zeros", () => {
     const series = stackSeries([{ bucket: at(1), model: "a", costUsd: 1 }, { bucket: at(4), model: "a", costUsd: 2 }], HOUR, { from: start(1), to: start(4) });
     expect(series.buckets.map((bucket) => bucket.total)).toEqual([1, 0, 0, 2]);

@@ -9,6 +9,7 @@ import { addTracingToAgent } from "./entries/add-tracing-to-openai-or-langgraph-
 import { freeOpenSourceMonitoring } from "./entries/free-open-source-ai-agent-monitoring";
 import { alertOnAgentSpend } from "./entries/alert-when-ai-agent-spends-too-much";
 import { keepTracesInEu } from "./entries/keep-ai-agent-traces-in-the-eu";
+import { findSlowestStep } from "./entries/find-the-slowest-step-in-an-ai-agent-run";
 import { faqJsonLd } from "@/lib/seo";
 import type { Answer } from "./types";
 
@@ -30,6 +31,7 @@ export const answers: readonly Answer[] = [
   freeOpenSourceMonitoring,
   alertOnAgentSpend,
   keepTracesInEu,
+  findSlowestStep,
 ];
 
 /** FAQPage structured data for an answer page: its question and answer. */

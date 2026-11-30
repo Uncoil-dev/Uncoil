@@ -140,4 +140,11 @@ describe("alert-when-ai-agent-spends-too-much", () => {
       }
     }
   });
+
+  it("lists where time goes in the slowest-step answer", () => {
+    const a = answers.find((x) => x.slug === "find-the-slowest-step-in-an-ai-agent-run");
+    expect(a?.table?.rows.map((r) => r[0])).toEqual(["Model call", "Tool call", "Retrieval", "Waiting"]);
+    expect(a?.link.href).toBe("/product/trace-viewer");
+    expect(a?.related.map((r) => r.href)).toContain("/glossary/p95-latency");
+  });
 });

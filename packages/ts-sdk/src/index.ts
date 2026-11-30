@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveCaptureContent, stripFeedbackContent, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
-import { loadUncoilEnv } from "./login";
+import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 
 export interface UncoilConfig {
@@ -136,6 +136,25 @@ export interface SpanData {
   payloadFormat?: string;
   createdAt?: string;
   promptVersionId?: string;
+}
+
+/** Options for `UncoilClient.feedback`. */
+export interface FeedbackOptions {
+  kind?: 'thumb' | 'star' | 'text';
+  spanId?: string;
+  reason?: string;
+  comment?: string;
+  endUserId?: string;
+  dedupeKey?: string;
+  projectId?: string;
+}
+
+/** Options for `UncoilClient.score`. */
+export interface ScoreOptions {
+  dataType?: 'numeric' | 'boolean' | 'categorical' | 'text';
+  spanId?: string;
+  comment?: string;
+  projectId?: string;
 }
 
 export interface PromptResolution {
@@ -564,7 +583,13 @@ export class UncoilClient {
         },
         body: JSON.stringify(span, safeReplacer()),
       });
-      const send = doFetch().then(async (response) => {
+      // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
+      const fetchOnce = () => doFetch().catch(async (err) => {
+        if (err?.name === "TimeoutError" || err?.name === "AbortError") throw err;
+        await sleep(1000);
+        return doFetch();
+      });
+      const send = fetchOnce().then(async (response) => {
         // A 503 means storage is briefly unavailable and the route asks for a retry; a 502 or 504 is a gateway hiccup in front of it. Try once more after Retry-After (at most 5s).
         if (response.status === 502 || response.status === 503 || response.status === 504) {
           await sleep(retryAfterMs(response.headers.get("Retry-After")));
@@ -620,13 +645,13 @@ export class UncoilClient {
   }
 
   /** Attach end-user feedback to a trace or span. The request is fire-and-forget like span ingestion. */
-  feedback(traceId: string, value: boolean | number | string, options: { kind?: 'thumb' | 'star' | 'text'; spanId?: string; reason?: string; comment?: string; endUserId?: string; dedupeKey?: string; projectId?: string } = {}) {
+  feedback(traceId: string, value: boolean | number | string, options: FeedbackOptions = {}) {
     if (!this.validScoreValue(value) || !this.apiKey || !(options.projectId || this.projectId)) return;
     fetch(`${this.host}/api/feedback`, { method: 'POST', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(this.feedbackBody({ projectId: options.projectId || this.projectId, traceId, spanId: options.spanId, kind: options.kind || (typeof value === 'number' ? 'star' : typeof value === 'boolean' ? 'thumb' : 'text'), value, reason: options.reason, comment: options.comment, endUserId: options.endUserId, dedupeKey: options.dedupeKey })) }).catch((error) => this.report(new UncoilError("feedback_failed", `Could not record feedback (${error?.message ?? error}).`, "Check your internet connection and the host setting. Your app keeps running; this feedback is dropped.")));
   }
 
   /** Attach a typed score to a trace or span through the feedback API. */
-  score(traceId: string, name: string, value: boolean | number | string, options: { dataType?: 'numeric' | 'boolean' | 'categorical' | 'text'; spanId?: string; comment?: string; projectId?: string } = {}) {
+  score(traceId: string, name: string, value: boolean | number | string, options: ScoreOptions = {}) {
     if (!this.validScoreValue(value) || !this.apiKey || !(options.projectId || this.projectId)) return;
     fetch(`${this.host}/api/feedback`, { method: 'POST', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(this.feedbackBody({ projectId: options.projectId || this.projectId, traceId, spanId: options.spanId, kind: 'text', name, value, dataType: options.dataType, comment: options.comment })) }).catch((error) => this.report(new UncoilError("score_failed", `Could not record score (${error?.message ?? error}).`, "Check your internet connection and the host setting. Your app keeps running; this score is dropped.")));
   }
@@ -940,7 +965,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       } : {}),
     });
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.traceName, client: options.client ?? parent?.client }, async () => {
+  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client }, async () => {
     try {
       const result = await fn(step);
       if (step.output === undefined) step.setOutput(result);

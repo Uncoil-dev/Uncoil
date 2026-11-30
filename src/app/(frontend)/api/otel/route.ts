@@ -327,8 +327,8 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Invalid JSON body" }, { status: 422 });
   }
 
-  if (!body.resourceSpans || !Array.isArray(body.resourceSpans)) {
-    return Response.json({ error: "resourceSpans is required" }, { status: 422 });
+  if (!body || typeof body !== "object" || !Array.isArray(body.resourceSpans)) {
+    return Response.json({ error: "Request body must be an OTLP JSON object with a resourceSpans array" }, { status: 422 });
   }
 
   // Resolve project from API key

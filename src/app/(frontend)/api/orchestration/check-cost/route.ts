@@ -4,6 +4,9 @@ import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 
+// Run ids become part of a counter key, so they are bounded.
+const MAX_RUN_ID_LENGTH = 200;
+
 export async function POST(request: NextRequest) {
   const authHeader = request.headers.get("authorization");
   if (!authHeader?.startsWith("Bearer ")) {
@@ -26,10 +29,10 @@ export async function POST(request: NextRequest) {
 
   const { runId, incrementUsd } = body as { runId?: string; incrementUsd?: number };
 
-  if (typeof runId !== "string" || !runId) {
+  if (typeof runId !== "string" || !runId || runId.length > MAX_RUN_ID_LENGTH) {
     return Response.json({ error: "runId is required" }, { status: 422 });
   }
-  if (typeof incrementUsd !== "number" || incrementUsd < 0) {
+  if (typeof incrementUsd !== "number" || !Number.isFinite(incrementUsd) || incrementUsd < 0) {
     return Response.json({ error: "incrementUsd must be a non-negative number" }, { status: 422 });
   }
 

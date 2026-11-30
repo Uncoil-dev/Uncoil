@@ -151,3 +151,31 @@ test("viewers and outsiders cannot add notes but viewers can read them", async (
   });
   expect(notes.map((n) => n.content)).toEqual(["hello"]);
 });
+
+test("listBySpan and listByRun never return another project's comments for a shared id", async () => {
+  const { t, owner, outsider, projectId } = await setup();
+  const otherProject = await t.run((ctx) =>
+    ctx.db.insert("projects", {
+      name: "Other",
+      clerkOrgId: "other",
+      clerkUserId: "outsider",
+    }),
+  );
+  await outsider.mutation(api.comments.create, {
+    projectId: otherProject,
+    runId: "run-1",
+    spanId: "span-1",
+    content: "foreign",
+  });
+  await owner.mutation(api.comments.create, {
+    projectId,
+    runId: "run-1",
+    spanId: "span-1",
+    content: "mine",
+  });
+
+  const bySpan = await owner.query(api.comments.listBySpan, { projectId, spanId: "span-1" });
+  const byRun = await owner.query(api.comments.listByRun, { projectId, runId: "run-1" });
+  expect(bySpan.map((c) => c.content)).toEqual(["mine"]);
+  expect(byRun.map((c) => c.content)).toEqual(["mine"]);
+});

@@ -161,7 +161,7 @@ export type SceneState = {
   /** Light the ruler behind the robot: off when the page is not on the trace. */
   trail: boolean;
   /** The sun's centre column and radius, or none; see `placeSun`. */
-  sun: { cx: number; r: number; sink?: number } | null;
+  sun: { cx: number; r: number; cy?: number; sink?: number } | null;
   /** Boards and robot are drawn at this many times their size (1 or 2), on the same grid. */
   scale?: number;
 };
@@ -187,7 +187,15 @@ export function drawScene(px: Px, s: SceneState) {
   for (const st of skyStars(w, R, avoid)) px.set(st.x, st.y, st.pale ? PALE : CREAM);
 
   // The homepage sun, setting at one end of the timeline, cut by the horizon.
-  if (s.sun) {
+  if (s.sun && s.sun.cy !== undefined) {
+    // A sun high in the sky is a whole disc with a pale rim, like the homepage's morning sun.
+    const { cx, cy, r } = s.sun;
+    for (let y = -r; y <= r; y++)
+      for (let x = -r; x <= r; x++) {
+        const d = Math.sqrt(x * x + y * y) / r;
+        if (d <= 1) px.set(cx + x, cy + y, d > 0.84 && dith(cx + x, cy + y, 0.5) ? PALE : YELLOW);
+      }
+  } else if (s.sun) {
     const { cx, r, sink = 0 } = s.sun;
     // A setting sun is the same disc, lower: only the rows still above the horizon are drawn.
     for (let y = -r; y < -sink; y++) {

@@ -145,6 +145,27 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         any,
         Name
       >;
+      consumeOne: FunctionReference<
+        "mutation",
+        "internal",
+        { input: { model: string; where?: Array<any> } },
+        any,
+        Name
+      >;
+      incrementOne: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          input: {
+            increment: Record<string, number>;
+            model: string;
+            set?: Record<string, any>;
+            where?: Array<any>;
+          };
+        },
+        any,
+        Name
+      >;
       deleteMany: FunctionReference<
         "mutation",
         "internal",

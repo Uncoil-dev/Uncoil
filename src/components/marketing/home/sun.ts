@@ -8,6 +8,12 @@
 export const flagKeepOut = (goal: number): [number, number] => [goal - 6, goal + 17];
 
 /**
+ * The columns the sun keeps out of around the bridge's gantry: the sign from `plankX`, its arm and
+ * the post at `gap1`, with room for the sign's outline and four empty cells either side.
+ */
+export const signKeepOut = (plankX: number, gap1: number): [number, number] => [plankX - 4, gap1 + 4];
+
+/**
  * Where the sun stands so that no post, pole or line of copy crosses it: the centre nearest to
  * `prefer` that keeps the whole disc, with 3 pixels of air, clear of every `avoid` column range.
  * When nothing fits at full size the sun gets smaller, down to `minR`; null if it fits at no size.

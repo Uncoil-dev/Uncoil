@@ -11,6 +11,15 @@ test("the HTTP snippet on the site posts a span that ingest accepts", () => {
   assert.ok(result.ok, result.ok ? undefined : result.error);
 });
 
+test("non-finite and negative numbers are rejected", () => {
+  const span = { spanId: "s", runId: "r", spanType: "llm", createdAt: "2026-01-01T00:00:00.000Z", latencyMs: 5, input: "hi" };
+  assert.equal(validatePayload({ ...span, latencyMs: Infinity }).ok, false);
+  assert.equal(validatePayload({ ...span, inputTokens: Infinity }).ok, false);
+  assert.equal(validatePayload({ ...span, costUsd: -0.01 }).ok, false);
+  assert.equal(validatePayload({ ...span, costUsd: Infinity }).ok, false);
+  assert.equal(validatePayload({ ...span, costUsd: 0 }).ok, true);
+});
+
 test("span, run and parent ids must be 1 to 200 characters", () => {
   const base = { spanId: "s1", runId: "r1", spanType: "llm", createdAt: "2026-01-01T00:00:00Z", latencyMs: 1, input: "x" };
   assert.ok(validatePayload({ ...base, spanId: crypto.randomUUID(), runId: "a".repeat(200) }).ok);

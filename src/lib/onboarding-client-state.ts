@@ -1,6 +1,6 @@
 "use client";
 
-import { safeRelativePath } from "@/lib/navigation-context";
+import { safeRelativePath } from "./navigation-context";
 
 let apiKey = "";
 const listeners = new Set<() => void>();

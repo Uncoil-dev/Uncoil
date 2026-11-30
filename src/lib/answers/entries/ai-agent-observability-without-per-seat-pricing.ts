@@ -3,6 +3,7 @@ import type { Answer } from "../types";
 
 export const noPerSeatPricing: Answer = {
   slug: "ai-agent-observability-without-per-seat-pricing",
+  updated: "2026-11-29",
   question: "Is there AI agent observability without per-seat pricing?",
   title: "Agent observability without per-seat pricing",
   answer:

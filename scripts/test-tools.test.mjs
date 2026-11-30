@@ -63,7 +63,6 @@ const PREVIOUSLY_LISTED = [
   "src/lib/redaction.test.ts",
   "src/lib/redis-cache.test.ts",
   "src/lib/referral.test.ts",
-  "src/lib/related-posts.test.ts",
   "src/lib/report-browser-crash.test.ts",
   "src/lib/retention-job.test.ts",
   "src/lib/retention.test.ts",

@@ -2,6 +2,7 @@ import type { Answer } from "../types";
 
 export const freeOpenSourceMonitoring: Answer = {
   slug: "free-open-source-ai-agent-monitoring",
+  updated: "2026-11-29",
   question: "Is there a free, open-source way to monitor AI agents?",
   title: "Free and open-source AI agent monitoring",
   answer:

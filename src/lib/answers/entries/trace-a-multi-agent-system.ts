@@ -2,6 +2,7 @@ import type { Answer } from "../types";
 
 export const traceMultiAgentSystem: Answer = {
   slug: "trace-a-multi-agent-system",
+  updated: "2026-11-30",
   question: "How do I trace a multi-agent system and see the handoffs?",
   title: "Tracing a multi-agent system and its handoffs",
   answer:

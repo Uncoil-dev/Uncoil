@@ -27,6 +27,7 @@ export function formatDuration(ms: number) {
 
 export function formatRelativeTime(date: string | number) {
   const d = new Date(date)
+  if (Number.isNaN(d.getTime())) return "Unknown"
   const now = new Date()
   const diff = now.getTime() - d.getTime()
 

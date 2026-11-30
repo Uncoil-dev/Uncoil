@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { snapCell, targetCell } from "@/components/marketing/home/grid";
 import { Px, drawScene } from "./phone-menu/pixel-art";
-import { SunTrack, deviceShift, lanePitch, restX, rowsBelow } from "./chrome-layout";
+import { SunTrack, deviceShift, navRuler, restX, rowsBelow, skySun } from "./chrome-layout";
 
 export type Ruler = { ox: number; pitch: number; boards: boolean; scale?: number };
 
@@ -24,6 +24,8 @@ type Props = {
   target: number;
   /** Where the ruler starts and its pitch, given the scene width in cells. */
   ruler?: (cells: number, cell: number, el: HTMLElement) => Ruler;
+  /** The sun stays high at the right whatever the robot does, so it never slides between menus. */
+  fixedSun?: boolean;
   /** Hold the robot at the start until this turns true, so it walks in when the scene is seen. */
   armed?: boolean;
   className?: string;
@@ -42,9 +44,7 @@ function useReduced() {
 }
 
 const defaultRuler = (cells: number, pages: number): Ruler => {
-  // Six cells in, so the robot (ten cells wide, centred on its page) is never cut at the left.
-  const pitch = lanePitch(cells - 8, pages);
-  return { ox: 6, pitch, boards: true };
+  return { ...navRuler(cells, pages), boards: true };
 };
 
 /**
@@ -53,7 +53,7 @@ const defaultRuler = (cells: number, pages: number): Ruler => {
  * number of device pixels, and the canvas nudged onto a whole device pixel. Under reduced motion
  * the robot stands still where it is going.
  */
-export function ChromeScene({ rows: minRows1, rows2, fill = false, pages, marks, lit, target, ruler, armed = true, className = "" }: Props) {
+export function ChromeScene({ rows: minRows1, rows2, fill = false, pages, marks, lit, target, ruler, fixedSun = false, armed = true, className = "" }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const reduce = useReduced();
@@ -130,7 +130,7 @@ export function ChromeScene({ rows: minRows1, rows2, fill = false, pages, marks,
         ox: s.ruler.ox,
         ruler: horizon,
         scale: sc,
-        sun: sun.current.update(now, s.cells, horizon, restX(s.ruler.ox, s.ruler.pitch, g, sc), sc, reduce),
+        sun: fixedSun ? skySun(s.cells, horizon) : sun.current.update(now, s.cells, horizon, restX(s.ruler.ox, s.ruler.pitch, g, sc), sc, reduce),
         trail: true,
         pos: w.pos,
         frame: k < 1 ? Math.floor(w.dist / 2) % 4 : 0,
@@ -151,7 +151,7 @@ export function ChromeScene({ rows: minRows1, rows2, fill = false, pages, marks,
       if (w.raf) cancelAnimationFrame(w.raf);
       w.raf = 0;
     };
-  }, [goal, lit, size, pages, marks, rows, reduce]);
+  }, [goal, lit, size, pages, marks, rows, reduce, fixedSun]);
 
   return (
     <div ref={wrap} className={`overflow-hidden ${fill ? "relative min-h-0 flex-1" : ""} ${className}`} style={fill ? { minHeight: minRows * (size?.c ?? 6) } : undefined} aria-hidden="true">

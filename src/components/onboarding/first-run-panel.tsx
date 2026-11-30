@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { formatCost } from "@/components/dashboard/tracing/format";
+import type { ProbeState } from "@/components/onboarding/connection-check";
 import { TRIAL_DAYS } from "@/lib/checkout-trial";
 
 type ArrivedRun = {
@@ -25,11 +26,14 @@ export function firstRunStats(run: ArrivedRun): Array<[string, string]> {
   ];
 }
 
+const FAILED_PROBE_HINT = "The connection test failed, so this is a setup problem. Likely causes: the wrong region, a mistyped API key, or a network that blocks outbound requests.";
+
 /** Hints get more specific the longer the wait lasts. */
-function hintFor(elapsed: number, probeAccepted: boolean) {
+export function hintFor(elapsed: number, probeState: ProbeState) {
+  if (probeState === "failed") return FAILED_PROBE_HINT;
   if (elapsed < 20) return null;
   if (elapsed < 60) return "Run your agent once now. A single run is enough.";
-  if (probeAccepted) return "Your key and our servers work. Start your agent from the folder that holds your .env file, or set UNCOIL_API_KEY in its environment.";
+  if (probeState === "accepted") return "Your key and our servers work. Start your agent from the folder that holds your .env file, or set UNCOIL_API_KEY in its environment.";
   return "Still quiet. Open “Not seeing anything?” below and send a test span to find out which side is stuck.";
 }
 
@@ -39,14 +43,14 @@ export function FirstRunPanel({
   keyDisplay,
   elapsed,
   run,
-  probeAccepted,
+  probeState,
 }: {
   projectName: string;
   projectId: string;
   keyDisplay: string;
   elapsed: number;
   run: ArrivedRun | null;
-  probeAccepted: boolean;
+  probeState: ProbeState;
 }) {
   if (run) {
     return (
@@ -82,7 +86,7 @@ export function FirstRunPanel({
     );
   }
 
-  const hint = hintFor(elapsed, probeAccepted);
+  const hint = hintFor(elapsed, probeState);
   return (
     <div className="border border-black bg-[#090909] px-6 py-5 text-[#eceae3]" role="status" aria-live="polite">
       <div className="flex items-center gap-4">
@@ -97,7 +101,12 @@ export function FirstRunPanel({
         <p className="font-mono text-sm tabular-nums text-[#f4d44d]">{clock(elapsed)}</p>
       </div>
       <p className="mt-4 truncate border-t border-white/10 pt-3 font-mono text-[11px] text-white/45">{keyDisplay}</p>
-      {hint ? <p className="mt-3 font-sans text-sm leading-6 text-[#eceae3]">{hint}</p> : null}
+      {hint ? (
+        <p className="mt-3 font-sans text-sm leading-6 text-[#eceae3]">
+          {hint}
+          {probeState === "failed" ? <>{" "}<Link href="/docs/troubleshooting" className="underline underline-offset-4">Read the troubleshooting guide</Link>.</> : null}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -2,6 +2,7 @@ import type { Answer } from "../types";
 
 export const traceWithoutProxy: Answer = {
   slug: "trace-llm-calls-without-a-proxy",
+  updated: "2026-11-29",
   question: "Can I trace LLM calls without routing them through a proxy?",
   title: "Tracing LLM calls without a proxy",
   answer:

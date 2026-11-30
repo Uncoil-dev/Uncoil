@@ -115,7 +115,7 @@ export function InstallStep() {
         keyDisplay={keyDisplay}
         elapsed={elapsed}
         run={realFirstRun}
-        probeAccepted={probeState === "accepted"}
+        probeState={probeState}
       /> : null}
       {arrived ? null : projectId ? <QuickstartGuide projectId={projectId} apiKey={apiKey} embedded /> : null}
       {!arrived ? (

@@ -3,6 +3,7 @@ import type { Answer } from "../types";
 
 export const keepTracesInEu: Answer = {
   slug: "keep-ai-agent-traces-in-the-eu",
+  updated: "2026-11-29",
   question: "Can I keep my AI agent traces in the EU?",
   title: "Keeping AI agent traces in the EU",
   answer:

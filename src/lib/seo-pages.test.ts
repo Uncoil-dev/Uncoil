@@ -86,7 +86,11 @@ test("each integration error is listed once and comes with a cause, a fix and wh
   expect(errors.filter((e, i) => errors.indexOf(e) !== i)).toEqual([]);
   for (const e of entries) {
     for (const field of [e.error, e.cause, e.fix, e.inUncoil]) expect(field.trim(), e.slug).not.toBe("");
-    if (e.code) expect(e.code.trim(), e.error).not.toBe("");
+    if (e.code) {
+      expect(e.code.trim(), e.error).not.toBe("");
+      // The code panel falls back to the page language, which can differ from the snippet's.
+      expect(["python", "typescript", "bash"], e.error).toContain(e.language);
+    }
   }
 });
 

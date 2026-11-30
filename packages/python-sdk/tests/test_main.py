@@ -89,3 +89,37 @@ def test_topics_exits_1_with_the_server_message_on_401(monkeypatch, capsys, topi
     host, _ = topics_server
     assert run_module(monkeypatch, "topics", "--key", "uncoil_sk_live_bad", "--host", host) == 1
     assert "Invalid API key." in capsys.readouterr().err
+
+
+def test_version_flag_prints_the_sdk_version(monkeypatch, capsys):
+    import uncoil.__main__ as cli
+
+    monkeypatch.setattr(cli, "__version__", "1.2.3")
+    assert cli.main(["--version"]) == 0
+    assert cli.main(["-V"]) == 0
+    capsys.readouterr()
+    cli.main(["--version"])
+    assert capsys.readouterr().out.strip() == "1.2.3"
+
+
+def test_package_version_matches_pyproject_and_ts_sdk(monkeypatch):
+    import importlib
+    import json
+    import re
+    from pathlib import Path
+
+    import uncoil.version
+
+    root = Path(__file__).resolve().parents[2]
+    pyproject = (root / "python-sdk" / "pyproject.toml").read_text()
+    declared = re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1)
+    ts_version = json.loads((root / "ts-sdk" / "package.json").read_text())["version"]
+    assert declared == ts_version
+
+    monkeypatch.setattr("importlib.metadata.version", lambda name: declared if name == "uncoil-sdk" else "x")
+    reloaded = importlib.reload(uncoil.version)
+    try:
+        assert reloaded.__version__ == declared
+    finally:
+        monkeypatch.undo()
+        importlib.reload(uncoil.version)

@@ -17,6 +17,7 @@ import contextvars
 from urllib.parse import quote
 from datetime import datetime, timezone
 from .release import resolve_release
+from .version import __version__
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Union

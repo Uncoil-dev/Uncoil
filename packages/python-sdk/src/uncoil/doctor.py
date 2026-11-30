@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
+from .version import __version__
+
 REGION_HOSTS = {
     "eu": "https://eu.cloud.uncoil.dev",
     "us": "https://us.cloud.uncoil.dev",
@@ -64,11 +66,7 @@ def _get_json(url: str, timeout: float, headers: Optional[Dict[str, str]] = None
 
 def _sdk_version() -> str:
     """Returns the installed uncoil-sdk version, or "unknown" when it is not installed as a package."""
-    try:
-        from importlib.metadata import version
-        return version("uncoil-sdk")
-    except Exception:
-        return "unknown"
+    return __version__
 
 
 def _error_text(error: BaseException) -> str:

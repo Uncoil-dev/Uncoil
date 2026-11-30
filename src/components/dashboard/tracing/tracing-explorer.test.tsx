@@ -15,7 +15,7 @@ describe("TracingExplorer toolbar", () => {
     const link = [...html.matchAll(/<a [^>]*>[^<]*<\/a>/g)].map((m) => m[0]).find((a) => a.includes("/steps?"));
     expect(link).toBeDefined();
     expect(link).toMatch(/>Steps<\/a>$/);
-    expect(link).toContain('aria-label="Open Steps with the current filters"');
+    expect(link).toContain('aria-label="Steps, opens with the current filters"');
     const href = link!.match(/href="([^"]*)"/)![1].replaceAll("&amp;", "&");
     expect(href.startsWith("/dashboard/p1/steps?")).toBe(true);
     const params = new URLSearchParams(href.split("?")[1]);

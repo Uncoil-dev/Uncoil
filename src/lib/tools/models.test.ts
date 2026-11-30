@@ -109,3 +109,10 @@ test("money formats zero, tiny, and larger amounts", () => {
   assert.equal(money(1234.56), "$1,235");
   assert.equal(money(Number.NaN), "—");
 });
+
+test("Claude Opus 4.8 is priced at the Anthropic list rates", () => {
+  const model = getModel("claude-opus-4-8");
+  assert.ok(model, "claude-opus-4-8 is listed");
+  // 1M fresh input + 1M output + 1M cache-read input at $5 / $25 / $0.50 per million.
+  assert.equal(callCost(model, 2_000_000, 1_000_000, 1_000_000), 5 + 25 + 0.5);
+});

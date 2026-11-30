@@ -1,4 +1,4 @@
-import { pageMetadata } from "@/lib/seo";
+import { jsonLdString, pageBreadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 import { Activity, BellRing, DatabaseZap, RadioTower } from "lucide-react";
 import { RegionalStatusBoard } from "@/components/status/regional-status-board";
 import { PageHeader } from "@/components/marketing/page-header";
@@ -23,6 +23,7 @@ const protocol = [
 export default function StatusPage() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(pageBreadcrumbJsonLd("Status", "/status")) }} />
       <PageHeader
         eyebrow="Public operations channel / Beta"
         title="Status, earned by evidence."

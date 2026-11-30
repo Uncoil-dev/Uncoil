@@ -4,12 +4,13 @@ import { getPublishedPosts } from "@/lib/markdoc-blog";
 import { comparisons, integrationPages } from "@/lib/seo-pages";
 import { tools } from "@/lib/tools/registry";
 import { useCases } from "@/lib/use-cases";
+import { isInternalPost } from "@/lib/internal-posts";
 
 export const dynamic = "force-static";
 
 /** Uncoil's public docs and site pages as one plain-text file, for AI assistants and AI search. */
 export async function GET() {
-  const posts = (await getPublishedPosts()).filter((post) => post.slug && post.slug !== "how-to-write-uncoil-blog-posts");
+  const posts = (await getPublishedPosts()).filter((post) => post.slug && !isInternalPost(post.slug));
   const parts: string[] = [
     "# Uncoil (full text)\n\nUncoil is an observability and evaluation platform for AI agents. It records agent runs, model calls and tool calls as traces, tracks cost, tokens and latency, raises alerts, and runs evaluations. Traces can be sent with the TypeScript or Python SDK or over OpenTelemetry (OTLP HTTP). An EU region is available. Canonical site: https://www.uncoil.dev",
     "## Answers\n" + answers.map((a) => `### ${a.question}\n${a.answer}\nhttps://www.uncoil.dev/answers/${a.slug}`).join("\n\n"),

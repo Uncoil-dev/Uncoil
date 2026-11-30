@@ -840,6 +840,20 @@ def _client(client: Optional[UncoilClient]) -> UncoilClient:
     return _default_client
 
 
+def _finite_number(value: Any, as_int: bool, client: Optional["UncoilClient"] = None) -> Optional[Union[int, float]]:
+    """Convert to a finite, non-negative int or float; otherwise return None and report `bad_number` once."""
+    try:
+        number = float(value)
+        if number == number and 0 <= number < float("inf"):
+            return int(number) if as_int else number
+    except (TypeError, ValueError, OverflowError):
+        pass
+    target = client or _current_client.get() or _default_client
+    if target is not None:
+        target._report(UncoilError("bad_number", f"A token count or cost was not a finite non-negative number ({value!r}), so that field was left out.", "Pass a plain number such as 12 or 0.003, or leave the field out when the provider gives no usage."))
+    return None
+
+
 class Span:
     """A step in progress. Set its output and any measured fields before it ends."""
 
@@ -860,9 +874,10 @@ class Span:
             cost_usd: Optional[float] = None, **metadata: Any) -> "Span":
         """Record what the step measured (model, tokens, cost); anything else goes into metadata."""
         if model is not None: self.fields["modelId"] = model
-        if input_tokens is not None: self.fields["inputTokens"] = int(input_tokens)
-        if output_tokens is not None: self.fields["outputTokens"] = int(output_tokens)
-        if cost_usd is not None: self.fields["costUsd"] = float(cost_usd)
+        for key, value, as_int in (("inputTokens", input_tokens, True), ("outputTokens", output_tokens, True), ("costUsd", cost_usd, False)):
+            if value is not None:
+                number = _finite_number(value, as_int)
+                if number is not None: self.fields[key] = number
         self.metadata.update(metadata)
         return self
 
@@ -1008,15 +1023,19 @@ def _overrides(session_id: Optional[str], end_user_id: Optional[str], environmen
 def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None):
     """Record a finished model call. It is attached to the step it was made in."""
     extra: Dict[str, Any] = {}
-    if input_tokens is not None: extra["inputTokens"] = int(input_tokens)
-    if output_tokens is not None: extra["outputTokens"] = int(output_tokens)
+    resolved = _client(client)
+    for key, value in (("inputTokens", input_tokens), ("outputTokens", output_tokens)):
+        if value is not None:
+            number = _finite_number(value, True, resolved)
+            if number is not None: extra[key] = number
+    cost = _finite_number(cost_usd, False, resolved)
     if name: extra["toolName"] = name
-    _client(client).ingest(
+    resolved.ingest(
         spanType="llm_call",
         input=input_data,
         output=output_data,
         modelId=model_id,
-        costUsd=cost_usd,
+        costUsd=cost if cost is not None else 0,
         latencyMs=latency_ms,
         **_overrides(session_id, end_user_id, environment, release, tags, trace_name),
         metadata=metadata or {},

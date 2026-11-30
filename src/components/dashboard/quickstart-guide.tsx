@@ -13,6 +13,7 @@ import { buildAgentPrompt } from "@/lib/quickstart-agent-prompt";
 import { keyEnvLines } from "@/lib/quickstart-env";
 import { scoreSnippet } from "@/lib/score-snippets";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
+import { latestAgentRun } from "@/lib/onboarding-runs";
 
 type Lang = "python" | "typescript";
 
@@ -44,7 +45,7 @@ export const SNIPPETS: Record<Lang, { install: string; doctor: string; code: str
 uncoil.init()  # reads UNCOIL_API_KEY, traces OpenAI, Anthropic and LangChain
 
 # Your agent code stays as it is. Run it once to send your first trace.
-# To record your own steps instead: https://www.uncoil.dev/docs/quickstart`,
+# To record your own steps instead: https://www.uncoil.dev/docs/python`,
   },
   typescript: {
     install: "npm install @uncoil.dev/sdk",
@@ -93,7 +94,7 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
   const region = getUncoilRegion(getDeploymentRegion());
   const project = useQuery(api.projects.getProjectById, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
   const runs = useQuery(api.agentRuns.listByProject, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
-  const firstRun = useMemo(() => (runs ?? []).filter((run) => !run.runId.startsWith("onboarding-")).at(-1) ?? null, [runs]);
+  const firstRun = useMemo(() => latestAgentRun(runs ?? []), [runs]);
   const arrived = Boolean(firstRun);
 
   const updateProgress = useMutation(api.projects.updateOnboardingProgress);
@@ -118,7 +119,7 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
 
   const shownEnv = keyEnvLines(`${project?.apiKeyPrefix || `uncoil_sk_live_${region.id}_`}••••••••${project?.apiKeyLast4 || "••••"}`, region.id);
   const copyEnv = keyEnvLines(apiKey || "YOUR_API_KEY", region.id);
-  const agentPrompt = buildAgentPrompt({ lang, region: region.id });
+  const agentPrompt = buildAgentPrompt({ lang, region: region.id, projectId });
   function pickLang(value: Lang) {
     setPickedLang(value);
     if (projectId) void updateProgress({ projectId: projectId as Id<"projects">, sdk: value }).catch(() => undefined);

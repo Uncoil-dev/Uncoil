@@ -1,17 +1,18 @@
 export function formatDuration(ms: number | null | undefined) {
   const value = Number(ms ?? 0);
   if (!Number.isFinite(value) || value <= 0) return "0 ms";
-  if (value < 1000) return `${Math.round(value)} ms`;
-  if (value < 60_000) return `${(value / 1000).toFixed(value < 10_000 ? 2 : 1)} s`;
+  if (value < 999.5) return `${Math.round(value)} ms`;
+  if (value < 59_950) return `${(value / 1000).toFixed(value < 10_000 ? 2 : 1)} s`;
   if (value >= 86_400_000) return `${Math.floor(value / 86_400_000)}d ${Math.floor(value % 86_400_000 / 3_600_000)}h`;
   if (value >= 3_600_000) return `${Math.floor(value / 3_600_000)}h ${Math.floor(value % 3_600_000 / 60_000)}m`;
-  const seconds = Math.floor(value / 1000);
+  const seconds = Math.floor(Math.max(value, 60_000) / 1000);
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
 export function formatCost(usd: number | null | undefined) {
   const value = Number(usd ?? 0);
   if (!value) return "$0";
+  if (value > 0 && value < 0.000005) return "<$0.00001";
   if (value < 0.01) return `$${value.toFixed(5)}`;
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
@@ -56,14 +57,42 @@ export function stepRowLabel(row: { name: string; type: string; errors: number; 
   return `${row.name}, ${row.type}, ${Number(row.errors) > 0 ? "failed" : "succeeded"}, ${formatTime(row.createdAt)}`;
 }
 
-/** RFC 4180 CSV; cells are quoted and leading formula characters are neutralised for spreadsheet safety. */
+const PLAIN_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+
+/** RFC 4180 CSV; cells are quoted and leading formula characters are neutralised for spreadsheet safety. Plain numbers (such as -0.5) are left intact so they stay numeric. */
 export function toCsv(header: string[], rows: Array<Array<string | number>>) {
   const cell = (value: string | number) => {
     const text = String(value ?? "");
-    const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+    const safe = /^[=+\-@\t\r]/.test(text) && !PLAIN_NUMBER.test(text) ? `'${text}` : text;
     return `"${safe.replace(/"/g, '""')}"`;
   };
   return [header, ...rows].map((row) => row.map(cell).join(",")).join("\r\n");
+}
+
+export type RunCsvInput = {
+  runId: string;
+  status: string;
+  primaryModel?: string | null;
+  sessionId?: string | null;
+  spanCount: number;
+  totalCostUsd: number;
+  startedAt: string | number;
+};
+
+const RUN_STATUS_FILTERS = ["all", "running", "completed", "failed", "cancelled"] as const;
+export type RunStatusFilter = (typeof RUN_STATUS_FILTERS)[number];
+
+/** Reads a status filter from a URL value; unknown values mean "all" so the runs query never gets an invalid status. */
+export function parseRunStatusFilter(value: string | null | undefined): RunStatusFilter {
+  return RUN_STATUS_FILTERS.find((status) => status === value) ?? "all";
+}
+
+/** CSV for the runs table export, with formula-safe cells. */
+export function runsToCsv(runs: RunCsvInput[]) {
+  return toCsv(
+    ["run_id", "status", "model", "session_id", "spans", "cost_usd", "started_at"],
+    runs.map((run) => [run.runId, run.status, run.primaryModel ?? "", run.sessionId ?? "", run.spanCount, run.totalCostUsd, run.startedAt]),
+  );
 }
 
 export function downloadFile(name: string, body: string, type: string) {
@@ -91,7 +120,7 @@ export function contentNotRecorded(metadata: string | object | null | undefined)
 }
 
 export function parsePayload(raw: string | null | undefined): unknown {
-  if (raw === null || raw === undefined || raw === "") return "";
+  if (raw === null || raw === undefined || raw.trim() === "") return "";
   try {
     const parsed = JSON.parse(raw);
     return typeof parsed === "string" ? tryJson(parsed) : parsed;
@@ -106,6 +135,29 @@ function tryJson(value: string): unknown {
 
 export type ChatMessage = { role: string; content: string };
 
+function stringify(value: unknown) {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/** Text of one content part: plain text, an Anthropic tool_use or tool_result block, an "[image]" marker for image parts (their base64 data is not shown), or nothing. */
+function partText(part: unknown): string {
+  if (!part || typeof part !== "object") return "";
+  const p = part as { type?: unknown; text?: unknown; name?: unknown; input?: unknown; content?: unknown };
+  if (p.type === "image" || p.type === "image_url" || p.type === "input_image") return "[image]";
+  if (p.type === "tool_use") return `tool_use ${String(p.name ?? "")}(${stringify(p.input ?? {})})`;
+  if (p.type === "tool_result") {
+    const inner = Array.isArray(p.content) ? p.content.map(partText).filter(Boolean).join("\n") : p.content === undefined || p.content === null ? "" : stringify(p.content);
+    return `tool_result: ${inner}`;
+  }
+  return "text" in p ? String(p.text) : "";
+}
+
+function openAiCallText(call: unknown): string {
+  const fn = call && typeof call === "object" ? (call as { function?: { name?: unknown; arguments?: unknown } }).function : undefined;
+  if (!fn || typeof fn.name !== "string") return "";
+  return `tool_call ${fn.name}(${stringify(fn.arguments ?? "")})`;
+}
+
 /** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`). */
 export function chatMessages(value: unknown): ChatMessage[] | null {
   const list = Array.isArray(value) ? value : value && typeof value === "object" && Array.isArray((value as { messages?: unknown }).messages) ? (value as { messages: unknown[] }).messages : null;
@@ -114,9 +166,12 @@ export function chatMessages(value: unknown): ChatMessage[] | null {
   for (const item of list) {
     if (!item || typeof item !== "object" || typeof (item as { role?: unknown }).role !== "string") return null;
     const content = (item as { content?: unknown }).content;
-    const text = typeof content === "string" ? content
-      : Array.isArray(content) ? content.map((part) => (part && typeof part === "object" && "text" in part ? String((part as { text: unknown }).text) : "")).join("\n")
+    const base = typeof content === "string" ? content
+      : Array.isArray(content) ? content.map(partText).filter(Boolean).join("\n")
       : content === undefined || content === null ? "" : JSON.stringify(content, null, 2);
+    const calls = (item as { tool_calls?: unknown }).tool_calls;
+    const callText = Array.isArray(calls) ? calls.map(openAiCallText).filter(Boolean).join("\n") : "";
+    const text = [base, callText].filter(Boolean).join("\n");
     messages.push({ role: (item as { role: string }).role, content: text });
   }
   return messages;

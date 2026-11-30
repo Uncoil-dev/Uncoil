@@ -100,3 +100,30 @@ def test_async_tool_exception_is_recorded_and_reraised():
     with pytest.raises(KeyError):
         asyncio.run(tools["fail"]())
     assert tool_spans(recorder)[0]["errorType"] == "KeyError"
+
+
+def test_callable_object_with_async_call_is_awaited_before_recording():
+    recorder = Recorder()
+
+    class Fetcher:
+        async def __call__(self, url):
+            await asyncio.sleep(0)
+            return "body:" + url
+
+    tools = trace_tools({"fetch": Fetcher()}, client=recorder)
+    assert asyncio.run(tools["fetch"]("u")) == "body:u"
+    span = tool_spans(recorder)[0]
+    assert span["output"] == "body:u"
+
+
+def test_callable_object_with_async_call_records_its_failure():
+    recorder = Recorder()
+
+    class Failing:
+        async def __call__(self):
+            raise KeyError("missing")
+
+    tools = trace_tools({"fail": Failing()}, client=recorder)
+    with pytest.raises(KeyError):
+        asyncio.run(tools["fail"]())
+    assert tool_spans(recorder)[0]["errorType"] == "KeyError"

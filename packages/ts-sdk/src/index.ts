@@ -319,7 +319,9 @@ const pendingSends = new Set<Promise<unknown>>();
 async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise<boolean> {
   if (sends.size === 0) return true;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
+  // setTimeout fires immediately for Infinity or anything above 2^31-1 ms, so cap the wait at the largest delay it accepts.
+  const delay = Number.isNaN(timeoutMs) ? 0 : Math.min(timeoutMs, 2_147_483_647);
+  const timedOut = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), delay); });
   try {
     return await Promise.race([Promise.allSettled([...sends]).then(() => true), timedOut]);
   } finally {

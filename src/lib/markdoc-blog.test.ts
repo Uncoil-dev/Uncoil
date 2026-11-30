@@ -88,6 +88,16 @@ test("published posts exclude drafts and sort newest first", () => {
   );
 });
 
+// Every published post is listed on the blog index and in RSS, so contributor
+// workflow notes must never be published as posts.
+test("published blog content holds no contributor writing guides", () => {
+  const slugs = createBlogRepository(path.join(process.cwd(), "content/blog"))
+    .getPublishedPosts()
+    .map((post) => post.slug);
+  assert.ok(slugs.length > 0, "content/blog has no published posts; run git submodule update --init");
+  assert.deepEqual(slugs.filter((slug) => /how-to-write-uncoil|writing-guide|style-guide/.test(slug ?? "")), []);
+});
+
 test("category filtering and options use frontmatter categories", () => {
   withContentDirectory({ "first.mdoc": firstPost, "second.mdoc": secondPost }, (directory) => {
     const repository = createBlogRepository(directory);

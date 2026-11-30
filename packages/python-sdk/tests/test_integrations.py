@@ -63,6 +63,15 @@ def test_openai_stream_usage_and_close():
     assert len(llms(recorder))==2
     raw.close()
 
+def test_openai_stream_records_tool_call_arguments():
+    chunk=lambda calls,reason=None: dict(id='a',object='chat.completion.chunk',created=1,model='test-model',choices=[dict(index=0,delta=dict(tool_calls=calls),finish_reason=reason)])
+    events=[chunk([dict(index=0,id='call_1',type='function',function=dict(name='lookup',arguments=''))]),chunk([dict(index=0,function=dict(arguments='{"city":'))]),chunk([dict(index=0,function=dict(arguments='"Oslo"}'))],'tool_calls')]
+    recorder=Recorder(); raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(events)))
+    list(uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='test-model',messages=[],stream=True))
+    call=json.loads(llms(recorder)[0]['output'])[0]['message']['tool_calls'][0]
+    assert call['id']=='call_1' and call['function']=={'name':'lookup','arguments':'{"city":"Oslo"}'}
+    raw.close()
+
 def test_anthropic_helper_final_message_and_usage():
     recorder=Recorder(); raw=Anthropic(api_key='test',http_client=httpx.Client(transport=streaming_transport(message_events(),True)))
     with uncoil.wrap_anthropic(raw,client=recorder).messages.stream(model='test-model',messages=[],max_tokens=10) as stream:

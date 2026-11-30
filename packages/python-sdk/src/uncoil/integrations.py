@@ -19,6 +19,7 @@ class Observation:
         self.started = time.time()
         self.ended = False
         self.text = ""
+        self.tool_calls = {}
         inherited = current_run_id()
         self.implicit = scope is None and inherited == "unknown"
         self.root_id = str(uuid.uuid4()) if self.implicit else None
@@ -60,6 +61,13 @@ class Observation:
         if text:
             self.data.setdefault("ttftMs", int((time.time() - self.started) * 1000))
             self.text = (self.text + text)[:10000]
+        for call in (choices[0].get("delta") or {}).get("tool_calls") or [] if choices else []:
+            # Chat completion streams send each tool call in pieces keyed by index; the arguments string arrives in fragments.
+            entry = self.tool_calls.setdefault(call.get("index", 0), dict(id=None, type="function", function=dict(name="", arguments="")))
+            entry["id"] = call.get("id") or entry["id"]
+            function = call.get("function") or {}
+            entry["function"]["name"] += function.get("name") or ""
+            entry["function"]["arguments"] = (entry["function"]["arguments"] + (function.get("arguments") or ""))[:10000]
         if event.get("type") == "message_delta" and event.get("usage"):
             self.usage(dict(self.data["metadata"].get("usage", {}), **{key: value for key, value in event["usage"].items() if value is not None}))
         reason = (choices[0].get("finish_reason") if choices else None) or (delta.get("stop_reason") if isinstance(delta, dict) else None) or result.get("stop_reason") or (result.get("incomplete_details") or {}).get("reason")
@@ -73,7 +81,8 @@ class Observation:
         if self.ended: return
         self.ended = True
         self.data["latencyMs"] = int((time.time() - self.started) * 1000)
-        self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else self.text
+        streamed = [dict(message=dict(role="assistant", content=self.text or None, tool_calls=[self.tool_calls[key] for key in sorted(self.tool_calls)]))] if self.tool_calls else self.text
+        self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else streamed
         self.data["metadata"]["cancelled"] = cancelled
         if self.data["metadata"].get("finishReason") in ("length", "max_tokens", "max_output_tokens"):
             # The model hit its token limit, so the answer is cut off; the tag makes that easy to filter for.

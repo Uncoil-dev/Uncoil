@@ -39,7 +39,7 @@ describe("client config validation", () => {
   it("warns once about a plain http host, but not for https or loopback", () => {
     const codes = (host: string) => {
       const seen: string[] = [];
-      new UncoilClient({ apiKey: "uncoil_sk_test", host, onError: (e) => seen.push(e.code) });
+      new UncoilClient({ apiKey: "uncoil_sk_live_test", host, onError: (e) => seen.push(e.code) });
       return seen;
     };
     expect(codes("http://example.com")).toEqual(["insecure_host"]);

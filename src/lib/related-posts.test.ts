@@ -45,3 +45,13 @@ test("fills final gaps from newest published posts", () => {
   });
   assert.deepEqual(selected.map((item) => item.slug), ["category-new", "newest-other", "category-old"]);
 });
+
+test("never suggests internal workflow notes, which the blog route does not serve", () => {
+  const selected = selectRelatedPosts({
+    posts: [...posts, post("how-to-write-uncoil-blog-posts", "2026-08-28T12:00:00.000Z", ["evaluation"])],
+    preferredSlugs: ["how-to-write-uncoil-blog-posts"],
+    currentSlug: "current",
+    categories: ["evaluation"],
+  });
+  assert.ok(!selected.some((item) => item.slug === "how-to-write-uncoil-blog-posts"));
+});

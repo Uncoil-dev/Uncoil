@@ -168,49 +168,32 @@ export function brackets(px: Px, box: { x: number; y: number; w: number; h: numb
 export type RobotLook = { swap?: boolean; plank?: boolean; solid?: boolean };
 
 /**
- * The cells the robot paints (`body`) and the one-cell outline that follows their silhouette
- * (`edge`), as [dx from its centre column, row]. The silhouette is the body plus any pocket of
- * ground it fully encloses (between the arms, under the plank), so no sky shows through a gap in
- * the figure; the edge is the ring of cells just outside it. Nothing else is covered.
+ * A solid backing for the robot over a busy ground: every row of the body is filled from its
+ * leftmost to its rightmost cell, then the whole shape grows one cell all round, so nothing of the
+ * sky shows through or around it. Cells are relative to the robot's `x`, in page rows.
  */
-export function robotFootprint(look: RobotLook, frame: number, groundY: number) {
-  const f = ((frame % 4) + 4) % 4;
-  const top = groundY - ROBOT_TOP.length - 2 - (f % 2);
-  const legsY = groundY - 2;
-  const body = new Map<string, [number, number]>();
-  const add = (x: number, y: number) => body.set(`${x},${y}`, [x, y]);
-  [...ROBOT_TOP, ...LEGS[f]].forEach((line, j) => {
-    const y = j < ROBOT_TOP.length ? top + j : legsY + j - ROBOT_TOP.length;
-    for (let i = 0; i < line.length; i++) if (line[i] !== ".") add(i - 5, y);
-  });
-  if (look.plank) {
-    for (let y = top - 4; y < top - 1; y++) for (let x = -6; x <= 5; x++) add(x, y);
-    for (let y = top - 1; y <= top + 8; y++) for (const x of [-5, 4]) add(x, y);
+function silhouette(plank: boolean, legs: readonly string[], top: number, legsY: number) {
+  const cells = new Set<string>();
+  const row = (line: string, y: number, fill: boolean) => {
+    const xs = [...line].flatMap((c, i) => (c === "." ? [] : [i - 5]));
+    if (!xs.length) return;
+    if (fill) for (let x = Math.min(...xs); x <= Math.max(...xs); x++) cells.add(`${x},${y}`);
+    else xs.forEach((x) => cells.add(`${x},${y}`));
+  };
+  ROBOT_TOP.forEach((line, j) => row(line, top + j, true));
+  legs.forEach((line, j) => row(line, legsY + j, false));
+  if (plank) {
+    // The plank and the raised arms themselves: growing them by one cell gives the same thin
+    // outline as the body, not a wider block around the head.
+    for (let y = top - 4; y < top - 1; y++) for (let x = -6; x <= 5; x++) cells.add(`${x},${y}`);
+    for (let y = top - 1; y <= top + 8; y++) for (let x = -5; x <= 4; x++) cells.add(`${x},${y}`);
   }
-  const cells = [...body.values()];
-  const [x0, x1] = [Math.min(...cells.map(([x]) => x)) - 2, Math.max(...cells.map(([x]) => x)) + 2];
-  const [y0, y1] = [Math.min(...cells.map(([, y]) => y)) - 2, Math.max(...cells.map(([, y]) => y)) + 2];
-  // Ground reachable from outside the figure; what is neither body nor reachable is an enclosed pocket.
-  const open = new Set<string>([`${x0},${y0}`]);
-  for (const queue = [[x0, y0]]; queue.length; ) {
-    const [x, y] = queue.pop()!;
-    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
-      const [nx, ny] = [x + dx, y + dy];
-      const k = `${nx},${ny}`;
-      if (nx < x0 || nx > x1 || ny < y0 || ny > y1 || body.has(k) || open.has(k)) continue;
-      open.add(k);
-      queue.push([nx, ny]);
-    }
+  const out = new Set(cells);
+  for (const key of cells) {
+    const [x, y] = key.split(",").map(Number);
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) out.add(`${x + dx},${y + dy}`);
   }
-  const edge: [number, number][] = [];
-  for (let y = y0; y <= y1; y++)
-    for (let x = x0; x <= x1; x++) {
-      const k = `${x},${y}`;
-      if (body.has(k)) continue;
-      const pocket = !open.has(k);
-      if (pocket || [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => body.has(`${x + dx},${y + dy}`))) edge.push([x, y]);
-    }
-  return { body: cells, edge };
+  return [...out].map((k) => k.split(",").map(Number) as [number, number]);
 }
 
 /**
@@ -225,11 +208,11 @@ export function robotInFront(px: Px, x: number, groundY: number, frame: number, 
   const edge = look.swap ? CREAM : INK;
   const top = groundY - ROBOT_TOP.length - 2 - bob;
   const legsY = groundY - 2;
-  if (look.solid) for (const [dx, y] of robotFootprint(look, frame, groundY).edge) px.set(x + dx, y, edge);
+  if (look.solid) for (const [dx, y] of silhouette(Boolean(look.plank), LEGS[f], top, legsY)) px.set(x + dx, y, edge);
   const rows = [...ROBOT_TOP, ...LEGS[f]];
   const at = (i: number, j: number) => j >= 0 && j < rows.length && i >= 0 && i < 10 && rows[j][i] !== ".";
   const yOf = (j: number) => (j < ROBOT_TOP.length ? top + j : legsY + j - ROBOT_TOP.length);
-  for (let j = 0; j < rows.length && !look.solid; j++)
+  for (let j = 0; j < rows.length; j++)
     for (let i = 0; i < 10; i++) {
       if (!at(i, j)) continue;
       for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1]] as const) if (!at(i + dx, j + dy)) px.set(x - 5 + i + dx, yOf(j) + dy, edge);
@@ -239,11 +222,9 @@ export function robotInFront(px: Px, x: number, groundY: number, frame: number, 
   if (look.plank) {
     // Arms up, holding a yellow plank over its head.
     const body = look.swap ? INK : CREAM;
-    if (!look.solid) {
-      px.rect(x - 7, top - 5, 14, 5, edge);
-      px.rect(x - 6, top + 1, 1, 9, edge);
-      px.rect(x + 5, top + 1, 1, 9, edge);
-    }
+    px.rect(x - 7, top - 5, 14, 5, edge);
+    px.rect(x - 6, top + 1, 1, 9, edge);
+    px.rect(x + 5, top + 1, 1, 9, edge);
     px.rect(x - 5, top - 1, 1, 10, body);
     px.rect(x + 4, top - 1, 1, 10, body);
     px.rect(x - 6, top - 4, 12, 3, YELLOW);

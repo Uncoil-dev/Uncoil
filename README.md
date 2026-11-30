@@ -38,15 +38,16 @@ $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 ```
 
 ```typescript
-import { traceAgent, llmCall, toolCall } from "@uncoil.dev/sdk";
+import OpenAI from "openai";
+import { init } from "@uncoil.dev/sdk";
 
-const run = traceAgent(async (question: string) => {
-  await llmCall({ input: question, output: "I will look that up.", modelId: "gpt-4o-mini", costUsd: 0.001 });
-  await toolCall({ toolName: "search", input: { query: question }, output: "Done", latencyMs: 120 });
-  return "Done";
-}, { environment: "development", release: "quickstart" });
+init(); // traces every OpenAI and Anthropic call, no client wrapping
 
-await run("What is agent observability?");
+const openai = new OpenAI();
+await openai.chat.completions.create({
+  model: "gpt-4o-mini",
+  messages: [{ role: "user", content: "What is agent observability?" }],
+});
 ```
 
 ### Python
@@ -62,16 +63,16 @@ $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 ```
 
 ```python
-import asyncio
-from uncoil import trace_agent, llm_call, tool_call
+import uncoil
+from openai import OpenAI
 
-@trace_agent(environment="development", release="quickstart")
-async def run_agent(question: str):
-    llm_call(input_data=question, output_data="I will look that up.", model_id="gpt-4o-mini", cost_usd=0.001, latency_ms=450)
-    tool_call(tool_name="search", input_data={"query": question}, output_data="Done", latency_ms=120)
-    return "Done"
+uncoil.init()  # traces every OpenAI, Anthropic and LangChain call, no client wrapping
 
-asyncio.run(run_agent("What is agent observability?"))
+client = OpenAI()
+client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "What is agent observability?"}],
+)
 ```
 
 ### OpenTelemetry
@@ -159,7 +160,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), including the rules for AI-assisted pull
 
 ## Security
 
-API keys are hashed on the server and shown once. Secrets are removed before traces are processed. Do not put secrets or personal data in trace metadata. See the [security page](https://www.uncoil.dev/security). To report a problem, use the [contact page](https://www.uncoil.dev/contact).
+API keys are hashed on the server and shown once. Secrets are removed before traces are processed. Do not put secrets or personal data in trace metadata. See the [security page](https://www.uncoil.dev/security). To report a problem, email [security@uncoil.dev](mailto:security@uncoil.dev).
 
 ## License
 

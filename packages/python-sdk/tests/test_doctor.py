@@ -97,10 +97,26 @@ def test_region_mismatch_is_caught(calls):
     assert not calls
 
 
+def test_unknown_region_in_environment_fails_like_the_sdk(calls, monkeypatch):
+    calls.fake()
+    monkeypatch.setenv("UNCOIL_REGION", "eu-west")
+    result = doctor.run_doctor(api_key=KEY)
+    assert not result["ok"] and status(result, "region") == "fail"
+    assert "UNCOIL_REGION" in result["checks"][-1]["hint"]
+    assert not calls
+
+
 def test_unreachable_host_skips_trace(calls):
     calls.fake(reach="down")
     result = doctor.run_doctor(api_key=KEY)
     assert status(result, "network") == "fail" and status(result, "trace") is None
+
+
+def test_unreachable_custom_host_points_at_the_host_setting(calls):
+    calls.fake(reach="down")
+    result = doctor.run_doctor(api_key=KEY, host="https://uncoil.internal.example")
+    hint = next(c["hint"] for c in result["checks"] if c["id"] == "network")
+    assert "UNCOIL_HOST" in hint and "--region" in hint
 
 
 @pytest.mark.parametrize("code,word", [(401, "revoked"), (403, "disabled"), (429, "limit"), (503, "status page"), (422, "latest version")])
@@ -133,3 +149,14 @@ def test_uncoil_command_runs_doctor_without_a_key(calls, capsys):
 
     assert main(["doctor", "--no-send"]) == 1
     assert "UNCOIL_API_KEY" in capsys.readouterr().out
+
+
+def test_links_the_test_trace_and_shows_the_sdk_version(calls, monkeypatch):
+    calls.fake(whoami={"projectId": "proj_1", "projectName": "My agent"})
+    monkeypatch.setattr(doctor, "_sdk_version", lambda: "9.8.7")
+    result = doctor.run_doctor(api_key=KEY)
+    trace = next(c for c in result["checks"] if c["id"] == "trace")
+    assert f"https://eu.cloud.uncoil.dev/dashboard/proj_1/runs/{result['runId']}" in trace["message"]
+    sdk = next(c for c in result["checks"] if c["id"] == "sdk")
+    assert sdk["status"] == "ok" and "9.8.7" in sdk["message"]
+    assert "uncoil-sdk 9.8.7" in doctor.format_report(result)

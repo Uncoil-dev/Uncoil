@@ -131,7 +131,7 @@ export function DashboardStartState({ projectId }: { projectId?: string }) {
 
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <Link
-              href={continueSetupHref(effectiveProjectId, persistedStep)}
+              href={continueSetupHref(effectiveProjectId, persistedStep, onboardingState?.recentRunIds)}
               className={buttonVariants({
                 variant: "default",
                 className: "h-9 px-4 uppercase",

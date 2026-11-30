@@ -118,9 +118,9 @@ export function skyStars(w: number, ruler: number, avoid: readonly Box[] = []) {
 }
 
 /**
- * Carries the sun between its two sides. It slides in whole cells over a short time when the
- * robot's resting spot makes it change sides, and jumps at once when `still` (reduced motion, the
- * first frame, a resize).
+ * Carries the sun between its two sides. When the robot's resting spot makes it change sides it
+ * sets where it stands and rises on the other side, sinking and rising in whole cells, so it never
+ * crosses the robot. It jumps at once when `still` (reduced motion, the first frame, a resize).
  */
 export class SunTrack {
   side: SunSide = 1;
@@ -142,17 +142,22 @@ export class SunTrack {
       this.w = w;
       this.r = p.r;
     } else if (p.cx !== this.to) {
-      this.from = this.cx(now);
+      this.from = this.to;
       this.to = p.cx;
       this.t0 = now;
     }
-    const cx = this.cx(now);
-    this.moving = cx !== this.to;
-    return { cx, r: p.r };
+    const k = this.k(now);
+    this.moving = k < 1;
+    // How many cells of the disc are below the horizon: all of it at the halfway point.
+    const sink = Math.round(p.r * (1 - Math.abs(2 * k - 1)));
+    return { cx: this.cx(now), r: p.r, sink };
   }
+  private k(now: number) {
+    return this.from === this.to ? 1 : Math.min(1, Math.max(0, (now - this.t0) / 700));
+  }
+  /** The side the sun is on now: the old one while it sets, the new one once it rises. */
   private cx(now: number) {
-    const k = this.from === this.to ? 1 : Math.min(1, Math.max(0, (now - this.t0) / 500));
-    return Math.round(this.from + (this.to - this.from) * (1 - (1 - k) ** 2));
+    return this.k(now) < 0.5 ? this.from : this.to;
   }
 }
 

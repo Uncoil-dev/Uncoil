@@ -1,15 +1,15 @@
-import type { Metadata } from "next";
 import { PricingPage } from "@/components/marketing/pricing/pricing-page";
 import { PricingClose, PricingFaq, PricingLimits } from "@/components/marketing/pricing/pricing-sections";
-import { breadcrumbJsonLd, faqJsonLd, jsonLdString, productJsonLd } from "@/lib/seo";
+import { breadcrumbJsonLd, faqJsonLd, jsonLdString, pageMetadata, productJsonLd } from "@/lib/seo";
 import { pricingFaqItems } from "@/lib/pricing-faq";
+import { pricingPageTitle } from "@/lib/pricing-plans";
 import { getCopy } from "@/lib/i18n";
 
-export const metadata: Metadata = {
-  title: "Pricing: 10,000 free spans a month",
+export const metadata = pageMetadata({
+  title: pricingPageTitle(),
   description: "Start free, then pay by spans per month. Uncoil pricing for AI agent tracing, cost tracking and evaluation: Free, Pro, Team and Enterprise plans.",
-  alternates: { canonical: "/pricing" },
-};
+  path: "/pricing",
+});
 
 // Served as a cached static page and rebuilt every 5 minutes, so the founding strip (STRIPE_FOUNDING_COUPON_ID) appears within minutes without a per-request render.
 export const revalidate = 300;

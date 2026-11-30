@@ -66,6 +66,8 @@ export class Px {
     }
   }
   blit(ctx: CanvasRenderingContext2D) {
+    // A canvas measured before layout (or in a hidden pane) is 0 wide; the browser throws on empty image data.
+    if (!this.w || !this.h) return;
     const img = ctx.createImageData(this.w, this.h);
     new Uint32Array(img.data.buffer).set(this.buf);
     ctx.putImageData(img, 0, 0);

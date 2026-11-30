@@ -5,7 +5,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
 import { escapeHtml, postJson, sendEmail, type DeliveryResult } from "./notify";
-import { slackPayload, webhookPayload, type AlertEvent } from "./alertMessages";
+import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { describeBreach, metricAt, metricSeries } from "./alertMetrics";
 
@@ -16,7 +16,7 @@ const metricValidator = v.union(
   v.literal("minutes_without_runs"),
 );
 
-const SITE = process.env.SITE_URL || "https://www.uncoil.dev";
+const SITE = siteBase(process.env.SITE_URL);
 const MAX_DELIVERIES_PER_RULE = 20;
 const MAX_RULES_PER_PROJECT = 25;
 const MAX_RUNS_SCANNED = 2000;
@@ -38,7 +38,7 @@ export function cleanWebhookUrl(raw: string | undefined) {
   if (!value) return undefined;
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("That webhook link doesn't look right"); }
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
   const privateHost = host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.includes(":") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || !host.includes(".");
   if (url.protocol !== "https:" || privateHost || url.username || url.password) throw new Error("Webhook links must be public https addresses");
   return url.toString();
@@ -134,8 +134,12 @@ export const create = mutation({
     const name = args.name.trim().slice(0, 80);
     if (!name) throw new Error("Give the rule a name");
     if (!Number.isFinite(args.threshold) || args.threshold < 0) throw new Error("Limit must be zero or more");
+    if (!Number.isFinite(args.windowMinutes)) throw new Error("Window must be a number of minutes");
     const emailTo = [...new Set(args.emailTo.map((email) => email.trim().toLowerCase()).filter(Boolean))].slice(0, 10);
     if (emailTo.some((email) => !EMAIL_PATTERN.test(email))) throw new Error("One of the email addresses isn't valid");
+    const windowMinutes = Math.min(Math.max(Math.round(args.windowMinutes), 5), 1440);
+    // Only runs inside the window are scanned, so "minutes without runs" tops out at the window length.
+    if (args.metric === "minutes_without_runs" && args.threshold >= windowMinutes) throw new Error("For minutes without runs, the limit must be shorter than the window");
     const slackUrl = cleanSlackUrl(args.slackUrl);
     const webhookUrl = cleanWebhookUrl(args.webhookUrl);
     if (emailTo.length === 0 && !slackUrl && !webhookUrl) throw new Error("Choose at least one way to be told: email, Slack or a webhook");
@@ -147,7 +151,7 @@ export const create = mutation({
       name,
       metric: args.metric,
       threshold: args.threshold,
-      windowMinutes: Math.min(Math.max(Math.round(args.windowMinutes), 5), 1440),
+      windowMinutes,
       environment: args.environment?.trim().slice(0, 80) || undefined,
       emailTo,
       slackUrl,
@@ -167,7 +171,14 @@ export const setEnabled = mutation({
     const rule = await ctx.db.get(ruleId);
     if (!rule) throw new Error("Rule not found");
     await requireProject(ctx, rule.projectId);
-    await ctx.db.patch(ruleId, { enabled, ...(enabled ? {} : { state: "ok" as const }), updatedAt: Date.now() });
+    const now = Date.now();
+    await ctx.db.patch(ruleId, { enabled, ...(enabled ? {} : { state: "ok" as const }), updatedAt: now });
+    if (enabled) return;
+    // A paused rule is no longer evaluated, so close what it left open instead of leaving it active forever.
+    const open = await ctx.db.query("alerts").withIndex("by_ruleId", (q) => q.eq("ruleId", ruleId)).order("desc").take(20);
+    for (const alert of open) {
+      if ((alert.state ?? "active") === "active") await ctx.db.patch(alert._id, { state: "resolved", resolvedAt: now });
+    }
   },
 });
 
@@ -308,6 +319,15 @@ function dashboardUrl(projectId: string) {
   return `${SITE}/dashboard/${projectId}/alerts`;
 }
 
+/** Plain-text and HTML bodies for a fired-alert email, linking to the project's alerts page. */
+export function alertEmailBody(message: string, projectId: string) {
+  const url = dashboardUrl(projectId);
+  return {
+    text: `${message}\n\nOpen your Uncoil dashboard to see what happened: ${url}`,
+    html: `<p>${escapeHtml(message)}</p><p><a href="${escapeHtml(url)}">Open your Uncoil dashboard</a> to see what happened.</p>`,
+  };
+}
+
 /** Writes one delivery row and keeps only the newest few per rule. */
 export const recordDelivery = internalMutation({
   args: { projectId: v.id("projects"), ruleId: v.id("alertRules"), channel: v.union(v.literal("slack"), v.literal("webhook")), kind: v.union(v.literal("fired"), v.literal("resolved"), v.literal("test")), ok: v.boolean(), status: v.optional(v.number()), error: v.optional(v.string()) },
@@ -354,8 +374,7 @@ export const checkAll = internalAction({
           sends.push(sendEmail({
             to: result.emailTo,
             subject: `Uncoil alert: ${result.name}`,
-            text: `${result.message}\n\nOpen your Uncoil dashboard to see what happened.`,
-            html: `<p>${escapeHtml(result.message)}</p><p>Open your Uncoil dashboard to see what happened.</p>`,
+            ...alertEmailBody(result.message, result.projectId),
             idempotencyKey: `alert-${ruleId}-${Date.now()}`,
           }));
         }

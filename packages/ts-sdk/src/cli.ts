@@ -58,6 +58,12 @@ export function parseCommand(argv: string[]): { command: "init" | "login" | "doc
   return { command: "doctor", args: argv };
 }
 
+/** Returns the value after an option, or undefined when it is missing or is itself another option. */
+export function optionValue(args: string[], index: number): string | undefined {
+  const next = args[index + 1];
+  return next && !next.startsWith("--") ? next : undefined;
+}
+
 async function main(argv: string[]) {
   const parsed = parseCommand(argv);
   if ("error" in parsed) { console.error(parsed.error); return 2; }
@@ -69,7 +75,8 @@ async function main(argv: string[]) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = () => {
-      const next = args[++i];
+      const next = optionValue(args, i);
+      i++;
       if (!next) { console.error(`Missing value for ${arg}.\n\n${HELP}`); process.exit(2); }
       return next;
     };

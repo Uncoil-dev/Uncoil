@@ -396,7 +396,7 @@ export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: str
 
 
   return (
-    <div ref={root} role="dialog" aria-modal="true" aria-label="Menu" data-lenis-prevent className={`${s.shell} fixed inset-0 z-[80] bg-[#090909] text-[#eceae3]`} style={{ "--c": `${c}px` } as CSSProperties}>
+    <div ref={root} data-lenis-prevent role="dialog" aria-modal="true" aria-label="Menu" className={`${s.shell} fixed inset-0 z-[80] bg-[#090909] text-[#eceae3]`} style={{ "--c": `${c}px` } as CSSProperties}>
       {/* Run header */}
       <div className={`${s.head} flex h-16 items-center justify-between gap-2 pl-2 pr-2`} style={{ boxShadow: `inset 0 -${c}px 0 rgb(236 234 227 / 0.12)` }}>
         <div className="flex min-w-0 items-center gap-2">
@@ -423,7 +423,7 @@ export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: str
       </div>
 
       {/* The waterfall */}
-      <nav ref={list} aria-label="Site" data-lenis-prevent className={`${s.list} relative overflow-y-auto overflow-x-hidden overscroll-contain [overflow-anchor:none]`} style={{ paddingBottom: (nameH < NAME_H ? 2 : 4) * c }}>
+      <nav ref={list} aria-label="Site" className={`${s.list} relative overflow-y-auto overflow-x-hidden overscroll-contain [overflow-anchor:none]`} style={{ paddingBottom: (nameH < NAME_H ? 2 : 4) * c }}>
         <ul>
           {SECTIONS.map((sec) => {
             const isOpen = open === sec.index;

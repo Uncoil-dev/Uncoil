@@ -266,6 +266,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const { page, pageSize } = listPaging(query);
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
 
+  const selectedIndex = rows.findIndex((row) => row.runId === selected);
   const selectIndex = useCallback((delta: number) => {
     if (!rows.length) return;
     const index = rows.findIndex((row) => row.runId === selected);
@@ -527,6 +528,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             onClose={() => update({ trace: "" }, false)}
             onFilter={(key, value) => update({ [key]: encodeValues([value]), trace: "" })}
             onStep={selectIndex}
+            hasPrev={selectedIndex > 0}
+            hasNext={selectedIndex < rows.length - 1}
           />
         ) : null}
       </div>

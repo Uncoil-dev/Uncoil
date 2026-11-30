@@ -71,7 +71,7 @@ export function uncoilMiddleware(options: IntegrationOptions = {}) {
           } else if (part?.type === "finish") {
             finishReason = part.finishReason;
             if (part.usage) obs.usage(usageOf(part.usage));
-          } else if (part?.type === "error") obs.finish(text, part.error ?? new Error("Stream failed"));
+          } else if (part?.type === "error") { record(); obs.finish(text, part.error ?? new Error("Stream failed")); }
           controller.enqueue(part);
         },
         flush() { record(); obs.finish(text); },

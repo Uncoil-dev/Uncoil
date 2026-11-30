@@ -35,6 +35,8 @@ export type SpanPayload = {
   promptVersionId?: string;
 };
 
+const MAX_ID_LENGTH = 200;
+
 function isIsoString(value: string) {
   return !Number.isNaN(Date.parse(value));
 }
@@ -47,8 +49,14 @@ export function validatePayload(body: Record<string, unknown>):
   if (typeof body.spanId !== "string") {
     return { ok: false, error: "spanId must be a string" };
   }
+  if (body.spanId.length < 1 || body.spanId.length > MAX_ID_LENGTH) {
+    return { ok: false, error: `spanId must be 1 to ${MAX_ID_LENGTH} characters` };
+  }
   if (typeof body.runId !== "string") {
     return { ok: false, error: "runId must be a string" };
+  }
+  if (body.runId.length < 1 || body.runId.length > MAX_ID_LENGTH) {
+    return { ok: false, error: `runId must be 1 to ${MAX_ID_LENGTH} characters` };
   }
   if (typeof body.spanType !== "string") {
     return { ok: false, error: "spanType must be a string" };
@@ -60,7 +68,7 @@ export function validatePayload(body: Record<string, unknown>):
     return { ok: false, error: "latencyMs must be a non-negative number" };
   }
   if (!hasInputOrOutput) {
-    return { ok: false, error: "input or output is required" };
+    return { ok: false, error: "input, output or attachments is required: none was sent. Add the step's prompt or arguments as input and its result as output." };
   }
 
   if (body.costUsd !== undefined && typeof body.costUsd !== "number") {
@@ -74,6 +82,9 @@ export function validatePayload(body: Record<string, unknown>):
   }
   if (body.parentSpanId !== undefined && typeof body.parentSpanId !== "string") {
     return { ok: false, error: "parentSpanId must be a string" };
+  }
+  if (typeof body.parentSpanId === "string" && body.parentSpanId.length > MAX_ID_LENGTH) {
+    return { ok: false, error: `parentSpanId must be at most ${MAX_ID_LENGTH} characters` };
   }
   for (const key of ["sessionId", "endUserId", "environment", "release", "traceName"] as const) {
     if (body[key] !== undefined && typeof body[key] !== "string") {
@@ -115,6 +126,15 @@ export function validatePayload(body: Record<string, unknown>):
     (typeof body.metadata !== "object" || body.metadata === null || Array.isArray(body.metadata))
   ) {
     return { ok: false, error: "metadata must be an object" };
+  }
+
+  // Redaction and storage serialize these fields; nesting deep enough to overflow the stack would otherwise surface as a 500.
+  for (const key of ["input", "output", "attachments", "metadata"] as const) {
+    try {
+      JSON.stringify(body[key]);
+    } catch {
+      return { ok: false, error: `${key} is nested too deeply to store; flatten it or send it as a string` };
+    }
   }
 
   return { ok: true, payload: body as SpanPayload };

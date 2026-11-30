@@ -9,6 +9,7 @@ import { ArrowRight, BookOpen, Check, Copy } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { DitherEmber } from "@/components/marketing/landing/dither-ember";
+import { copyText } from "@/lib/clipboard";
 import { buildAgentPrompt } from "@/lib/quickstart-agent-prompt";
 import { keyEnvLines } from "@/lib/quickstart-env";
 import { scoreSnippet } from "@/lib/score-snippets";
@@ -45,7 +46,7 @@ export const SNIPPETS: Record<Lang, { install: string; doctor: string; code: str
 uncoil.init()  # reads UNCOIL_API_KEY, traces OpenAI, Anthropic and LangChain
 
 # Your agent code stays as it is. Run it once to send your first trace.
-# To record your own steps instead: https://www.uncoil.dev/docs/quickstart`,
+# To record your own steps instead: https://www.uncoil.dev/docs/python`,
   },
   typescript: {
     install: "npm install @uncoil.dev/sdk",
@@ -71,17 +72,24 @@ export function quickstartSteps(mode: "agent" | "manual"): StepId[] {
   return mode === "agent" ? ["method", "key", "prompt", "verify"] : ["method", "install", "instrument", "key", "verify"];
 }
 
+/** Copies text; resolves to the id on success and null when the browser blocks the clipboard. */
+export async function copyOutcome(id: string, text: string) {
+  return (await copyText(text)) ? id : null;
+}
+
 function useCopy() {
   const [done, setDone] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  function copy(id: string, text: string) {
-    void navigator.clipboard?.writeText(text).catch(() => undefined);
-    setDone(id);
+  async function copy(id: string, text: string) {
+    const ok = await copyOutcome(id, text);
+    setDone(ok);
+    setFailed(ok ? null : id);
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setDone(null), 1800);
+    if (ok) timer.current = window.setTimeout(() => setDone(null), 1800);
   }
-  return { done, copy };
+  return { done, failed, copy };
 }
 
 /** Where the last setup step leads: the run that just arrived, or the tracing list while waiting. */
@@ -103,7 +111,7 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
   const [mode, setMode] = useState<"agent" | "manual">("agent");
   const [step, setStep] = useState(0);
   const [elapsed, setElapsed] = useState(0);
-  const { done, copy } = useCopy();
+  const { done, failed, copy } = useCopy();
   const snippet = SNIPPETS[lang];
 
   const steps = quickstartSteps(mode);
@@ -137,7 +145,7 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
       <ol className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${steps.length}, 1fr)` }} aria-label="Setup progress">
         {steps.map((id, i) => (
           <li key={id}>
-            <button type="button" onClick={() => setStep(i)} aria-current={i === step ? "step" : undefined} className="group block w-full text-left">
+            <button type="button" onClick={() => setStep(i)} aria-label={`Step ${i + 1}: ${STEP_INFO[id].label}`} aria-current={i === step ? "step" : undefined} className="group block w-full text-left">
               <span className={`block h-1.5 transition-colors ${i < step || arrived ? "bg-[#f4d44d]" : i === step ? "bg-[#f4f3ee]" : "bg-[#2a2a2a]"}`} />
               <span className={`mt-2 hidden font-mono text-[10px] uppercase tracking-[0.14em] sm:block ${i === step ? "text-[#f4f3ee]" : "text-[#6f6f6a] group-hover:text-[#b4b4ad]"}`}>{STEP_INFO[id].label}</span>
             </button>
@@ -181,13 +189,13 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
                   <pre className="max-h-64 overflow-auto whitespace-pre-wrap border border-[#2a2a2a] bg-[#050505] p-4 font-mono text-[12px] leading-relaxed text-[#eceae3]">{agentPrompt}</pre>
                   <button type="button" onClick={() => copy("prompt", agentPrompt)} className="inline-flex h-10 items-center gap-2 bg-[#f4d44d] px-5 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-transform hover:-translate-y-0.5">
                     {done === "prompt" ? <Check className="size-4" /> : <Copy className="size-4" />}
-                    {done === "prompt" ? "Copied" : "Copy prompt"}
+                    {done === "prompt" ? "Copied" : failed === "prompt" ? "Copy failed" : "Copy prompt"}
                   </button>
                 </div>
               ) : null}
-              {current === "install" ? <Code code={snippet.install} id="install" file="terminal" copied={done === "install"} onCopy={() => copy("install", snippet.install)} /> : null}
-              {current === "instrument" ? <Code code={snippet.code} id="code" file={snippet.file} copied={done === "code"} onCopy={() => copy("code", snippet.code)} /> : null}
-              {current === "key" ? <KeyStep projectId={projectId} shown={shownEnv} hasKey={Boolean(apiKey)} done={done} onCopy={(id, text) => copy(id, text)} copyEnv={copyEnv} /> : null}
+              {current === "install" ? <Code code={snippet.install} id="install" file="terminal" copied={done === "install"} failed={failed === "install"} onCopy={() => copy("install", snippet.install)} /> : null}
+              {current === "instrument" ? <Code code={snippet.code} id="code" file={snippet.file} copied={done === "code"} failed={failed === "code"} onCopy={() => copy("code", snippet.code)} /> : null}
+              {current === "key" ? <KeyStep projectId={projectId} shown={shownEnv} hasKey={Boolean(apiKey)} done={done} failed={failed} onCopy={(id, text) => copy(id, text)} copyEnv={copyEnv} /> : null}
               {current === "verify" ? (
                 <div className="max-w-[560px] border border-[#3a3a3a] bg-[#000000cc] font-mono" role="status" aria-live="polite">
                   <div className="flex items-center justify-between border-b border-[#2a2a2a] px-4 py-3 text-[10px] uppercase tracking-[0.16em]">
@@ -235,7 +243,7 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
         <summary className="cursor-pointer px-4 py-3 font-mono text-[11px] uppercase tracking-[0.14em] text-[#c9c9c2]">Optional · grade your own runs from code</summary>
         <div className="space-y-3 px-4 pb-4">
           <p className="font-sans text-[13px] text-[#9b9b95]">Let your agent score each run. Scores appear on the Scores page.</p>
-          <Code code={scoreSnippet(lang, projectId)} id="score" file={lang === "python" ? "score.py" : "score.ts"} copied={done === "score"} onCopy={() => copy("score", scoreSnippet(lang, projectId))} />
+          <Code code={scoreSnippet(lang, projectId)} id="score" file={lang === "python" ? "score.py" : "score.ts"} copied={done === "score"} failed={failed === "score"} onCopy={() => copy("score", scoreSnippet(lang, projectId))} />
         </div>
       </details>
 
@@ -251,11 +259,11 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
 type EnvLines = ReturnType<typeof keyEnvLines>;
 
 /** The .env step: copies the one-time key while the session still holds it, otherwise points to creating a new key. */
-export function KeyStep({ projectId, shown, copyEnv, hasKey, done, onCopy }: { projectId: string; shown: EnvLines; copyEnv: EnvLines; hasKey: boolean; done: string | null; onCopy: (id: string, text: string) => void }) {
+export function KeyStep({ projectId, shown, copyEnv, hasKey, done, failed = null, onCopy }: { projectId: string; shown: EnvLines; copyEnv: EnvLines; hasKey: boolean; done: string | null; failed?: string | null; onCopy: (id: string, text: string) => void }) {
   return (
     <div className="space-y-4">
-      <Code code={shown.dotenv} id="env" file=".env" copied={hasKey && done === "env"} onCopy={hasKey ? () => onCopy("env", copyEnv.dotenv) : undefined} />
-      <Code code={shown.powershell} id="powershell" file="Windows PowerShell" copied={hasKey && done === "powershell"} onCopy={hasKey ? () => onCopy("powershell", copyEnv.powershell) : undefined} />
+      <Code code={shown.dotenv} id="env" file=".env" copied={hasKey && done === "env"} failed={hasKey && failed === "env"} onCopy={hasKey ? () => onCopy("env", copyEnv.dotenv) : undefined} />
+      <Code code={shown.powershell} id="powershell" file="Windows PowerShell" copied={hasKey && done === "powershell"} failed={hasKey && failed === "powershell"} onCopy={hasKey ? () => onCopy("powershell", copyEnv.powershell) : undefined} />
       {hasKey ? null : (
         <Link href={`/dashboard/${projectId}/api-keys`} className="inline-flex h-10 items-center gap-2 bg-[#f4d44d] px-5 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-transform hover:-translate-y-0.5">Create a key <ArrowRight className="size-4" /></Link>
       )}
@@ -263,7 +271,7 @@ export function KeyStep({ projectId, shown, copyEnv, hasKey, done, onCopy }: { p
   );
 }
 
-function Code({ code, file, copied, onCopy }: { code: string; id: string; file: string; copied: boolean; onCopy?: () => void }) {
+function Code({ code, file, copied, failed = false, onCopy }: { code: string; id: string; file: string; copied: boolean; failed?: boolean; onCopy?: () => void }) {
   return (
     <div className="overflow-hidden border border-[#2a2a2a] bg-[#050505]">
       <div className="flex items-center justify-between border-b border-[#2a2a2a] bg-[#0c0c0c] px-3 py-2">
@@ -273,11 +281,12 @@ function Code({ code, file, copied, onCopy }: { code: string; id: string; file: 
         {onCopy ? (
           <button type="button" onClick={onCopy} className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] !text-[#c9c9c2] hover:!text-[#f4d44d]" aria-label={`Copy ${file}`}>
             {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-            {copied ? "Copied" : "Copy"}
+            {copied ? "Copied" : failed ? "Copy failed" : "Copy"}
           </button>
         ) : null}
       </div>
-      <pre className="overflow-x-auto p-4 font-mono text-[12.5px] leading-relaxed text-[#eceae3]">{code}</pre>
+      {failed ? <p role="status" className="px-4 pt-3 font-mono text-[11px] text-[#f4d44d]">Copy was blocked. Select the text below and copy it.</p> : null}
+      <pre className={`overflow-x-auto p-4 font-mono text-[12.5px] leading-relaxed text-[#eceae3] ${failed ? "select-all" : ""}`}>{code}</pre>
     </div>
   );
 }

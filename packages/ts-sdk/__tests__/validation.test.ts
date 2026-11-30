@@ -28,6 +28,19 @@ describe("client config validation", () => {
     expect(() => make({ host: "not a url" })).toThrowError(expect.objectContaining({ code: "bad_host" }));
   });
 
+  it("rejects an unknown region option or UNCOIL_REGION value", () => {
+    expect(() => make({ region: "uk" })).toThrowError(expect.objectContaining({ code: "bad_region", hint: 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them)' }));
+    const saved = process.env.UNCOIL_REGION;
+    process.env.UNCOIL_REGION = "uk";
+    try {
+      expect(() => make()).toThrowError(expect.objectContaining({ code: "bad_region" }));
+      expect(() => make({ region: "us" })).not.toThrow();
+    } finally {
+      if (saved === undefined) delete process.env.UNCOIL_REGION;
+      else process.env.UNCOIL_REGION = saved;
+    }
+  });
+
   it("rejects a host without an http or https scheme", () => {
     for (const host of ["localhost:3000", "ftp://x"]) {
       expect(() => make({ host })).toThrowError(expect.objectContaining({ code: "bad_host" }));
@@ -39,7 +52,7 @@ describe("client config validation", () => {
   it("warns once about a plain http host, but not for https or loopback", () => {
     const codes = (host: string) => {
       const seen: string[] = [];
-      new UncoilClient({ apiKey: "uncoil_sk_test", host, onError: (e) => seen.push(e.code) });
+      new UncoilClient({ apiKey: "uncoil_sk_live_test", host, onError: (e) => seen.push(e.code) });
       return seen;
     };
     expect(codes("http://example.com")).toEqual(["insecure_host"]);

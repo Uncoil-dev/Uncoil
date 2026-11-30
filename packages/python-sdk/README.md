@@ -143,7 +143,7 @@ deployed = client.get_prompt("support-agent", "production")
 client.ingest(spanType="llm", input=question, output=answer, promptVersionId=deployed["version"]["id"])
 ```
 
-Prompt responses are cached for 60 seconds by default. Use `cache_ttl_seconds=0` or provide a `fallback` for development and guaranteed-availability behavior.
+Prompt responses are cached for 60 seconds by default. Use `cache_ttl_seconds=0` or provide a `fallback` for development and guaranteed-availability behavior. When a prompt cannot be resolved and there is no cached copy or fallback, `get_prompt` raises `UncoilError` with `code` (`prompt_not_found` for a 404, `prompt_failed` otherwise), `status` and a `hint`.
 
 ## License
 
@@ -216,6 +216,9 @@ Copy-paste starters live in [`templates/`](./templates).
 ## Sampling, redaction and clearer errors
 
 ```python
+import re
+import uncoil
+
 client = uncoil.UncoilClient(
     sample_rate=0.1,                                   # record about 1 in 10 runs; each run is kept or dropped whole
     redact={"patterns": [re.compile(r"ACME-\d{6}")]},  # emails, phones and card numbers are masked by default; add your own
@@ -242,7 +245,7 @@ The variable is read when the client is created. Spans sent this way carry `cont
 Spans are queued and sent from a background thread, so tracing never waits on the network. Spans still queued when the program exits get up to two seconds to send. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
 
 ```python
-uncoil.flush(timeout=5)  # waits for every client; client.flush() waits for one. Returns False if spans were still waiting.
+uncoil.flush()  # waits up to 10 seconds by default for every client; client.flush() waits for one. Returns False if spans were still waiting.
 ```
 
 Up to 1,000 spans can wait at once; past that, new spans are dropped and reported once through `on_error` (code `queue_full`).

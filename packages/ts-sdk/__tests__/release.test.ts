@@ -34,6 +34,19 @@ describe("release detection", () => {
     const client = new UncoilClient({ apiKey: "uncoil_sk_live_eu_test" });
     expect((client as unknown as { release?: string }).release).toBe(SHA.slice(0, 7));
   });
+
+  it("takes the environment from UNCOIL_ENVIRONMENT unless the option is set", () => {
+    vi.stubEnv("UNCOIL_ENVIRONMENT", "staging");
+    const read = (config: { environment?: string }) => (new UncoilClient({ apiKey: "uncoil_sk_live_eu_test", ...config }) as unknown as { environment?: string }).environment;
+    expect(read({})).toBe("staging");
+    expect(read({ environment: "production" })).toBe("production");
+  });
+
+  it("treats a production UNCOIL_ENVIRONMENT like the option for failure links", () => {
+    vi.stubEnv("UNCOIL_ENVIRONMENT", "production");
+    vi.stubEnv("NODE_ENV", "development");
+    expect((new UncoilClient({ apiKey: "uncoil_sk_live_eu_test" }) as unknown as { failureLinks: boolean }).failureLinks).toBe(false);
+  });
 });
 
 describe("local git lookup", () => {

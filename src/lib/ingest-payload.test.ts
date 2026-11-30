@@ -11,6 +11,21 @@ test("the HTTP snippet on the site posts a span that ingest accepts", () => {
   assert.ok(result.ok, result.ok ? undefined : result.error);
 });
 
+test("span, run and parent ids must be 1 to 200 characters", () => {
+  const base = { spanId: "s1", runId: "r1", spanType: "llm", createdAt: "2026-01-01T00:00:00Z", latencyMs: 1, input: "x" };
+  assert.ok(validatePayload({ ...base, spanId: crypto.randomUUID(), runId: "a".repeat(200) }).ok);
+  assert.deepEqual(validatePayload({ ...base, runId: "" }), { ok: false, error: "runId must be 1 to 200 characters" });
+  assert.deepEqual(validatePayload({ ...base, spanId: "" }), { ok: false, error: "spanId must be 1 to 200 characters" });
+  assert.deepEqual(validatePayload({ ...base, runId: "a".repeat(201) }), {
+    ok: false,
+    error: "runId must be 1 to 200 characters",
+  });
+  assert.deepEqual(validatePayload({ ...base, parentSpanId: "a".repeat(201) }), {
+    ok: false,
+    error: "parentSpanId must be at most 200 characters",
+  });
+});
+
 test("tags are limited to 20 entries of at most 64 characters", () => {
   const base = JSON.parse(
     readFileSync(new URL("../components/marketing/company/code-tabs.tsx", import.meta.url), "utf8").match(
@@ -24,4 +39,19 @@ test("tags are limited to 20 entries of at most 64 characters", () => {
   assert.deepEqual(tooMany.ok ? null : tooMany.error, limit);
   const tooLong = validatePayload({ ...base, tags: ["a".repeat(65)] });
   assert.deepEqual(tooLong.ok ? null : tooLong.error, limit);
+});
+
+test("a span without input, output or attachments is told which fields to add", () => {
+  const result = validatePayload({
+    spanId: "s1",
+    runId: "r1",
+    spanType: "llm_call",
+    createdAt: "2026-01-01T00:00:00Z",
+    latencyMs: 10,
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.match(result.error, /input, output or attachments/);
+    assert.match(result.error, /none was sent/);
+  }
 });

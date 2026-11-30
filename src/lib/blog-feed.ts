@@ -1,4 +1,5 @@
 import type { BlogPost } from "@/lib/markdoc-blog";
+import type { Metadata } from "next";
 
 const BASE_URL = "https://www.uncoil.dev";
 
@@ -19,10 +20,13 @@ function rssDate(value: string) {
 /**
  * Builds the blog RSS document. The author is emitted as dc:creator because
  * RSS 2.0 requires the author element to hold an email address. lastBuildDate
- * is the newest item date so the feed is identical between builds.
+ * is the newest item date so the feed is identical between builds. Items are
+ * ordered by the pubDate they show, newest first.
  */
 export function buildBlogRss(posts: BlogPost[]) {
-  const dated = posts.map((post) => ({ post, date: post.updatedAt ?? post.publishedAt }));
+  const dated = posts
+    .map((post) => ({ post, date: post.updatedAt ?? post.publishedAt }))
+    .sort((left, right) => Date.parse(right.date) - Date.parse(left.date));
   const items = dated
     .map(({ post, date }) => {
       const link = escapeXml(`${BASE_URL}/blog/${post.slug}`);
@@ -47,9 +51,13 @@ export function buildBlogRss(posts: BlogPost[]) {
   <title>Uncoil Blog</title>
   <link>${BASE_URL}/blog</link>
   <description>Engineering insights, agent patterns, and production AI from the Uncoil team.</description>
-  <language>en</language>
-  <lastBuildDate>${new Date(newest).toUTCString()}</lastBuildDate>
+  <language>en</language>${newest ? `\n  <lastBuildDate>${new Date(newest).toUTCString()}</lastBuildDate>` : ""}
   <atom:link href="${BASE_URL}/blog/rss.xml" rel="self" type="application/rss+xml"/>${items}
 </channel>
 </rss>`;
+}
+
+/** Adds the feed link that lets readers and browsers auto-discover the blog RSS feed. */
+export function withBlogFeed(metadata: Metadata): Metadata {
+  return { ...metadata, alternates: { ...metadata.alternates, types: { "application/rss+xml": "/blog/rss.xml" } } };
 }

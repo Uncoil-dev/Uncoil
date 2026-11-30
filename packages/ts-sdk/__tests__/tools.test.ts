@@ -54,6 +54,15 @@ describe("traceTools", () => {
     expect(spans()[1]).toMatchObject({ errorType: "RangeError", errorMessage: "async boom" });
   });
 
+  it("records an MCP isError result as a failed tool span and returns it unchanged", async () => {
+    const result = { isError: true, content: [{ type: "text", text: "rate limited" }] };
+    const tools = traceTools({ search: async () => result, ok: () => ({ isError: false, content: [] }) }, { client: telemetry });
+    expect(await tools.search()).toBe(result);
+    tools.ok();
+    expect(spans()[0]).toMatchObject({ toolName: "search", errorType: "Error", errorMessage: "rate limited", output: result });
+    expect(spans()[1].errorType).toBeUndefined();
+  });
+
   it("honors captureInput and captureOutput", () => {
     const tools = traceTools({ f: (s: string) => s }, { client: telemetry, captureInput: false, captureOutput: false });
     expect(tools.f("secret")).toBe("secret");

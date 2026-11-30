@@ -12,9 +12,24 @@ export const SUGGESTED_PRICES: ModelPrice[] = [
   { pattern: "gpt-4.1-nano", inputPerM: 0.1, outputPerM: 0.4 },
   { pattern: "gpt-4.1-mini", inputPerM: 0.4, outputPerM: 1.6 },
   { pattern: "gpt-4.1", inputPerM: 2, outputPerM: 8 },
+  { pattern: "gpt-5-nano", inputPerM: 0.05, outputPerM: 0.4 },
+  { pattern: "gpt-5-mini", inputPerM: 0.25, outputPerM: 2 },
+  { pattern: "gpt-5", inputPerM: 1.25, outputPerM: 10 },
+  { pattern: "claude-haiku-5-5", inputPerM: 0.1, outputPerM: 0.5 },
+  { pattern: "claude-sonnet-5-5", inputPerM: 2, outputPerM: 10 },
+  { pattern: "claude-opus-5-5", inputPerM: 4, outputPerM: 20 },
+  { pattern: "claude-haiku-4-5", inputPerM: 1, outputPerM: 5 },
+  { pattern: "claude-sonnet-4-6", inputPerM: 3, outputPerM: 15 },
+  { pattern: "claude-opus-4-7", inputPerM: 5, outputPerM: 25 },
   { pattern: "claude-3-5-haiku", inputPerM: 0.8, outputPerM: 4 },
   { pattern: "claude-3-5-sonnet", inputPerM: 3, outputPerM: 15 },
 ];
+
+/** Reads a price typed into a text field. A blank field is NaN (so the list check flags it) instead of Number("")'s silent 0, which would save the model as free. */
+export function parsePriceInput(text: string): number {
+  const trimmed = text.trim();
+  return trimmed === "" ? Number.NaN : Number(trimmed);
+}
 
 /** Returns a plain-language problem with a price list, or null when it can be saved. */
 export function checkPrices(prices: ModelPrice[]): string | null {
@@ -35,9 +50,13 @@ export function checkPrices(prices: ModelPrice[]): string | null {
   return null;
 }
 
+/** Bedrock ids lead with an optional inference-profile region and a vendor, e.g. "eu.anthropic." or "meta.". */
+const BEDROCK_PREFIX = /^(?:(?:us-gov|us|eu|apac|au|ca|jp|global)\.)?(?:anthropic|meta|amazon|mistral|cohere|ai21|deepseek|openai|qwen|writer)\./;
+
 /**
  * The longest saved name that the model id starts with wins, so "gpt-4o-mini" beats "gpt-4o".
- * Gateway ids such as "openai/gpt-4o" or "azure/openai/gpt-4o" also match a price saved for the bare model name.
+ * Gateway ids such as "openai/gpt-4o" or "azure/openai/gpt-4o" also match a price saved for the bare model name, and so do
+ * Bedrock ids such as "us.anthropic.claude-3-5-sonnet-20241022-v2:0" (region and vendor prefixes dropped).
  */
 export function findPrice(modelId: string | undefined, prices: ModelPrice[] | undefined): ModelPrice | null {
   const id = modelId?.trim().toLowerCase();
@@ -46,6 +65,10 @@ export function findPrice(modelId: string | undefined, prices: ModelPrice[] | un
   for (let slash = id.indexOf("/"); slash !== -1; slash = id.indexOf("/", slash + 1)) {
     const rest = id.slice(slash + 1);
     if (rest) candidates.push(rest);
+  }
+  for (const candidate of [...candidates]) {
+    const bare = candidate.replace(BEDROCK_PREFIX, "");
+    if (bare !== candidate && bare) candidates.push(bare);
   }
   let best: ModelPrice | null = null;
   for (const price of prices) {

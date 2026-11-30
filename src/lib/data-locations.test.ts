@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
-import { BACKUP_DAYS, TRACE_STORE_LOCATION, dataLocations, dataPlaceSummary, retentionRows } from "./data-locations";
+import { BACKUP_DAYS, TRACE_STORE_LOCATION, dataLocations, dataPlaceSummary, retentionRows, traceStorageSentence } from "./data-locations";
 
 describe("dataLocations", () => {
   it("has entries", () => {
@@ -19,6 +22,14 @@ describe("dataLocations", () => {
     for (const entry of dataLocations) {
       expect(["yes", "no", "own"]).toContain(entry.eu);
     }
+  });
+
+  it("is listed row by row on the data regions docs page", () => {
+    const page = readFileSync(join(process.cwd(), "content/docs/data-regions.mdoc"), "utf8");
+    for (const entry of dataLocations) {
+      expect(page, entry.what).toContain(`| ${entry.what} | ${entry.where} | ${entry.place} |`);
+    }
+    expect(page).toContain(`after ${BACKUP_DAYS} days`);
   });
 
   it("has no duplicate entries", () => {
@@ -76,5 +87,13 @@ describe("dataPlaceSummary", () => {
 
   it("matches the published table", () => {
     expect(dataPlaceSummary().total).toBe(dataLocations.length);
+  });
+});
+
+describe("traceStorageSentence", () => {
+  it("places traces where the trace store row does, not in Ireland with the account data", () => {
+    const sentence = traceStorageSentence();
+    expect(sentence).toContain(`${TRACE_STORE_LOCATION}`);
+    expect(sentence).not.toMatch(/traces[^.]*Ireland/i);
   });
 });

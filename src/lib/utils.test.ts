@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cn, formatCurrency, formatDuration, formatRelativeTime } from "./utils.ts";
+import { cn, formatAlertType, formatCurrency, formatDuration, formatRelativeTime } from "./utils.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -75,4 +75,9 @@ test("formatRelativeTime accepts ISO strings", () => {
 test("formatRelativeTime falls back to a locale date after a week", () => {
   const old = Date.now() - 30 * DAY;
   assert.equal(formatRelativeTime(old), new Date(old).toLocaleDateString());
+});
+
+test("formatAlertType replaces every underscore with a space", () => {
+  assert.equal(formatAlertType("run_failed"), "run failed");
+  assert.equal(formatAlertType("evaluation_monitor_recovery"), "evaluation monitor recovery");
 });

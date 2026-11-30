@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { budgetSlackPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
+import { budgetSlackPayload, runAlertSlackPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
 import { describeBreach, metricAt, metricSeries } from "./alertMetrics.ts";
 
 type Run = Parameters<typeof metricAt>[0][number];
@@ -53,6 +53,29 @@ test("budgetSlackPayload escapes the budget name in the message", () => {
   assert.match(budgetSlackPayload("warning", "Budget warning", "x").text, /^:warning: /);
 });
 
+test("slackPayload trims a long message so the section block stays within Slack's 3000 character limit", () => {
+  const payload = slackPayload({ ...info, message: "x".repeat(5000) });
+  const section = payload.blocks[0] as { text: { text: string } };
+  assert.ok(section.text.text.length <= 3000);
+  assert.ok(section.text.text.endsWith("…"));
+  assert.ok(section.text.text.startsWith("*:rotating_light: Alert: Errors &lt;prod&gt; &amp; co*"));
+});
+
+test("slackPayload trims before escaping so an escape sequence is never cut in half", () => {
+  const payload = slackPayload({ ...info, message: "<".repeat(5000) });
+  const text = (payload.blocks[0] as { text: { text: string } }).text.text;
+  assert.ok(text.length <= 3000);
+  const body = text.split("\n")[1];
+  assert.match(body, /^(&lt;)+…$/);
+});
+
+test("a failed-run Slack message from a long agent error stays within one section block", () => {
+  const payload = runAlertSlackPayload({ label: "run failed", message: "<&".repeat(3000), runUrl: "https://www.uncoil.dev/dashboard/p/runs/r" });
+  const text = (payload.blocks[0] as { text: { text: string } }).text.text;
+  assert.ok(text.length <= 3000);
+  assert.match(text.split("\n")[1], /^(&lt;&amp;)+(&lt;)?…$/);
+});
+
 test("slackPayload throws on an unknown event", () => {
   assert.throws(() => slackPayload({ ...info, event: "alert.unknown" as never }));
 });
@@ -102,6 +125,11 @@ test("metricAt filters by environment and rounds cost", () => {
   assert.equal(metricAt(runs, "cost_usd", 60, AT, "staging"), 5);
   assert.equal(metricAt(runs, "cost_usd", 60, AT, "unknown-env"), 0);
   assert.equal(metricAt(runs, "cost_usd", 60, AT), 5.33);
+});
+
+test("metricAt ignores non-finite run costs so one bad run cannot hide a cost breach", () => {
+  const runs = [run({ totalCostUsd: 4 }), run({ totalCostUsd: Number.NaN }), run({ totalCostUsd: 2 })];
+  assert.equal(metricAt(runs, "cost_usd", 60, AT), 6);
 });
 
 test("metricAt computes p95 duration and skips unfinished or negative runs", () => {

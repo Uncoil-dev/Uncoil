@@ -8,7 +8,10 @@ import sitemap from "./(frontend)/sitemap";
 import nextConfig from "../../next.config";
 import { useCases } from "@/lib/use-cases";
 import { metadata as cliLoginMetadata } from "./(frontend)/cli/login/layout";
+import { generateMetadata as caseMetadata, generateStaticParams as caseParams } from "./(frontend)/use-cases/[slug]/page";
 import { generateMetadata as shareMetadata } from "./(frontend)/share/[token]/page";
+
+vi.mock("@/components/marketing/pages/use-case-page", () => ({ UseCasePage: () => null }));
 
 const BASE = "https://www.uncoil.dev";
 
@@ -38,6 +41,10 @@ describe("private route groups", () => {
     "/accept-invitation": () => import("./(frontend)/accept-invitation/layout"),
     "/forgot-password": () => import("./(frontend)/forgot-password/layout"),
     "/reset-password": () => import("./(frontend)/reset-password/layout"),
+    "/onboarding": () => import("./(frontend)/onboarding/layout"),
+    "/operations-preview": () => import("./(frontend)/operations-preview/layout"),
+    "/tracing-preview": () => import("./(frontend)/tracing-preview/layout"),
+    "/uncoil-preview": () => import("./(frontend)/uncoil-preview/layout"),
   };
 
   it.each(Object.entries(layouts))("serve noindex on %s", async (_route, load) => {
@@ -47,7 +54,7 @@ describe("private route groups", () => {
 
   it("keeps their paths out of the sitemap", async () => {
     const paths = (await sitemap()).map((e) => e.url.replace(BASE, ""));
-    const prefixes = ["/sign-in", "/sign-up", "/auth", "/cloud", "/pricing/checkout", "/admin", "/accept-invitation", "/forgot-password", "/reset-password", "/dashboard", "/onboarding", "/demo", "/share", "/cli"];
+    const prefixes = ["/sign-in", "/sign-up", "/auth", "/cloud", "/pricing/checkout", "/admin", "/accept-invitation", "/forgot-password", "/reset-password", "/dashboard", "/onboarding", "/demo", "/share", "/cli", "/classic", "/refer", "/alternative", "/library", "/operations-preview", "/tracing-preview", "/uncoil-preview"];
     expect(paths.filter((p) => prefixes.some((x) => p === x || p.startsWith(`${x}/`)))).toEqual([]);
   });
 });
@@ -79,6 +86,24 @@ describe("sitemap crawlability", () => {
   });
 });
 
+describe("use-case page metadata", () => {
+  it("gives every served slug a unique title and its own canonical and share URL", async () => {
+    const params = caseParams();
+    expect(params.map((p) => p.slug)).toEqual(Object.keys(useCases));
+    const titles: string[] = [];
+    for (const { slug } of params) {
+      const meta = await caseMetadata({ params: Promise.resolve({ slug }) });
+      expect(meta.alternates?.canonical).toBe(`/use-cases/${slug}`);
+      expect(meta.openGraph).toMatchObject({ url: `/use-cases/${slug}` });
+      expect(meta.description).toBeTruthy();
+      const title = meta.title as string | { absolute: string };
+      titles.push(typeof title === "string" ? title : title.absolute);
+    }
+    expect(new Set(titles).size).toBe(titles.length);
+    expect(await caseMetadata({ params: Promise.resolve({ slug: "missing" }) })).toEqual({});
+  });
+});
+
 describe("sitemap docs dates", () => {
   it("dates a doc by its lastUpdated value", async () => {
     const cwd = process.cwd();
@@ -91,6 +116,26 @@ describe("sitemap docs dates", () => {
       const { default: freshSitemap } = await import("./(frontend)/sitemap");
       const entry = (await freshSitemap()).find((e) => e.url === `${BASE}/docs/dated`);
       expect(entry?.lastModified).toEqual(new Date("2026-11-20T00:00:00.000Z"));
+    } finally {
+      process.chdir(cwd);
+      rmSync(workspace, { recursive: true, force: true });
+      vi.resetModules();
+    }
+  });
+
+  it("dates the docs index by its most recently updated page", async () => {
+    const cwd = process.cwd();
+    const workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-docs-"));
+    try {
+      mkdirSync(join(workspace, "content", "docs"), { recursive: true });
+      const page = (slug: string, date: string) => `---\nslug: ${slug}\ntitle: ${slug}\ndescription: A ${slug} page.\nsection: Start\nlastUpdated: "${date}"\n---\n\nBody.\n`;
+      writeFileSync(join(workspace, "content", "docs", "older.mdoc"), page("older", "2026-11-12"));
+      writeFileSync(join(workspace, "content", "docs", "newer.mdoc"), page("newer", "2026-11-28"));
+      process.chdir(workspace);
+      vi.resetModules();
+      const { default: freshSitemap } = await import("./(frontend)/sitemap");
+      const entry = (await freshSitemap()).find((e) => e.url === `${BASE}/docs`);
+      expect(entry?.lastModified).toEqual(new Date("2026-11-28T00:00:00.000Z"));
     } finally {
       process.chdir(cwd);
       rmSync(workspace, { recursive: true, force: true });

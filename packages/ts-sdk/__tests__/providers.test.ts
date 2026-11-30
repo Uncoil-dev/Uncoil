@@ -116,6 +116,25 @@ describe("wrap clients", () => {
     expect(sent[0].ttftMs).toBeGreaterThanOrEqual(0);
   });
 
+  it("keeps the model reported at message_start when message_delta adds usage", async () => {
+    const { sent, client } = telemetry();
+    const costed: string[] = [];
+    async function* events() {
+      yield { type: "message_start", message: { model: "claude-sonnet-4-20250514", usage: { input_tokens: 5, cache_read_input_tokens: 3 } } };
+      yield { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 4 } };
+    }
+    const wrapped = wrapAnthropic({ messages: { create: async () => events() } }, {
+      client,
+      calculateCost: ({ model }) => (costed.push(model), 0),
+    });
+    const stream: any = await wrapped.messages.create({ model: "claude-sonnet-4-latest", messages: [], stream: true });
+    for await (const _ of stream) void _;
+    expect(sent[0].modelId).toBe("claude-sonnet-4-20250514");
+    expect(costed.at(-1)).toBe("claude-sonnet-4-20250514");
+    expect(sent[0].inputTokens).toBe(8);
+    expect(sent[0].outputTokens).toBe(4);
+  });
+
   it("records streamed openai tool calls and tags replies cut off at the length limit", async () => {
     const { sent, client } = telemetry();
     async function* chunks() {

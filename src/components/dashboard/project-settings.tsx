@@ -422,6 +422,7 @@ function validateSettings(values: {
   const retentionDays = Number(values.retentionDays);
 
   if (!name) return { ok: false, error: "Project name is required" };
+  if (name.length > 100) return { ok: false, error: "Project name must be 100 characters or fewer" };
   if (!Number.isFinite(costThresholdUsd) || costThresholdUsd < 0) {
     return { ok: false, error: "Cost threshold must be a non-negative number" };
   }

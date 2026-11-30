@@ -11,7 +11,7 @@ vi.mock("@/lib/cli-login", async (importOriginal) => ({
 const start = await import("./start/route");
 const poll = await import("./poll/route");
 
-const call = (handler: typeof start.POST, body: string) =>
+const call = (handler: (request: NextRequest) => Promise<Response>, body: string) =>
   handler(new NextRequest("http://localhost/api/cli/login", { method: "POST", body, headers: { "content-type": "application/json" } }));
 
 describe("CLI login routes", () => {

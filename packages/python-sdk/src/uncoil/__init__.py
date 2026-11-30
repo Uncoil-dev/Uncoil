@@ -344,6 +344,8 @@ class UncoilClient:
     # Spans waiting to be sent; when full, new spans are dropped instead of slowing the app.
     MAX_QUEUED_SPANS = 1000
     SENDER_IDLE_SECONDS = 5
+    MAX_SEND_ATTEMPTS = 3
+    MAX_RETRY_DELAY_SECONDS = 5.0
     REGION_HOSTS = {
         "eu": "https://eu.cloud.uncoil.dev",
         "us": "https://us.cloud.uncoil.dev",
@@ -528,20 +530,36 @@ class UncoilClient:
                 self._queue.all_tasks_done.wait(remaining)
         return True
 
+    def _retry_delay(self, response: Any, attempt: int) -> float:
+        """Seconds to wait before retrying: the Retry-After header when present, else exponential backoff, capped."""
+        try:
+            wait = float(response.headers.get("Retry-After"))
+            if math.isfinite(wait) and wait >= 0:
+                return min(wait, self.MAX_RETRY_DELAY_SECONDS)
+        except Exception:
+            pass
+        return min(0.5 * (2 ** attempt), self.MAX_RETRY_DELAY_SECONDS)
+
     def _post_span(self, span: Dict[str, Any]):
         try:
             headers = {
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json"
             }
-            if self._http:
-                response = self._http.post(self.ingest_url, headers=headers, json=span)
-            else:
-                response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=2)
-            status = getattr(response, "status_code", 200)
-            if status == 429 and self._report_plan_limit(response):
+            for attempt in range(self.MAX_SEND_ATTEMPTS):
+                if self._http:
+                    response = self._http.post(self.ingest_url, headers=headers, json=span)
+                else:
+                    response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=2)
+                status = getattr(response, "status_code", 200)
+                if status == 429 and self._report_plan_limit(response):
+                    return
+                # A rate limit or a server error is usually brief, so the span is retried before it is dropped.
+                if (status == 429 or status >= 500) and attempt < self.MAX_SEND_ATTEMPTS - 1:
+                    time.sleep(self._retry_delay(response, attempt))
+                    continue
+                self._check_response(status, response)
                 return
-            self._check_response(status, response)
         except Exception as e:
             self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", "Check your internet connection and the host setting. Your app keeps running; these spans are dropped."))
 

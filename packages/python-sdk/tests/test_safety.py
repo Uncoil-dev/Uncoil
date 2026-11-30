@@ -346,3 +346,42 @@ def test_negative_or_non_finite_numbers_are_cleaned_before_sending():
     assert b["latencyMs"] == 0 and "costUsd" not in b
     assert c["latencyMs"] == 120 and c["costUsd"] == 0.5
     assert [e.code for e in seen] == ["bad_number"]
+
+
+def test_a_span_is_retried_after_a_rate_limit_or_server_error_and_then_sent(monkeypatch):
+    class Reply:
+        def __init__(self, status, headers=None):
+            self.status_code = status
+            self.headers = headers or {}
+
+        def json(self):
+            return {}
+
+    replies = [Reply(503), Reply(429, {"Retry-After": "2"}), Reply(202)]
+    waits = []
+    seen = []
+    client = UncoilClient(api_key=KEY, on_error=seen.append)
+    client._http = None
+    monkeypatch.setattr("uncoil._requests_fallback.post", lambda *a, **k: replies.pop(0))
+    monkeypatch.setattr("uncoil.time.sleep", waits.append)
+    client.ingest(spanType="llm_call", runId="r1")
+    client.flush()
+    assert replies == [] and seen == []
+    assert waits == [0.5, 2.0]
+
+
+def test_a_span_that_keeps_failing_is_reported_after_the_last_attempt(monkeypatch):
+    class Reply:
+        status_code = 503
+        headers = {}
+
+    calls = []
+    seen = []
+    client = UncoilClient(api_key=KEY, on_error=seen.append)
+    client._http = None
+    monkeypatch.setattr("uncoil._requests_fallback.post", lambda *a, **k: calls.append(1) or Reply())
+    monkeypatch.setattr("uncoil.time.sleep", lambda s: None)
+    client.ingest(spanType="llm_call", runId="r1")
+    client.flush()
+    assert len(calls) == UncoilClient.MAX_SEND_ATTEMPTS
+    assert [e.code for e in seen] == ["server_error"]

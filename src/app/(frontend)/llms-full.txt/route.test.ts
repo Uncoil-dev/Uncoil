@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { answers } from "@/lib/answers";
 import { tools } from "@/lib/tools/registry";
+import { useCases } from "@/lib/use-cases";
 
 describe("llms-full.txt", () => {
   const originalCwd = process.cwd();
@@ -38,6 +39,16 @@ describe("llms-full.txt", () => {
     expect(text).toContain("## Free tools\n");
     for (const t of tools) {
       expect(text).toContain(`- [${t.name}](https://www.uncoil.dev/tools/${t.slug}): ${t.blurb}`);
+    }
+  });
+
+  it("lists every use case once with its title, description and URL", async () => {
+    const text = await render();
+    expect(text).toContain("## Use cases\n");
+    for (const [slug, u] of Object.entries(useCases)) {
+      const url = `https://www.uncoil.dev/use-cases/${slug}`;
+      expect(text).toContain(`### ${u.title}\n${u.description}\n${url}`);
+      expect(text.split(url).length - 1).toBe(1);
     }
   });
 });

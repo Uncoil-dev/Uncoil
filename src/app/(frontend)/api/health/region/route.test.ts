@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
-import test, { beforeEach } from "node:test";
+import test, { beforeEach, mock } from "node:test";
 
 // The route runs unchanged with the real region lookup. Only the three dependencies (Convex over
 // fetch, Tinybird, Redis) are stubbed.
 const stubs: Record<string, string> = {
-  "@/lib/redis-cache": `export const checkRedisHealth = async () => { if (globalThis.__health.redis) throw globalThis.__health.redis; };`,
+  "@/lib/redis-cache": `export const checkRedisHealth = async () => { if (globalThis.__health.redisHangs) await new Promise(() => {}); if (globalThis.__health.redis) throw globalThis.__health.redis; };`,
   "@/lib/tinybird": `export const checkTinybirdHealth = async () => { if (globalThis.__health.tinybird) throw globalThis.__health.tinybird; };`,
 };
 const srcRoot = new URL("../../../../../", import.meta.url).href;
@@ -18,7 +18,7 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-type State = { redis?: Error; tinybird?: Error; convex: { status: number; body: unknown } | Error };
+type State = { redisHangs?: boolean; redis?: Error; tinybird?: Error; convex: { status: number; body: unknown } | Error };
 const g = globalThis as unknown as { __health: State };
 const { GET } = await import("./route.ts");
 
@@ -85,5 +85,22 @@ test("a thrown error fails only that dependency", async () => {
       assert.equal(body.dependencies[name].ok, name !== failing, `${failing} failing, checking ${name}`);
     }
     assert.equal(response.headers.get("Cache-Control"), "no-store");
+  }
+});
+
+test("a dependency that never settles is reported failed instead of hanging the response", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    g.__health.redisHangs = true;
+    const pending = call();
+    await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(5_000);
+    const { response, body } = await pending;
+    assert.equal(response.status, 503);
+    assert.equal(body.dependencies.redis.ok, false);
+    assert.equal(body.dependencies.convex.ok, true);
+    assert.equal(body.dependencies.tinybird.ok, true);
+  } finally {
+    mock.timers.reset();
   }
 });

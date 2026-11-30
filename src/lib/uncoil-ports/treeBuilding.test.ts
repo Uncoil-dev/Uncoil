@@ -74,6 +74,19 @@ describe("buildSpanTree", () => {
     expect(roots[1]!.depth).toBe(0);
   });
 
+  it("surfaces spans in a parent loop as a root instead of dropping them", () => {
+    const { roots, nodeMap } = buildSpanTree([
+      span("a", "b", 0),
+      span("b", "a", 10),
+      span("child", "b", 20),
+      span("self", "self", 30),
+    ]);
+    expect(nodeMap.size).toBe(4);
+    expect(ids(roots)).toEqual(["b", "self"]);
+    expect(ids(nodeMap.get("b")!.children)).toEqual(["a", "child"]);
+    expect(nodeMap.get("child")!.depth).toBe(1);
+  });
+
   it("returns an empty tree for no spans", () => {
     const { roots, nodeMap } = buildSpanTree([]);
     expect(roots).toEqual([]);

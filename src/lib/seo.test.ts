@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { articleJsonLd, breadcrumbJsonLd, fitDescription, fitTitle, fitTitleText, jsonLdString, kickerForPath } from "./seo.ts";
+import { articleJsonLd, breadcrumbJsonLd, fitDescription, fitTitle, fitTitleText, jsonLdString, kickerForPath, pageBreadcrumbJsonLd } from"./seo.ts";
 
 test("short titles keep the brand suffix", () => {
   assert.equal(fitTitle("Pricing"), "Pricing");
@@ -60,6 +60,15 @@ test("article image and page URLs resolve to absolute production URLs", () => {
   assert.equal(abs.mainEntityOfPage["@id"], "https://www.uncoil.dev/blog/a");
 });
 
+test("page breadcrumbs give a Home then page trail for contact, changelog and status", () => {
+  for (const [name, path] of [["Contact", "/contact"], ["Changelog", "/changelog"], ["Status", "/status"]] as const) {
+    assert.deepEqual(pageBreadcrumbJsonLd(name, path).itemListElement, [
+      { "@type": "ListItem", position: 1, name: "Home", item: "https://www.uncoil.dev/" },
+      { "@type": "ListItem", position: 2, name, item: `https://www.uncoil.dev${path}` },
+    ]);
+  }
+});
+
 test("JSON-LD output cannot close the surrounding script tag", () => {
   const out = jsonLdString({ name: "</script><script>alert(1)</script>" });
   assert.ok(!out.includes("</script"), out);
@@ -105,4 +114,15 @@ test("footer and pricing page link to how-we-work", async () => {
   const { readFileSync } = await import("node:fs");
   assert.match(readFileSync("src/components/marketing/landing/landing-footer.tsx", "utf8"), /"\/how-we-work"/);
   assert.match(readFileSync("src/components/marketing/pricing/pricing-page.tsx", "utf8"), /href="\/how-we-work"/);
+});
+
+test("roadmap, startups and sample report pages emit a breadcrumb that starts at Uncoil and ends at the page", async () => {
+  const { readFileSync } = await import("node:fs");
+  const pages = [["roadmap", "/roadmap"], ["startups", "/startups"], ["health-report/sample", "/health-report/sample"]] as const;
+  for (const [dir, path] of pages) {
+    const src = readFileSync(`src/app/(frontend)/${dir}/page.tsx`, "utf8");
+    assert.equal(src.match(/application\/ld\+json/g)?.length, 1, dir);
+    assert.match(src, /breadcrumbJsonLd\(\[\{ name: "Uncoil", path: "\/" \}/, dir);
+    assert.ok(src.includes(`path: "${path}" }])`), dir);
+  }
 });

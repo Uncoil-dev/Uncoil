@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import Markdoc, { type Tag } from "@markdoc/markdoc";
+import Markdoc, { type Node, type Tag } from "@markdoc/markdoc";
 import { parse as parseYaml } from "yaml";
 
 export type DocContentType = "reference" | "quickstart" | "guide" | "faq" | "self-hosting";
@@ -29,6 +29,10 @@ const canonicalOrigin = "https://www.uncoil.dev";
 
 function slugify(value: string) {
   return value.toLowerCase().trim().replace(/[^a-z0-9\s-]/g, "").replace(/\s+/g, "-").replace(/-+/g, "-");
+}
+
+function nodeText(node: Node): string {
+  return node.type === "text" || node.type === "code" ? String(node.attributes.content ?? "") : Array.from(node.children).map(nodeText).join("");
 }
 
 function asString(data: Record<string, unknown>, key: string, filename: string) {
@@ -62,19 +66,23 @@ function readArticle(filename: string): DocArticle {
   const ast = Markdoc.parse(match[2].trim());
   const errors = Markdoc.validate(ast);
   if (errors.length) throw new Error(`${filename}: invalid Markdoc`);
-  const content = Markdoc.transform(ast);
-  if (!Markdoc.Tag.isTag(content)) throw new Error(`${filename}: invalid document root`);
   const body = match[2].trim();
   const headings: DocHeading[] = [];
   const usedHeadingIds = new Map<string, number>();
-  for (const heading of body.matchAll(/^#{2,3}\s+(.+?)\s*#*\s*$/gm)) {
-    const title = heading[1].replace(/[`*_]/g, "").trim();
-    const level = heading[0].startsWith("###") ? 3 : 2;
+  for (const node of ast.walk()) {
+    if (node.type !== "heading") continue;
+    const level = node.attributes.level;
+    if (level !== 2 && level !== 3) continue;
+    const title = nodeText(node).trim();
     const baseId = slugify(title) || "section";
     const count = (usedHeadingIds.get(baseId) ?? 0) + 1;
     usedHeadingIds.set(baseId, count);
-    headings.push({ title, level, id: count === 1 ? baseId : `${baseId}-${count}` });
+    const id = count === 1 ? baseId : `${baseId}-${count}`;
+    headings.push({ title, level, id });
+    node.attributes.id = id;
   }
+  const content = Markdoc.transform(ast);
+  if (!Markdoc.Tag.isTag(content)) throw new Error(`${filename}: invalid document root`);
   const bodyText = body.replace(/```[\s\S]*?```/g, " ").replace(/[`*_>#\[\]{}()]/g, " ").replace(/\s+/g, " ").trim();
   return { slug: data.slug as string, title: data.title as string, description: data.description as string, section: data.section as string, order: typeof data.order === "number" ? data.order : 0, content, body, bodyText, headings, contentType: contentType as DocContentType, canonicalUrl: `${canonicalOrigin}/docs/${data.slug as string}`, lastUpdated, sdkVersion, apiVersion, noindex: data.noindex === true, relatedDocs, prerequisites };
 }
@@ -90,6 +98,19 @@ export function getDocs() {
   return cache;
 }
 export function getDoc(slug: string) { return getDocs().find((doc) => doc.slug === slug) ?? null; }
+/** Resolves a catch-all route's segments; only a single segment names a doc, so /docs/<slug>/anything is a 404. */
+export function getDocBySegments(segments: string[] | undefined) { return segments?.length === 1 ? getDoc(segments[0]) : null; }
+type DocNavItem = Pick<DocArticle, "slug" | "noindex">;
+/** Previous and next guides in reading order, skipping noindex pages so crawlable pages never link to them. */
+export function getAdjacentDocs<T extends DocNavItem>(docs: T[], slug: string): { previous: T | null; next: T | null } {
+  const index = docs.findIndex((doc) => doc.slug === slug);
+  if (index === -1) return { previous: null, next: null };
+  const visible = (doc: T) => !doc.noindex;
+  return {
+    previous: docs.slice(0, index).reverse().find(visible) ?? null,
+    next: docs.slice(index + 1).find(visible) ?? null,
+  };
+}
 export function getPublicDocs() { return getDocs().filter((doc) => !doc.noindex); }
 export function getDocMarkdown(slug: string) { const doc = getDoc(slug); return doc && !doc.noindex ? `# ${doc.title}\n\n${doc.description}\n\n${doc.body}` : null; }
 export function getDocsMarkdownIndex() { return `# Uncoil Documentation\n\n${getPublicDocs().map((doc) => `- [${doc.title}](${doc.canonicalUrl}.md): ${doc.description}`).join("\n")}\n`; }

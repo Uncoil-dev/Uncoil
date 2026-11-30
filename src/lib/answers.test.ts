@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { answers, answerFaqJsonLd } from "./answers";
+import { formatPrice, plans } from "./pricing-plans";
 
 const internalHref = /^\/[a-z0-9][a-z0-9\-/]*$/;
 
@@ -139,5 +140,13 @@ describe("alert-when-ai-agent-spends-too-much", () => {
         expect(q.acceptedAnswer.text.trim(), a.slug).not.toBe("");
       }
     }
+  });
+
+  it("keeps the cost answer table in step with the plans", () => {
+    const a = answers.find((x) => x.slug === "how-much-does-ai-agent-observability-cost");
+    expect(a?.table?.rows).toEqual(
+      plans.map((p) => [p.name, formatPrice(p.monthly), p.spans, p.retention, p.members]),
+    );
+    expect(a?.related.map((l) => l.href)).toEqual(["/docs/plans-and-limits", "/tools/ai-cost-estimator"]);
   });
 });

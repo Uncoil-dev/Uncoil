@@ -123,3 +123,40 @@ def test_package_version_matches_pyproject_and_ts_sdk(monkeypatch):
     finally:
         monkeypatch.undo()
         importlib.reload(uncoil.version)
+
+
+def _host_error_codes(host):
+    import uncoil
+
+    codes = []
+    uncoil.UncoilClient(api_key="uncoil_sk_live_test", host=host, on_error=lambda error: codes.append(error.code))
+    return codes
+
+
+def test_plain_http_host_is_reported_once_but_local_and_https_hosts_are_quiet(monkeypatch):
+    monkeypatch.delenv("UNCOIL_REGION", raising=False)
+    assert _host_error_codes("http://example.com") == ["insecure_host"]
+    assert _host_error_codes("https://example.com") == []
+    for host in ["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"]:
+        assert _host_error_codes(host) == []
+
+
+def test_insecure_host_warning_leaves_out_credentials_in_the_host(monkeypatch):
+    import uncoil
+
+    monkeypatch.delenv("UNCOIL_REGION", raising=False)
+    errors = []
+    uncoil.UncoilClient(api_key="uncoil_sk_live_test", host="http://user:" + "pw123@example.com", on_error=errors.append)
+    assert [error.code for error in errors] == ["insecure_host"]
+    assert str(errors[0]).startswith("The host 'http://example.com' uses http,")
+
+
+def test_host_without_a_server_name_is_rejected_showing_what_was_typed():
+    import pytest
+    import uncoil
+
+    for host in ["https://", "http://", "https://:8080"]:
+        with pytest.raises(uncoil.UncoilError) as raised:
+            uncoil.UncoilClient(api_key="uncoil_sk_live_test", host=host)
+        assert raised.value.code == "bad_host"
+        assert f"The host {host!r} is not a valid web address." in str(raised.value)

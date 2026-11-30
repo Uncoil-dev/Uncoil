@@ -176,6 +176,13 @@ def test_failure_line_is_silent_for_passing_runs_production_and_opt_out(capsys, 
     assert UncoilClient(api_key="uncoil_sk_live_eu_test", environment="production", failure_links=True).failure_links is True
 
 
+def test_step_set_sends_time_to_first_token_as_a_span_field(client):
+    with uncoil.span("chat", type="llm", client=client) as step:
+        step.set(model="claude-test", ttft_ms=284)
+    assert step.fields["ttftMs"] == 284
+    assert "ttft_ms" not in step.metadata
+
+
 def test_bad_token_and_cost_values_are_omitted_without_raising(client):
     errors = []
     client.on_error = errors.append

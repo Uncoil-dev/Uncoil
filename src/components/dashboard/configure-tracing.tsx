@@ -8,8 +8,8 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
 
-const SNIPPETS = {
-  typescript: { label: "TypeScript", install: "npm install @uncoil.dev/sdk", env: "UNCOIL_API_KEY=your_key_here", code: `import { init } from "@uncoil.dev/sdk";\n\ninit(); // call once at startup\n// every OpenAI and Anthropic call is now traced` },
+export const SNIPPETS = {
+  typescript: { label: "TypeScript", install: "npm install @uncoil.dev/sdk", env: "UNCOIL_API_KEY=your_key_here", code: `import { init } from "@uncoil.dev/sdk";\n\nawait init().ready; // once at startup, before the first model call\n// every OpenAI and Anthropic call is now traced` },
   python: { label: "Python", install: "pip install uncoil-sdk", env: "UNCOIL_API_KEY=your_key_here", code: `import uncoil\n\nuncoil.init()  # call once at startup\n# every OpenAI, Anthropic and LangChain call is now traced` },
 } as const;
 

@@ -233,6 +233,19 @@ test("chatMessages: shows OpenAI tool calls and Anthropic tool_use / tool_result
   ]);
 });
 
+test("chatMessages: reads Gemini contents with text, functionCall and functionResponse parts", () => {
+  const gemini = chatMessages({ contents: [
+    { role: "user", parts: [{ text: "Weather?" }] },
+    { role: "model", parts: [{ functionCall: { name: "get_weather", args: { city: "Oslo" } } }, { functionCall: { name: "get_time", args: { tz: "CET" } } }] },
+    { parts: [{ functionResponse: { name: "get_weather", response: { temp: 3 } } }] },
+  ] });
+  assert.deepEqual(gemini, [
+    { role: "user", content: "Weather?" },
+    { role: "model", content: "tool_call get_weather({\"city\":\"Oslo\"})\ntool_call get_time({\"tz\":\"CET\"})" },
+    { role: "user", content: "tool_result get_weather: {\"temp\":3}" },
+  ]);
+});
+
 test("runsToCsv neutralises formula-like run values", () => {
   const csv = runsToCsv([
     { runId: '=HYPERLINK("x")', status: "error", primaryModel: "@gpt", sessionId: null, spanCount: 2, totalCostUsd: 0.5, startedAt: "2026-01-01" },

@@ -7,7 +7,7 @@ import { notDoing, sections, type Statement } from "@/lib/how-we-work";
 
 export const metadata = pageMetadata({
   title: "How Uncoil works with customers",
-  description: "Public pricing, MIT-licensed code, where data is stored, how to export and delete it, how support works and what Uncoil does not do. Each line links to its source.",
+  description: "Public pricing, MIT-licensed code, where data is stored, how to export and delete it, how support works and what Uncoil does not do, each with a source link.",
   path: "/how-we-work",
 });
 

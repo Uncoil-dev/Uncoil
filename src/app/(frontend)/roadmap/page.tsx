@@ -2,6 +2,7 @@ import { breadcrumbJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
 import { PageHeader } from "@/components/marketing/page-header";
 import { ClosingBand, DarkBand, Eyebrow, HeaderAction, SectionTitle , StatStrip } from "@/components/marketing/company/blocks";
 import { RoadmapTrack } from "@/components/marketing/company/roadmap-track";
+import { IDEAS_BOARD_URL } from "@/lib/community";
 
 export const metadata = pageMetadata({ title: "Uncoil roadmap", description: "A transparent view of what Uncoil has shipped, what is in progress, and what is planned for AI agent observability.", path: "/roadmap" });
 
@@ -9,7 +10,6 @@ const sections = [
   { status: "Shipped", code: "NOW", title: "Observe, evaluate and control the runs you have today", items: ["Trace and run inspection", "Sessions and multi-agent trace maps", "Trace search and saved views", "Cost, model, and tool analytics", "Project reports and Slack alerts", "Runtime retry, fallback, latency, and cost policies", "Python and TypeScript instrumentation", "OpenTelemetry ingestion", "Payload redaction and plan-based retention", "Public service status page", "Datasets and experiments", "Rule, LLM-judge, and human-review evaluators", "Prompt versions and playground", "Feedback and score capture", "Organization roles and audit logs", "EU/US data residency", "Self-hosting guide and Docker image"] },
   { status: "In progress", code: "NEXT", title: "Complete the operational foundation", items: ["Expanded provider and framework adapters", "Per-project redaction and retention controls", "Supported-limit reporting"] },
   { status: "Planned", code: "LATER", title: "Gate every release on evidence", items: ["CI regression checks", "Safe prompt rollback", "Score-driven alerts", "Provider health, routing, and policy templates"] },
-  { status: "Enterprise phase", code: "SCALE", title: "Deploy and govern at scale", items: ["SAML/SSO and granular RBAC", "Helm and air-gapped deployment guidance", "Migration tooling for existing observability stacks"] },
 ] as const;
 
 export default function RoadmapPage() {
@@ -23,13 +23,13 @@ export default function RoadmapPage() {
         image="/images/company/roadmap-steps.png"
       >
         <HeaderAction href="/changelog">See what shipped</HeaderAction>
-        <HeaderAction href="/contact" kind="secondary">Tell us what you need</HeaderAction>
+        <HeaderAction href={IDEAS_BOARD_URL} kind="secondary">Request a feature</HeaderAction>
       </PageHeader>
-      <StatStrip stats={[[String(sections[0].items.length),"Shipped capabilities"],[String(sections[1].items.length),"In progress"],[String(sections[2].items.length),"Planned"],[String(sections[3].items.length),"Enterprise phase"]]} />
+      <StatStrip stats={[[String(sections[0].items.length),"Shipped capabilities"],[String(sections[1].items.length),"In progress"],[String(sections[2].items.length),"Planned"]]} />
 
       <DarkBand>
-        <Eyebrow>Four stages</Eyebrow>
-        <SectionTitle>Now, next, later, at scale.</SectionTitle>
+        <Eyebrow>Three stages</Eyebrow>
+        <SectionTitle>Now, next, later.</SectionTitle>
         <div className="mk-gap"><RoadmapTrack stages={sections} /></div>
       </DarkBand>
 
@@ -55,8 +55,8 @@ export default function RoadmapPage() {
 
       <ClosingBand
         title="Missing something you need?"
-        body="The roadmap follows real agent teams. Tell us what is blocking yours and it moves up."
-        actions={[{ href: "/contact", label: "Talk to us", primary: true }, { href: "/changelog", label: "Read the changelog" }]}
+        body="The roadmap follows real agent teams. Post what is blocking yours on the ideas board, or vote on an idea that matches, and it moves up."
+        actions={[{ href: IDEAS_BOARD_URL, label: "Request a feature", primary: true }, { href: "/contact", label: "Talk to us" }, { href: "/changelog", label: "Read the changelog" }]}
       />
     </div>
   );

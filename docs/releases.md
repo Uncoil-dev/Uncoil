@@ -7,6 +7,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Features
+- The roadmap page sends feature requests to the public ideas board, where anyone can post or vote, and shows three stages: shipped, in progress and planned.
 - The dashboard sidebar (under Docs and Support) and the end of the changelog page have a Request a feature link to the public ideas board.
 - The site footer has a Request a feature link to the public ideas board on GitHub, where anyone can ask for a feature, vote on others and follow progress. Ideas and questions there open with a short form.
 - On the homepage, each plan in the price strip is now a link: Free goes to sign-up, Pro and Team go to their own checkout.

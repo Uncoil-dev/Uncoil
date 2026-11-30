@@ -338,6 +338,18 @@ def flush(timeout: float = 10) -> bool:
 atexit.register(flush, 2)
 
 
+def _reset_clients_after_fork() -> None:
+    """In a forked child, drop spans the parent already owns so they are not sent twice, and let each client start its own sender."""
+    for live in list(_LIVE_CLIENTS):
+        live._queue = queue.Queue(maxsize=live.MAX_QUEUED_SPANS)
+        live._sender = None
+        live._sender_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_clients_after_fork)
+
+
 def load_uncoil_env(cwd: Optional[str] = None) -> None:
     """Copies UNCOIL_* lines from .env.local, then .env, in the working folder into os.environ. Non-empty values already set win; nothing else is read."""
     for name in (".env.local", ".env"):

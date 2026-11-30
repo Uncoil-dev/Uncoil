@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveCaptureContent, stripFeedbackContent, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
-import { loadUncoilEnv } from "./login";
+import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 
 export interface UncoilConfig {

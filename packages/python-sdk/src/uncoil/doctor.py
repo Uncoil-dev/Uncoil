@@ -89,9 +89,9 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
         load_uncoil_env()
     key = (api_key or (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")) or "").strip()
     env_region = ((os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION")) or "").strip().lower()
-    wanted = (region or (env_region if env_region in REGION_HOSTS else "") or "").lower() or None
+    wanted = (region or env_region or "").lower() or None
     found = _key_region(key)
-    target = (host or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST")) or REGION_HOSTS[wanted or found or "eu"]).rstrip("/")
+    target = (host or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST")) or REGION_HOSTS.get(wanted or "", REGION_HOSTS[found or "eu"])).rstrip("/")
 
     def report() -> Dict[str, Any]:
         return {"ok": not any(c["status"] == "fail" for c in checks), "host": target, "checks": checks, "runId": state["runId"]}
@@ -107,6 +107,9 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
         return report()
     add("key", "API key", "ok", f"Found {mask_key(key)}")
 
+    if wanted and wanted not in REGION_HOSTS:
+        add("region", "Region and host", "fail", f"The region {wanted!r} is not one Uncoil offers.", "Set UNCOIL_REGION to eu or us (or run with --region eu or us); the SDK refuses to start with any other value.")
+        return report()
     if not target.startswith(("http://", "https://")):
         add("region", "Region and host", "fail", f'The host "{target}" is not a valid web address.', 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use --region eu or us.')
         return report()

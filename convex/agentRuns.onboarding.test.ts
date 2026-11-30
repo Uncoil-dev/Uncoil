@@ -22,3 +22,24 @@ test("onboarding state exposes recent run ids so setup-check runs do not end set
   expect(withReal?.recentRunIds).toEqual(["run_1", "onboarding-abc"]);
   expect(continueSetupHref(projectId, withReal?.onboardingStep, withReal?.recentRunIds)).toBe(`/dashboard/${projectId}`);
 });
+
+// Convex typechecks with convex/tsconfig.json, which has no "@/" path alias,
+// so app code pulled into convex/ must reach its own imports by relative path.
+test("app modules imported from convex/ avoid the @/ alias", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { dirname, resolve } = await import("node:path");
+  const root = resolve(__dirname, "..");
+  const seen = new Set<string>();
+  const offenders: string[] = [];
+  const visit = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const source = readFileSync(file, "utf8");
+    for (const [, spec] of source.matchAll(/from\s+["']([^"']+)["']/g)) {
+      if (spec.startsWith("@/")) offenders.push(`${file.slice(root.length + 1)} -> ${spec}`);
+      else if (spec.startsWith(".")) visit(`${resolve(dirname(file), spec)}.ts`);
+    }
+  };
+  visit(resolve(__dirname, "../src/lib/onboarding-navigation.ts"));
+  expect(offenders).toEqual([]);
+});

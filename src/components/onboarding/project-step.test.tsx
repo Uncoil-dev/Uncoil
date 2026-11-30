@@ -23,4 +23,8 @@ describe("ProjectStep", () => {
     expect(submit).toContain('type="submit"');
     expect(submit).not.toMatch(/\sdisabled(=|\s|>)/);
   });
+
+  it("has an alert region on the page, so a failed create is read out", () => {
+    expect(renderToStaticMarkup(createElement(ProjectStep))).toMatch(/role="alert"/);
+  });
 });

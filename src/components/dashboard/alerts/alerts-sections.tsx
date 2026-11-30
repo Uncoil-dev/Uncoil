@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AlertHistory } from "./alert-history";
 import { AlertsWorkspace } from "./alerts-workspace";
 import { BudgetsPanel } from "./budgets-panel";
@@ -15,7 +15,17 @@ const SECTIONS = [
 type Section = (typeof SECTIONS)[number]["id"];
 
 export function AlertsSections({ projectId, startCreating = false }: { projectId: string; startCreating?: boolean }) {
-  const [section, setSection] = useState<Section>("rules");
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const requested = searchParams.get("section");
+  const section: Section = SECTIONS.find((item) => item.id === requested)?.id ?? "rules";
+  // Keep the chosen section in the URL so reloads and shared links land on it, without adding history entries.
+  const setSection = (next: Section) => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("section", next);
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+  };
   return (
     <div className="flex min-h-svh flex-col bg-[#0B0D10]">
       <nav aria-label="Alerts sections" className="flex gap-1 border-b border-[#1F242C] px-4 pt-2 font-[family-name:var(--font-geist-sans)] text-[13px]">

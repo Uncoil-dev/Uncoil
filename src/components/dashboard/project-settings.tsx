@@ -85,6 +85,7 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
       redactionEnabled,
       redactionRules,
       retentionDays,
+      planTier: project?.planTier,
     });
     if (!parsed.ok) {
       setNotice(null);
@@ -383,7 +384,7 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
   );
 }
 
-function validateSettings(values: {
+export function validateSettings(values: {
   name: string;
   clientName: string;
   reportNotes: string;
@@ -395,6 +396,7 @@ function validateSettings(values: {
   redactionEnabled: boolean;
   redactionRules: string[];
   retentionDays: string;
+  planTier?: string;
 }):
   | {
       ok: true;
@@ -422,6 +424,7 @@ function validateSettings(values: {
   const retentionDays = Number(values.retentionDays);
 
   if (!name) return { ok: false, error: "Project name is required" };
+  if (name.length > 100) return { ok: false, error: "Project name must be 100 characters or fewer" };
   if (!Number.isFinite(costThresholdUsd) || costThresholdUsd < 0) {
     return { ok: false, error: "Cost threshold must be a non-negative number" };
   }
@@ -439,6 +442,10 @@ function validateSettings(values: {
   }
   if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650) {
     return { ok: false, error: "Retention must be an integer between 1 and 3650 days" };
+  }
+  const planDays = planRetentionDays(values.planTier);
+  if (planDays !== null && retentionDays > planDays) {
+    return { ok: false, error: `Your plan keeps data for ${planDays} days at most` };
   }
 
   return {

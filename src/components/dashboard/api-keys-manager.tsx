@@ -9,6 +9,7 @@ import { KeyValue, Panel, adminButton, adminButtonPrimary } from "@/components/d
 import { Copy, Check, RefreshCw, AlertTriangle } from "lucide-react";
 import { formatRelativeTime } from "@/lib/utils";
 import { captureAnalytics } from "@/lib/analytics";
+import { maskApiKey } from "@/lib/api-key-display";
 
 const isPostHogConfigured = Boolean(
   process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN &&
@@ -99,7 +100,7 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
         ) : (
           <div className="space-y-5">
             <div className="flex h-10 items-center overflow-x-auto whitespace-nowrap border border-[#262C35] bg-[#0B0D10] px-3 font-mono text-[13px] text-[#8B93A1]">
-              {project.apiKeyPrefix}************{project.apiKeyLast4}
+              {maskApiKey(project)}
             </div>
             <dl>
               <KeyValue label="Created" value={project.apiKeyCreatedAt ? formatRelativeTime(project.apiKeyCreatedAt) : "Unknown"} />

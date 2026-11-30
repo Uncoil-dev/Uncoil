@@ -19,6 +19,11 @@ import { validatePayload } from "@/lib/ingest-payload";
 const MAX_BODY_BYTES = 1024 * 1024;
 const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
 
+const PAYLOAD_TOO_LARGE_MESSAGE = "Payload too large. A request can be at most 1 MB; send fewer spans per request or shorter inputs and outputs.";
+const INVALID_API_KEY_MESSAGE = "Invalid API key. Send it as 'Authorization: Bearer <key>'; create a key on the API keys page of your project dashboard.";
+const EMPTY_BODY_MESSAGE = "Empty request body. Send one span as a JSON object, with 'Content-Type: application/json'.";
+const INVALID_JSON_MESSAGE = "Invalid JSON body. The request body must be valid JSON; check for trailing commas or truncated content.";
+
 function jsonString(value: unknown) {
   if (value === undefined || value === null) return "";
   return typeof value === "string" ? value : JSON.stringify(value);
@@ -27,17 +32,17 @@ function jsonString(value: unknown) {
 export async function POST(request: NextRequest) {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
   if (contentLength > MAX_BODY_BYTES) {
-    return Response.json({ error: "Payload too large" }, { status: 413 });
+    return Response.json({ error: PAYLOAD_TOO_LARGE_MESSAGE }, { status: 413 });
   }
 
   const authHeader = request.headers.get("authorization");
   if (!authHeader?.startsWith("Bearer ")) {
-    return Response.json({ error: "Invalid API key" }, { status: 401 });
+    return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
 
   const apiKey = authHeader.slice(7).trim();
   if (!isUncoilApiKey(apiKey)) {
-    return Response.json({ error: "Invalid API key" }, { status: 401 });
+    return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
   const wrongRegion = getWrongRegionApiKeyResponse(apiKey);
   if (wrongRegion) return wrongRegion;
@@ -48,11 +53,14 @@ export async function POST(request: NextRequest) {
     const rawBody = await request.text();
     bodyBytes = new TextEncoder().encode(rawBody).byteLength;
     if (bodyBytes > MAX_BODY_BYTES) {
-      return Response.json({ error: "Payload too large" }, { status: 413 });
+      return Response.json({ error: PAYLOAD_TOO_LARGE_MESSAGE }, { status: 413 });
+    }
+    if (rawBody.trim() === "") {
+      return Response.json({ error: EMPTY_BODY_MESSAGE }, { status: 422 });
     }
     body = JSON.parse(rawBody) as Record<string, unknown>;
   } catch {
-    return Response.json({ error: "Invalid JSON body" }, { status: 422 });
+    return Response.json({ error: INVALID_JSON_MESSAGE }, { status: 422 });
   }
 
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -80,7 +88,7 @@ export async function POST(request: NextRequest) {
         { status: 403 },
       );
     }
-    return Response.json({ error: "Invalid API key" }, { status: 401 });
+    return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
 
   const ingestLimit = ingestLimitPerMinute(project.planTier, PAID_INGEST_LIMIT_PER_MINUTE);
@@ -101,7 +109,7 @@ export async function POST(request: NextRequest) {
   if (!quota.allowed) {
     await recordRateLimitStrike(project, hashApiKey(apiKey));
     return Response.json(
-      { error: "Ingestion rate limit exceeded", code: "rate_limit_exceeded", retryAfterSeconds: quota.retryAfterSeconds },
+      { error: `Ingestion rate limit exceeded. Wait ${quota.retryAfterSeconds} seconds before retrying, and batch or sample spans to stay under your plan limit.`, code: "rate_limit_exceeded", retryAfterSeconds: quota.retryAfterSeconds },
       { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds), "X-RateLimit-Remaining": "0" } },
     );
   }

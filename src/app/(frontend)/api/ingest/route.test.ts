@@ -1,43 +1,100 @@
-import assert from "node:assert/strict";
-import { register } from "node:module";
-import test from "node:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Stubs the external services so the route's own body checks run unchanged.
-const stubs: Record<string, string> = {
-  "next/server": `export {};`,
-  "convex/_generated/api": `export const api = { projects: { getProjectByApiKey: "getProjectByApiKey", isApiKeyPaused: "isApiKeyPaused" } };`,
-  "convex/modelPricing": `export const resolveCostUsd = () => 0;`,
-  "@/lib/convex": `export const getConvexClient = () => ({ query: async () => null, mutation: async () => null });`,
-  "@/lib/inngest": `export const inngest = { send: async () => undefined };`,
-  "@/lib/crash-report": `export const reportHandledError = () => undefined;`,
-  "@/lib/span-pipeline": `export const persistSpan = async () => undefined;`,
-  "@/lib/redis-cache": `export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });`,
-  "@/lib/plan-limits-server": `export const planLimitResponse = async () => null; export const recordRateLimitStrike = async () => undefined;`,
-};
-const srcRoot = new URL("../../../../", import.meta.url).href;
-const hooks = `
-  const stubs = ${JSON.stringify(stubs)};
-  export async function resolve(specifier, context, next) {
-    if (specifier in stubs) {
-      return { url: "data:text/javascript," + encodeURIComponent(stubs[specifier]), shortCircuit: true };
+const state = vi.hoisted(() => ({ project: null as unknown, quota: { allowed: true, remaining: 5, retryAfterSeconds: 42 } }));
+
+vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
+vi.mock("@/lib/convex", () => ({
+  getConvexClient: () => ({ query: vi.fn(async () => false), mutation: vi.fn() }),
+}));
+vi.mock("@/lib/inngest", () => ({ inngest: { send: vi.fn() } }));
+vi.mock("@/lib/api-keys", () => ({
+  getWrongRegionApiKeyResponse: () => null,
+  hashApiKey: (key: string) => `hash:${key}`,
+  isUncoilApiKey: (key: string) => key.startsWith("uncoil_sk_live_"),
+}));
+vi.mock("@/lib/plan-limits-server", () => ({ planLimitResponse: vi.fn(async () => null), recordRateLimitStrike: vi.fn() }));
+vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: vi.fn(async () => state.quota) }));
+vi.mock("@/lib/ingest-cache", () => ({
+  apiKeyProjectCache: new Map(),
+  cachedProjectForKey: vi.fn(async () => state.project),
+}));
+vi.mock("@/lib/span-pipeline", () => ({ persistSpan: vi.fn() }));
+
+import { POST } from "./route";
+
+const KEY = "uncoil_sk_live_test";
+const span = { spanId: "s1", runId: "r1", spanType: "llm_call", createdAt: new Date().toISOString(), latencyMs: 10, input: "hi" };
+
+function call(body: string, headers: Record<string, string> = { authorization: `Bearer ${KEY}` }) {
+  const request = new Request("http://localhost/api/ingest", { method: "POST", body, headers });
+  return POST(request as never);
+}
+
+describe("POST /api/ingest rejections", () => {
+  beforeEach(() => {
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now() };
+    state.quota = { allowed: true, remaining: 5, retryAfterSeconds: 42 };
+  });
+
+  it("413 names the size limit and says to send fewer spans", async () => {
+    const res = await call("x".repeat(1024 * 1024 + 1));
+    expect(res.status).toBe(413);
+    const { error } = await res.json();
+    expect(error).toMatch(/1 MB/);
+    expect(error).toMatch(/fewer spans/);
+  });
+
+  it("422 says the body must be valid JSON", async () => {
+    const res = await call("{not json");
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/must be valid JSON/);
+  });
+
+  it("422 says the body must be a JSON object when it is valid JSON of another type", async () => {
+    for (const raw of ["null", "[]", "42", '"text"']) {
+      const res = await call(raw);
+      expect(res.status, raw).toBe(422);
+      expect((await res.json()).error).toMatch(/JSON object/);
     }
-    if (specifier.startsWith("@/")) return next(${JSON.stringify(srcRoot)} + specifier.slice(2) + ".ts", context);
-    return next(specifier, context);
-  }`;
-register("data:text/javascript," + encodeURIComponent(hooks));
+  });
 
-process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
-const { POST } = await import("./route.ts");
+  it("422 says the body is empty instead of blaming JSON syntax", async () => {
+    const res = await call("  ");
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/Empty request body/);
+  });
 
-test("a JSON body that is not an object gets a 422 instead of a server error", async () => {
-  for (const rawBody of ["null", "[]", "42", '"text"']) {
-    const request = new Request("https://uncoil.test/api/ingest", {
-      method: "POST",
-      headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
-      body: rawBody,
-    });
-    const response = await POST(request as never);
-    assert.equal(response.status, 422, rawBody);
-    assert.match((await response.json()).error, /JSON object/);
-  }
+  it("401 points to the API keys page for a missing or unknown key", async () => {
+    const missing = await call(JSON.stringify(span), {});
+    expect(missing.status).toBe(401);
+    expect((await missing.json()).error).toMatch(/API keys page/);
+
+    state.project = null;
+    const unknown = await call(JSON.stringify(span));
+    expect(unknown.status).toBe(401);
+    expect((await unknown.json()).error).toMatch(/API keys page/);
+  });
+
+  it("429 keeps its code and says when to retry", async () => {
+    state.quota = { allowed: false, remaining: 0, retryAfterSeconds: 42 };
+    const res = await call(JSON.stringify(span));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("42");
+    const body = await res.json();
+    expect(body.code).toBe("rate_limit_exceeded");
+    expect(body.error).toMatch(/Wait 42 seconds/);
+  });
+
+  it("422 names the field when nesting is too deep to serialize instead of a server error", async () => {
+    const depth = 100_000;
+    const nested = "[".repeat(depth) + "]".repeat(depth);
+    const res = await call(`{"spanId":"s1","runId":"r1","spanType":"llm_call","createdAt":"${span.createdAt}","latencyMs":10,"input":${nested}}`);
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/input is nested too deeply/);
+  });
+
+  it("202 accepts a valid span", async () => {
+    const res = await call(JSON.stringify(span));
+    expect(res.status).toBe(202);
+  });
 });

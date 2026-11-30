@@ -22,10 +22,11 @@ interface OtlpKeyValue {
   key: string;
   value: {
     stringValue?: string;
-    intValue?: string;
+    intValue?: string | number;
     doubleValue?: number;
     boolValue?: boolean;
     arrayValue?: { values: OtlpKeyValue["value"][] };
+    kvlistValue?: { values: OtlpKeyValue[] };
   };
 }
 
@@ -35,12 +36,12 @@ interface OtlpSpan {
   parentSpanId?: string;
   name: string;
   kind: number; // 1=INTERNAL, 2=SERVER, 3=CLIENT, 4=PRODUCER, 5=CONSUMER
-  startTimeUnixNano: string;
-  endTimeUnixNano: string;
+  startTimeUnixNano?: string | number;
+  endTimeUnixNano?: string | number;
   attributes?: OtlpKeyValue[];
   events?: {
     name: string;
-    timeUnixNano: string;
+    timeUnixNano?: string | number;
     attributes?: OtlpKeyValue[];
   }[];
   status?: {
@@ -51,14 +52,14 @@ interface OtlpSpan {
 
 interface OtlpScopeSpans {
   scope?: { name?: string; version?: string };
-  spans: OtlpSpan[];
+  spans?: OtlpSpan[];
 }
 
 interface OtlpResourceSpans {
   resource?: {
     attributes?: OtlpKeyValue[];
   };
-  scopeSpans: OtlpScopeSpans[];
+  scopeSpans?: OtlpScopeSpans[];
 }
 
 interface OtlpTracesExportRequest {
@@ -72,20 +73,34 @@ function jsonString(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+// Scalars become strings, booleans become "true"/"false", and arrays and key-value lists are kept as JSON.
+function attrValueToString(value: OtlpKeyValue["value"] | undefined): string {
+  if (!value) return "";
+  if (value.stringValue !== undefined) return value.stringValue;
+  if (value.intValue !== undefined) return String(value.intValue);
+  if (value.doubleValue !== undefined) return String(value.doubleValue);
+  if (value.boolValue !== undefined) return String(value.boolValue);
+  if (value.arrayValue !== undefined) return JSON.stringify(value.arrayValue.values ?? []);
+  if (value.kvlistValue !== undefined) return JSON.stringify(value.kvlistValue.values ?? []);
+  return "";
+}
+
 function getAttr(attrs: OtlpKeyValue[] | undefined, key: string): string | undefined {
   if (!attrs) return undefined;
   const found = attrs.find((a) => a.key === key);
   if (!found) return undefined;
-  return found.value.stringValue ?? found.value.intValue ?? String(found.value.doubleValue ?? "");
+  return attrValueToString(found.value);
 }
 
-function nanoToIso(nano: string): string {
-  const ms = Math.floor(Number(nano) / 1_000_000);
-  return new Date(ms).toISOString();
+// OTLP JSON omits unset timestamps, so a missing or unparsable value is 0 instead of an error.
+function nanoToMs(nano: string | number | undefined): number {
+  const ms = Math.floor(Number(nano ?? 0) / 1_000_000);
+  return Number.isFinite(ms) ? ms : 0;
 }
 
-function nanoToMs(nano: string): number {
-  return Math.floor(Number(nano) / 1_000_000);
+function nanoToIso(nano: string | number | undefined, fallback: string | number | undefined): string {
+  const ms = nanoToMs(nano) || nanoToMs(fallback);
+  return new Date(ms || Date.now()).toISOString();
 }
 
 function spanTypeFromKind(kind: number): string {
@@ -135,6 +150,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   let costUsd: number | undefined;
   let modelId: string | undefined;
   let systemId: string | undefined;
+  let responseModelId: string | undefined;
   let toolName: string | undefined;
   let spanType: string | undefined;
   let sessionId: string | undefined;
@@ -156,12 +172,15 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   let timeoutMs: number | undefined;
 
   for (const attr of attrs) {
-    const val = attr.value.stringValue ?? attr.value.intValue ?? String(attr.value.doubleValue ?? "");
+    const val = attrValueToString(attr.value);
 
     switch (attr.key) {
       // GenAI semantic conventions (OpenLLMetry, etc.)
       case "gen_ai.system":
         systemId = val;
+        break;
+      case "gen_ai.response.model":
+        responseModelId = val;
         break;
       case "gen_ai.request.model":
       case "ai.model.id":
@@ -263,7 +282,8 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
     }
   }
 
-  modelId ??= systemId;
+  // The request model wins; the response model (the resolved model version) is next, then the provider name.
+  modelId ??= responseModelId || systemId;
   return { input, output, costUsd, modelId, toolName, spanType, sessionId, endUserId, environment, release, tags, traceName, inputTokens, outputTokens, ttftMs, retryCount, isStreamChunk, streamSequence, streamFinal, payloadFormat, stackTrace, timedOut, timeoutMs, metadata };
 }
 
@@ -287,6 +307,14 @@ export async function POST(request: NextRequest) {
   }
   const wrongRegion = getWrongRegionApiKeyResponse(apiKey);
   if (wrongRegion) return wrongRegion;
+
+  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
+  if (contentType.includes("protobuf")) {
+    return Response.json(
+      { error: "Protobuf bodies are not supported. Set OTEL_EXPORTER_OTLP_PROTOCOL=http/json and send OTLP JSON." },
+      { status: 415 },
+    );
+  }
 
   let body: OtlpTracesExportRequest;
   try {
@@ -323,7 +351,7 @@ export async function POST(request: NextRequest) {
   }
 
   const requestedSpanCount = body.resourceSpans.reduce(
-    (total, resource) => total + resource.scopeSpans.reduce((scopeTotal, scope) => scopeTotal + scope.spans.length, 0),
+    (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),
     0,
   );
   if (requestedSpanCount > MAX_SPANS_PER_REQUEST) {
@@ -365,20 +393,15 @@ export async function POST(request: NextRequest) {
     project.apiKeyLastUsedAt = now;
   }
 
-  // Extract service-level attributes for defaults
-  let defaultServiceName = "";
-  for (const rs of body.resourceSpans) {
-    const name = getAttr(rs.resource?.attributes, "service.name");
-    if (name) { defaultServiceName = name; break; }
-  }
-
   // Map OTel spans → internal span payloads and enqueue
   const enqueued: string[] = [];
   let failed = 0;
 
   for (const resourceSpans of body.resourceSpans) {
-    for (const scopeSpans of resourceSpans.scopeSpans) {
-      for (const otelSpan of scopeSpans.spans) {
+    // A span without a model is labelled with the service of the resource that sent it.
+    const defaultServiceName = getAttr(resourceSpans.resource?.attributes, "service.name") ?? "";
+    for (const scopeSpans of resourceSpans.scopeSpans ?? []) {
+      for (const otelSpan of scopeSpans.spans ?? []) {
         const attrs = mapSpanAttributes(otelSpan.attributes);
         // Run status is read from spanType alone, so a failed span (status code 2) is sent
         // as "error" and its original type is kept in metadata.
@@ -410,7 +433,9 @@ export async function POST(request: NextRequest) {
           spanType: isRootSpan ? (otelSpan.status?.code === 2 ? "error" : "run_end") : spanType,
           input: redactionEnabled ? redactPayload(input, redactionRules) : jsonString(input),
           output: redactionEnabled ? redactPayload(output, redactionRules) : jsonString(output),
-          latencyMs: nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano),
+          latencyMs: nanoToMs(otelSpan.endTimeUnixNano) && nanoToMs(otelSpan.startTimeUnixNano)
+            ? nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano)
+            : 0,
           costUsd: attrs.costUsd ?? 0,
           modelId: attrs.modelId ?? defaultServiceName,
           toolName: attrs.toolName ?? "",
@@ -436,7 +461,9 @@ export async function POST(request: NextRequest) {
           timedOut: attrs.timedOut ?? false,
           timeoutMs: attrs.timeoutMs ?? 0,
           // The root span is stamped with its end time, which becomes the run's finish time.
-          createdAt: nanoToIso(isRootSpan ? otelSpan.endTimeUnixNano : otelSpan.startTimeUnixNano),
+          createdAt: isRootSpan
+            ? nanoToIso(otelSpan.endTimeUnixNano, otelSpan.startTimeUnixNano)
+            : nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
         };
 
         try {

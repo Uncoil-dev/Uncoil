@@ -78,6 +78,18 @@ describe("uncoilMiddleware wrapStream", () => {
     expect(llmSpans()[0]).toMatchObject({ output: "part", errorType: "Error", errorMessage: "upstream broke" });
   });
 
+  it("keeps the tool calls seen before an error part on the failed step", async () => {
+    const parts = [
+      { type: "tool-call", toolName: "search" },
+      { type: "error", error: new Error("upstream broke") },
+    ];
+    const streamed = await middleware().wrapStream({ model, params: {}, doStream: streamOf(parts) });
+    await drain(streamed.stream);
+    await flush();
+    expect(llmSpans()[0]).toMatchObject({ errorMessage: "upstream broke" });
+    expect(llmSpans()[0].metadata).toMatchObject({ toolCalls: ["search"] });
+  });
+
   it("records a cancelled stream as aborted", async () => {
     const source = new ReadableStream({ start(c) { c.enqueue({ type: "text-delta", delta: "half" }); } });
     const streamed = await middleware().wrapStream({ model, params: {}, doStream: async () => ({ stream: source }) });
@@ -99,6 +111,25 @@ describe("uncoilMiddleware wrapGenerate", () => {
     });
     await flush();
     expect(llmSpans()[0]).toMatchObject({ output: "hi", inputTokens: 9, outputTokens: 3 });
+  });
+
+  it("records tool call names and finish reason from a generate result", async () => {
+    await middleware().wrapGenerate({
+      model,
+      params: {},
+      doGenerate: async () => ({
+        content: [{ type: "tool-call", toolName: "search" }, { type: "tool-call", toolName: "fetch" }],
+        finishReason: "tool-calls",
+      }),
+    });
+    await middleware().wrapGenerate({
+      model,
+      params: {},
+      doGenerate: async () => ({ text: "", toolCalls: [{ toolName: "lookup" }] }),
+    });
+    await flush();
+    expect(llmSpans()[0].metadata).toMatchObject({ finishReason: "tool-calls", toolCalls: ["search", "fetch"] });
+    expect(llmSpans()[1].metadata).toMatchObject({ toolCalls: ["lookup"] });
   });
 
   it("joins only the text parts of a content array", async () => {

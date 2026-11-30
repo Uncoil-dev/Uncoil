@@ -16,6 +16,12 @@ export const SUGGESTED_PRICES: ModelPrice[] = [
   { pattern: "claude-3-5-sonnet", inputPerM: 3, outputPerM: 15 },
 ];
 
+/** Reads a price typed into a text field. A blank field is NaN (so the list check flags it) instead of Number("")'s silent 0, which would save the model as free. */
+export function parsePriceInput(text: string): number {
+  const trimmed = text.trim();
+  return trimmed === "" ? Number.NaN : Number(trimmed);
+}
+
 /** Returns a plain-language problem with a price list, or null when it can be saved. */
 export function checkPrices(prices: ModelPrice[]): string | null {
   if (prices.length > MAX_MODEL_PRICES) return `A project can define at most ${MAX_MODEL_PRICES} model prices.`;

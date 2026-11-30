@@ -619,6 +619,71 @@ reply = deepseek.chat.completions.create(
     ],
   },
   {
+    slug: "xai",
+    name: "xAI (Grok)",
+    title: "Trace xAI Grok API calls",
+    description: "Trace xAI requests in Uncoil: model, tokens, latency and errors, with the OpenAI client pointed at xAI in Python or TypeScript.",
+    answer: "To trace xAI with Uncoil, point the OpenAI client at xAI's base URL and wrap it with the Uncoil SDK. Each request is recorded with the model, tokens, latency and any error.",
+    captures: ["The model name you requested", "Token usage and latency", "Provider errors and rate limits", "Calls grouped into the agent run"],
+    language: "typescript",
+    code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const xai = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.XAI_API_KEY,
+    baseURL: "https://api.x.ai/v1",
+  }),
+);
+
+const reply = await xai.chat.completions.create({
+  model: "grok-4.7",
+  messages: [{ role: "user", content: "Hello" }],
+});`,
+    steps: [
+      { title: "Install", body: "xAI's API is OpenAI-compatible, so it uses the OpenAI library.", language: "bash", code: `npm install @uncoil.dev/sdk openai` },
+      KEY_STEP,
+      { title: "Wrap the client", body: "Set xAI's base URL and your xAI key, then wrap the client.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const xai = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.XAI_API_KEY,
+    baseURL: "https://api.x.ai/v1",
+  }),
+);
+
+const reply = await xai.chat.completions.create({
+  model: "grok-4.7",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      { title: "Or in Python", body: "The same wrap in Python.", language: "python", code: `import os
+import uncoil
+from openai import OpenAI
+
+xai = uncoil.wrap_openai(OpenAI(
+    api_key=os.environ["XAI_API_KEY"],
+    base_url="https://api.x.ai/v1",
+))
+
+reply = xai.chat.completions.create(
+    model="grok-4.7",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      verify("Your Grok call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      COST_NOTE,
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("xAI"),
+      { q: "Which model names can I use?", a: "Any model name xAI accepts. Uncoil stores the name exactly as you send it, so check xAI's API docs for the current list." },
+      { q: "Do I need a separate SDK for xAI?", a: "No. The Uncoil wrapper works on the OpenAI client, which xAI's API is compatible with." },
+    ],
+  },
+  {
     slug: "mistral",
     name: "Mistral",
     title: "Trace Mistral API calls",

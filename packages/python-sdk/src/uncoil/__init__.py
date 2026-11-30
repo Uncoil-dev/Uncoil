@@ -1066,6 +1066,29 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
             args = args[skip_bound:]
             return {"args": list(args), "kwargs": kwargs} if kwargs else list(args)
 
+        # A generator function returns at once, so the step must stay open until the stream is consumed.
+        if inspect.isasyncgenfunction(func):
+            @functools.wraps(func)
+            async def asyncgen_wrapper(*args, **kwargs):
+                items: List[Any] = []
+                with span(step_name, type=type, input=describe(args, kwargs), client=client) as step:
+                    async for item in func(*args, **kwargs):
+                        items.append(item)
+                        yield item
+                    if capture_output: step.set_output(items)
+            return cast(_F, asyncgen_wrapper)
+
+        if inspect.isgeneratorfunction(func):
+            @functools.wraps(func)
+            def gen_wrapper(*args, **kwargs):
+                items: List[Any] = []
+                with span(step_name, type=type, input=describe(args, kwargs), client=client) as step:
+                    for item in func(*args, **kwargs):
+                        items.append(item)
+                        yield item
+                    if capture_output: step.set_output(items)
+            return cast(_F, gen_wrapper)
+
         if asyncio.iscoroutinefunction(func):
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):
@@ -1124,7 +1147,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                         items.append(item)
                         yield item
                     step.set_output(items)
-            return asyncgen_wrapper
+            return cast(_F, asyncgen_wrapper)
 
         if asyncio.iscoroutinefunction(func):
             @functools.wraps(func)

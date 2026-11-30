@@ -87,6 +87,37 @@ def test_async_functions_are_recorded_like_sync_ones(client):
     assert json.loads(async_step["input"]) == {"args": ["a"], "kwargs": {"fresh": True}}
 
 
+def test_generator_steps_stay_open_while_iterating(client):
+    @uncoil.observe(name="stream", client=client)
+    def stream(n):
+        for i in range(n):
+            with uncoil.span("chunk", client=client):
+                yield i
+
+    assert list(stream(2)) == [0, 1]
+    outer = client.sent[-1]
+    assert outer["toolName"] == "stream"
+    assert json.loads(outer["output"]) == [0, 1]
+    chunks = [s for s in client.sent if s["toolName"] == "chunk"]
+    assert len(chunks) == 2
+    assert {c["parentSpanId"] for c in chunks} == {outer["spanId"]}
+
+
+def test_async_generator_errors_are_recorded_and_raised(client):
+    @uncoil.observe(name="astream", client=client)
+    async def astream():
+        yield 1
+        raise RuntimeError("boom")
+
+    async def consume():
+        return [item async for item in astream()]
+
+    with pytest.raises(RuntimeError, match="boom"):
+        asyncio.run(consume())
+    step = only_step(client)
+    assert step["toolName"] == "astream" and step["errorType"] == "RuntimeError"
+
+
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
 def test_forked_child_does_not_resend_or_wait_on_the_parents_queued_spans():
     gate = threading.Event()

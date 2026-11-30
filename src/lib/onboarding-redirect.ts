@@ -13,5 +13,4 @@ export function onboardingSuccessTarget(projectId: QueryValue, runId: QueryValue
     return `/dashboard/${projectId}/runs/${runId}`;
   }
   return `/dashboard/${projectId}/tracing`;
-  return "/onboarding/install";
 }

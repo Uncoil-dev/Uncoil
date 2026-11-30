@@ -63,6 +63,12 @@ test("share-card kicker follows the route prefix", () => {
   assert.equal(kickerForPath("/product/trace-viewer"), "Product");
   assert.equal(kickerForPath("/use-cases/support"), "Use case");
   assert.equal(kickerForPath("/pricing"), "Pricing");
+  assert.equal(kickerForPath("/compare/langfuse"), "Comparison");
+  assert.equal(kickerForPath("/integrations/openai"), "Integration");
+  assert.equal(kickerForPath("/glossary/span"), "Glossary");
+  assert.equal(kickerForPath("/answers/what-is-agent-tracing"), "Answer");
+  assert.equal(kickerForPath("/tools/token-counter"), "Free tool");
+  assert.equal(kickerForPath("/changelog"), "Changelog");
   assert.equal(kickerForPath("/"), "AI agent observability");
   assert.equal(kickerForPath("/security"), "AI agent observability");
 });

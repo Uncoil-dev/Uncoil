@@ -54,6 +54,19 @@ describe("clear errors", () => {
     expect(seen[0].hint).toMatch(/billing page/);
     expect(seen[0].message).not.toMatch(/Update the SDK/);
   });
+  it("says a payload was too large once on 413 and suggests sending less", async () => {
+    mockFetch(413);
+    const seen: UncoilError[] = [];
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    expect(seen).toHaveLength(1);
+    expect(seen[0].code).toBe("payload_too_large");
+    expect(seen[0].status).toBe(413);
+    expect(seen[0].hint).toMatch(/captureContent: false/);
+    expect(seen[0].message).not.toMatch(/Update the SDK/);
+  });
   it("explains a paused key and how to replace it", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "This API key was paused.", code: "key_paused" }, { status: 403 })));
     const seen: UncoilError[] = [];

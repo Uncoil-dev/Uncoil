@@ -442,12 +442,12 @@ export class UncoilClient {
     }
     this.projectId = config.projectId;
     this.release = resolveRelease(config.release);
-    this.environment = config.environment;
+    this.environment = config.environment?.trim() || (readEnv('UNCOIL_ENVIRONMENT') ?? readEnv('TRACIFY_ENVIRONMENT'))?.trim() || undefined;
     this.deploymentId = config.deploymentId;
     this.sessionId = config.sessionId;
     this.endUserId = config.endUserId;
     this.tags = config.tags;
-    this.failureLinks = config.failureLinks ?? (readEnv('NODE_ENV') !== 'production' && config.environment !== 'production');
+    this.failureLinks = config.failureLinks ?? (readEnv('NODE_ENV') !== 'production' && this.environment?.toLowerCase() !== 'production');
     let validHost = false;
     try { validHost = ['http:', 'https:'].includes(new URL(this.host).protocol); } catch { /* handled below */ }
     if (!validHost) {

@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { checkTrigger, judgeModel } from "./autoScoring";
 
@@ -287,11 +287,17 @@ export const setMonitorActive = mutation({
   },
 });
 
+async function assertRunInProject(ctx: QueryCtx, projectId: Id<"projects">, traceId: string) {
+  const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", traceId)).first();
+  if (!run) throw new Error("Run not found in this project");
+}
+
 export const recordFeedback = mutation({
   args: { projectId: v.id("projects"), traceId: v.string(), spanId: v.optional(v.string()), kind: v.union(v.literal("thumb"), v.literal("star"), v.literal("text")), value: v.union(v.number(), v.boolean(), v.string()), scoreName: v.optional(v.string()), reason: v.optional(v.string()), comment: v.optional(v.string()), endUserId: v.optional(v.string()), dedupeKey: v.optional(v.string()) },
   handler: async (ctx, args) => {
     await getProject(ctx, args.projectId);
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
+    await assertRunInProject(ctx, args.projectId, args.traceId.trim());
     if (args.dedupeKey) {
       const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
       if (existing) return existing._id;
@@ -309,6 +315,7 @@ export const recordApiFeedback = mutation({
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("Project not found");
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
+    await assertRunInProject(ctx, args.projectId, args.traceId.trim());
     if (args.dedupeKey) {
       const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
       if (existing) return existing._id;

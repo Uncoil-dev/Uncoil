@@ -102,6 +102,11 @@ export function breadcrumbJsonLd(items: ReadonlyArray<{ name: string; path: stri
   };
 }
 
+/** Two-level Home > page trail. */
+export function pageBreadcrumbJsonLd(name: string, path: string) {
+  return breadcrumbJsonLd([{ name: "Home", path: "/" }, { name, path }]);
+}
+
 export function faqJsonLd(items: ReadonlyArray<{ q: string; a: string }>) {
   return {
     "@context": "https://schema.org",
@@ -192,5 +197,11 @@ export function kickerForPath(path: string) {
   if (path.startsWith("/product")) return "Product";
   if (path.startsWith("/use-cases")) return "Use case";
   if (path.startsWith("/pricing")) return "Pricing";
+  if (path.startsWith("/compare")) return "Comparison";
+  if (path.startsWith("/integrations")) return "Integration";
+  if (path.startsWith("/glossary")) return "Glossary";
+  if (path.startsWith("/answers")) return "Answer";
+  if (path.startsWith("/tools")) return "Free tool";
+  if (path.startsWith("/changelog")) return "Changelog";
   return "AI agent observability";
 }

@@ -69,3 +69,16 @@ export const retentionRows = [
   ["Pro", PLAN_RETENTION_DAYS.pro],
   ["Team", PLAN_RETENTION_DAYS.team],
 ] as const;
+
+const COUNT_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six"] as const;
+
+/** Counts behind the /security copy, derived from the table so the text cannot drift from it. */
+export function dataPlaceSummary(rows: readonly DataLocation[] = dataLocations) {
+  const outside = rows.filter((row) => row.eu === "no").length;
+  return { total: rows.length, outsideEu: outside, outsideEuWord: COUNT_WORDS[outside] ?? String(outside) };
+}
+
+/** Where traces sit, worded for the privacy policy; follows the trace store row so the pages agree. */
+export function traceStorageSentence(): string {
+  return `Account data and cache are stored in Ireland. Traces are stored in a database we run ourselves in ${TRACE_STORE_LOCATION ?? "a server we operate"}.`;
+}

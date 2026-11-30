@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { explainFailure, postJson, sendEmail } from "./notify";
-import { slackEscape, slackPayload, webhookPayload } from "./alertMessages";
+import { siteBase, slackEscape, slackPayload, webhookPayload } from "./alertMessages";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -104,4 +104,11 @@ test("sendEmail asks the provider to send replies to the founder", async () => {
   await sendEmail(email);
   const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
   expect(sent.reply_to).toBe("founder@example.com");
+});
+
+test("links in outgoing messages use the canonical host and never a doubled slash", () => {
+  expect(siteBase("https://app.example.com/")).toBe("https://app.example.com");
+  expect(siteBase(" https://app.example.com// ")).toBe("https://app.example.com");
+  expect(siteBase("")).toBe("https://www.uncoil.dev");
+  expect(siteBase(undefined)).toBe("https://www.uncoil.dev");
 });

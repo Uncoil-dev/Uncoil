@@ -10,6 +10,8 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
+Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic` and `langgraph`), or install `openai` and the others yourself.
+
 ## Quickstart
 
 1. Create an API key on the [API keys page](https://www.uncoil.dev/dashboard/api-keys) of the dashboard. New to Uncoil? [Sign up](https://www.uncoil.dev/sign-up) first.
@@ -120,7 +122,9 @@ avoid sending anything else you would not want stored.
 Feedback and typed scores need the project id. The client reads `UNCOIL_PROJECT_ID` (which `npx @uncoil.dev/sdk login` writes to `.env.local`), or you can pass `project_id` when constructing the client:
 
 ```python
-client = UncoilClient(project_id="your-project-id")
+import uncoil
+
+client = uncoil.UncoilClient(project_id="your-project-id")
 run_agent("Where is my order?")   # a function decorated with @uncoil.trace_agent
 run_id = uncoil.last_run_id()     # the run that call just recorded
 client.feedback(run_id, True, kind="thumb", comment="Helpful answer")
@@ -134,6 +138,7 @@ Feedback and scores use the same API key as ingestion and do not interrupt the a
 Resolve a deployed prompt without shipping a new application build:
 
 ```python
+client = uncoil.UncoilClient()  # reads UNCOIL_API_KEY
 deployed = client.get_prompt("support-agent", "production")
 client.ingest(spanType="llm", input=question, output=answer, promptVersionId=deployed["version"]["id"])
 ```
@@ -144,10 +149,10 @@ Prompt responses are cached for 60 seconds by default. Use `cache_ttl_seconds=0`
 
 MIT
 
-## Provider integrations (0.4.0)
+## Provider integrations
 
 Install the optional provider/framework extras you use: `pip install 'uncoil-sdk[openai,anthropic,langgraph]'`.
-Set `UNCOIL_API_KEY` and the existing regional configuration.
+Set `UNCOIL_API_KEY`; the region is taken from the key unless you set `region` or `UNCOIL_REGION`.
 
 ```python
 import uncoil

@@ -1,0 +1,75 @@
+import { NextRequest } from "next/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mutation = vi.fn();
+const sendTransactionalEmail = vi.fn();
+const consumeRateLimit = vi.fn();
+
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation }) }));
+vi.mock("@/lib/transactional-email", () => ({ sendTransactionalEmail: (...args: unknown[]) => sendTransactionalEmail(...args) }));
+vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: (...args: unknown[]) => consumeRateLimit(...args) }));
+
+const { POST } = await import("./route");
+
+const valid = { name: "Ada", email: "ada@example.com", message: "Hello" };
+
+function post(body: Record<string, unknown>, form = false) {
+  const init = form
+    ? { body: new URLSearchParams(body as Record<string, string>), headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": "203.0.113.7" } }
+    : { body: JSON.stringify(body), headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.7" } };
+  return POST(new NextRequest("http://localhost/api/leads", { method: "POST", ...init }));
+}
+
+beforeEach(() => {
+  mutation.mockReset().mockResolvedValue("lead_1");
+  sendTransactionalEmail.mockReset().mockResolvedValue(undefined);
+  consumeRateLimit.mockReset().mockResolvedValue({ allowed: true });
+});
+
+describe("POST /api/leads", () => {
+  it("stores a valid JSON submission", async () => {
+    const res = await post(valid);
+    expect(res.status).toBe(200);
+    expect(mutation).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a body over 16,000 characters", async () => {
+    const res = await post({ ...valid, message: "x".repeat(16_001) });
+    expect(res.status).toBe(422);
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
+  it("redirects an oversized browser form post to the error page", async () => {
+    const res = await post({ ...valid, message: "x".repeat(16_001) }, true);
+    expect(res.headers.get("location")).toContain("/contact?submitted=error");
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
+  it("answers 200 without storing when the honeypot is filled", async () => {
+    const res = await post({ ...valid, website: "https://spam.example" });
+    expect(res.status).toBe(200);
+    expect(mutation).not.toHaveBeenCalled();
+    expect(sendTransactionalEmail).not.toHaveBeenCalled();
+  });
+
+  it("returns 422 for invalid input", async () => {
+    const res = await post({ ...valid, email: "not-an-email" });
+    expect(res.status).toBe(422);
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
+  it("redirects invalid browser form input to the error page", async () => {
+    const res = await post({ ...valid, email: "not-an-email" }, true);
+    expect(res.headers.get("location")).toContain("/contact?submitted=error");
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
+  it("returns 429 when the same address is rate limited", async () => {
+    consumeRateLimit.mockResolvedValueOnce({ allowed: true }).mockResolvedValueOnce({ allowed: false });
+    expect((await post(valid)).status).toBe(200);
+    const second = await post(valid);
+    expect(second.status).toBe(429);
+    expect(mutation).toHaveBeenCalledTimes(1);
+    expect(consumeRateLimit.mock.calls[1][0]).toBe("uncoil:lead:203.0.113.7");
+  });
+});

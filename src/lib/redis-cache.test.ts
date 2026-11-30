@@ -84,3 +84,22 @@ test("rate limit helpers and health check reject when Redis is not configured", 
   await assert.rejects(peekRateLimit("k", 10), /REDIS_URL is not set/);
   await assert.rejects(checkRedisHealth(), /REDIS_URL is not set/);
 });
+
+test("an unreachable Redis degrades cache helpers to misses and rejects rate limits, then recovers its connect state", async () => {
+  const originalError = console.error;
+  console.error = () => {};
+  process.env.REDIS_URL = "redis://127.0.0.1:1";
+  try {
+    assert.equal(await getJsonCache("project:1"), null);
+    await assert.doesNotReject(setJsonCache("project:1", { meta: {} }, 60));
+    await assert.rejects(consumeRateLimit("k", 1, 10, 60));
+    await assert.rejects(checkRedisHealth());
+    // A failed connect must not stay pinned, or later calls would rethrow it after Redis recovers.
+    assert.equal(globalThis.__uncoilRedisConnectPromise, undefined);
+  } finally {
+    console.error = originalError;
+    delete process.env.REDIS_URL;
+    await globalThis.__uncoilRedisClient?.destroy();
+    globalThis.__uncoilRedisClient = undefined;
+  }
+});

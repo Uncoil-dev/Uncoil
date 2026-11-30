@@ -760,6 +760,10 @@ export const getProject = query({
   },
 });
 
+// Upper bound on runs and alerts read per management summary so the totals
+// stay accurate for busy projects while the query remains within read limits.
+const MANAGEMENT_SUMMARY_SCAN_LIMIT = 2000;
+
 export const getProjectManagementSummary = query({
   args: { projectId: v.id("projects"), environment: v.optional(v.string()), days: v.optional(v.number()), traceName: v.optional(v.string()), sessionId: v.optional(v.string()), endUserId: v.optional(v.string()), release: v.optional(v.string()), model: v.optional(v.string()) },
   handler: async (ctx, { projectId, environment, days, traceName, sessionId, endUserId, release, model }) => {
@@ -773,7 +777,7 @@ export const getProjectManagementSummary = query({
       .query("agentRuns")
       .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
       .order("desc")
-      .take(250);
+      .take(MANAGEMENT_SUMMARY_SCAN_LIMIT);
     const sessions = traceName || endUserId
       ? await ctx.db.query("sessions").withIndex("by_projectId_and_lastSeenAt", (q) => q.eq("projectId", projectId)).take(500)
       : [];
@@ -799,7 +803,7 @@ export const getProjectManagementSummary = query({
     const alerts = await ctx.db
       .query("alerts")
       .withIndex("by_projectId", (q) => q.eq("projectId", projectId))
-      .take(250);
+      .take(MANAGEMENT_SUMMARY_SCAN_LIMIT);
 
     const totalRuns = filteredRuns.length;
     const activeRuns = filteredRuns.filter((run) => run.status === "running").length;

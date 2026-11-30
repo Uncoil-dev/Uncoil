@@ -122,7 +122,13 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     add({ id: "region", title: "Region and host", status: "fail", message: `This key belongs to ${found.toUpperCase()}, but you are pointing at ${hostRegion.toUpperCase()}.`, hint: `Set UNCOIL_REGION=${found} (or run with --region ${found}), or create a key in the ${hostRegion.toUpperCase()} region.` });
     return report();
   }
-  add({ id: "region", title: "Region and host", status: "ok", message: hostRegion ? `${hostRegion.toUpperCase()} · ${host}` : `Custom host · ${host}` });
+  const regionMessage = hostRegion ? `${hostRegion.toUpperCase()} · ${host}` : `Custom host · ${host}`;
+  // A misspelt UNCOIL_REGION is otherwise ignored silently and the key's own region is used instead.
+  if (!options.region && envRegion && !wanted) {
+    add({ id: "region", title: "Region and host", status: "warn", message: `UNCOIL_REGION is "${envRegion}", which is not a region, so it was ignored. Using ${regionMessage}.`, hint: "Set UNCOIL_REGION to eu or us, or remove it to use the region your key belongs to." });
+  } else {
+    add({ id: "region", title: "Region and host", status: "ok", message: regionMessage });
+  }
 
   const proxyNote = process.env.HTTPS_PROXY || process.env.https_proxy ? " A proxy is set in your environment, and Node's fetch does not use it automatically; allow this host or route the request through your proxy." : "";
   try {

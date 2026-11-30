@@ -31,3 +31,16 @@ export function groupProjectsByRetention(projects: readonly { projectId: string;
   }
   return groups;
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether a run still falls inside the retention window. Mirrors the daily purge (which deletes only what is
+ * strictly older than `now - days`), so a run exactly `days` days old is still shown. Timestamps are parsed
+ * as instants, so offsets such as `+02:00` do not change the result. Unparseable timestamps stay visible.
+ */
+export function isWithinRetention(run: { createdAt?: string; startedAt: string }, days: number | null, now: number): boolean {
+  if (days === null) return true;
+  const timestamp = Date.parse(run.createdAt ?? run.startedAt);
+  return !Number.isFinite(timestamp) || timestamp >= now - days * DAY_MS;
+}

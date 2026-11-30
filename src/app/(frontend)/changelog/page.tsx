@@ -1,5 +1,6 @@
 import { splitInlineCode } from "@/lib/changelog-feed";
 import { appHref } from "@/lib/app-links";
+import { IDEAS_BOARD_URL } from "@/lib/community";
 import { parseReleaseLog } from "@/lib/changelog-feed";
 import { jsonLdString, pageBreadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 import { readFileSync } from "node:fs";
@@ -89,7 +90,7 @@ export default function ChangelogPage() {
       <ClosingBand
         title="Ship with eyes open."
         body="Start tracing in a few minutes. The free plan needs no card."
-        actions={[{ href: appHref("/sign-up"), label: "Start tracing free", primary: true }, { href: "/docs", label: "Read the docs" }]}
+        actions={[{ href: appHref("/sign-up"), label: "Start tracing free", primary: true }, { href: "/docs", label: "Read the docs" }, { href: IDEAS_BOARD_URL, label: "Request a feature" }]}
       />
     </div>
   );

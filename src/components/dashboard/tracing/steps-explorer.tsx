@@ -767,6 +767,8 @@ export function StepsExplorer({
           onFilter={(k, v) =>
             update({ [k]: encodeValues([v]), trace: "", step: "" })
           }
+          hasPrev={rows.findIndex((r) => r.spanId === query.step) > 0}
+          hasNext={rows.findIndex((r) => r.spanId === query.step) < rows.length - 1}
           onStep={(delta) => {
             const i = rows.findIndex((r) => r.spanId === query.step);
             const next = rows[i + delta];

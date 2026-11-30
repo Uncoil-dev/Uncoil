@@ -14,6 +14,7 @@ import threading
 import re
 import contextlib
 import contextvars
+import inspect
 from urllib.parse import quote
 from datetime import datetime, timezone
 from .release import resolve_release
@@ -973,6 +974,29 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
         def describe(args, kwargs):
             if not capture_input: return None
             return {"args": list(args), "kwargs": kwargs} if kwargs else list(args)
+
+        # A generator function returns at once, so the step must stay open until the stream is consumed.
+        if inspect.isasyncgenfunction(func):
+            @functools.wraps(func)
+            async def asyncgen_wrapper(*args, **kwargs):
+                items: List[Any] = []
+                with span(step_name, type=type, input=describe(args, kwargs), client=client) as step:
+                    async for item in func(*args, **kwargs):
+                        items.append(item)
+                        yield item
+                    if capture_output: step.set_output(items)
+            return asyncgen_wrapper
+
+        if inspect.isgeneratorfunction(func):
+            @functools.wraps(func)
+            def gen_wrapper(*args, **kwargs):
+                items: List[Any] = []
+                with span(step_name, type=type, input=describe(args, kwargs), client=client) as step:
+                    for item in func(*args, **kwargs):
+                        items.append(item)
+                        yield item
+                    if capture_output: step.set_output(items)
+            return gen_wrapper
 
         if asyncio.iscoroutinefunction(func):
             @functools.wraps(func)

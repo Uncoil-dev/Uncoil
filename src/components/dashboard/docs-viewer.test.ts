@@ -48,4 +48,15 @@ describe("docsSections", () => {
     expect(render("```\nUNCOIL_API_KEY=x\n```")).toContain("<pre");
     expect(render("Set `UNCOIL_API_KEY` first.")).not.toContain("<pre");
   });
+
+  it("links every section to a public docs page that exists", () => {
+    const pages = path.join(process.cwd(), "content/docs");
+    for (const [id, doc] of Object.entries(docsSections("p1"))) {
+      const slugs = [...doc.content.matchAll(/\]\(https:\/\/www\.uncoil\.dev\/docs\/([\w-]+)\)/g)].map((m) => m[1]);
+      expect(slugs.length, id).toBeGreaterThan(0);
+      for (const slug of slugs) {
+        expect(existsSync(path.join(pages, `${slug}.mdoc`)), slug).toBe(true);
+      }
+    }
+  });
 });

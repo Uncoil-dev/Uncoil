@@ -41,6 +41,7 @@ describe("POST /api/leads", () => {
 
   it("redirects an oversized browser form post to the error page", async () => {
     const res = await post({ ...valid, message: "x".repeat(16_001) }, true);
+    expect(res.status).toBe(303);
     expect(res.headers.get("location")).toContain("/contact?submitted=error");
     expect(mutation).not.toHaveBeenCalled();
   });
@@ -50,6 +51,19 @@ describe("POST /api/leads", () => {
     expect(res.status).toBe(200);
     expect(mutation).not.toHaveBeenCalled();
     expect(sendTransactionalEmail).not.toHaveBeenCalled();
+  });
+
+  it("redirects a filled honeypot on a browser form post without storing it", async () => {
+    const res = await post({ ...valid, website: "https://spam.example" }, true);
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toContain("/contact?submitted=success");
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
+  it("redirects a stored browser form post with 303 so the browser does not re-POST", async () => {
+    const res = await post(valid, true);
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toContain("/contact?submitted=success");
   });
 
   it("returns 422 for invalid input", async () => {

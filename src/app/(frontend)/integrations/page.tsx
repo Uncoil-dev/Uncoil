@@ -31,7 +31,7 @@ const integrations: Integration[] = [
   { name: "OpenAI Agents SDK", description: "Trace agent runs, handoffs and tool calls from the OpenAI Agents SDK.", category: "Frameworks" },
   { name: "AutoGen", description: "Trace AutoGen conversations and tool execution through OTel instrumentation or the Python decorator.", category: "Frameworks" },
   { name: "OpenAI SDK", description: "Capture model, latency, tokens, and cost for every OpenAI API call automatically.", category: "Providers" },
-  { name: "Anthropic SDK", description: "Trace Claude model calls, tool use, streaming, and extended-thinking spans.", category: "Providers" },
+  { name: "Anthropic SDK", description: "Trace Claude model calls, including streaming, with model, latency, tokens and cost.", category: "Providers" },
   { name: "Vercel AI SDK", description: "Trace streaming calls, tool use, and multi-step generations from the Vercel AI SDK.", category: "Providers" },
   { name: "Next.js", description: "Server-side tracing for Node.js route handlers and Server Actions through the TypeScript SDK.", category: "Runtimes" },
   { name: "Python", description: "Wrap ordinary Python functions and agent runs with the Python SDK decorators for automatic span collection.", category: "Runtimes" },

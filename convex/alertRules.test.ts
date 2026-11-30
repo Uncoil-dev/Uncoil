@@ -53,6 +53,16 @@ test("rules need a valid email and a sensible limit", async () => {
   const { projectId, owner } = await setup();
   await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, emailTo: ["nope"] })).rejects.toThrow(/email/i);
   await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, threshold: -1 })).rejects.toThrow(/limit/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, windowMinutes: Number.NaN })).rejects.toThrow(/window/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, windowMinutes: Number.POSITIVE_INFINITY })).rejects.toThrow(/window/i);
+});
+
+test("a no-runs rule needs a limit shorter than its window, since it could never fire otherwise", async () => {
+  const { projectId, owner } = await setup();
+  const quiet = { ...rule, metric: "minutes_without_runs" as const, windowMinutes: 60 };
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...quiet, threshold: 60 })).rejects.toThrow(/shorter than the window/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...quiet, threshold: 120 })).rejects.toThrow(/shorter than the window/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...quiet, threshold: 59 })).resolves.toBeTruthy();
 });
 
 test("preview reports how often a rule would have fired", async () => {
@@ -173,4 +183,16 @@ test("the alert email links to the project's alerts page in both bodies", () => 
   expect(body.text).toContain("/dashboard/proj123/alerts");
   expect(body.html).toContain('href="https://www.uncoil.dev/dashboard/proj123/alerts"');
   expect(body.html).toContain("&lt;b&gt;");
+});
+
+test("pausing a firing rule resolves its open alerts", async () => {
+  const { t, projectId, owner } = await setup();
+  const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
+  await addRuns(t, projectId as never, "failed", 3);
+  await t.mutation(internal.alertRules.evaluate, { ruleId });
+  await owner.mutation(api.alertRules.setEnabled, { ruleId, enabled: false });
+  const alerts = await t.run((ctx) => ctx.db.query("alerts").collect());
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0].state).toBe("resolved");
+  expect(alerts[0].resolvedAt).toBeTypeOf("number");
 });

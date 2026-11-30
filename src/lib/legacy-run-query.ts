@@ -20,6 +20,11 @@ export function legacyRunQuery(raw: RawQuery): string {
     } else if (key === "sort" && value === "duration") {
       out.set("sort", "latency");
       out.set("dir", "desc");
+    } else if (key === "sort" && value === "spans") {
+      out.set("sort", "steps");
+      out.set("dir", "desc");
+    } else if (key === "minCost") {
+      out.set("minCostUsd", value);
     } else if (key === "model") {
       out.set("modelId", value);
     } else if (key === "session") {

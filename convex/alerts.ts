@@ -60,6 +60,14 @@ export const create = mutation({
         failingStep,
       });
     }
+    if (project?.slackWebhookUrl || project?.teamsWebhookUrl) {
+      await ctx.scheduler.runAfter(0, internal.chatAlerts.deliver, {
+        projectId: args.projectId,
+        runId: args.runId,
+        type: args.type,
+        message: args.message,
+      });
+    }
     return { alertId, created: true };
   },
 });

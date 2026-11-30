@@ -280,6 +280,8 @@ function createId() {
 
 /** Longest an ingest, feedback or score request may take, so a hung network cannot hold sockets open. */
 const REQUEST_TIMEOUT_MS = 10_000;
+/** Most spans one client keeps in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
+export const MAX_IN_FLIGHT_SPANS = 1_000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -496,6 +498,11 @@ export class UncoilClient {
       tags: data.tags ?? this.tags,
     };
     const span = this.captureContent ? built : stripSpanContent(built);
+
+    if (this.pending.size >= MAX_IN_FLIGHT_SPANS) {
+      this.report(new UncoilError("queue_full", `${MAX_IN_FLIGHT_SPANS} spans are still waiting to be sent to Uncoil.`, "Uncoil is slow or unreachable, so new spans are dropped until sends finish. Your app keeps running."));
+      return;
+    }
 
     try {
       const doFetch = () => fetch(this.ingestUrl, {

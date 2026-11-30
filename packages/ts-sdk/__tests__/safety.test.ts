@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { UncoilClient, UncoilError, buildRedactor, sampleBucket, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
+import { UncoilClient, UncoilError, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 let sent: any[] = [];
@@ -169,6 +169,25 @@ describe("sampling", () => {
     expect(sent).toHaveLength(0);
     await new UncoilClient({ apiKey: KEY }).ingest({ spanType: "llm_call", runId: "x" });
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("in-flight limit", () => {
+  it("drops spans beyond the limit once and sends again after sends finish", async () => {
+    const release: Array<() => void> = [];
+    const calls = vi.fn(() => new Promise<Response>((resolve) => { release.push(() => resolve(new Response("{}", { status: 200 }))); }));
+    vi.stubGlobal("fetch", calls);
+    const seen: UncoilError[] = [];
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
+    for (let i = 0; i < MAX_IN_FLIGHT_SPANS + 5; i++) await client.ingest({ spanType: "llm_call", runId: "r" });
+    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS);
+    expect(seen.map((e) => e.code)).toEqual(["queue_full"]);
+    release.forEach((r) => r());
+    expect(await client.flush()).toBe(true);
+    await client.ingest({ spanType: "llm_call", runId: "r" });
+    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS + 1);
+    release.forEach((r) => r());
+    expect(await client.flush()).toBe(true);
   });
 });
 

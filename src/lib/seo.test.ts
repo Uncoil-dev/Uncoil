@@ -87,3 +87,14 @@ test("footer and pricing page link to how-we-work", async () => {
   assert.match(readFileSync("src/components/marketing/landing/landing-footer.tsx", "utf8"), /"\/how-we-work"/);
   assert.match(readFileSync("src/components/marketing/pricing/pricing-page.tsx", "utf8"), /href="\/how-we-work"/);
 });
+
+test("roadmap, startups and sample report pages emit a breadcrumb that starts at Uncoil and ends at the page", async () => {
+  const { readFileSync } = await import("node:fs");
+  const pages = [["roadmap", "/roadmap"], ["startups", "/startups"], ["health-report/sample", "/health-report/sample"]] as const;
+  for (const [dir, path] of pages) {
+    const src = readFileSync(`src/app/(frontend)/${dir}/page.tsx`, "utf8");
+    assert.equal(src.match(/application\/ld\+json/g)?.length, 1, dir);
+    assert.match(src, /breadcrumbJsonLd\(\[\{ name: "Uncoil", path: "\/" \}/, dir);
+    assert.ok(src.includes(`path: "${path}" }])`), dir);
+  }
+});

@@ -188,7 +188,7 @@ test("extractBlogHeadings gives duplicate headings unique ids", () => {
 
 test("rendered headings carry the same unique ids as the table of contents", () => {
   const body = firstPost.replace("## Section heading", "## Setup\n\n## Setup\n\n## !!!");
-  withContentDirectory({ "dupe.mdoc": body }, (directory) => {
+  withContentDirectory({ "dupe.mdoc": body, "second.mdoc": secondPost }, (directory) => {
     const post = createBlogRepository(directory).getPublishedPost("first-post");
     assert.ok(post);
     const ids = post.content.children.flatMap((node) =>

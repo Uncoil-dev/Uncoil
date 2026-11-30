@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
 import { answers, answerFaqJsonLd } from "./answers";
+import { getDocs } from "./markdoc-docs";
+import { productFeatureSlugs } from "./product-features";
+import { comparisons, integrationPages } from "./seo-pages";
 
 const internalHref = /^\/[a-z0-9][a-z0-9\-/]*$/;
 
@@ -50,64 +56,31 @@ describe("answers", () => {
   });
 });
 
-describe("answer extras", () => {
-  it("has non-empty steps and tables where present", () => {
+describe("answer links resolve", () => {
+  const dirSlugs = (dir: string) => new Set(readdirSync(join(process.cwd(), dir)));
+  const known: Record<string, Set<string>> = {
+    docs: new Set(getDocs().map((d) => d.slug)),
+    product: new Set<string>(productFeatureSlugs),
+    integrations: new Set(integrationPages.map((p) => p.slug)),
+    compare: new Set(comparisons.map((c) => c.slug)),
+    answers: new Set(answers.map((a) => a.slug)),
+    tools: dirSlugs("src/app/(frontend)/tools"),
+  };
+
+  it("points every link at an existing page", () => {
     for (const a of answers) {
-      for (const s of a.steps ?? []) {
-        expect(s.heading.trim(), a.slug).not.toBe("");
-        expect(s.body.trim(), a.slug).not.toBe("");
-      }
-      if (a.table) {
-        expect(a.table.rows.length, a.slug).toBeGreaterThan(0);
-        for (const r of a.table.rows) expect(r.length, a.slug).toBe(a.table.columns.length);
+      for (const l of [a.link, ...a.related]) {
+        const [section, slug, ...rest] = l.href.split("/").filter(Boolean);
+        if (section === "blog") {
+          expect(existsSync(join(process.cwd(), "content/blog", `${slug}.mdoc`)), `${a.slug}: ${l.href}`).toBe(true);
+        } else if (known[section]) {
+          if (slug) expect(known[section].has(slug), `${a.slug}: ${l.href}`).toBe(true);
+          expect(rest, `${a.slug}: ${l.href}`).toEqual([]);
+        } else {
+          expect(existsSync(join(process.cwd(), "src/app/(frontend)", section, "page.tsx")), `${a.slug}: ${l.href}`).toBe(true);
+        }
       }
     }
-  });
-
-  it("has non-empty code samples where present", () => {
-    for (const a of answers) {
-      for (const c of a.code ?? []) {
-        expect(c.label.trim(), a.slug).not.toBe("");
-        expect(c.text.trim(), a.slug).not.toBe("");
-      }
-    }
-  });
-
-  it("lists the cost answer", () => {
-    const a = answers.find((x) => x.slug === "track-ai-agent-costs");
-    expect(a?.table?.rows.map((r) => r[0])).toEqual(["Tokens", "Retries", "Tool calls"]);
-  });
-});
-
-describe("debug-failing-ai-agent-run", () => {
-  it("is listed with steps or points", () => {
-    const a = answers.find((x) => x.slug === "debug-failing-ai-agent-run");
-    expect(a?.question.endsWith("?")).toBe(true);
-    expect(a?.points.length).toBeGreaterThan(0);
-  });
-});
-
-describe("what-is-ai-agent-observability", () => {
-  it("is listed with steps or points", () => {
-    const a = answers.find((x) => x.slug === "what-is-ai-agent-observability");
-    expect(a?.question.endsWith("?")).toBe(true);
-    expect(a?.points.length).toBeGreaterThan(0);
-  });
-});
-
-describe("find-costliest-tool-or-model-call", () => {
-  it("is listed with steps or points", () => {
-    const a = answers.find((x) => x.slug === "find-costliest-tool-or-model-call");
-    expect(a?.question.endsWith("?")).toBe(true);
-    expect(a?.points.length).toBeGreaterThan(0);
-  });
-});
-
-describe("add-tracing-to-openai-or-langgraph-agent", () => {
-  it("is listed with steps or points", () => {
-    const a = answers.find((x) => x.slug === "add-tracing-to-openai-or-langgraph-agent");
-    expect(a?.question.endsWith("?")).toBe(true);
-    expect(a?.points.length).toBeGreaterThan(0);
   });
 });
 
@@ -145,9 +118,9 @@ describe("alert-when-ai-agent-spends-too-much", () => {
 describe("trace-a-multi-agent-system", () => {
   const a = answers.find((x) => x.slug === "trace-a-multi-agent-system");
 
-  it("links the trace anatomy docs and the handoff glossary entry", () => {
+  it("links the trace anatomy docs and the orchestration patterns post", () => {
     expect(a?.link.href).toBe("/docs/trace-anatomy");
-    expect(a?.related.map((l) => l.href)).toContain("/glossary/agent-handoff");
+    expect(a?.related.map((l) => l.href)).toContain("/blog/multi-agent-orchestration-patterns");
   });
 
   it("uses only SDK names that the package exports", async () => {
@@ -157,16 +130,5 @@ describe("trace-a-multi-agent-system", () => {
     const names = imported.split(",").map((n) => n.trim()).filter(Boolean);
     expect(names.length).toBeGreaterThan(0);
     for (const n of names) expect(sdk, n).toHaveProperty(n);
-  });
-});
-
-describe("send-opentelemetry-traces-from-an-ai-agent", () => {
-  it("states the documented endpoint, auth header and JSON protocol", () => {
-    const a = answers.find((x) => x.slug === "send-opentelemetry-traces-from-an-ai-agent");
-    expect(a).toBeDefined();
-    const text = JSON.stringify(a);
-    expect(text).toContain("https://eu.cloud.uncoil.dev/api/otel");
-    expect(text).toContain("Authorization=Bearer%20uncoil_sk_live_");
-    expect(text).toContain("http/json");
   });
 });

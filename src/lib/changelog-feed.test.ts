@@ -29,6 +29,26 @@ describe("changelog feed", () => {
     expect(r[1].items).toEqual(["Fixed a bug."]);
   });
 
+  it("orders releases newest first and drops impossible dates", () => {
+    const messy = `## [1.0.0] — 2026-01-01
+- First.
+
+## [1.2.0] — 2026-02-03
+- Third.
+
+## [9.9.9] — 2026-13-45
+- Bad date.
+
+## [1.1.0] — 2026-01-15
+- Second.
+`;
+    const r = parseReleases(messy);
+    expect(r.map((x) => x.code)).toEqual(["1.2.0", "1.1.0", "1.0.0"]);
+    const xml = buildChangelogRss(r);
+    expect(xml).not.toContain("Invalid Date");
+    expect(xml).toContain("<lastBuildDate>Tue, 03 Feb 2026 00:00:00 GMT</lastBuildDate>");
+  });
+
   it("escapes markup and keeps entry order", () => {
     const xml = buildChangelogRss(parseReleases(log));
     expect(xml).toContain("Added &lt;b&gt;tracing&lt;/b&gt; &amp; &quot;alerts&quot;.");

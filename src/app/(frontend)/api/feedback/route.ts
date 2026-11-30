@@ -21,6 +21,7 @@ type Body = {
 export async function POST(request: NextRequest) {
   let body: Body;
   try { body = await request.json() as Body; } catch { return Response.json({ error: "Invalid JSON body" }, { status: 422 }); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Request body must be a JSON object" }, { status: 422 });
   for (const field of ["projectId", "traceId"] as const) {
     if (!body[field]) return Response.json({ error: `${field} is required` }, { status: 422 });
   }

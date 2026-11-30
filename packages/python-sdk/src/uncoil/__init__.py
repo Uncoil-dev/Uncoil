@@ -821,7 +821,13 @@ class UncoilClient:
 
                     break
 
-        raise last_error or Exception("All fallback models exhausted")
+        if last_error is not None:
+            raise last_error
+        raise UncoilError(
+            "fallbacks_exhausted",
+            f"All fallback models failed after trying {len(all_models)} model{'' if len(all_models) == 1 else 's'} ({', '.join(all_models)}).",
+            "Check the model list in your fallback chain and the retry policy.",
+        )
 
 
 _default_client: Optional[UncoilClient] = None

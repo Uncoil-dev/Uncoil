@@ -753,7 +753,12 @@ export class UncoilClient {
       }
     }
 
-    throw lastError instanceof Error ? lastError : new Error("All fallback models exhausted");
+    if (lastError instanceof Error) throw lastError;
+    throw new UncoilError(
+      "fallbacks_exhausted",
+      `All fallback models failed after trying ${allModels.length} model${allModels.length === 1 ? "" : "s"} (${allModels.join(", ")}).`,
+      "Check the model list in your fallback chain and the retry policy.",
+    );
   }
 }
 

@@ -1,5 +1,6 @@
 import os
 import threading
+import collections.abc
 import asyncio
 import json
 import pytest
@@ -110,3 +111,15 @@ def test_forked_child_does_not_resend_or_wait_on_the_parents_queued_spans():
     queued, flushed = os.read(read_end, 100).decode().split()
     os.close(read_end)
     assert (queued, flushed) == ("0", "True")
+
+
+@pytest.mark.parametrize("factory", [uncoil.observe, uncoil.trace_agent])
+def test_decorator_factories_keep_the_decorated_signature_for_type_checkers(factory):
+    """A decorator typed Callable[[F], F] lets mypy keep the arguments and result of the wrapped function."""
+    import typing
+
+    returned = typing.get_type_hints(factory)["return"]
+    assert typing.get_origin(returned) is collections.abc.Callable
+    (params, result) = typing.get_args(returned)
+    assert len(params) == 1 and isinstance(params[0], typing.TypeVar)
+    assert result is params[0]

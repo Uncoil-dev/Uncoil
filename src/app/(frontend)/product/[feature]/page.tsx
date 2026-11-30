@@ -103,7 +103,7 @@ const productFeatures = {
       { q: "How do I monitor tool calls in production?", a: "Record every tool call's arguments, result, latency, and failure state alongside the trace that selected it, then aggregate by tool name to find noisy or failing integrations." },
       { q: "Why does my agent keep failing tool calls?", a: "Tool call failures usually come from either a reasoning failure, where the agent chose the wrong tool or bad arguments, or an integration failure, where the tool itself errored or timed out. Inspecting the call alongside the reasoning span that selected it shows which one occurred." },
       { q: "How do I know if an agent picked the wrong tool?", a: "Open the trace, find the model span that made the selection, and compare it against the arguments and result of the tool call it produced." },
-      { q: "Can I aggregate tool usage across an agent?", a: "Yes. Per-tool summaries aggregate calls, latency, and failure rate by tool name to surface which integrations are slow or unreliable in production." },
+      { q: "Can I aggregate tool usage across an agent?", a: "Yes. Per-tool summaries aggregate calls, cost, and latency by tool name to surface which integrations are slow or expensive, and failed calls are flagged on the spans themselves." },
     ],
   },
   "llm-calls": {

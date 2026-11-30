@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { getCopy } from "@/lib/i18n";
 import { faqJsonLd } from "@/lib/seo";
+import { PLAN_RETENTION_DAYS } from "@/lib/retention";
 import { pricingFaqEntries, pricingFaqItems } from "@/lib/pricing-faq";
+import { plans, pricingPageTitle } from "@/lib/pricing-plans";
 
 describe("pricing FAQ structured data", () => {
   const copy = getCopy("en").pricing;
@@ -28,5 +30,46 @@ describe("pricing FAQ structured data", () => {
       const trialIndex = copy.faqs.findIndex(([question]) => question.startsWith("Is there a trial"));
       expect(localized.faqs[trialIndex][1]).toContain("7");
     }
+  });
+
+  it("states the member limits from plans and says seats are not charged per person", () => {
+    const answer = pricingFaqEntries(copy, false).find(([q]) => q.includes("people can join"))?.[1] ?? "";
+    expect(answer).not.toBe("");
+    for (const plan of plans) expect(answer).toContain(`${plan.name} includes ${plan.members}`);
+    expect(answer).toContain("do not pay per person");
+  });
+
+  it("states the plan history days from PLAN_RETENTION_DAYS", () => {
+    const answer = pricingFaqEntries(copy, false).find(([q]) => q.includes("history window"))?.[1] ?? "";
+    for (const days of Object.values(PLAN_RETENTION_DAYS)) expect(answer).toContain(String(days));
+    expect(answer).toContain("/docs/plans-and-limits");
+  });
+});
+
+describe("pricing copy follows pricing-plans", () => {
+  const copy = getCopy("en").pricing;
+  const free = plans[0];
+  const withCommas = (n: number) => n.toLocaleString("en-US");
+  const row = (label: string) =>
+    copy.compareGroups.flatMap((group) => group.rows).find((r) => r[0] === label);
+
+  it("compare table shows each plan's spans, projects, members and retention", () => {
+    expect(row("Spans per month")?.slice(1, 4)).toEqual(plans.map((p) => withCommas(p.spanLimit)));
+    expect(row("Projects")?.slice(1, 4)).toEqual(plans.map((p) => p.projects));
+    expect(row("Members")?.slice(1, 4)).toEqual(plans.map((p) => p.members));
+    expect(row("Retention")?.slice(1, 4)).toEqual(plans.map((p) => p.retention));
+  });
+
+  it("Free FAQ answers quote the Free span limit, project count and retention", () => {
+    const answers = copy.faqs.map((f) => f[1]).join("\n");
+    expect(answers).toContain(`Free gives you ${withCommas(free.spanLimit)} spans a month, up to ${free.projects} projects and ${free.retention} of history`);
+    expect(answers).toContain(`Free stops saving new data at ${withCommas(free.spanLimit)} spans a month`);
+  });
+});
+
+describe("pricing page title", () => {
+  it("quotes the Free plan span allowance", () => {
+    expect(pricingPageTitle()).toBe("Pricing: 10,000 free spans a month");
+    expect(pricingPageTitle()).toContain(plans[0].spanLimit.toLocaleString("en-US"));
   });
 });

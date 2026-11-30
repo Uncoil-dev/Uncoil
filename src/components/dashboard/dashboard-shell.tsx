@@ -1,13 +1,12 @@
 "use client";
 
+import { readSidebarCollapsed, writeSidebarCollapsed } from "./sidebar-collapsed-storage";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { PanelLeftOpen } from "lucide-react";
 import { useParams, usePathname, useRouter } from "next/navigation";
 
 import { DashboardSidebar } from "./dashboard-sidebar";
 
-const COLLAPSED_STORAGE_KEY = "uncoil.sidebar.collapsed";
-const LEGACY_COLLAPSED_STORAGE_KEY = "uncoil:dashboard-sidebar";
 
 const COLLAPSED_WIDTH = 64;
 const EXPANDED_WIDTH = 232;
@@ -53,9 +52,7 @@ export function DashboardShell({
 
   const [isCollapsed, setIsCollapsed] = useState(() => {
     if (typeof window === "undefined") return false;
-    const stored = window.localStorage.getItem(COLLAPSED_STORAGE_KEY);
-    if (stored === "true" || stored === "false") return stored === "true";
-    return window.localStorage.getItem(LEGACY_COLLAPSED_STORAGE_KEY) === "collapsed";
+    return readSidebarCollapsed();
   });
 
   const [isMobileOpen, setIsMobileOpen] = useState(false);
@@ -71,7 +68,7 @@ export function DashboardShell({
 
   function updateCollapsed(next: boolean) {
     setIsCollapsed(next);
-    window.localStorage.setItem(COLLAPSED_STORAGE_KEY, String(next));
+    writeSidebarCollapsed(next);
   }
 
   useEffect(() => {
@@ -85,7 +82,7 @@ export function DashboardShell({
         event.preventDefault();
         setIsCollapsed((current) => {
           const next = !current;
-          window.localStorage.setItem(COLLAPSED_STORAGE_KEY, String(next));
+          writeSidebarCollapsed(next);
           return next;
         });
       }

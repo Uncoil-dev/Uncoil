@@ -253,7 +253,9 @@ const client = new UncoilClient({ apiKey: process.env.UNCOIL_API_KEY, projectId:
 
 client.score(runId, "answer_quality", 0.92, { dataType: "numeric" });
 client.feedback(runId, true, { kind: "thumb", comment: "Helpful answer" });`,
-    py: `client = UncoilClient(project_id="your-project-id")
+    py: `from uncoil import UncoilClient
+
+client = UncoilClient(project_id="your-project-id")
 
 client.score(run_id, "answer_quality", 0.92, data_type="numeric")
 client.feedback(run_id, True, kind="thumb", comment="Helpful answer")`,
@@ -261,7 +263,11 @@ client.feedback(run_id, True, kind="thumb", comment="Helpful answer")`,
   "runtime-control": {
     title: "Run the model call through a policy.",
     lede: "orchestrate wraps a call with your fallback chain, retry policy and ceilings. Start in observe mode and switch to enforce when the numbers look right.",
-    ts: `const reply = await client.orchestrate({
+    ts: `import { UncoilClient } from "@uncoil.dev/sdk";
+
+const client = new UncoilClient({ apiKey: process.env.UNCOIL_API_KEY, projectId: "your-project-id" });
+
+const reply = await client.orchestrate({
   model: "large-model",
   input: question,
   call: (model, signal) => callModel(model, question, { signal }),
@@ -273,6 +279,25 @@ client.feedback(run_id, True, kind="thumb", comment="Helpful answer")`,
     latencyBudgetMs: 8000,
   },
 });`,
+    py: `from uncoil import RuntimePolicy, UncoilClient
+
+client = UncoilClient(project_id="your-project-id")
+
+reply = client.orchestrate(
+    model="large-model",
+    input_data=question,
+    call=lambda model, token: call_model(model, question),
+    policy=RuntimePolicy(
+        enforcement_mode="observe",
+        max_cost_per_run=0.25,
+        fallback_chain=["fast-model"],
+        max_attempts=2,
+        backoff_ms=1000,
+        backoff_multiplier=2,
+        retryable_errors=["timeout", "rate_limit"],
+        latency_budget_ms=8000,
+    ),
+)`,
   },
   coding: {
     title: "Record every edit and every test run.",
@@ -500,7 +525,7 @@ export const work = traceAgent(async (task: string) => {
 }, { environment: "production", release: "2.14" });`,
     py: `import uncoil
 
-@uncoil.trace_agent(environment="production")
+@uncoil.trace_agent(environment="production", release="2.14")
 def work(task):
     with uncoil.span("plan", type="llm", input=task):
         plan = call_model(task)
@@ -517,7 +542,7 @@ export const answer = traceAgent(async (question: string) => {
 }, { environment: "production", release: "2.15" });`,
     py: `import uncoil
 
-@uncoil.trace_agent(environment="production")
+@uncoil.trace_agent(environment="production", release="2.15")
 def answer(question):
     with uncoil.span("answer", type="llm", input=question):
         return call_model(question)`,

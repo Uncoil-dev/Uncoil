@@ -9,6 +9,7 @@ import { KeyValue, Panel, adminButton, adminButtonPrimary } from "@/components/d
 import { Copy, Check, RefreshCw, AlertTriangle } from "lucide-react";
 import { formatRelativeTime } from "@/lib/utils";
 import { captureAnalytics } from "@/lib/analytics";
+import { copyFeedbackLabel } from "@/components/dashboard/scores/copy-feedback";
 
 const isPostHogConfigured = Boolean(
   process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN &&
@@ -29,7 +30,8 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
 
   const [newKey, setNewKey] = useState<string | null>(null);
   const [rotating, setRotating] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const [rotateError, setRotateError] = useState<string | null>(null);
 
   async function handleRotate() {
     if (!projectId) return;
@@ -38,6 +40,7 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
     }
 
     setRotating(true);
+    setRotateError(null);
     try {
       const result = await rotateApiKey({ projectId: projectId as Id<"projects"> });
       if (isPostHogConfigured) {
@@ -46,15 +49,15 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
       setNewKey(result.plaintextApiKey);
     } catch (err) {
       console.error("Failed to rotate API key:", err);
+      setRotateError("The key was not rotated. Your current key still works. Try again.");
     } finally {
       setRotating(false);
     }
   }
 
-  function copyToClipboard(text: string) {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  async function copyKey(text: string) {
+    setCopyStatus(await copyFeedbackLabel(text, "Copied"));
+    setTimeout(() => setCopyStatus(null), 4000);
   }
 
   if (project === undefined) {
@@ -80,6 +83,7 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
           </button>
         }
       >
+        {rotateError ? <p role="alert" className="mb-4 font-mono text-[12px] text-[#E6E9EE]">{rotateError}</p> : null}
         {newKey ? (
           <div className="space-y-3 border border-[#F4D44D]/50 bg-[#0B0D10] p-4">
             <div className="flex items-center gap-2 font-mono text-[11px] uppercase text-[#E6E9EE]">
@@ -91,10 +95,11 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
               <div className="flex h-10 min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap border border-[#262C35] bg-[#0E1115] px-3 font-mono text-[13px] text-[#E6E9EE]">
                 {newKey}
               </div>
-              <button type="button" onClick={() => copyToClipboard(newKey)} className={`${adminButtonPrimary} h-10 w-12`} aria-label="Copy key">
-                {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+              <button type="button" onClick={() => void copyKey(newKey)} className={`${adminButtonPrimary} h-10 w-12`} aria-label="Copy key">
+                {copyStatus === "Copied" ? <Check className="size-4" /> : <Copy className="size-4" />}
               </button>
             </div>
+            <p role="status" className="min-h-5 font-mono text-[11px] text-[#8B93A1]">{copyStatus}</p>
           </div>
         ) : (
           <div className="space-y-5">

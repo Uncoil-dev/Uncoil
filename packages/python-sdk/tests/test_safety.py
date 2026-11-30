@@ -239,6 +239,12 @@ def test_masking_can_be_turned_off():
     assert client.sent[0]["input"] == "bob@example.com"
 
 
+def test_redaction_applies_to_error_messages():
+    client = Recorder(redact={"pii": True})
+    client.ingest(spanType="error", runId="x", errorType="ValueError", errorMessage="no account for jane.doe@example.com")
+    assert "jane.doe" not in client.sent[0]["errorMessage"]
+
+
 def test_redaction_applies_to_what_is_sent():
     client = Recorder(redact={"pii": True})
     client.ingest(spanType="llm_call", runId="r", input="hi from bob@example.com", output={"to": "bob@example.com"})

@@ -110,6 +110,19 @@ test("a span with tokens and a priced model gets a cost from the project's price
   assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
 });
 
+test("a JSON body that is not an object gets a 422 instead of a server error", async () => {
+  for (const rawBody of ["null", "[]", "42"]) {
+    const request = new Request("https://uncoil.test/api/otel", {
+      method: "POST",
+      headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+      body: rawBody,
+    });
+    const response = await POST(request as never);
+    assert.equal(response.status, 422, rawBody);
+    assert.match((await response.json()).error, /resourceSpans/);
+  }
+});
+
 test("gen_ai.response.model names the model when no request model is sent, and the request model still wins", async () => {
   const input = { key: "ai.input", value: { stringValue: "hi" } };
   const system = { key: "gen_ai.system", value: { stringValue: "openai" } };

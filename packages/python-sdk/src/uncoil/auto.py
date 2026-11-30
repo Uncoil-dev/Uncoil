@@ -2,6 +2,7 @@
 import functools
 import importlib
 import warnings
+from typing import Any, List
 
 from .integrations import _inside_wrapped, _traced_call
 
@@ -60,7 +61,7 @@ def _hook_langchain(options):
     _undo.append(lambda: setattr(_langchain_handler, "enabled", False))
 
 
-def init(**options):
+def init(**options: Any) -> List[str]:
     """Trace every OpenAI, Anthropic and LangChain/LangGraph call in the app. Call once at startup.
 
     Reads UNCOIL_API_KEY from the environment. Options (client=, calculate_cost=, ...) are the same as for
@@ -68,7 +69,7 @@ def init(**options):
     Call `uncoil.uninit()` to switch it off. For the Vercel AI SDK use the JavaScript SDK.
     """
     uninit()
-    active = []
+    active: List[str] = []
     try:
         _hook_langchain(options)
         active.append("langchain")
@@ -95,7 +96,7 @@ def init(**options):
     return active
 
 
-def uninit():
+def uninit() -> None:
     """Switch off everything `init()` switched on."""
     while _undo:
         _undo.pop()()

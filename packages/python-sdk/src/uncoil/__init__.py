@@ -9,6 +9,7 @@ import json
 import math
 import uuid
 import functools
+import inspect
 import asyncio
 import threading
 import re
@@ -18,9 +19,10 @@ import inspect
 from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from .release import resolve_release
+from .version import __version__
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, TypeVar, Union, cast
+from typing import Any, Callable, Dict, Iterator, List, Optional, Union, TypeVar, cast
 
 try:
     import httpx
@@ -342,6 +344,18 @@ def flush(timeout: Optional[float] = 10) -> bool:
 atexit.register(flush, 2)
 
 
+def _reset_clients_after_fork() -> None:
+    """In a forked child, drop spans the parent already owns so they are not sent twice, and let each client start its own sender."""
+    for live in list(_LIVE_CLIENTS):
+        live._queue = queue.Queue(maxsize=live.MAX_QUEUED_SPANS)
+        live._sender = None
+        live._sender_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_clients_after_fork)
+
+
 def load_uncoil_env(cwd: Optional[str] = None) -> None:
     """Copies UNCOIL_* lines from .env.local, then .env, in the working folder into os.environ. Non-empty values already set win; nothing else is read."""
     for name in (".env.local", ".env"):
@@ -355,6 +369,15 @@ def load_uncoil_env(cwd: Optional[str] = None) -> None:
             if match and not os.environ.get(match.group(1)):
                 value = match.group(2)
                 os.environ[match.group(1)] = value[1:-1] if re.match(r"^([\"']).*\1$", value) else re.sub(r"\s+#.*$", "", value)
+
+
+def _retry_after_seconds(response: Any) -> float:
+    """Seconds to wait before retrying, from the Retry-After header: default 1, capped at 5."""
+    try:
+        value = float((getattr(response, "headers", None) or {}).get("Retry-After", 1))
+    except (TypeError, ValueError):
+        value = 1.0
+    return min(max(value, 0.0), 5.0) if value == value else 1.0
 
 
 class UncoilClient:
@@ -411,7 +434,7 @@ class UncoilClient:
         self.deployment_id = deployment_id
         self.session_id = session_id
         self.end_user_id = end_user_id
-        self.tags = tags or []
+        self.tags = _normalize_tags(tags)
         # One line with a run link when a traced run fails; off by default in production.
         env = (environment or os.environ.get("UNCOIL_ENVIRONMENT") or "").strip().lower()
         self.failure_links = failure_links if failure_links is not None else env != "production"
@@ -494,6 +517,8 @@ class UncoilClient:
             self._report(UncoilError("forbidden", f"This API key is not allowed to send data (403{reason}).", "Check that the key belongs to the project you expect and has not been disabled.", status))
         elif status == 429:
             self._report(UncoilError("rate_limited", "Uncoil is receiving too much data from this app (429).", "Lower the volume with sample_rate (for example 0.2), or upgrade your plan.", status))
+        elif status == 413:
+            self._report(UncoilError("payload_too_large", "A span was over the size limit and was not accepted (413).", "Shorten large inputs or outputs, or set capture_content=False to send spans without their content.", status))
         elif status >= 500:
             self._report(UncoilError("server_error", f"Uncoil had a problem on its side ({status}).", "Your app is not affected; data from this moment may be missing. Check the status page if it keeps happening.", status))
         else:
@@ -559,16 +584,22 @@ class UncoilClient:
         return True
 
     def _post_span(self, span: Dict[str, Any]):
+        """Send one span from the background sender; a 503 is retried once after Retry-After (default 1s, at most 5s)."""
         try:
             headers = {
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json"
             }
-            if self._http:
-                response = self._http.post(self.ingest_url, headers=headers, json=span)
-            else:
-                response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=2)
-            status = getattr(response, "status_code", 200)
+            for attempt in range(2):
+                if self._http:
+                    response = self._http.post(self.ingest_url, headers=headers, json=span)
+                else:
+                    response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=2)
+                status = getattr(response, "status_code", 200)
+                if status == 503 and attempt == 0:
+                    time.sleep(_retry_after_seconds(response))
+                    continue
+                break
             if status == 429 and self._report_plan_limit(response):
                 return
             self._check_response(status, response)
@@ -954,7 +985,7 @@ _FAILED_STEP = "_uncoil_failed_step"
 
 @contextlib.contextmanager
 def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Dict[str, Any]] = None,
-         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, **fields: Any):
+         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, **fields: Any) -> Iterator[Any]:
     """
     Record one step of the agent. Steps opened inside it become its children, so the trace shows which step
     called which. `type` is what the step is: "agent", "llm", "tool", "retrieval" or "span".
@@ -975,7 +1006,9 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     try:
         yield current
     except BaseException as exc:
-        error = exc
+        # A Ctrl-C or an early-closed generator ends the step; it is not a failure of the code inside it.
+        if not isinstance(exc, (GeneratorExit, KeyboardInterrupt)):
+            error = exc
         raise
     finally:
         _current_span.reset(span_token)
@@ -990,7 +1023,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             # The root closes the run: run_end or error is what marks a run completed or failed.
             payload["spanType"] = "error" if error is not None else "run_end"
             payload["metadata"] = {**current.metadata, "stepType": current.span_type}
-        if error is not None and not isinstance(error, (GeneratorExit, KeyboardInterrupt)):
+        if error is not None:
             payload["errorType"] = error.__class__.__name__
             payload["errorMessage"] = _payload(str(error))
             if root:
@@ -1021,8 +1054,16 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
     def decorator(func: _F) -> _F:
         step_name = name or func.__name__
 
+        # A method's self or cls is the object the call is made on, not an argument, and its repr is noise.
+        try:
+            first = next(iter(inspect.signature(func).parameters), None)
+        except (TypeError, ValueError):
+            first = None
+        skip_bound = 1 if first in ("self", "cls") else 0
+
         def describe(args, kwargs):
             if not capture_input: return None
+            args = args[skip_bound:]
             return {"args": list(args), "kwargs": kwargs} if kwargs else list(args)
 
         if asyncio.iscoroutinefunction(func):
@@ -1044,11 +1085,24 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
     return decorator
 
 
+def _normalize_tags(tags: Any) -> List[str]:
+    """Return tags as a list of strings; a single string becomes a one-item list."""
+    if tags is None:
+        return []
+    if isinstance(tags, str):
+        return [tags]
+    if isinstance(tags, (list, tuple)) and all(isinstance(t, str) for t in tags):
+        return list(tags)
+    raise UncoilError("bad_tags", f"tags must be a list of strings, but got {tags!r}.", 'Use tags=["prod", "support-bot"].')
+
+
 def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None) -> Callable[[_F], _F]:
     """
     Decorator to wrap an agent's main entry point. Each call is one trace: a new run id, and a root step that
     every step recorded inside it hangs from. The root is sent as run_end (or error) when the call returns.
     """
+    tags = _normalize_tags(tags)
+
     def decorator(func: _F) -> _F:
         step_name = name or func.__name__
 
@@ -1077,20 +1131,28 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             async def async_wrapper(*args, **kwargs):
                 run_id = str(uuid.uuid4())
                 _last_run.set(run_id)
-                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
-                    result = await func(*args, **kwargs)
-                    step.set_output(result)
-                    return result
+                try:
+                    with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
+                        result = await func(*args, **kwargs)
+                        step.set_output(result)
+                        return result
+                finally:
+                    # An agent called from inside this one set its own id; the outermost call has the last word.
+                    _last_run.set(run_id)
             return cast(_F, async_wrapper)
 
         @functools.wraps(func)
         def sync_wrapper(*args, **kwargs):
             run_id = str(uuid.uuid4())
             _last_run.set(run_id)
-            with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
-                result = func(*args, **kwargs)
-                step.set_output(result)
-                return result
+            try:
+                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
+                    result = func(*args, **kwargs)
+                    step.set_output(result)
+                    return result
+            finally:
+                # An agent called from inside this one set its own id; the outermost call has the last word.
+                _last_run.set(run_id)
         return cast(_F, sync_wrapper)
     return decorator
 
@@ -1101,7 +1163,7 @@ def _overrides(session_id: Optional[str], end_user_id: Optional[str], environmen
     return {key: value for key, value in fields.items() if value is not None}
 
 
-def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None):
+def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> None:
     """Record a finished model call. It is attached to the step it was made in."""
     extra: Dict[str, Any] = {}
     resolved = _client(client)
@@ -1124,7 +1186,7 @@ def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, 
     )
 
 
-def tool_call(tool_name: str, input_data: Any, output_data: Any, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None):
+def tool_call(tool_name: str, input_data: Any, output_data: Any, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> None:
     """Record a finished tool call. It is attached to the step it was made in."""
     _client(client).ingest(
         spanType="tool_call",
@@ -1140,7 +1202,7 @@ def tool_call(tool_name: str, input_data: Any, output_data: Any, latency_ms: int
 from .integrations import wrap_openai, wrap_anthropic
 from .tools import trace_tools
 
-def langgraph_callback(**options):
+def langgraph_callback(**options: Any) -> Any:
     """Create a LangGraph callback; install uncoil-sdk[langgraph] first."""
     from .langgraph import UncoilCallbackHandler
     return UncoilCallbackHandler(**options)

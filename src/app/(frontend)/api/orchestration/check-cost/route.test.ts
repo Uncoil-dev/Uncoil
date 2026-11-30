@@ -1,0 +1,42 @@
+import { describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
+
+const query = vi.fn();
+const mutation = vi.fn();
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query, mutation }) }));
+
+const { POST } = await import("./route");
+
+function post(body: string) {
+  return POST(
+    new NextRequest("http://localhost/api/orchestration/check-cost", {
+      method: "POST",
+      body,
+      headers: { authorization: "Bearer uncoil_sk_live_test", "content-type": "application/json" },
+    }),
+  );
+}
+
+describe("POST /api/orchestration/check-cost", () => {
+  it("rejects an infinite increment before calling Convex", async () => {
+    const response = await post('{"runId":"r1","incrementUsd":1e999}');
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "incrementUsd must be a non-negative number" });
+    expect(query).not.toHaveBeenCalled();
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
+  it("rejects a run id over 200 characters before calling Convex", async () => {
+    const response = await post(JSON.stringify({ runId: "x".repeat(201), incrementUsd: 1 }));
+    expect(response.status).toBe(422);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("allows a valid request when the project has no runtime policy", async () => {
+    query.mockResolvedValueOnce({ _id: "p1" }).mockResolvedValueOnce({ _id: "p1" });
+    const response = await post(JSON.stringify({ runId: "x".repeat(200), incrementUsd: 0.5 }));
+    expect(await response.json()).toEqual({ allowed: true, reason: "no_policy" });
+  });
+});

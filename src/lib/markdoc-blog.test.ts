@@ -200,3 +200,13 @@ test("invalid frontmatter fails with the source filename", () => {
     );
   });
 });
+
+test("an unparseable updatedAt fails with the source filename", () => {
+  const source = firstPost.replace("draft: false", "draft: false\nupdatedAt: last tuesday");
+  withContentDirectory({ "stale.mdoc": source }, (directory) => {
+    assert.throws(
+      () => createBlogRepository(directory).getAllPosts(),
+      /stale\.mdoc: frontmatter field “updatedAt” must be an ISO date/,
+    );
+  });
+});

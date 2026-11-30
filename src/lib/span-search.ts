@@ -46,12 +46,29 @@ export function searchSpans(spans: SearchableSpan[], query: string): SpanSearchR
   return { active: true, matches, visible };
 }
 
-/** Splits text into [before, match, after] around the first case-insensitive hit. */
+/**
+ * Splits text into [before, match, after] around the first case-insensitive hit. Lower-casing can
+ * change a character's length (for example "İ"), so offsets are mapped back to the original text.
+ */
 export function splitMatch(text: string, query: string): [string, string, string] {
   const needle = query.trim().toLowerCase();
-  const index = needle ? text.toLowerCase().indexOf(needle) : -1;
+  if (!needle) return [text, "", ""];
+  let lowered = "";
+  const origin: number[] = [];
+  for (let i = 0; i < text.length; ) {
+    const codePoint = text.codePointAt(i) as number;
+    const char = String.fromCodePoint(codePoint);
+    const lower = char.toLowerCase();
+    for (let k = 0; k < lower.length; k++) origin.push(i);
+    lowered += lower;
+    i += char.length;
+  }
+  const index = lowered.indexOf(needle);
   if (index < 0) return [text, "", ""];
-  return [text.slice(0, index), text.slice(index, index + needle.length), text.slice(index + needle.length)];
+  const start = origin[index];
+  const lastOrigin = origin[index + needle.length - 1];
+  const end = lastOrigin + String.fromCodePoint(text.codePointAt(lastOrigin) as number).length;
+  return [text.slice(0, start), text.slice(start, end), text.slice(end)];
 }
 
 /**

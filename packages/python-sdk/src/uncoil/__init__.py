@@ -1089,20 +1089,28 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             async def async_wrapper(*args, **kwargs):
                 run_id = str(uuid.uuid4())
                 _last_run.set(run_id)
-                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
-                    result = await func(*args, **kwargs)
-                    step.set_output(result)
-                    return result
+                try:
+                    with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
+                        result = await func(*args, **kwargs)
+                        step.set_output(result)
+                        return result
+                finally:
+                    # An agent called from inside this one set its own id; the outermost call has the last word.
+                    _last_run.set(run_id)
             return cast(_F, async_wrapper)
 
         @functools.wraps(func)
         def sync_wrapper(*args, **kwargs):
             run_id = str(uuid.uuid4())
             _last_run.set(run_id)
-            with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
-                result = func(*args, **kwargs)
-                step.set_output(result)
-                return result
+            try:
+                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
+                    result = func(*args, **kwargs)
+                    step.set_output(result)
+                    return result
+            finally:
+                # An agent called from inside this one set its own id; the outermost call has the last word.
+                _last_run.set(run_id)
         return cast(_F, sync_wrapper)
     return decorator
 

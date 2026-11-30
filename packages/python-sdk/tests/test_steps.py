@@ -143,6 +143,20 @@ def test_last_run_id_names_the_run_a_traced_call_just_sent(client):
     assert asyncio.run(check()) == client.sent[-1]["runId"] != client.sent[0]["runId"]
 
 
+def test_last_run_id_names_the_outer_run_when_an_agent_calls_another(client):
+    @uncoil.trace_agent(client=client, name="helper")
+    def helper():
+        return "ok"
+
+    @uncoil.trace_agent(client=client, name="lead")
+    def lead():
+        return helper()
+
+    lead()
+    outer = next(span for span in client.sent if span["toolName"] == "lead")
+    assert uncoil.last_run_id() == outer["runId"]
+
+
 def _failure_lines(capsys, fail=True, **options):
     client = Recorder()
     client.project_id = "proj_1"

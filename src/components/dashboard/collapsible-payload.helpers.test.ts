@@ -18,6 +18,12 @@ describe("collapsible payload helpers", () => {
     expect(payloadPreview("short")).toBe("short");
   });
 
+  it("does not end a preview on half of an emoji and accepts a custom length", () => {
+    const text = `${"x".repeat(PAYLOAD_PREVIEW_CHARS - 1)}😀tail`;
+    expect(payloadPreview(text)).toBe("x".repeat(PAYLOAD_PREVIEW_CHARS - 1));
+    expect(payloadPreview("abcdef", 3)).toBe("abc");
+  });
+
   it("labels sizes in bytes, KB and MB using UTF-8 bytes", () => {
     expect(payloadSizeLabel("abc")).toBe("3 B");
     expect(payloadSizeLabel("é".repeat(600))).toBe("1.2 KB");

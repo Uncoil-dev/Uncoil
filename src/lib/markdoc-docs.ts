@@ -90,6 +90,11 @@ export function getDocs() {
   return cache;
 }
 export function getDoc(slug: string) { return getDocs().find((doc) => doc.slug === slug) ?? null; }
+/** Resolves the catch-all route segments to a doc; extra or empty segments never match. */
+export function getDocBySegments(segments: string[] | undefined) {
+  if (!segments || segments.length !== 1) return null;
+  return getDoc(segments[0]);
+}
 export function getPublicDocs() { return getDocs().filter((doc) => !doc.noindex); }
 export function getDocMarkdown(slug: string) { const doc = getDoc(slug); return doc && !doc.noindex ? `# ${doc.title}\n\n${doc.description}\n\n${doc.body}` : null; }
 export function getDocsMarkdownIndex() { return `# Uncoil Documentation\n\n${getPublicDocs().map((doc) => `- [${doc.title}](${doc.canonicalUrl}.md): ${doc.description}`).join("\n")}\n`; }

@@ -977,4 +977,36 @@ const tools = traceTools({
       { q: "Will it slow down my route?", a: "The TypeScript SDK sends data in the background and does not wait for Uncoil. If Uncoil cannot be reached, it logs a warning and your route keeps running." },
     ],
   },
+  {
+    slug: "claude-code",
+    name: "Claude Code and Cursor",
+    title: "Trace Claude Code and Cursor with the Uncoil plugin",
+    description: "Install the Uncoil plugin in Claude Code or Cursor so your coding agent can add tracing, debug missing traces and build test datasets. Codex and OpenCode sessions can be traced too.",
+    answer: "To set up Uncoil in Claude Code, add the Uncoil-dev/skill marketplace and install the uncoil plugin. In Cursor, install the Uncoil plugin from Customize. The plugin adds skills that instrument your project, debug traces and build test datasets, and it registers the read-only Uncoil docs server.",
+    captures: ["Skills for adding Uncoil tracing to your project", "Debugging help for missing traces, flat steps and zero cost", "Test datasets and quality checks built from your traces", "Codex turns and OpenCode replies, as one run per finished turn, with the separate plugins"],
+    language: "bash",
+    code: `/plugin marketplace add Uncoil-dev/skill
+/plugin install uncoil@uncoil`,
+    steps: [
+      { title: "Install in Claude Code", body: "Add the marketplace and install the plugin.", language: "bash", code: `/plugin marketplace add Uncoil-dev/skill
+/plugin install uncoil@uncoil`, time: "1 min" },
+      { title: "Or install in Cursor", body: "Open Customize in the Cursor sidebar, find the Uncoil plugin and select Install. On a Teams or Enterprise plan, an admin can instead import Uncoil-dev/skill as a team marketplace under Dashboard, Plugins & MCPs, Import from Repo.", time: "1 min" },
+      { title: "Or install only the skills", body: "For another agent that reads the Agent Skills format, install just the skills.", language: "bash", code: `npx skills add Uncoil-dev/skill`, time: "1 min" },
+      { title: "Ask in plain words", body: "The agent picks the matching skill. Try: Add Uncoil tracing to this project. Signing in runs npx @uncoil.dev/sdk login, which saves UNCOIL_API_KEY and UNCOIL_PROJECT_ID to .env.local, so you never paste a key into chat. Keep that file out of git.", time: "2 min" },
+      { title: "Trace Codex sessions", body: "To trace the coding agent itself, add the marketplace in Codex, turn on hooks and the plugin in ~/.codex/config.toml, set your key, restart Codex and trust the Uncoil Stop hook in /hooks.", language: "bash", code: `codex plugin marketplace add Uncoil-dev/skill
+export UNCOIL_API_KEY="uncoil_sk_live_..."`, time: "3 min" },
+      { title: "Trace OpenCode sessions", body: "Copy one file into the plugins folder, set your key and restart OpenCode. Replies are sent when a session goes idle.", language: "bash", code: `mkdir -p ~/.config/opencode/plugins
+curl -fsSL https://raw.githubusercontent.com/Uncoil-dev/skill/main/opencode/uncoil.js -o ~/.config/opencode/plugins/uncoil.js
+export UNCOIL_API_KEY="uncoil_sk_live_..."`, time: "2 min" },
+    ],
+    notes: [
+      { title: "What is sent", body: "The Codex and OpenCode plugins send prompts, answers and tool inputs and outputs to Uncoil, with obvious secrets removed. Use a project key for a project made for coding sessions. The Claude Code and Cursor plugin does not read your traces." },
+    ],
+    doc: "claude-plugin",
+    faq: [
+      { q: "Does the plugin need an Uncoil account?", a: "Only to see traces. Signing in during setup creates the free account if you do not have one." },
+      { q: "Does it work outside Claude Code and Cursor?", a: "The skills follow the Agent Skills format, so other agents that support it can use them. The plugin install steps are specific to Claude Code and Cursor." },
+      { q: "Can I trace Codex or OpenCode sessions?", a: "Yes. Each has its own plugin that sends every finished turn as a run. See the plugins for Codex and OpenCode in the docs." },
+    ],
+  },
 ];

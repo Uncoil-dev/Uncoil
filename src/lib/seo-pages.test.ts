@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { integrationGuides, KEY_STEP } from "./integration-guides";
 import { plans } from "./pricing-plans";
 import { comparisons, formatLastChecked, integrationPages, switchFaq, uncoilPlans } from "./seo-pages";
@@ -54,4 +54,15 @@ test("every setup guide has a title and at least one step with code and a langua
 
 test("the shared key step uses the placeholder live key prefix, not a real key", () => {
   expect(KEY_STEP.code).toContain('UNCOIL_API_KEY="uncoil_sk_live_..."');
+});
+
+test("claude-code guide install commands match the plugin docs", () => {
+  const docsUrl = new URL("../../content/docs/claude-plugin.mdoc", import.meta.url);
+  const guide = integrationGuides.find((g) => g.slug === "claude-code");
+  expect(guide).toBeDefined();
+  if (!existsSync(docsUrl)) return;
+  const docs = readFileSync(docsUrl, "utf8");
+  const lines = (guide?.steps ?? []).slice(0, 3).flatMap((s) => (s.code ?? "").split("\n"));
+  expect(lines.length).toBeGreaterThan(0);
+  for (const line of lines) expect(docs, line).toContain(line);
 });

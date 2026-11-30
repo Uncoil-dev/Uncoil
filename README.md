@@ -154,6 +154,10 @@ npm run lint && npm run test:content && npm run build
 
 Read [docs/releasing.md](docs/releasing.md) before you publish or deploy.
 
+## Ideas and questions
+
+Ask for a feature or vote on others in [Ideas](https://github.com/Uncoil-dev/Uncoil/discussions/categories/ideas), and ask setup questions in [Q&A](https://github.com/Uncoil-dev/Uncoil/discussions/categories/q-a). The most-voted ideas shape what gets built next.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), including the rules for AI-assisted pull requests.

@@ -1,0 +1,29 @@
+title: "[Idea] "
+labels: ["proposed"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing an idea. Upvote existing ideas instead of opening a duplicate; votes decide what gets built next.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the agent or app you run and the moment where Uncoil gets in the way or falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you handle it today?
+      description: A workaround, another tool, or nothing yet.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: Your idea for a fix. Rough is fine.
+  - type: input
+    id: stack
+    attributes:
+      label: Your stack
+      description: For example OpenAI Agents SDK, LangGraph, Vercel AI SDK, OpenTelemetry, TypeScript or Python.

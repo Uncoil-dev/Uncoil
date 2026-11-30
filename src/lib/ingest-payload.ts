@@ -64,15 +64,15 @@ export function validatePayload(body: Record<string, unknown>):
   if (typeof body.createdAt !== "string" || !isIsoString(body.createdAt)) {
     return { ok: false, error: "createdAt must be an ISO string" };
   }
-  if (typeof body.latencyMs !== "number" || body.latencyMs < 0) {
+  if (!Number.isFinite(body.latencyMs) || (body.latencyMs as number) < 0) {
     return { ok: false, error: "latencyMs must be a non-negative number" };
   }
   if (!hasInputOrOutput) {
     return { ok: false, error: "input, output or attachments is required: none was sent. Add the step's prompt or arguments as input and its result as output." };
   }
 
-  if (body.costUsd !== undefined && typeof body.costUsd !== "number") {
-    return { ok: false, error: "costUsd must be a number" };
+  if (body.costUsd !== undefined && (!Number.isFinite(body.costUsd) || (body.costUsd as number) < 0)) {
+    return { ok: false, error: "costUsd must be a non-negative number" };
   }
   if (body.modelId !== undefined && typeof body.modelId !== "string") {
     return { ok: false, error: "modelId must be a string" };
@@ -101,7 +101,7 @@ export function validatePayload(body: Record<string, unknown>):
     return { ok: false, error: "attachments must be an array" };
   }
   for (const key of ["inputTokens", "outputTokens", "ttftMs", "retryCount", "streamSequence"] as const) {
-    if (body[key] !== undefined && (typeof body[key] !== "number" || body[key] < 0)) {
+    if (body[key] !== undefined && (!Number.isFinite(body[key]) || (body[key] as number) < 0)) {
       return { ok: false, error: `${key} must be a non-negative number` };
     }
   }
@@ -115,7 +115,7 @@ export function validatePayload(body: Record<string, unknown>):
       return { ok: false, error: `${key} must be a boolean` };
     }
   }
-  if (body.timeoutMs !== undefined && (typeof body.timeoutMs !== "number" || body.timeoutMs < 0)) {
+  if (body.timeoutMs !== undefined && (!Number.isFinite(body.timeoutMs) || (body.timeoutMs as number) < 0)) {
     return { ok: false, error: "timeoutMs must be a non-negative number" };
   }
   if (body.promptVersionId !== undefined && typeof body.promptVersionId !== "string") {

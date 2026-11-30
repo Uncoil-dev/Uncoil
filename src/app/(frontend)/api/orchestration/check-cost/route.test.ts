@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { getFunctionName, type FunctionReference } from "convex/server";
 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 
@@ -42,8 +43,19 @@ describe("POST /api/orchestration/check-cost", () => {
   });
 
   it("allows a valid request when the project has no runtime policy", async () => {
-    query.mockResolvedValueOnce({ _id: "p1" }).mockResolvedValueOnce({ _id: "p1" });
+    query.mockResolvedValueOnce({ _id: "p1" }).mockResolvedValueOnce(null);
     const response = await post(JSON.stringify({ runId: "x".repeat(200), incrementUsd: 0.5 }));
     expect(await response.json()).toEqual({ allowed: true, reason: "no_policy" });
+  });
+  it("refuses an increment over the project's per-run ceiling", async () => {
+    // The route calls Convex without a signed-in user, so only key-scoped queries return data.
+    const answers: Record<string, unknown> = {
+      "projects:getProjectByApiKey": { _id: "p1" },
+      "projects:getRuntimePolicyByApiKey": { enforcementMode: "enforce", maxCostPerRun: 1 },
+    };
+    query.mockImplementation(async (ref: FunctionReference<"query">) => answers[getFunctionName(ref)] ?? null);
+    mutation.mockResolvedValueOnce({ allowed: false, currentCost: 2 });
+    const response = await post(JSON.stringify({ runId: "r1", incrementUsd: 2 }));
+    expect(await response.json()).toEqual({ allowed: false, reason: "maxCostPerRun", currentCost: 2, ceiling: 1 });
   });
 });

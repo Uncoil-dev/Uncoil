@@ -2,6 +2,7 @@ import type { Answer } from "../types";
 
 export const codingAgentTraces: Answer = {
   slug: "see-what-your-coding-agent-did",
+  updated: "2026-11-29",
   question: "How do I see what my coding agent did and what it cost?",
   title: "Seeing what a coding agent did",
   answer:

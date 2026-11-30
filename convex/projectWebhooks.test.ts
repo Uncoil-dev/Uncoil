@@ -117,6 +117,17 @@ describe("discord webhook storage", () => {
     expect(await owner.query(api.projects.getProjectById, { projectId })).toMatchObject({ hasDiscordWebhook: false });
   });
 
+  test("saving one panel leaves the name and the other panels' settings alone", async () => {
+    const { t, owner, projectId } = await setup();
+    const slack = `https://hooks.slack.com/services/${fakePath}`;
+    await owner.mutation(api.projects.updateProject, { projectId, slackWebhookUrl: slack, retentionDays: 7 });
+    await owner.mutation(api.projects.updateProject, { projectId, name: "Renamed" });
+    const project = await t.run(async (ctx) => await ctx.db.get(projectId));
+    expect(project).toMatchObject({ name: "Renamed", slackWebhookUrl: slack, retentionDays: 7 });
+    await owner.mutation(api.projects.updateProject, { projectId, slackWebhookUrl: "" });
+    expect(await t.run(async (ctx) => await ctx.db.get(projectId))).not.toHaveProperty("slackWebhookUrl");
+  });
+
   test("a project name longer than 100 characters is rejected and the old name stays", async () => {
     const { t, owner, projectId } = await setup();
     await expect(owner.mutation(api.projects.updateProject, { projectId, name: "a".repeat(101) })).rejects.toThrow(/100 characters/);

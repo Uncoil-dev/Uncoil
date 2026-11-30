@@ -65,6 +65,35 @@ export function placeSun(w: number, ruler: number, rest: number, scale = 1, side
   return { cx: at === 1 ? w - r + 2 : r - 2, r, side: at };
 }
 
+/** Cells across a menu card's scene: the ruler (5 in, 49 long) and board 05 (11 wide) plus 2 spare cells at the right. */
+export const MENU_CARD_CELLS = 66;
+
+/**
+ * The menu card's width in CSS px for a grid cell of `cell` CSS px: whole cells for the scene plus
+ * the card's 1px border either side, rounded up so a fractional cell never leaves it a cell short.
+ */
+export const menuCardWidth = (cell: number) => Math.ceil(MENU_CARD_CELLS * cell - 1e-6) + 2;
+
+/**
+ * The ruler of the navbar menus' scene: `pages` pages, a whole number of cells each, starting
+ * `ox` cells in: the robot (6 cells left of its centre, one cell into the first page) is then not cut at the left.
+ */
+export function navRuler(cells: number, pages: number) {
+  return { ox: 5, pitch: lanePitch(cells - 8, pages) };
+}
+
+/**
+ * The sun of the navbar menus: one full disc high in the sky at the right, the same size and place
+ * whichever menu is open and wherever the robot stands. Its lowest row stays 3 empty rows above the
+ * tallest the robot reaches (13 rows above the horizon with its outline and hop), so it clears the
+ * robot at every resting spot whatever the columns. Null when the sky is too short for a disc that
+ * still reads as a sun.
+ */
+export function skySun(w: number, ruler: number, minR = 3) {
+  const r = Math.min(9, Math.floor((ruler - 21) / 2), Math.floor((w - 2) / 4));
+  return r < minR ? null : { cx: w - r - 4, cy: r + 3, r };
+}
+
 export type Box = { x0: number; x1: number; y0: number; y1: number };
 
 /**

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildChangelogRss, escapeXml, parseReleases, splitInlineCode } from "./changelog-feed";
+import { buildChangelogRss, escapeXml, parseReleaseLog, parseReleases, splitInlineCode } from "./changelog-feed";
 
 const log = `# Log
 
@@ -56,6 +56,13 @@ describe("changelog feed", () => {
     expect(xml).toContain('<rss version="2.0"');
     expect(xml).toContain("<pubDate>Tue, 03 Feb 2026 00:00:00 GMT</pubDate>");
     expect(xml).toContain("/changelog#release-1.2.0");
+  });
+
+  it("parses the full log with undated Unreleased and grouped items", () => {
+    const r = parseReleaseLog(log);
+    expect(r.map((x) => [x.code, x.date])).toEqual([["Unreleased", null], ["1.2.0", "2026-02-03"], ["1.1.0", "2026-01-01"]]);
+    expect(r[0].groups).toEqual([{ name: "Features", items: ["Not shipped."] }]);
+    expect(r[2].groups).toEqual([{ name: "Fixes", items: ["Fixed a bug."] }]);
   });
 
   it("splits inline code out of release notes and keeps backticks out of the feed", () => {

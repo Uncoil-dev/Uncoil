@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { plans } from "./pricing-plans.ts";
-import { effectiveRetentionDays, groupProjectsByRetention, planRetentionDays } from "./retention.ts";
+import { effectiveRetentionDays, groupProjectsByRetention, isWithinRetention, planRetentionDays } from "./retention.ts";
 
 test("retention days match the pricing page", () => {
   for (const plan of plans) {
@@ -33,4 +33,19 @@ test("projects are grouped by days and unlimited ones are left out", () => {
     { projectId: "d", planTier: "enterprise" },
   ]);
   assert.deepEqual([...groups.entries()], [[7, ["a", "b"]], [30, ["c"]]]);
+});
+
+test("a run exactly at the window edge is shown and one just past it is not", () => {
+  const now = Date.parse("2026-11-30T12:00:00.000Z");
+  const edge = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
+  assert.equal(isWithinRetention({ startedAt: edge }, 7, now), true);
+  assert.equal(isWithinRetention({ startedAt: new Date(Date.parse(edge) - 1).toISOString() }, 7, now), false);
+});
+
+test("retention compares instants, prefers createdAt and never hides runs when there is no limit", () => {
+  const now = Date.parse("2026-11-30T12:00:00.000Z");
+  // Same instant as the 7-day edge, written with a +02:00 offset.
+  assert.equal(isWithinRetention({ startedAt: "2026-11-23T14:00:00+02:00" }, 7, now), true);
+  assert.equal(isWithinRetention({ startedAt: "2026-11-30T00:00:00Z", createdAt: "2026-11-01T00:00:00Z" }, 7, now), false);
+  assert.equal(isWithinRetention({ startedAt: "2020-01-01T00:00:00Z" }, null, now), true);
 });

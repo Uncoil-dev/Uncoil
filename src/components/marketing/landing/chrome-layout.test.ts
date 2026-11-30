@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BOARD_PITCH, SunTrack, deviceShift, footerRuler, placeSun, restX, skyStars, waterfallBar } from "./chrome-layout";
+import { snapCell, targetCell } from "../home/grid";
+import { BOARD_PITCH, SunTrack, deviceShift, footerRuler, menuCardWidth, navRuler, placeSun, restX, skyStars, skySun, waterfallBar } from "./chrome-layout";
 
 describe("navbar menu waterfall", () => {
   it("steps each page's bar down from where the one before it ended, inside the lane", () => {
@@ -84,6 +85,50 @@ describe("sun and robot", () => {
     expect(lowest).toBeGreaterThanOrEqual(s0(t).r - 1);
     expect(t.update(2000, 87, 18, 67, 1, false)).toMatchObject({ cx: left, sink: 0 });
     expect(t.moving).toBe(false);
+  });
+
+  it("keeps the menus' sun in one place, 3 or more cells from the robot at every resting spot and hop", () => {
+    const pages = 25;
+    for (let w = 50; w <= 300; w += 3) {
+      for (let horizon = 26; horizon <= 60; horizon += 2) {
+        const sun = skySun(w, horizon);
+        if (!sun) continue;
+        // The same call gives the same sun: it takes no account of the robot, so it cannot slide.
+        expect(skySun(w, horizon)).toEqual(sun);
+        expect(sun.cx - sun.r).toBeGreaterThanOrEqual(0);
+        expect(sun.cx + sun.r).toBeLessThan(w);
+        expect(sun.cy - sun.r).toBeGreaterThanOrEqual(2);
+        for (let page = 0; page < pages; page++)
+          for (const lift of [0, 1, 2]) {
+            const rest = restX(6, 2, page, 1);
+            // The robot covers 6 cells left and 5 right of its centre, and 14 rows up from the horizon at rest (11 tall, outline) plus its hop.
+            const [rl, rr, rt, rb] = [rest - 6, rest + 5, horizon - 1 - 12 - lift, horizon - 1];
+            const apartX = sun.cx - sun.r - rr - 1 >= 3 || rl - (sun.cx + sun.r) - 1 >= 3;
+            const apartY = rt - (sun.cy + sun.r) - 1 >= 3 || sun.cy - sun.r - rb - 1 >= 3;
+            expect(apartX || apartY, `${w}x${horizon} page ${page} lift ${lift}`).toBe(true);
+          }
+      }
+    }
+    // A tall enough card gets a sun that reads as one.
+    expect(skySun(66, 34)!.r).toBeGreaterThanOrEqual(6);
+  });
+
+  it("fits all five boards inside the menu card with 2 cells to spare each side, at every width and display scale", () => {
+    for (const dpr of [1, 1.25, 1.5, 1.75, 2]) {
+      for (let vw = 1024; vw <= 2560; vw += 4) {
+        const cell = snapCell(targetCell(vw), dpr);
+        // The card has a 1px border either side; the scene fills what is left, in whole cells.
+        const cells = Math.floor((menuCardWidth(cell) - 2) / cell + 1e-9);
+        const { ox, pitch } = navRuler(cells, 25);
+        const tag = `${vw}px at ${dpr}x`;
+        // Boards hang at the start of each section (pages 0, 6, 12, 18, 24) and are 11 cells wide.
+        expect(ox, tag).toBeGreaterThanOrEqual(2);
+        expect(cells - 1 - (ox + 24 * pitch + 10), `${tag}: last board's right edge`).toBeGreaterThanOrEqual(2);
+        // The robot standing on the first page is not cut at the left.
+        expect(restX(ox, pitch, 0, 1) - 6, tag).toBeGreaterThanOrEqual(0);
+        expect(pitch * 6, `${tag}: boards overlap`).toBeGreaterThanOrEqual(11);
+      }
+    }
   });
 
   it("puts the robot over its board when the pitch has room for one", () => {

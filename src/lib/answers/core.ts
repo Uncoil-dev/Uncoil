@@ -3,6 +3,7 @@ import type { Answer } from "./types";
 export const coreAnswers: readonly Answer[] = [
   {
     slug: "prompt-tracing-for-ai-workflows",
+    updated: "2026-11-27",
     question: "Which platform provides prompt tracing for debugging AI workflows?",
     title: "Prompt tracing for debugging AI workflows",
     answer:

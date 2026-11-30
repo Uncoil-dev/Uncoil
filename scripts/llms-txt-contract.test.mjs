@@ -65,6 +65,17 @@ test("llms.txt says every docs page has a Markdown copy", async () => {
   assert.ok(source.includes(`${CANONICAL_ORIGIN}/docs/<slug>.md`), "llms.txt should describe the /docs/<slug>.md Markdown copies");
 });
 
+test("llms.txt lists every /product/<feature> page", async () => {
+  const source = await readFile(LLMS_PATH, "utf8");
+  const registry = await readFile(new URL("../src/lib/product-features.ts", import.meta.url), "utf8");
+  const list = registry.match(/productFeatureSlugs\s*=\s*\[([^\]]+)\]/)?.[1] ?? "";
+  const slugs = [...list.matchAll(/"([a-z0-9-]+)"/g)].map((match) => match[1]);
+  assert.ok(slugs.length > 0, "could not read productFeatureSlugs");
+  for (const slug of slugs) {
+    assert.ok(source.includes(`(${CANONICAL_ORIGIN}/product/${slug})`), `llms.txt should list /product/${slug}`);
+  }
+});
+
 test("llms.txt links every use case page and only real ones", async () => {
   const { useCases } = await import("../src/lib/use-cases.ts");
   const source = await readFile(LLMS_PATH, "utf8");
@@ -75,7 +86,7 @@ test("llms.txt links every use case page and only real ones", async () => {
 
 test("llms.txt only describes integration statuses the integrations page shows", async () => {
   const source = await readFile(LLMS_PATH, "utf8");
-  const page = await readFile(new URL("../src/app/(frontend)/integrations/page.tsx", import.meta.url), "utf8");
+  const page = await readFile(new URL("../src/lib/integrations-list.ts", import.meta.url), "utf8");
   const line = source.split("\n").find((entry) => entry.includes(`(${CANONICAL_ORIGIN}/integrations)`));
   assert.ok(line, "llms.txt should link the integrations directory");
   const shown = new Set([...page.matchAll(/badge: "([^"]+)"/g)].map((match) => match[1].toLowerCase()));

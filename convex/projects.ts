@@ -943,15 +943,16 @@ export const updateProject = mutation({
     }
 
     const { projectId, ...rawUpdates } = args;
-    const updates = validateProjectSettings(rawUpdates);
+    // Patch only the fields this form sent; a patched undefined would delete the stored value.
+    const updates = Object.fromEntries(
+      Object.entries(validateProjectSettings(rawUpdates)).filter(([key]) => key in rawUpdates),
+    ) as Partial<ReturnType<typeof validateProjectSettings>>;
     const planDays = planRetentionDays(project.planTier);
     if (updates.retentionDays !== undefined && planDays !== null && updates.retentionDays > planDays) {
       throw new Error(`Your plan keeps data for ${planDays} days. Upgrade to keep it longer.`);
     }
     await ctx.db.patch(projectId, {
       ...updates,
-      // Forms that do not know about Discord leave it out; only an explicit empty string clears it.
-      discordWebhookUrl: args.discordWebhookUrl === undefined ? project.discordWebhookUrl : updates.discordWebhookUrl,
       updatedAt: Date.now(),
     });
     await ctx.db.insert("auditLogs", {

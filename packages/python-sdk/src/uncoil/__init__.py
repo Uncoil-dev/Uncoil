@@ -44,6 +44,8 @@ _current_span: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar(
 
 _current_client = contextvars.ContextVar("uncoil_client", default=None)
 _current_trace = contextvars.ContextVar("uncoil_trace", default=None)
+# Identity fields (sessionId, endUserId, ...) given to trace_agent for the current call; they apply to every step in it.
+_trace_fields: "contextvars.ContextVar[Dict[str, Any]]" = contextvars.ContextVar("uncoil_trace_fields", default={})
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -654,6 +656,8 @@ class UncoilClient:
                 self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this span was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
         if not content_ok:
             span = strip_span_content(span)
+        for key, value in _trace_fields.get().items():
+            span.setdefault(key, value)
         span.setdefault("release", self.release or (os.environ.get("UNCOIL_RELEASE") or os.environ.get("TRACIFY_RELEASE")))
         span.setdefault("environment", self.environment or (os.environ.get("UNCOIL_ENVIRONMENT") or os.environ.get("TRACIFY_ENVIRONMENT")))
         span.setdefault("deploymentId", self.deployment_id)
@@ -1129,6 +1133,9 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
     def decorator(func: _F) -> _F:
         step_name = name or func.__name__
 
+        trace_fields = _overrides(session_id, end_user_id, environment, release, tags or None, None)
+        if deployment_id is not None: trace_fields["deploymentId"] = deployment_id
+
         def make_client():
             nonlocal client
             if client is None:
@@ -1154,12 +1161,14 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             async def async_wrapper(*args, **kwargs):
                 run_id = str(uuid.uuid4())
                 _last_run.set(run_id)
+                fields_token = _trace_fields.set(trace_fields)
                 try:
                     with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
                         result = await func(*args, **kwargs)
                         step.set_output(result)
                         return result
                 finally:
+                    _trace_fields.reset(fields_token)
                     # An agent called from inside this one set its own id; the outermost call has the last word.
                     _last_run.set(run_id)
             return cast(_F, async_wrapper)
@@ -1168,12 +1177,14 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
         def sync_wrapper(*args, **kwargs):
             run_id = str(uuid.uuid4())
             _last_run.set(run_id)
+            fields_token = _trace_fields.set(trace_fields)
             try:
                 with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
                     result = func(*args, **kwargs)
                     step.set_output(result)
                     return result
             finally:
+                _trace_fields.reset(fields_token)
                 # An agent called from inside this one set its own id; the outermost call has the last word.
                 _last_run.set(run_id)
         return cast(_F, sync_wrapper)

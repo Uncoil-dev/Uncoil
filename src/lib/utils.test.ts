@@ -77,6 +77,11 @@ test("formatRelativeTime falls back to a locale date after a week", () => {
   assert.equal(formatRelativeTime(old), new Date(old).toLocaleDateString());
 });
 
+test("formatRelativeTime reports unparsable timestamps as unknown instead of just now", () => {
+  assert.equal(formatRelativeTime("not-a-date"), "Unknown");
+  assert.equal(formatRelativeTime(Number.NaN), "Unknown");
+});
+
 test("formatAlertType replaces every underscore with a space", () => {
   assert.equal(formatAlertType("run_failed"), "run failed");
   assert.equal(formatAlertType("evaluation_monitor_recovery"), "evaluation monitor recovery");

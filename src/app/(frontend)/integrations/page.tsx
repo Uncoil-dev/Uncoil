@@ -4,7 +4,8 @@ import { pageMetadata } from "@/lib/seo";
 import { PageHeader } from "@/components/marketing/page-header";
 import { Reveal } from "@/components/marketing/landing/reveal";
 import { ClosingBand, DarkBand, CreamBand, Eyebrow, HeaderAction, SectionTitle , StatStrip } from "@/components/marketing/company/blocks";
-import { IntegrationGrid, type Integration } from "@/components/marketing/company/integration-grid";
+import { IntegrationGrid } from "@/components/marketing/company/integration-grid";
+import { integrations } from "@/lib/integrations-list";
 
 import { breadcrumbJsonLd, faqJsonLd, itemListJsonLd, jsonLdString } from "@/lib/seo";
 import { CodeTabs } from "@/components/marketing/company/code-tabs";
@@ -19,31 +20,6 @@ const faqs = [
   { q: "What if my tool is not listed?", a: "If it can export OpenTelemetry spans it already works. Otherwise use the contact page to request an adapter." },
 ] as const;
 
-const integrations: Integration[] = [
-  { name: "OpenTelemetry (OTLP)", description: "Ingest spans through the standard OTLP HTTP JSON protocol. Any OTel-instrumented library or exporter works out of the box.", badge: "Native", category: "Tracing" },
-  { name: "OpenLLMetry", description: "Drop-in LLM observability instrumentation for OpenAI, Anthropic, Cohere, and more.", badge: "Compatible", category: "Tracing" },
-  { name: "LangChain", description: "Trace LangChain agents, chains, and tool calls through the Python SDK callback handler, which `init()` registers automatically.", category: "Frameworks" },
-  { name: "LangGraph", description: "Trace LangGraph graph runs, node steps and tool calls through the Python or TypeScript SDK.", category: "Frameworks" },
-  { name: "CrewAI", description: "Monitor CrewAI multi-agent workflows through Python SDK instrumentation.", category: "Frameworks" },
-  { name: "LlamaIndex", description: "Trace LlamaIndex queries, retrieval and agent steps through Python SDK instrumentation.", category: "Frameworks" },
-  { name: "Mastra", description: "Trace Mastra agents and workflows through the TypeScript SDK or OpenTelemetry.", category: "Frameworks" },
-  { name: "Pydantic AI", description: "Trace Pydantic AI agent runs and tool calls through the Python SDK or OpenTelemetry.", category: "Frameworks" },
-  { name: "OpenAI Agents SDK", description: "Trace agent runs, handoffs and tool calls from the OpenAI Agents SDK.", category: "Frameworks" },
-  { name: "AutoGen", description: "Trace AutoGen conversations and tool execution through OTel instrumentation or the Python decorator.", category: "Frameworks" },
-  { name: "OpenAI SDK", description: "Capture model, latency, tokens, and cost for every OpenAI API call automatically.", category: "Providers" },
-  { name: "Anthropic SDK", description: "Trace Claude model calls, tool use, streaming, and extended-thinking spans.", category: "Providers" },
-  { name: "Vercel AI SDK", description: "Trace streaming calls, tool use, and multi-step generations from the Vercel AI SDK.", category: "Providers" },
-  { name: "Next.js", description: "Server-side tracing for route handlers, Server Actions, and middleware through the TypeScript SDK.", category: "Runtimes" },
-  { name: "Python", description: "Wrap FastAPI, Flask, or ordinary Python functions for automatic span collection.", category: "Runtimes" },
-  { name: "Redis", description: "Track cache hits, misses, and rate-limiter state as spans in the agent pipeline.", category: "Infrastructure" },
-  { name: "Slack", description: "Route alerts and failed-trace notifications into Slack channels through webhooks.", category: "Alerts" },
-  { name: "Microsoft Teams", description: "Route alerts and failed-trace notifications into a Teams channel through an incoming webhook or Power Automate flow.", category: "Alerts" },
-  { name: "Discord", description: "Route alerts and failed-trace notifications into a Discord channel through a webhook.", category: "Alerts" },
-  { name: "Webhooks", description: "Send spans, alerts, cost thresholds, and orchestration events to any HTTP endpoint.", category: "Alerts" },
-  { name: "Codex", description: "Send every Codex turn to Uncoil as a trace, with tool calls, errors and token use, through a hook-based plugin.", category: "Agent tooling" },
-  { name: "OpenCode", description: "Send every OpenCode reply and its tool calls to Uncoil as a trace through a single-file plugin.", category: "Agent tooling" },
-  { name: "Docs MCP Server", description: "Give AI agents and MCP-compatible clients read access to Uncoil's documentation as structured resources.", badge: "Native", category: "Agent tooling" },
-];
 
 const steps = [
   ["Point", "Set the OTLP endpoint and your project key. Nothing else is required."],

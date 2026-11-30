@@ -77,6 +77,15 @@ def test_odd_key_is_flagged_without_failing():
     seen = []
     UncoilClient(api_key="sk-openai-123", on_error=seen.append)
     assert seen[0].code == "odd_key"
+    assert "quote" not in seen[0].hint
+
+
+@pytest.mark.parametrize("value", ['"uncoil_sk_live_abc"', "'uncoil_sk_live_abc'", "Bearer uncoil_sk_live_abc"])
+def test_odd_key_with_quotes_or_bearer_prefix_says_to_paste_only_the_key(value):
+    seen = []
+    UncoilClient(api_key=value, on_error=seen.append)
+    assert seen[0].code == "odd_key"
+    assert "paste only the key itself" in seen[0].hint
 
 
 def test_bad_options_are_rejected_clearly():

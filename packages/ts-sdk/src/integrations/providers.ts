@@ -6,7 +6,8 @@ import {
 export type { IntegrationOptions } from "./observation";
 type Value = Record<string, any>; // Provider objects vary across official SDK versions; wrappers retain the caller's generic type.
 const wrapped = new WeakSet<object>();
-function capture(obs: Observation, value: Value) {
+/** `partial` is the text streamed so far, kept as the output when the stream reports a failure. */
+function capture(obs: Observation, value: Value, partial = "") {
   const result = value.response ?? value.message ?? value;
   if (result.usage && value.type !== "message_delta")
     obs.usage(result.usage, result.model ?? obs.data.modelId);
@@ -55,7 +56,7 @@ function capture(obs: Observation, value: Value) {
         "Provider stream failed",
     );
     e.name = value.error?.type ?? "ProviderError";
-    obs.finish(undefined, e);
+    obs.finish(partial, e);
   }
   return delta ?? "";
 }
@@ -66,7 +67,7 @@ function observeStream<T extends object>(
 ): T {
   let text = "";
   const collect = (event: Value) => {
-    const delta = capture(obs, event);
+    const delta = capture(obs, event, text);
     if (typeof delta === "string") text = (text + delta).slice(0, 10000);
   };
   // SDK event-emitter helpers consume their own stream. Observe events without iterating it twice.

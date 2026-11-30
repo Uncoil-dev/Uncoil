@@ -40,9 +40,8 @@ export async function POST(request: NextRequest) {
   }
 
   const convex = getConvexClient();
-  const project = await convex.query(api.projects.getProjectByApiKey, {
-    apiKeyHash: hashApiKey(apiKey),
-  });
+  const apiKeyHash = hashApiKey(apiKey);
+  const project = await convex.query(api.projects.getProjectByApiKey, { apiKeyHash });
 
   if (!project) {
     return Response.json({ error: "Invalid API key" }, { status: 401 });
@@ -50,17 +49,13 @@ export async function POST(request: NextRequest) {
 
   const projectDocId = project._id as Id<"projects">;
 
-  // Fetch the full project to get runtimePolicy
-  const fullProject = await convex.query(api.projects.getProjectById, {
-    projectId: projectDocId,
-  });
+  const policy = await convex.query(api.projects.getRuntimePolicyByApiKey, { apiKeyHash });
 
-  if (!fullProject?.runtimePolicy) {
+  if (!policy) {
     // No policy configured — allow everything
     return Response.json({ allowed: true, reason: "no_policy" });
   }
 
-  const policy = fullProject.runtimePolicy;
   const today = new Date().toISOString().slice(0, 10);
 
   // Check per-run ceiling

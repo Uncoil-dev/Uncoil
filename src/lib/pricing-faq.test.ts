@@ -26,7 +26,7 @@ describe("pricing FAQ structured data", () => {
     const answer = pricingFaqEntries(copy, false).find(([q]) => q.includes("people can join"))?.[1] ?? "";
     expect(answer).not.toBe("");
     for (const plan of plans) expect(answer).toContain(`${plan.name} includes ${plan.members}`);
-    expect(answer).toContain("not per person");
+    expect(answer).toContain("do not pay per person");
   });
 
   it("states the plan history days from PLAN_RETENTION_DAYS", () => {

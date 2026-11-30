@@ -743,6 +743,20 @@ export const getById = query({
   },
 });
 
+/** Who onboarding emails for this project go to: the signed-in caller, and only if they can open the project. */
+export const lifecycleRecipient = query({
+  args: { projectId: v.id("projects") },
+  returns: v.union(v.object({ email: v.string(), name: v.string() }), v.null()),
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const email = identity?.email?.trim().toLowerCase();
+    if (!identity || !email) return null;
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) return null;
+    return { email, name: identity.name ?? "" };
+  },
+});
+
 export const getProjectsByOrg = query({
   args: {},
   handler: async (ctx) => {

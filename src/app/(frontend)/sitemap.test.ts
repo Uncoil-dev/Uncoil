@@ -190,4 +190,28 @@ describe("sitemap docs entries", () => {
       expect(urls.has(origin + path), path).toBe(false);
     }
   });
+
+  it("dates answers by their updated field and falls back to the baseline", async () => {
+    workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
+    mkdirSync(join(workspace, "content", "docs"), { recursive: true });
+    process.chdir(workspace);
+    vi.resetModules();
+    const base = { question: "q", title: "t", answer: "a", points: [], link: { href: "/", label: "l" }, related: [] };
+    vi.doMock("@/lib/answers", () => ({
+      answers: [
+        { ...base, slug: "dated", updated: "2026-11-27" },
+        { ...base, slug: "undated" },
+      ],
+    }));
+
+    const { default: sitemap } = await import("./sitemap");
+    const entries = await sitemap();
+    const dated = entries.find((e) => e.url.endsWith("/answers/dated"));
+    const undated = entries.find((e) => e.url.endsWith("/answers/undated"));
+    const guide = entries.find((e) => e.url.endsWith("/answers"));
+
+    vi.doUnmock("@/lib/answers");
+    expect(dated?.lastModified).toEqual(new Date("2026-11-27T00:00:00.000Z"));
+    expect(undated?.lastModified).toEqual(guide?.lastModified);
+  });
 });

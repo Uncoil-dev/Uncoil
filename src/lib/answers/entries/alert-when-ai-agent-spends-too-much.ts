@@ -2,6 +2,7 @@ import type { Answer } from "../types";
 
 export const alertOnAgentSpend: Answer = {
   slug: "alert-when-ai-agent-spends-too-much",
+  updated: "2026-11-27",
   question: "How do I get alerted when an AI agent spends too much?",
   title: "Getting alerted when an agent spends too much",
   answer:

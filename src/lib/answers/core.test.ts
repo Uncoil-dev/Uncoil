@@ -81,7 +81,7 @@ test("optional sections, when present, are well formed", () => {
 });
 
 test("answer entries expose no unexpected keys", () => {
-  const allowed = new Set(["slug", "question", "title", "answer", "points", "steps", "code", "table", "link", "related"]);
+  const allowed = new Set(["slug", "question", "title", "answer", "points", "steps", "code", "table", "link", "related", "updated"]);
   for (const item of coreAnswers) {
     for (const key of Object.keys(item)) assert.ok(allowed.has(key), `${item.slug} has ${key}`);
   }

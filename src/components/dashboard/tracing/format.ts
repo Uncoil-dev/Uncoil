@@ -78,6 +78,14 @@ export type RunCsvInput = {
   startedAt: string | number;
 };
 
+const RUN_STATUS_FILTERS = ["all", "running", "completed", "failed", "cancelled"] as const;
+export type RunStatusFilter = (typeof RUN_STATUS_FILTERS)[number];
+
+/** Reads a status filter from a URL value; unknown values mean "all" so the runs query never gets an invalid status. */
+export function parseRunStatusFilter(value: string | null | undefined): RunStatusFilter {
+  return RUN_STATUS_FILTERS.find((status) => status === value) ?? "all";
+}
+
 /** CSV for the runs table export, with formula-safe cells. */
 export function runsToCsv(runs: RunCsvInput[]) {
   return toCsv(

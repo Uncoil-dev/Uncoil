@@ -174,3 +174,16 @@ def test_failure_line_is_silent_for_passing_runs_production_and_opt_out(capsys, 
     assert _failure_lines(capsys)[1] == []
     assert UncoilClient(api_key="uncoil_sk_live_eu_test", environment="production").failure_links is False
     assert UncoilClient(api_key="uncoil_sk_live_eu_test", environment="production", failure_links=True).failure_links is True
+
+
+def test_bad_token_and_cost_values_are_omitted_without_raising(client):
+    errors = []
+    client.on_error = errors.append
+    uncoil.llm_call("p", "r", "claude", 0.01, 5, client=client, input_tokens=float("nan"), output_tokens="12")
+    llm = client.sent[-1]
+    assert "inputTokens" not in llm and llm["outputTokens"] == 12
+    with uncoil.span("step", client=client) as step:
+        step.set(output_tokens="n/a", input_tokens="7", cost_usd=float("inf"))
+    assert "outputTokens" not in step.fields and "costUsd" not in step.fields
+    assert step.fields["inputTokens"] == 7
+    assert [e.code for e in errors] == ["bad_number"]

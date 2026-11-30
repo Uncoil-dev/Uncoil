@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from .release import resolve_release
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Union
 
 try:
     import httpx
@@ -929,7 +929,7 @@ _FAILED_STEP = "_uncoil_failed_step"
 
 @contextlib.contextmanager
 def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Dict[str, Any]] = None,
-         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, **fields: Any):
+         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, **fields: Any) -> Iterator[Any]:
     """
     Record one step of the agent. Steps opened inside it become its children, so the trace shows which step
     called which. `type` is what the step is: "agent", "llm", "tool", "retrieval" or "span".
@@ -1062,7 +1062,7 @@ def _overrides(session_id: Optional[str], end_user_id: Optional[str], environmen
     return {key: value for key, value in fields.items() if value is not None}
 
 
-def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None):
+def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> None:
     """Record a finished model call. It is attached to the step it was made in."""
     extra: Dict[str, Any] = {}
     resolved = _client(client)
@@ -1085,7 +1085,7 @@ def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, 
     )
 
 
-def tool_call(tool_name: str, input_data: Any, output_data: Any, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None):
+def tool_call(tool_name: str, input_data: Any, output_data: Any, latency_ms: int, client: Optional[UncoilClient] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, environment: Optional[str] = None, release: Optional[str] = None, tags: Optional[List[str]] = None, trace_name: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> None:
     """Record a finished tool call. It is attached to the step it was made in."""
     _client(client).ingest(
         spanType="tool_call",
@@ -1101,7 +1101,7 @@ def tool_call(tool_name: str, input_data: Any, output_data: Any, latency_ms: int
 from .integrations import wrap_openai, wrap_anthropic
 from .tools import trace_tools
 
-def langgraph_callback(**options):
+def langgraph_callback(**options: Any) -> Any:
     """Create a LangGraph callback; install uncoil-sdk[langgraph] first."""
     from .langgraph import UncoilCallbackHandler
     return UncoilCallbackHandler(**options)

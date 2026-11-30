@@ -187,3 +187,14 @@ def test_bad_token_and_cost_values_are_omitted_without_raising(client):
     assert "outputTokens" not in step.fields and "costUsd" not in step.fields
     assert step.fields["inputTokens"] == 7
     assert [e.code for e in errors] == ["bad_number"]
+
+
+def test_public_entry_points_are_fully_annotated():
+    import inspect
+    names = ["span", "llm_call", "tool_call", "langgraph_callback", "init", "uninit", "wrap_openai", "wrap_anthropic"]
+    for name in names:
+        func = getattr(uncoil, name)
+        signature = inspect.signature(func)
+        assert signature.return_annotation is not inspect.Signature.empty, f"{name} has no return annotation"
+        for param in signature.parameters.values():
+            assert param.annotation is not inspect.Parameter.empty, f"{name}({param.name}) has no annotation"

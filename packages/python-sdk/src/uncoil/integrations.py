@@ -3,6 +3,7 @@ import contextvars
 import inspect
 import time
 import uuid
+from typing import Any
 from . import _client, _current_trace, current_run_id, current_span_id, _payload
 
 
@@ -283,11 +284,11 @@ class _ClientProxy:
         return value
 
 
-def wrap_openai(provider_client, **options):
+def wrap_openai(provider_client: Any, **options: Any) -> Any:
     """Wrap an OpenAI/AsyncOpenAI client without importing the provider SDK."""
     return provider_client if isinstance(provider_client, _ClientProxy) else _ClientProxy(provider_client, "openai", options)
 
 
-def wrap_anthropic(provider_client, **options):
+def wrap_anthropic(provider_client: Any, **options: Any) -> Any:
     """Wrap an Anthropic/AsyncAnthropic client, including messages.stream helpers."""
     return provider_client if isinstance(provider_client, _ClientProxy) else _ClientProxy(provider_client, "anthropic", options)

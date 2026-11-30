@@ -71,3 +71,11 @@ test("answers do not name Tinybird as a self-hosting service", () => {
     assert.ok(!/tinybird/i.test(text), `${a.slug} mentions Tinybird`);
   }
 });
+
+test("prompt-change regression answer points to the release gate and dataset docs", () => {
+  const a = answers.find((x: { slug: string }) => x.slug === "check-prompt-change-regression");
+  assert.ok(a, "answer is registered");
+  const hrefs = [a.link, ...a.related].map((l: { href: string }) => l.href);
+  assert.ok(hrefs.includes("/docs/release-gates"));
+  assert.ok(hrefs.includes("/docs/datasets"));
+});

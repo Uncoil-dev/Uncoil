@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from .release import resolve_release
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, TypeVar, Union, cast
 
 try:
     import httpx
@@ -41,6 +41,8 @@ _current_span: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar(
 
 _current_client = contextvars.ContextVar("uncoil_client", default=None)
 _current_trace = contextvars.ContextVar("uncoil_trace", default=None)
+
+_F = TypeVar("_F", bound=Callable[..., Any])
 
 MAX_PAYLOAD_CHARS = 10_000
 _SECRET_PATTERNS = [
@@ -986,14 +988,14 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
 
 
 def observe(name: Optional[str] = None, type: str = "span", capture_input: bool = True, capture_output: bool = True,
-            client: Optional[UncoilClient] = None):
+            client: Optional[UncoilClient] = None) -> Callable[[_F], _F]:
     """
     Decorator form of `span`: records each call of the function as a step, with its arguments and result.
 
         @uncoil.observe(type="tool")
         def search_docs(query): ...
     """
-    def decorator(func: Callable):
+    def decorator(func: _F) -> _F:
         step_name = name or func.__name__
 
         def describe(args, kwargs):
@@ -1007,7 +1009,7 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
                     result = await func(*args, **kwargs)
                     if capture_output: step.set_output(result)
                     return result
-            return async_wrapper
+            return cast(_F, async_wrapper)
 
         @functools.wraps(func)
         def sync_wrapper(*args, **kwargs):
@@ -1015,16 +1017,16 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
                 result = func(*args, **kwargs)
                 if capture_output: step.set_output(result)
                 return result
-        return sync_wrapper
+        return cast(_F, sync_wrapper)
     return decorator
 
 
-def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None):
+def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None) -> Callable[[_F], _F]:
     """
     Decorator to wrap an agent's main entry point. Each call is one trace: a new run id, and a root step that
     every step recorded inside it hangs from. The root is sent as run_end (or error) when the call returns.
     """
-    def decorator(func: Callable):
+    def decorator(func: _F) -> _F:
         step_name = name or func.__name__
 
         def make_client():
@@ -1042,7 +1044,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                     result = await func(*args, **kwargs)
                     step.set_output(result)
                     return result
-            return async_wrapper
+            return cast(_F, async_wrapper)
 
         @functools.wraps(func)
         def sync_wrapper(*args, **kwargs):
@@ -1052,7 +1054,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 result = func(*args, **kwargs)
                 step.set_output(result)
                 return result
-        return sync_wrapper
+        return cast(_F, sync_wrapper)
     return decorator
 
 

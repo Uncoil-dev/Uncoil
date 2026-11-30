@@ -1,4 +1,5 @@
 import { planRetentionDays } from "../src/lib/retention";
+import { DEFAULT_REDACTION_RULES } from "../src/lib/redaction";
 import { FREE_MAX_PROJECTS } from "../src/lib/free-plan-limits";
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
@@ -197,6 +198,11 @@ function validateProjectSettings(args: {
 }) {
   if (args.name !== undefined && args.name.trim().length === 0) {
     throw new Error("Project name is required");
+  }
+  for (const rule of args.redactionRules ?? []) {
+    if (!(DEFAULT_REDACTION_RULES as readonly string[]).includes(rule)) {
+      throw new Error(`Unknown redaction rule: ${rule}`);
+    }
   }
   if (args.name !== undefined && args.name.trim().length > 100) {
     throw new Error("Project name must be 100 characters or fewer");

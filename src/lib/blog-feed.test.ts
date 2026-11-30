@@ -54,3 +54,18 @@ describe("blog rss feed", () => {
     expect(xml).toContain("</channel>");
   });
 });
+
+describe("blog feed discovery", () => {
+  it("serves the feed as application/rss+xml", async () => {
+    const { GET } = await import("@/app/(frontend)/blog/rss.xml/route");
+    const response = await GET();
+    expect(response.headers.get("Content-Type")).toMatch(/^application\/rss\+xml/);
+  });
+
+  it("advertises the feed from the blog index for feed readers", async () => {
+    const { withBlogFeed } = await import("./blog-feed");
+    const metadata = withBlogFeed({ title: "Blog", alternates: { canonical: "/blog" } });
+    expect(metadata.alternates?.types).toMatchObject({ "application/rss+xml": "/blog/rss.xml" });
+    expect(metadata.alternates?.canonical).toBe("/blog");
+  });
+});

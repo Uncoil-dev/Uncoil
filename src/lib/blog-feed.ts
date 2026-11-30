@@ -1,4 +1,5 @@
 import type { BlogPost } from "@/lib/markdoc-blog";
+import type { Metadata } from "next";
 
 const BASE_URL = "https://www.uncoil.dev";
 
@@ -54,4 +55,9 @@ export function buildBlogRss(posts: BlogPost[]) {
   <atom:link href="${BASE_URL}/blog/rss.xml" rel="self" type="application/rss+xml"/>${items}
 </channel>
 </rss>`;
+}
+
+/** Adds the feed link that lets readers and browsers auto-discover the blog RSS feed. */
+export function withBlogFeed(metadata: Metadata): Metadata {
+  return { ...metadata, alternates: { ...metadata.alternates, types: { "application/rss+xml": "/blog/rss.xml" } } };
 }

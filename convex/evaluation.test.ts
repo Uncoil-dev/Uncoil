@@ -97,3 +97,14 @@ test("feedback only attaches to a run that exists in the same project", async ()
   expect(await owner.query(api.evaluation.listScores, { projectId })).toHaveLength(2);
   vi.unstubAllEnvs();
 });
+
+test("dashboard feedback rejects values that do not fit the feedback kind", async () => {
+  const { owner, projectId } = await setup();
+  const base = { projectId, traceId: "t1" };
+  await expect(owner.mutation(api.evaluationEngine.recordFeedback, { ...base, kind: "thumb", value: "up" })).rejects.toThrow("does not match");
+  await expect(owner.mutation(api.evaluationEngine.recordFeedback, { ...base, kind: "star", value: Number.NaN })).rejects.toThrow("does not match");
+  await expect(owner.mutation(api.evaluationEngine.recordFeedback, { ...base, kind: "text", value: "  " })).rejects.toThrow("does not match");
+  expect(await owner.query(api.evaluation.listScores, { projectId })).toEqual([]);
+  await owner.mutation(api.evaluationEngine.recordFeedback, { ...base, kind: "star", value: 4 });
+  expect(await owner.query(api.evaluation.listScores, { projectId })).toHaveLength(1);
+});

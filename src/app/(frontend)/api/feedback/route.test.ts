@@ -39,3 +39,18 @@ test("number, boolean and text values are still recorded for a signed-in user", 
   }
   expect(mutation).toHaveBeenCalledTimes(3);
 });
+
+test("an unknown kind or a value that does not fit dataType is a 422 naming the problem", async () => {
+  const cases: [Record<string, unknown>, string][] = [
+    [{ kind: "heart" }, "kind must be thumb, star or text"],
+    [{ dataType: "rating" }, "dataType must be numeric, boolean, categorical or text"],
+    [{ dataType: "boolean", value: 1 }, "value must be true or false when dataType is boolean"],
+    [{ dataType: "text", value: 1 }, "value must be text when dataType is text"],
+  ];
+  for (const [extra, error] of cases) {
+    const response = await send({ ...valid, ...extra });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error });
+  }
+  expect(mutation).not.toHaveBeenCalled();
+});

@@ -26,6 +26,12 @@ export async function POST(request: NextRequest) {
   }
   if (body.value === undefined) return Response.json({ error: "value is required" }, { status: 422 });
   if (!["number", "boolean", "string"].includes(typeof body.value)) return Response.json({ error: "value must be a number, true/false, or text" }, { status: 422 });
+  if (body.kind !== undefined && !["thumb", "star", "text"].includes(body.kind)) return Response.json({ error: "kind must be thumb, star or text" }, { status: 422 });
+  if (body.dataType !== undefined) {
+    const expected = { numeric: "number", boolean: "boolean", categorical: "string", text: "string" }[body.dataType as string];
+    if (!expected) return Response.json({ error: "dataType must be numeric, boolean, categorical or text" }, { status: 422 });
+    if (typeof body.value !== expected) return Response.json({ error: `value must be ${expected === "number" ? "a number" : expected === "boolean" ? "true or false" : "text"} when dataType is ${body.dataType}` }, { status: 422 });
+  }
   const bearer = request.headers.get("authorization");
   if (bearer?.startsWith("Bearer ") && isUncoilApiKey(bearer.slice(7).trim())) {
     const apiKey = bearer.slice(7).trim();

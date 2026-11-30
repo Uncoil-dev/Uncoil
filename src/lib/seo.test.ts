@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { breadcrumbJsonLd, docMetadata, pageBreadcrumbJsonLd, fitDescription, fitTitle, fitTitleText, jsonLdString, kickerForPath } from "./seo.ts";
+import { articleJsonLd, breadcrumbJsonLd, fitDescription, fitTitle, fitTitleText, jsonLdString, kickerForPath, pageBreadcrumbJsonLd, docMetadata } from "./seo.ts";
 
 test("short titles keep the brand suffix", () => {
   assert.equal(fitTitle("Pricing"), "Pricing");
@@ -39,6 +39,25 @@ test("breadcrumb positions start at 1 and item URLs are absolute", () => {
     { "@type": "ListItem", position: 1, name: "Home", item: "https://www.uncoil.dev/" },
     { "@type": "ListItem", position: 2, name: "Blog", item: "https://www.uncoil.dev/blog" },
   ]);
+});
+
+test("article headline stays within 110 characters without cutting a word or emoji", () => {
+  const long = `${"Tracing agents ".repeat(7)}end 🚀🚀🚀🚀🚀🚀🚀🚀 and then some more words after`;
+  const { headline } = articleJsonLd({ headline: long, description: "d", path: "/blog/x" });
+  assert.ok(headline.length <= 110, headline);
+  assert.ok(long.startsWith(headline), headline);
+  assert.ok(/^\S.*\S$/u.test(headline) && !/[\ud800-\udbff]$/.test(headline), headline);
+  assert.ok(long[headline.length] === " ", `cut inside a word: ${headline}`);
+  assert.equal(articleJsonLd({ headline: "Short", description: "d", path: "/blog/x" }).headline, "Short");
+});
+
+test("article image and page URLs resolve to absolute production URLs", () => {
+  const rel = articleJsonLd({ headline: "A", description: "d", path: "/blog/a", image: "/media/a.png" });
+  assert.deepEqual(rel.image, ["https://www.uncoil.dev/media/a.png"]);
+  assert.equal(rel.mainEntityOfPage["@id"], "https://www.uncoil.dev/blog/a");
+  const abs = articleJsonLd({ headline: "A", description: "d", path: "https://www.uncoil.dev/blog/a", image: "https://cdn.example.com/a.png" });
+  assert.deepEqual(abs.image, ["https://cdn.example.com/a.png"]);
+  assert.equal(abs.mainEntityOfPage["@id"], "https://www.uncoil.dev/blog/a");
 });
 
 test("page breadcrumbs give a Home then page trail for contact, changelog and status", () => {

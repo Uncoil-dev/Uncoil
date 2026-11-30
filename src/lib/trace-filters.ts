@@ -11,6 +11,12 @@ function optionalNumber(value: string | null) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
+/** Whole number in [0, max]; larger values are clamped so page * pageSize stays a safe SQL offset. */
+function boundedInteger(value: string | null, max: number) {
+  const parsed = optionalNumber(value);
+  return parsed === undefined ? undefined : Math.min(Math.floor(parsed), max);
+}
+
 function text(value: string | null) {
   return value ? value.slice(0, 200) : undefined;
 }
@@ -60,7 +66,7 @@ export function parseTraceFilters(searchParams: URLSearchParams, now = Date.now(
     edge: edge(searchParams.get("edge")),
     sort: validTraceSort(sort),
     direction: searchParams.get("dir") === "asc" ? "asc" : "desc",
-    page: optionalNumber(searchParams.get("page")),
-    pageSize: optionalNumber(searchParams.get("pageSize")),
+    page: boundedInteger(searchParams.get("page"), 1_000_000),
+    pageSize: boundedInteger(searchParams.get("pageSize"), 200),
   };
 }

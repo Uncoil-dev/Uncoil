@@ -2,7 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { comparisons } from "@/lib/seo-pages";
+import { answers } from "@/lib/answers";
+import { productFeatureSlugs } from "@/lib/product-features";
+import { comparisons, integrationPages } from "@/lib/seo-pages";
+import { useCases } from "@/lib/use-cases";
 
 const doc = (slug: string, extra = "") =>
   `---\nslug: ${slug}\ntitle: ${slug}\ndescription: A ${slug} page.\nsection: Start\n${extra}---\n\nBody.\n`;
@@ -45,6 +48,20 @@ describe("sitemap docs entries", () => {
       const entry = entries.find((e) => e.url === `https://www.uncoil.dev/compare/${c.slug}`);
       expect(entry?.lastModified, c.slug).toEqual(new Date(`${c.lastChecked}T00:00:00.000Z`));
     }
+  });
+
+  it("dates the compare hub by its most recently checked comparison", async () => {
+    workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
+    mkdirSync(join(workspace, "content", "docs"), { recursive: true });
+    process.chdir(workspace);
+    vi.resetModules();
+
+    const { default: sitemap } = await import("./sitemap");
+    const entries = await sitemap();
+
+    const newest = Math.max(...comparisons.map((c) => Date.parse(`${c.lastChecked}T00:00:00.000Z`)));
+    const hub = entries.find((e) => e.url === "https://www.uncoil.dev/compare");
+    expect(hub?.lastModified).toEqual(new Date(newest));
   });
 
   it("dates the blog index by the most recently changed published post", async () => {
@@ -122,6 +139,38 @@ describe("sitemap docs entries", () => {
       } else {
         expect(urls.has(path === "/" ? origin : link), link).toBe(true);
       }
+    }
+  });
+
+  it("lists every dynamic public route and leaves out drafts, internal posts and noindex pages", async () => {
+    workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
+    mkdirSync(join(workspace, "content", "docs"), { recursive: true });
+    mkdirSync(join(workspace, "content", "blog"), { recursive: true });
+    const post = (slug: string, draft: boolean) =>
+      `---\ntitle: ${slug}\nslug: ${slug}\nexcerpt: About ${slug}.\npublishedAt: 2026-01-01T00:00:00.000Z\nauthor: Uncoil Team\ndraft: ${draft}\n---\n\nBody.\n`;
+    writeFileSync(join(workspace, "content", "blog", "live-post.mdoc"), post("live-post", false));
+    writeFileSync(join(workspace, "content", "blog", "draft-post.mdoc"), post("draft-post", true));
+    writeFileSync(join(workspace, "content", "blog", "how-to-write-uncoil-blog-posts.mdoc"), post("how-to-write-uncoil-blog-posts", false));
+    process.chdir(workspace);
+    vi.resetModules();
+
+    const { default: sitemap } = await import("./sitemap");
+    const urls = new Set((await sitemap()).map((entry) => entry.url));
+    const origin = "https://www.uncoil.dev";
+    const expected = [
+      ...productFeatureSlugs.map((s) => `/product/${s}`),
+      ...Object.keys(useCases).map((s) => `/use-cases/${s}`),
+      ...integrationPages.map((p) => `/integrations/${p.slug}`),
+      ...answers.map((a) => `/answers/${a.slug}`),
+      ...comparisons.map((c) => `/compare/${c.slug}`),
+      "/blog/live-post",
+      "/changelog",
+      "/docs",
+    ];
+    for (const path of expected) expect(urls.has(origin + path), path).toBe(true);
+
+    for (const path of ["/glossary", "/classic", "/alternative", "/library", "/refer", "/blog/draft-post", "/blog/how-to-write-uncoil-blog-posts"]) {
+      expect(urls.has(origin + path), path).toBe(false);
     }
   });
 });

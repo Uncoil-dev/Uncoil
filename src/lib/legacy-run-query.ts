@@ -20,6 +20,11 @@ export function legacyRunQuery(raw: RawQuery): string {
     } else if (key === "sort" && value === "duration") {
       out.set("sort", "latency");
       out.set("dir", "desc");
+    } else if (key === "sort" && value === "spans") {
+      out.set("sort", "steps");
+      out.set("dir", "desc");
+    } else if (key === "minCost") {
+      out.set("minCostUsd", value);
     } else if (key === "model") {
       out.set("modelId", value);
     } else if (key === "session") {
@@ -31,4 +36,18 @@ export function legacyRunQuery(raw: RawQuery): string {
     }
   }
   return out.toString();
+}
+
+/**
+ * Route params arrive percent-encoded, so decode before re-encoding to keep ids
+ * such as `run/1` from being encoded twice. A malformed sequence is used as typed.
+ */
+export function legacyRunPath(projectId: string, runId: string): string {
+  let id = runId;
+  try {
+    id = decodeURIComponent(runId);
+  } catch {
+    // Not valid percent-encoding: keep the raw value.
+  }
+  return `/dashboard/${projectId}/tracing/${encodeURIComponent(id)}`;
 }

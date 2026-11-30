@@ -24,6 +24,11 @@ test("maps regional cloud hosts", () => {
   assert.equal(getRegionForHostname("www.uncoil.dev"), null);
 });
 
+test("maps a regional host written as a fully qualified name", () => {
+  assert.equal(getRegionForHostname("eu.cloud.uncoil.dev."), "eu");
+  assert.equal(getRegionForHostname("US.Cloud.Uncoil.dev.:443"), "us");
+});
+
 test("binds new keys to a region and assigns legacy keys to EU", () => {
   assert.equal(getRegionalApiKeyPrefix("eu"), "uncoil_sk_live_eu_");
   assert.equal(getRegionalApiKeyPrefix("us"), "uncoil_sk_live_us_");

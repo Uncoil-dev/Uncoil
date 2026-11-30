@@ -117,3 +117,27 @@ describe("discord webhook storage", () => {
     expect(await owner.query(api.projects.getProjectById, { projectId })).toMatchObject({ hasDiscordWebhook: false });
   });
 });
+
+describe("redaction rule storage", () => {
+  const modules = import.meta.glob("./**/*.ts");
+
+  async function setup() {
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Acme", clerkOrgId: "org", clerkUserId: "owner" }));
+    return { t, projectId, owner: t.withIdentity({ subject: "owner", orgId: "org", orgRole: "org:admin" }) };
+  }
+
+  test("a rule name that redaction does not know is rejected instead of silently ignored", async () => {
+    const { t, owner, projectId } = await setup();
+    await expect(
+      owner.mutation(api.projects.updateProject, { projectId, name: "Acme", redactionRules: ["email", "passport"] }),
+    ).rejects.toThrow("Unknown redaction rule: passport");
+    expect((await t.run((ctx) => ctx.db.get(projectId)))?.redactionRules).toBeUndefined();
+  });
+
+  test("known rule names are saved", async () => {
+    const { t, owner, projectId } = await setup();
+    await owner.mutation(api.projects.updateProject, { projectId, name: "Acme", redactionRules: ["email", "ssn"] });
+    expect((await t.run((ctx) => ctx.db.get(projectId)))?.redactionRules).toEqual(["email", "ssn"]);
+  });
+});

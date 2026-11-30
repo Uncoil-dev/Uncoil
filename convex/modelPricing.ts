@@ -35,14 +35,23 @@ export function checkPrices(prices: ModelPrice[]): string | null {
   return null;
 }
 
-/** The longest saved name that the model id starts with wins, so "gpt-4o-mini" beats "gpt-4o". */
+/**
+ * The longest saved name that the model id starts with wins, so "gpt-4o-mini" beats "gpt-4o".
+ * Gateway ids such as "openai/gpt-4o" or "azure/openai/gpt-4o" also match a price saved for the bare model name.
+ */
 export function findPrice(modelId: string | undefined, prices: ModelPrice[] | undefined): ModelPrice | null {
   const id = modelId?.trim().toLowerCase();
   if (!id || !prices?.length) return null;
+  const candidates = [id];
+  for (let slash = id.indexOf("/"); slash !== -1; slash = id.indexOf("/", slash + 1)) {
+    const rest = id.slice(slash + 1);
+    if (rest) candidates.push(rest);
+  }
   let best: ModelPrice | null = null;
   for (const price of prices) {
     const pattern = price.pattern.trim().toLowerCase();
-    if (pattern && id.startsWith(pattern) && (!best || pattern.length > best.pattern.trim().length)) best = price;
+    if (!pattern || (best && pattern.length <= best.pattern.trim().length)) continue;
+    if (candidates.some((candidate) => candidate.startsWith(pattern))) best = price;
   }
   return best;
 }

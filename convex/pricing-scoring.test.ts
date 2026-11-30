@@ -29,6 +29,13 @@ test("findPrice picks the longest matching prefix, case-insensitively", () => {
   assert.equal(findPrice("  gpt-4.1-nano ", SUGGESTED_PRICES)?.pattern, "gpt-4.1-nano");
 });
 
+test("findPrice matches gateway-prefixed model ids and still prefers the longest name", () => {
+  assert.equal(findPrice("openai/gpt-4o-mini", SUGGESTED_PRICES)?.pattern, "gpt-4o-mini");
+  assert.equal(findPrice("azure/openai/GPT-4.1-nano", SUGGESTED_PRICES)?.pattern, "gpt-4.1-nano");
+  assert.equal(findPrice("openai/gpt-4o", [price("openai/gpt-4o", 5, 5), price("gpt-4o", 1, 1)])?.inputPerM, 5);
+  assert.equal(findPrice("openai/", SUGGESTED_PRICES), null);
+});
+
 test("findPrice returns null for unknown or empty inputs", () => {
   assert.equal(findPrice("mystery", SUGGESTED_PRICES), null);
   assert.equal(findPrice(undefined, SUGGESTED_PRICES), null);

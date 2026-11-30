@@ -120,8 +120,9 @@ test("describeBreach words each metric and window", () => {
   const base = { name: "Rule", threshold: 3, windowMinutes: 60 };
   assert.equal(describeBreach({ ...base, metric: "failed_runs" }, 4), "Rule: 4 failed runs in the last hour (limit 3).");
   assert.equal(describeBreach({ ...base, metric: "cost_usd", windowMinutes: 1440 }, 1.5), "Rule: $1.50 spent in the last day (limit $3).");
-  assert.equal(describeBreach({ ...base, metric: "failed_runs", windowMinutes: 15 }, 1), "Rule: 1 failed runs in the last 15 min (limit 3).");
+  assert.equal(describeBreach({ ...base, metric: "failed_runs", windowMinutes: 15 }, 1), "Rule: 1 failed run in the last 15 min (limit 3).");
   assert.equal(describeBreach({ ...base, metric: "slow_p95_seconds" }, 12.5), "Rule: slowest 5% of runs took 12.5s (limit 3s).");
   assert.equal(describeBreach({ ...base, metric: "minutes_without_runs" }, 30), "Rule: no runs for 30 minutes (limit 3).");
+  assert.equal(describeBreach({ ...base, metric: "minutes_without_runs" }, 1), "Rule: no runs for 1 minute (limit 3).");
   assert.equal(describeBreach({ ...base, metric: "mystery" as never }, 9), "Rule: no runs for 9 minutes (limit 3).");
 });

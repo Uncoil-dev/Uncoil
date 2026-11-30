@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { answers } from "@/lib/answers";
-import { glossaryTerms } from "@/lib/glossary";
 import { productFeatureSlugs } from "@/lib/product-features";
 import { comparisons, integrationPages } from "@/lib/seo-pages";
 import { useCases } from "@/lib/use-cases";
@@ -138,7 +137,6 @@ describe("sitemap docs entries", () => {
       ...Object.keys(useCases).map((s) => `/use-cases/${s}`),
       ...integrationPages.map((p) => `/integrations/${p.slug}`),
       ...answers.map((a) => `/answers/${a.slug}`),
-      ...glossaryTerms.map((t) => `/glossary/${t.slug}`),
       ...comparisons.map((c) => `/compare/${c.slug}`),
       "/blog/live-post",
       "/changelog",
@@ -146,7 +144,7 @@ describe("sitemap docs entries", () => {
     ];
     for (const path of expected) expect(urls.has(origin + path), path).toBe(true);
 
-    for (const path of ["/classic", "/alternative", "/library", "/refer", "/blog/draft-post", "/blog/how-to-write-uncoil-blog-posts"]) {
+    for (const path of ["/glossary", "/classic", "/alternative", "/library", "/refer", "/blog/draft-post", "/blog/how-to-write-uncoil-blog-posts"]) {
       expect(urls.has(origin + path), path).toBe(false);
     }
   });

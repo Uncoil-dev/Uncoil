@@ -34,3 +34,9 @@ test("unknown values use the fallback", () => {
   assert.deepEqual(projectCreateError("oops"), { code: "", message: "Project creation failed." });
   assert.deepEqual(projectCreateError(null, "Nope"), { code: "", message: "Nope" });
 });
+
+test("project_limit errors carry a pricing hint and other codes do not", () => {
+  const limit = projectCreateError(new ConvexError({ code: "project_limit", message: "Project limit reached" }));
+  assert.deepEqual(limit.hint, { href: "/pricing", label: "See plans" });
+  assert.equal(projectCreateError(new ConvexError({ code: "LIMIT", message: "x" })).hint, undefined);
+});

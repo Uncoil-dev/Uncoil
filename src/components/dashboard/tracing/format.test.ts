@@ -17,6 +17,8 @@ import {
   stepRowLabel,
   stepKind,
   toCsv,
+  runsToCsv,
+  parseRunStatusFilter,
   traceRowLabel,
 } from "./format.ts";
 
@@ -38,6 +40,11 @@ test("formatDuration: picks the unit by magnitude", () => {
   assert.equal(formatDuration(5_400_000), "1h 30m");
   assert.equal(formatDuration(86_400_000), "1d 0h");
   assert.equal(formatDuration(90_000_000), "1d 1h");
+});
+
+test("formatDuration: values that round up to the next unit use that unit", () => {
+  assert.equal(formatDuration(999.6), "1.00 s");
+  assert.equal(formatDuration(59_960), "1m 0s");
 });
 
 test("formatDuration: very large values stay in days", () => {
@@ -128,7 +135,8 @@ test("stepRowLabel: names the step, its type, its status and when it ran for scr
 test("toCsv: quotes cells, escapes quotes and neutralises formulas", () => {
   assert.equal(toCsv(["a", "b"], [[1, "x,y"]]), '"a","b"\r\n"1","x,y"');
   assert.equal(toCsv(["h"], [['say "hi"']]), '"h"\r\n"say ""hi"""');
-  assert.equal(toCsv(["h"], [["=SUM(A1)"], ["+1"], ["-1"], ["@x"]]), '"h"\r\n"\'=SUM(A1)"\r\n"\'+1"\r\n"\'-1"\r\n"\'@x"');
+  assert.equal(toCsv(["h"], [["=SUM(A1)"], ["+cmd"], ["-1+2"], ["@x"]]), '"h"\r\n"\'=SUM(A1)"\r\n"\'+cmd"\r\n"\'-1+2"\r\n"\'@x"');
+  assert.equal(toCsv(["h"], [[-0.5], ["-3"], ["-1.5e-3"]]), '"h"\r\n"-0.5"\r\n"-3"\r\n"-1.5e-3"');
   assert.equal(toCsv(["h"], []), '"h"');
 });
 
@@ -141,6 +149,10 @@ test("parsePayload: JSON, double-encoded JSON, plain text and empty", () => {
   assert.equal(parsePayload(undefined), "");
 });
 
+test("parsePayload: whitespace-only input counts as empty", () => {
+  assert.equal(parsePayload("  \n\t"), "");
+});
+
 test("chatMessages: recognises message arrays and rejects other shapes", () => {
   assert.deepEqual(chatMessages([{ role: "user", content: "hi" }]), [{ role: "user", content: "hi" }]);
   assert.deepEqual(chatMessages({ messages: [{ role: "assistant", content: [{ text: "a" }, { text: "b" }] }] }), [{ role: "assistant", content: "a\nb" }]);
@@ -149,6 +161,15 @@ test("chatMessages: recognises message arrays and rejects other shapes", () => {
   assert.equal(chatMessages([{ content: "no role" }]), null);
   assert.equal(chatMessages("text"), null);
   assert.equal(chatMessages(null), null);
+});
+
+test("chatMessages: image parts show an [image] marker instead of an empty message or base64 data", () => {
+  const data = "A".repeat(5000);
+  const messages = chatMessages([
+    { role: "user", content: [{ type: "text", text: "what is this?" }, { type: "image_url", image_url: { url: `data:image/png;base64,${data}` } }] },
+    { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data } }] },
+  ]);
+  assert.deepEqual(messages, [{ role: "user", content: "what is this?\n[image]" }, { role: "user", content: "[image]" }]);
 });
 
 test("previewText: last chat message, collapsed whitespace, 160 char cap", () => {
@@ -204,4 +225,21 @@ test("chatMessages: shows OpenAI tool calls and Anthropic tool_use / tool_result
     { role: "assistant", content: "Looking\ntool_use search({\"q\":\"x\"})" },
     { role: "user", content: "tool_result: found" },
   ]);
+});
+
+test("runsToCsv neutralises formula-like run values", () => {
+  const csv = runsToCsv([
+    { runId: '=HYPERLINK("x")', status: "error", primaryModel: "@gpt", sessionId: null, spanCount: 2, totalCostUsd: 0.5, startedAt: "2026-01-01" },
+  ]);
+  const [header, row] = csv.split("\r\n");
+  assert.equal(header, '"run_id","status","model","session_id","spans","cost_usd","started_at"');
+  assert.ok(row.startsWith(`"'=HYPERLINK(""x"")"`));
+  assert.ok(row.includes(`"'@gpt"`));
+});
+
+test("parseRunStatusFilter accepts run statuses and falls back to all for anything else", () => {
+  assert.equal(parseRunStatusFilter("failed"), "failed");
+  assert.equal(parseRunStatusFilter("running"), "running");
+  assert.equal(parseRunStatusFilter("bogus"), "all");
+  assert.equal(parseRunStatusFilter(null), "all");
 });

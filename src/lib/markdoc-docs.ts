@@ -90,6 +90,8 @@ export function getDocs() {
   return cache;
 }
 export function getDoc(slug: string) { return getDocs().find((doc) => doc.slug === slug) ?? null; }
+/** Resolves a catch-all route's segments; only a single segment names a doc, so /docs/<slug>/anything is a 404. */
+export function getDocBySegments(segments: string[] | undefined) { return segments?.length === 1 ? getDoc(segments[0]) : null; }
 export function getPublicDocs() { return getDocs().filter((doc) => !doc.noindex); }
 export function getDocMarkdown(slug: string) { const doc = getDoc(slug); return doc && !doc.noindex ? `# ${doc.title}\n\n${doc.description}\n\n${doc.body}` : null; }
 export function getDocsMarkdownIndex() { return `# Uncoil Documentation\n\n${getPublicDocs().map((doc) => `- [${doc.title}](${doc.canonicalUrl}.md): ${doc.description}`).join("\n")}\n`; }

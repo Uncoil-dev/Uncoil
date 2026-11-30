@@ -10,19 +10,19 @@ import { ReadPlayhead } from "@/components/reading/read-playhead";
 import { LegalToc } from "@/components/reading/legal-toc";
 import { NewsletterPanel } from "@/components/marketing/newsletter-panel";
 import { MarkdocDoc } from "@/components/docs/markdoc-doc";
-import { getDoc, getDocs, getDocMarkdown } from "@/lib/markdoc-docs";
+import { getDocBySegments, getDocs, getDocMarkdown } from "@/lib/markdoc-docs";
 
 export function generateStaticParams() {
   return getDocs().map((doc) => ({ slug: [doc.slug] }));
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string[] }> }): Promise<Metadata> {
-  const doc = getDoc((await params).slug?.[0] ?? "");
+  const doc = getDocBySegments((await params).slug);
   return doc ? pageMetadata({ title: doc.title, description: doc.description, path: `/docs/${doc.slug}` }) : {};
 }
 
 export default async function DocsArticlePage({ params }: { params: Promise<{ slug: string[] }> }) {
-  const doc = getDoc((await params).slug?.[0] ?? "");
+  const doc = getDocBySegments((await params).slug);
   if (!doc) notFound();
 
   const docs = getDocs();

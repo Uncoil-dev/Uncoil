@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveCaptureContent, stripFeedbackContent, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./login";
+import { readEnv, workingDirectory } from "./env";
 
 export interface UncoilConfig {
   apiKey?: string;
@@ -177,7 +178,7 @@ export interface OrchestrateOptions<T> {
 const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient }>();
 
 export function currentRunId() {
-  return stepContext.getStore()?.runId || (process.env.UNCOIL_CURRENT_RUN_ID ?? process.env.TRACIFY_CURRENT_RUN_ID) || 'unknown';
+  return stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
 }
 
 export function currentTraceContext() { return stepContext.getStore(); }
@@ -364,8 +365,9 @@ export class UncoilClient {
   private pending = new Set<Promise<unknown>>();
 
   constructor(config: UncoilConfig = {}) {
-    if (!config.apiKey && !(process.env.UNCOIL_API_KEY || process.env.TRACIFY_API_KEY)) loadUncoilEnv(process.cwd());
-    this.apiKey = (config.apiKey || (process.env.UNCOIL_API_KEY || process.env.TRACIFY_API_KEY) || '').trim();
+    const cwd = workingDirectory();
+    if (!config.apiKey && !(readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) && cwd) loadUncoilEnv(cwd);
+    this.apiKey = (config.apiKey || (readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) || '').trim();
     this.onError = config.onError;
     this.captureContent = resolveCaptureContent(config.captureContent);
     if (config.sampleRate !== undefined && !(typeof config.sampleRate === "number" && Number.isFinite(config.sampleRate) && config.sampleRate >= 0 && config.sampleRate <= 1)) {
@@ -382,8 +384,8 @@ export class UncoilClient {
     }
     // With no region set, the key's own region picks the host, so a US key works without extra config.
     const keyRegion = apiKeyRegion(this.apiKey);
-    const configuredRegion = config.region ?? parseRegion((process.env.UNCOIL_REGION ?? process.env.TRACIFY_REGION)) ?? keyRegion ?? "eu";
-    this.host = (config.host?.trim() || (process.env.UNCOIL_HOST ?? process.env.TRACIFY_HOST)?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]).replace(/\/+$/, '');
+    const configuredRegion = config.region ?? parseRegion((readEnv('UNCOIL_REGION') ?? readEnv('TRACIFY_REGION'))) ?? keyRegion ?? "eu";
+    this.host = (config.host?.trim() || (readEnv('UNCOIL_HOST') ?? readEnv('TRACIFY_HOST'))?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]).replace(/\/+$/, '');
     const selectedHostRegion = Object.entries(UNCOIL_REGION_HOSTS).find(([, host]) => host === this.host)?.[0] as UncoilRegion | undefined;
     if (keyRegion && selectedHostRegion && keyRegion !== selectedHostRegion) {
       throw new UncoilError("region_mismatch", `Uncoil API key region mismatch: this key belongs to ${keyRegion.toUpperCase()}, but the client is configured for ${selectedHostRegion.toUpperCase()}.`, `Set region: "${keyRegion}" (or UNCOIL_REGION=${keyRegion}), or create a key in the ${selectedHostRegion.toUpperCase()} region.`);
@@ -395,7 +397,7 @@ export class UncoilClient {
     this.sessionId = config.sessionId;
     this.endUserId = config.endUserId;
     this.tags = config.tags;
-    this.failureLinks = config.failureLinks ?? (process.env.NODE_ENV !== 'production' && config.environment !== 'production');
+    this.failureLinks = config.failureLinks ?? (readEnv('NODE_ENV') !== 'production' && config.environment !== 'production');
     let validHost = false;
     try { validHost = ['http:', 'https:'].includes(new URL(this.host).protocol); } catch { /* handled below */ }
     if (!validHost) {
@@ -426,7 +428,7 @@ export class UncoilClient {
   /** Prints where a run failed, with a link to it when the project is known. Internal: called by root steps. */
   announceFailedRun(runId: string, stepName: string) {
     if (!this.failureLinks || !this.apiKey) return;
-    const project = this.projectId || (process.env.UNCOIL_PROJECT_ID ?? '').trim();
+    const project = this.projectId || (readEnv('UNCOIL_PROJECT_ID') ?? '').trim();
     const where = project ? ` -> ${this.host}/dashboard/${encodeURIComponent(project)}/tracing/${encodeURIComponent(runId)}` : ` (run ${runId})`;
     console.warn(`Uncoil: run failed at step "${stepName}"${where}`);
   }
@@ -610,7 +612,7 @@ export class UncoilClient {
 
   async orchestrate<T>(options: OrchestrateOptions<T>): Promise<T> {
     const { policy, call, model, input, calculateCost, runId: explicitRunId } = options;
-    const runId = explicitRunId || stepContext.getStore()?.runId || (process.env.UNCOIL_CURRENT_RUN_ID ?? process.env.TRACIFY_CURRENT_RUN_ID) || createId();
+    const runId = explicitRunId || stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || createId();
     const allModels = [model, ...policy.fallbackChain.filter((m) => m !== model)];
 
     let lastError: unknown = null;

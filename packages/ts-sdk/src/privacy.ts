@@ -3,13 +3,14 @@
  * With content capture off, spans keep names, timings, token counts, cost, status and the error type;
  * prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text are left out. Metadata you attach yourself is still sent.
  */
+import { readEnv } from "./env";
 
 const FALSE_VALUES = new Set(["false", "0", "no", "off"]);
 
 /** An explicit option wins; otherwise UNCOIL_CAPTURE_CONTENT decides. Unset or unknown values capture. */
 export function resolveCaptureContent(option?: boolean): boolean {
   if (option !== undefined) return option;
-  return !FALSE_VALUES.has((process.env.UNCOIL_CAPTURE_CONTENT ?? "").trim().toLowerCase());
+  return !FALSE_VALUES.has((readEnv("UNCOIL_CAPTURE_CONTENT") ?? "").trim().toLowerCase());
 }
 
 /** Return the span without message text. Ingestion needs input or output present, so both stay as empty strings. */

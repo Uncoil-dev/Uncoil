@@ -14,6 +14,13 @@ for (const dir of ["onboarding", "dashboard", "(auth)", "cloud", "forgot-passwor
   });
 }
 
+// Unknown public URLs (docs, blog, product, use-case slugs) render the root not-found page.
+test("the root not-found page is noindex and links public visitors to docs and blog", () => {
+  const page = read(`${app}/not-found.tsx`);
+  assert.match(page, /\.\.\.noIndex\b/);
+  for (const href of ["/", "/docs", "/blog"]) assert.ok(page.includes(`href="${href}"`), href);
+});
+
 // Thin utility pages that are reachable but should not rank.
 test("refer page is noindex", () => assert.match(read(`${app}/refer/page.tsx`), /\.\.\.noIndex\b/));
 

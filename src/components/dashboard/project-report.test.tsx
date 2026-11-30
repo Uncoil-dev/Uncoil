@@ -22,7 +22,7 @@ vi.mock("@/hooks/use-project-stats", () => ({
   useProjectStats: () => statsResult,
 }));
 
-import { ProjectReport } from "./project-report";
+import { ProjectReport, formatReportPeriod } from "./project-report";
 
 describe("ProjectReport", () => {
   beforeEach(() => {
@@ -35,6 +35,11 @@ describe("ProjectReport", () => {
     renderToStaticMarkup(createElement(ProjectReport, { projectId: "p1" }));
     const summary = queries.find((q) => q.name === "summary");
     expect(summary?.args).toMatchObject({ projectId: "p1", days: 30 });
+  });
+
+  it("labels the 30 day window the report covers with its start and end dates", () => {
+    const now = new Date(2026, 10, 30, 12);
+    expect(formatReportPeriod(now, 30)).toBe("Oct 31, 2026 - Nov 30, 2026");
   });
 
   it("formats span counts with separators and a singular form", () => {

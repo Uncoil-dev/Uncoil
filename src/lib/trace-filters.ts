@@ -42,6 +42,17 @@ export function facetValues(raw: string | null) {
   return values.length ? [...new Set(values)].slice(0, 50) : undefined;
 }
 
+/** Names the first status or numeric parameter that is present but unusable, so a route can answer 400 instead of silently listing something else. */
+export function invalidTraceParam(searchParams: URLSearchParams): string | null {
+  const status = searchParams.get("status");
+  if (status !== null && status !== "" && status !== "all" && status !== "error" && status !== "healthy") return "status";
+  for (const key of ["from", "to", "page", "pageSize"]) {
+    const value = searchParams.get(key);
+    if (value !== null && value !== "" && optionalNumber(value) === undefined) return key;
+  }
+  return null;
+}
+
 export function parseTraceFilters(searchParams: URLSearchParams, now = Date.now()): TraceListFilters {
   const toMs = Math.min(optionalNumber(searchParams.get("to")) ?? now, now);
   const fromMs = Math.max(optionalNumber(searchParams.get("from")) ?? toMs - 24 * 60 * 60 * 1000, toMs - MAX_RANGE_MS);

@@ -554,6 +554,72 @@ reply = openrouter.chat.completions.create(
     ],
   },
   {
+    slug: "perplexity",
+    name: "Perplexity",
+    title: "Trace Perplexity API calls",
+    description: "Monitor Perplexity API requests in Uncoil: model, tokens, latency and errors, with the OpenAI client in Python or TypeScript.",
+    answer: "To trace Perplexity with Uncoil, point the OpenAI client at Perplexity's base URL and wrap it with the Uncoil SDK. Each request is recorded with the model, tokens, latency and any error.",
+    captures: ["The Perplexity model name", "Token usage and latency", "Provider errors and rate limits", "Calls grouped into the agent run"],
+    language: "typescript",
+    code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const perplexity = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.PERPLEXITY_API_KEY,
+    baseURL: "https://api.perplexity.ai",
+  }),
+);
+
+const reply = await perplexity.chat.completions.create({
+  model: "sonar",
+  messages: [{ role: "user", content: "Hello" }],
+});`,
+    steps: [
+      { title: "Install", body: "Perplexity's API works with the OpenAI library.", language: "bash", code: `npm install @uncoil.dev/sdk openai` },
+      KEY_STEP,
+      { title: "Wrap the client", body: "Set Perplexity's base URL and your Perplexity key, then wrap the client.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const perplexity = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.PERPLEXITY_API_KEY,
+    baseURL: "https://api.perplexity.ai",
+  }),
+);
+
+const reply = await perplexity.chat.completions.create({
+  model: "sonar",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      { title: "Or in Python", body: "The same two lines in Python.", language: "python", code: `import os
+import uncoil
+from openai import OpenAI
+
+perplexity = uncoil.wrap_openai(OpenAI(
+    api_key=os.environ["PERPLEXITY_API_KEY"],
+    base_url="https://api.perplexity.ai",
+))
+
+reply = perplexity.chat.completions.create(
+    model="sonar",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      verify("Your Perplexity call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      { title: "Check the model name", body: "The model name is recorded exactly as you send it, so you can see which Perplexity model answered each call in the run." },
+      COST_NOTE,
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("Perplexity"),
+      { q: "Does streaming work?", a: "Yes. The wrapper records streamed responses, and the stream reaches your code unchanged." },
+      { q: "Will rate-limit errors show up?", a: "Yes. An error from Perplexity is recorded on the call and raised again, so you can see when it happened." },
+    ],
+  },
+  {
     slug: "deepseek",
     name: "DeepSeek",
     title: "Trace DeepSeek API calls",

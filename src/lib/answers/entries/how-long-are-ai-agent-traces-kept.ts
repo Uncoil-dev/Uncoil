@@ -18,7 +18,7 @@ export const traceRetention: Answer = {
     { heading: "Keep what matters", body: "Download a project's data as JSON before it ages out, or, on Pro and Team, add important runs to a dataset for tests." },
     { heading: "Choosing a window", body: "A month of history covers most debugging and release comparisons. Keep less if your traces hold personal data you do not need." },
   ],
-  link: { href: "/security#deletion", label: "How deletion works" },
+  link: { href: "/security", label: "How deletion works" },
   related: [
     { href: "/pricing", label: "Pricing" },
     { href: "/docs/export", label: "Export docs" },

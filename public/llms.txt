@@ -65,8 +65,8 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Discounts](https://www.uncoil.dev/startups): Reduced-price plans for early startups, students and educators, and open-source projects.
 - [Agent health report](https://www.uncoil.dev/health-report): One-off paid report on an AI agent's cost, errors and slow steps, built from a file of runs.
 - [Integrations directory](https://www.uncoil.dev/integrations): Available and planned integrations, with status shown on the page.
-- [Security](https://www.uncoil.dev/security): Data handling, security controls, and compliance posture.
-- [Status](https://www.uncoil.dev/status): Current service status.
+- [Security](https://www.uncoil.dev/security): Encryption, project isolation, where each kind of data is stored, redaction, deletion and how to report a vulnerability.
+- [Status](https://www.uncoil.dev/status): Live health check of the EU cloud, run from your browser, and how to report an incident. Automated uptime history is not public yet.
 - [Roadmap](https://www.uncoil.dev/roadmap): Public product direction; roadmap entries are not availability commitments.
 
 ## Guides
@@ -82,6 +82,6 @@ Use the documentation for implementation details and the blog for explanatory gu
 ## Optional
 
 - [Changelog](https://www.uncoil.dev/changelog): Product updates and release notes.
-- [Contact](https://www.uncoil.dev/contact): Sales and general contact options.
+- [Contact](https://www.uncoil.dev/contact): Fit call, enterprise and security contact by email.
 - [Privacy](https://www.uncoil.dev/privacy): Privacy policy.
 - [Terms](https://www.uncoil.dev/terms): Terms of service.

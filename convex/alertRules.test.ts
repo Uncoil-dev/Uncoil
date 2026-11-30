@@ -7,7 +7,7 @@ const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
   const t = convexTest(schema, modules);
-  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" }));
   return { t, projectId, owner: t.withIdentity({ subject: "owner", orgId: "org" }), outsider: t.withIdentity({ subject: "outsider", orgId: "other" }) };
 }
 
@@ -171,4 +171,16 @@ test("the alert email links to the project's alerts page in both bodies", () => 
   expect(body.text).toContain("/dashboard/proj123/alerts");
   expect(body.html).toContain('href="https://www.uncoil.dev/dashboard/proj123/alerts"');
   expect(body.html).toContain("&lt;b&gt;");
+});
+
+test("pausing a firing rule resolves its open alerts", async () => {
+  const { t, projectId, owner } = await setup();
+  const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
+  await addRuns(t, projectId as never, "failed", 3);
+  await t.mutation(internal.alertRules.evaluate, { ruleId });
+  await owner.mutation(api.alertRules.setEnabled, { ruleId, enabled: false });
+  const alerts = await t.run((ctx) => ctx.db.query("alerts").collect());
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0].state).toBe("resolved");
+  expect(alerts[0].resolvedAt).toBeTypeOf("number");
 });

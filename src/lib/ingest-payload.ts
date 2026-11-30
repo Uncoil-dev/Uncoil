@@ -35,6 +35,8 @@ export type SpanPayload = {
   promptVersionId?: string;
 };
 
+const MAX_ID_LENGTH = 200;
+
 function isIsoString(value: string) {
   return !Number.isNaN(Date.parse(value));
 }
@@ -47,8 +49,14 @@ export function validatePayload(body: Record<string, unknown>):
   if (typeof body.spanId !== "string") {
     return { ok: false, error: "spanId must be a string" };
   }
+  if (body.spanId.length < 1 || body.spanId.length > MAX_ID_LENGTH) {
+    return { ok: false, error: `spanId must be 1 to ${MAX_ID_LENGTH} characters` };
+  }
   if (typeof body.runId !== "string") {
     return { ok: false, error: "runId must be a string" };
+  }
+  if (body.runId.length < 1 || body.runId.length > MAX_ID_LENGTH) {
+    return { ok: false, error: `runId must be 1 to ${MAX_ID_LENGTH} characters` };
   }
   if (typeof body.spanType !== "string") {
     return { ok: false, error: "spanType must be a string" };
@@ -74,6 +82,9 @@ export function validatePayload(body: Record<string, unknown>):
   }
   if (body.parentSpanId !== undefined && typeof body.parentSpanId !== "string") {
     return { ok: false, error: "parentSpanId must be a string" };
+  }
+  if (typeof body.parentSpanId === "string" && body.parentSpanId.length > MAX_ID_LENGTH) {
+    return { ok: false, error: `parentSpanId must be at most ${MAX_ID_LENGTH} characters` };
   }
   for (const key of ["sessionId", "endUserId", "environment", "release", "traceName"] as const) {
     if (body[key] !== undefined && typeof body[key] !== "string") {

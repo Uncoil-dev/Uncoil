@@ -74,9 +74,10 @@ export const upsertFromSpan = mutation({
     }
 
     const terminal = ["completed", "failed", "cancelled"] as const;
-    const nextStatus = terminal.includes(existing.latestStatus as typeof terminal[number])
-      ? existing.latestStatus
-      : args.status;
+    // A session spans many runs, so a later failure must show even after an earlier run finished.
+    const nextStatus = args.status === "failed" || !terminal.includes(existing.latestStatus as typeof terminal[number])
+      ? args.status
+      : existing.latestStatus;
     await ctx.db.patch(existing._id, {
       endUserId: existing.endUserId ?? args.endUserId,
       environment: existing.environment ?? args.environment,

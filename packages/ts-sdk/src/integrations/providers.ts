@@ -6,6 +6,33 @@ import {
 export type { IntegrationOptions } from "./observation";
 type Value = Record<string, any>; // Provider objects vary across official SDK versions; wrappers retain the caller's generic type.
 const wrapped = new WeakSet<object>();
+const toolBlockSlots = new WeakMap<object, Map<number, number>>();
+// Anthropic tool_use blocks arrive whole in a reply and in pieces (start, then input_json_delta) in a stream.
+function captureAnthropicTools(obs: Observation, value: Value, result: Value) {
+  const add = (call: Value) => {
+    const calls: Value[] = [...(obs.data.metadata?.toolCalls ?? [])];
+    calls.push(call);
+    obs.data.metadata = { ...obs.data.metadata, toolCalls: calls };
+    return calls.length - 1;
+  };
+  if (Array.isArray(result.content))
+    for (const block of result.content)
+      if (block?.type === "tool_use")
+        add({ id: block.id, name: block.name, arguments: JSON.stringify(block.input ?? {}).slice(0, 10000) });
+  if (value.type === "content_block_start" && value.content_block?.type === "tool_use") {
+    obs.token();
+    const slots = toolBlockSlots.get(obs) ?? new Map<number, number>();
+    toolBlockSlots.set(obs, slots);
+    slots.set(value.index, add({ id: value.content_block.id, name: value.content_block.name, arguments: "" }));
+  }
+  if (value.type === "content_block_delta" && value.delta?.type === "input_json_delta") {
+    const slot = toolBlockSlots.get(obs)?.get(value.index);
+    if (slot === undefined) return;
+    const calls: Value[] = [...(obs.data.metadata?.toolCalls ?? [])];
+    calls[slot] = { ...calls[slot], arguments: (calls[slot].arguments + (value.delta.partial_json ?? "")).slice(0, 10000) };
+    obs.data.metadata = { ...obs.data.metadata, toolCalls: calls };
+  }
+}
 /** `partial` is the text streamed so far, kept as the output when the stream reports a failure. */
 function capture(obs: Observation, value: Value, partial = "") {
   const result = value.response ?? value.message ?? value;
@@ -31,6 +58,7 @@ function capture(obs: Observation, value: Value, partial = "") {
     }
     obs.data.metadata = { ...obs.data.metadata, toolCalls: calls };
   }
+  captureAnthropicTools(obs, value, result);
   if (value.type === "message_start")
     obs.usage(value.message?.usage, value.message?.model);
   if (value.type === "message_delta" && value.usage)

@@ -20,6 +20,7 @@ register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { answers } = await import("./index.ts");
 const { coreAnswers } = await import("./core.ts");
+const { answerMetadata } = await import("./index.ts");
 const { plans } = await import("../pricing-plans.ts");
 const { FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS } = await import("../plan-limits.ts");
 
@@ -71,6 +72,20 @@ test("answers do not name Tinybird as a self-hosting service", () => {
   for (const a of answers) {
     const text = JSON.stringify(a);
     assert.ok(!/tinybird/i.test(text), `${a.slug} mentions Tinybird`);
+  }
+});
+
+test("answer meta descriptions end on a word boundary, not mid-word", () => {
+  for (const a of answers) {
+    const meta = answerMetadata(a);
+    const description = meta.description as string;
+    const body = description.replace(/…$/, "");
+    const [head] = body.endsWith(".") ? [body.slice(0, -1)] : [body];
+    const stem = a.answer.replace(/\s+/g, " ");
+    assert.ok(stem.startsWith(head.replace(/[.]$/, "")) || description.startsWith(stem), `${a.slug}: not a prefix of the answer`);
+    const next = stem.charAt(head.length);
+    assert.ok(next === "" || /[\s.,;:!?]/.test(next), `${a.slug}: cut mid-word: ${description.slice(-30)}`);
+    assert.equal(meta.openGraph?.url, `/answers/${a.slug}`);
   }
 });
 

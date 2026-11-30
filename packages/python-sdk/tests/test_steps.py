@@ -143,6 +143,20 @@ def test_last_run_id_names_the_run_a_traced_call_just_sent(client):
     assert asyncio.run(check()) == client.sent[-1]["runId"] != client.sent[0]["runId"]
 
 
+def test_last_run_id_names_the_outer_run_when_an_agent_calls_another(client):
+    @uncoil.trace_agent(client=client, name="helper")
+    def helper():
+        return "ok"
+
+    @uncoil.trace_agent(client=client, name="lead")
+    def lead():
+        return helper()
+
+    lead()
+    outer = next(span for span in client.sent if span["toolName"] == "lead")
+    assert uncoil.last_run_id() == outer["runId"]
+
+
 def _failure_lines(capsys, fail=True, **options):
     client = Recorder()
     client.project_id = "proj_1"
@@ -194,6 +208,17 @@ def test_bad_token_and_cost_values_are_omitted_without_raising(client):
     assert "outputTokens" not in step.fields and "costUsd" not in step.fields
     assert step.fields["inputTokens"] == 7
     assert [e.code for e in errors] == ["bad_number"]
+
+
+def test_public_entry_points_are_fully_annotated():
+    import inspect
+    names = ["span", "llm_call", "tool_call", "langgraph_callback", "init", "uninit", "wrap_openai", "wrap_anthropic"]
+    for name in names:
+        func = getattr(uncoil, name)
+        signature = inspect.signature(func)
+        assert signature.return_annotation is not inspect.Signature.empty, f"{name} has no return annotation"
+        for param in signature.parameters.values():
+            assert param.annotation is not inspect.Parameter.empty, f"{name}({param.name}) has no annotation"
 
 
 @pytest.mark.parametrize("exit_signal", [KeyboardInterrupt, GeneratorExit])

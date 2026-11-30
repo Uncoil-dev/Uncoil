@@ -305,8 +305,9 @@ export const recordFeedback = mutation({
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
     await assertRunInProject(ctx, args.projectId, args.traceId.trim());
     assertScoreValue(args.kind === "thumb" ? "boolean" : args.kind === "star" ? "numeric" : "text", args.value);
-    if (args.dedupeKey) {
-      const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
+    const dedupeKey = args.dedupeKey?.trim();
+    if (dedupeKey) {
+      const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
       if (existing) return existing._id;
     }
     const feedbackId = await ctx.db.insert("evaluationFeedback", { ...args, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, reason: args.reason?.trim() || undefined, comment: args.comment?.trim() || undefined, dedupeKey: args.dedupeKey?.trim() || undefined, createdAt: Date.now() });
@@ -325,8 +326,9 @@ export const recordApiFeedback = mutation({
     await assertRunInProject(ctx, args.projectId, args.traceId.trim());
     const dataType = args.dataType ?? (args.kind === "thumb" ? "boolean" : args.kind === "star" ? "numeric" : "text");
     assertScoreValue(dataType, args.value);
-    if (args.dedupeKey) {
-      const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
+    const dedupeKey = args.dedupeKey?.trim();
+    if (dedupeKey) {
+      const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
       if (existing) return existing._id;
     }
     const now = Date.now();

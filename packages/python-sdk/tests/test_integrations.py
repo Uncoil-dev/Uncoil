@@ -142,6 +142,15 @@ def test_anthropic_cache_reads_and_writes_are_counted():
     assert row['inputTokens']==58 and row['metadata']['usage']['input_tokens']==8
     raw.close()
 
+def test_wrapped_anthropic_with_raw_response_is_recorded_and_still_parses():
+    recorder=Recorder(); body=dict(MESSAGE,usage=dict(input_tokens=8,output_tokens=3,cache_read_input_tokens=30))
+    raw=Anthropic(api_key='test',http_client=httpx.Client(transport=transport(body)))
+    reply=uncoil.wrap_anthropic(raw,client=recorder).messages.with_raw_response.create(model='test-model',max_tokens=20,messages=[])
+    assert reply.parse().content[0].text=='hello'
+    row=llms(recorder)[0]
+    assert row['inputTokens']==38 and row['outputTokens']==3 and row['metadata']['finishReason']=='end_turn'
+    raw.close()
+
 def test_cut_off_answers_are_tagged_truncated():
     recorder=Recorder(); recorder.tags=['prod']
     chat=OpenAI(api_key='test',http_client=httpx.Client(transport=transport(dict(CHAT,choices=[dict(CHAT['choices'][0],finish_reason='length')]))))

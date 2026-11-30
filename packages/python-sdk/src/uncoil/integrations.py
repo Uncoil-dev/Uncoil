@@ -281,14 +281,14 @@ class _ClientProxy:
     def __getattr__(self, key):
         value = getattr(self._target, key)
         path = self._path + ("." if self._path else "") + key
-        allowed = ("chat.completions.create", "chat.completions.parse", "responses.create", "responses.parse", "embeddings.create") if self._provider == "openai" else ("messages.create", "messages.stream", "beta.messages.create", "beta.messages.stream")
+        allowed = ("chat.completions.create", "chat.completions.parse", "responses.create", "responses.parse", "embeddings.create", "chat.completions.with_raw_response.create", "responses.with_raw_response.create", "embeddings.with_raw_response.create") if self._provider == "openai" else ("messages.create", "messages.stream", "beta.messages.create", "beta.messages.stream", "messages.with_raw_response.create", "beta.messages.with_raw_response.create")
         if path in allowed and callable(value):
             def call(*args, **kwargs):
                 token = _inside_wrapped.set(True)
                 try: return _traced_call(self._provider, path, value, args, kwargs, self._options)
                 finally: _inside_wrapped.reset(token)
             return call
-        if path in ("chat", "chat.completions", "responses", "embeddings", "messages", "beta", "beta.messages"):
+        if path in ("chat", "chat.completions", "chat.completions.with_raw_response", "responses", "responses.with_raw_response", "embeddings", "embeddings.with_raw_response", "messages", "messages.with_raw_response", "beta", "beta.messages", "beta.messages.with_raw_response"):
             if path not in self._cache: self._cache[path] = _ClientProxy(value, self._provider, self._options, path, self._cache)
             return self._cache[path]
         return value

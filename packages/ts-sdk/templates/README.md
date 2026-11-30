@@ -48,4 +48,4 @@ Swap in the file name you copied. If your key is in `.env.local`, pass it along 
 
 ## 4. Find the trace
 
-Open your project in the dashboard and go to Runs. The OpenAI and Anthropic templates show up as a run named `weather-agent`, with the tool call and the model call inside it. The Vercel AI and LangGraph templates show up on the same page as soon as the script finishes.
+Open your project in the dashboard and open the Tracing page. The OpenAI and Anthropic templates show up as a run named `weather-agent`, with the tool call and the model call inside it. The Vercel AI and LangGraph templates show up on the same page as soon as the script finishes.

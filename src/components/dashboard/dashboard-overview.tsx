@@ -522,16 +522,18 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
               disabled={savingReview || !evidence.trim() || !nextAction.trim()}
               onClick={async () => {
                 if (!reviewRun) return;
+                const { runId } = reviewRun;
                 setSavingReview(true);
                 const error = await saveReview(() => createInvestigation({
                   projectId: projectId as Id<"projects">,
-                  traceId: reviewRun.runId,
+                  traceId: runId,
                   label: cause,
                   notes: `${evidence.trim()}\nNext action: ${nextAction.trim()}${owner.trim() ? `\nOwner: ${owner.trim()}` : ""}`,
                 }));
                 setSavingReview(false);
                 setReviewError(error);
-                if (!error) setReviewRun(null);
+                // Close only the dialog this save belongs to, in case another run's review was opened meanwhile.
+                if (!error) setReviewRun((current) => (current?.runId === runId ? null : current));
               }}
             >
               {savingReview ? "Saving..." : "Save review"}

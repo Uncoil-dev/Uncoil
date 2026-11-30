@@ -167,6 +167,17 @@ def test_status_codes_map_to_helpful_messages():
     assert [e.code for e in seen] == ["forbidden", "rate_limited", "server_error", "rejected"]
 
 
+def test_oversized_span_says_to_send_less_instead_of_updating_the_sdk():
+    seen = []
+    client = UncoilClient(api_key=KEY, on_error=seen.append)
+    client._check_response(413)
+    client._check_response(413)
+    assert [e.code for e in seen] == ["payload_too_large"]
+    assert "capture_content=False" in seen[0].hint
+    assert "Update the SDK" not in seen[0].hint
+    assert seen[0].status == 413
+
+
 def test_payment_required_is_reported_once_as_a_plan_limit():
     seen = []
     client = UncoilClient(api_key=KEY, on_error=seen.append)
@@ -368,6 +379,42 @@ def test_prompt_and_feedback_errors_say_how_to_fix_them(capsys):
     warning = capsys.readouterr().out
     assert "project_id=" in warning and "UncoilClient" in warning
     assert "dashboard URL" in warning and "project settings" in warning
+
+
+class _StubHttp:
+    def __init__(self, statuses):
+        self.statuses = list(statuses)
+        self.posts = 0
+
+    def post(self, url, headers=None, json=None):
+        self.posts += 1
+        response = FakeResponse(self.statuses.pop(0))
+        response.headers = {"Retry-After": "9"}
+        return response
+
+
+def _client_with(statuses, monkeypatch):
+    seen, waits = [], []
+    monkeypatch.setattr(uncoil.time, "sleep", waits.append)
+    client = UncoilClient(api_key=KEY, on_error=seen.append)
+    client._http = _StubHttp(statuses)
+    return client, seen, waits
+
+
+def test_span_is_retried_once_after_a_503(monkeypatch):
+    client, seen, waits = _client_with([503, 202], monkeypatch)
+    client._post_span({"spanId": "s1"})
+    assert client._http.posts == 2
+    assert seen == []
+    assert waits == [5.0]
+
+
+def test_two_503s_report_one_server_error_and_stop(monkeypatch):
+    client, seen, waits = _client_with([503, 503, 202], monkeypatch)
+    client._post_span({"spanId": "s1"})
+    assert client._http.posts == 2
+    assert [e.code for e in seen] == ["server_error"]
+    assert len(waits) == 1
 
 
 def test_negative_or_non_finite_numbers_are_cleaned_before_sending():

@@ -5,6 +5,7 @@ import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuildin
 import { slowestStep } from "@/lib/trace-critical-path";
 import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
+import { copyText } from "@/lib/clipboard";
 import { escapeSearch } from "./search-escape";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
@@ -47,9 +48,17 @@ function spanName(span: Span) {
   return span.toolName || span.modelId || span.traceName || span.spanType || "span";
 }
 
-export function TracePanel({ projectId, runId, summary, view, onView, onClose, onFilter, onStep, initialStepId, askQuestion }: {
+/** Copies text and flags success for a moment; a blocked clipboard leaves the flag untouched. */
+export async function copyWithFlag(text: string, setFlag: (on: boolean) => void) {
+  if (!(await copyText(text))) return false;
+  setFlag(true);
+  setTimeout(() => setFlag(false), 1200);
+  return true;
+}
+
+export function TracePanel({ projectId, runId, summary, view, onView, onClose, onFilter, onStep, hasPrev = true, hasNext = true, initialStepId, askQuestion }: {
   initialStepId?: string; askQuestion?: string; projectId: string; runId: string; summary: Summary; view: TraceView; onView: (view: TraceView) => void;
-  onClose: () => void; onFilter: (key: string, value: string) => void; onStep: (delta: number) => void;
+  onClose: () => void; onFilter: (key: string, value: string) => void; onStep: (delta: number) => void; hasPrev?: boolean; hasNext?: boolean;
 }) {
   const [spans, setSpans] = useState<Span[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -214,15 +223,15 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         <button type="button" onClick={() => setSide("ask")} className="h-7 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
         <ScoreRunButton projectId={projectId} traceId={runId} className={toolButton} />
         <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => { const url = new URL(window.location.href); url.searchParams.set("trace", runId); return url.toString(); }} />
-        <button type="button" onClick={downloadJson} disabled={!spans?.length} className={`${toolButton} disabled:opacity-40`}>JSON</button>
-        <button type="button" aria-label="Previous trace" onClick={() => onStep(-1)} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260]">↑</button>
-        <button type="button" aria-label="Next trace" onClick={() => onStep(1)} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260]">↓</button>
+        <button type="button" onClick={downloadJson} disabled={!spans?.length} aria-label="Download trace as JSON" className={`${toolButton} disabled:opacity-40`}>JSON</button>
+        <button type="button" aria-label="Previous trace" onClick={() => onStep(-1)} disabled={!hasPrev} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↑</button>
+        <button type="button" aria-label="Next trace" onClick={() => onStep(1)} disabled={!hasNext} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↓</button>
         <button type="button" aria-label="Close trace" onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded-md border border-[#262C35] hover:border-[#4A5260]">
           <svg aria-hidden="true" viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#1F242C] px-3 py-1.5 font-mono text-[11px] text-[#C9CED6]">
-        <button type="button" className="text-[#8B93A1] hover:text-white" onClick={() => { void navigator.clipboard?.writeText(runId); setCopied(true); setTimeout(() => setCopied(false), 1200); }}>
+        <button type="button" className="text-[#8B93A1] hover:text-white" onClick={() => void copyWithFlag(runId, setCopied)}>
           {copied ? "copied" : `${runId.slice(0, 16)}… copy`}
         </button>
         <span>{formatDuration(summary?.durationMs ?? totalMs)}</span>
@@ -403,7 +412,7 @@ function Payload({ title, value, raw, notRecorded }: { title: string; value?: st
     <section>
       <div className="mb-2 flex items-center justify-between gap-2">
         <h4 className="text-xs font-medium uppercase tracking-wide text-[#8B93A1]">{title}</h4>
-        {!empty ? <button type="button" onClick={() => { void navigator.clipboard?.writeText(typeof parsed === "string" ? parsed : JSON.stringify(parsed, null, 2)); setCopied(true); setTimeout(() => setCopied(false), 1200); }} className="text-xs text-[#8B93A1] hover:text-white" aria-label={`Copy ${title.toLowerCase()}`}>{copied ? "Copied" : "Copy"}</button> : null}
+        {!empty ? <button type="button" onClick={() => void copyWithFlag(typeof parsed === "string" ? parsed : JSON.stringify(parsed, null, 2), setCopied)} className="text-xs text-[#8B93A1] hover:text-white" aria-label={`Copy ${title.toLowerCase()}`}>{copied ? "Copied" : "Copy"}</button> : null}
       </div>
       {empty ? <p className="text-sm text-[#4A5260]">{notRecorded ? "Content not recorded" : "Nothing recorded"}</p> : messages ? (
         <div className="flex flex-col gap-2">

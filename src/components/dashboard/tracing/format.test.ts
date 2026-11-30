@@ -5,6 +5,7 @@ import {
   chatMessages,
   compactNumber,
   contentNotRecorded,
+  downloadBody,
   emptyTracesState,
   listPaging,
   formatCost,
@@ -66,6 +67,12 @@ test("formatCost: precision depends on magnitude", () => {
   assert.equal(formatCost(1), "$1.00");
   assert.equal(formatCost(12.5), "$12.50");
   assert.equal(formatCost(1_000_000), "$1000000.00");
+});
+
+test("formatCost: a nonzero cost below the display precision is not shown as zero", () => {
+  assert.equal(formatCost(0.000004), "<$0.00001");
+  assert.equal(formatCost(0.00004), "$0.00004");
+  assert.equal(formatCost(0.000005), "$0.00001");
 });
 
 test("compactNumber: small, zero, negative and large values", () => {
@@ -227,6 +234,19 @@ test("chatMessages: shows OpenAI tool calls and Anthropic tool_use / tool_result
   ]);
 });
 
+test("chatMessages: reads Gemini contents with text, functionCall and functionResponse parts", () => {
+  const gemini = chatMessages({ contents: [
+    { role: "user", parts: [{ text: "Weather?" }] },
+    { role: "model", parts: [{ functionCall: { name: "get_weather", args: { city: "Oslo" } } }, { functionCall: { name: "get_time", args: { tz: "CET" } } }] },
+    { parts: [{ functionResponse: { name: "get_weather", response: { temp: 3 } } }] },
+  ] });
+  assert.deepEqual(gemini, [
+    { role: "user", content: "Weather?" },
+    { role: "model", content: "tool_call get_weather({\"city\":\"Oslo\"})\ntool_call get_time({\"tz\":\"CET\"})" },
+    { role: "user", content: "tool_result get_weather: {\"temp\":3}" },
+  ]);
+});
+
 test("runsToCsv neutralises formula-like run values", () => {
   const csv = runsToCsv([
     { runId: '=HYPERLINK("x")', status: "error", primaryModel: "@gpt", sessionId: null, spanCount: 2, totalCostUsd: 0.5, startedAt: "2026-01-01" },
@@ -235,6 +255,12 @@ test("runsToCsv neutralises formula-like run values", () => {
   assert.equal(header, '"run_id","status","model","session_id","spans","cost_usd","started_at"');
   assert.ok(row.startsWith(`"'=HYPERLINK(""x"")"`));
   assert.ok(row.includes(`"'@gpt"`));
+});
+
+test("downloadBody: CSV gets one UTF-8 BOM, other types are untouched", () => {
+  assert.equal(downloadBody('"h"\r\n"日本語"', "text/csv;charset=utf-8"), '\uFEFF"h"\r\n"日本語"');
+  assert.equal(downloadBody("\uFEFFx", "text/csv"), "\uFEFFx");
+  assert.equal(downloadBody("{}", "application/json"), "{}");
 });
 
 test("parseRunStatusFilter accepts run statuses and falls back to all for anything else", () => {

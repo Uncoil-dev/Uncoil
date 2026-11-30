@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveCaptureContent, stripFeedbackContent, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
-import { loadUncoilEnv } from "./login";
+import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 
 export interface UncoilConfig {
@@ -136,6 +136,25 @@ export interface SpanData {
   payloadFormat?: string;
   createdAt?: string;
   promptVersionId?: string;
+}
+
+/** Options for `UncoilClient.feedback`. */
+export interface FeedbackOptions {
+  kind?: 'thumb' | 'star' | 'text';
+  spanId?: string;
+  reason?: string;
+  comment?: string;
+  endUserId?: string;
+  dedupeKey?: string;
+  projectId?: string;
+}
+
+/** Options for `UncoilClient.score`. */
+export interface ScoreOptions {
+  dataType?: 'numeric' | 'boolean' | 'categorical' | 'text';
+  spanId?: string;
+  comment?: string;
+  projectId?: string;
 }
 
 export interface PromptResolution {
@@ -306,6 +325,14 @@ const REQUEST_TIMEOUT_MS = 10_000;
 /** Most spans one client keeps in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
 export const MAX_IN_FLIGHT_SPANS = 1_000;
 
+/** Delay before the single ingest retry: Retry-After as seconds or an HTTP date, defaulting to 1s and capped at 5s. */
+function retryAfterMs(header: string | null): number {
+  const value = header?.trim();
+  let seconds = value ? Number(value) : NaN;
+  if (value && Number.isNaN(seconds)) seconds = (Date.parse(value) - Date.now()) / 1000;
+  return Math.min(Number.isFinite(seconds) ? Math.max(seconds, 0) : 1, 5) * 1000;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -364,7 +391,7 @@ async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise
  * Call it before a short script or serverless request handler returns.
  * Resolves to false if sends are still in flight after `timeoutMs`.
  */
-export function flush(timeoutMs = 5_000): Promise<boolean> {
+export function flush(timeoutMs = 10_000): Promise<boolean> {
   return waitFor(pendingSends, timeoutMs);
 }
 
@@ -415,20 +442,24 @@ export class UncoilClient {
     }
     // With no region set, the key's own region picks the host, so a US key works without extra config.
     const keyRegion = apiKeyRegion(this.apiKey);
-    const configuredRegion = config.region ?? parseRegion((readEnv('UNCOIL_REGION') ?? readEnv('TRACIFY_REGION'))) ?? keyRegion ?? "eu";
+    const requestedRegion = config.region ?? (readEnv('UNCOIL_REGION') ?? readEnv('TRACIFY_REGION'));
+    if (requestedRegion !== undefined && requestedRegion !== "" && parseRegion(requestedRegion) === undefined) {
+      throw new UncoilError("bad_region", `The region ${JSON.stringify(requestedRegion)} is not one Uncoil offers.`, 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them)');
+    }
+    const configuredRegion = parseRegion(requestedRegion) ?? keyRegion ?? "eu";
     this.host = (config.host?.trim() || (readEnv('UNCOIL_HOST') ?? readEnv('TRACIFY_HOST'))?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]).replace(/\/+$/, '');
     const selectedHostRegion = Object.entries(UNCOIL_REGION_HOSTS).find(([, host]) => host === this.host)?.[0] as UncoilRegion | undefined;
     if (keyRegion && selectedHostRegion && keyRegion !== selectedHostRegion) {
       throw new UncoilError("region_mismatch", `Uncoil API key region mismatch: this key belongs to ${keyRegion.toUpperCase()}, but the client is configured for ${selectedHostRegion.toUpperCase()}.`, `Set region: "${keyRegion}" (or UNCOIL_REGION=${keyRegion}), or create a key in the ${selectedHostRegion.toUpperCase()} region.`);
     }
-    this.projectId = config.projectId;
+    this.projectId = config.projectId?.trim() || (readEnv('UNCOIL_PROJECT_ID') ?? '').trim() || undefined;
     this.release = resolveRelease(config.release);
-    this.environment = config.environment;
+    this.environment = config.environment?.trim() || (readEnv('UNCOIL_ENVIRONMENT') ?? readEnv('TRACIFY_ENVIRONMENT'))?.trim() || undefined;
     this.deploymentId = config.deploymentId;
     this.sessionId = config.sessionId;
     this.endUserId = config.endUserId;
     this.tags = config.tags;
-    this.failureLinks = config.failureLinks ?? (readEnv('NODE_ENV') !== 'production' && config.environment !== 'production');
+    this.failureLinks = config.failureLinks ?? (readEnv('NODE_ENV') !== 'production' && this.environment?.toLowerCase() !== 'production');
     let validHost = false;
     try { validHost = ['http:', 'https:'].includes(new URL(this.host).protocol); } catch { /* handled below */ }
     if (!validHost) {
@@ -459,7 +490,7 @@ export class UncoilClient {
   /** Prints where a run failed, with a link to it when the project is known. Internal: called by root steps. */
   announceFailedRun(runId: string, stepName: string) {
     if (!this.failureLinks || !this.apiKey) return;
-    const project = this.projectId || (readEnv('UNCOIL_PROJECT_ID') ?? '').trim();
+    const project = this.projectId;
     const where = project ? ` -> ${this.host}/dashboard/${encodeURIComponent(project)}/tracing/${encodeURIComponent(runId)}` : ` (run ${runId})`;
     console.warn(`Uncoil: run failed at step "${stepName}"${where}`);
   }
@@ -556,11 +587,16 @@ export class UncoilClient {
         },
         body: JSON.stringify(span, safeReplacer()),
       });
-      const send = doFetch().then(async (response) => {
+      // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
+      const fetchOnce = () => doFetch().catch(async (err) => {
+        if (err?.name === "TimeoutError" || err?.name === "AbortError") throw err;
+        await sleep(1000);
+        return doFetch();
+      });
+      const send = fetchOnce().then(async (response) => {
         // A 503 means storage is briefly unavailable and the route asks for a retry; a 502 or 504 is a gateway hiccup in front of it. Try once more after Retry-After (at most 5s).
         if (response.status === 502 || response.status === 503 || response.status === 504) {
-          const retryAfter = Number(response.headers.get("Retry-After") ?? 1);
-          await sleep(Math.min(Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter : 1, 5) * 1000);
+          await sleep(retryAfterMs(response.headers.get("Retry-After")));
           response = await doFetch();
         }
         return this.checkIngestResponse(response);
@@ -577,7 +613,7 @@ export class UncoilClient {
    * Wait until the spans this client has sent have finished sending.
    * Resolves to false if sends are still in flight after `timeoutMs`.
    */
-  flush(timeoutMs = 5_000): Promise<boolean> {
+  flush(timeoutMs = 10_000): Promise<boolean> {
     return waitFor(this.pending, timeoutMs);
   }
 
@@ -612,15 +648,22 @@ export class UncoilClient {
     return this.captureContent ? body : stripFeedbackContent(body);
   }
 
+  /** Feedback needs a project id; say so once instead of silently dropping it. */
+  private hasProjectForFeedback(projectId?: string) {
+    if (projectId || this.projectId) return true;
+    this.report(new UncoilError("missing_project_id", "Feedback and scores were not sent because no project id is set.", "Pass { projectId } to the client or set the UNCOIL_PROJECT_ID environment variable. You can copy the project id from your project settings."));
+    return false;
+  }
+
   /** Attach end-user feedback to a trace or span. The request is fire-and-forget like span ingestion. */
-  feedback(traceId: string, value: boolean | number | string, options: { kind?: 'thumb' | 'star' | 'text'; spanId?: string; reason?: string; comment?: string; endUserId?: string; dedupeKey?: string; projectId?: string } = {}) {
-    if (!this.validScoreValue(value) || !this.apiKey || !(options.projectId || this.projectId)) return;
+  feedback(traceId: string, value: boolean | number | string, options: FeedbackOptions = {}) {
+    if (!this.validScoreValue(value) || !this.apiKey || !this.hasProjectForFeedback(options.projectId)) return;
     fetch(`${this.host}/api/feedback`, { method: 'POST', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(this.feedbackBody({ projectId: options.projectId || this.projectId, traceId, spanId: options.spanId, kind: options.kind || (typeof value === 'number' ? 'star' : typeof value === 'boolean' ? 'thumb' : 'text'), value, reason: options.reason, comment: options.comment, endUserId: options.endUserId, dedupeKey: options.dedupeKey })) }).catch((error) => this.report(new UncoilError("feedback_failed", `Could not record feedback (${error?.message ?? error}).`, "Check your internet connection and the host setting. Your app keeps running; this feedback is dropped.")));
   }
 
   /** Attach a typed score to a trace or span through the feedback API. */
-  score(traceId: string, name: string, value: boolean | number | string, options: { dataType?: 'numeric' | 'boolean' | 'categorical' | 'text'; spanId?: string; comment?: string; projectId?: string } = {}) {
-    if (!this.validScoreValue(value) || !this.apiKey || !(options.projectId || this.projectId)) return;
+  score(traceId: string, name: string, value: boolean | number | string, options: ScoreOptions = {}) {
+    if (!this.validScoreValue(value) || !this.apiKey || !this.hasProjectForFeedback(options.projectId)) return;
     fetch(`${this.host}/api/feedback`, { method: 'POST', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(this.feedbackBody({ projectId: options.projectId || this.projectId, traceId, spanId: options.spanId, kind: 'text', name, value, dataType: options.dataType, comment: options.comment })) }).catch((error) => this.report(new UncoilError("score_failed", `Could not record score (${error?.message ?? error}).`, "Check your internet connection and the host setting. Your app keeps running; this score is dropped.")));
   }
 
@@ -933,7 +976,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       } : {}),
     });
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.traceName, client: options.client ?? parent?.client }, async () => {
+  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client }, async () => {
     try {
       const result = await fn(step);
       if (step.output === undefined) step.setOutput(result);

@@ -81,7 +81,7 @@ export function SectionLibrary() {
                 section, or assemble a recommended homepage narrative.
               </p>
               <Link
-                href="/alternative"
+                href="/admin/composer/preview"
                 className="mt-6 inline-flex items-center gap-2 border-b border-[#f4d44d] pb-1 font-mono text-[9px] uppercase tracking-[0.13em] text-[#f4d44d] hover:text-white"
               >
                 Open curated alternative <ArrowUpRight className="size-3" />

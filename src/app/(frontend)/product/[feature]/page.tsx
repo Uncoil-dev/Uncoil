@@ -7,7 +7,7 @@ import { ArrowRight } from "lucide-react";
 import { Fragment } from "react";
 import { FutureAction, FutureBand, FuturePage } from "@/components/marketing/future19-page";
 import { ProductPage, type ProductSlug } from "@/components/marketing/pages/product-page";
-import { productFeatureSlugs, type ProductFeatureSlug } from "@/lib/product-features";
+import { isProductFeatureSlug, productFeatureSlugs, type ProductFeatureSlug } from "@/lib/product-features";
 
 type Detail = { title: string; body: string };
 type FaqItem = { q: string; a: string };
@@ -280,7 +280,7 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: Promise<{ feature: string }> }): Promise<Metadata> {
   const { feature } = await params;
-  const page = productFeatures[feature as Feature];
+  const page = isProductFeatureSlug(feature) ? productFeatures[feature as Feature] : undefined;
   const seoTitles: Partial<Record<string, string>> = { "trace-viewer": "AI agent trace viewer: spans, tool calls and cost" };
   return page ? pageMetadata({ title: seoTitles[feature] ?? page.title, description: page.description, path: `/product/${feature}` }) : { title: "Product" };
 }
@@ -377,7 +377,7 @@ function Workflow({ page }: { page: FeaturePage }) {
 
 export default async function ProductFeaturePage({ params }: { params: Promise<{ feature: string }> }) {
   const { feature } = await params;
-  const page = productFeatures[feature as Feature];
+  const page = isProductFeatureSlug(feature) ? productFeatures[feature as Feature] : undefined;
   if (!page) notFound();
   if (isNewProductPage(feature)) {
     return <main className="overflow-x-clip bg-[#090909]"><ProductBreadcrumb title={page.title} slug={feature} /><ProductSchema title={page.title} description={page.description} slug={feature} /><ProductFaqSchema faq={page.faq} /><ProductPage slug={feature} page={page} /></main>;

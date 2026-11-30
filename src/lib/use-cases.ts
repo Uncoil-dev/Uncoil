@@ -20,3 +20,8 @@ export const useCases = {
 } as const;
 
 export type UseCaseSlug = keyof typeof useCases;
+
+/** Looks up a use case by URL slug. Inherited object keys such as "constructor" are not slugs. */
+export function getUseCase(slug: string) {
+  return Object.hasOwn(useCases, slug) ? useCases[slug as UseCaseSlug] : undefined;
+}

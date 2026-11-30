@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { useCases } from "./use-cases.ts";
+import { getUseCase, useCases } from "./use-cases.ts";
 
 const entries = Object.entries(useCases);
 
@@ -32,6 +32,11 @@ test("every footer use case link points to a page that exists", () => {
   // The footer lists its use case links as double-quoted literals; fail loudly if that changes so this check never passes on zero links.
   assert.ok(linked.length > 0, "no use case links found in the footer");
   for (const slug of linked) assert.ok(slug in useCases, `footer links to missing use case: ${slug}`);
+});
+
+test("getUseCase returns undefined for slugs that are not use cases, including inherited object keys", () => {
+  assert.equal(getUseCase("research"), useCases.research);
+  for (const slug of ["constructor", "toString", "__proto__", "hasOwnProperty", "missing"]) assert.equal(getUseCase(slug), undefined, slug);
 });
 
 test("the use case page emits one breadcrumb trail ending at the use case title", () => {

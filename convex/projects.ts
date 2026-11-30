@@ -1,5 +1,6 @@
 import { planRetentionDays } from "../src/lib/retention";
 import { FREE_MAX_PROJECTS } from "../src/lib/free-plan-limits";
+import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
 import { action, mutation, query } from "./_generated/server";
@@ -51,17 +52,6 @@ function randomHex(bytes = 16) {
   const values = new Uint8Array(bytes);
   crypto.getRandomValues(values);
   return toHex(values.buffer);
-}
-
-function slugify(name: string) {
-  const slug = name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-
-  return slug || "project";
 }
 
 function getOrgId(identity: unknown) {
@@ -384,7 +374,7 @@ export async function insertProjectWithKey(
   }
 
   const clerkOrgId = getOrgId(identity);
-  const slug = `${slugify(name)}-${randomHex(3)}`;
+  const slug = `${projectSlugBase(name)}-${randomHex(3)}`;
   const prefix = apiKeyPrefix();
   const plaintextApiKey = `${prefix}${randomHex(16)}`;
   const apiKeyHash = await hmacSha256(plaintextApiKey);
@@ -529,7 +519,7 @@ export const createProjectForUser = mutation({
       throw new Error("Project name is required");
     }
 
-    const slug = `${slugify(name)}-${randomHex(3)}`;
+    const slug = `${projectSlugBase(name)}-${randomHex(3)}`;
     const prefix = apiKeyPrefix();
     const plaintextApiKey = `${prefix}${randomHex(16)}`;
     const apiKeyHash = await hmacSha256(plaintextApiKey);

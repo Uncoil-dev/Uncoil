@@ -152,6 +152,43 @@ test("viewers and outsiders cannot add notes but viewers can read them", async (
   expect(notes.map((n) => n.content)).toEqual(["hello"]);
 });
 
+test("span comments are trimmed, validated and scoped to the project", async () => {
+  const { t, owner, outsider, projectId } = await setup();
+  const otherProject = await t.run((ctx) =>
+    ctx.db.insert("projects", {
+      name: "Other",
+      clerkOrgId: "other",
+      clerkUserId: "outsider",
+    }),
+  );
+  const base = { projectId, spanId: "span-1", runId: "run-1" };
+  for (const content of ["", "  \n", "x".repeat(4001)]) {
+    await expect(
+      owner.mutation(api.comments.create, { ...base, content }),
+    ).rejects.toThrow(tooLong);
+  }
+  await owner.mutation(api.comments.create, { ...base, content: "  first " });
+  await owner.mutation(api.comments.create, { ...base, content: "second" });
+  // Same span and run ids in another project must not appear here.
+  await outsider.mutation(api.comments.create, {
+    projectId: otherProject,
+    spanId: "span-1",
+    runId: "run-1",
+    content: "foreign",
+  });
+
+  const bySpan = await owner.query(api.comments.listBySpan, {
+    projectId,
+    spanId: "span-1",
+  });
+  expect(bySpan.map((c) => c.content)).toEqual(["first", "second"]);
+  const byRun = await owner.query(api.comments.listByRun, {
+    projectId,
+    runId: "run-1",
+  });
+  expect(byRun.map((c) => c.content)).toEqual(["first", "second"]);
+});
+
 test("listBySpan and listByRun never return another project's comments for a shared id", async () => {
   const { t, owner, outsider, projectId } = await setup();
   const otherProject = await t.run((ctx) =>

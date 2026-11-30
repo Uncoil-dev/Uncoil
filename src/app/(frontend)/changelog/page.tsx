@@ -1,6 +1,6 @@
 import { appHref } from "@/lib/app-links";
 import { parseReleaseLog } from "@/lib/changelog-feed";
-import { pageMetadata } from "@/lib/seo";
+import { jsonLdString, pageBreadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PageHeader } from "@/components/marketing/page-header";
@@ -25,6 +25,7 @@ export default function ChangelogPage() {
   const latest = releases.find((r) => r.code !== "Unreleased") ?? releases[0];
   return (
     <div className="overflow-x-clip bg-[#090909]">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(pageBreadcrumbJsonLd("Changelog", "/changelog")) }} />
       <PageHeader
         eyebrow={`Release record / latest ${latest?.code ?? ""}`}
         title="What changed, and when."

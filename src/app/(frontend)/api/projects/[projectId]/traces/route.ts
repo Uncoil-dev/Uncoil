@@ -7,7 +7,7 @@ import { reportHandledError } from "@/lib/crash-report";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { listTraces, traceErrorGroups, traceFacets, traceHistogram, traceStats } from "@/lib/tinybird";
 import { resolveTraceFlowFilters } from "@/lib/tinybird";
-import { facetValues, parseTraceFilters } from "@/lib/trace-filters";
+import { facetValues, invalidTraceParam, parseTraceFilters } from "@/lib/trace-filters";
 
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
@@ -16,6 +16,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const denied = await denyProjectAccess(request, projectId);
   if (denied) return denied;
 
+  const invalid = invalidTraceParam(request.nextUrl.searchParams);
+  if (invalid) return NextResponse.json({ error: `Invalid query parameter: ${invalid}.` }, { status: 400 });
   const parsed = parseTraceFilters(request.nextUrl.searchParams);
   const search = request.nextUrl.searchParams;
   const startedAt = Date.now();

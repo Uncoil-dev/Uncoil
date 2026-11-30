@@ -55,3 +55,11 @@ test("every setup guide has a title and at least one step with code and a langua
 test("the shared key step uses the placeholder live key prefix, not a real key", () => {
   expect(KEY_STEP.code).toContain('UNCOIL_API_KEY="uncoil_sk_live_..."');
 });
+
+test("Python integration pages that promise model calls switch on init() in their code", () => {
+  for (const page of integrationPages) {
+    if (page.language !== "python" || !page.captures.some((c) => /model calls/i.test(c))) continue;
+    const code = [page.code, ...(page.steps ?? []).filter((s) => s.language === "python").map((s) => s.code ?? "")].join("\n");
+    expect(code, page.slug).toMatch(/uncoil\.init\(/);
+  }
+});

@@ -62,6 +62,20 @@ export class UncoilError extends Error {
   }
 }
 
+/** Thrown when a per-run or daily cost ceiling stops an orchestrated call. */
+export class CostCeilingError extends Error {
+  readonly ceiling?: number;
+  readonly currentCost?: number;
+  readonly daily: boolean;
+  constructor(daily: boolean, currentCost?: number, ceiling?: number) {
+    super(`${daily ? "Daily cost" : "Cost"} ceiling reached: $${currentCost?.toFixed(4)} >= $${ceiling}`);
+    this.name = "CostCeilingError";
+    this.ceiling = ceiling;
+    this.currentCost = currentCost;
+    this.daily = daily;
+  }
+}
+
 function promptError(name: string, environment: string, status: number, reason?: string) {
   if (status === 401) return new UncoilError("bad_key", "Uncoil rejected the API key while resolving a prompt (401).", "Check UNCOIL_API_KEY, or create a new key on the API keys page if this one was revoked.", status);
   if (status === 404) return new UncoilError("prompt_not_found", `Prompt "${name}" has no version deployed to "${environment}" (404).`, "Check that the prompt name and environment label exist on the Prompts page.", status);
@@ -613,10 +627,10 @@ export class UncoilClient {
                 },
               });
               if (modelIndex < allModels.length - 1) {
-                lastError = new Error(`Cost ceiling reached: $${check.currentCost?.toFixed(4)} >= $${check.ceiling}`);
+                lastError = new CostCeilingError(false, check.currentCost, check.ceiling);
                 break;
               }
-              throw new Error(`Cost ceiling reached: $${check.currentCost?.toFixed(4)} >= $${check.ceiling}`);
+              throw new CostCeilingError(false, check.currentCost, check.ceiling);
             }
           }
 
@@ -645,10 +659,10 @@ export class UncoilClient {
                 },
               });
               if (modelIndex < allModels.length - 1) {
-                lastError = new Error(`Daily cost ceiling reached: $${check.currentCost?.toFixed(4)} >= $${check.ceiling}`);
+                lastError = new CostCeilingError(true, check.currentCost, check.ceiling);
                 break;
               }
-              throw new Error(`Daily cost ceiling reached: $${check.currentCost?.toFixed(4)} >= $${check.ceiling}`);
+              throw new CostCeilingError(true, check.currentCost, check.ceiling);
             }
           }
         }

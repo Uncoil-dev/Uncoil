@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   UncoilClient,
+  CostCeilingError,
   RuntimePolicy,
   UNCOIL_REGION_HOSTS,
 } from "../src/index";
@@ -366,6 +367,16 @@ describe("orchestrate: cost ceiling enforcement", () => {
         }),
         call: vi.fn(),
       })
+    ).rejects.toSatisfy(
+      (e: unknown) =>
+        e instanceof CostCeilingError && e.daily === false && e.currentCost === 0.15 && e.ceiling === 0.1
+    );
+    await expect(
+      client.orchestrate({
+        model: "gpt-4o",
+        policy: makePolicy({ enforcementMode: "enforce", maxCostPerRun: 0.1 }),
+        call: vi.fn(),
+      })
     ).rejects.toThrow("Cost ceiling reached");
 
     restore();
@@ -384,6 +395,16 @@ describe("orchestrate: cost ceiling enforcement", () => {
           enforcementMode: "enforce",
           maxCostPerDay: 5.0,
         }),
+        call: vi.fn(),
+      })
+    ).rejects.toSatisfy(
+      (e: unknown) =>
+        e instanceof CostCeilingError && e.daily === true && e.currentCost === 6 && e.ceiling === 5
+    );
+    await expect(
+      client.orchestrate({
+        model: "gpt-4o",
+        policy: makePolicy({ enforcementMode: "enforce", maxCostPerDay: 5 }),
         call: vi.fn(),
       })
     ).rejects.toThrow("Daily cost ceiling reached");

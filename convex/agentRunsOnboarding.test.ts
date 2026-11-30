@@ -20,3 +20,20 @@ test("onboarding state ignores setup-check runs when finding the first agent run
   await insert("run_real", "2026-11-01T00:02:00.000Z");
   expect(await owner.query(api.agentRuns.getProjectOnboardingState, { projectId })).toMatchObject({ hasReceivedFirstSpan: true, firstRunId: "run_real" });
 });
+
+test("a run takes its session id from the first span that carries one", async () => {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash", apiKeyStatus: "active" }));
+  const span = (createdAt: string, sessionId?: string) =>
+    t.mutation(api.agentRuns.upsertRunFromSpan, { runId: "run_sess", projectId, costUsd: 0, spanType: "llm_call", createdAt, sessionId });
+  const stored = () => t.run(async (ctx) => (await ctx.db.query("agentRuns").collect())[0].sessionId ?? null);
+
+  await span("2026-11-01T00:00:00.000Z", "");
+  expect(await stored()).toBeNull();
+  await span("2026-11-01T00:00:01.000Z", "  ");
+  expect(await stored()).toBeNull();
+  await span("2026-11-01T00:00:02.000Z", " sess_1 ");
+  expect(await stored()).toBe("sess_1");
+  await span("2026-11-01T00:00:03.000Z", "sess_2");
+  expect(await stored()).toBe("sess_1");
+});

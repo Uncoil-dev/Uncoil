@@ -143,3 +143,15 @@ test("a span delivered twice is counted once in the session and its run", async 
   expect(stored[0].spanCount).toBe(2);
   expect(stored[0].totalCostUsd).toBeCloseTo(0.8);
 });
+
+test("spans arriving out of order keep the earliest first-seen and latest last-seen times", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.mutation(api.sessions.upsertFromSpan, span(projectId, { createdAt: "2026-01-01T00:05:00.000Z" }));
+  await t.mutation(api.sessions.upsertFromSpan, span(projectId, { createdAt: "2026-01-01T00:01:00.000Z" }));
+  await t.mutation(api.sessions.upsertFromSpan, span(projectId, { createdAt: "2026-01-01T00:03:00.000Z" }));
+  const session = await owner.query(api.sessions.getBySessionId, { projectId, sessionId: "s1" });
+  expect(session).toMatchObject({
+    firstSeenAt: "2026-01-01T00:01:00.000Z",
+    lastSeenAt: "2026-01-01T00:05:00.000Z",
+  });
+});

@@ -53,6 +53,22 @@ test("budgetSlackPayload escapes the budget name in the message", () => {
   assert.match(budgetSlackPayload("warning", "Budget warning", "x").text, /^:warning: /);
 });
 
+test("slackPayload trims a long message so the section block stays within Slack's 3000 character limit", () => {
+  const payload = slackPayload({ ...info, message: "x".repeat(5000) });
+  const section = payload.blocks[0] as { text: { text: string } };
+  assert.ok(section.text.text.length <= 3000);
+  assert.ok(section.text.text.endsWith("…"));
+  assert.ok(section.text.text.startsWith("*:rotating_light: Alert: Errors &lt;prod&gt; &amp; co*"));
+});
+
+test("slackPayload trims before escaping so an escape sequence is never cut in half", () => {
+  const payload = slackPayload({ ...info, message: "<".repeat(5000) });
+  const text = (payload.blocks[0] as { text: { text: string } }).text.text;
+  assert.ok(text.length <= 3000);
+  const body = text.split("\n")[1];
+  assert.match(body, /^(&lt;)+…$/);
+});
+
 test("slackPayload throws on an unknown event", () => {
   assert.throws(() => slackPayload({ ...info, event: "alert.unknown" as never }));
 });

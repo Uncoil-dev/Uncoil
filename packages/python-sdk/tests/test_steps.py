@@ -187,3 +187,22 @@ def test_bad_token_and_cost_values_are_omitted_without_raising(client):
     assert "outputTokens" not in step.fields and "costUsd" not in step.fields
     assert step.fields["inputTokens"] == 7
     assert [e.code for e in errors] == ["bad_number"]
+
+
+def test_async_generator_agent_keeps_its_trace_open_while_streaming(client):
+    @uncoil.trace_agent(client=client, name="stream")
+    async def stream():
+        for i in range(2):
+            with uncoil.span("chunk", client=client):
+                yield i
+
+    async def consume():
+        return [item async for item in stream()]
+
+    assert asyncio.run(consume()) == [0, 1]
+    spans = [span for span in client.sent if span.get("toolName") == "stream"]
+    assert len(spans) == 1 and spans[0]["spanType"] == "run_end"
+    chunks = [span for span in client.sent if span.get("toolName") == "chunk"]
+    assert len(chunks) == 2
+    assert {c["parentSpanId"] for c in chunks} == {spans[0]["spanId"]}
+    assert {c["runId"] for c in chunks} == {spans[0]["runId"]}

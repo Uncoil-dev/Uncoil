@@ -56,6 +56,17 @@ describe("traceAgent", () => {
     expect(sent.map((s) => s.toolName)).toEqual(["custom", "research", "agent"]);
   });
 
+  it("does not label a step in another run with the enclosing trace's name", async () => {
+    const sent = recordFetch();
+    await traceAgent(async function outer() {
+      await span("elsewhere", async () => {}, { runId: "other-run" });
+    }, { apiKey })();
+    const other = sent.find((s) => s.toolName === "elsewhere")!;
+    expect(other.runId).toBe("other-run");
+    expect(other.traceName).toBeUndefined();
+    expect(sent.find((s) => s.toolName === "outer")!.traceName).toBe("outer");
+  });
+
   it("does not hang a recorded call from another run under the active step", async () => {
     const sent = recordFetch();
     await traceAgent(async function outer() {

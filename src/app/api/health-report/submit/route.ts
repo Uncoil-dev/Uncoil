@@ -16,7 +16,7 @@ export async function POST(request: Request) {
     if (raw.length > MAX_BODY_BYTES) return NextResponse.json({ error: "That file is too big. Send up to about 50,000 steps." }, { status: 413 });
     let body: { sessionId?: string; data?: string };
     try { body = JSON.parse(raw) as typeof body; } catch { return NextResponse.json({ error: "Invalid request" }, { status: 400 }); }
-    if (!body.sessionId?.startsWith("cs_") || typeof body.data !== "string") return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+    if (!body || typeof body !== "object" || typeof body.sessionId !== "string" || !body.sessionId.startsWith("cs_") || typeof body.data !== "string") return NextResponse.json({ error: "Invalid request" }, { status: 400 });
 
     const session = await getStripe().checkout.sessions.retrieve(body.sessionId);
     if (session.metadata?.product !== "health_report" || session.metadata?.uncoilRegion !== getDeploymentRegion()) return NextResponse.json({ error: "This payment is not for a health report." }, { status: 400 });

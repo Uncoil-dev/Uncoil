@@ -81,3 +81,9 @@ def test_request_sends_environment_as_a_query_parameter(server, clock):
     call = server["calls"][0]
     assert call["url"].endswith("/api/prompts/greeting")
     assert call["params"] == {"environment": "staging"}
+
+
+def test_prompt_name_is_url_encoded_in_the_path(server, clock):
+    server["responses"] = [FakeResponse(200, PROMPT)]
+    make_client().get_prompt("support/refund policy?")
+    assert server["calls"][0]["url"].endswith("/api/prompts/support%2Frefund%20policy%3F")

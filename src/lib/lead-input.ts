@@ -21,7 +21,9 @@ export function leadInputError(body: Record<string, unknown>): string | null {
   const tooLong = Object.entries(LEAD_FIELD_LIMITS).find(([key, max]) => clean(body[key]).length > max);
   if (tooLong) return `${label(tooLong[0])} is too long (${tooLong[1]} characters max)`;
   if (!looksLikeEmail(clean(body.email))) return "Enter a valid email address";
-  if (!clean(body.intent) && !clean(body.message)) return "Add a message";
+  // A contact request (the default intent) needs a message; other intents such as newsletter sign-ups carry none.
+  const intent = clean(body.intent);
+  if ((!intent || intent === "contact") && !clean(body.message)) return "Add a message";
   return null;
 }
 

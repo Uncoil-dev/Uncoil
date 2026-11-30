@@ -52,4 +52,12 @@ describe("integrationPayload", () => {
     const shared = { x: 1 };
     expect(integrationPayload({ a: shared, b: shared })).toBe('{"a":{"x":1},"b":{"x":1}}');
   });
+
+  it("keeps the contents of Map, Set and Error values", () => {
+    expect(integrationPayload({ m: new Map([["a", 1]]), s: new Set([1, 2]) })).toBe('{"m":[["a",1]],"s":[1,2]}');
+    expect(integrationPayload({ err: new TypeError("bad input") })).toBe('{"err":{"name":"TypeError","message":"bad input"}}');
+    const m = new Map<string, unknown>();
+    m.set("self", m);
+    expect(integrationPayload(m)).toBe('[["self","[Circular]"]]');
+  });
 });

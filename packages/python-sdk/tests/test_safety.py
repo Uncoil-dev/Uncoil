@@ -77,6 +77,15 @@ def test_odd_key_is_flagged_without_failing():
     seen = []
     UncoilClient(api_key="sk-openai-123", on_error=seen.append)
     assert seen[0].code == "odd_key"
+    assert "quote" not in seen[0].hint
+
+
+@pytest.mark.parametrize("value", ['"uncoil_sk_live_abc"', "'uncoil_sk_live_abc'", "Bearer uncoil_sk_live_abc"])
+def test_odd_key_with_quotes_or_bearer_prefix_says_to_paste_only_the_key(value):
+    seen = []
+    UncoilClient(api_key=value, on_error=seen.append)
+    assert seen[0].code == "odd_key"
+    assert "paste only the key itself" in seen[0].hint
 
 
 def test_bad_options_are_rejected_clearly():
@@ -349,7 +358,7 @@ def test_prompt_and_feedback_errors_say_how_to_fix_them(capsys):
 
     client = UncoilClient(api_key=KEY)
     client._http = Http()
-    with pytest.raises(RuntimeError) as caught:
+    with pytest.raises(UncoilError) as caught:
         client.get_prompt("support-reply", environment="staging")
     assert "404" in str(caught.value)
     assert "'support-reply'" in str(caught.value) and "'staging'" in str(caught.value)
@@ -371,4 +380,14 @@ def test_negative_or_non_finite_numbers_are_cleaned_before_sending():
     assert a["latencyMs"] == 0 and "costUsd" not in a
     assert b["latencyMs"] == 0 and "costUsd" not in b
     assert c["latencyMs"] == 120 and c["costUsd"] == 0.5
+    assert [e.code for e in seen] == ["bad_number"]
+
+
+def test_negative_token_and_timing_counts_are_dropped_before_sending():
+    seen = []
+    client = Recorder(on_error=seen.append)
+    client.ingest(name="a", latencyMs=10, inputTokens=-3, outputTokens=float("nan"), ttftMs=-1, retryCount=2)
+    a = client.sent[0]
+    assert "inputTokens" not in a and "outputTokens" not in a and "ttftMs" not in a
+    assert a["retryCount"] == 2 and a["latencyMs"] == 10
     assert [e.code for e in seen] == ["bad_number"]

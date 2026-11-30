@@ -18,7 +18,7 @@ function mockFetch() {
 const client = () => new UncoilClient({ apiKey: KEY, host: HOST, projectId: "proj_1" });
 const flush = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("feedback", () => {
   it("infers the kind from the value type", () => {
@@ -37,14 +37,53 @@ describe("feedback", () => {
     expect(requests[0].body).toMatchObject({ kind: "thumb", value: 1, spanId: "span-1", reason: "helpful" });
   });
 
-  it("sends nothing without a project id", () => {
+  it("sends nothing without a project id and says why once", () => {
+    vi.stubEnv("UNCOIL_PROJECT_ID", "");
     const requests = mockFetch();
-    const uncoil = new UncoilClient({ apiKey: KEY, host: HOST });
+    const onError = vi.fn();
+    const uncoil = new UncoilClient({ apiKey: KEY, host: HOST, onError });
     uncoil.feedback("trace-1", true);
     uncoil.score("trace-1", "accuracy", 0.9);
     expect(requests).toHaveLength(0);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0][0].code).toBe("missing_project_id");
+    expect(onError.mock.calls[0][0].hint).toContain("UNCOIL_PROJECT_ID");
     uncoil.feedback("trace-1", true, { projectId: "proj_2" });
     expect(requests[0].body.projectId).toBe("proj_2");
+  });
+
+  it("uses UNCOIL_PROJECT_ID when no projectId is passed", () => {
+    vi.stubEnv("UNCOIL_PROJECT_ID", " proj_env ");
+    const requests = mockFetch();
+    new UncoilClient({ apiKey: KEY, host: HOST }).feedback("trace-1", true);
+    expect(requests[0].body.projectId).toBe("proj_env");
+  });
+
+  it("reports a non-finite number once and does not send it", () => {
+    const requests = mockFetch();
+    const onError = vi.fn();
+    const uncoil = new UncoilClient({ apiKey: KEY, host: HOST, projectId: "proj_1", onError });
+    uncoil.feedback("trace-1", Number.NaN);
+    uncoil.score("trace-1", "accuracy", Infinity);
+    uncoil.score("trace-1", "accuracy", -Infinity);
+    expect(requests).toHaveLength(0);
+    expect(onError).toHaveBeenCalledTimes(1);
+    const error = onError.mock.calls[0][0];
+    expect(error).toBeInstanceOf(UncoilError);
+    expect(error.code).toBe("bad_score_value");
+    expect(error.hint).toContain("finite number, boolean or string");
+  });
+
+  it("still sends zero, negative numbers, booleans and strings", () => {
+    const requests = mockFetch();
+    const onError = vi.fn();
+    const uncoil = new UncoilClient({ apiKey: KEY, host: HOST, projectId: "proj_1", onError });
+    uncoil.feedback("trace-1", 0);
+    uncoil.score("trace-1", "delta", -1);
+    uncoil.score("trace-1", "ok", true);
+    uncoil.score("trace-1", "label", "good");
+    expect(requests.map((r) => r.body.value)).toEqual([0, -1, true, "good"]);
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it("reports a rejected request through onError without throwing", async () => {

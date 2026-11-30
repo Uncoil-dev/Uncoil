@@ -24,6 +24,7 @@ export function CreateProjectModal({ children }: { children?: React.ReactNode })
   const [apiKey, setApiKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
+  const [hint, setHint] = useState<{ href: string; label: string } | null>(null);
   const createProject = useMutation(api.projects.createProject);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -32,6 +33,7 @@ export function CreateProjectModal({ children }: { children?: React.ReactNode })
     
     setIsSubmitting(true);
     setError("");
+    setHint(null);
     try {
       const result = await createProject({
         name: name.trim(),
@@ -39,7 +41,9 @@ export function CreateProjectModal({ children }: { children?: React.ReactNode })
       
       setApiKey(result.apiKey);
     } catch (err) {
-      setError(projectCreateError(err).message);
+      const failure = projectCreateError(err);
+      setError(failure.message);
+      setHint(failure.hint ?? null);
     } finally {
       setIsSubmitting(false);
     }
@@ -59,6 +63,7 @@ export function CreateProjectModal({ children }: { children?: React.ReactNode })
         setApiKey(null);
         setCopied(false);
         setError("");
+        setHint(null);
       }, 200);
     }
     setOpen(newOpen);
@@ -106,7 +111,12 @@ export function CreateProjectModal({ children }: { children?: React.ReactNode })
                   className="bg-white border-black/15 rounded-none h-10 font-mono text-black focus-visible:ring-white/20 transition-all"
                 />
               </div>
-              {error ? <p className="text-sm text-[#EF4444]">{error}</p> : null}
+              {error ? (
+                <p className="text-sm text-[#EF4444]">
+                  {error}
+                  {hint ? <> <a href={hint.href} className="underline">{hint.label}</a></> : null}
+                </p>
+              ) : null}
             </div>
             <DialogFooter>
               <Button

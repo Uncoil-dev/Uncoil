@@ -33,6 +33,13 @@ describe("buildDiscordAlertPayload", () => {
     expect(payload.embeds[0].description.endsWith("…")).toBe(true);
   });
 
+  it("does not cut an emoji in half when trimming", () => {
+    const message = "😀".repeat(DISCORD_LIMITS.embedDescription);
+    const description = buildDiscordAlertPayload({ ...base, message }).embeds[0].description;
+    expect(description.length).toBeLessThanOrEqual(DISCORD_LIMITS.embedDescription);
+    expect(description.slice(0, -1)).toBe("😀".repeat((description.length - 1) / 2));
+  });
+
   it("does not let a message ping everyone", () => {
     expect(buildDiscordAlertPayload({ ...base, message: "@everyone" }).allowed_mentions).toEqual({ parse: [] });
   });

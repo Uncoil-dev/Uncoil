@@ -77,6 +77,15 @@ def test_odd_key_is_flagged_without_failing():
     seen = []
     UncoilClient(api_key="sk-openai-123", on_error=seen.append)
     assert seen[0].code == "odd_key"
+    assert "quote" not in seen[0].hint
+
+
+@pytest.mark.parametrize("value", ['"uncoil_sk_live_abc"', "'uncoil_sk_live_abc'", "Bearer uncoil_sk_live_abc"])
+def test_odd_key_with_quotes_or_bearer_prefix_says_to_paste_only_the_key(value):
+    seen = []
+    UncoilClient(api_key=value, on_error=seen.append)
+    assert seen[0].code == "odd_key"
+    assert "paste only the key itself" in seen[0].hint
 
 
 def test_bad_options_are_rejected_clearly():
@@ -124,10 +133,30 @@ def test_us_key_without_region_sends_to_the_us_host(monkeypatch):
     assert urls == ["https://us.cloud.uncoil.dev/api/ingest"]
 
 
+def test_host_from_the_environment_ignores_surrounding_whitespace(monkeypatch):
+    monkeypatch.delenv("TRACIFY_HOST", raising=False)
+    monkeypatch.setenv("UNCOIL_HOST", " https://ingest.example.com/ \n")
+    client = UncoilClient(api_key=KEY, on_error=lambda e: None)
+    assert client.ingest_url == "https://ingest.example.com/api/ingest"
+    monkeypatch.setenv("UNCOIL_HOST", "   ")
+    assert UncoilClient(api_key=KEY, on_error=lambda e: None).host == UncoilClient.REGION_HOSTS["eu"]
+
+
 def test_key_from_another_region_than_the_configured_one_is_rejected():
     with pytest.raises(UncoilError) as caught:
         UncoilClient(api_key="uncoil_sk_live_us_abcdefghijklmnop", region="eu")
     assert caught.value.code == "region_mismatch"
+
+
+def test_blank_host_env_falls_back_to_the_region_host(monkeypatch):
+    monkeypatch.setenv("UNCOIL_HOST", "   ")
+    client = UncoilClient(api_key=KEY)
+    assert client.host == "https://eu.cloud.uncoil.dev"
+
+
+def test_padded_host_is_trimmed(monkeypatch):
+    monkeypatch.setenv("UNCOIL_HOST", " https://eu.cloud.uncoil.dev/ \n")
+    assert UncoilClient(api_key=KEY).host == "https://eu.cloud.uncoil.dev"
 
 
 def test_status_codes_map_to_helpful_messages():
@@ -136,6 +165,17 @@ def test_status_codes_map_to_helpful_messages():
     for status in (403, 429, 503, 422):
         client._check_response(status)
     assert [e.code for e in seen] == ["forbidden", "rate_limited", "server_error", "rejected"]
+
+
+def test_oversized_span_says_to_send_less_instead_of_updating_the_sdk():
+    seen = []
+    client = UncoilClient(api_key=KEY, on_error=seen.append)
+    client._check_response(413)
+    client._check_response(413)
+    assert [e.code for e in seen] == ["payload_too_large"]
+    assert "capture_content=False" in seen[0].hint
+    assert "Update the SDK" not in seen[0].hint
+    assert seen[0].status == 413
 
 
 def test_payment_required_is_reported_once_as_a_plan_limit():
@@ -239,6 +279,12 @@ def test_masking_can_be_turned_off():
     assert client.sent[0]["input"] == "bob@example.com"
 
 
+def test_redaction_applies_to_error_messages():
+    client = Recorder(redact={"pii": True})
+    client.ingest(spanType="error", runId="x", errorType="ValueError", errorMessage="no account for jane.doe@example.com")
+    assert "jane.doe" not in client.sent[0]["errorMessage"]
+
+
 def test_redaction_applies_to_what_is_sent():
     client = Recorder(redact={"pii": True})
     client.ingest(spanType="llm_call", runId="r", input="hi from bob@example.com", output={"to": "bob@example.com"})
@@ -323,7 +369,7 @@ def test_prompt_and_feedback_errors_say_how_to_fix_them(capsys):
 
     client = UncoilClient(api_key=KEY)
     client._http = Http()
-    with pytest.raises(RuntimeError) as caught:
+    with pytest.raises(UncoilError) as caught:
         client.get_prompt("support-reply", environment="staging")
     assert "404" in str(caught.value)
     assert "'support-reply'" in str(caught.value) and "'staging'" in str(caught.value)
@@ -333,3 +379,62 @@ def test_prompt_and_feedback_errors_say_how_to_fix_them(capsys):
     warning = capsys.readouterr().out
     assert "project_id=" in warning and "UncoilClient" in warning
     assert "dashboard URL" in warning and "project settings" in warning
+
+
+class _StubHttp:
+    def __init__(self, statuses):
+        self.statuses = list(statuses)
+        self.posts = 0
+
+    def post(self, url, headers=None, json=None):
+        self.posts += 1
+        response = FakeResponse(self.statuses.pop(0))
+        response.headers = {"Retry-After": "9"}
+        return response
+
+
+def _client_with(statuses, monkeypatch):
+    seen, waits = [], []
+    monkeypatch.setattr(uncoil.time, "sleep", waits.append)
+    client = UncoilClient(api_key=KEY, on_error=seen.append)
+    client._http = _StubHttp(statuses)
+    return client, seen, waits
+
+
+def test_span_is_retried_once_after_a_503(monkeypatch):
+    client, seen, waits = _client_with([503, 202], monkeypatch)
+    client._post_span({"spanId": "s1"})
+    assert client._http.posts == 2
+    assert seen == []
+    assert waits == [5.0]
+
+
+def test_two_503s_report_one_server_error_and_stop(monkeypatch):
+    client, seen, waits = _client_with([503, 503, 202], monkeypatch)
+    client._post_span({"spanId": "s1"})
+    assert client._http.posts == 2
+    assert [e.code for e in seen] == ["server_error"]
+    assert len(waits) == 1
+
+
+def test_negative_or_non_finite_numbers_are_cleaned_before_sending():
+    seen = []
+    client = Recorder(on_error=seen.append)
+    client.ingest(name="a", latencyMs=-5, costUsd=float("nan"))
+    client.ingest(name="b", latencyMs=float("inf"), costUsd=-1)
+    client.ingest(name="c", latencyMs=120, costUsd=0.5)
+    a, b, c = client.sent
+    assert a["latencyMs"] == 0 and "costUsd" not in a
+    assert b["latencyMs"] == 0 and "costUsd" not in b
+    assert c["latencyMs"] == 120 and c["costUsd"] == 0.5
+    assert [e.code for e in seen] == ["bad_number"]
+
+
+def test_negative_token_and_timing_counts_are_dropped_before_sending():
+    seen = []
+    client = Recorder(on_error=seen.append)
+    client.ingest(name="a", latencyMs=10, inputTokens=-3, outputTokens=float("nan"), ttftMs=-1, retryCount=2)
+    a = client.sent[0]
+    assert "inputTokens" not in a and "outputTokens" not in a and "ttftMs" not in a
+    assert a["retryCount"] == 2 and a["latencyMs"] == 10
+    assert [e.code for e in seen] == ["bad_number"]

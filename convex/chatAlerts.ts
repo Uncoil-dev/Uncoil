@@ -1,0 +1,44 @@
+import { v } from "convex/values";
+import { internalAction, internalQuery } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { runAlertSlackPayload, runAlertTeamsPayload, siteBase } from "./alertMessages";
+
+const SITE = siteBase(process.env.SITE_URL);
+
+/** The project's Slack and Teams addresses; kept internal so they never reach a client. */
+export const webhooksForProject = internalQuery({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const project = await ctx.db.get(projectId);
+    return { slack: project?.slackWebhookUrl ?? null, teams: project?.teamsWebhookUrl ?? null };
+  },
+});
+
+async function post(channel: string, url: string, body: unknown) {
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) console.error(`${channel} alert failed`, { status: response.status });
+  } catch (error) {
+    console.error(`${channel} alert failed`, { error: error instanceof Error ? error.name : "unknown" });
+  }
+}
+
+/** Posts one alert to the project's Slack and Teams channels. A failed post is logged, never retried or thrown. */
+export const deliver = internalAction({
+  args: { projectId: v.id("projects"), runId: v.string(), type: v.string(), message: v.string() },
+  handler: async (ctx, args) => {
+    const { slack, teams } = await ctx.runQuery(internal.chatAlerts.webhooksForProject, { projectId: args.projectId });
+    const alert = { label: args.type.replace(/_/g, " "), message: args.message, runUrl: `${SITE}/dashboard/${args.projectId}/runs/${args.runId}` };
+    await Promise.all([
+      slack ? post("Slack", slack, runAlertSlackPayload(alert)) : null,
+      teams ? post("Teams", teams, runAlertTeamsPayload(alert)) : null,
+    ]);
+    return null;
+  },
+});

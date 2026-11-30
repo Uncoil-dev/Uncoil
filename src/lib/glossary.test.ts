@@ -41,4 +41,17 @@ describe("glossaryTerms", () => {
       expect(t.link.label.trim(), t.slug).not.toBe("");
     }
   });
+
+  it("defines cost per run with resolving related terms and a docs link", () => {
+    const t = glossaryTerms.find((x) => x.slug === "cost-per-run");
+    expect(t, "cost-per-run").toBeDefined();
+    if (!t) return;
+    for (const text of [t.term, t.definition, t.expansion, t.example, t.inPractice]) {
+      expect(text?.trim()).toBeTruthy();
+    }
+    expect(t.related).toEqual(
+      expect.arrayContaining(["input-tokens", "output-tokens", "prompt-caching", "retry-with-backoff"]),
+    );
+    expect(t.link?.href).toBe("/docs/costs");
+  });
 });

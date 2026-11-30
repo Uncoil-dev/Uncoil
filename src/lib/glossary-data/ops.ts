@@ -82,6 +82,21 @@ export const opsTerms: readonly Term[] = [
       "Cap the number of retries and add random delay between them, so many clients do not retry together. Record each retry as its own span, otherwise a run that retried five times looks like one slow call and the cost of the extra attempts stays hidden.",
   },
   {
+    slug: "cost-per-run",
+    term: "Cost per run",
+    group: perfGroup,
+    definition:
+      "Cost per run is the total spend for one run of an agent: the model spend and tool spend added up across every span in that run's trace.",
+    expansion:
+      "It varies from run to run because the work varies. Each extra loop pass adds another model call, each retry repeats a call you pay for again, and a long conversation history means more input tokens on every call. Prompt caching can lower the input side. Look at the spread and the most expensive runs, not only the average, because a few looping runs can dominate the total.",
+    example:
+      "A run makes four model calls and one paid search tool call, and costs $0.09. A run of the same agent that loops eight times and retries twice costs $0.31.",
+    related: ["input-tokens", "output-tokens", "prompt-caching", "retry-with-backoff"],
+    link: { href: "/docs/costs", label: "Track model cost and latency" },
+    inPractice:
+      "Compare cost per run across versions and inputs, and open the most expensive traces to see which spans account for the spend. Check the number of loop passes and retries first, since they are the usual cause of an outlier.",
+  },
+  {
     slug: "model-fallback",
     term: "Model fallback",
     group: perfGroup,

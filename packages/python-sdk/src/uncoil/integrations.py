@@ -1,6 +1,7 @@
 """One-line, optional provider instrumentation. Provider libraries remain optional."""
 import contextvars
 import inspect
+import json
 import time
 import uuid
 from . import _client, _current_trace, current_run_id, current_span_id, _payload
@@ -49,6 +50,26 @@ class Observation:
                     self.data["metadata"]["costKnown"] = True
             except Exception: pass
 
+    def _anthropic_tools(self, event, result):
+        """Record tool_use blocks, whole in a reply and in pieces (start, then input_json_delta) in a stream."""
+        calls = self.data["metadata"].setdefault("toolCalls", [])
+        slots = self.__dict__.setdefault("_tool_slots", {})
+        if isinstance(result.get("content"), list):
+            for block in result["content"]:
+                block = _dict(block)
+                if block.get("type") == "tool_use":
+                    calls.append(dict(id=block.get("id"), name=block.get("name"), arguments=json.dumps(block.get("input") or {})[:10000]))
+        block = _dict(event.get("content_block") or {})
+        if event.get("type") == "content_block_start" and block.get("type") == "tool_use":
+            self.data.setdefault("ttftMs", int((time.time() - self.started) * 1000))
+            slots[event.get("index")] = len(calls)
+            calls.append(dict(id=block.get("id"), name=block.get("name"), arguments=""))
+        delta = event.get("delta")
+        if event.get("type") == "content_block_delta" and isinstance(delta, dict) and delta.get("type") == "input_json_delta" and event.get("index") in slots:
+            call = calls[slots[event["index"]]]
+            call["arguments"] = (call["arguments"] + (delta.get("partial_json") or ""))[:10000]
+        if not calls: self.data["metadata"].pop("toolCalls")
+
     def collect(self, value):
         event = _dict(value)
         result = event.get("response") or event.get("message") or event
@@ -60,6 +81,7 @@ class Observation:
         if text:
             self.data.setdefault("ttftMs", int((time.time() - self.started) * 1000))
             self.text = (self.text + text)[:10000]
+        self._anthropic_tools(event, result)
         if event.get("type") == "message_delta" and event.get("usage"):
             self.usage(dict(self.data["metadata"].get("usage", {}), **{key: value for key, value in event["usage"].items() if value is not None}))
         reason = (choices[0].get("finish_reason") if choices else None) or (delta.get("stop_reason") if isinstance(delta, dict) else None) or result.get("stop_reason")

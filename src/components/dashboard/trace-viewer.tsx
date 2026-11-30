@@ -40,6 +40,7 @@ import { ScoreRunButton } from "./scores/score-run-button";
 import { HighlightedText, SpanSearch } from "./span-search";
 import { RunNotes } from "./run-notes";
 import { CollapsiblePayload } from "./collapsible-payload";
+import { payloadPreview } from "./collapsible-payload.helpers";
 import { useNow } from "@/hooks/use-now";
 import { captureAnalytics } from "@/lib/analytics";
 import { criticalPath, type CriticalPathResult } from "@/lib/trace-critical-path";
@@ -350,6 +351,8 @@ function TraceContextStrip({ projectId, span }: { projectId: string; span: SpanR
 
 function SelectedSpanPanel({ span }: { span: SpanRow }) {
   const label = span.modelId || span.toolName || span.spanType.replace("_", " ");
+  const outputText = formatJson(span.output);
+  const outputPreview = payloadPreview(outputText, 1200);
   return (
     <section className="border border-black/25 bg-white/[0.04] p-4">
       <div className="flex items-start justify-between gap-3">
@@ -366,7 +369,7 @@ function SelectedSpanPanel({ span }: { span: SpanRow }) {
       {span.errorMessage ? <div className="mt-3 border border-red-600/30 bg-red-600/5 p-3 font-mono text-[10px] leading-relaxed text-red-700">{span.errorMessage}</div> : null}
       <div className="mt-3 border-t border-border pt-3">
         <div className="font-mono text-[9px] uppercase tracking-widest text-black/55">Output preview</div>
-        <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-black/60">{formatJson(span.output).slice(0, 1200)}</pre>
+        <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-black/60">{outputPreview}{outputPreview.length < outputText.length ? "…" : ""}</pre>
       </div>
     </section>
   );

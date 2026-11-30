@@ -19,7 +19,7 @@ export function HomepageComposer() {
     () => new Set(sections.map((section) => section.id)),
   );
   const previewHref = useMemo(
-    () => `/alternative?sections=${Array.from(visible).join(",")}`,
+    () => `/admin/composer/preview?sections=${Array.from(visible).join(",")}`,
     [visible],
   );
 
@@ -114,7 +114,7 @@ export function HomepageComposer() {
                 </h2>
               </div>
               <Link
-                href="/alternative?sections=hero,product,proof,readiness,pricing,cta,footer"
+                href="/admin/composer/preview?sections=hero,product,proof,readiness,pricing,cta,footer"
                 className="inline-flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.12em] text-[#f4d44d] hover:text-white"
               >
                 Open recommended preview <ArrowUpRight className="size-3" />

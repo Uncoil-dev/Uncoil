@@ -1,6 +1,9 @@
 export function formatDuration(ms: number | null | undefined) {
-  const value = Number(ms ?? 0);
+  let value = Number(ms ?? 0);
   if (!Number.isFinite(value) || value <= 0) return "0 ms";
+  // Values that print as the next unit up ("1000 ms", "60.0 s") are promoted to it.
+  if (value >= 999.5 && value < 1000) value = 1000;
+  if (value >= 59_950 && value < 60_000) value = 60_000;
   if (value < 1000) return `${Math.round(value)} ms`;
   if (value < 60_000) return `${(value / 1000).toFixed(value < 10_000 ? 2 : 1)} s`;
   if (value >= 86_400_000) return `${Math.floor(value / 86_400_000)}d ${Math.floor(value % 86_400_000 / 3_600_000)}h`;

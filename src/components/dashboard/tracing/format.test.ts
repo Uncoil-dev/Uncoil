@@ -44,6 +44,13 @@ test("formatDuration: very large values stay in days", () => {
   assert.equal(formatDuration(86_400_000 * 400), "400d 0h");
 });
 
+test("formatDuration: values that round up to the next unit use that unit", () => {
+  assert.equal(formatDuration(999.6), "1.00 s");
+  assert.equal(formatDuration(59_960), "1m 0s");
+  assert.equal(formatDuration(59_999), "1m 0s");
+  assert.equal(formatDuration(59_940), "59.9 s");
+});
+
 test("formatCost: zero, null and negative", () => {
   assert.equal(formatCost(0), "$0");
   assert.equal(formatCost(null), "$0");

@@ -113,6 +113,28 @@ def test_forked_child_does_not_resend_or_wait_on_the_parents_queued_spans():
     assert (queued, flushed) == ("0", "True")
 
 
+def test_methods_do_not_record_self_or_cls_as_input(client):
+    class Tools:
+        @uncoil.observe(client=client)
+        def search(self, query):
+            return query
+
+        @classmethod
+        @uncoil.observe(client=client)
+        def lookup(cls, key):
+            return key
+
+        @staticmethod
+        @uncoil.observe(client=client)
+        def plain(value):
+            return value
+
+    Tools().search("a")
+    Tools.lookup("b")
+    Tools.plain("c")
+    assert [json.loads(step["input"]) for step in client.sent] == [["a"], ["b"], ["c"]]
+
+
 @pytest.mark.parametrize("factory", [uncoil.observe, uncoil.trace_agent])
 def test_decorator_factories_keep_the_decorated_signature_for_type_checkers(factory):
     """A decorator typed Callable[[F], F] lets mypy keep the arguments and result of the wrapped function."""

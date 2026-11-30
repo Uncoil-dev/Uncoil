@@ -22,6 +22,16 @@ describe("pricing FAQ structured data", () => {
     expect(pricingFaqEntries(copy, true)).toHaveLength(pricingFaqEntries(copy, false).length + 1);
   });
 
+  it("answers the same questions in every language, including the paid-plan trial", () => {
+    for (const locale of ["no", "de"] as const) {
+      const localized = getCopy(locale).pricing;
+      expect(localized.faqs).toHaveLength(copy.faqs.length);
+      expect(localized.faqs.some(([, answer]) => answer.includes("7"))).toBe(true);
+      const trialIndex = copy.faqs.findIndex(([question]) => question.startsWith("Is there a trial"));
+      expect(localized.faqs[trialIndex][1]).toContain("7");
+    }
+  });
+
   it("states the member limits from plans and says seats are not charged per person", () => {
     const answer = pricingFaqEntries(copy, false).find(([q]) => q.includes("people can join"))?.[1] ?? "";
     expect(answer).not.toBe("");

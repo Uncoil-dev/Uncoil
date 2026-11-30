@@ -27,3 +27,16 @@ describe("validateSettings retention", () => {
     expect(validateSettings({ ...base, retentionDays: "365", planTier: "enterprise" }).ok).toBe(true);
   });
 });
+
+describe("validateSettings cost threshold", () => {
+  it("rejects a blank cost threshold instead of saving it as 0", () => {
+    expect(validateSettings({ ...base, costThreshold: "  ", retentionDays: "7" })).toEqual({
+      ok: false,
+      error: "Cost threshold must be a non-negative number",
+    });
+  });
+
+  it("still allows an explicit 0 cost threshold", () => {
+    expect(validateSettings({ ...base, costThreshold: "0", retentionDays: "7" }).ok).toBe(true);
+  });
+});

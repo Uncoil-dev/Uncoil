@@ -416,7 +416,7 @@ export function validateSettings(values: {
     }
   | { ok: false; error: string } {
   const name = values.name.trim();
-  const costThresholdUsd = Number(values.costThreshold);
+  const costThresholdUsd = values.costThreshold.trim() === "" ? Number.NaN : Number(values.costThreshold);
   const maxDurationSeconds = Number(values.maxDuration);
   const maxStallMinutes = Number(values.maxStall);
   const slackWebhookUrl = values.slackWebhookUrl.trim();

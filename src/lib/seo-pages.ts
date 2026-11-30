@@ -384,6 +384,19 @@ export type IntegrationPage = {
   steps?: readonly IntegrationStep[];
   /** Optional plain notes on what is and is not traced, shown after the steps. */
   notes?: readonly { title: string; body: string }[];
+  /** Optional errors people search for, each with the exact message, the usual cause and the fix. */
+  troubleshooting?: readonly IntegrationError[];
+};
+
+export type IntegrationError = {
+  /** The error text as the framework prints it, so the page matches a pasted error. */
+  error: string;
+  cause: string;
+  fix: string;
+  language?: "typescript" | "python" | "bash";
+  code?: string;
+  /** What the run looks like in Uncoil when this happens. */
+  inUncoil: string;
 };
 
 export type IntegrationStep = {
@@ -449,6 +462,30 @@ reply = anthropic.messages.create(
 
 await graph.invoke(input, { callbacks: [new UncoilLangGraphHandler()] });`,
     doc: "provider-integrations",
+    troubleshooting: [
+      {
+        error: "GraphRecursionError: Recursion limit of 25 reached without hitting a stop condition.",
+        cause: "The graph took 25 steps without reaching END. Almost always a conditional edge keeps sending the agent back to the tools node, because the model keeps asking for a tool or the router never sees the answer it waits for.",
+        fix: "Find the step that should have ended the loop and fix the router or the tool result. Raise recursionLimit only when the task really needs more steps, and catch the error so one stuck run does not crash the request.",
+        language: "typescript",
+        code: `import { GraphRecursionError } from "@langchain/langgraph";
+
+try {
+  await graph.invoke(input, { recursionLimit: 40 });
+} catch (err) {
+  if (err instanceof GraphRecursionError) {
+    // The agent looped. Return a fallback answer instead of crashing.
+  } else throw err;
+}`,
+        inUncoil: "The run lists every node, model call and tool call in order, so the repeating pair sits one after another. Open the last tool result before the loop starts to see what the router kept reacting to, and the run's cost shows what the loop spent.",
+      },
+      {
+        error: "An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'.",
+        cause: "The messages sent to OpenAI hold a tool call with no tool result after it. In LangGraph this usually comes from trimming history between the call and its result, or resuming a thread that stopped halfway through a tool step.",
+        fix: "Trim messages so a tool call and its results stay together, and when a run resumes, add a tool message for each unanswered call before the next model call.",
+        inUncoil: "The failing model call is marked as an error, with the exact messages it was sent. Compare them with the steps before it to see which tool result went missing.",
+      },
+    ],
     faq: [{ q: "Do I have to use LangChain to trace LangGraph?", a: "Uncoil traces LangGraph through its integration; for other frameworks you can use OpenTelemetry." }],
   },
   {
@@ -782,6 +819,29 @@ agent = Agent(name="Support", instructions="Use tools.", model="gpt-4o-mini", to
     notes: [
       { title: "Runs next to OpenAI's own traces", body: "The Agents SDK keeps its own tracing. Uncoil records alongside it, so you keep both and do not have to switch anything off." },
       { title: "Other model providers", body: "If you point the Agents SDK at another provider through an OpenAI-style client, calls go through the OpenAI library and are recorded under the model name you send." },
+    ],
+    troubleshooting: [
+      {
+        error: "agents.exceptions.MaxTurnsExceeded: Max turns (10) exceeded",
+        cause: "One Runner call took more than max_turns model turns, which is 10 unless you set it. The agent keeps calling tools, or two agents keep handing the task back and forth, and never writes a final answer.",
+        fix: "Find the turn where the agent should have stopped: a tool result it did not accept, or instructions that never tell it when it is done. Raise max_turns only for tasks that really need more turns, and catch the error so the user gets an answer.",
+        language: "python",
+        code: `from agents import Runner
+from agents.exceptions import MaxTurnsExceeded
+
+try:
+    result = await Runner.run(agent, message, max_turns=20)
+except MaxTurnsExceeded:
+    # The agent did not finish. Answer with a fallback instead of an error page.
+    ...`,
+        inUncoil: "Every model call and function tool call of the run is a step in order, so a repeating call or a handoff ping-pong is easy to see. The run's tokens and cost show what the extra turns spent.",
+      },
+      {
+        error: "agents.exceptions.ModelBehaviorError: Tool lookup_order not found in agent Billing",
+        cause: "The model asked for a tool the current agent does not have. It often happens right after a handoff: the new agent sees earlier tool calls in the conversation and tries to call the same tool.",
+        fix: "Give the receiving agent the tools it needs, or tell it in its instructions which tools it has. If the earlier calls confuse it, filter them out of the handoff with an input filter.",
+        inUncoil: "The run shows which agent made the failing call, the tool name it asked for and the handoff just before it.",
+      },
     ],
     doc: "python",
     faq: [

@@ -69,3 +69,14 @@ test("Python integration pages that promise model calls switch on init() in thei
     expect(code, page.slug).toMatch(/uncoil\.init\(/);
   }
 });
+
+test("each integration error is listed once and comes with a cause, a fix and what Uncoil shows", () => {
+  const entries = integrationPages.flatMap((p) => (p.troubleshooting ?? []).map((t) => ({ slug: p.slug, ...t })));
+  expect(entries.length).toBeGreaterThan(0);
+  const errors = entries.map((e) => e.error);
+  expect(errors.filter((e, i) => errors.indexOf(e) !== i)).toEqual([]);
+  for (const e of entries) {
+    for (const field of [e.error, e.cause, e.fix, e.inUncoil]) expect(field.trim(), e.slug).not.toBe("");
+    if (e.code) expect(e.code.trim(), e.error).not.toBe("");
+  }
+});

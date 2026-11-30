@@ -117,5 +117,14 @@ export function validatePayload(body: Record<string, unknown>):
     return { ok: false, error: "metadata must be an object" };
   }
 
+  // Redaction and storage serialize these fields; nesting deep enough to overflow the stack would otherwise surface as a 500.
+  for (const key of ["input", "output", "attachments", "metadata"] as const) {
+    try {
+      JSON.stringify(body[key]);
+    } catch {
+      return { ok: false, error: `${key} is nested too deeply to store; flatten it or send it as a string` };
+    }
+  }
+
   return { ok: true, payload: body as SpanPayload };
 }

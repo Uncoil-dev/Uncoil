@@ -197,6 +197,22 @@ def test_real_retriever_run_emits_one_retrieval_span():
     assert retrieval["parentSpanId"] == spans(recorder, "agent")[0]["spanId"]
 
 
+def test_interrupt_raised_inside_a_tool_pauses_the_step_instead_of_failing(module):
+    class GraphInterrupt(Exception):
+        pass
+
+    recorder = Recorder()
+    handler = module.UncoilCallbackHandler(client=recorder)
+    chain, tool = uuid.uuid4(), uuid.uuid4()
+    handler.on_chain_start({}, {}, run_id=chain)
+    handler.on_tool_start({"name": "approve"}, "refund", run_id=tool, parent_run_id=chain)
+    handler.on_tool_error(GraphInterrupt("approve?"), run_id=tool)
+    handler.on_chain_error(GraphInterrupt("approve?"), run_id=chain)
+
+    assert spans(recorder, "error") == [] and all("errorType" not in s for s in recorder.sent)
+    assert spans(recorder, "tool_call")[0]["metadata"]["interrupted"] is True
+
+
 def test_llm_start_finds_model_under_alternate_keys(module):
     recorder = Recorder()
     handler = module.UncoilCallbackHandler(client=recorder)

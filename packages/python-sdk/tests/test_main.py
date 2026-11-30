@@ -39,6 +39,15 @@ def test_exit_code_comes_from_the_setup_check(monkeypatch, doctor_main, code):
     assert run_module(monkeypatch, "doctor", "--no-send") == code
 
 
+def test_flush_waits_ten_seconds_by_default_for_module_and_client():
+    import inspect
+
+    import uncoil
+
+    assert inspect.signature(uncoil.flush).parameters["timeout"].default == 10
+    assert inspect.signature(uncoil.UncoilClient.flush).parameters["timeout"].default == 10
+
+
 @pytest.fixture
 def topics_server():
     """A local stand-in for /api/sdk/topics that answers 401 unless the key is right."""
@@ -89,3 +98,87 @@ def test_topics_exits_1_with_the_server_message_on_401(monkeypatch, capsys, topi
     host, _ = topics_server
     assert run_module(monkeypatch, "topics", "--key", "uncoil_sk_live_bad", "--host", host) == 1
     assert "Invalid API key." in capsys.readouterr().err
+
+
+def test_tags_string_is_wrapped_and_other_types_are_rejected(monkeypatch):
+    from uncoil import UncoilClient, UncoilError, trace_agent
+
+    monkeypatch.setenv("UNCOIL_API_KEY", "uncoil_sk_live_test")
+    assert UncoilClient(tags="prod").tags == ["prod"]
+    assert UncoilClient(tags=("a", "b")).tags == ["a", "b"]
+    with pytest.raises(UncoilError) as bad:
+        UncoilClient(tags=5)
+    assert bad.value.code == "bad_tags"
+    with pytest.raises(UncoilError):
+        trace_agent(tags=[1])
+
+
+def test_version_flag_prints_the_sdk_version(monkeypatch, capsys):
+    import uncoil.__main__ as cli
+
+    monkeypatch.setattr(cli, "__version__", "1.2.3")
+    assert cli.main(["--version"]) == 0
+    assert cli.main(["-V"]) == 0
+    capsys.readouterr()
+    cli.main(["--version"])
+    assert capsys.readouterr().out.strip() == "1.2.3"
+
+
+def test_package_version_matches_pyproject_and_ts_sdk(monkeypatch):
+    import importlib
+    import json
+    import re
+    from pathlib import Path
+
+    import uncoil.version
+
+    root = Path(__file__).resolve().parents[2]
+    pyproject = (root / "python-sdk" / "pyproject.toml").read_text()
+    declared = re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1)
+    ts_version = json.loads((root / "ts-sdk" / "package.json").read_text())["version"]
+    assert declared == ts_version
+
+    monkeypatch.setattr("importlib.metadata.version", lambda name: declared if name == "uncoil-sdk" else "x")
+    reloaded = importlib.reload(uncoil.version)
+    try:
+        assert reloaded.__version__ == declared
+    finally:
+        monkeypatch.undo()
+        importlib.reload(uncoil.version)
+
+
+def _host_error_codes(host):
+    import uncoil
+
+    codes = []
+    uncoil.UncoilClient(api_key="uncoil_sk_live_test", host=host, on_error=lambda error: codes.append(error.code))
+    return codes
+
+
+def test_plain_http_host_is_reported_once_but_local_and_https_hosts_are_quiet(monkeypatch):
+    monkeypatch.delenv("UNCOIL_REGION", raising=False)
+    assert _host_error_codes("http://example.com") == ["insecure_host"]
+    assert _host_error_codes("https://example.com") == []
+    for host in ["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"]:
+        assert _host_error_codes(host) == []
+
+
+def test_insecure_host_warning_leaves_out_credentials_in_the_host(monkeypatch):
+    import uncoil
+
+    monkeypatch.delenv("UNCOIL_REGION", raising=False)
+    errors = []
+    uncoil.UncoilClient(api_key="uncoil_sk_live_test", host="http://user:" + "pw123@example.com", on_error=errors.append)
+    assert [error.code for error in errors] == ["insecure_host"]
+    assert str(errors[0]).startswith("The host 'http://example.com' uses http,")
+
+
+def test_host_without_a_server_name_is_rejected_showing_what_was_typed():
+    import pytest
+    import uncoil
+
+    for host in ["https://", "http://", "https://:8080"]:
+        with pytest.raises(uncoil.UncoilError) as raised:
+            uncoil.UncoilClient(api_key="uncoil_sk_live_test", host=host)
+        assert raised.value.code == "bad_host"
+        assert f"The host {host!r} is not a valid web address." in str(raised.value)

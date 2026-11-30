@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { productFeatureSlugs } from "./product-features.ts";
+import { isProductFeatureSlug, productFeatureSlugs } from "./product-features.ts";
 
 test("product feature slugs are unique, URL-safe path segments", () => {
   assert.ok(productFeatureSlugs.length > 0);
@@ -17,3 +18,19 @@ test("core product pages stay in the route list", () => {
   }
 });
 
+
+test("isProductFeatureSlug rejects inherited object keys and unknown slugs", () => {
+  assert.equal(isProductFeatureSlug("trace-viewer"), true);
+  for (const slug of ["constructor", "toString", "__proto__", "missing"]) assert.equal(isProductFeatureSlug(slug), false, slug);
+});
+
+test("tool-calls page describes per-tool summaries with the figures the trace summary computes", () => {
+  const source = readFileSync("src/app/(frontend)/product/[feature]/page.tsx", "utf8");
+  const start = source.indexOf('"tool-calls": {');
+  const block = source.slice(start, source.indexOf('"llm-calls": {', start));
+  const answer = block.match(/q: "Can I aggregate tool usage across an agent\?", a: "([^"]*)"/)?.[1] ?? "";
+  assert.match(answer, /calls/);
+  assert.match(answer, /cost/);
+  assert.match(answer, /latency/);
+  assert.doesNotMatch(answer, /failure rate/i, "per-tool summaries do not report a failure rate");
+});

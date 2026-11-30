@@ -21,7 +21,7 @@ export type SpanEvent = {
  * Stores one span: the Tinybird row plus the Convex run and session summaries.
  * Ingestion runs this before it acknowledges a span, so storage never depends on a background queue.
  */
-export async function persistSpan(span: SpanEvent) {
+export async function storeSpanRow(span: SpanEvent) {
   await ingestSpan({
     spanId: span.spanId, runId: span.runId, projectId: span.projectId, spanType: span.spanType,
     input: span.input, output: span.output, attachments: span.attachments ?? "[]", latencyMs: span.latencyMs,
@@ -34,23 +34,34 @@ export async function persistSpan(span: SpanEvent) {
     payloadFormat: span.payloadFormat ?? "json", stackTrace: span.stackTrace ?? "", timedOut: span.timedOut ?? false,
     timeoutMs: span.timeoutMs ?? 0, createdAt: span.createdAt,
   });
+}
 
-  const convex = getConvexClient();
-  const projectId = span.projectDocId as Id<"projects">;
-  const run = await convex.mutation(api.agentRuns.upsertRunFromSpan, {
-    runId: span.runId, projectId, costUsd: span.costUsd, spanType: span.spanType, createdAt: span.createdAt,
+/** Adds the span to its Convex run summary. Each call adds the span's cost again, so run it once per span. */
+export async function recordRunSummary(span: SpanEvent) {
+  return getConvexClient().mutation(api.agentRuns.upsertRunFromSpan, {
+    runId: span.runId, projectId: span.projectDocId as Id<"projects">, costUsd: span.costUsd, spanType: span.spanType, createdAt: span.createdAt,
     modelId: span.modelId || undefined, sessionId: span.sessionId || undefined,
     environment: span.environment || undefined, release: span.release || undefined,
+    spanId: span.spanId || undefined,
   });
+}
 
+/** Adds the span to its Convex session summary; a no-op for spans without a session. */
+export async function recordSessionSummary(span: SpanEvent, isNewTrace: boolean) {
   if (span.sessionId) {
     const status = span.spanType === "error" ? "failed" : span.spanType === "run_end" ? "completed" : "running";
-    await convex.mutation(api.sessions.upsertFromSpan, {
-      projectId, sessionId: span.sessionId, endUserId: span.endUserId || undefined,
+    await getConvexClient().mutation(api.sessions.upsertFromSpan, {
+      projectId: span.projectDocId as Id<"projects">, sessionId: span.sessionId, endUserId: span.endUserId || undefined,
       environment: span.environment || undefined, release: span.release || undefined,
       traceName: span.traceName || undefined, tags: span.tags ?? [], createdAt: span.createdAt,
-      costUsd: span.costUsd, status, isNewTrace: run.created,
+      costUsd: span.costUsd, status, isNewTrace, spanId: span.spanId || undefined,
     });
   }
+}
+
+export async function persistSpan(span: SpanEvent) {
+  await storeSpanRow(span);
+  const run = await recordRunSummary(span);
+  await recordSessionSummary(span, run.created);
   return run;
 }

@@ -4,11 +4,14 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 import { BookOpen, ChevronRight } from "lucide-react";
+import Link from "next/link";
+import type { ComponentProps } from "react";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 
 /** In-app docs content; links point into the given project. */
-export function docsSections(projectId: string) {
+export function docsSections(rawProjectId: string) {
+  const projectId = encodeURIComponent(rawProjectId);
   return {
   quickstart: {
     title: "Quickstart",
@@ -55,6 +58,8 @@ def run_agent(task):
 ## 4. View your Traces
 
 Once your agent runs, traces appear on the [Tracing](/dashboard/${projectId}/tracing) page within a minute.
+
+Read the [full quickstart](https://www.uncoil.dev/docs/quickstart) for every setup path.
     `,
   },
   sdk_python: {
@@ -95,6 +100,8 @@ tool_call(
 \`\`\`
 
 Both also accept \`tags\` and \`metadata\`; \`llm_call\` takes \`input_tokens\` and \`output_tokens\` too.
+
+See the [full Python guide](https://www.uncoil.dev/docs/python) for every option.
     `,
   },
   sdk_ts: {
@@ -122,6 +129,8 @@ async function main() {
   await runAgent("support request");
 }
 \`\`\`
+
+See the [full TypeScript guide](https://www.uncoil.dev/docs/typescript) for every option.
     `,
   },
   observability: {
@@ -142,9 +151,30 @@ Send each partial as a span with \`isStreamChunk: true\`, an increasing \`stream
 ## Privacy and retention
 
 Obvious secrets are removed from inputs and outputs by default. Data older than your plan keeps (Free 7 days, Pro 30, Team 90) is removed every day by a built-in schedule. You can also run it with \`POST /api/retention\` and the \`x-retention-secret\` header; set \`UNCOIL_RETENTION_SECRET\` in the deployment environment.
+
+See the [full observability guide](https://www.uncoil.dev/docs/observability) for details.
     `,
   },
   };
+}
+
+/** Fenced blocks render as a block even without a language tag; react-markdown ends their text with a newline. */
+export function DocsCode({ className, children, ...props }: ComponentProps<"code">) {
+  const isInline = !/language-(\w+)/.test(className || "") && !String(children).endsWith("\n");
+  return isInline ? (
+    <code className="bg-[#f3f2ed] px-1 py-0.5 rounded-none text-black/70" {...props}>
+      {children}
+    </code>
+  ) : (
+    <div className="relative group my-6">
+      <div className="absolute -left-4 top-0 bottom-0 w-1 bg-black opacity-20" />
+      <pre className="bg-[#050505] p-4 border border-black overflow-x-auto rounded-none">
+        <code className={cn("font-mono text-xs text-[#f4d44d]", className)} {...props}>
+          {children}
+        </code>
+      </pre>
+    </div>
+  );
 }
 
 type DocId = keyof ReturnType<typeof docsSections>;
@@ -193,24 +223,15 @@ export function DocsViewer() {
               h2: ({ className, ...props }) => (
                 <h2 className={cn("text-lg font-bold text-black mt-10 mb-4", className)} {...props} />
               ),
-              code: ({ className, children, ...props }) => {
-                const match = /language-(\w+)/.exec(className || "");
-                const isInline = !match;
-                return isInline ? (
-                  <code className="bg-[#f3f2ed] px-1 py-0.5 rounded-none text-black/70" {...props}>
-                    {children}
-                  </code>
+              code: DocsCode,
+              a: ({ href, children, ...props }) =>
+                href?.startsWith("/") ? (
+                  <Link href={href}>{children}</Link>
                 ) : (
-                  <div className="relative group my-6">
-                    <div className="absolute -left-4 top-0 bottom-0 w-1 bg-black opacity-20" />
-                    <pre className="bg-[#050505] p-4 border border-black overflow-x-auto rounded-none">
-                      <code className={cn("font-mono text-xs text-[#f4d44d]", className)} {...props}>
-                        {children}
-                      </code>
-                    </pre>
-                  </div>
-                );
-              },
+                  <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+                    {children}
+                  </a>
+                ),
               p: ({ className, ...props }) => (
                 <p className={cn("text-black/60 leading-relaxed mb-4", className)} {...props} />
               ),

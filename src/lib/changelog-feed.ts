@@ -11,20 +11,35 @@ export function escapeXml(text: string) {
     .replace(/'/g, "&apos;");
 }
 
-/** Parse dated releases out of the release log, in file order (newest first). */
+/** Split a release note into plain and `inline code` segments so the page can style code and plain-text consumers can drop the backticks. */
+export function splitInlineCode(text: string): { text: string; code: boolean }[] {
+  return text
+    .split(/`([^`]+)`/)
+    .map((part, i) => ({ text: part, code: i % 2 === 1 }))
+    .filter((part) => part.text !== "");
+}
+
+/** True for a real calendar date written as YYYY-MM-DD. */
+function isCalendarDate(date: string) {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(date);
+}
+
+/** Parse dated releases out of the release log, newest first. Entries with an impossible date are dropped; equal dates keep file order. */
 export function parseReleases(source: string): FeedRelease[] {
-  return [...source.matchAll(/^## \[(.+?)\] — (\d{4}-\d{2}-\d{2})\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)].map((m) => ({
+  const releases = [...source.matchAll(/^## \[(.+?)\] — (\d{4}-\d{2}-\d{2})\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)].map((m) => ({
     code: m[1],
     date: m[2],
     items: [...m[3].matchAll(/^- (.+)$/gm)].map((i) => i[1]).filter((t) => !/^none\.?$/i.test(t.trim())),
   }));
+  return releases.filter((r) => isCalendarDate(r.date)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }
 
 export function buildChangelogRss(releases: FeedRelease[]) {
   const items = releases
     .map((r) => {
       const link = `${BASE_URL}/changelog#release-${r.code}`;
-      const summary = r.items.slice(0, 5).join(" ");
+      const summary = r.items.slice(0, 5).map((t) => splitInlineCode(t).map((p) => p.text).join("")).join(" ");
       return `
     <item>
       <title>${escapeXml(`Release ${r.code}`)}</title>

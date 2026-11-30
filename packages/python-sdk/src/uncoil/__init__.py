@@ -532,6 +532,8 @@ class UncoilClient:
                 continue
             try:
                 self._post_span(span)
+            except Exception:
+                pass  # a failure while reporting (for example a closed stdout) must not stop the sender and strand queued spans
             finally:
                 self._queue.task_done()
 

@@ -143,6 +143,18 @@ class TestUncoilClient:
         mock_http.assert_called_once()
 
     @patch(MOCK_TARGET)
+    def test_sender_keeps_sending_when_reporting_an_error_fails(self, mock_http):
+        mock_http.side_effect = [RuntimeError("down"), MagicMock(status_code=202)]
+        client = UncoilClient(api_key="test-key")
+
+        with patch("builtins.print", side_effect=ValueError("I/O operation on closed file")):
+            client.ingest(runId="run-1", spanType="llm_call", input="a")
+            client.ingest(runId="run-2", spanType="llm_call", input="b")
+            assert client.flush(timeout=5) is True
+
+        assert mock_http.call_count == 2
+
+    @patch(MOCK_TARGET)
     def test_ingest_preserves_custom_metadata(self, mock_http):
         mock_http.return_value = MagicMock(status_code=202)
 

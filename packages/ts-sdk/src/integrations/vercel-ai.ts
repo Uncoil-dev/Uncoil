@@ -5,11 +5,30 @@ type Value = Record<string, any>; // The AI SDK changes its result shapes betwee
 // AI SDK v6+ models report each count as an object ({ total, ... }); older versions report a number.
 const countOf = (value: unknown) => (value && typeof value === "object" ? (value as Value).total : value);
 
+// Cache and reasoning breakdowns go under input_token_details / output_token_details (the LangChain shape) so they reach
+// span metadata without being added to the totals a second time: the AI SDK totals already include them.
 function usageOf(usage: Value = {}) {
+  const nested = (value: unknown, key: string) => (value && typeof value === "object" ? (value as Value)[key] : undefined);
+  const present = (details: Value) => Object.fromEntries(Object.entries(details).filter(([, count]) => typeof count === "number"));
+  const input = present({
+    cache_read: nested(usage.inputTokens, "cacheRead") ?? usage.cachedInputTokens,
+    cache_write: nested(usage.inputTokens, "cacheWrite"),
+  });
+  const output = present({ reasoning: nested(usage.outputTokens, "reasoning") ?? usage.reasoningTokens });
   return {
     input_tokens: countOf(usage.inputTokens) ?? usage.promptTokens ?? 0,
     output_tokens: countOf(usage.outputTokens) ?? usage.completionTokens ?? 0,
+    ...(Object.keys(input).length ? { input_token_details: input } : {}),
+    ...(Object.keys(output).length ? { output_token_details: output } : {}),
   };
+}
+
+// Tool call names from a generate result: `content` parts in v5+, a `toolCalls` array in older versions.
+function toolCallsOf(result: Value): string[] {
+  const calls = Array.isArray(result.content)
+    ? result.content.filter((part: Value) => part?.type === "tool-call")
+    : Array.isArray(result.toolCalls) ? result.toolCalls : [];
+  return calls.map((call: Value) => call?.toolName).filter((name: unknown): name is string => typeof name === "string");
 }
 
 function textOf(result: Value): string {
@@ -35,7 +54,8 @@ export function uncoilMiddleware(options: IntegrationOptions = {}) {
       try {
         const result = await doGenerate();
         if (result.usage) obs.usage(usageOf(result.usage));
-        obs.data.metadata = { ...obs.data.metadata, finishReason: result.finishReason };
+        const toolCalls = toolCallsOf(result);
+        obs.data.metadata = { ...obs.data.metadata, finishReason: result.finishReason, ...(toolCalls.length ? { toolCalls } : {}) };
         obs.finish(textOf(result));
         return result;
       } catch (error) {
@@ -53,17 +73,29 @@ export function uncoilMiddleware(options: IntegrationOptions = {}) {
         throw error;
       }
       let text = "";
+      let finishReason: unknown;
+      const toolCalls: string[] = [];
+      const record = () => {
+        const metadata: Value = { ...obs.data.metadata };
+        if (finishReason !== undefined) metadata.finishReason = finishReason;
+        if (toolCalls.length) metadata.toolCalls = toolCalls;
+        obs.data.metadata = metadata;
+      };
       const watcher = new TransformStream({
         transform(part: Value, controller) {
           if (part?.type === "text-delta") {
             obs.token();
             text = (text + (part.delta ?? part.textDelta ?? "")).slice(0, 10000);
-          } else if (part?.type === "finish" && part.usage) obs.usage(usageOf(part.usage));
-          else if (part?.type === "error") obs.finish(text, part.error ?? new Error("Stream failed"));
+          } else if (part?.type === "tool-call") {
+            if (typeof part.toolName === "string") toolCalls.push(part.toolName);
+          } else if (part?.type === "finish") {
+            finishReason = part.finishReason;
+            if (part.usage) obs.usage(usageOf(part.usage));
+          } else if (part?.type === "error") { record(); obs.finish(text, part.error ?? new Error("Stream failed")); }
           controller.enqueue(part);
         },
-        flush() { obs.finish(text); },
-        cancel() { obs.finish(text, undefined, true); },
+        flush() { record(); obs.finish(text); },
+        cancel() { record(); obs.finish(text, undefined, true); },
       } as Transformer & { cancel?: () => void });
       return { ...result, stream: result.stream.pipeThrough(watcher) };
     },

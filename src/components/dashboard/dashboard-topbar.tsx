@@ -25,6 +25,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { getOnboardingHref } from "@/lib/onboarding-navigation";
 import { getUncoilRegion } from "@/lib/regions";
 import { topbarControlsFor } from "@/lib/dashboard-topbar-controls";
+import { AlertBellItem } from "@/components/dashboard/alerts/alert-bell-item";
 
 import { authClient } from "@/lib/auth-client";
 import { OrganizationSwitcher } from "@/components/auth/organization-switcher";
@@ -39,7 +40,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { DashboardCommandMenu } from "./dashboard-command-menu";
-import { cn, formatRelativeTime } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 interface DashboardTopbarProps {
   title?: string;
@@ -307,56 +308,16 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {alerts.slice(0, 8).map((alert) => {
-                      const isUnread = !alert.readAt;
-                      return (
-                        <Link
-                          key={alert._id}
-                          href={`/dashboard/${projectId}/runs/${alert.runId}`}
-                          onClick={() => {
-                            if (isUnread) {
-                              void markAlertRead({ alertId: alert._id });
-                            }
-                          }}
-                          className={cn(
-                            "relative block border p-3 transition-colors hover:border-black/30",
-                            isUnread
-                              ? "border-black/30 bg-[#f3f2ed] hover:bg-[#e4e1d8]"
-                              : "border-black/15 bg-[#f3f2ed] hover:bg-white",
-                          )}
-                        >
-                          {isUnread ? <span className="absolute left-0 top-0 h-full w-1 bg-black" /> : null}
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="flex min-w-0 items-center gap-2">
-                              {isUnread ? (
-                                <span className="shrink-0 bg-black px-1.5 py-0.5 font-mono text-[8px] font-bold uppercase tracking-wider text-white">
-                                  New
-                                </span>
-                              ) : null}
-                              <span
-                                className={cn(
-                                  "truncate font-mono text-[10px] uppercase tracking-widest",
-                                  alert.type === "cost_exceeded" ? "text-[#7d5e00]" : "text-red-600",
-                                )}
-                              >
-                                {alert.type.replace("_", " ")}
-                              </span>
-                            </div>
-                            <span className="shrink-0 font-mono text-[9px] text-black/55">
-                              {formatRelativeTime(alert.triggeredAt)}
-                            </span>
-                          </div>
-                          <p
-                            className={cn(
-                              "mt-2 line-clamp-2 font-sans text-xs leading-relaxed",
-                              isUnread ? "text-black" : "text-black/70",
-                            )}
-                          >
-                            {alert.message}
-                          </p>
-                        </Link>
-                      );
-                    })}
+                    {alerts.slice(0, 8).map((alert) => (
+                      <AlertBellItem
+                        key={alert._id}
+                        projectId={projectId}
+                        alert={alert}
+                        onOpen={() => {
+                          if (!alert.readAt) void markAlertRead({ alertId: alert._id });
+                        }}
+                      />
+                    ))}
                   </div>
                 )}
               </div>

@@ -172,6 +172,19 @@ describe("sampling", () => {
   });
 });
 
+describe("error message size", () => {
+  it("cuts an oversized errorMessage passed to ingest and applies redaction", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, redact: { pii: true } });
+    await client.ingest({ spanType: "tool", input: "x", errorType: "Error", errorMessage: `mail jane.doe@example.com ${"e".repeat(30_000)}` });
+    await flush();
+    const message: string = sent[0].errorMessage;
+    expect(message).not.toContain("jane.doe@example.com");
+    expect(message.length).toBeLessThan(10_100);
+    expect(message).toMatch(/\[truncated \d+ chars\]$/);
+  });
+});
+
 describe("redaction", () => {
   it("masks emails, phone numbers and card numbers", () => {
     const redact = buildRedactor({ pii: true })!;

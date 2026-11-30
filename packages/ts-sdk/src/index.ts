@@ -488,6 +488,7 @@ export class UncoilClient {
       metadata: data.metadata || {},
       input: this.captureContent ? this.clean(data.input) : '',
       output: this.captureContent ? this.clean(data.output) : '',
+      errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
       release: data.release ?? this.release,
       environment: data.environment ?? this.environment,
       deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,
@@ -877,7 +878,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
-        errorMessage: payload(error instanceof Error ? error.message : String(error)),
+        errorMessage: error instanceof Error ? error.message : String(error),
         ...(error instanceof Error && error.stack ? { stackTrace: payload(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
       } : {}),
     });

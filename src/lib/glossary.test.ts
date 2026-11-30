@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { glossaryTerms } from "./glossary";
+import { glossaryTerms, glossaryTermMetadata } from "./glossary";
 
 describe("glossaryTerms", () => {
   it("is non-empty and includes core and merged group terms", () => {
@@ -47,6 +47,17 @@ describe("glossaryTerms", () => {
       if (!t.link) continue;
       expect(t.link.href, t.slug).toMatch(/^\//);
       expect(t.link.label.trim(), t.slug).not.toBe("");
+    }
+  });
+
+  it("trims long term meta descriptions at a word boundary, never mid-word", () => {
+    const long = glossaryTerms.filter((t) => t.definition.length > 160);
+    expect(long.length).toBeGreaterThan(0);
+    for (const t of long) {
+      const description = String(glossaryTermMetadata(t).description);
+      const kept = description.replace(/[….]$/, "");
+      expect(t.definition.startsWith(kept), t.slug).toBe(true);
+      expect(t.definition.charAt(kept.length), t.slug).toMatch(/^[\s.,;:!?]$/);
     }
   });
 });

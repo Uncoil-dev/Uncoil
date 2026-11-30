@@ -63,3 +63,14 @@ test("editing an evaluator writes a new version and keeps its kind", async () =>
   await expect(owner.mutation(api.evaluators.update, { ...base, criteria: " " })).rejects.toThrow("required");
   await expect(outsider.mutation(api.evaluators.update, base)).rejects.toThrow("access denied");
 });
+
+test("promoting a trace twice reuses the dataset item and keeps other traces separate", async () => {
+  const { t, owner, projectId } = await setup();
+  const datasetId = await owner.mutation(api.evaluation.createDataset, { projectId, name: "golden" });
+  const first = await owner.mutation(api.evaluation.promoteTraceToDataset, { projectId, datasetId, traceId: " t1 ", input: "hello" });
+  expect(await owner.mutation(api.evaluation.promoteTraceToDataset, { projectId, datasetId, traceId: "t1", input: "hello again" })).toEqual(first);
+  const other = await owner.mutation(api.evaluation.promoteTraceToDataset, { projectId, datasetId, traceId: "t2", input: "bye" });
+  expect(other).not.toEqual(first);
+  const items = await t.run((ctx) => ctx.db.query("datasetItems").collect());
+  expect(items.map((item) => item.traceId).sort()).toEqual(["t1", "t2"]);
+});

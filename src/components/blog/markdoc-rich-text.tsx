@@ -26,12 +26,12 @@ function textFromChildren(value: React.ReactNode): string {
   return "";
 }
 
-function BlogH2({ children }: { children?: React.ReactNode }) {
-  return <h2 id={slugifyBlogHeading(textFromChildren(children))}>{children}</h2>;
+function BlogH2({ children, id }: { children?: React.ReactNode; id?: string }) {
+  return <h2 id={id ?? slugifyBlogHeading(textFromChildren(children))}>{children}</h2>;
 }
 
-function BlogH3({ children }: { children?: React.ReactNode }) {
-  return <h3 id={slugifyBlogHeading(textFromChildren(children))}>{children}</h3>;
+function BlogH3({ children, id }: { children?: React.ReactNode; id?: string }) {
+  return <h3 id={id ?? slugifyBlogHeading(textFromChildren(children))}>{children}</h3>;
 }
 
 function BlogHighlight({ children }: { children?: React.ReactNode }) {

@@ -25,3 +25,18 @@ test("tags are limited to 20 entries of at most 64 characters", () => {
   const tooLong = validatePayload({ ...base, tags: ["a".repeat(65)] });
   assert.deepEqual(tooLong.ok ? null : tooLong.error, limit);
 });
+
+test("a span without input, output or attachments is told which fields to add", () => {
+  const result = validatePayload({
+    spanId: "s1",
+    runId: "r1",
+    spanType: "llm_call",
+    createdAt: "2026-01-01T00:00:00Z",
+    latencyMs: 10,
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.match(result.error, /input, output or attachments/);
+    assert.match(result.error, /none was sent/);
+  }
+});

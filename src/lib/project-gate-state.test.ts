@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialIdentity, projectGateState, shouldForgetLastProject, type GateAuth, type ProjectGateRoute } from "./project-gate-state";
+import { initialIdentity, projectGateState, resolveHomeProject, shouldForgetLastProject, type GateAuth, type ProjectGateRoute } from "./project-gate-state";
 const memory = { projectId: "a", identity: "user:org" };
 const input = (auth: GateAuth, route?: ProjectGateRoute, identity: string | null = memory.identity, projectId = "a") => ({ auth, route, identity, projectId });
 describe("project gate refresh retention", () => {
@@ -44,5 +44,18 @@ describe("shouldForgetLastProject", () => {
   it("forgets any memory when the account has no projects", () => {
     expect(shouldForgetLastProject("other", "deleted", "no_projects")).toBe(true);
     expect(shouldForgetLastProject(null, "deleted", "no_projects")).toBe(false);
+  });
+});
+
+describe("resolveHomeProject", () => {
+  it("opens the remembered project while it still exists", () => {
+    expect(resolveHomeProject(["a", "b"], "b")).toEqual({ projectId: "b", forgetStored: false });
+  });
+  it("opens the first project when the remembered one was deleted", () => {
+    expect(resolveHomeProject(["a", "b"], "gone")).toEqual({ projectId: "a", forgetStored: false });
+  });
+  it("drops a remembered project when the account has none left", () => {
+    expect(resolveHomeProject([], "gone")).toEqual({ projectId: null, forgetStored: true });
+    expect(resolveHomeProject([], null)).toEqual({ projectId: null, forgetStored: false });
   });
 });

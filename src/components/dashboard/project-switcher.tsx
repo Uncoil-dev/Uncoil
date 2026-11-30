@@ -19,6 +19,8 @@ import {
   DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
 
+import { writeLocalStorage } from "@/lib/safe-storage";
+
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
 const RECENT_PROJECTS_STORAGE_KEY = "uncoil.recentProjects";
 const MAX_RECENT = 5;
@@ -89,7 +91,7 @@ export function ProjectSwitcher({
   }, [projects, recent, currentProjectId]);
 
   function selectProject(projectId: string) {
-    window.localStorage.setItem(LAST_PROJECT_STORAGE_KEY, projectId);
+    writeLocalStorage(LAST_PROJECT_STORAGE_KEY, projectId);
     writeRecent(projectId);
     router.push(`/dashboard/${projectId}`);
   }

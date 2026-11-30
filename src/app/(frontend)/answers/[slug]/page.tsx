@@ -2,8 +2,8 @@ import { appHref } from "@/lib/app-links";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { pageMetadata, breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
-import { answers, answerFaqJsonLd } from "@/lib/answers";
+import { breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
+import { answers, answerFaqJsonLd, answerMetadata } from "@/lib/answers";
 import { ClosingBand, CreamBand, Eyebrow, HeaderAction } from "@/components/marketing/company/blocks";
 
 export function generateStaticParams() {
@@ -13,7 +13,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const a = answers.find((item) => item.slug === slug);
-  return a ? pageMetadata({ title: a.title, description: a.answer.slice(0, 158), path: `/answers/${a.slug}` }) : {};
+  return a ? answerMetadata(a) : {};
 }
 
 export default async function AnswerPage({ params }: { params: Promise<{ slug: string }> }) {

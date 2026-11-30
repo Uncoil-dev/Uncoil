@@ -1,3 +1,4 @@
+import { splitInlineCode } from "@/lib/changelog-feed";
 import { appHref } from "@/lib/app-links";
 import { jsonLdString, pageBreadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 import { readFileSync } from "node:fs";
@@ -75,7 +76,9 @@ export default function ChangelogPage() {
                           {group.items.map((item) => (
                             <li key={item} className="flex gap-3 text-sm leading-6">
                               <span className="mt-2 size-1.5 shrink-0 bg-current" aria-hidden="true" />
-                              {item}
+                              <span>
+                                {splitInlineCode(item).map((part, n) => (part.code ? <code key={n} className="font-mono text-[0.9em]">{part.text}</code> : part.text))}
+                              </span>
                             </li>
                           ))}
                         </ul>

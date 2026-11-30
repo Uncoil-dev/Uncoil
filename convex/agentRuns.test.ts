@@ -23,3 +23,25 @@ test("the reminder job sees a project's first run only with the job secret", asy
   expect(await t.query(api.agentRuns.jobHasFirstRun, { jobSecret: "right-secret", projectId })).toBe(true);
   await expect(t.query(api.agentRuns.jobHasFirstRun, { jobSecret: "wrong", projectId })).rejects.toThrow("unauthorized");
 });
+
+test("a span that arrives after a later one does not move the run's timestamps back", async () => {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) =>
+    ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }),
+  );
+  const span = (createdAt: string, costUsd: number) => ({
+    runId: "r1", projectId, costUsd, spanType: "llm", createdAt,
+  });
+
+  await t.mutation(api.agentRuns.upsertRunFromSpan, span("2026-01-01T00:00:10.000Z", 0.2));
+  await t.mutation(api.agentRuns.upsertRunFromSpan, span("2026-01-01T00:00:05.000Z", 0.3));
+
+  const run = await t.run((ctx) => ctx.db.query("agentRuns").first());
+  expect(run).toMatchObject({
+    spanCount: 2,
+    startedAt: "2026-01-01T00:00:05.000Z",
+    lastSpanAt: "2026-01-01T00:00:10.000Z",
+    updatedAt: "2026-01-01T00:00:10.000Z",
+  });
+  expect(run?.totalCostUsd).toBeCloseTo(0.5);
+});

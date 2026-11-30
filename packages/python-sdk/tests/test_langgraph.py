@@ -79,6 +79,18 @@ def test_error_callbacks_record_error_and_clear_state(module):
     assert span["toolName"] == "tool" and handler.runs == {}
 
 
+def test_tool_message_output_records_its_content(module):
+    class ToolMessage:
+        def __init__(self, content, name, tool_call_id): self.content, self.name, self.tool_call_id = content, name, tool_call_id
+    recorder = Recorder()
+    handler = module.UncoilCallbackHandler(client=recorder)
+    run = uuid.uuid4()
+    handler.on_tool_start({}, "q", run_id=run, name="search")
+    handler.on_tool_end(ToolMessage("42 results", "search", "call_1"), run_id=run)
+    span, = recorder.sent
+    assert span["output"] == "42 results"
+
+
 def test_nested_llm_error_with_empty_message_keeps_parent_and_names_the_error(module):
     recorder = Recorder()
     handler = module.UncoilCallbackHandler(client=recorder)

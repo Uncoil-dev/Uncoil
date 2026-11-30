@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import Markdoc from "@markdoc/markdoc";
+
 import {
   blogMarkdocConfig,
   createBlogRepository,
@@ -184,6 +186,19 @@ test("extractBlogHeadings gives duplicate headings unique ids", () => {
   );
 });
 
+test("rendered headings carry the same unique ids as the table of contents", () => {
+  const body = firstPost.replace("## Section heading", "## Setup\n\n## Setup\n\n## !!!");
+  withContentDirectory({ "dupe.mdoc": body }, (directory) => {
+    const post = createBlogRepository(directory).getPublishedPost("first-post");
+    assert.ok(post);
+    const ids = post.content.children.flatMap((node) =>
+      Markdoc.Tag.isTag(node) && node.name === "h2" ? [node.attributes.id] : [],
+    );
+    assert.deepEqual(ids, post.headings.map((heading) => heading.id));
+    assert.deepEqual(ids, ["setup", "setup-2", "section"]);
+  });
+});
+
 test("extractBlogFaqItems reads question and answer pairs for FAQPage schema", () => {
   const body = [
     "# Heading",
@@ -195,6 +210,13 @@ test("extractBlogFaqItems reads question and answer pairs for FAQPage schema", (
   assert.deepEqual(items, [
     { question: "What is a span?", answer: "A single recorded operation inside a trace." },
     { question: "What is a trace?", answer: "An end to end record of one agent run." },
+  ]);
+});
+
+test("extractBlogFaqItems keeps answers that contain escaped quotes", () => {
+  const body = '{% faq-item question="Is it \\"safe\\"?" answer="A phrase like \\"what about the other one\\" has no stable meaning." /%}';
+  assert.deepEqual(extractBlogFaqItems(body), [
+    { question: 'Is it "safe"?', answer: 'A phrase like "what about the other one" has no stable meaning.' },
   ]);
 });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { useMutation } from "convex/react";
 import { api } from "convex/_generated/api";
@@ -14,6 +14,7 @@ import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft
 import { setOneTimeApiKey } from "@/lib/onboarding-client-state";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
+import { queuedSubmitAction, verificationSentMessage } from "@/components/onboarding/project-step-queue";
 
 const API_KEY_COPIED_STORAGE_KEY = "uncoil.onboarding.apiKeyCopied";
 const PROJECT_ID_STORAGE_KEY = "uncoil.onboarding.projectId";
@@ -39,10 +40,14 @@ export function ProjectStep() {
   const [needsVerification, setNeedsVerification] = useState(false);
   const [verificationSent, setVerificationSent] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const readyWaiter = useRef<((status: typeof auth.status) => void) | null>(null);
+  const [sentTo, setSentTo] = useState("");
 
   async function resendVerification() {
     if (!session?.user.email) return;
-    await authClient.sendVerificationEmail({ email: session.user.email, callbackURL: "/onboarding/project" }).catch(() => undefined);
+    const email = session.user.email;
+    await authClient.sendVerificationEmail({ email, callbackURL: "/onboarding/project" }).catch(() => undefined);
+    setSentTo(email);
     setVerificationSent(true);
   }
 
@@ -62,7 +67,16 @@ export function ProjectStep() {
     }
 
     if (isConvexLoading) {
-      setError("Still getting your account ready. Try again in a moment.");
+      // Hold the submit and run it as soon as the workspace session settles.
+      setError("");
+      setIsCreating(true);
+      const status = await new Promise<typeof auth.status>((resolve) => { readyWaiter.current = resolve; });
+      if (queuedSubmitAction(true, status) !== "run") {
+        setIsCreating(false);
+        setError("Still getting your account ready. Try again in a moment.");
+        return;
+      }
+      await createNow(trimmed);
       return;
     }
 
@@ -71,6 +85,10 @@ export function ProjectStep() {
       return;
     }
 
+    await createNow(trimmed);
+  }
+
+  async function createNow(trimmed: string) {
     setIsCreating(true);
     setError("");
     try {
@@ -95,6 +113,12 @@ export function ProjectStep() {
       setIsCreating(false);
     }
   }
+
+  useEffect(() => {
+    if (auth.status === "loading") return;
+    readyWaiter.current?.(auth.status);
+    readyWaiter.current = null;
+  }, [auth.status]);
 
   if (isSessionPending) {
     return (
@@ -180,7 +204,7 @@ export function ProjectStep() {
           disabled={verificationSent}
           className="mt-2 font-mono text-[12px] text-black underline underline-offset-4 disabled:no-underline disabled:text-black/55"
         >
-          {verificationSent ? "Sent. Check your inbox, then try again." : "Send the confirmation email again"}
+          {verificationSent ? verificationSentMessage(sentTo) : "Send the confirmation email again"}
         </button>
       ) : null}
 

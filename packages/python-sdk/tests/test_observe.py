@@ -82,3 +82,25 @@ def test_async_functions_are_recorded_like_sync_ones(client):
     for field in ("toolName", "spanType", "input", "output"):
         assert async_step[field] == sync_step[field]
     assert json.loads(async_step["input"]) == {"args": ["a"], "kwargs": {"fresh": True}}
+
+
+def test_methods_do_not_record_self_or_cls_as_input(client):
+    class Tools:
+        @uncoil.observe(client=client)
+        def search(self, query):
+            return query
+
+        @classmethod
+        @uncoil.observe(client=client)
+        def lookup(cls, key):
+            return key
+
+        @staticmethod
+        @uncoil.observe(client=client)
+        def plain(value):
+            return value
+
+    Tools().search("a")
+    Tools.lookup("b")
+    Tools.plain("c")
+    assert [json.loads(step["input"]) for step in client.sent] == [["a"], ["b"], ["c"]]

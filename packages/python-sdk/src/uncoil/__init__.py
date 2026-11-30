@@ -9,6 +9,7 @@ import json
 import math
 import uuid
 import functools
+import inspect
 import asyncio
 import threading
 import re
@@ -996,8 +997,16 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
     def decorator(func: Callable):
         step_name = name or func.__name__
 
+        # A method's self or cls is the object the call is made on, not an argument, and its repr is noise.
+        try:
+            first = next(iter(inspect.signature(func).parameters), None)
+        except (TypeError, ValueError):
+            first = None
+        skip_bound = 1 if first in ("self", "cls") else 0
+
         def describe(args, kwargs):
             if not capture_input: return None
+            args = args[skip_bound:]
             return {"args": list(args), "kwargs": kwargs} if kwargs else list(args)
 
         if asyncio.iscoroutinefunction(func):

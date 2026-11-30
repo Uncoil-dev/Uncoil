@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   getApiKeyRegion,
+  getRegionKeyNote,
+  UNCOIL_REGIONS,
   getRegionForHostname,
   getRegionalApiKeyPrefix,
   getWrongRegion,
@@ -48,4 +50,14 @@ test("keeps the dormant US region routable for existing accounts and keys", () =
   assert.equal(getRegionForHostname("us.cloud.uncoil.dev"), "us");
   assert.equal(getApiKeyRegion("uncoil_sk_live_us_abc"), "us");
   assert.equal(getWrongRegion("uncoil_sk_live_us_abc", "eu")?.id, "us");
+});
+
+test("describes the key step region from the shared region data", () => {
+  for (const id of ["eu", "us"] as const) {
+    const region = UNCOIL_REGIONS[id];
+    const text = getRegionKeyNote(region);
+    assert.ok(text.includes(region.name));
+    assert.ok(text.includes(region.location));
+    assert.ok(text.includes(region.infrastructure));
+  }
 });

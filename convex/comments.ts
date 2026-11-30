@@ -90,7 +90,9 @@ export const listBySpan = query({
 
     const comments = await ctx.db
       .query("comments")
-      .withIndex("by_spanId", (q) => q.eq("spanId", args.spanId))
+      .withIndex("by_projectId_spanId", (q) =>
+        q.eq("projectId", args.projectId).eq("spanId", args.spanId),
+      )
       .order("asc")
       .take(100);
     return comments.filter((comment) => comment.projectId === args.projectId);
@@ -111,7 +113,9 @@ export const listByRun = query({
 
     const comments = await ctx.db
       .query("comments")
-      .withIndex("by_runId", (q) => q.eq("runId", args.runId))
+      .withIndex("by_projectId_runId", (q) =>
+        q.eq("projectId", args.projectId).eq("runId", args.runId),
+      )
       .order("asc")
       .take(200);
     return comments.filter((comment) => comment.projectId === args.projectId);
@@ -149,12 +153,15 @@ export const listRunNotes = query({
     if (!identity) return [];
     const project = await ctx.db.get(args.projectId);
     if (!project || !canAccessProject(project, identity)) return [];
-    const notes = await ctx.db
+    // Take the newest 200 so a long thread never hides recent notes, then show oldest first.
+    const newest = await ctx.db
       .query("comments")
-      .withIndex("by_spanId", (q) => q.eq("spanId", runNoteKey(args.runId)))
-      .order("asc")
+      .withIndex("by_projectId_spanId", (q) =>
+        q.eq("projectId", args.projectId).eq("spanId", runNoteKey(args.runId)),
+      )
+      .order("desc")
       .take(200);
-    return notes.filter((note) => note.projectId === args.projectId);
+    return newest.reverse();
   },
 });
 

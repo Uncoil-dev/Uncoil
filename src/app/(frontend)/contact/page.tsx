@@ -1,5 +1,5 @@
 import { appHref } from "@/lib/app-links";
-import { pageMetadata } from "@/lib/seo";
+import { jsonLdString, pageBreadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 import { ArrowUpRight, Mail, MessagesSquare, ShieldCheck } from "lucide-react";
 import { LeadForm } from "@/components/marketing/lead-form";
 import { PageHeader } from "@/components/marketing/page-header";
@@ -60,6 +60,7 @@ const bring = [
 export default function ContactPage() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(pageBreadcrumbJsonLd("Contact", "/contact")) }} />
       <PageHeader
         eyebrow="One failure / one decision / five business days"
         title="Bring the messy agent."

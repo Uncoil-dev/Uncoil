@@ -36,3 +36,19 @@ test("delete needs the exact name and word, then clears everything", async () =>
   expect(await t.run((ctx) => ctx.db.get(projectId))).toBeNull();
   expect(await t.run((ctx) => ctx.db.query("comments").collect())).toHaveLength(0);
 });
+
+test("management summary counts every run and alert past 250 and is empty-safe", async () => {
+  const { t, owner, outsider, projectId } = await setup();
+  const empty = await owner.query(api.projects.getProjectManagementSummary, { projectId });
+  expect(empty?.totals).toMatchObject({ totalRuns: 0, totalSpans: 0, totalCostUsd: 0, alertCount: 0 });
+  expect(empty?.latestActivityAt).toBeNull();
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 300; i++) {
+      await ctx.db.insert("agentRuns", { runId: `run-${i}`, status: "completed", spanCount: 2, totalCostUsd: 0.5, startedAt: "2026-01-01T00:00:00.000Z", createdAt: "2026-01-01T00:00:00.000Z", projectId });
+      await ctx.db.insert("alerts", { projectId, runId: `run-${i}`, type: "error", message: "m", triggeredAt: "2026-01-01T00:00:00.000Z", state: "active" });
+    }
+  });
+  const full = await owner.query(api.projects.getProjectManagementSummary, { projectId });
+  expect(full?.totals).toMatchObject({ totalRuns: 300, totalSpans: 600, totalCostUsd: 150, alertCount: 300 });
+  expect(await outsider.query(api.projects.getProjectManagementSummary, { projectId })).toBeNull();
+});

@@ -12,11 +12,18 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useProjectStats } from "@/hooks/use-project-stats";
-import { formatCurrency, formatRelativeTime } from "@/lib/utils";
+import { formatAlertType, formatCurrency, formatRelativeTime } from "@/lib/utils";
+
+const REPORT_RANGE_DAYS = 30;
+
+function spanCountLabel(count: number) {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "span" : "spans"}`;
+}
 
 export function ProjectReport({ projectId }: { projectId: string }) {
   const summary = useQuery(api.projects.getProjectManagementSummary, projectId ? {
     projectId: projectId as Id<"projects">,
+    days: REPORT_RANGE_DAYS,
   } : "skip");
   const alerts = useQuery(api.alerts.listByProject, projectId ? {
     projectId: projectId as Id<"projects">,
@@ -28,7 +35,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
     null;
   const { stats, loading } = useProjectStats({
     projectId,
-    range: 30,
+    range: REPORT_RANGE_DAYS,
     liveRefreshKey,
   });
 
@@ -119,7 +126,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
           rows={topModels.map((model) => ({
             key: model.modelId,
             label: model.modelId,
-            meta: `${model.spanCount.toLocaleString()} spans`,
+            meta: spanCountLabel(model.spanCount),
             value: formatCurrency(model.totalCostUsd),
           }))}
         />
@@ -129,7 +136,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
           rows={topTools.map((tool) => ({
             key: tool.toolName,
             label: tool.toolName,
-            meta: `${tool.spanCount.toLocaleString()} spans`,
+            meta: spanCountLabel(tool.spanCount),
             value: formatCurrency(tool.totalCostUsd),
           }))}
         />
@@ -148,7 +155,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
                 >
                   <div className="flex items-center justify-between gap-3">
                     <span className="font-mono text-[11px] uppercase tracking-widest text-black print:text-white">
-                      {alert.type.replace("_", " ")}
+                      {formatAlertType(alert.type)}
                     </span>
                     <span className="font-mono text-[10px] text-black/55 print:text-white">
                       {formatRelativeTime(alert.triggeredAt)}
@@ -178,7 +185,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
                   <span className="truncate text-black print:text-white">
                     {run.runId}
                   </span>
-                  <span>{run.spanCount} spans</span>
+                  <span>{spanCountLabel(run.spanCount)}</span>
                   <span className="sm:text-right">
                     {formatCurrency(run.totalCostUsd)}
                   </span>

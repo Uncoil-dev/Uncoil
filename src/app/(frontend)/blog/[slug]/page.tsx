@@ -17,6 +17,7 @@ import {
   type BlogPost,
 } from "@/lib/markdoc-blog";
 import { articleJsonLd, fitDescription, fitTitle, fitTitleText, ogImageUrl } from "@/lib/seo";
+import { isInternalPost } from "@/lib/internal-posts";
 import { comparisons } from "@/lib/seo-pages";
 import type { Metadata } from "next";
 import Image from "next/image";
@@ -28,13 +29,11 @@ export const revalidate = 60;
 // Each "X vs Uncoil" post has a matching /compare page that now carries the full article, so the post points search engines there.
 const comparePageFor = (slug: string) => comparisons.find((c) => c.post === slug)?.slug;
 const canonicalPath = (slug: string) => { const compare = comparePageFor(slug); return compare ? `/compare/${compare}` : `/blog/${slug}`; };
-// Workflow notes for contributors, not reader-facing content.
-const internalPosts = new Set(["how-to-write-uncoil-blog-posts"]);
 export const dynamicParams = false;
 
 export async function generateStaticParams() {
   const posts = await getPublishedPosts();
-  return posts.filter((post) => post.slug && !internalPosts.has(post.slug)).map((post) => ({ slug: post.slug! }));
+  return posts.filter((post) => post.slug && !isInternalPost(post.slug)).map((post) => ({ slug: post.slug! }));
 }
 
 export async function generateMetadata({
@@ -75,7 +74,7 @@ export async function generateMetadata({
     alternates: {
       canonical,
     },
-    robots: { index: !internalPosts.has(slug), follow: true },
+    robots: { index: !isInternalPost(slug), follow: true },
   };
 }
 
@@ -134,11 +133,11 @@ export default async function BlogPostPage({
 }) {
   const { slug } = await params;
   const post = await getPublishedPost(slug);
-  if (!post || internalPosts.has(slug)) notFound();
+  if (!post || isInternalPost(slug)) notFound();
 
   const categories = post.categories;
   const tags = post.tags;
-  const all = await getPublishedPosts();
+  const all = (await getPublishedPosts()).filter((p) => !isInternalPost(p.slug));
   const at = all.findIndex((p) => p.slug === post.slug);
   const next = all[at + 1] ?? all[0];
   const tocItems = post.headings.filter((h) => h.level === 2).map((h) => ({ id: h.id, title: h.text }));

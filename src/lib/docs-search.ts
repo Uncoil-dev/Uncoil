@@ -4,9 +4,16 @@ export type DocsSearchResult = { slug: string; title: string; description: strin
 
 function tokens(value: string) { return value.toLowerCase().match(/[a-z0-9]+/g) ?? []; }
 function excerpt(body: string, query: string) {
-  const index = body.toLowerCase().indexOf(query.toLowerCase());
+  const lowered = body.toLowerCase();
+  let needle = query.toLowerCase();
+  let index = lowered.indexOf(needle);
+  if (index < 0) {
+    // No exact phrase: centre on the first query word that appears in the body.
+    const word = tokens(query).find((token) => lowered.includes(token));
+    if (word) { needle = word; index = lowered.indexOf(word); }
+  }
   if (index < 0) return body.slice(0, 160).trim();
-  return `${index > 60 ? "…" : ""}${body.slice(Math.max(0, index - 60), index + query.length + 100).trim()}${index + query.length + 100 < body.length ? "…" : ""}`;
+  return `${index > 60 ? "…" : ""}${body.slice(Math.max(0, index - 60), index + needle.length + 100).trim()}${index + needle.length + 100 < body.length ? "…" : ""}`;
 }
 
 export type SearchableDoc = Pick<DocArticle, "slug" | "title" | "description" | "section" | "headings" | "bodyText" | "noindex">;

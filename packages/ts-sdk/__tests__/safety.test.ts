@@ -124,6 +124,13 @@ describe("clear errors", () => {
       expect(seen).toHaveLength(0);
     }
   });
+  it("flush(Infinity) waits for a slow send instead of giving up at once", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { await new Promise((r) => setTimeout(r, 50)); return new Response("{}", { status: 200 }); }));
+    const client = new UncoilClient({ apiKey: KEY });
+    await client.ingest({ spanType: "llm_call", runId: "r" });
+    expect(await client.flush(Number.POSITIVE_INFINITY)).toBe(true);
+  });
+
   it("reports an unreachable network without throwing", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
     const seen: UncoilError[] = [];

@@ -332,9 +332,9 @@ def _run_with_timeout(
 _LIVE_CLIENTS: "weakref.WeakSet[UncoilClient]" = weakref.WeakSet()
 
 
-def flush(timeout: float = 10) -> bool:
-    """Wait until every client has sent its queued spans. Returns False if some are still waiting after ``timeout`` seconds."""
-    deadline = time.monotonic() + timeout
+def flush(timeout: Optional[float] = 10) -> bool:
+    """Wait until every client has sent its queued spans. Returns False if some are still waiting after ``timeout`` seconds; ``None`` waits until all are sent."""
+    deadline = time.monotonic() + (math.inf if timeout is None else timeout)
     return all([live.flush(max(0.0, deadline - time.monotonic())) for live in list(_LIVE_CLIENTS)])
 
 
@@ -546,15 +546,15 @@ class UncoilClient:
             finally:
                 self._queue.task_done()
 
-    def flush(self, timeout: float = 10) -> bool:
-        """Wait until queued spans are sent. Returns False if some are still waiting after ``timeout`` seconds."""
-        deadline = time.monotonic() + timeout
+    def flush(self, timeout: Optional[float] = 10) -> bool:
+        """Wait until queued spans are sent. Returns False if some are still waiting after ``timeout`` seconds; ``None`` waits until all are sent."""
+        deadline = time.monotonic() + (math.inf if timeout is None else timeout)
         with self._queue.all_tasks_done:
             while self._queue.unfinished_tasks:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return False
-                self._queue.all_tasks_done.wait(remaining)
+                self._queue.all_tasks_done.wait(min(remaining, threading.TIMEOUT_MAX))
         return True
 
     def _post_span(self, span: Dict[str, Any]):

@@ -47,6 +47,20 @@ describe("sitemap docs entries", () => {
     }
   });
 
+  it("dates the compare hub by its most recently checked comparison", async () => {
+    workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
+    mkdirSync(join(workspace, "content", "docs"), { recursive: true });
+    process.chdir(workspace);
+    vi.resetModules();
+
+    const { default: sitemap } = await import("./sitemap");
+    const entries = await sitemap();
+
+    const newest = Math.max(...comparisons.map((c) => Date.parse(`${c.lastChecked}T00:00:00.000Z`)));
+    const hub = entries.find((e) => e.url === "https://www.uncoil.dev/compare");
+    expect(hub?.lastModified).toEqual(new Date(newest));
+  });
+
   it("dates the blog index by the most recently changed published post", async () => {
     workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
     mkdirSync(join(workspace, "content", "docs"), { recursive: true });

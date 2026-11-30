@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { span, traceAgent } from "../src/index";
+import { span, traceAgent, llmCall } from "../src/index";
 
 const apiKey = "uncoil_sk_live_eu_test";
 
@@ -54,5 +54,17 @@ describe("traceAgent", () => {
     await traceAgent(async function research() {}, { apiKey })();
     await traceAgent(async () => {}, { apiKey })();
     expect(sent.map((s) => s.toolName)).toEqual(["custom", "research", "agent"]);
+  });
+
+  it("does not hang a recorded call from another run under the active step", async () => {
+    const sent = recordFetch();
+    await traceAgent(async function outer() {
+      await span("step", async () => { llmCall({ runId: "other-run", toolName: "foreign" }); });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }, { apiKey })();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const foreign = sent.find((s) => s.toolName === "foreign")!;
+    expect(foreign.runId).toBe("other-run");
+    expect(foreign.parentSpanId).toBeUndefined();
   });
 });

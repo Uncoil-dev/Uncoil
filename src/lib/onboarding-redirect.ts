@@ -16,3 +16,14 @@ export function onboardingSuccessTarget(projectId: QueryValue, runId: QueryValue
   }
   return "/onboarding/install";
 }
+
+// Where the retired waiting screen sends people: the project's tracing page
+// when the link names a usable project id (a link opened in another browser has
+// no session storage for the install step to read it from), otherwise the
+// install step.
+export function onboardingWaitingTarget(projectId: QueryValue): string {
+  if (typeof projectId === "string" && SAFE_ID.test(projectId)) {
+    return `/dashboard/${projectId}/tracing`;
+  }
+  return "/onboarding/install";
+}

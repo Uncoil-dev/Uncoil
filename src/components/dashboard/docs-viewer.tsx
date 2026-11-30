@@ -4,11 +4,13 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 import { BookOpen, ChevronRight } from "lucide-react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 
 /** In-app docs content; links point into the given project. */
-export function docsSections(projectId: string) {
+export function docsSections(rawProjectId: string) {
+  const projectId = encodeURIComponent(rawProjectId);
   return {
   quickstart: {
     title: "Quickstart",
@@ -211,6 +213,14 @@ export function DocsViewer() {
                   </div>
                 );
               },
+              a: ({ href, children, ...props }) =>
+                href?.startsWith("/") ? (
+                  <Link href={href}>{children}</Link>
+                ) : (
+                  <a href={href} {...props}>
+                    {children}
+                  </a>
+                ),
               p: ({ className, ...props }) => (
                 <p className={cn("text-black/60 leading-relaxed mb-4", className)} {...props} />
               ),

@@ -24,7 +24,8 @@ async function requireProject(ctx: QueryCtx, projectId: Id<"projects">) {
 
 async function build(ctx: QueryCtx, projectId: Id<"projects">, now: number) {
   const project = await ctx.db.get(projectId);
-  const { runs, truncated } = await runsSince(ctx, projectId, now - 14 * DAY);
+  // Two weeks for the comparison, or back to the 1st when a monthly budget line needs more.
+  const { runs, truncated } = await runsSince(ctx, projectId, Math.min(now - 14 * DAY, periodBounds("month", now).start));
   const summary = buildWeeklySummary(runs, now);
   const budgets = await ctx.db.query("costBudgets").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(10);
   const lines: BudgetLine[] = budgets.filter((budget) => budget.enabled).map((budget) => {

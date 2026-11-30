@@ -12,6 +12,7 @@ import type { CostBreakdown, CostDimension, CostGroup } from "@/lib/tinybird";
 import { SampleCosts } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
 import { CostsError } from "./costs-error";
+import { UnpricedNote } from "./unpriced-note";
 
 type Query = Record<string, string>;
 type Data = CostBreakdown;
@@ -247,11 +248,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
             <RunningTotal series={series} running={running} hover={hover} onHover={setHover} />
           </section>
 
-          {totals.unpricedCalls > 0 ? (
-            <div role="note" className="border-b border-[#1F242C] bg-[#14110A] px-4 py-2 text-xs text-[#E8D88A]">
-              {compactNumber(totals.unpricedCalls)} of {compactNumber(totals.modelCalls)} model calls recorded tokens but no price, so they count as $0 here. The real total is higher.
-            </div>
-          ) : null}
+          <UnpricedNote projectId={projectId} unpricedCalls={totals.unpricedCalls} modelCalls={totals.modelCalls} />
 
           <section aria-label="Spend over time" className="border-b border-[#1F242C] px-5 py-4">
             <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">

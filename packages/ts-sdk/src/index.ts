@@ -505,7 +505,7 @@ export class UncoilClient {
           'Authorization': `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(span),
+        body: JSON.stringify(span, safeReplacer()),
       });
       const send = doFetch().then(async (response) => {
         // A 503 means storage is briefly unavailable and the route asks for a retry; a 502 or 504 is a gateway hiccup in front of it. Try once more after Retry-After (at most 5s).

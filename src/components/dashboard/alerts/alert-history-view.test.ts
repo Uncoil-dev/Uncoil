@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { historyBadge, historyLink, matchesHistoryFilter } from "./alert-history-view";
+import { historyBadge, historyCountLabel, historyLink, matchesHistoryFilter } from "./alert-history-view";
 
 const base = { triggeredAt: "2026-11-20T12:00:00.000Z", silencedBy: undefined };
 
@@ -28,5 +28,11 @@ describe("alert history view", () => {
     expect(historyLink("p1", { ...base, runId: "budget:b1:2026-11:80", type: "cost_budget" }).href).toBe("/dashboard/p1/tracing?from=1795172400000&to=1795176000000");
     expect(historyLink("p1", { ...base, runId: "manual-alert:High cost", type: "cost_usd" }).label).toBe("See traces from then");
     expect(historyLink("p1", { ...base, runId: "manual:Slow runs", type: "latency_ms" }).label).toBe("See traces from then");
+  });
+
+  it("shows the real alert count and only says Newest 200 once the list is capped", () => {
+    expect(historyCountLabel(12)).toBe("12 alerts");
+    expect(historyCountLabel(1)).toBe("1 alert");
+    expect(historyCountLabel(200)).toBe("Newest 200");
   });
 });

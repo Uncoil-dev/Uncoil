@@ -5,6 +5,7 @@ import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
+import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 
 const runStatusValidator = v.union(
   v.literal("running"),
@@ -43,6 +44,7 @@ async function upsertRunSummary(
     release?: string;
   },
 ) {
+  const sessionId = args.sessionId?.trim() || undefined;
   const isFailed = args.spanType === "error";
   const isCompleted = args.spanType === "run_end";
   const status = isFailed ? "failed" : isCompleted ? "completed" : "running";
@@ -68,7 +70,7 @@ async function upsertRunSummary(
       primaryModel: args.modelId || undefined,
       createdAt: args.createdAt,
       updatedAt: args.createdAt,
-      sessionId: args.sessionId,
+      sessionId,
       environment: args.environment,
       release: args.release,
     });
@@ -91,7 +93,7 @@ async function upsertRunSummary(
     lastSpanAt: args.createdAt,
     finishedAt: finishedAt ?? existing.finishedAt,
     primaryModel: existing.primaryModel ?? args.modelId ?? undefined,
-    sessionId: existing.sessionId ?? args.sessionId,
+    sessionId: existing.sessionId || sessionId,
     environment: existing.environment ?? args.environment,
     release: existing.release ?? args.release,
     updatedAt: args.createdAt,
@@ -395,11 +397,16 @@ export const getProjectOnboardingState = query({
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) return null;
 
-    const firstRun = await ctx.db
+    let firstRun = null;
+    for await (const run of ctx.db
       .query("agentRuns")
       .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
-      .order("asc")
-      .first();
+      .order("asc")) {
+      if (!isSetupCheckRun(run.runId)) {
+        firstRun = run;
+        break;
+      }
+    }
 
     return {
       projectId: project._id,

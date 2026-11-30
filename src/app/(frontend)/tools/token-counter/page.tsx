@@ -1,5 +1,6 @@
 import { pageMetadata } from "@/lib/seo";
 import { getTool, toolPath } from "@/lib/tools/registry";
+import { PRICES_CHECKED_LABEL } from "@/lib/tools/models";
 import { TokenCounter } from "@/components/marketing/tools/token-counter";
 import { ToolPage, type Faq, type Step } from "@/components/marketing/tools/tool-page";
 
@@ -31,7 +32,7 @@ export default function Page() {
       toolTitle="Count once, price everywhere."
       steps={steps}
       faqs={faqs}
-      notes={<p>{"OpenAI (GPT-4o, GPT-4.1, GPT-5 and o-series) counts are exact. Anthropic, Google, Meta, Mistral, DeepSeek and xAI do not publish an offline tokenizer for their current models, so those counts are the real OpenAI count scaled by a typical ratio (for example about 12% more tokens for Claude). Expect roughly \u00b115% on normal English text, more on code and other languages. Prices are public list prices checked 17 October 2026."}</p>}
+      notes={<p>{`OpenAI (GPT-4o, GPT-4.1, GPT-5 and o-series) counts are exact. Anthropic, Google, Meta, Mistral, DeepSeek and xAI do not publish an offline tokenizer for their current models, so those counts are the real OpenAI count scaled by a typical ratio (for example about 12% more tokens for Claude). Expect roughly \u00b115% on normal English text, more on code and other languages. Prices are public list prices checked ${PRICES_CHECKED_LABEL}.`}</p>}
     >
       <TokenCounter />
     </ToolPage>

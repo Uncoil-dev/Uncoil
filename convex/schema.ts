@@ -276,7 +276,9 @@ export default defineSchema({
   })
     .index("by_spanId", ["spanId"])
     .index("by_runId", ["runId"])
-    .index("by_projectId", ["projectId"]),
+    .index("by_projectId", ["projectId"])
+    .index("by_projectId_spanId", ["projectId", "spanId"])
+    .index("by_projectId_runId", ["projectId", "runId"]),
 
   sharedTraces: defineTable({
     projectId: v.id("projects"),

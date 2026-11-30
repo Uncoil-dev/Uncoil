@@ -1,0 +1,80 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// The route runs with its real key parsing, region check and hashing. Only Convex and the rate
+// limiter are stubbed.
+const state = vi.hoisted(() => ({ limited: false, project: null as unknown, lookups: [] as string[], limits: [] as string[] }));
+
+vi.mock("convex/_generated/api", () => ({ api: { projects: { getProjectByApiKey: "getProjectByApiKey" } } }));
+vi.mock("@/lib/cli-login", () => ({
+  overLimit: async (key: string) => {
+    state.limits.push(key);
+    return state.limited;
+  },
+  requestIp: () => "1.1.1.1",
+}));
+vi.mock("@/lib/convex", () => ({
+  getConvexClient: () => ({
+    query: async (_fn: unknown, args: { apiKeyHash: string }) => {
+      state.lookups.push(args.apiKeyHash);
+      return state.project;
+    },
+  }),
+}));
+
+process.env.UNCOIL_REGION = "eu";
+process.env.NEXT_PUBLIC_UNCOIL_REGION = "eu";
+process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
+
+const { GET } = await import("./route");
+
+const call = (authorization?: string) =>
+  GET({ headers: { get: () => authorization ?? null } } as never) as Promise<Response>;
+
+describe("GET /api/sdk/whoami", () => {
+  beforeEach(() => {
+    state.limited = false;
+    state.project = { _id: "p1", name: "Support bot", planTier: "pro" };
+    state.lookups = [];
+    state.limits = [];
+  });
+
+  it("rejects a missing or malformed key before any lookup", async () => {
+    expect((await call()).status).toBe(401);
+    expect((await call("Bearer nope")).status).toBe(401);
+    expect((await call("Basic uncoil_sk_live_eu_abc")).status).toBe(401);
+    expect(state.lookups).toHaveLength(0);
+    expect(state.limits).toHaveLength(0);
+  });
+
+  it("points a key from another region at its own region", async () => {
+    const res = await call("Bearer uncoil_sk_live_us_abc");
+    const body = await res.json();
+    expect(res.status).toBe(401);
+    expect(body.code).toBe("wrong_region");
+    expect(body.region).toBe("us");
+    expect(state.lookups).toHaveLength(0);
+  });
+
+  it("answers 429 with Retry-After when over the limit", async () => {
+    state.limited = true;
+    const res = await call("Bearer uncoil_sk_live_eu_abc");
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("60");
+    expect(state.limits).toEqual(["sdk-whoami:1.1.1.1"]);
+    expect(state.lookups).toHaveLength(0);
+  });
+
+  it("returns 401 when no project owns the key", async () => {
+    state.project = null;
+    expect((await call("Bearer uncoil_sk_live_eu_abc")).status).toBe(401);
+    expect(state.lookups).toHaveLength(1);
+  });
+
+  it("returns the project for a valid key without caching", async () => {
+    const res = await call("Bearer  uncoil_sk_live_eu_abc ");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.json()).toEqual({ projectId: "p1", projectName: "Support bot", planTier: "pro" });
+    expect(state.lookups[0]).toMatch(/^[0-9a-f]{64}$/);
+  });
+});

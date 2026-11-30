@@ -1,5 +1,6 @@
-import { pageMetadata } from "@/lib/seo";
+import { jsonLdString, pageBreadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 import { Activity, BellRing, DatabaseZap, RadioTower } from "lucide-react";
+import { getStatusRegionSummary } from "@/lib/regions";
 import { RegionalStatusBoard } from "@/components/status/regional-status-board";
 import { PageHeader } from "@/components/marketing/page-header";
 import { Reveal } from "@/components/marketing/landing/reveal";
@@ -23,6 +24,7 @@ const protocol = [
 export default function StatusPage() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(pageBreadcrumbJsonLd("Status", "/status")) }} />
       <PageHeader
         eyebrow="Public operations channel / Beta"
         title="Status, earned by evidence."
@@ -32,7 +34,7 @@ export default function StatusPage() {
         <HeaderAction href="mailto:hello@uncoil.dev?subject=Service%20incident">Report an incident</HeaderAction>
         <HeaderAction href="/security" kind="secondary">How we handle incidents</HeaderAction>
       </PageHeader>
-      <StatStrip stats={[["1","Regional probe, live"],["EU","Only region available"],["Manual","Review until monitors land"],["Human","Reply to every report"]]} />
+      <StatStrip stats={[...getStatusRegionSummary(),["Manual","Review until monitors land"],["Human","Reply to every report"]]} />
 
       <RegionalStatusBoard />
 

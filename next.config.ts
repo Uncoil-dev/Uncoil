@@ -51,7 +51,7 @@ const nextConfig: NextConfig = {
       { source: "/blog/ai-agent-observability-vs-apm", destination: "/blog/ai-agent-observability-complete-guide", permanent: true },
       { source: "/blog/monitoring-vs-observability", destination: "/blog/ai-agent-observability-complete-guide", permanent: true },
       // Merged near-duplicate posts: 301 to the one canonical page.
-      { source: "/blog/ai-observability-metrics-that-matter", destination: "/blog/llm-observability-metrics-that-matter", permanent: true },
+      { source: "/blog/ai-observability-metrics-that-matter", destination: "/blog/ai-agent-monitoring", permanent: true },
       { source: "/blog/prompt-versioning-production", destination: "/blog/prompt-versioning-and-prompt-management", permanent: true },
       { source: "/blog/ai-agent-cost-optimization", destination: "/blog/reduce-llm-costs-without-hurting-quality", permanent: true },
       { source: "/blog/ai-agent-cost-per-task", destination: "/blog/reduce-llm-costs-without-hurting-quality", permanent: true },
@@ -93,6 +93,12 @@ const nextConfig: NextConfig = {
       { source: "/blog/vector-database-guide", destination: "/blog/rag-evaluation-guide", permanent: true },
       { source: "/blog/vellum-vs-uncoil", destination: "/compare", permanent: true },
       { source: "/blog/whylabs-vs-uncoil", destination: "/compare", permanent: true },
+      // Posts folded into the guide that covers the same search.
+      { source: "/blog/building-production-ready-ai-agents", destination: "/blog/ai-agent-production-checklist", permanent: true },
+      { source: "/blog/ai-agent-architecture", destination: "/blog/ai-agent-production-checklist", permanent: true },
+      { source: "/blog/ai-agent-release-checklist", destination: "/blog/agent-deployment-rollback-strategies", permanent: true },
+      { source: "/blog/ai-evaluation-metrics", destination: "/blog/ai-agent-evaluation-practical-guide", permanent: true },
+      { source: "/blog/llm-observability-metrics-that-matter", destination: "/blog/ai-agent-monitoring", permanent: true },
       // Answers that repeated a stronger guide or product page.
       { source: "/answers/add-tracing-to-openai-or-langgraph-agent", destination: "/integrations", permanent: true },
       { source: "/answers/catch-ai-agent-failures-before-customers", destination: "/blog/ai-agent-monitoring", permanent: true },

@@ -102,6 +102,11 @@ export function breadcrumbJsonLd(items: ReadonlyArray<{ name: string; path: stri
   };
 }
 
+/** Two-level Home > page trail. */
+export function pageBreadcrumbJsonLd(name: string, path: string) {
+  return breadcrumbJsonLd([{ name: "Home", path: "/" }, { name, path }]);
+}
+
 export function faqJsonLd(items: ReadonlyArray<{ q: string; a: string }>) {
   return {
     "@context": "https://schema.org",

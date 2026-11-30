@@ -8,7 +8,7 @@ export function supportMailto(projectId: string, regionName: string): string {
   return `mailto:support@uncoil.dev?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
-/** Links under the listening card: a sample trace, a way to skip, and support once someone is stuck. */
+/** Links under the listening card: a sample trace, the troubleshooting guide, a way to skip, and support once someone is stuck. */
 export function WaitingLinks({ elapsed, projectId }: { elapsed: number; projectId: string }) {
   const region = getUncoilRegion(getDeploymentRegion());
   return (
@@ -18,6 +18,9 @@ export function WaitingLinks({ elapsed, projectId }: { elapsed: number; projectI
         <Link href="/demo" target="_blank" rel="noopener noreferrer" className="text-sm text-black/60 underline underline-offset-4 transition-colors hover:text-black">Explore a sample trace while you wait</Link>
       ) : null}
       <Link href={projectId ? `/dashboard/${projectId}/tracing` : "/dashboard"} className="font-mono text-[11px] uppercase tracking-[0.12em] text-black/55 underline underline-offset-4 hover:text-black">Skip for now, I&apos;ll connect later</Link>
+      {elapsed >= 60 ? (
+        <Link href="/docs/troubleshooting" target="_blank" rel="noopener noreferrer" className="text-sm text-black/60 underline underline-offset-4 transition-colors hover:text-black">Read the troubleshooting guide</Link>
+      ) : null}
       {elapsed >= 120 ? (
         <a href={supportMailto(projectId, region.shortName)} className="text-sm text-black/60 underline underline-offset-4 transition-colors hover:text-black">Still stuck? Email support</a>
       ) : null}

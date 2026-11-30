@@ -74,4 +74,14 @@ describe("getPrompt", () => {
     mockFetch(500, { error: "Prompt store unavailable" });
     await expect(client().getPrompt("support")).rejects.toThrow(/Prompt store unavailable/);
   });
+
+  it("uses the fallback when the prompt request hangs past the timeout", async () => {
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort(new DOMException("timed out", "TimeoutError")));
+    vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      if (init.signal?.aborted) reject(init.signal.reason);
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    })));
+    const fallback = { ...PROMPT, version: 0 };
+    expect(await client().getPrompt("support", "production", { fallback })).toEqual(fallback);
+  });
 });

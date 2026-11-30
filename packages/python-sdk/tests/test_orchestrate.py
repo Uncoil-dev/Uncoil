@@ -166,6 +166,22 @@ class TestUncoilClient:
 
         assert mock_http.call_count == 2
 
+    def test_sender_keeps_sending_after_a_non_exception_error(self):
+        client = UncoilClient(api_key="uncoil_sk_live_test")
+        sent = []
+
+        def post(span):
+            sent.append(span["input"])
+            if len(sent) == 1:
+                raise SystemExit
+
+        with patch.object(client, "_post_span", side_effect=post):
+            client.ingest(runId="run-1", spanType="llm_call", input="a")
+            client.ingest(runId="run-1", spanType="llm_call", input="b")
+            assert client.flush(timeout=5) is True
+
+        assert sent == ["a", "b"]
+
     @patch(MOCK_TARGET)
     def test_ingest_preserves_custom_metadata(self, mock_http):
         mock_http.return_value = MagicMock(status_code=202)

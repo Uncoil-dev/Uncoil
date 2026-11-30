@@ -913,10 +913,10 @@ class Span:
         return self
 
     def set(self, model: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None,
-            cost_usd: Optional[float] = None, **metadata: Any) -> "Span":
-        """Record what the step measured (model, tokens, cost); anything else goes into metadata."""
+            cost_usd: Optional[float] = None, ttft_ms: Optional[int] = None, **metadata: Any) -> "Span":
+        """Record what the step measured (model, tokens, cost, time to first token in ms); anything else goes into metadata."""
         if model is not None: self.fields["modelId"] = model
-        for key, value, as_int in (("inputTokens", input_tokens, True), ("outputTokens", output_tokens, True), ("costUsd", cost_usd, False)):
+        for key, value, as_int in (("inputTokens", input_tokens, True), ("outputTokens", output_tokens, True), ("costUsd", cost_usd, False), ("ttftMs", ttft_ms, True)):
             if value is not None:
                 number = _finite_number(value, as_int)
                 if number is not None: self.fields[key] = number

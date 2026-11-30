@@ -802,7 +802,7 @@ export class Step {
   readonly id = createId();
   output: unknown;
   metadata: Record<string, any>;
-  fields: Partial<Pick<SpanData, 'modelId' | 'inputTokens' | 'outputTokens' | 'costUsd'>> = {};
+  fields: Partial<Pick<SpanData, 'modelId' | 'inputTokens' | 'outputTokens' | 'costUsd' | 'ttftMs'>> = {};
 
   constructor(readonly name: string, readonly type: StepType, readonly input?: unknown, metadata?: Record<string, any>, private readonly report?: (error: UncoilError) => void) {
     this.metadata = { ...(metadata ?? {}) };
@@ -813,10 +813,10 @@ export class Step {
     return this;
   }
 
-  /** Record what the step measured; anything not listed goes into metadata. */
-  set({ model, inputTokens, outputTokens, costUsd, ...metadata }: { model?: string; inputTokens?: number; outputTokens?: number; costUsd?: number; [key: string]: any }) {
+  /** Record what the step measured (model, tokens, cost, time to first token in ms); anything not listed goes into metadata. */
+  set({ model, inputTokens, outputTokens, costUsd, ttftMs, ...metadata }: { model?: string; inputTokens?: number; outputTokens?: number; costUsd?: number; ttftMs?: number; [key: string]: any }) {
     if (model !== undefined) this.fields.modelId = model;
-    const measured = { inputTokens, outputTokens, costUsd };
+    const measured = { inputTokens, outputTokens, costUsd, ttftMs };
     for (const [key, value] of Object.entries(measured) as [keyof typeof measured, number | undefined][]) {
       if (value === undefined) continue;
       if (typeof value === 'number' && Number.isFinite(value) && value >= 0) this.fields[key] = value;

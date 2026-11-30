@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { docsSections } from "./docs-viewer";
 
@@ -20,5 +22,20 @@ describe("docsSections", () => {
 
   it("does not point to a settings section that does not exist", () => {
     expect(docsSections("p1").observability.content).not.toContain("Privacy & Retention");
+  });
+
+  it("only links to dashboard pages that exist", () => {
+    const routes = path.join(process.cwd(), "src/app/(frontend)/dashboard/[projectId]");
+    const links = Object.values(docsSections("p1")).flatMap((doc) =>
+      [...doc.content.matchAll(/\]\((\/dashboard\/p1\/[^)#?]+)/g)].map((m) => m[1]),
+    );
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) {
+      expect(existsSync(path.join(routes, link.split("/")[3])), link).toBe(true);
+    }
+  });
+
+  it("encodes the project id inside link paths", () => {
+    expect(docsSections("a b/c").quickstart.content).toContain("(/dashboard/a%20b%2Fc/tracing)");
   });
 });

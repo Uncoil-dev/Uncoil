@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildLaunchPlan, spendDetail } from "./overview-metrics";
+import {
+  buildDailyCostSeries,
+  buildLaunchPlan,
+  buildQualityTrendSeries,
+  buildRunTrendSeries,
+  formatChartDay,
+  spendDetail,
+} from "./overview-metrics";
 
 describe("spendDetail", () => {
   it("names the window the spend covers instead of claiming a saving", () => {
@@ -24,5 +31,40 @@ describe("buildLaunchPlan", () => {
     const hrefs = Object.fromEntries(plan.map((item) => [item.label, item.href]));
     expect(hrefs["Add an evaluation"]).toBe("/dashboard/p1/evaluators");
     expect(hrefs["Set alert coverage"]).toBe("/dashboard/p1/alerts");
+  });
+});
+
+describe("overview chart series", () => {
+  const now = new Date("2026-03-10T01:30:00Z");
+
+  it("labels a UTC day bucket with that same day in any time zone", () => {
+    expect(formatChartDay("2026-03-10")).toBe("Mar 10");
+  });
+
+  it("buckets runs by UTC day, including offset timestamps, and skips invalid dates", () => {
+    const runs = [
+      { startedAt: "2026-03-09T23:30:00-05:00", status: "failed", totalCostUsd: 1, spanCount: 2 },
+      { startedAt: "2026-03-10T00:10:00Z", status: "completed", totalCostUsd: 2, spanCount: 3 },
+      { startedAt: "not a date", status: "failed", totalCostUsd: 9, spanCount: 9 },
+    ];
+    expect(buildRunTrendSeries(2, runs, now)).toEqual([
+      { day: "2026-03-09", runs: 0, failureRate: 0 },
+      { day: "2026-03-10", runs: 2, failureRate: 50 },
+    ]);
+    expect(buildDailyCostSeries(2, runs, now)).toEqual([
+      { day: "2026-03-09", totalCostUsd: 0, spanCount: 0 },
+      { day: "2026-03-10", totalCostUsd: 3, spanCount: 5 },
+    ]);
+  });
+
+  it("returns zeroed buckets for empty data and computes pass rate per day", () => {
+    expect(buildDailyCostSeries(3, [], now).map((d) => d.day)).toEqual(["2026-03-08", "2026-03-09", "2026-03-10"]);
+    const results = [
+      { createdAt: Date.parse("2026-03-10T00:00:00Z"), status: "passed" },
+      { createdAt: Date.parse("2026-03-10T00:05:00Z"), status: "failed" },
+      { status: "passed" },
+    ];
+    expect(buildQualityTrendSeries(1, results, now)).toEqual([{ day: "2026-03-10", passRate: 50 }]);
+    expect(buildQualityTrendSeries(1, [], now)).toEqual([{ day: "2026-03-10", passRate: 0 }]);
   });
 });

@@ -578,7 +578,7 @@ const together = wrapOpenAI(
 );
 
 const reply = await together.chat.completions.create({
-  model: "openai/gpt-oss-120b",
+  model: "MiniMaxAI/MiniMax-M3.1-Flash",
   messages: [{ role: "user", content: "Hello" }],
 });`,
     steps: [
@@ -595,7 +595,7 @@ const together = wrapOpenAI(
 );
 
 const reply = await together.chat.completions.create({
-  model: "openai/gpt-oss-120b",
+  model: "MiniMaxAI/MiniMax-M3.1-Flash",
   messages: [{ role: "user", content: "Hello" }],
 });` },
       { title: "In Python", body: "The same pattern works with the OpenAI library for Python.", language: "python", code: `import os
@@ -610,7 +610,7 @@ together = uncoil.wrap_openai(
 )
 
 reply = together.chat.completions.create(
-    model="openai/gpt-oss-120b",
+    model="MiniMaxAI/MiniMax-M3.1-Flash",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       verify("Your Together AI call"),

@@ -92,6 +92,17 @@ export function getDocs() {
 export function getDoc(slug: string) { return getDocs().find((doc) => doc.slug === slug) ?? null; }
 /** Resolves a catch-all route's segments; only a single segment names a doc, so /docs/<slug>/anything is a 404. */
 export function getDocBySegments(segments: string[] | undefined) { return segments?.length === 1 ? getDoc(segments[0]) : null; }
+type DocNavItem = Pick<DocArticle, "slug" | "noindex">;
+/** Previous and next guides in reading order, skipping noindex pages so crawlable pages never link to them. */
+export function getAdjacentDocs<T extends DocNavItem>(docs: T[], slug: string): { previous: T | null; next: T | null } {
+  const index = docs.findIndex((doc) => doc.slug === slug);
+  if (index === -1) return { previous: null, next: null };
+  const visible = (doc: T) => !doc.noindex;
+  return {
+    previous: docs.slice(0, index).reverse().find(visible) ?? null,
+    next: docs.slice(index + 1).find(visible) ?? null,
+  };
+}
 export function getPublicDocs() { return getDocs().filter((doc) => !doc.noindex); }
 export function getDocMarkdown(slug: string) { const doc = getDoc(slug); return doc && !doc.noindex ? `# ${doc.title}\n\n${doc.description}\n\n${doc.body}` : null; }
 export function getDocsMarkdownIndex() { return `# Uncoil Documentation\n\n${getPublicDocs().map((doc) => `- [${doc.title}](${doc.canonicalUrl}.md): ${doc.description}`).join("\n")}\n`; }

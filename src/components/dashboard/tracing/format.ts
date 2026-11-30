@@ -1,11 +1,11 @@
 export function formatDuration(ms: number | null | undefined) {
   const value = Number(ms ?? 0);
   if (!Number.isFinite(value) || value <= 0) return "0 ms";
-  if (value < 1000) return `${Math.round(value)} ms`;
-  if (value < 60_000) return `${(value / 1000).toFixed(value < 10_000 ? 2 : 1)} s`;
+  if (value < 999.5) return `${Math.round(value)} ms`;
+  if (value < 59_950) return `${(value / 1000).toFixed(value < 10_000 ? 2 : 1)} s`;
   if (value >= 86_400_000) return `${Math.floor(value / 86_400_000)}d ${Math.floor(value % 86_400_000 / 3_600_000)}h`;
   if (value >= 3_600_000) return `${Math.floor(value / 3_600_000)}h ${Math.floor(value % 3_600_000 / 60_000)}m`;
-  const seconds = Math.floor(value / 1000);
+  const seconds = Math.floor(Math.max(value, 60_000) / 1000);
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 

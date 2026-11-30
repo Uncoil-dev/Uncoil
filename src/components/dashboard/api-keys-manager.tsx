@@ -85,22 +85,7 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
       >
         {rotateError ? <p role="alert" className="mb-4 font-mono text-[12px] text-[#E6E9EE]">{rotateError}</p> : null}
         {newKey ? (
-          <div className="space-y-3 border border-[#F4D44D]/50 bg-[#0B0D10] p-4">
-            <div className="flex items-center gap-2 font-mono text-[11px] uppercase text-[#E6E9EE]">
-              <AlertTriangle className="size-3.5 text-[#F4D44D]" aria-hidden />
-              Copy your new key now
-            </div>
-            <p className="text-[13px] text-[#8B93A1]">It is shown once. If you lose it, rotate again.</p>
-            <div className="flex items-center gap-2">
-              <div className="flex h-10 min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap border border-[#262C35] bg-[#0E1115] px-3 font-mono text-[13px] text-[#E6E9EE]">
-                {newKey}
-              </div>
-              <button type="button" onClick={() => void copyKey(newKey)} className={`${adminButtonPrimary} h-10 w-12`} aria-label="Copy key">
-                {copyStatus === "Copied" ? <Check className="size-4" /> : <Copy className="size-4" />}
-              </button>
-            </div>
-            <p role="status" className="min-h-5 font-mono text-[11px] text-[#8B93A1]">{copyStatus}</p>
-          </div>
+          <NewKeyNotice newKey={newKey} copyStatus={copyStatus} onCopy={() => void copyKey(newKey)} />
         ) : (
           <div className="space-y-5">
             <div className="flex h-10 items-center overflow-x-auto whitespace-nowrap border border-[#262C35] bg-[#0B0D10] px-3 font-mono text-[13px] text-[#8B93A1]">
@@ -121,6 +106,28 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
           <li>If a key leaks, rotate it right away.</li>
         </ul>
       </Panel>
+    </div>
+  );
+}
+
+/** The one-time view of a freshly rotated key. The check mark shows only when the clipboard took the key. */
+export function NewKeyNotice({ newKey, copyStatus, onCopy }: { newKey: string; copyStatus: string | null; onCopy: () => void }) {
+  return (
+    <div className="space-y-3 border border-[#F4D44D]/50 bg-[#0B0D10] p-4">
+      <div className="flex items-center gap-2 font-mono text-[11px] uppercase text-[#E6E9EE]">
+        <AlertTriangle className="size-3.5 text-[#F4D44D]" aria-hidden />
+        Copy your new key now
+      </div>
+      <p className="text-[13px] text-[#8B93A1]">It is shown once. If you lose it, rotate again.</p>
+      <div className="flex items-center gap-2">
+        <div className="flex h-10 min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap border border-[#262C35] bg-[#0E1115] px-3 font-mono text-[13px] text-[#E6E9EE]">
+          {newKey}
+        </div>
+        <button type="button" onClick={onCopy} className={`${adminButtonPrimary} h-10 w-12`} aria-label="Copy key">
+          {copyStatus === "Copied" ? <Check className="size-4" /> : <Copy className="size-4" />}
+        </button>
+      </div>
+      <p role="status" className="min-h-5 font-mono text-[11px] text-[#8B93A1]">{copyStatus}</p>
     </div>
   );
 }

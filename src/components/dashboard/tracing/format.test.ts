@@ -134,7 +134,8 @@ test("stepRowLabel: names the step, its type, its status and when it ran for scr
 test("toCsv: quotes cells, escapes quotes and neutralises formulas", () => {
   assert.equal(toCsv(["a", "b"], [[1, "x,y"]]), '"a","b"\r\n"1","x,y"');
   assert.equal(toCsv(["h"], [['say "hi"']]), '"h"\r\n"say ""hi"""');
-  assert.equal(toCsv(["h"], [["=SUM(A1)"], ["+1"], ["-1"], ["@x"]]), '"h"\r\n"\'=SUM(A1)"\r\n"\'+1"\r\n"\'-1"\r\n"\'@x"');
+  assert.equal(toCsv(["h"], [["=SUM(A1)"], ["+cmd"], ["-1+2"], ["@x"]]), '"h"\r\n"\'=SUM(A1)"\r\n"\'+cmd"\r\n"\'-1+2"\r\n"\'@x"');
+  assert.equal(toCsv(["h"], [[-0.5], ["-3"], ["-1.5e-3"]]), '"h"\r\n"-0.5"\r\n"-3"\r\n"-1.5e-3"');
   assert.equal(toCsv(["h"], []), '"h"');
 });
 

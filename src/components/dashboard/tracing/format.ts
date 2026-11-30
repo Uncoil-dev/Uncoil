@@ -56,11 +56,13 @@ export function stepRowLabel(row: { name: string; type: string; errors: number; 
   return `${row.name}, ${row.type}, ${Number(row.errors) > 0 ? "failed" : "succeeded"}, ${formatTime(row.createdAt)}`;
 }
 
-/** RFC 4180 CSV; cells are quoted and leading formula characters are neutralised for spreadsheet safety. */
+const PLAIN_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+
+/** RFC 4180 CSV; cells are quoted and leading formula characters are neutralised for spreadsheet safety. Plain numbers (such as -0.5) are left intact so they stay numeric. */
 export function toCsv(header: string[], rows: Array<Array<string | number>>) {
   const cell = (value: string | number) => {
     const text = String(value ?? "");
-    const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+    const safe = /^[=+\-@\t\r]/.test(text) && !PLAIN_NUMBER.test(text) ? `'${text}` : text;
     return `"${safe.replace(/"/g, '""')}"`;
   };
   return [header, ...rows].map((row) => row.map(cell).join(",")).join("\r\n");

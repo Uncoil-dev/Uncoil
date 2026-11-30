@@ -162,6 +162,34 @@ describe("clear errors", () => {
       expect(seen).toHaveLength(0);
     }
   });
+  it("waits for a Retry-After given as an HTTP date before retrying", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    const statuses = [503, 202];
+    const fetchMock = vi.fn(async () => new Response("{}", { status: statuses.shift(), headers: { "Retry-After": "Thu, 01 Jan 2026 00:00:03 GMT" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new UncoilClient({ apiKey: KEY });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+  it("retries a span once when the connection drops before a response", async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      if (++calls === 1) throw new TypeError("fetch failed");
+      return new Response("{}", { status: 202 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const seen: UncoilError[] = [];
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await client.flush(5_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(seen).toHaveLength(0);
+  });
   it("flush(Infinity) waits for a slow send instead of giving up at once", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { await new Promise((r) => setTimeout(r, 50)); return new Response("{}", { status: 200 }); }));
     const client = new UncoilClient({ apiKey: KEY });
@@ -174,7 +202,7 @@ describe("clear errors", () => {
     const seen: UncoilError[] = [];
     const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
     await client.ingest({ spanType: "llm_call", runId: "r1" });
-    await flush();
+    await client.flush(5_000);
     expect(seen[0].code).toBe("network");
   });
   it("gives up on a hung request and reports it as a network problem", async () => {

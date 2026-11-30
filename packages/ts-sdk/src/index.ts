@@ -634,6 +634,8 @@ export class UncoilClient {
     currentCost?: number;
     ceiling?: number;
   }> {
+    // Without a key nothing is recorded, so there is no server to ask and no request is made.
+    if (!this.apiKey) return { allowed: true, reason: "no_api_key" };
     try {
       const res = await fetch(this.checkCostUrl, {
         method: 'POST',

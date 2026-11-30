@@ -78,7 +78,7 @@ export function ApiKeyStep() {
     <div>
       <OnboardingHeader
         title="Here's your key."
-        description={`It works like a password for your agent, and you only see it once. Copy it now and keep it in your .env file or secrets manager, never in code. ${getRegionKeyNote(region)}`}
+        description={`It works like a password for your agent, and you only see it once. Copy it now and keep it in your .env file or secrets manager, never in code. The Python and TypeScript SDKs read UNCOIL_ variables from .env.local or .env in your working folder when no key is set. ${getRegionKeyNote(region)}`}
       />
       {!initialized ? (
         <div className="border border-black/15 bg-[#f3f2ed] p-4 text-sm text-black/60">

@@ -93,6 +93,16 @@ const nextConfig: NextConfig = {
       { source: "/blog/vector-database-guide", destination: "/blog/rag-evaluation-guide", permanent: true },
       { source: "/blog/vellum-vs-uncoil", destination: "/compare", permanent: true },
       { source: "/blog/whylabs-vs-uncoil", destination: "/compare", permanent: true },
+      // Answers that repeated a stronger guide or product page.
+      { source: "/answers/add-tracing-to-openai-or-langgraph-agent", destination: "/integrations", permanent: true },
+      { source: "/answers/catch-ai-agent-failures-before-customers", destination: "/blog/ai-agent-monitoring", permanent: true },
+      { source: "/answers/debug-failing-ai-agent-run", destination: "/blog/debug-ai-agents-in-production", permanent: true },
+      { source: "/answers/find-costliest-tool-or-model-call", destination: "/product/cost-dashboard", permanent: true },
+      { source: "/answers/send-opentelemetry-traces-from-an-ai-agent", destination: "/integrations/opentelemetry", permanent: true },
+      { source: "/answers/trace-agent-workflow-with-low-overhead", destination: "/answers/trace-llm-calls-without-a-proxy", permanent: true },
+      { source: "/answers/trace-ai-agent-request-lifecycle", destination: "/answers/prompt-tracing-for-ai-workflows", permanent: true },
+      { source: "/answers/track-ai-agent-costs", destination: "/product/cost-dashboard", permanent: true },
+      { source: "/answers/what-is-ai-agent-observability", destination: "/blog/ai-agent-observability-complete-guide", permanent: true },
       // The glossary is retired. Terms with a closer live page go there; the rest go to the complete guide.
       { source: "/glossary/:term(cost-per-run|cost-budget|llm-cost-tracking|token|tokens)", destination: "/blog/reduce-llm-costs-without-hurting-quality", permanent: true },
       { source: "/glossary/:term(llm-tracing|span|trace-id|ai-agent-trace)", destination: "/blog/llm-tracing-explained", permanent: true },

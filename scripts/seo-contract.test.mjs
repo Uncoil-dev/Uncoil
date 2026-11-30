@@ -146,3 +146,15 @@ test("blog redirects land on published posts", () => {
     assert.match(read(file), /^draft: false$/m, `${slug} redirect target is unpublished`);
   }
 });
+
+test("answer redirects point away from removed answers", () => {
+  const index = read("src/lib/answers/index.ts");
+  const entrySlugs = [...index.matchAll(/from "\.\/entries\/([a-z0-9-]+)"/g)].map((m) => m[1]);
+  const coreSlugs = [...read("src/lib/answers/core.ts").matchAll(/slug: "([a-z0-9-]+)"/g)].map((m) => m[1]);
+  const live = new Set([...entrySlugs, ...coreSlugs].map((slug) => `/answers/${slug}`));
+  const config = read("next.config.ts");
+  for (const [, source, destination] of config.matchAll(/source: "(\/answers\/[a-z0-9-]+)", destination: "([^"]+)"/g)) {
+    assert.ok(!live.has(source), `${source} is still an answer page but redirects`);
+    if (destination.startsWith("/answers/")) assert.ok(live.has(destination), `${destination} is not a live answer`);
+  }
+});

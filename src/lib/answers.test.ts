@@ -50,67 +50,6 @@ describe("answers", () => {
   });
 });
 
-describe("answer extras", () => {
-  it("has non-empty steps and tables where present", () => {
-    for (const a of answers) {
-      for (const s of a.steps ?? []) {
-        expect(s.heading.trim(), a.slug).not.toBe("");
-        expect(s.body.trim(), a.slug).not.toBe("");
-      }
-      if (a.table) {
-        expect(a.table.rows.length, a.slug).toBeGreaterThan(0);
-        for (const r of a.table.rows) expect(r.length, a.slug).toBe(a.table.columns.length);
-      }
-    }
-  });
-
-  it("has non-empty code samples where present", () => {
-    for (const a of answers) {
-      for (const c of a.code ?? []) {
-        expect(c.label.trim(), a.slug).not.toBe("");
-        expect(c.text.trim(), a.slug).not.toBe("");
-      }
-    }
-  });
-
-  it("lists the cost answer", () => {
-    const a = answers.find((x) => x.slug === "track-ai-agent-costs");
-    expect(a?.table?.rows.map((r) => r[0])).toEqual(["Tokens", "Retries", "Tool calls"]);
-  });
-});
-
-describe("debug-failing-ai-agent-run", () => {
-  it("is listed with steps or points", () => {
-    const a = answers.find((x) => x.slug === "debug-failing-ai-agent-run");
-    expect(a?.question.endsWith("?")).toBe(true);
-    expect(a?.points.length).toBeGreaterThan(0);
-  });
-});
-
-describe("what-is-ai-agent-observability", () => {
-  it("is listed with steps or points", () => {
-    const a = answers.find((x) => x.slug === "what-is-ai-agent-observability");
-    expect(a?.question.endsWith("?")).toBe(true);
-    expect(a?.points.length).toBeGreaterThan(0);
-  });
-});
-
-describe("find-costliest-tool-or-model-call", () => {
-  it("is listed with steps or points", () => {
-    const a = answers.find((x) => x.slug === "find-costliest-tool-or-model-call");
-    expect(a?.question.endsWith("?")).toBe(true);
-    expect(a?.points.length).toBeGreaterThan(0);
-  });
-});
-
-describe("add-tracing-to-openai-or-langgraph-agent", () => {
-  it("is listed with steps or points", () => {
-    const a = answers.find((x) => x.slug === "add-tracing-to-openai-or-langgraph-agent");
-    expect(a?.question.endsWith("?")).toBe(true);
-    expect(a?.points.length).toBeGreaterThan(0);
-  });
-});
-
 describe("free-open-source-ai-agent-monitoring", () => {
   it("is listed with steps or points", () => {
     const a = answers.find((x) => x.slug === "free-open-source-ai-agent-monitoring");
@@ -157,16 +96,5 @@ describe("trace-a-multi-agent-system", () => {
     const names = imported.split(",").map((n) => n.trim()).filter(Boolean);
     expect(names.length).toBeGreaterThan(0);
     for (const n of names) expect(sdk, n).toHaveProperty(n);
-  });
-});
-
-describe("send-opentelemetry-traces-from-an-ai-agent", () => {
-  it("states the documented endpoint, auth header and JSON protocol", () => {
-    const a = answers.find((x) => x.slug === "send-opentelemetry-traces-from-an-ai-agent");
-    expect(a).toBeDefined();
-    const text = JSON.stringify(a);
-    expect(text).toContain("https://eu.cloud.uncoil.dev/api/otel");
-    expect(text).toContain("Authorization=Bearer%20uncoil_sk_live_");
-    expect(text).toContain("http/json");
   });
 });

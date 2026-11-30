@@ -254,6 +254,19 @@ def test_openai_responses_error_event_keeps_provider_message():
     raw.close()
 
 
+def test_openai_responses_stream_records_function_calls_as_output():
+    recorder=Recorder()
+    calls=[dict(type='function_call',id='fc_1',call_id='call_1',name='get_weather',arguments='{"city": "Paris"}',status='completed'),
+        dict(type='function_call',id='fc_2',call_id='call_2',name='get_time',arguments='{"tz": ',status='completed')]
+    events=[dict(type='response.created',sequence_number=0,response=dict(RESPONSE,status='in_progress',usage=None,output=[])),
+        dict(type='response.completed',sequence_number=1,response=dict(RESPONSE,output=calls))]
+    raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(events)))
+    list(uncoil.wrap_openai(raw,client=recorder).responses.create(model='test-model',input='hi',stream=True))
+    output=llms(recorder)[0]['output']
+    assert [(c['name'],c['arguments']) for c in json.loads(output)]==[('get_weather','{"city": "Paris"}'),('get_time','{"tz": ')]
+    raw.close()
+
+
 def test_openai_responses_cut_off_by_max_output_tokens_is_tagged_truncated():
     recorder=Recorder(); recorder.tags=['prod']
     cut=dict(RESPONSE,status='incomplete',incomplete_details=dict(reason='max_output_tokens'))

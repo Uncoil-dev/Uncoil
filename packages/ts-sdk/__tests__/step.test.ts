@@ -32,6 +32,14 @@ describe("Step.set", () => {
     expect(s.metadata).not.toHaveProperty("costUsd");
   });
 
+  it("sends time to first token as the ttftMs span field, not metadata", async () => {
+    await span("chat", (step) => { step.set({ model: "claude-test", ttftMs: 284 }); }, { type: "llm", client: client() });
+    await flush();
+    const s = sentStep("chat");
+    expect(s.ttftMs).toBe(284);
+    expect(s.metadata).not.toHaveProperty("ttftMs");
+  });
+
   it("drops non-finite or negative numbers, reports bad_number once, and still sends the span", async () => {
     const errors: string[] = [];
     const c = new UncoilClient({ apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", onError: (e) => errors.push(e.code) });

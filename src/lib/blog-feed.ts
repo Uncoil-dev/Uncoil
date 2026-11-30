@@ -1,5 +1,5 @@
 import type { BlogPost } from "@/lib/markdoc-blog";
-import { pageMetadata } from "@/lib/seo";
+import type { Metadata } from "next";
 
 const BASE_URL = "https://www.uncoil.dev";
 
@@ -54,15 +54,7 @@ export function buildBlogRss(posts: BlogPost[]) {
 </rss>`;
 }
 
-const blogIndexBase = pageMetadata({
-  title: "AI agent observability blog",
-  description:
-    "Guides on AI agent observability, tracing, evaluation, cost control and debugging in production, plus honest Uncoil vs alternatives comparisons.",
-  path: "/blog",
-});
-
-/** Blog index metadata, including the feed link that lets readers and browsers auto-discover the RSS feed. */
-export const blogIndexMetadata = {
-  ...blogIndexBase,
-  alternates: { ...blogIndexBase.alternates, types: { "application/rss+xml": "/blog/rss.xml" } },
-};
+/** Adds the feed link that lets readers and browsers auto-discover the blog RSS feed. */
+export function withBlogFeed(metadata: Metadata): Metadata {
+  return { ...metadata, alternates: { ...metadata.alternates, types: { "application/rss+xml": "/blog/rss.xml" } } };
+}

@@ -1,5 +1,5 @@
-import { blogIndexMetadata } from "@/lib/blog-feed";
-import { breadcrumbJsonLd, itemListJsonLd, jsonLdString } from "@/lib/seo";
+import { withBlogFeed } from "@/lib/blog-feed";
+import { breadcrumbJsonLd, itemListJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
 import { JournalHero, TopicStory, TraceArchive, type JournalPost } from "@/components/blog/journal";
 import { getReadingTime } from "@/components/blog/reading-time";
 import { Reveal } from "@/components/marketing/landing/reveal";
@@ -9,7 +9,7 @@ import { getCategoryOptions, getPostDate, getPublishedPosts } from "@/lib/markdo
 import Link from "next/link";
 
 export const revalidate = 60;
-export const metadata = blogIndexMetadata;
+export const metadata = withBlogFeed(pageMetadata({ title: "AI agent observability blog", description: "Guides on AI agent observability, tracing, evaluation, cost control and debugging in production, plus honest Uncoil vs alternatives comparisons.", path: "/blog" }));
 
 function formatDate(date: string) {
   return new Date(date).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });

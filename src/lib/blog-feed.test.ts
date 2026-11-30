@@ -55,7 +55,8 @@ describe("blog feed discovery", () => {
   });
 
   it("advertises the feed from the blog index for feed readers", async () => {
-    const { blogIndexMetadata: metadata } = await import("./blog-feed");
+    const { withBlogFeed } = await import("./blog-feed");
+    const metadata = withBlogFeed({ title: "Blog", alternates: { canonical: "/blog" } });
     expect(metadata.alternates?.types).toMatchObject({ "application/rss+xml": "/blog/rss.xml" });
     expect(metadata.alternates?.canonical).toBe("/blog");
   });

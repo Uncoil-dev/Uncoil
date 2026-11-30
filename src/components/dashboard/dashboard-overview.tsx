@@ -45,6 +45,7 @@ import {
 import { RunsTable } from "./runs-table";
 import { OrchestrationSavings } from "./orchestration-savings";
 import { buildLaunchPlan, spendDetail } from "./overview-metrics";
+import { buildDailyCostSeries, buildQualityTrendSeries, buildRunTrendSeries } from "./overview-series";
 import { FailOpenAlert } from "./fail-open-alert";
 import { useProjectStats } from "@/hooks/use-project-stats";
 import { AnalyticsRefreshControl } from "./analytics-refresh-control";
@@ -711,75 +712,6 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
 }
 
 // ---- Helpers ----
-
-type CostSeriesRun = {
-  startedAt: string;
-  totalCostUsd: number;
-  spanCount: number;
-};
-
-function buildDailyCostSeries(range: number, runs: CostSeriesRun[]) {
-  const today = new Date();
-  const days = Array.from({ length: range }, (_, index) => {
-    const date = new Date(today);
-    date.setDate(today.getDate() - (range - 1 - index));
-    return date.toISOString().slice(0, 10);
-  });
-  const byDay = new Map(
-    days.map((day) => [day, { day, totalCostUsd: 0, spanCount: 0 }]),
-  );
-
-  for (const run of runs) {
-    const day = new Date(run.startedAt).toISOString().slice(0, 10);
-    const bucket = byDay.get(day);
-    if (!bucket) continue;
-    bucket.totalCostUsd += run.totalCostUsd;
-    bucket.spanCount += run.spanCount;
-  }
-
-  return days.map((day) => byDay.get(day)!);
-}
-
-function buildRunTrendSeries(range: number, runs: Array<{ startedAt: string; status: string }>) {
-  const today = new Date();
-  const days = Array.from({ length: range }, (_, index) => {
-    const date = new Date(today);
-    date.setDate(today.getDate() - (range - 1 - index));
-    return date.toISOString().slice(0, 10);
-  });
-  return days.map((day) => {
-    const dayRuns = runs.filter((run) => run.startedAt.slice(0, 10) === day);
-    return {
-      day,
-      runs: dayRuns.length,
-      failureRate: dayRuns.length
-        ? Math.round((dayRuns.filter((run) => run.status === "failed").length / dayRuns.length) * 100)
-        : 0,
-    };
-  });
-}
-
-function buildQualityTrendSeries(range: number, results: Array<{ createdAt?: number; status: string }>) {
-  const today = new Date();
-  const days = Array.from({ length: range }, (_, index) => {
-    const date = new Date(today);
-    date.setDate(today.getDate() - (range - 1 - index));
-    return date.toISOString().slice(0, 10);
-  });
-  return days.map((day) => {
-    const dayResults = results.filter(
-      (result) =>
-        result.createdAt !== undefined &&
-        new Date(result.createdAt).toISOString().slice(0, 10) === day,
-    );
-    return {
-      day,
-      passRate: dayResults.length
-        ? (dayResults.filter((result) => result.status === "passed").length / dayResults.length) * 100
-        : 0,
-    };
-  });
-}
 
 function formatGraphCurrency(value: number) {
   return new Intl.NumberFormat("en-US", {

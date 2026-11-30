@@ -8,7 +8,7 @@ export const switchTracingTools: Answer = {
     "You do not need a big migration. Send traces to Uncoil while your current tool keeps running, compare a few runs, then remove the old setup. If your tool exports OpenTelemetry over HTTP, you can often keep your code and change only the endpoint and key.",
   steps: [
     { heading: "Run both side by side", body: "Create an Uncoil project and copy its API key. Leave your current tool switched on so nothing changes for you while you check the new traces." },
-    { heading: "Add init()", body: "Add the Uncoil SDK (TypeScript or Python) and call init() once, or point an OpenTelemetry exporter at Uncoil. Your agent code stays as it is." },
+    { heading: "Add init()", body: "Add the Uncoil SDK (TypeScript or Python) and call init() once at startup, which traces OpenAI and Anthropic client calls. For other libraries, point an OpenTelemetry exporter at Uncoil. Your agent code stays as it is." },
     { heading: "Compare a few runs", body: "Run your agent and check that each run shows its model calls, tool calls, cost and errors. The docs suggest comparing about a week of runs before you decide." },
     { heading: "Remove the old setup", body: "Once the results match, turn the old tool off. Export anything you still need first." },
   ],

@@ -147,3 +147,28 @@ def test_openai_embeddings_are_recorded_as_one_retrieval_span_without_vectors():
     assert span['input']=='refund policy' and span['modelId']=='text-embedding-3-small' and span['inputTokens']==5
     assert '0.25' not in json.dumps(span['output'])
     raw.close()
+
+
+RESPONSE_USAGE=dict(input_tokens=90,output_tokens=30,total_tokens=120,input_tokens_details=dict(cached_tokens=50),output_tokens_details=dict(reasoning_tokens=12))
+RESPONSE=dict(id='resp_1',object='response',created_at=1,model='test-model',status='completed',output=[],parallel_tool_calls=True,tool_choice='auto',tools=[],usage=RESPONSE_USAGE)
+
+
+def test_openai_chat_keeps_cached_and_reasoning_token_details():
+    recorder=Recorder(); usage=dict(prompt_tokens=100,completion_tokens=40,total_tokens=140,prompt_tokens_details=dict(cached_tokens=64),completion_tokens_details=dict(reasoning_tokens=25))
+    raw=OpenAI(api_key='test',http_client=httpx.Client(transport=transport(dict(CHAT,usage=usage))))
+    uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='test-model',messages=[])
+    row=llms(recorder)[0]
+    assert row['inputTokens']==100 and row['outputTokens']==40
+    assert row['metadata']['usage']['prompt_tokens_details']['cached_tokens']==64
+    assert row['metadata']['usage']['completion_tokens_details']['reasoning_tokens']==25
+
+
+def test_openai_responses_stream_reads_usage_from_completed_event():
+    recorder=Recorder()
+    events=[dict(type='response.created',sequence_number=0,response=dict(RESPONSE,status='in_progress',usage=None)),dict(type='response.completed',sequence_number=1,response=RESPONSE)]
+    raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(events)))
+    list(uncoil.wrap_openai(raw,client=recorder).responses.create(model='test-model',input='hi',stream=True))
+    row=llms(recorder)[0]
+    assert row['inputTokens']==90 and row['outputTokens']==30
+    assert row['metadata']['usage']['output_tokens_details']['reasoning_tokens']==12
+    raw.close()

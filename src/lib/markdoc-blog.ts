@@ -310,6 +310,35 @@ export function extractBlogHeadings(body: string): BlogHeading[] {
   return headings;
 }
 
+function tagText(node: unknown): string {
+  if (typeof node === "string") return node;
+  if (Markdoc.Tag.isTag(node)) return node.children.map(tagText).join("");
+  return "";
+}
+
+/**
+ * Sets a unique `id` on every rendered h2/h3, using the same slug and
+ * duplicate-suffix scheme as `extractBlogHeadings` so table-of-contents links
+ * always resolve to the heading they name.
+ */
+export function assignBlogHeadingIds(root: Tag) {
+  const seen = new Map<string, number>();
+  const visit = (node: unknown) => {
+    if (!Markdoc.Tag.isTag(node)) return;
+    if (node.name === "h2" || node.name === "h3") {
+      const text = tagText(node).trim();
+      if (text && !/^contents?$/i.test(text)) {
+        const baseId = slugifyBlogHeading(text) || "section";
+        const count = seen.get(baseId) ?? 0;
+        seen.set(baseId, count + 1);
+        node.attributes.id = count ? `${baseId}-${count + 1}` : baseId;
+      }
+    }
+    node.children.forEach(visit);
+  };
+  visit(root);
+}
+
 export type BlogFaqItem = { question: string; answer: string };
 
 export function extractBlogFaqItems(body: string): BlogFaqItem[] {
@@ -346,6 +375,7 @@ function parsePost(source: string, filename: string): BlogPost {
   if (!Markdoc.Tag.isTag(content)) {
     throw new Error(`${filename}: expected a Markdoc document root`);
   }
+  assignBlogHeadingIds(content);
 
   const seoRecord = data.seo === undefined ? {} : requireRecord(data.seo, filename);
   const heroImage = imageValue(data.heroImage, "heroImage", filename);

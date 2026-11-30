@@ -89,6 +89,11 @@ export function pageMetadata({ title, description, path, image, type = "website"
 /** Utility routes (auth, onboarding, checkout, previews) must never be indexed. */
 export const noIndex: Metadata = { robots: { index: false, follow: false } };
 
+/** Keeps docs flagged `noindex` in frontmatter out of search results; other docs keep their page metadata unchanged. */
+export function docMetadata(doc: { noindex: boolean }, metadata: Metadata): Metadata {
+  return doc.noindex ? { ...metadata, ...noIndex } : metadata;
+}
+
 export function breadcrumbJsonLd(items: ReadonlyArray<{ name: string; path: string }>) {
   return {
     "@context": "https://schema.org",
@@ -209,5 +214,11 @@ export function kickerForPath(path: string) {
   if (path.startsWith("/product")) return "Product";
   if (path.startsWith("/use-cases")) return "Use case";
   if (path.startsWith("/pricing")) return "Pricing";
+  if (path.startsWith("/compare")) return "Comparison";
+  if (path.startsWith("/integrations")) return "Integration";
+  if (path.startsWith("/glossary")) return "Glossary";
+  if (path.startsWith("/answers")) return "Answer";
+  if (path.startsWith("/tools")) return "Free tool";
+  if (path.startsWith("/changelog")) return "Changelog";
   return "AI agent observability";
 }

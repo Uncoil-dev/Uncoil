@@ -110,4 +110,23 @@ describe("observation", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it("loads and records without Node-only modules, as on edge runtimes", async () => {
+    const nodeOnly = ["crypto", "node:crypto", "child_process", "node:child_process"];
+    vi.resetModules();
+    for (const name of nodeOnly) vi.doMock(name, () => { throw new Error(`${name} is not available in this runtime`); });
+    try {
+      const { UncoilClient: Client } = await import("../src/index");
+      const { observation: observe } = await import("../src/integrations/observation");
+      const sent: Array<Record<string, unknown>> = [];
+      const client = new Client({ apiKey: "test-key" });
+      client.ingest = (async (data: Record<string, unknown>) => { sent.push({ ...data }); }) as unknown as typeof client.ingest;
+      observe("openai", "m1", "hi", { client }).finish("done");
+      expect(sent).toHaveLength(2);
+      expect(String(sent[0].spanId)).toMatch(/^[0-9a-f-]{36}$/);
+    } finally {
+      for (const name of nodeOnly) vi.doUnmock(name);
+      vi.resetModules();
+    }
+  });
 });

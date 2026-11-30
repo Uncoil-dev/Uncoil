@@ -21,3 +21,13 @@ export function projectGateState(previous: ProjectGateMemory, input: { projectId
   const matching = previous?.projectId === projectId && previous.identity === identity;
   return { memory: matching ? previous : null, show: Boolean(matching && (auth === "loading" || auth === "authenticated" && route === undefined)) };
 }
+
+/**
+ * Whether the remembered "last project" should be dropped after a route check that did not find access.
+ * A missing project only invalidates the memory when it is that project; opening a stale link must not
+ * wipe a different, still valid project. With no projects at all, nothing remembered can be valid.
+ */
+export function shouldForgetLastProject(stored: string | null, projectId: string, status: "no_projects" | "not_found") {
+  if (stored === null) return false;
+  return status === "no_projects" || stored === projectId;
+}

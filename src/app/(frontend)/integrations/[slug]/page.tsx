@@ -95,6 +95,25 @@ export default async function IntegrationPage({ params }: { params: Promise<{ sl
             ))}
           </div>
         ) : null}
+        {p.troubleshooting?.length ? (
+          <div className="mt-14">
+            <Eyebrow dark={false}>When it goes wrong</Eyebrow>
+            <h2 className="mt-3 font-pixel text-3xl leading-none tracking-[-0.05em] md:text-4xl">Common {p.name} errors</h2>
+            <ol className="mt-8 grid gap-6">
+              {p.troubleshooting.map((item) => (
+                <li key={item.error} className={`grid gap-4 border-2 border-black bg-white p-5 md:p-8 ${item.code ? "md:grid-cols-[minmax(0,420px)_1fr]" : ""}`}>
+                  <div className={item.code ? undefined : "max-w-3xl"}>
+                    <h3 className="break-words bg-[#090909] px-3 py-2 font-mono text-xs leading-5 text-[#eceae3]">{item.error}</h3>
+                    <p className="mt-4 text-sm leading-6 text-black/75"><strong>Why it happens.</strong> {item.cause}</p>
+                    <p className="mt-3 text-sm leading-6 text-black/75"><strong>Fix.</strong> {item.fix}</p>
+                    <p className="mt-3 border-l-4 border-[#f4d44d] pl-3 text-sm leading-6 text-black/75"><strong>In Uncoil.</strong> {item.inUncoil}</p>
+                  </div>
+                  {item.code ? <CodePanel className="self-start" code={item.code} label={item.language ?? p.language} /> : null}
+                </li>
+              ))}
+            </ol>
+          </div>
+        ) : null}
         <p className="mt-4 text-sm text-black/60">Full details in the <Link className="underline" href={`/docs/${p.doc}`}>documentation</Link>. All integrations are listed on the <Link className="underline" href="/integrations">integrations page</Link>.</p>
         {framework ? (
           <div className="mt-14">

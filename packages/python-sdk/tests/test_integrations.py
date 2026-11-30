@@ -81,6 +81,23 @@ async def test_async_anthropic_and_stream():
     assert llms(recorder)[0]['inputTokens']==58 and llms(recorder)[0]['outputTokens']==3
     await raw.close()
 
+def test_anthropic_helper_get_final_text_records_usage_and_output():
+    recorder=Recorder(); raw=Anthropic(api_key='test',http_client=httpx.Client(transport=streaming_transport(message_events(),True)))
+    with uncoil.wrap_anthropic(raw,client=recorder).messages.stream(model='test-model',messages=[],max_tokens=10) as stream:
+        assert stream.get_final_text()=='hello'
+    row=llms(recorder)[0]
+    assert row['inputTokens']==58 and row['outputTokens']==3 and row['metadata']['cancelled'] is False
+    raw.close()
+
+@pytest.mark.asyncio
+async def test_async_anthropic_helper_get_final_text_records_usage_and_output():
+    recorder=Recorder(); raw=AsyncAnthropic(api_key='test',http_client=httpx.AsyncClient(transport=streaming_transport(message_events(),True)))
+    async with uncoil.wrap_anthropic(raw,client=recorder).messages.stream(model='test-model',messages=[],max_tokens=10) as stream:
+        assert await stream.get_final_text()=='hello'
+    row=llms(recorder)[0]
+    assert row['inputTokens']==58 and row['outputTokens']==3 and row['metadata']['cancelled'] is False
+    await raw.close()
+
 def test_real_langgraph_nodes_and_tools():
     from typing import TypedDict
     from langgraph.graph import StateGraph, START, END

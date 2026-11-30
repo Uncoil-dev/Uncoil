@@ -161,12 +161,23 @@ class _Stream:
         self.observation.collect(message)
         self.observation.finish(_dict(message).get("content"))
         return message
+    def get_final_text(self):
+        # Goes through get_final_message so the stream is read by this wrapper and its usage is recorded.
+        if hasattr(self.raw, "__aiter__"):
+            async def final(): return _message_text(await self.get_final_message())
+            return final()
+        return _message_text(self.get_final_message())
     def until_done(self):
         if hasattr(self.raw, "__aiter__"):
             async def done():
                 async for _ in self: pass
             return done()
         for _ in self: pass
+
+
+def _message_text(message):
+    blocks = _dict(message).get("content") or []
+    return "".join(b.get("text") or "" for b in blocks if isinstance(b, dict) and b.get("type") == "text")
 
 
 class _StreamManager:

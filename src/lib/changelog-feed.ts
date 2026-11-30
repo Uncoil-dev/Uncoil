@@ -35,6 +35,22 @@ export function parseReleases(source: string): FeedRelease[] {
   return releases.filter((r) => isCalendarDate(r.date)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }
 
+export type LogRelease = { code: string; date: string | null; groups: { name: string; items: string[] }[] };
+
+/** Parse every release-log section, including the undated Unreleased one, with its items grouped by heading. */
+export function parseReleaseLog(source: string): LogRelease[] {
+  return [...source.matchAll(/^## \[(.+?)\](?: — (\d{4}-\d{2}-\d{2}))?\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)].map((match) => ({
+    code: match[1],
+    date: match[2] ?? null,
+    groups: [...match[3].matchAll(/^### (.+)\n([\s\S]*?)(?=^### |(?![\s\S]))/gm)]
+      .map((g) => ({
+        name: g[1],
+        items: [...g[2].matchAll(/^- (.+)$/gm)].map((i) => i[1]).filter((t) => !/^none\.?$/i.test(t.trim())),
+      }))
+      .filter((g) => g.items.length > 0),
+  }));
+}
+
 export function buildChangelogRss(releases: FeedRelease[]) {
   const items = releases
     .map((r) => {

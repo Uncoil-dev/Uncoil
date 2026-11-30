@@ -1,8 +1,10 @@
 """One-line, optional provider instrumentation. Provider libraries remain optional."""
 import contextvars
 import inspect
+import json
 import time
 import uuid
+from typing import Any
 from . import _client, _current_trace, current_run_id, current_span_id, _payload
 
 
@@ -19,6 +21,7 @@ class Observation:
         self.started = time.time()
         self.ended = False
         self.text = ""
+        self.calls = None
         self.tool_calls = {}
         inherited = current_run_id()
         self.implicit = scope is None and inherited == "unknown"
@@ -50,6 +53,26 @@ class Observation:
                     self.data["metadata"]["costKnown"] = True
             except Exception: pass
 
+    def _anthropic_tools(self, event, result):
+        """Record tool_use blocks, whole in a reply and in pieces (start, then input_json_delta) in a stream."""
+        calls = self.data["metadata"].setdefault("toolCalls", [])
+        slots = self.__dict__.setdefault("_tool_slots", {})
+        if isinstance(result.get("content"), list):
+            for block in result["content"]:
+                block = _dict(block)
+                if block.get("type") == "tool_use":
+                    calls.append(dict(id=block.get("id"), name=block.get("name"), arguments=json.dumps(block.get("input") or {})[:10000]))
+        block = _dict(event.get("content_block") or {})
+        if event.get("type") == "content_block_start" and block.get("type") == "tool_use":
+            self.data.setdefault("ttftMs", int((time.time() - self.started) * 1000))
+            slots[event.get("index")] = len(calls)
+            calls.append(dict(id=block.get("id"), name=block.get("name"), arguments=""))
+        delta = event.get("delta")
+        if event.get("type") == "content_block_delta" and isinstance(delta, dict) and delta.get("type") == "input_json_delta" and event.get("index") in slots:
+            call = calls[slots[event["index"]]]
+            call["arguments"] = (call["arguments"] + (delta.get("partial_json") or ""))[:10000]
+        if not calls: self.data["metadata"].pop("toolCalls")
+
     def collect(self, value):
         event = _dict(value)
         result = next((part for part in (event.get("response"), event.get("message")) if isinstance(part, dict) and part), event)
@@ -61,6 +84,7 @@ class Observation:
         if text:
             self.data.setdefault("ttftMs", int((time.time() - self.started) * 1000))
             self.text = (self.text + text)[:10000]
+        self._anthropic_tools(event, result)
         for call in (choices[0].get("delta") or {}).get("tool_calls") or [] if choices else []:
             # Chat completion streams send each tool call in pieces keyed by index; the arguments string arrives in fragments.
             entry = self.tool_calls.setdefault(call.get("index", 0), dict(id=None, type="function", function=dict(name="", arguments="")))
@@ -72,6 +96,10 @@ class Observation:
             self.usage(dict(self.data["metadata"].get("usage", {}), **{key: value for key, value in event["usage"].items() if value is not None}))
         reason = (choices[0].get("finish_reason") if choices else None) or (delta.get("stop_reason") if isinstance(delta, dict) else None) or result.get("stop_reason") or (result.get("incomplete_details") or {}).get("reason")
         if reason: self.data["metadata"]["finishReason"] = reason
+        items = result.get("output") if event.get("type") == "response.completed" else None
+        if isinstance(items, list) and any(_dict(item).get("type") == "function_call" for item in items):
+            # A streamed Responses reply that calls tools has no text deltas; the completed event carries the calls.
+            self.calls = [_dict(item) or item for item in items]
         if event.get("type") in ("error", "response.failed"):
             error = event.get("error") or result.get("error") or {}
             # Responses API error events carry the message at the top level instead of under "error".
@@ -84,7 +112,7 @@ class Observation:
         self.ended = True
         self.data["latencyMs"] = int((time.time() - self.started) * 1000)
         streamed = [dict(message=dict(role="assistant", content=self.text or None, tool_calls=[self.tool_calls[key] for key in sorted(self.tool_calls)]))] if self.tool_calls else self.text
-        self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else streamed
+        self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else self.calls if self.calls is not None else streamed
         self.data["metadata"]["cancelled"] = cancelled
         if self.data["metadata"].get("finishReason") in ("length", "max_tokens", "max_output_tokens"):
             # The model hit its token limit, so the answer is cut off; the tag makes that easy to filter for.
@@ -305,11 +333,11 @@ class _ClientProxy:
         return value
 
 
-def wrap_openai(provider_client, **options):
+def wrap_openai(provider_client: Any, **options: Any) -> Any:
     """Wrap an OpenAI/AsyncOpenAI client without importing the provider SDK."""
     return provider_client if isinstance(provider_client, _ClientProxy) else _ClientProxy(provider_client, "openai", options)
 
 
-def wrap_anthropic(provider_client, **options):
+def wrap_anthropic(provider_client: Any, **options: Any) -> Any:
     """Wrap an Anthropic/AsyncAnthropic client, including messages.stream helpers."""
     return provider_client if isinstance(provider_client, _ClientProxy) else _ClientProxy(provider_client, "anthropic", options)

@@ -23,6 +23,7 @@ import type * as automationRuntime from "../automationRuntime.js";
 import type * as automations from "../automations.js";
 import type * as billing from "../billing.js";
 import type * as budgets from "../budgets.js";
+import type * as chatAlerts from "../chatAlerts.js";
 import type * as comments from "../comments.js";
 import type * as costCounters from "../costCounters.js";
 import type * as crons from "../crons.js";
@@ -89,6 +90,7 @@ declare const fullApi: ApiFromModules<{
   automations: typeof automations;
   billing: typeof billing;
   budgets: typeof budgets;
+  chatAlerts: typeof chatAlerts;
   comments: typeof comments;
   costCounters: typeof costCounters;
   crons: typeof crons;

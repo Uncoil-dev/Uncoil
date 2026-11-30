@@ -562,6 +562,28 @@ researcher = Agent(role="Researcher", goal="Find facts", backstory="...", tools=
       { title: "Which model calls are recorded", body: "Calls that CrewAI sends through the OpenAI or Anthropic libraries are recorded. A model that CrewAI reaches another way, for example through LiteLLM, is not recorded by init(). The crew run and your tools still are." },
       { title: "Keep the docstring on tools", body: "CrewAI builds the tool description from the function's docstring and fails without one. trace_tools keeps the docstring, so wrapped tools work as before." },
     ],
+    troubleshooting: [
+      {
+        error: "Agent stopped due to iteration limit or time limit.",
+        cause: "An agent used up max_iter (20 in recent CrewAI versions) or max_execution_time before it wrote its final answer. Usually it keeps calling tools because a tool result does not give it what the task asks for.",
+        fix: "Find the tool result the agent kept rejecting and make it clearer, or make the task's expected_output something the tools can deliver. Set max_iter on the agent yourself so the limit is a choice, not a surprise.",
+        language: "python",
+        code: `researcher = Agent(
+    role="Researcher",
+    goal="Find facts about {topic}",
+    backstory="You check sources before you answer.",
+    max_iter=10,             # stop sooner and see why
+    max_execution_time=120,  # seconds
+)`,
+        inUncoil: "Every model call and tool call of the crew is a step in order, so you can count the iterations and read the tool result just before each new try. The run's cost shows what the extra iterations spent.",
+      },
+      {
+        error: "I tried reusing the same input, I must stop using this action input. I'll try something else instead.",
+        cause: "The agent called the same tool with the same input it already used. CrewAI blocks the repeat and tells the model to try something else, which costs a model call and often starts a loop.",
+        fix: "Make the tool return a clear answer the first time, including a plain message when it finds nothing, so the agent does not try again. If the agent needs to check again later, let the tool take an extra input such as a page number, so a real second call is not the same call.",
+        inUncoil: "The tool calls with identical input sit next to each other in the run, with the first result shown, so you can see what the agent did not accept.",
+      },
+    ],
     doc: "python",
     faq: [
       { q: "Can I see which agent in a crew caused a failure?", a: "Yes. Each model call and tool call is its own step in the run, so you open the failing one and see its input, error and time." },
@@ -626,6 +648,29 @@ export const answer = traceAgent(async (question: string) => {
 }, { name: "order-bot" });`, time: "1 min" },
       verify("Your call"),
     ],
+    troubleshooting: [
+      {
+        error: "generateText returns empty text after a tool call",
+        cause: "generateText stops after one step unless you say otherwise. The model asks for a tool in that step, the tool runs, and the call returns before the model writes an answer, so text is empty and the answer was never written.",
+        fix: "Allow more steps with stopWhen, so the model can read the tool result and answer. Keep a limit, so a loop cannot run forever.",
+        language: "typescript",
+        code: `import { generateText, stepCountIs } from "ai";
+
+const { text, steps } = await generateText({
+  model,
+  tools,
+  stopWhen: stepCountIs(5), // tool call, then the answer
+  prompt: question,
+});`,
+        inUncoil: "The run shows each step with its model call and tool calls, so a run that ends right after a tool call is easy to see next to one that answered.",
+      },
+      {
+        error: "AI_NoSuchToolError: Model tried to call unavailable tool",
+        cause: "The model asked for a tool name that is not in the tools you passed. It happens when the system prompt mentions a tool you removed, or when tools change between steps.",
+        fix: "Keep the prompt and the tools object in step, and pass every tool the prompt talks about. Check the tool name in the error against your tools object.",
+        inUncoil: "The failing step is marked as an error with the tool name the model asked for, next to the prompt it was given.",
+      },
+    ],
     notes: [
       { title: "Next.js route handlers", body: "The same three pieces work inside a route handler or Server Action. Set the route to the Node.js runtime. The full route example is on the Next.js page." },
       { title: "Needs Node.js", body: "The SDK keeps concurrent requests in separate runs with Node.js features, so it does not run on the edge runtime." },
@@ -676,6 +721,20 @@ uncoil.init()  # records the OpenAI and Anthropic calls AutoGen makes
 async def run_team(task: str):
     with uncoil.span("team-run", type="agent", input=task):
         return await team.run(task=task)`,
+    troubleshooting: [
+      {
+        error: "AutoGen group chat never stops",
+        cause: "A team such as RoundRobinGroupChat keeps passing turns until a termination condition is met. Without one, or with a stop word the agents never say, it runs until you kill it.",
+        fix: "Always give the team a termination condition, and combine a stop word with a message limit so a missed stop word cannot run forever.",
+        language: "python",
+        code: `from autogen_agentchat.conditions import MaxMessageTermination, TextMentionTermination
+from autogen_agentchat.teams import RoundRobinGroupChat
+
+stop = TextMentionTermination("TERMINATE") | MaxMessageTermination(12)
+team = RoundRobinGroupChat([writer, critic], termination_condition=stop)`,
+        inUncoil: "Each turn's model call and tool execution is a step in one run, so you can see how many turns the chat took and which agent should have ended it.",
+      },
+    ],
     doc: "python",
     faq: [{ q: "Can I use OpenTelemetry instead of the SDK?", a: "Yes. Uncoil accepts OTLP over HTTP, so any OpenTelemetry instrumentation AutoGen emits can be sent to your project." }],
   },
@@ -764,6 +823,28 @@ agent = Agent("openai:gpt-4o-mini", tools=[traced["get_order"]])`, time: "1 min"
     notes: [
       { title: "Which model calls are recorded", body: "Calls that Pydantic AI sends through the OpenAI or Anthropic libraries are recorded. Other providers, such as Gemini or Groq, are not recorded by init(). The agent run and your tools still are." },
       { title: "OpenTelemetry is not covered here", body: "This page covers the Python SDK only. Sending Pydantic AI's own OpenTelemetry spans to Uncoil is not part of these steps." },
+    ],
+    troubleshooting: [
+      {
+        error: "pydantic_ai.exceptions.UsageLimitExceeded: The next request would exceed the request_limit of 50",
+        cause: "One agent run made 50 model requests, the default limit. The model keeps calling tools, or keeps retrying an output that fails validation.",
+        fix: "Find the request where the run should have ended and fix that tool or output. Set your own UsageLimits so the limit fits the task, and catch the error to answer with a fallback.",
+        language: "python",
+        code: `from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.usage import UsageLimits
+
+try:
+    result = await agent.run(prompt, usage_limits=UsageLimits(request_limit=15))
+except UsageLimitExceeded:
+    ...  # the agent looped: return a fallback answer`,
+        inUncoil: "Each model request and tool call is a step in the run, so a repeating tool call or a retry loop is easy to spot, with the tokens and cost it used.",
+      },
+      {
+        error: "pydantic_ai.exceptions.UnexpectedModelBehavior: Exceeded maximum retries (1) for output validation",
+        cause: "The model's answer did not match your output type, and the retry failed too. Older versions say result validation instead of output validation. Large or strict output types and vague field descriptions are the usual cause.",
+        fix: "Read the validation error the model got back, then describe the fields more clearly or loosen the type. Allow a few more tries with output_retries on the agent.",
+        inUncoil: "Each retry is its own step, with the answer the model gave and the validation error it got back, so you can see which field kept failing.",
+      },
     ],
     doc: "python",
     faq: [{ q: "Will I see structured-output retries?", a: "Yes. Each retry is a separate step inside the run, so you can see why validation failed." }],

@@ -39,6 +39,15 @@ def test_exit_code_comes_from_the_setup_check(monkeypatch, doctor_main, code):
     assert run_module(monkeypatch, "doctor", "--no-send") == code
 
 
+def test_flush_waits_ten_seconds_by_default_for_module_and_client():
+    import inspect
+
+    import uncoil
+
+    assert inspect.signature(uncoil.flush).parameters["timeout"].default == 10
+    assert inspect.signature(uncoil.UncoilClient.flush).parameters["timeout"].default == 10
+
+
 @pytest.fixture
 def topics_server():
     """A local stand-in for /api/sdk/topics that answers 401 unless the key is right."""
@@ -89,6 +98,19 @@ def test_topics_exits_1_with_the_server_message_on_401(monkeypatch, capsys, topi
     host, _ = topics_server
     assert run_module(monkeypatch, "topics", "--key", "uncoil_sk_live_bad", "--host", host) == 1
     assert "Invalid API key." in capsys.readouterr().err
+
+
+def test_tags_string_is_wrapped_and_other_types_are_rejected(monkeypatch):
+    from uncoil import UncoilClient, UncoilError, trace_agent
+
+    monkeypatch.setenv("UNCOIL_API_KEY", "uncoil_sk_live_test")
+    assert UncoilClient(tags="prod").tags == ["prod"]
+    assert UncoilClient(tags=("a", "b")).tags == ["a", "b"]
+    with pytest.raises(UncoilError) as bad:
+        UncoilClient(tags=5)
+    assert bad.value.code == "bad_tags"
+    with pytest.raises(UncoilError):
+        trace_agent(tags=[1])
 
 
 def test_version_flag_prints_the_sdk_version(monkeypatch, capsys):

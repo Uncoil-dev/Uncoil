@@ -96,18 +96,21 @@ async function upsertRunSummary(
       ? existing.status
       : status;
 
+  // Spans can be stored out of order, so the run's time range only ever widens.
+  const isLater = args.createdAt >= (existing.lastSpanAt ?? "");
   if (nextStatus === "failed" && existing.status !== "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment ?? existing.environment);
   await ctx.db.patch(existing._id, {
     status: nextStatus,
     spanCount: existing.spanCount + 1,
     totalCostUsd: existing.totalCostUsd + args.costUsd,
-    lastSpanAt: args.createdAt,
+    startedAt: args.createdAt < existing.startedAt ? args.createdAt : existing.startedAt,
+    lastSpanAt: isLater ? args.createdAt : existing.lastSpanAt,
     finishedAt: finishedAt ?? existing.finishedAt,
     primaryModel: existing.primaryModel ?? args.modelId ?? undefined,
     sessionId: existing.sessionId || sessionId,
     environment: existing.environment ?? args.environment,
     release: existing.release ?? args.release,
-    updatedAt: args.createdAt,
+    updatedAt: isLater ? args.createdAt : existing.updatedAt,
     recentSpanIds,
   });
 

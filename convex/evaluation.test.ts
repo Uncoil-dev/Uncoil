@@ -92,6 +92,15 @@ test("feedback dedupe keys only match within the same project", async () => {
   expect(await owner.query(api.evaluation.listScores, { projectId: otherProjectId })).toHaveLength(1);
 });
 
+test("feedback dedupe keys that differ only by whitespace are one submission", async () => {
+  const { t, owner, projectId } = await setup();
+  await seedRun(t, projectId, "t1");
+  const feedback = { projectId, traceId: "t1", kind: "thumb" as const, value: true };
+  const first = await owner.mutation(api.evaluationEngine.recordFeedback, { ...feedback, dedupeKey: "retry-key" });
+  expect(await owner.mutation(api.evaluationEngine.recordFeedback, { ...feedback, dedupeKey: "  retry-key\n" })).toEqual(first);
+  expect(await owner.query(api.evaluation.listScores, { projectId })).toHaveLength(1);
+});
+
 test("feedback only attaches to a run that exists in the same project", async () => {
   const { t, owner, projectId } = await setup();
   const otherProjectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash2", apiKeyStatus: "active" }));

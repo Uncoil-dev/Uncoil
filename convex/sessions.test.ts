@@ -95,6 +95,14 @@ test("terminal status is sticky while running status updates", async () => {
   expect(live?.latestStatus).toBe("failed");
 });
 
+test("a failure after an earlier completed run marks the session failed", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.mutation(api.sessions.upsertFromSpan, span(projectId, { status: "completed" }));
+  await t.mutation(api.sessions.upsertFromSpan, span(projectId, { status: "failed", isNewTrace: true }));
+  const session = await owner.query(api.sessions.getBySessionId, { projectId, sessionId: "s1" });
+  expect(session?.latestStatus).toBe("failed");
+});
+
 test("first-seen fields are not overwritten by later spans", async () => {
   const { t, owner, projectId } = await setup();
   await t.mutation(

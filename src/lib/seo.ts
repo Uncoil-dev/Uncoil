@@ -126,6 +126,18 @@ export function faqJsonLd(items: ReadonlyArray<{ q: string; a: string }>) {
 
 const publisher = { "@type": "Organization", name: SITE_NAME, url: SITE_URL, logo: { "@type": "ImageObject", url: `${SITE_URL}/logo.png` } };
 
+const HEADLINE_MAX = 110;
+
+/** Schema.org Article headlines are capped at 110 characters; cut at a word boundary, never inside a surrogate pair. */
+function fitHeadline(headline: string) {
+  const clean = headline.replace(/\s+/g, " ").trim();
+  const chars = Array.from(clean);
+  if (chars.length <= HEADLINE_MAX) return clean;
+  const head = chars.slice(0, HEADLINE_MAX).join("");
+  const cut = chars[HEADLINE_MAX] === " " ? head.length : head.lastIndexOf(" ");
+  return (cut > 0 ? head.slice(0, cut) : head).replace(/[\s,:;-]+$/, "");
+}
+
 /** Article markup for blog posts and docs pages (Google and Ahrefs both expect `Article`). */
 export function articleJsonLd({ headline, description, path, image, datePublished, dateModified, author }: {
   headline: string;
@@ -141,7 +153,7 @@ export function articleJsonLd({ headline, description, path, image, datePublishe
   return {
     "@context": "https://schema.org",
     "@type": "Article",
-    headline: headline.slice(0, 110),
+    headline: fitHeadline(headline),
     description,
     mainEntityOfPage: { "@type": "WebPage", "@id": url },
     image: [picture],
@@ -209,4 +221,21 @@ export function kickerForPath(path: string) {
   if (path.startsWith("/tools")) return "Free tool";
   if (path.startsWith("/changelog")) return "Changelog";
   return "AI agent observability";
+}
+
+const OG_DEFAULT_TITLE = "Every agent run, on the record.";
+const OG_DEFAULT_KICKER = "AI agent observability";
+
+/**
+ * Reads the `/og` query into card text. Blank or whitespace-only values fall back to the defaults so a
+ * link like `/og?title=` never renders an empty card, and overlong text is cut to what the card can hold.
+ */
+export function parseOgParams(params: URLSearchParams) {
+  const clean = (value: string | null, max: number) => (value ?? "").replace(/\s+/g, " ").trim().slice(0, max).trim();
+  return {
+    kind: params.get("kind") ?? "page",
+    title: clean(params.get("title"), 110) || OG_DEFAULT_TITLE,
+    kicker: clean(params.get("kicker"), 48) || OG_DEFAULT_KICKER,
+    sub: clean(params.get("sub"), 90) || undefined,
+  };
 }

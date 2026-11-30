@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BACKUP_DAYS, TRACE_STORE_LOCATION, dataLocations, dataPlaceSummary, retentionRows } from "./data-locations";
+import { BACKUP_DAYS, TRACE_STORE_LOCATION, dataLocations, dataPlaceSummary, retentionRows, traceStorageSentence } from "./data-locations";
 
 describe("dataLocations", () => {
   it("has entries", () => {
@@ -76,5 +76,13 @@ describe("dataPlaceSummary", () => {
 
   it("matches the published table", () => {
     expect(dataPlaceSummary().total).toBe(dataLocations.length);
+  });
+});
+
+describe("traceStorageSentence", () => {
+  it("places traces where the trace store row does, not in Ireland with the account data", () => {
+    const sentence = traceStorageSentence();
+    expect(sentence).toContain(`${TRACE_STORE_LOCATION}`);
+    expect(sentence).not.toMatch(/traces[^.]*Ireland/i);
   });
 });

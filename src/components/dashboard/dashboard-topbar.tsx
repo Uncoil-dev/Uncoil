@@ -25,6 +25,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { getOnboardingHref } from "@/lib/onboarding-navigation";
 import { getUncoilRegion } from "@/lib/regions";
 import { topbarControlsFor } from "@/lib/dashboard-topbar-controls";
+import { historyLink } from "@/components/dashboard/alerts/alert-history-view";
 
 import { authClient } from "@/lib/auth-client";
 import { OrganizationSwitcher } from "@/components/auth/organization-switcher";
@@ -312,7 +313,7 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
                       return (
                         <Link
                           key={alert._id}
-                          href={`/dashboard/${projectId}/runs/${alert.runId}`}
+                          href={historyLink(projectId, alert).href}
                           onClick={() => {
                             if (isUnread) {
                               void markAlertRead({ alertId: alert._id });

@@ -4,7 +4,7 @@ export interface TopicsOptions {
   apiKey?: string;
   region?: UncoilRegion;
   host?: string;
-  /** Seconds-to-milliseconds budget for the request. Defaults to 15 seconds. */
+  /** Time budget for the request in milliseconds. Defaults to 15 seconds. */
   timeoutMs?: number;
 }
 
@@ -21,7 +21,13 @@ export async function fetchTopics(options: TopicsOptions = {}): Promise<TopicsRe
   if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
   const region = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : "eu");
   const host = (options.host || process.env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "");
-  const response = await fetch(`${host}/api/sdk/topics`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(options.timeoutMs ?? 15_000) });
+  let response: Response;
+  try {
+    response = await fetch(`${host}/api/sdk/topics`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(options.timeoutMs ?? 15_000) });
+  } catch (error) {
+    const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+    throw new Error(timedOut ? `Topics request to ${host} timed out. Check your connection and try again.` : `Could not reach ${host}. Check your connection, region and UNCOIL_HOST.`);
+  }
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error || `Topics request failed (HTTP ${response.status}).`);

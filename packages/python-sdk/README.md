@@ -10,6 +10,8 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
+Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic` and `langgraph`), or install `openai` and the others yourself.
+
 ## Quickstart
 
 1. Create an API key on the [API keys page](https://www.uncoil.dev/dashboard/api-keys) of the dashboard. New to Uncoil? [Sign up](https://www.uncoil.dev/sign-up) first.
@@ -27,7 +29,7 @@ $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 
 The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch`.
 
-3. Call `uncoil.init()` once at startup, then make a model call as usual. Every OpenAI, Anthropic and LangChain / LangGraph call is traced, sync and async, with no client wrapping:
+3. Install the provider library you call (the SDK does not install it; this example uses OpenAI, so run `pip install openai`, or `pip install 'uncoil-sdk[openai]'` to add it with the SDK). Then call `uncoil.init()` once at startup and make a model call as usual. Every OpenAI, Anthropic and LangChain / LangGraph call is traced, sync and async, with no client wrapping:
 
 ```python
 import uncoil
@@ -112,7 +114,7 @@ avoid sending anything else you would not want stored.
 - **Granular Spans:** Manually record LLMs, tools, and custom decisions.
 - **Cost Tracking:** Monitor your infrastructure spend in real-time.
 - **Asynchronous & Synchronous Support:** Works with `async/await` or standard functions.
-- **Session context:** Attach `session_id`, `end_user_id`, `environment`, `release`, and `tags` to connect related traces.
+- **Session context:** Attach `session_id`, `end_user_id`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each.
 - **Automatic release:** When `release` is not set, the client uses `UNCOIL_RELEASE`, then the commit variable of the deploy platform (Vercel, Railway, Render, Netlify, Cloudflare Pages, GitHub Actions, GitLab CI), then the short commit of the local git checkout. The local lookup runs once, times out quickly and is skipped when git is missing.
 
 ## Feedback and evaluation scores
@@ -120,7 +122,9 @@ avoid sending anything else you would not want stored.
 Feedback and typed scores need the project id. The client reads `UNCOIL_PROJECT_ID` (which `npx @uncoil.dev/sdk login` writes to `.env.local`), or you can pass `project_id` when constructing the client:
 
 ```python
-client = UncoilClient(project_id="your-project-id")
+import uncoil
+
+client = uncoil.UncoilClient(project_id="your-project-id")
 run_agent("Where is my order?")   # a function decorated with @uncoil.trace_agent
 run_id = uncoil.last_run_id()     # the run that call just recorded
 client.feedback(run_id, True, kind="thumb", comment="Helpful answer")
@@ -134,20 +138,21 @@ Feedback and scores use the same API key as ingestion and do not interrupt the a
 Resolve a deployed prompt without shipping a new application build:
 
 ```python
+client = uncoil.UncoilClient()  # reads UNCOIL_API_KEY
 deployed = client.get_prompt("support-agent", "production")
 client.ingest(spanType="llm", input=question, output=answer, promptVersionId=deployed["version"]["id"])
 ```
 
-Prompt responses are cached for 60 seconds by default. Use `cache_ttl_seconds=0` or provide a `fallback` for development and guaranteed-availability behavior.
+Prompt responses are cached for 60 seconds by default. Use `cache_ttl_seconds=0` or provide a `fallback` for development and guaranteed-availability behavior. When a prompt cannot be resolved and there is no cached copy or fallback, `get_prompt` raises `UncoilError` with `code` (`prompt_not_found` for a 404, `prompt_failed` otherwise), `status` and a `hint`.
 
 ## License
 
 MIT
 
-## Provider integrations (0.4.0)
+## Provider integrations
 
 Install the optional provider/framework extras you use: `pip install 'uncoil-sdk[openai,anthropic,langgraph]'`.
-Set `UNCOIL_API_KEY` and the existing regional configuration.
+Set `UNCOIL_API_KEY`; the region is taken from the key unless you set `region` or `UNCOIL_REGION`.
 
 ```python
 import uncoil
@@ -211,6 +216,9 @@ Copy-paste starters live in [`templates/`](./templates).
 ## Sampling, redaction and clearer errors
 
 ```python
+import re
+import uncoil
+
 client = uncoil.UncoilClient(
     sample_rate=0.1,                                   # record about 1 in 10 runs; each run is kept or dropped whole
     redact={"patterns": [re.compile(r"ACME-\d{6}")]},  # emails, phones and card numbers are masked by default; add your own
@@ -241,6 +249,8 @@ uncoil.flush(timeout=5)  # waits for every client; client.flush() waits for one.
 ```
 
 Up to 1,000 spans can wait at once; past that, new spans are dropped and reported once through `on_error` (code `queue_full`).
+
+A custom `host` that uses plain `http://` (other than `localhost`, `127.0.0.1` or `::1`) reports an `insecure_host` error once through `on_error`, because the API key would travel unencrypted. The client keeps working.
 
 When a project reaches its monthly or daily plan limit, `on_error` gets a `plan_limit_reached` or `daily_limit_reached` error that says when data is saved again and links to the plans page. A lower `sample_rate` does not lift a plan limit.
 

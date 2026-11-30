@@ -10,6 +10,7 @@ import { scoreSnippet, type ScoreSnippetLanguage } from "@/lib/score-snippets";
 import { downloadFile, toCsv } from "../tracing/format";
 import { BarList, Histogram, SplitBar, TrendChart, VolumeStrip } from "./score-charts";
 import { AddScore, ago, control, ScorePanel, Sheet } from "./score-drawer";
+import { copyFeedbackLabel } from "./copy-feedback";
 import { EmptyState } from "../empty/empty-state";
 import { SampleScores } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -28,14 +29,14 @@ function readUrl(initial: Query): Query {
 
 function GradeFromCode({ projectId }: { projectId: string }) {
   const [language, setLanguage] = useState<ScoreSnippetLanguage>("python");
-  const [copied, setCopied] = useState(false);
+  const [copyLabel, setCopyLabel] = useState<string | null>(null);
   const code = scoreSnippet(language, projectId);
   return (
     <div className="mt-8 text-left">
       <div className="flex items-center gap-2">
         <h3 className="mr-auto text-xs font-semibold">Or let your agent grade itself</h3>
         {(["python", "typescript"] as const).map((item) => <button key={item} type="button" aria-pressed={language === item} onClick={() => setLanguage(item)} className={`h-7 rounded border px-3 text-xs ${language === item ? "border-[#F4D44D] bg-[#F4D44D] font-medium text-[#090909]" : "border-[#262C35] text-[#C9CED6] hover:text-white"}`}>{item === "python" ? "Python" : "TypeScript"}</button>)}
-        <button type="button" onClick={() => { void navigator.clipboard.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }); }} className="h-7 rounded border border-[#262C35] px-3 text-xs text-[#C9CED6] hover:text-white">{copied ? "Copied" : "Copy"}</button>
+        <button type="button" onClick={() => { void copyFeedbackLabel(code, "Copied").then((label) => { setCopyLabel(label); setTimeout(() => setCopyLabel(null), 2000); }); }} className="h-7 rounded border border-[#262C35] px-3 text-xs text-[#C9CED6] hover:text-white">{copyLabel ?? "Copy"}</button>
       </div>
       <pre className="mt-2 overflow-x-auto rounded border border-[#262C35] bg-[#0E1115] p-4 font-mono text-[11px] leading-5 text-[#F4D44D]">{code}</pre>
       <p className="mt-2 text-[11px] text-[#6B7380]">Run your agent once and the scores appear here within seconds.</p>

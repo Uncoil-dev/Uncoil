@@ -194,13 +194,26 @@ const SECRET_PATTERNS: RegExp[] = [
 ];
 const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)["']?\s*[:=]\s*["']?)[^\s"',}]{6,}/gi;
 
+/** JSON replacer that writes BigInt as text and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
+function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown {
+  const ancestors: unknown[] = [];
+  return function (this: unknown, _key, val) {
+    if (typeof val === 'bigint') return val.toString();
+    if (typeof val !== 'object' || val === null) return val;
+    while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) ancestors.pop();
+    if (ancestors.includes(val)) return '[Circular]';
+    ancestors.push(val);
+    return val;
+  };
+}
+
 /** Serialise an input or output, remove obvious secrets and cap its size. */
 function payload(value: unknown): string {
   if (value === undefined || value === null) return '';
   let text: string;
   if (typeof value === 'string') text = value;
   else {
-    try { text = JSON.stringify(value); } catch { text = String(value); }
+    try { text = JSON.stringify(value, safeReplacer()) ?? String(value); } catch { text = String(value); }
   }
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
   text = text.replace(SECRET_FIELD, '$1[redacted]');

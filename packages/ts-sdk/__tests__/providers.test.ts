@@ -65,6 +65,23 @@ describe("wrap clients", () => {
     expect(calls.map((span) => span.inputTokens)).toEqual([4, 4]);
   });
 
+  it.each([
+    ["https://api.groq.com/openai/v1", "groq"],
+    ["https://api.mistral.ai/v1", "mistral"],
+    ["https://api.together.ai/v1", "together"],
+    ["https://api.together.xyz/v1", "together"],
+    ["https://openrouter.ai/api/v1", "openrouter"],
+    ["https://api.openai.com/v1", "openai"],
+    ["https://proxy.example.com/openrouter.ai/v1", "openai"],
+  ])("labels an OpenAI client at %s as %s", async (baseURL, provider) => {
+    const { sent, client } = telemetry();
+    const create = vi.fn(async () => ({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+    const wrapped = wrapOpenAI({ baseURL, chat: { completions: { create } } }, { client });
+    await wrapped.chat.completions.create({ model: "m", messages: [] });
+    expect(sent[0].metadata.provider).toBe(provider);
+    expect(sent[0].toolName).toBe(`${provider}.m`);
+  });
+
   it("records usage and output from a resolved promise result", async () => {
     const { sent, client } = telemetry();
     const create = vi.fn(async () => ({

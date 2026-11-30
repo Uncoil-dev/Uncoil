@@ -122,9 +122,6 @@ export const onboardingReminder = inngest.createFunction(
   },
 );
 
-/** A webhook that does not answer within this time is cut off, so it cannot hold the alert job. */
-const WEBHOOK_TIMEOUT_MS = 10_000;
-
 export const processAlert = inngest.createFunction(
   {
     id: "process-alert",
@@ -146,93 +143,8 @@ export const processAlert = inngest.createFunction(
       });
     });
 
-    // Every error span in a run raises this event; only the first one for the run posts to Slack and Teams.
-    if (!logged.created) return { ok: true, duplicate: true };
-
-    await step.run("notify-slack", async () => {
-      const convex = getConvexClient();
-      const project = await convex.query(api.projects.getById, {
-        id: alert.projectId as Id<"projects">,
-      });
-
-      if (project?.slackWebhookUrl) {
-        await fetch(project.slackWebhookUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-          body: JSON.stringify({
-            blocks: [
-              {
-                type: "section",
-                text: {
-                  type: "mrkdwn",
-                  text: `🚨 *Uncoil Alert: ${alert.type.replace('_', ' ').toUpperCase()}*`
-                }
-              },
-              {
-                type: "section",
-                text: {
-                  type: "mrkdwn",
-                  text: alert.message
-                }
-              },
-              {
-                type: "actions",
-                elements: [
-                  {
-                    type: "button",
-                    text: {
-                      type: "plain_text",
-                      text: "View Trace",
-                      emoji: true
-                    },
-                    url: `${getUncoilRegion().origin}/dashboard/${alert.projectId}/runs/${alert.runId}`,
-                    style: "primary"
-                  }
-                ]
-              }
-            ]
-          }),
-        });
-      }
-    });
-
-    await step.run("notify-teams", async () => {
-      const convex = getConvexClient();
-      const project = await convex.query(api.projects.getById, {
-        id: alert.projectId as Id<"projects">,
-      });
-
-      if (project?.teamsWebhookUrl) {
-        await fetch(project.teamsWebhookUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-          body: JSON.stringify({
-            "@type": "MessageCard",
-            "@context": "http://schema.org/extensions",
-            summary: `Uncoil Alert: ${alert.type}`,
-            themeColor: "000000",
-            title: `🚨 Uncoil Alert: ${alert.type.replace('_', ' ').toUpperCase()}`,
-            text: alert.message,
-            potentialAction: [
-              {
-                "@type": "OpenUri",
-                name: "View Trace",
-                targets: [
-                  {
-                    os: "default",
-                    uri: `${getUncoilRegion().origin}/dashboard/${alert.projectId}/runs/${alert.runId}`,
-                  },
-                ],
-              },
-            ],
-          }),
-        });
-      }
-    });
-
-    return { ok: true };
+    // alerts.create posts a new alert to the project's Discord, Slack and Teams channels; a repeat for the same run posts nothing.
+    return { ok: true, duplicate: !logged.created };
   },
 );
 

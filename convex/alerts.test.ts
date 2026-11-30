@@ -125,6 +125,29 @@ test("a new failed-run alert posts to the project's Discord channel exactly once
   expect(body.embeds[0].fields).toContainEqual({ name: "Failing step", value: "search_tool", inline: true });
 });
 
+test("a new failed-run alert posts to the project's Slack and Teams channels exactly once", async () => {
+  const fetchMock = vi.fn(async () => new Response("ok"));
+  vi.stubGlobal("fetch", fetchMock);
+  const { t, projectId } = await setup();
+  const slack = "https://hooks.slack.com/services/T0/B0/x";
+  const teams = "https://example.webhook.office.com/webhookb2/x";
+  await t.run((ctx) => ctx.db.patch(projectId, { slackWebhookUrl: slack, teamsWebhookUrl: teams }));
+
+  const args = { projectId, runId: "run-1", type: "run_failed", message: "a <b> & c", triggeredAt: "2026-01-01T00:00:00.000Z" };
+  await t.mutation(api.alerts.create, args);
+  await t.mutation(api.alerts.create, args); // a second error span in the same run
+  await t.finishAllScheduledFunctions(() => {});
+
+  const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+  expect(calls.map(([target]) => target).sort()).toEqual([slack, teams].sort());
+  for (const [, init] of calls) expect(init.signal).toBeInstanceOf(AbortSignal);
+  const slackBody = JSON.parse(String(calls.find(([target]) => target === slack)![1].body));
+  expect(JSON.stringify(slackBody.blocks)).toContain("a &lt;b&gt; &amp; c");
+  expect(JSON.stringify(slackBody.blocks)).toContain(`/dashboard/${projectId}/runs/run-1`);
+  const teamsBody = JSON.parse(String(calls.find(([target]) => target === teams)![1].body));
+  expect(teamsBody.text).toBe("a <b> & c");
+});
+
 test("no Discord post is made when the project has no Discord link", async () => {
   const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", fetchMock);

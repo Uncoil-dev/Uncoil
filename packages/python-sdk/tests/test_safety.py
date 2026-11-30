@@ -124,6 +124,15 @@ def test_us_key_without_region_sends_to_the_us_host(monkeypatch):
     assert urls == ["https://us.cloud.uncoil.dev/api/ingest"]
 
 
+def test_host_from_the_environment_ignores_surrounding_whitespace(monkeypatch):
+    monkeypatch.delenv("TRACIFY_HOST", raising=False)
+    monkeypatch.setenv("UNCOIL_HOST", " https://ingest.example.com/ \n")
+    client = UncoilClient(api_key=KEY, on_error=lambda e: None)
+    assert client.ingest_url == "https://ingest.example.com/api/ingest"
+    monkeypatch.setenv("UNCOIL_HOST", "   ")
+    assert UncoilClient(api_key=KEY, on_error=lambda e: None).host == UncoilClient.REGION_HOSTS["eu"]
+
+
 def test_key_from_another_region_than_the_configured_one_is_rejected():
     with pytest.raises(UncoilError) as caught:
         UncoilClient(api_key="uncoil_sk_live_us_abcdefghijklmnop", region="eu")

@@ -384,7 +384,7 @@ class UncoilClient:
         selected_region = (region or (os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION")) or key_region or "eu").strip().lower()
         if selected_region not in self.REGION_HOSTS:
             raise UncoilError("bad_region", f"The region {selected_region!r} is not one Uncoil offers.", "Use region='eu' or region='us' (or set UNCOIL_REGION to one of them).")
-        self.host = (host or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST")) or self.REGION_HOSTS[selected_region]).rstrip("/")
+        self.host = ((host or "").strip() or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or "").strip() or self.REGION_HOSTS[selected_region]).rstrip("/")
         if not self.host.startswith(("http://", "https://")):
             raise UncoilError("bad_host", f"The host {self.host!r} is not a valid web address.", "Use a full address such as 'https://eu.cloud.uncoil.dev', or drop the host option and use region='eu' or 'us'.")
         parsed_host = urlsplit(self.host)

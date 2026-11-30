@@ -8,6 +8,7 @@ import {
   getRegionalApiKeyPrefix,
   getWrongRegion,
   getAvailableRegions,
+  getStatusRegionSummary,
   isRegionAvailable,
   parseUncoilRegion,
 } from "./regions.ts";
@@ -60,4 +61,11 @@ test("describes the key step region from the shared region data", () => {
     assert.ok(text.includes(region.location));
     assert.ok(text.includes(region.infrastructure));
   }
+});
+
+test("status summary reflects the regions that are actually probed", () => {
+  const [probes, region] = getStatusRegionSummary();
+  assert.equal(probes[0], String(getAvailableRegions().length));
+  assert.equal(region[0], getAvailableRegions().map((r) => r.shortName).join(" + "));
+  assert.match(region[1], /^(Only region|Regions) available$/);
 });

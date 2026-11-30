@@ -53,6 +53,14 @@ test("llms.txt links every integration page once", () => {
   }
 });
 
+test("llms.txt links every comparison page once", () => {
+  const llms = readFileSync(new URL("../../public/llms.txt", import.meta.url), "utf8");
+  for (const c of comparisons) {
+    const link = `(https://www.uncoil.dev/compare/${c.slug})`;
+    expect(llms.split(link).length - 1, c.slug).toBe(1);
+  }
+});
+
 test("llms.txt links every public docs page", () => {
   const llms = readFileSync(new URL("../../public/llms.txt", import.meta.url), "utf8");
   for (const doc of getPublicDocs()) expect(llms, doc.slug).toContain(`(https://www.uncoil.dev/docs/${doc.slug})`);

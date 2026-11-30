@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  classifyRegionProbe,
   getApiKeyRegion,
   getRegionForHostname,
   getRegionalApiKeyPrefix,
@@ -48,4 +49,13 @@ test("keeps the dormant US region routable for existing accounts and keys", () =
   assert.equal(getRegionForHostname("us.cloud.uncoil.dev"), "us");
   assert.equal(getApiKeyRegion("uncoil_sk_live_us_abc"), "us");
   assert.equal(getWrongRegion("uncoil_sk_live_us_abc", "eu")?.id, "us");
+});
+
+test("classifies regional health responses", () => {
+  assert.equal(classifyRegionProbe("eu", true, { ok: true, region: "eu" }), "operational");
+  assert.equal(classifyRegionProbe("eu", false, { ok: false, region: "eu" }), "degraded");
+  assert.equal(classifyRegionProbe("eu", false, { ok: true, region: "eu" }), "degraded");
+  assert.equal(classifyRegionProbe("eu", true, { ok: true, region: "us" }), "unavailable");
+  assert.equal(classifyRegionProbe("eu", true, null), "unavailable");
+  assert.equal(classifyRegionProbe("eu", true, { region: "eu" }), "unavailable");
 });

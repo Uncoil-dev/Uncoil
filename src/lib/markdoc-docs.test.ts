@@ -42,3 +42,9 @@ test("previous and next links skip noindex docs", () => {
   assert.deepEqual(getAdjacentDocs(docs, "hidden"), { previous: docs[0], next: docs[2] });
   assert.deepEqual(getAdjacentDocs(docs, "missing"), { previous: null, next: null });
 });
+
+test("docs keep each sidebar section together so previous and next follow the sidebar", () => {
+  const sections = getDocs().map((doc) => doc.section).filter((section, i, all) => section !== all[i - 1]);
+  assert.equal(new Set(sections).size, sections.length, `a section is split in reading order: ${sections.join(" > ")}`);
+  assert.equal(getAdjacentDocs(getDocs(), "quickstart").next?.section, "Start here");
+});

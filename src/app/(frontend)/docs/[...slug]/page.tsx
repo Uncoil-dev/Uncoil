@@ -46,7 +46,7 @@ export default async function DocsArticlePage({ params }: { params: Promise<{ sl
           <Link href="/docs" className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[.16em] text-[#f4d44d] transition-colors hover:text-white">
             <ChevronLeft className="size-3" />All documentation
           </Link>
-          <p className="mt-8 font-mono text-[10px] uppercase tracking-[.16em] text-white/55">{doc.section} / guide {String(doc.order).padStart(2, "0")}</p>
+          <p className="mt-8 font-mono text-[10px] uppercase tracking-[.16em] text-white/55">{doc.section} / guide {String((docs.filter((d) => !d.noindex).indexOf(doc) + 1) || docs.indexOf(doc) + 1).padStart(2, "0")}</p>
           <h1 className="mt-4 max-w-4xl text-balance font-pixel text-[clamp(2.8rem,7vw,6.2rem)] leading-[.88] tracking-[-.065em]">{doc.title}</h1>
           <p className="mt-5 max-w-2xl text-base leading-7 text-white/70 md:text-lg">{doc.description}</p>
           <div className="mt-6 text-white xl:hidden"><DocsActions markdown={markdown} installUrl="/docs/mcp-server" /></div>

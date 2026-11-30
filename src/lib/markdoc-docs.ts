@@ -103,7 +103,11 @@ export function parseDocSource(filename: string, source: string): DocArticle {
 let cache: DocArticle[] | undefined;
 export function getDocs() {
   if (!cache) {
-    const docs = fs.readdirSync(directory).filter((name) => name.endsWith(".mdoc")).map(readArticle).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+    const articles = fs.readdirSync(directory).filter((name) => name.endsWith(".mdoc")).map(readArticle);
+    // Reading order matches the sidebar: sections by their lowest order, then guides by order inside each section.
+    const sectionRank = new Map<string, number>();
+    for (const doc of articles) sectionRank.set(doc.section, Math.min(sectionRank.get(doc.section) ?? Infinity, doc.order));
+    const docs = articles.sort((a, b) => sectionRank.get(a.section)! - sectionRank.get(b.section)! || a.section.localeCompare(b.section) || a.order - b.order || a.title.localeCompare(b.title));
     const slugs = new Set<string>();
     for (const doc of docs) { if (slugs.has(doc.slug)) throw new Error(`Duplicate documentation slug: ${doc.slug}`); slugs.add(doc.slug); }
     cache = docs;

@@ -83,6 +83,9 @@ export function validatePayload(body: Record<string, unknown>):
   if (body.tags !== undefined && (!Array.isArray(body.tags) || body.tags.some((tag) => typeof tag !== "string"))) {
     return { ok: false, error: "tags must be an array of strings" };
   }
+  if (body.tags !== undefined && (body.tags.length > 20 || body.tags.some((tag) => tag.length > 64))) {
+    return { ok: false, error: "tags must have at most 20 entries of up to 64 characters" };
+  }
   if (body.attachments !== undefined && !Array.isArray(body.attachments)) {
     return { ok: false, error: "attachments must be an array" };
   }

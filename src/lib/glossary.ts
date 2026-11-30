@@ -1,3 +1,5 @@
+import type { Metadata } from "next";
+import { pageMetadata } from "./seo";
 import { tracingTerms } from "./glossary-data/tracing";
 import { modelTerms } from "./glossary-data/models";
 import { agentTerms } from "./glossary-data/agents";
@@ -316,3 +318,8 @@ const coreTerms: readonly Term[] = [
 ];
 
 export const glossaryTerms: readonly Term[] = [...coreTerms, ...tracingTerms, ...modelTerms, ...agentTerms, ...opsTerms];
+
+/** Metadata for a term page; the full definition goes to pageMetadata so it trims at a sentence or word boundary. */
+export function glossaryTermMetadata(t: Pick<Term, "slug" | "term" | "definition">): Metadata {
+  return pageMetadata({ title: `What is ${t.term}?`, description: t.definition, path: `/glossary/${t.slug}` });
+}

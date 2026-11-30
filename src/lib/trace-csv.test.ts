@@ -30,4 +30,9 @@ describe("selected-column CSV", () => {
     expect(csvColumnValue("meta:absent", row)).toBe(""); expect(csvColumnValue("tags", row)).toBe(JSON.stringify(row.tags));
     expect(traceCsv(["bogus", "name", "name"], [row])).toBe('"Trace name"\r\n"test"');
   });
+  it("leaves the tokens cell empty instead of NaN when token counts are missing", () => {
+    const partial = { ...row, inputTokens: undefined, outputTokens: undefined } as unknown as ExportTrace;
+    expect(csvColumnValue("tokens", partial)).toBe("");
+    expect(csvColumnValue("tokens", { ...partial, inputTokens: 7 })).toBe(7);
+  });
 });

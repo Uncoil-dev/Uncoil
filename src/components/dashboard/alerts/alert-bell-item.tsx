@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { cn, formatRelativeTime } from "@/lib/utils";
+import { cn, formatAlertType, formatRelativeTime } from "@/lib/utils";
 import { historyLink } from "./alert-history-view";
 
 type BellAlert = { runId: string; ruleId?: string; type: string; triggeredAt: string; message: string; readAt?: string | number };
@@ -32,7 +32,7 @@ export function AlertBellItem({ projectId, alert, onOpen }: { projectId: string;
               alert.type === "cost_exceeded" ? "text-[#7d5e00]" : "text-red-600",
             )}
           >
-            {alert.type.replace("_", " ")}
+            {formatAlertType(alert.type)}
           </span>
         </div>
         <span className="shrink-0 font-mono text-[9px] text-black/55">

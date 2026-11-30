@@ -2,8 +2,8 @@ import { appHref } from "@/lib/app-links";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { pageMetadata, breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
-import { glossaryTerms } from "@/lib/glossary";
+import { breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
+import { glossaryTerms, glossaryTermMetadata } from "@/lib/glossary";
 import { ClosingBand, CreamBand, Eyebrow, HeaderAction } from "@/components/marketing/company/blocks";
 
 export function generateStaticParams() {
@@ -13,7 +13,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ term: string }> }): Promise<Metadata> {
   const { term } = await params;
   const t = glossaryTerms.find((item) => item.slug === term);
-  return t ? pageMetadata({ title: `What is ${t.term}?`, description: t.definition.slice(0, 158), path: `/glossary/${t.slug}` }) : {};
+  return t ? glossaryTermMetadata(t) : {};
 }
 
 export default async function GlossaryTermPage({ params }: { params: Promise<{ term: string }> }) {

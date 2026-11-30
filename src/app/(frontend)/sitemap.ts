@@ -40,11 +40,19 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.8,
   }));
 
+  const postTimes = posts.map((post) => Date.parse(getPostDate(post))).filter((time) => !Number.isNaN(time));
+  const newestPostDate = postTimes.length > 0 ? new Date(Math.max(...postTimes)) : undefined;
+
+  const compareTimes = comparisons.map((c) => Date.parse(`${c.lastChecked}T00:00:00.000Z`)).filter((time) => !Number.isNaN(time));
+  const newestCompareDate = compareTimes.length > 0 ? new Date(Math.max(...compareTimes)) : SITE_REVIEWED;
+
   const documentation = getPublicDocs();
+  // The docs index changes whenever one of its pages does, so it takes the newest page date.
+  const docsIndexModified = new Date(Math.max(SITE_REVIEWED.getTime(), ...documentation.map((doc) => docLastModified(doc.lastUpdated).getTime())));
 
   return [
     { url: baseUrl, lastModified: pageLastModified("/"), changeFrequency: "weekly", priority: 1.0 },
-    { url: `${baseUrl}/blog`, lastModified: posts[0] ? new Date(getPostDate(posts[0])) : undefined, changeFrequency: "weekly", priority: 0.9 },
+    { url: `${baseUrl}/blog`, lastModified: newestPostDate, changeFrequency: "weekly", priority: 0.9 },
     { url: `${baseUrl}/pricing`, lastModified: pageLastModified("/pricing"), changeFrequency: "monthly", priority: 0.7 },
     { url: `${baseUrl}/health-report`, lastModified: new Date("2026-11-19T00:00:00.000Z"), changeFrequency: "monthly", priority: 0.7 },
     { url: `${baseUrl}/health-report/sample`, lastModified: new Date("2026-11-19T00:00:00.000Z"), changeFrequency: "monthly", priority: 0.6 },
@@ -58,7 +66,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${baseUrl}/cookie-policy`, lastModified: SITE_REVIEWED, changeFrequency: "yearly", priority: 0.3 },
     { url: `${baseUrl}/terms`, lastModified: SITE_REVIEWED, changeFrequency: "yearly", priority: 0.3 },
     { url: `${baseUrl}/changelog`, lastModified: SITE_REVIEWED, changeFrequency: "weekly", priority: 0.6 },
-    { url: `${baseUrl}/docs`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.8 },
+    { url: `${baseUrl}/docs`, lastModified: docsIndexModified, changeFrequency: "monthly", priority: 0.8 },
     { url: `${baseUrl}/tools`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.8 },
     ...tools.map((t) => ({ url: `${baseUrl}/tools/${t.slug}`, lastModified: SITE_REVIEWED, changeFrequency: (t.slug === "ai-api-status" ? "daily" : "monthly") as "daily" | "monthly", priority: 0.8 })),
     { url: `${baseUrl}/about`, lastModified: pageLastModified("/about"), changeFrequency: "monthly", priority: 0.6 },
@@ -70,7 +78,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...productFeatureSlugs.map((slug) => ({ url: `${baseUrl}/product/${slug}`, lastModified: SITE_REVIEWED, changeFrequency: "monthly" as const, priority: 0.8 })),
     ...Object.keys(useCases).map((slug) => ({ url: `${baseUrl}/use-cases/${slug}`, lastModified: SITE_REVIEWED, changeFrequency: "monthly" as const, priority: 0.7 })),
     { url: `${baseUrl}/best-llm-observability-tools`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.8 },
-    { url: `${baseUrl}/compare`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.8 },
+    { url: `${baseUrl}/compare`, lastModified: newestCompareDate, changeFrequency: "monthly", priority: 0.8 },
     { url: `${baseUrl}/switch`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.8 },
     ...comparisons.map((c) => ({ url: `${baseUrl}/compare/${c.slug}`, lastModified: new Date(`${c.lastChecked}T00:00:00.000Z`), changeFrequency: "monthly" as const, priority: 0.8 })),
     ...integrationPages.map((p) => ({ url: `${baseUrl}/integrations/${p.slug}`, lastModified: SITE_REVIEWED, changeFrequency: "monthly" as const, priority: 0.7 })),

@@ -17,6 +17,9 @@ describe("env file helpers", () => {
     expect(upsertEnv("", { X: "1" })).toBe("X=1\n");
     expect(upsertEnv("UNCOIL_REGION=us\nB=2\n", { UNCOIL_REGION: undefined })).toBe("B=2\n");
   });
+  it("keeps CRLF line endings when updating an env file", () => {
+    expect(upsertEnv("A=1\r\nUNCOIL_API_KEY=old\r\n", { UNCOIL_API_KEY: "new", UNCOIL_PROJECT_ID: "p1" })).toBe("A=1\r\nUNCOIL_API_KEY=new\r\nUNCOIL_PROJECT_ID=p1\r\n");
+  });
   it("recognises ignore rules", () => {
     expect(gitignoreCovers("node_modules\n.env.local\n", ".env.local")).toBe(true);
     expect(gitignoreCovers(".env*\n", ".env.local")).toBe(true);

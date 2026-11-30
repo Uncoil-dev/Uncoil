@@ -78,6 +78,14 @@ export type RunCsvInput = {
   startedAt: string | number;
 };
 
+const RUN_STATUS_FILTERS = ["all", "running", "completed", "failed", "cancelled"] as const;
+export type RunStatusFilter = (typeof RUN_STATUS_FILTERS)[number];
+
+/** Reads a status filter from a URL value; unknown values mean "all" so the runs query never gets an invalid status. */
+export function parseRunStatusFilter(value: string | null | undefined): RunStatusFilter {
+  return RUN_STATUS_FILTERS.find((status) => status === value) ?? "all";
+}
+
 /** CSV for the runs table export, with formula-safe cells. */
 export function runsToCsv(runs: RunCsvInput[]) {
   return toCsv(
@@ -116,7 +124,7 @@ export function contentNotRecorded(metadata: string | object | null | undefined)
 }
 
 export function parsePayload(raw: string | null | undefined): unknown {
-  if (raw === null || raw === undefined || raw === "") return "";
+  if (raw === null || raw === undefined || raw.trim() === "") return "";
   try {
     const parsed = JSON.parse(raw);
     return typeof parsed === "string" ? tryJson(parsed) : parsed;
@@ -135,10 +143,11 @@ function stringify(value: unknown) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-/** Text of one content part: plain text, an Anthropic tool_use or tool_result block, or nothing. */
+/** Text of one content part: plain text, an Anthropic tool_use or tool_result block, an "[image]" marker for image parts (their base64 data is not shown), or nothing. */
 function partText(part: unknown): string {
   if (!part || typeof part !== "object") return "";
   const p = part as { type?: unknown; text?: unknown; name?: unknown; input?: unknown; content?: unknown };
+  if (p.type === "image" || p.type === "image_url" || p.type === "input_image") return "[image]";
   if (p.type === "tool_use") return `tool_use ${String(p.name ?? "")}(${stringify(p.input ?? {})})`;
   if (p.type === "tool_result") {
     const inner = Array.isArray(p.content) ? p.content.map(partText).filter(Boolean).join("\n") : p.content === undefined || p.content === null ? "" : stringify(p.content);

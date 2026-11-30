@@ -11,7 +11,7 @@ const stubs: Record<string, string> = {
     export const api = { projects: { getProjectByApiKey: "getProjectByApiKey", isApiKeyPaused: "isApiKeyPaused", markApiKeyUsed: "markApiKeyUsed" } };`,
   "@/lib/convex": `
     export const getConvexClient = () => ({
-      query: async () => ({ _id: "project_1", planTier: "pro", apiKeyLastUsedAt: Date.now() }),
+      query: async () => ({ _id: "project_1", planTier: "pro", modelPrices: [{ pattern: "gpt-4o", inputPerM: 2.5, outputPerM: 10 }], apiKeyLastUsedAt: Date.now() }),
       mutation: async () => null,
     });`,
   "@/lib/inngest": `
@@ -29,6 +29,7 @@ const hooks = `
     if (specifier in stubs) {
       return { url: "data:text/javascript," + encodeURIComponent(stubs[specifier]), shortCircuit: true };
     }
+    if (specifier === "convex/modelPricing") return next(${JSON.stringify(srcRoot)} + "../convex/modelPricing.ts", context);
     if (specifier.startsWith("@/")) return next(${JSON.stringify(srcRoot)} + specifier.slice(2) + ".ts", context);
     return next(specifier, context);
   }`;
@@ -95,6 +96,31 @@ test("the request model wins over gen_ai.system in either attribute order", asyn
   ]);
 
   assert.deepEqual(g.__sent.slice(0, 3).map((event) => event.data.modelId), ["gpt-4o", "gpt-4o", "openai"]);
+});
+
+test("a span with tokens and a priced model gets a cost from the project's prices, unless it reports one", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const base = [attr("gen_ai.request.model", "gpt-4o"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "500"), attr("ai.input", "hi")];
+  await exportSpans([
+    span({ spanId: "priced", parentSpanId: "root", kind: 3, attributes: base }),
+    span({ spanId: "reported", parentSpanId: "root", kind: 3, attributes: [...base, attr("ai.cost.usd", "0.5")] }),
+    span({ spanId: "unknown", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.request.model", "mystery"), attr("gen_ai.usage.input_tokens", "1000"), attr("ai.input", "hi")] }),
+  ]);
+
+  assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
+});
+
+test("a JSON body that is not an object gets a 422 instead of a server error", async () => {
+  for (const rawBody of ["null", "[]", "42"]) {
+    const request = new Request("https://uncoil.test/api/otel", {
+      method: "POST",
+      headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+      body: rawBody,
+    });
+    const response = await POST(request as never);
+    assert.equal(response.status, 422, rawBody);
+    assert.match((await response.json()).error, /resourceSpans/);
+  }
 });
 
 test("gen_ai.response.model names the model when no request model is sent, and the request model still wins", async () => {

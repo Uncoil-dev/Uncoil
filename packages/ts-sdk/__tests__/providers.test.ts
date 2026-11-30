@@ -133,6 +133,45 @@ describe("wrap clients", () => {
     expect(sent[0].ttftMs).toBeGreaterThanOrEqual(0);
   });
 
+  it("records anthropic tool_use blocks from a reply and from a stream", async () => {
+    const { sent, client } = telemetry();
+    const reply = { model: "c", usage: { input_tokens: 1, output_tokens: 2 }, content: [{ type: "tool_use", id: "toolu_1", name: "get_weather", input: { city: "Paris" } }] };
+    await wrapAnthropic({ messages: { create: async () => reply } }, { client }).messages.create({ model: "c", messages: [] });
+    expect(sent[0].metadata.toolCalls).toEqual([{ id: "toolu_1", name: "get_weather", arguments: "{\"city\":\"Paris\"}" }]);
+    async function* events() {
+      yield { type: "message_start", message: { model: "c", usage: { input_tokens: 5 } } };
+      yield { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_2", name: "lookup", input: {} } };
+      yield { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: "{\"q\":" } };
+      yield { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: "\"x\"}" } };
+      yield { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 9 } };
+    }
+    const wrapped = wrapAnthropic({ messages: { create: async () => events() } }, { client });
+    const stream: any = await wrapped.messages.create({ model: "c", messages: [], stream: true });
+    for await (const _ of stream) void _;
+    const streamed = sent.filter((s: any) => s.spanType === "llm_call")[1];
+    expect(streamed.metadata.toolCalls).toEqual([{ id: "toolu_2", name: "lookup", arguments: "{\"q\":\"x\"}" }]);
+    expect(streamed.outputTokens).toBe(9);
+  });
+
+  it("keeps the model reported at message_start when message_delta adds usage", async () => {
+    const { sent, client } = telemetry();
+    const costed: string[] = [];
+    async function* events() {
+      yield { type: "message_start", message: { model: "claude-sonnet-4-20250514", usage: { input_tokens: 5, cache_read_input_tokens: 3 } } };
+      yield { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 4 } };
+    }
+    const wrapped = wrapAnthropic({ messages: { create: async () => events() } }, {
+      client,
+      calculateCost: ({ model }) => (costed.push(model), 0),
+    });
+    const stream: any = await wrapped.messages.create({ model: "claude-sonnet-4-latest", messages: [], stream: true });
+    for await (const _ of stream) void _;
+    expect(sent[0].modelId).toBe("claude-sonnet-4-20250514");
+    expect(costed.at(-1)).toBe("claude-sonnet-4-20250514");
+    expect(sent[0].inputTokens).toBe(8);
+    expect(sent[0].outputTokens).toBe(4);
+  });
+
   it("marks an openai stream aborted through its controller as cancelled even though iteration ends quietly", async () => {
     const { sent, client } = telemetry();
     const controller = new AbortController();

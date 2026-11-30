@@ -3,6 +3,9 @@ import { spawn } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
+import { loadUncoilEnv } from "./env-file";
+
+export { loadUncoilEnv };
 
 export interface LoginOptions {
   region?: UncoilRegion;
@@ -60,21 +63,6 @@ function insideGitRepo(dir: string) {
   for (let current = path.resolve(dir); ; current = path.dirname(current)) {
     if (fs.existsSync(path.join(current, ".git"))) return true;
     if (path.dirname(current) === current) return false;
-  }
-}
-
-/** Reads UNCOIL_* variables from env files into process.env without overriding values already set. Used by the CLI and by the client when no key is set. Empty values count as unset. */
-export function loadUncoilEnv(cwd: string, files = [".env.local", ".env"]) {
-  for (const file of files) {
-    let text: string;
-    try { text = fs.readFileSync(path.resolve(cwd, file), "utf8"); } catch { continue; }
-    for (const line of text.split(/\r?\n/)) {
-      const match = /^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
-      if (!match || process.env[match[1]]) continue;
-      const value = match[2];
-      const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(value);
-      process.env[match[1]] = quoted ? quoted[2] : value.replace(/\s+#.*$/, "");
-    }
   }
 }
 

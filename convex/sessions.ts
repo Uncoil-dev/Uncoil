@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { RECENT_SPAN_ID_LIMIT } from "./agentRuns";
 
 const sessionStatus = v.union(
   v.literal("running"),
@@ -38,6 +39,7 @@ export const upsertFromSpan = mutation({
     costUsd: v.number(),
     status: sessionStatus,
     isNewTrace: v.boolean(),
+    spanId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const existing = await ctx.db
@@ -46,6 +48,11 @@ export const upsertFromSpan = mutation({
         q.eq("projectId", args.projectId).eq("sessionId", args.sessionId),
       )
       .unique();
+
+    if (existing && args.spanId && existing.recentSpanIds?.includes(args.spanId)) return existing._id;
+    const recentSpanIds = args.spanId
+      ? [...(existing?.recentSpanIds ?? []), args.spanId].slice(-RECENT_SPAN_ID_LIMIT)
+      : existing?.recentSpanIds;
 
     if (!existing) {
       return await ctx.db.insert("sessions", {
@@ -62,13 +69,15 @@ export const upsertFromSpan = mutation({
         spanCount: 1,
         totalCostUsd: args.costUsd,
         latestStatus: args.status,
+        recentSpanIds,
       });
     }
 
     const terminal = ["completed", "failed", "cancelled"] as const;
-    const nextStatus = terminal.includes(existing.latestStatus as typeof terminal[number])
-      ? existing.latestStatus
-      : args.status;
+    // A session spans many runs, so a later failure must show even after an earlier run finished.
+    const nextStatus = args.status === "failed" || !terminal.includes(existing.latestStatus as typeof terminal[number])
+      ? args.status
+      : existing.latestStatus;
     await ctx.db.patch(existing._id, {
       endUserId: existing.endUserId ?? args.endUserId,
       environment: existing.environment ?? args.environment,
@@ -81,6 +90,7 @@ export const upsertFromSpan = mutation({
       spanCount: existing.spanCount + 1,
       totalCostUsd: existing.totalCostUsd + args.costUsd,
       latestStatus: nextStatus,
+      recentSpanIds,
     });
     return existing._id;
   },

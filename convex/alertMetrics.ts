@@ -22,7 +22,7 @@ export function metricAt(runs: Run[], metric: AlertMetric, windowMinutes: number
   }
   const inWindow = times.filter((entry) => entry.t > from).map((entry) => entry.run);
   if (metric === "failed_runs") return inWindow.filter((run) => run.status === "failed").length;
-  if (metric === "cost_usd") return Math.round(inWindow.reduce((sum, run) => sum + run.totalCostUsd, 0) * 100) / 100;
+  if (metric === "cost_usd") return Math.round(inWindow.reduce((sum, run) => sum + (Number.isFinite(run.totalCostUsd) ? run.totalCostUsd : 0), 0) * 100) / 100;
   const seconds = inWindow.flatMap((run) => {
     const ms = run.finishedAt ? Date.parse(run.finishedAt) - Date.parse(run.startedAt) : NaN;
     return Number.isFinite(ms) && ms >= 0 ? [ms / 1000] : [];

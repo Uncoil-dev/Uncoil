@@ -5,6 +5,7 @@ import atexit
 import queue
 import weakref
 import json
+import math
 import uuid
 import functools
 import asyncio
@@ -541,6 +542,20 @@ class UncoilClient:
         except Exception as e:
             self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", "Check your internet connection and the host setting. Your app keeps running; these spans are dropped."))
 
+    def _clean_numbers(self, span: Dict[str, Any]):
+        """Clamp a negative or non-finite latencyMs to 0 and drop a negative or non-finite costUsd, which the server would reject."""
+        def bad(value: Any) -> bool:
+            return isinstance(value, (int, float)) and not isinstance(value, bool) and not (math.isfinite(value) and value >= 0)
+        found = False
+        if bad(span.get("latencyMs")):
+            span["latencyMs"] = 0
+            found = True
+        if bad(span.get("costUsd")):
+            del span["costUsd"]
+            found = True
+        if found:
+            self._report(UncoilError("bad_number", "A span had a negative or non-finite latencyMs or costUsd.", "latencyMs was set to 0 and costUsd was omitted. Check the clock and cost calculation that produced the value."))
+
     def ingest(self, **kwargs):
         if not self.api_key:
             return
@@ -550,6 +565,7 @@ class UncoilClient:
             "metadata": {},
             **kwargs
         }
+        self._clean_numbers(span)
         if not span.get("runId"):
             span["runId"] = current_run_id()
         span.setdefault("traceName", _current_trace.get())

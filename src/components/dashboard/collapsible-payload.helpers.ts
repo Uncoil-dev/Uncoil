@@ -7,8 +7,12 @@ export function isLargePayload(text: string): boolean {
   return text.length > PAYLOAD_COLLAPSE_THRESHOLD;
 }
 
-export function payloadPreview(text: string): string {
-  return text.length > PAYLOAD_PREVIEW_CHARS ? text.slice(0, PAYLOAD_PREVIEW_CHARS) : text;
+/** First `limit` characters of the text, never ending on half of a surrogate pair. */
+export function payloadPreview(text: string, limit: number = PAYLOAD_PREVIEW_CHARS): string {
+  if (text.length <= limit) return text;
+  const lastUnit = text.charCodeAt(limit - 1);
+  const cut = lastUnit >= 0xd800 && lastUnit <= 0xdbff ? limit - 1 : limit;
+  return text.slice(0, cut);
 }
 
 /** Human-readable UTF-8 size of the text, e.g. "812 B", "48.8 KB", "1.2 MB". */

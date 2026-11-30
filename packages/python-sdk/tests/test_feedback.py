@@ -60,3 +60,20 @@ def test_failed_request_warns_without_raising(monkeypatch, capsys):
     monkeypatch.setattr("uncoil._requests_fallback.post", boom)
     make_client().score("trace_1", "accuracy", 1)
     assert "Failed to record evaluation signal: offline" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_value_is_reported_once_and_not_sent(posts, bad):
+    errors = []
+    client = UncoilClient(api_key=KEY, project_id="proj_123", on_error=errors.append)
+    client._http = None
+    client.feedback("trace_1", bad)
+    client.score("trace_1", "accuracy", bad)
+    assert posts == []
+    assert [e.code for e in errors] == ["bad_score_value"]
+
+
+@pytest.mark.parametrize("ok", [0, -1, True, "fine"])
+def test_finite_numbers_booleans_and_strings_are_sent(posts, ok):
+    make_client().score("trace_1", "accuracy", ok)
+    assert posts[0]["json"]["value"] == ok

@@ -64,6 +64,23 @@ describe("steps", () => {
     expect(client.sent[0]).toMatchObject({ toolName: "lookup", errorType: "TypeError", errorMessage: "boom" });
   });
 
+  it("sends a capped stack trace for thrown errors", async () => {
+    const client = new Recorder();
+    const error = new Error("deep");
+    error.stack = `Error: deep\n${"    at frame (file.ts:1:1)\n".repeat(1000)}`;
+    await expect(span("lookup", () => { throw error; }, { type: "tool", client })).rejects.toThrow("deep");
+    expect(client.sent[0].stackTrace).toMatch(/^Error: deep\n {4}at frame/);
+    expect(client.sent[0].stackTrace.length).toBe(4000);
+  });
+
+  it("redacts secrets that appear in a stack trace", async () => {
+    const client = new Recorder();
+    const error = new Error("failed with bearer abcdefghijklmnop1234");
+    await expect(span("lookup", () => { throw error; }, { type: "tool", client })).rejects.toThrow("failed");
+    expect(client.sent[0].stackTrace).toContain("[redacted]");
+    expect(client.sent[0].stackTrace).not.toContain("abcdefghijklmnop1234");
+  });
+
   it("keeps concurrent runs apart", async () => {
     const client = new Recorder();
     const run = (tag: number) => span(`root-${tag}`, () => span(`child-${tag}`, () => new Promise((r) => setTimeout(r, 5 * (4 - tag))), { client }), { client, runId: `run-${tag}`, root: true });
@@ -73,6 +90,14 @@ describe("steps", () => {
       expect(s.runId).toBe(`run-${tag}`);
       expect(client.sent.find((r) => r.spanId === s.parentSpanId)?.toolName).toBe(`root-${tag}`);
     }
+  });
+
+  it("does not link a step to a parent from a different run", async () => {
+    const client = new Recorder();
+    await span("outer", () => span("other-run", () => undefined, { client, runId: "run-b" }), { client, runId: "run-a", root: true });
+    const other = client.sent.find((s) => s.toolName === "other-run");
+    expect(other).toMatchObject({ runId: "run-b" });
+    expect(other?.parentSpanId).toBeUndefined();
   });
 
   it("observe records arguments and result", async () => {

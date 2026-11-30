@@ -7,11 +7,12 @@ import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
 import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
 import { StartedAt } from "./started-at";
-import { changePercent, costPerThousandTokens, cumulative, stackSeries, type StackedSeries } from "@/lib/cost-breakdown";
+import { changePercent, formatCostUsd, costPerThousandTokens, cumulative, stackSeries, type StackedSeries } from "@/lib/cost-breakdown";
 import type { CostBreakdown, CostDimension, CostGroup } from "@/lib/tinybird";
 import { SampleCosts } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
 import { CostsError } from "./costs-error";
+import { UnpricedNote } from "./unpriced-note";
 
 type Query = Record<string, string>;
 type Data = CostBreakdown;
@@ -31,13 +32,7 @@ const FILTER_PARAMS = TABS.map((tab) => tab.param);
 // Tonal ramp so the only accent is yellow; the legend names every slice.
 const SLICE_COLORS = ["#F4D44D", "#E6E9EE", "#9AA3B2", "#6B7380", "#454C58", "#2C323B"];
 
-function money(value: number) {
-  if (!value) return "$0.00";
-  if (value >= 100) return `$${value.toLocaleString("en", { maximumFractionDigits: 0 })}`;
-  if (value >= 1) return `$${value.toFixed(2)}`;
-  if (value >= 0.01) return `$${value.toFixed(4)}`;
-  return `$${value.toFixed(6)}`;
-}
+const money = formatCostUsd;
 const percent = (value: number) => `${value >= 10 || value === 0 ? value.toFixed(0) : value.toFixed(1)}%`;
 
 function niceMax(value: number) {
@@ -247,11 +242,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
             <RunningTotal series={series} running={running} hover={hover} onHover={setHover} />
           </section>
 
-          {totals.unpricedCalls > 0 ? (
-            <div role="note" className="border-b border-[#1F242C] bg-[#14110A] px-4 py-2 text-xs text-[#E8D88A]">
-              {compactNumber(totals.unpricedCalls)} of {compactNumber(totals.modelCalls)} model calls recorded tokens but no price, so they count as $0 here. The real total is higher.
-            </div>
-          ) : null}
+          <UnpricedNote projectId={projectId} unpricedCalls={totals.unpricedCalls} modelCalls={totals.modelCalls} />
 
           <section aria-label="Spend over time" className="border-b border-[#1F242C] px-5 py-4">
             <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">

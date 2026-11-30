@@ -17,6 +17,7 @@ import {
   stepRowLabel,
   stepKind,
   toCsv,
+  runsToCsv,
   traceRowLabel,
 } from "./format.ts";
 
@@ -204,4 +205,14 @@ test("chatMessages: shows OpenAI tool calls and Anthropic tool_use / tool_result
     { role: "assistant", content: "Looking\ntool_use search({\"q\":\"x\"})" },
     { role: "user", content: "tool_result: found" },
   ]);
+});
+
+test("runsToCsv neutralises formula-like run values", () => {
+  const csv = runsToCsv([
+    { runId: '=HYPERLINK("x")', status: "error", primaryModel: "@gpt", sessionId: null, spanCount: 2, totalCostUsd: 0.5, startedAt: "2026-01-01" },
+  ]);
+  const [header, row] = csv.split("\r\n");
+  assert.equal(header, '"run_id","status","model","session_id","spans","cost_usd","started_at"');
+  assert.ok(row.startsWith(`"'=HYPERLINK(""x"")"`));
+  assert.ok(row.includes(`"'@gpt"`));
 });

@@ -27,6 +27,7 @@ import { FilterBuilder, type FilterCondition, type FilterColumnDef } from "./fil
 import { ColumnVisibilityMenu, useColumnVisibility, type ColumnVisibilityDef } from "./column-visibility-menu";
 import { EmptyState } from "./empty/empty-state";
 import { SampleRuns } from "./empty/samples";
+import { parseRunsWindowDays, runsWindowStartIso } from "@/lib/dashboard-topbar-controls";
 
 const RUNS_TABLE_COLUMNS: ColumnVisibilityDef[] = [
   { id: "status", label: "Status", required: true },
@@ -66,8 +67,8 @@ export function RunsTable({ projectId }: RunsTableProps) {
   const [releaseFilter, setReleaseFilter] = useState(() => searchParams.get("release") ?? "");
   const [minCost, setMinCost] = useState(() => searchParams.get("minCost") ?? "");
   const [minSpans, setMinSpans] = useState(() => searchParams.get("minSpans") ?? "");
-  const [days, setDays] = useState(() => searchParams.get("days") ?? "30");
-  const [startedAtAfter, setStartedAtAfter] = useState(() => new Date(Date.now() - Math.max(1, Number(searchParams.get("days") ?? "30")) * 86400000).toISOString());
+  const [days, setDays] = useState(() => parseRunsWindowDays(searchParams.get("days")));
+  const [startedAtAfter, setStartedAtAfter] = useState(() => runsWindowStartIso(parseRunsWindowDays(searchParams.get("days"))));
   const [selectedRunIds, setSelectedRunIds] = useState<Set<string>>(new Set());
 
   // Adapts the FilterBuilder's generic condition list onto the individual
@@ -247,9 +248,9 @@ export function RunsTable({ projectId }: RunsTableProps) {
     setReleaseFilter(view.release);
     setMinCost(view.minCost);
     setMinSpans(view.minSpans);
-    setDays(view.days ?? "30");
+    setDays(parseRunsWindowDays(view.days));
     // eslint-disable-next-line react-hooks/purity
-    setStartedAtAfter(new Date(Date.now() - Math.max(1, Number(view.days ?? "30")) * 86400000).toISOString());
+    setStartedAtAfter(runsWindowStartIso(view.days ?? "30"));
     setPageSize(view.limit);
     setPageIndex(0);
     updateQuery({ q: view.q, status: view.status, sort: view.sort, model: view.model, session: view.session, environment: view.environment, release: view.release, minCost: view.minCost, minSpans: view.minSpans, days: view.days ?? "30", page: 1, limit: view.limit });
@@ -531,7 +532,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
       <div className="flex flex-wrap items-center gap-3 border border-border bg-muted/5 p-3">
         <FilterBuilder columns={RUNS_FILTER_COLUMNS} value={filterConditions} onChange={handleFilterConditionsChange} />
         <ColumnVisibilityMenu columns={RUNS_TABLE_COLUMNS} isVisible={isColumnVisible} onToggle={toggleColumn} />
-        <select value={days} onChange={(event) => { setDays(event.target.value); setStartedAtAfter(new Date(Date.now() - Math.max(1, Number(event.target.value)) * 86400000).toISOString()); setPageIndex(0); updateQuery({ q: search, status: statusFilter, days: event.target.value, limit: pageSize }); }} aria-label="Filter runs by time window" className="ml-auto h-8 border border-black/15 bg-white px-3 font-mono text-[11px] text-black/70">
+        <select value={days} onChange={(event) => { setDays(event.target.value); setStartedAtAfter(runsWindowStartIso(event.target.value)); setPageIndex(0); updateQuery({ q: search, status: statusFilter, days: event.target.value, limit: pageSize }); }} aria-label="Filter runs by time window" className="ml-auto h-8 border border-black/15 bg-white px-3 font-mono text-[11px] text-black/70">
           <option value="1">Last 24 hours</option>
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>

@@ -19,3 +19,19 @@ export function topbarControlsFor(pathname: string): { range: boolean; environme
   const showData = isOverview || (section !== undefined && DATA_SECTIONS.has(section));
   return { range: showData, environment: showData, filters: isOverview };
 }
+
+export const RUNS_WINDOW_DAYS = [1, 7, 30, 90] as const;
+export const DEFAULT_RUNS_WINDOW_DAYS = 30;
+
+/** Normalises the `days` URL param to one of the offered windows, falling back to 30 for missing or unsupported values. */
+export function parseRunsWindowDays(raw: string | null | undefined): string {
+  const trimmed = raw?.trim() ?? "";
+  return (RUNS_WINDOW_DAYS as readonly number[]).includes(Number(trimmed)) && trimmed !== ""
+    ? String(Number(trimmed))
+    : String(DEFAULT_RUNS_WINDOW_DAYS);
+}
+
+/** ISO timestamp for the start of a window of `days` days ending at `now`. */
+export function runsWindowStartIso(days: string, now: number = Date.now()): string {
+  return new Date(now - Number(parseRunsWindowDays(days)) * 86400000).toISOString();
+}

@@ -120,7 +120,10 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
         status = _request("GET", target, timeout)
         add("network", "Network", "ok", f"Reached {target} (HTTP {status}).")
     except Exception as error:  # network trouble of any kind is the thing being diagnosed
-        add("network", "Network", "fail", f"Could not reach {target} ({_error_text(error)}).", "Check your internet connection, firewall, proxy settings and the host setting.")
+        hint = "Check your internet connection, firewall and proxy settings. If a regional address is blocked, ask your network admin to allow it."
+        if not host_region:
+            hint = "This is a custom host, so a typo in it is the likeliest cause. Check UNCOIL_HOST (or --host), or remove it and use --region eu or us. Also check your connection and proxy settings."
+        add("network", "Network", "fail", f"Could not reach {target} ({_error_text(error)}).", hint)
         return report()
 
     # Which project does this key send to? Older servers have no such route, so anything unexpected is skipped.

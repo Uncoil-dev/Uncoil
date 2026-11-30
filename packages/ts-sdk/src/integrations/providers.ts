@@ -167,6 +167,7 @@ export function traced(
   rawParams: any,
   options: IntegrationOptions,
   markWrapped = true,
+  label = provider,
 ): any {
   const params = { ...(rawParams ?? {}) };
   if (
@@ -177,7 +178,7 @@ export function traced(
   )
     params.stream_options = { ...params.stream_options, include_usage: true };
   const obs = observation(
-    provider,
+    label,
     params.model ?? "",
     params.system
       ? [{ role: "system", content: params.system }, ...(params.messages ?? [])]
@@ -197,10 +198,30 @@ export function traced(
     insideWrapped = before;
   }
 }
+const OPENAI_COMPATIBLE_HOSTS: [string, string][] = [
+  ["api.groq.com", "groq"],
+  ["api.mistral.ai", "mistral"],
+  ["together.ai", "together"],
+  ["together.xyz", "together"],
+  ["openrouter.ai", "openrouter"],
+];
+/** Name the service an OpenAI client talks to from its base URL, so Groq, Mistral, Together and OpenRouter calls are not recorded as OpenAI. */
+export function providerFromBaseURL(baseURL: unknown): string {
+  if (typeof baseURL !== "string") return "openai";
+  let host: string;
+  try {
+    host = new URL(baseURL).hostname.toLowerCase();
+  } catch {
+    return "openai";
+  }
+  const match = OPENAI_COMPATIBLE_HOSTS.find(([suffix]) => host === suffix || host.endsWith(`.${suffix}`));
+  return match?.[1] ?? "openai";
+}
 function wrap<T extends object>(
   client: T,
   provider: string,
   options: IntegrationOptions,
+  label = provider,
 ): T {
   if (wrapped.has(client)) return client;
   const cache = new WeakMap<object, object>();
@@ -230,7 +251,7 @@ function wrap<T extends object>(
               ];
         if (typeof value === "function" && allowed.includes(endpoint))
           return (...args: any[]) =>
-            traced(provider, endpoint, (params) => value.apply(obj, [params, ...args.slice(1)]), args[0], options);
+            traced(provider, endpoint, (params) => value.apply(obj, [params, ...args.slice(1)]), args[0], options, true, label);
         if (
           value &&
           typeof value === "object" &&
@@ -259,7 +280,7 @@ export function wrapOpenAI<T extends object>(
   client: T,
   options: IntegrationOptions = {},
 ): T {
-  return wrap(client, "openai", options);
+  return wrap(client, "openai", options, providerFromBaseURL((client as any).baseURL));
 }
 export function wrapAnthropic<T extends object>(
   client: T,

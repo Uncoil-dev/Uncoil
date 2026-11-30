@@ -28,6 +28,19 @@ describe("client config validation", () => {
     expect(() => make({ host: "not a url" })).toThrowError(expect.objectContaining({ code: "bad_host" }));
   });
 
+  it("rejects an unknown region option or UNCOIL_REGION value", () => {
+    expect(() => make({ region: "uk" })).toThrowError(expect.objectContaining({ code: "bad_region", hint: 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them)' }));
+    const saved = process.env.UNCOIL_REGION;
+    process.env.UNCOIL_REGION = "uk";
+    try {
+      expect(() => make()).toThrowError(expect.objectContaining({ code: "bad_region" }));
+      expect(() => make({ region: "us" })).not.toThrow();
+    } finally {
+      if (saved === undefined) delete process.env.UNCOIL_REGION;
+      else process.env.UNCOIL_REGION = saved;
+    }
+  });
+
   it("sends to the key's region when no region is configured", async () => {
     const saved = { UNCOIL_REGION: process.env.UNCOIL_REGION, TRACIFY_REGION: process.env.TRACIFY_REGION, UNCOIL_HOST: process.env.UNCOIL_HOST, TRACIFY_HOST: process.env.TRACIFY_HOST };
     for (const name of Object.keys(saved)) delete process.env[name];

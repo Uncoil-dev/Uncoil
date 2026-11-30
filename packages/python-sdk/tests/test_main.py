@@ -100,6 +100,19 @@ def test_topics_exits_1_with_the_server_message_on_401(monkeypatch, capsys, topi
     assert "Invalid API key." in capsys.readouterr().err
 
 
+def test_tags_string_is_wrapped_and_other_types_are_rejected(monkeypatch):
+    from uncoil import UncoilClient, UncoilError, trace_agent
+
+    monkeypatch.setenv("UNCOIL_API_KEY", "uncoil_sk_live_test")
+    assert UncoilClient(tags="prod").tags == ["prod"]
+    assert UncoilClient(tags=("a", "b")).tags == ["a", "b"]
+    with pytest.raises(UncoilError) as bad:
+        UncoilClient(tags=5)
+    assert bad.value.code == "bad_tags"
+    with pytest.raises(UncoilError):
+        trace_agent(tags=[1])
+
+
 def test_version_flag_prints_the_sdk_version(monkeypatch, capsys):
     import uncoil.__main__ as cli
 

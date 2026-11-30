@@ -434,7 +434,7 @@ class UncoilClient:
         self.deployment_id = deployment_id
         self.session_id = session_id
         self.end_user_id = end_user_id
-        self.tags = tags or []
+        self.tags = _normalize_tags(tags)
         # One line with a run link when a traced run fails; off by default in production.
         env = (environment or os.environ.get("UNCOIL_ENVIRONMENT") or "").strip().lower()
         self.failure_links = failure_links if failure_links is not None else env != "production"
@@ -1085,11 +1085,24 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
     return decorator
 
 
+def _normalize_tags(tags: Any) -> List[str]:
+    """Return tags as a list of strings; a single string becomes a one-item list."""
+    if tags is None:
+        return []
+    if isinstance(tags, str):
+        return [tags]
+    if isinstance(tags, (list, tuple)) and all(isinstance(t, str) for t in tags):
+        return list(tags)
+    raise UncoilError("bad_tags", f"tags must be a list of strings, but got {tags!r}.", 'Use tags=["prod", "support-bot"].')
+
+
 def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None) -> Callable[[_F], _F]:
     """
     Decorator to wrap an agent's main entry point. Each call is one trace: a new run id, and a root step that
     every step recorded inside it hangs from. The root is sent as run_end (or error) when the call returns.
     """
+    tags = _normalize_tags(tags)
+
     def decorator(func: _F) -> _F:
         step_name = name or func.__name__
 

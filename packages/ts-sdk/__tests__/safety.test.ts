@@ -124,12 +124,26 @@ describe("clear errors", () => {
       expect(seen).toHaveLength(0);
     }
   });
+  it("retries a span once when the connection drops before a response", async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      if (++calls === 1) throw new TypeError("fetch failed");
+      return new Response("{}", { status: 202 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const seen: UncoilError[] = [];
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await client.flush(5_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(seen).toHaveLength(0);
+  });
   it("reports an unreachable network without throwing", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
     const seen: UncoilError[] = [];
     const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
     await client.ingest({ spanType: "llm_call", runId: "r1" });
-    await flush();
+    await client.flush(5_000);
     expect(seen[0].code).toBe("network");
   });
   it("gives up on a hung request and reports it as a network problem", async () => {

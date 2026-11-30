@@ -75,7 +75,7 @@ test("llms.txt links every use case page and only real ones", async () => {
 
 test("llms.txt only describes integration statuses the integrations page shows", async () => {
   const source = await readFile(LLMS_PATH, "utf8");
-  const page = await readFile(new URL("../src/app/(frontend)/integrations/page.tsx", import.meta.url), "utf8");
+  const page = await readFile(new URL("../src/lib/integrations-list.ts", import.meta.url), "utf8");
   const line = source.split("\n").find((entry) => entry.includes(`(${CANONICAL_ORIGIN}/integrations)`));
   assert.ok(line, "llms.txt should link the integrations directory");
   const shown = new Set([...page.matchAll(/badge: "([^"]+)"/g)].map((match) => match[1].toLowerCase()));

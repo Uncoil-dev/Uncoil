@@ -95,7 +95,7 @@ test("each integration error is listed once and comes with a cause, a fix and wh
 });
 
 test("runtime cards on the integrations page name only runtimes the SDKs and guides cover", () => {
-  const page = readFileSync("src/app/(frontend)/integrations/page.tsx", "utf8");
+  const page = readFileSync("src/lib/integrations-list.ts", "utf8");
   const card = (name: string) => page.match(new RegExp(`name: "${name}", description: "([^"]*)"`))?.[1] ?? "";
   const shipped = [...integrationPages, ...integrationGuides].map((g) => JSON.stringify(g)).join(" ");
   const python = card("Python");

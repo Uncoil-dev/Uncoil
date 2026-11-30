@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { NewsletterCapture } from "@/components/marketing/newsletter-capture";
+import { IDEAS_BOARD_URL } from "@/lib/community";
 
 const footerGroups = [
   [
@@ -34,7 +35,7 @@ const footerGroups = [
     [
       ["Status", "/status"],
       ["Changelog", "/changelog"],
-      ["Request a feature", "https://github.com/Uncoil-dev/Uncoil/discussions/categories/ideas"],
+      ["Request a feature", IDEAS_BOARD_URL],
       ["Privacy", "/privacy"],
       ["Terms", "/terms"],
     ],

@@ -8,6 +8,7 @@ import {
   History,
   House,
   LayoutDashboard,
+  Lightbulb,
   MessageSquareText,
   PanelLeftClose,
   PanelLeftOpen,
@@ -22,6 +23,7 @@ import { SidebarAccountMenu } from "@/components/dashboard/sidebar-account-menu"
 import { DashboardCommandMenu } from "@/components/dashboard/dashboard-command-menu";
 import { usePathname, useParams, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { IDEAS_BOARD_URL } from "@/lib/community";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
 import { observeLeaves, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
 import { FinishSetupCard, PinButton, PinnedSection, recordRecent, useRecents, usePins, useSavedViews } from "@/components/dashboard/sidebar-extras";
@@ -171,6 +173,7 @@ export function DashboardSidebar({
         ...(liveProject ? [{ id: "quickstart", title: "Quickstart", icon: Terminal, href: workspaceHref("quickstart") }] : []),
         { id: "docs", title: "Docs", icon: BookOpen, href: `${MARKETING_ORIGIN}/docs`, external: true },
         { id: "support", title: "Support", icon: MessageSquareText, href: `${MARKETING_ORIGIN}/contact`, external: true },
+        { id: "ideas", title: "Request a feature", icon: Lightbulb, href: IDEAS_BOARD_URL, external: true },
       ],
     };
     if (!hasProject) return [help];

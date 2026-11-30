@@ -118,7 +118,7 @@ export function ApiKeyStep() {
             </button>
           </div>
           {copyBlocked ? <p className="mt-3 font-sans text-sm text-[#92400E]" role="status">Your browser blocked copying. The key is selected: press Ctrl+C (or Cmd+C on a Mac).</p> : null}
-          {confirmSkip && !copied ? <p className="mt-3 font-sans text-sm text-[#92400E]">You only see this key once. Copy it first, or continue and rotate it later from settings.</p> : null}
+          {confirmSkip && !copied ? <p className="mt-3 font-sans text-sm text-[#92400E]" role="status">You only see this key once. Copy it first, or continue and rotate it later from settings.</p> : null}
         </>
       ) : (
         <div className="border border-black/15 bg-[#f3f2ed] p-4">

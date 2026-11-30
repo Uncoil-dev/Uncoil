@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { pageMetadata } from "@/lib/seo";
+import { pageMetadata, breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
 import { notFound } from "next/navigation";
 import { UseCasePage as UseCaseView } from "@/components/marketing/pages/use-case-page";
 import { useCases, type UseCaseSlug } from "@/lib/use-cases";
@@ -15,5 +15,7 @@ export default async function UseCasePage({ params }: { params: Promise<{ slug: 
   const page = useCases[slug as UseCaseSlug];
   if (!page) notFound();
 
-  return <main className="overflow-x-clip bg-[#090909]"><UseCaseView slug={slug} page={page} /></main>;
+  const schema = [breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: page.title, path: `/use-cases/${slug}` }])];
+
+  return <main className="overflow-x-clip bg-[#090909]"><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} /><UseCaseView slug={slug} page={page} /></main>;
 }

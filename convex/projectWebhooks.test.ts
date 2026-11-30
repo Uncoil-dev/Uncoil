@@ -116,4 +116,11 @@ describe("discord webhook storage", () => {
     await owner.mutation(api.projects.updateProject, { projectId, name: "Acme", discordWebhookUrl: "" });
     expect(await owner.query(api.projects.getProjectById, { projectId })).toMatchObject({ hasDiscordWebhook: false });
   });
+
+  test("a project name longer than 100 characters is rejected and the old name stays", async () => {
+    const { t, owner, projectId } = await setup();
+    await expect(owner.mutation(api.projects.updateProject, { projectId, name: "a".repeat(101) })).rejects.toThrow(/100 characters/);
+    expect(await t.run(async (ctx) => (await ctx.db.get(projectId))?.name)).toBe("Acme");
+    await owner.mutation(api.projects.updateProject, { projectId, name: "a".repeat(100) });
+  });
 });

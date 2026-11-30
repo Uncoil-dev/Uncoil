@@ -424,6 +424,66 @@ const reply = await ollama.chat.completions.create({
     ],
   },
   {
+    slug: "vllm",
+    name: "vLLM",
+    title: "Trace self-hosted vLLM models",
+    description: "Add observability to models served with vLLM: trace each call with model, tokens and latency in Uncoil, using vLLM's OpenAI-compatible server.",
+    answer: "To trace vLLM with Uncoil, point the OpenAI client at your vLLM server's /v1 base URL and wrap it with the Uncoil SDK. Each call is recorded with the model, tokens and latency.",
+    captures: ["The model name you serve", "Token counts reported by the vLLM server", "Latency per call, including queueing under load", "Calls grouped into the agent run"],
+    language: "python",
+    code: `import uncoil
+from openai import OpenAI
+
+vllm = uncoil.wrap_openai(OpenAI(
+    base_url="http://localhost:8000/v1",
+    api_key="EMPTY",
+))
+
+reply = vllm.chat.completions.create(
+    model="meta-llama/Llama-3.1-8B-Instruct",
+    messages=[{"role": "user", "content": "Hello"}],
+)`,
+    steps: [
+      { title: "Start the vLLM server", body: "Serve a model with the OpenAI-compatible server. It listens on port 8000 by default.", language: "bash", code: `vllm serve meta-llama/Llama-3.1-8B-Instruct` },
+      { title: "Install", body: "The OpenAI library talks to vLLM, so no vLLM-specific package is needed in your app.", language: "bash", code: `pip install uncoil-sdk openai` },
+      KEY_STEP,
+      { title: "Wrap the client", body: "Use your server's address as the base URL. If you started vLLM with an API key, pass that key; otherwise any text works.", language: "python", code: `import uncoil
+from openai import OpenAI
+
+vllm = uncoil.wrap_openai(OpenAI(
+    base_url="http://localhost:8000/v1",
+    api_key="EMPTY",
+))
+
+reply = vllm.chat.completions.create(
+    model="meta-llama/Llama-3.1-8B-Instruct",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      { title: "Or in TypeScript", body: "Same endpoint, same wrapper.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const vllm = wrapOpenAI(
+  new OpenAI({ baseURL: "http://localhost:8000/v1", apiKey: "EMPTY" }),
+);
+
+const reply = await vllm.chat.completions.create({
+  model: "meta-llama/Llama-3.1-8B-Instruct",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      verify("Your vLLM call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      COST_NOTE,
+      { title: "Self-hosted cost", body: "You pay for hardware, not tokens, so pass rates that reflect your own cost per token, or leave cost out." },
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("vLLM"),
+      { q: "Why does my self-hosted model name show as configured?", a: "Uncoil shows the model name you send in the request. For vLLM that is the name or path you served the model under, so a custom or renamed model appears exactly as you configured it." },
+    ],
+  },
+  {
     slug: "litellm",
     name: "LiteLLM",
     title: "Trace LiteLLM calls and proxy traffic",

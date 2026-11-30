@@ -55,3 +55,13 @@ test("every setup guide has a title and at least one step with code and a langua
 test("the shared key step uses the placeholder live key prefix, not a real key", () => {
   expect(KEY_STEP.code).toContain('UNCOIL_API_KEY="uncoil_sk_live_..."');
 });
+
+test("the vLLM guide points the OpenAI client at a self-hosted /v1 base URL and links the guide from llms.txt", () => {
+  const guide = integrationGuides.find((g) => g.slug === "vllm");
+  expect(guide).toBeDefined();
+  const code = (guide?.steps ?? []).map((s) => s.code ?? "").join("\n");
+  expect(code).toContain("/v1");
+  expect(guide?.faq?.some((f) => /model name/i.test(f.q))).toBe(true);
+  const llms = readFileSync(new URL("../../public/llms.txt", import.meta.url), "utf8");
+  expect(llms).toContain("(https://www.uncoil.dev/integrations/vllm)");
+});

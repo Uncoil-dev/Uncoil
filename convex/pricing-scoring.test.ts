@@ -29,6 +29,19 @@ test("findPrice picks the longest matching prefix, case-insensitively", () => {
   assert.equal(findPrice("  gpt-4.1-nano ", SUGGESTED_PRICES)?.pattern, "gpt-4.1-nano");
 });
 
+test("suggested prices cover current Claude and GPT-5 dated model ids", () => {
+  const rate = (id: string) => {
+    const found = findPrice(id, SUGGESTED_PRICES);
+    return found && [found.inputPerM, found.outputPerM];
+  };
+  assert.deepEqual(rate("claude-sonnet-4-6-20260115"), [3, 15]);
+  assert.deepEqual(rate("claude-haiku-4-5-20251001"), [1, 5]);
+  assert.deepEqual(rate("claude-opus-4-7"), [5, 25]);
+  assert.deepEqual(rate("claude-sonnet-5-5"), [2, 10]);
+  assert.deepEqual(rate("gpt-5-mini-2025-08-07"), [0.25, 2]);
+  assert.deepEqual(rate("gpt-5-2025-08-07"), [1.25, 10]);
+});
+
 test("findPrice matches gateway-prefixed model ids and still prefers the longest name", () => {
   assert.equal(findPrice("openai/gpt-4o-mini", SUGGESTED_PRICES)?.pattern, "gpt-4o-mini");
   assert.equal(findPrice("azure/openai/GPT-4.1-nano", SUGGESTED_PRICES)?.pattern, "gpt-4.1-nano");

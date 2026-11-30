@@ -159,3 +159,14 @@ describe("trace-a-multi-agent-system", () => {
     for (const n of names) expect(sdk, n).toHaveProperty(n);
   });
 });
+
+describe("send-opentelemetry-traces-from-an-ai-agent", () => {
+  it("states the documented endpoint, auth header and JSON protocol", () => {
+    const a = answers.find((x) => x.slug === "send-opentelemetry-traces-from-an-ai-agent");
+    expect(a).toBeDefined();
+    const text = JSON.stringify(a);
+    expect(text).toContain("https://eu.cloud.uncoil.dev/api/otel");
+    expect(text).toContain("Authorization=Bearer%20uncoil_sk_live_");
+    expect(text).toContain("http/json");
+  });
+});

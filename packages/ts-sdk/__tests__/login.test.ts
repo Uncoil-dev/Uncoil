@@ -42,6 +42,15 @@ describe("env file helpers", () => {
     expect(process.env.OTHER).toBeUndefined();
     delete process.env.UNCOIL_REGION;
   });
+
+  it("drops a trailing comment after a quoted value", () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, ".env"), 'UNCOIL_PROJECT_ID="abc" # my project\nUNCOIL_REGION=\'eu\'  # europe\n');
+    loadUncoilEnv(dir);
+    expect(process.env.UNCOIL_PROJECT_ID).toBe("abc");
+    expect(process.env.UNCOIL_REGION).toBe("eu");
+    delete process.env.UNCOIL_REGION;
+  });
 });
 
 describe("login flow", () => {

@@ -18,6 +18,10 @@ const STATUS: Record<UsageLevel, string> = {
   blocked: "New data paused",
 };
 
+function spanCount(n: number) {
+  return `${n.toLocaleString()} ${n === 1 ? "span" : "spans"}`;
+}
+
 function resetDate(now = new Date()) {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toLocaleDateString("en-US", {
     month: "long",
@@ -110,8 +114,8 @@ export function UsageMeterView({ usage, projectId }: { usage: { spans: number; p
         {level === "blocked"
           ? `New data is paused until ${resetDate()}${next ? " or you upgrade" : ""}. Everything already saved stays visible.`
           : level === "over"
-            ? `You are past the included spans. Data keeps arriving for another ${left.toLocaleString()} spans, then pauses. Counts reset on ${resetDate()}.`
-            : `${left.toLocaleString()} spans left before new data pauses. Counts reset on ${resetDate()}.`}
+            ? `You are past the included spans. Data keeps arriving for another ${spanCount(left)}, then pauses. Counts reset on ${resetDate()}.`
+            : `${spanCount(left)} left before new data pauses. Counts reset on ${resetDate()}.`}
         {usage.truncated ? " Very large months are counted approximately." : ""}
       </p>
       {next && level !== "ok" ? (

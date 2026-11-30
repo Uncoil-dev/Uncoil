@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildChangelogRss, escapeXml, parseReleases } from "./changelog-feed";
+import { buildChangelogRss, escapeXml, parseReleases, splitInlineCode } from "./changelog-feed";
 
 const log = `# Log
 
@@ -56,6 +56,18 @@ describe("changelog feed", () => {
     expect(xml).toContain('<rss version="2.0"');
     expect(xml).toContain("<pubDate>Tue, 03 Feb 2026 00:00:00 GMT</pubDate>");
     expect(xml).toContain("/changelog#release-1.2.0");
+  });
+
+  it("splits inline code out of release notes and keeps backticks out of the feed", () => {
+    expect(splitInlineCode("Set `UNCOIL_API_KEY` or `.env`.")).toEqual([
+      { text: "Set ", code: false },
+      { text: "UNCOIL_API_KEY", code: true },
+      { text: " or ", code: false },
+      { text: ".env", code: true },
+      { text: ".", code: false },
+    ]);
+    const xml = buildChangelogRss(parseReleases("## [1.0.0] — 2026-01-01\n- Read `UNCOIL_HOST` first.\n"));
+    expect(xml).toContain("<description>Read UNCOIL_HOST first.</description>");
   });
 
   it("escapes xml characters", () => {

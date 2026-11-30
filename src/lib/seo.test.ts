@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { breadcrumbJsonLd, pageBreadcrumbJsonLd, fitDescription, fitTitle, fitTitleText, jsonLdString, kickerForPath } from "./seo.ts";
+import { breadcrumbJsonLd, fitDescription, fitTitle, fitTitleText, jsonLdString, kickerForPath, ogImageUrl, pageMetadata, parseOgParams, pageBreadcrumbJsonLd, docMetadata, articleJsonLd } from"./seo.ts";
 
 test("short titles keep the brand suffix", () => {
   assert.equal(fitTitle("Pricing"), "Pricing");
@@ -41,6 +41,25 @@ test("breadcrumb positions start at 1 and item URLs are absolute", () => {
   ]);
 });
 
+test("article headline stays within 110 characters without cutting a word or emoji", () => {
+  const long = `${"Tracing agents ".repeat(7)}end 🚀🚀🚀🚀🚀🚀🚀🚀 and then some more words after`;
+  const { headline } = articleJsonLd({ headline: long, description: "d", path: "/blog/x" });
+  assert.ok(headline.length <= 110, headline);
+  assert.ok(long.startsWith(headline), headline);
+  assert.ok(/^\S.*\S$/u.test(headline) && !/[\ud800-\udbff]$/.test(headline), headline);
+  assert.ok(long[headline.length] === " ", `cut inside a word: ${headline}`);
+  assert.equal(articleJsonLd({ headline: "Short", description: "d", path: "/blog/x" }).headline, "Short");
+});
+
+test("article image and page URLs resolve to absolute production URLs", () => {
+  const rel = articleJsonLd({ headline: "A", description: "d", path: "/blog/a", image: "/media/a.png" });
+  assert.deepEqual(rel.image, ["https://www.uncoil.dev/media/a.png"]);
+  assert.equal(rel.mainEntityOfPage["@id"], "https://www.uncoil.dev/blog/a");
+  const abs = articleJsonLd({ headline: "A", description: "d", path: "https://www.uncoil.dev/blog/a", image: "https://cdn.example.com/a.png" });
+  assert.deepEqual(abs.image, ["https://cdn.example.com/a.png"]);
+  assert.equal(abs.mainEntityOfPage["@id"], "https://www.uncoil.dev/blog/a");
+});
+
 test("page breadcrumbs give a Home then page trail for contact, changelog and status", () => {
   for (const [name, path] of [["Contact", "/contact"], ["Changelog", "/changelog"], ["Status", "/status"]] as const) {
     assert.deepEqual(pageBreadcrumbJsonLd(name, path).itemListElement, [
@@ -63,6 +82,12 @@ test("share-card kicker follows the route prefix", () => {
   assert.equal(kickerForPath("/product/trace-viewer"), "Product");
   assert.equal(kickerForPath("/use-cases/support"), "Use case");
   assert.equal(kickerForPath("/pricing"), "Pricing");
+  assert.equal(kickerForPath("/compare/langfuse"), "Comparison");
+  assert.equal(kickerForPath("/integrations/openai"), "Integration");
+  assert.equal(kickerForPath("/glossary/span"), "Glossary");
+  assert.equal(kickerForPath("/answers/what-is-agent-tracing"), "Answer");
+  assert.equal(kickerForPath("/tools/token-counter"), "Free tool");
+  assert.equal(kickerForPath("/changelog"), "Changelog");
   assert.equal(kickerForPath("/"), "AI agent observability");
   assert.equal(kickerForPath("/security"), "AI agent observability");
 });
@@ -97,6 +122,32 @@ test("footer and pricing page link to how-we-work", async () => {
   assert.match(readFileSync("src/components/marketing/pricing/pricing-page.tsx", "utf8"), /href="\/how-we-work"/);
 });
 
+test("blank share-card params fall back to the defaults instead of an empty card", () => {
+  const blank = parseOgParams(new URLSearchParams("title=%20%20&kicker=&sub=%20"));
+  assert.equal(blank.title, "Every agent run, on the record.");
+  assert.equal(blank.kicker, "AI agent observability");
+  assert.equal(blank.sub, undefined);
+  assert.equal(blank.kind, "page");
+});
+
+test("share-card params round-trip from ogImageUrl and are trimmed to fit", () => {
+  const url = new URL(ogImageUrl({ title: "  Pricing   plans ", kicker: "Pricing" }), "https://www.uncoil.dev");
+  const card = parseOgParams(url.searchParams);
+  assert.equal(card.title, "Pricing plans");
+  assert.equal(card.kicker, "Pricing");
+  assert.equal(parseOgParams(new URLSearchParams({ title: "x".repeat(300) })).title.length, 110);
+});
+
+test("page metadata carries canonical, Open Graph and X values with image alt text", () => {
+  const meta = pageMetadata({ title: "Pricing", description: "Plans for teams that run AI agents in production and need traces, cost and alerts.", path: "/pricing" });
+  assert.equal(meta.alternates?.canonical, "/pricing");
+  assert.equal(meta.openGraph?.url, "/pricing");
+  const image = (meta.openGraph?.images as Array<{ url: string; alt: string }>)[0];
+  assert.equal(image.alt, "Pricing | Uncoil");
+  assert.ok(image.url.startsWith("/og?title=Pricing"));
+  assert.deepEqual((meta.twitter as { images: string[] }).images, [image.url]);
+});
+
 test("roadmap, startups and sample report pages emit a breadcrumb that starts at Uncoil and ends at the page", async () => {
   const { readFileSync } = await import("node:fs");
   const pages = [["roadmap", "/roadmap"], ["startups", "/startups"], ["health-report/sample", "/health-report/sample"]] as const;
@@ -106,4 +157,11 @@ test("roadmap, startups and sample report pages emit a breadcrumb that starts at
     assert.match(src, /breadcrumbJsonLd\(\[\{ name: "Uncoil", path: "\/" \}/, dir);
     assert.ok(src.includes(`path: "${path}" }])`), dir);
   }
+});
+
+test("docMetadata keeps noindex docs out of search and indexes the rest", () => {
+  const page = { title: "Demo guide", alternates: { canonical: "/docs/demo" } };
+  assert.equal(docMetadata({ noindex: false }, page).robots, undefined);
+  assert.equal(docMetadata({ noindex: false }, page).alternates?.canonical, "/docs/demo");
+  assert.deepEqual(docMetadata({ noindex: true }, page).robots, { index: false, follow: false });
 });

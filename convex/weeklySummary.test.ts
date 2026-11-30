@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
@@ -91,4 +91,19 @@ test("claimWeek succeeds once per week key and never for a disabled summary", as
   });
   expect(await claim("2026-12-07")).toBe(false);
   expect((await settings())?.lastSentWeek).toBe("2026-11-30");
+});
+
+afterEach(() => vi.useRealTimers());
+
+test("a monthly budget line counts spend from the whole month, not only the last two weeks", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.UTC(2026, 10, 2, 12));
+  const { t, projectId, owner } = await setup();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("agentRuns", { projectId, runId: "early", status: "completed", spanCount: 1, totalCostUsd: 80, startedAt: new Date().toISOString() });
+    await ctx.db.insert("costBudgets", { projectId, name: "Monthly", period: "month", limitUsd: 100, warnAtPercent: 80, emailTo: [], enabled: true, createdBy: "owner", createdAt: Date.now(), updatedAt: Date.now() });
+  });
+  vi.setSystemTime(Date.UTC(2026, 10, 22, 12));
+  const summary = await owner.query(api.weeklySummary.get, { projectId });
+  expect(summary?.preview.lines).toContain('Budget "Monthly": $80.00 of $100 this month');
 });

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import {
   UncoilClient,
   currentTraceContext,
@@ -7,6 +6,11 @@ import {
   integrationPayload,
   type SpanData,
 } from "../index";
+/** Web Crypto is available on Node 19+, edge runtimes and Workers, so no Node-only import is needed. */
+function randomUUID(): string {
+  return globalThis.crypto.randomUUID();
+}
+
 export type IntegrationOptions = {
   client?: UncoilClient;
   name?: string;

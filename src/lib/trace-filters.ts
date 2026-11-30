@@ -61,7 +61,7 @@ export function parseTraceFilters(searchParams: URLSearchParams, now = Date.now(
   return {
     fromMs: Math.min(fromMs, toMs - 60_000),
     toMs,
-    query: text(searchParams.get("q")),
+    query: text(searchParams.get("q")?.trim() ?? null),
     status: status === "error" || status === "healthy" ? status : "all",
     facets: Object.fromEntries(FACET_KEYS.map((key) => [key, facetValues(searchParams.get(key))]).filter(([, values]) => values)),
     excludeFacets: Object.fromEntries(FACET_KEYS.map((key) => [key, facetValues(searchParams.get(`${EXCLUDE_PREFIX}${key}`))]).filter(([, values]) => values)),
@@ -79,5 +79,20 @@ export function parseTraceFilters(searchParams: URLSearchParams, now = Date.now(
     direction: searchParams.get("dir") === "asc" ? "asc" : "desc",
     page: boundedInteger(searchParams.get("page"), 1_000_000),
     pageSize: boundedInteger(searchParams.get("pageSize"), 200),
+  };
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The last `days` days and the `days` before them. Edges sit on whole seconds and the earlier window ends one
+ * second before the later one starts, because the queries treat both ends as inclusive at second precision.
+ */
+export function comparisonWindows(days: number, now: number) {
+  const end = Math.floor(now / 1000) * 1000;
+  const split = end - days * DAY_MS;
+  return {
+    current: { from: split, to: end },
+    previous: { from: split - days * DAY_MS, to: split - 1000 },
   };
 }

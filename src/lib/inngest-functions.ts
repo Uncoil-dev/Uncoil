@@ -102,24 +102,25 @@ export const processSpan = inngest.createFunction(
 export const onboardingReminder = inngest.createFunction(
   { id: "onboarding-reminder", name: "Send onboarding reminder", retries: 3, triggers: [{ event: "uncoil/onboarding.reminder" }] },
   async ({ event, step }) => {
+    // The job has no signed-in user, so it checks for a trace with the shared job secret. Without it, it cannot tell, so it sends nothing.
+    const jobSecret = process.env.UNCOIL_RETENTION_SECRET ?? process.env.TRACIFY_RETENTION_SECRET;
+    if (!jobSecret) return { skipped: true, reason: "UNCOIL_RETENTION_SECRET is not set" };
+    const projectId = event.data.projectId as Id<"projects">;
     await step.sleep("wait-one-day", "1d");
-    const state = await step.run("check-activation", async () => getConvexClient().query(api.agentRuns.getProjectOnboardingState, { projectId: event.data.projectId as Id<"projects"> }));
-    if (state?.hasReceivedFirstSpan) return { skipped: true, reason: "activated" };
+    const activated = await step.run("check-activation", async () => getConvexClient().query(api.agentRuns.jobHasFirstRun, { jobSecret, projectId }));
+    if (activated) return { skipped: true, reason: "activated" };
     const origin = getUncoilRegion().origin;
     const email = renderNoTraceEmail({ name: event.data.name, projectName: event.data.projectName, projectId: event.data.projectId, origin });
     await step.run("send-reminder", async () => sendTransactionalEmail({ to: event.data.email, ...email, idempotencyKey: `onboarding-reminder-${event.data.projectId}` }));
     // Day three: one shorter follow-up from the founder, only if there is still no trace.
     await step.sleep("wait-two-more-days", "2d");
-    const later = await step.run("check-activation-again", async () => getConvexClient().query(api.agentRuns.getProjectOnboardingState, { projectId: event.data.projectId as Id<"projects"> }));
-    if (later?.hasReceivedFirstSpan) return { skipped: false, followUp: false };
+    const activatedLater = await step.run("check-activation-again", async () => getConvexClient().query(api.agentRuns.jobHasFirstRun, { jobSecret, projectId }));
+    if (activatedLater) return { skipped: false, followUp: false };
     const followUp = renderNoTraceFollowUpEmail({ name: event.data.name, projectId: event.data.projectId, origin });
     await step.run("send-follow-up", async () => sendTransactionalEmail({ to: event.data.email, ...followUp, idempotencyKey: `onboarding-follow-up-${event.data.projectId}` }));
     return { skipped: false, followUp: true };
   },
 );
-
-/** A webhook that does not answer within this time is cut off, so it cannot hold the alert job. */
-const WEBHOOK_TIMEOUT_MS = 10_000;
 
 export const processAlert = inngest.createFunction(
   {
@@ -142,93 +143,8 @@ export const processAlert = inngest.createFunction(
       });
     });
 
-    // Every error span in a run raises this event; only the first one for the run posts to Slack and Teams.
-    if (!logged.created) return { ok: true, duplicate: true };
-
-    await step.run("notify-slack", async () => {
-      const convex = getConvexClient();
-      const project = await convex.query(api.projects.getById, {
-        id: alert.projectId as Id<"projects">,
-      });
-
-      if (project?.slackWebhookUrl) {
-        await fetch(project.slackWebhookUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-          body: JSON.stringify({
-            blocks: [
-              {
-                type: "section",
-                text: {
-                  type: "mrkdwn",
-                  text: `🚨 *Uncoil Alert: ${alert.type.replace('_', ' ').toUpperCase()}*`
-                }
-              },
-              {
-                type: "section",
-                text: {
-                  type: "mrkdwn",
-                  text: alert.message
-                }
-              },
-              {
-                type: "actions",
-                elements: [
-                  {
-                    type: "button",
-                    text: {
-                      type: "plain_text",
-                      text: "View Trace",
-                      emoji: true
-                    },
-                    url: `${getUncoilRegion().origin}/dashboard/${alert.projectId}/runs/${alert.runId}`,
-                    style: "primary"
-                  }
-                ]
-              }
-            ]
-          }),
-        });
-      }
-    });
-
-    await step.run("notify-teams", async () => {
-      const convex = getConvexClient();
-      const project = await convex.query(api.projects.getById, {
-        id: alert.projectId as Id<"projects">,
-      });
-
-      if (project?.teamsWebhookUrl) {
-        await fetch(project.teamsWebhookUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-          body: JSON.stringify({
-            "@type": "MessageCard",
-            "@context": "http://schema.org/extensions",
-            summary: `Uncoil Alert: ${alert.type}`,
-            themeColor: "000000",
-            title: `🚨 Uncoil Alert: ${alert.type.replace('_', ' ').toUpperCase()}`,
-            text: alert.message,
-            potentialAction: [
-              {
-                "@type": "OpenUri",
-                name: "View Trace",
-                targets: [
-                  {
-                    os: "default",
-                    uri: `${getUncoilRegion().origin}/dashboard/${alert.projectId}/runs/${alert.runId}`,
-                  },
-                ],
-              },
-            ],
-          }),
-        });
-      }
-    });
-
-    return { ok: true };
+    // alerts.create posts a new alert to the project's Discord, Slack and Teams channels; a repeat for the same run posts nothing.
+    return { ok: true, duplicate: !logged.created };
   },
 );
 

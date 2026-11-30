@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LEGAL_UPDATED, formatLegalDate } from "@/lib/legal-dates";
 import { answers } from "@/lib/answers";
 import { productFeatureSlugs } from "@/lib/product-features";
 import { comparisons, integrationPages } from "@/lib/seo-pages";
@@ -99,6 +100,22 @@ describe("sitemap docs entries", () => {
     expect(urls).toContain("https://www.uncoil.dev/how-we-work");
   });
 
+  it("dates each legal page by the day shown in its Updated label", async () => {
+    workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
+    mkdirSync(join(workspace, "content", "docs"), { recursive: true });
+    process.chdir(workspace);
+    vi.resetModules();
+
+    const { default: sitemap } = await import("./sitemap");
+    const entries = await sitemap();
+
+    for (const [path, iso] of Object.entries(LEGAL_UPDATED)) {
+      const entry = entries.find((e) => e.url === `https://www.uncoil.dev${path}`);
+      expect(entry?.lastModified, path).toEqual(new Date(`${iso}T00:00:00.000Z`));
+    }
+    expect(formatLegalDate("2026-05-16")).toBe("16 May 2026");
+  });
+
   it("lists each URL once, on the canonical origin, without trailing slashes", async () => {
     workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
     mkdirSync(join(workspace, "content", "docs"), { recursive: true });
@@ -115,6 +132,31 @@ describe("sitemap docs entries", () => {
     }
     const duplicates = urls.filter((url, i) => urls.indexOf(url) !== i);
     expect(duplicates).toEqual([]);
+  });
+
+  it("lists every llms.txt page in the sitemap and backs machine endpoints with a route", async () => {
+    const origin = "https://www.uncoil.dev";
+    const llms = readFileSync(join(originalCwd, "public", "llms.txt"), "utf8");
+    const links = [...llms.matchAll(/\]\((https:\/\/www\.uncoil\.dev[^)]*)\)/g)].map((m) => m[1]);
+    const endpointRoutes: Record<string, string> = {
+      "/api/docs/mcp": "src/app/(frontend)/api/docs/mcp/route.ts",
+      "/llms-full.txt": "src/app/(frontend)/llms-full.txt/route.ts",
+      "/blog/rss.xml": "src/app/(frontend)/blog/rss.xml/route.ts",
+      "/changelog/rss.xml": "src/app/(frontend)/changelog/rss.xml/route.ts",
+    };
+
+    vi.resetModules();
+    const { default: sitemap } = await import("./sitemap");
+    const urls = new Set((await sitemap()).map((entry) => entry.url));
+
+    for (const link of links) {
+      const path = link.slice(origin.length);
+      if (path in endpointRoutes) {
+        expect(existsSync(join(originalCwd, endpointRoutes[path])), link).toBe(true);
+      } else {
+        expect(urls.has(path === "/" ? origin : link), link).toBe(true);
+      }
+    }
   });
 
   it("lists every dynamic public route and leaves out drafts, internal posts and noindex pages", async () => {

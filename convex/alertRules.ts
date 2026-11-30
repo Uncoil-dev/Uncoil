@@ -137,6 +137,9 @@ export const create = mutation({
     if (!Number.isFinite(args.windowMinutes)) throw new Error("Window must be a number of minutes");
     const emailTo = [...new Set(args.emailTo.map((email) => email.trim().toLowerCase()).filter(Boolean))].slice(0, 10);
     if (emailTo.some((email) => !EMAIL_PATTERN.test(email))) throw new Error("One of the email addresses isn't valid");
+    const windowMinutes = Math.min(Math.max(Math.round(args.windowMinutes), 5), 1440);
+    // Only runs inside the window are scanned, so "minutes without runs" tops out at the window length.
+    if (args.metric === "minutes_without_runs" && args.threshold >= windowMinutes) throw new Error("For minutes without runs, the limit must be shorter than the window");
     const slackUrl = cleanSlackUrl(args.slackUrl);
     const webhookUrl = cleanWebhookUrl(args.webhookUrl);
     if (emailTo.length === 0 && !slackUrl && !webhookUrl) throw new Error("Choose at least one way to be told: email, Slack or a webhook");
@@ -148,7 +151,7 @@ export const create = mutation({
       name,
       metric: args.metric,
       threshold: args.threshold,
-      windowMinutes: Math.min(Math.max(Math.round(args.windowMinutes), 5), 1440),
+      windowMinutes,
       environment: args.environment?.trim().slice(0, 80) || undefined,
       emailTo,
       slackUrl,

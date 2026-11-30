@@ -57,6 +57,14 @@ test("rules need a valid email and a sensible limit", async () => {
   await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, windowMinutes: Number.POSITIVE_INFINITY })).rejects.toThrow(/window/i);
 });
 
+test("a no-runs rule needs a limit shorter than its window, since it could never fire otherwise", async () => {
+  const { projectId, owner } = await setup();
+  const quiet = { ...rule, metric: "minutes_without_runs" as const, windowMinutes: 60 };
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...quiet, threshold: 60 })).rejects.toThrow(/shorter than the window/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...quiet, threshold: 120 })).rejects.toThrow(/shorter than the window/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...quiet, threshold: 59 })).resolves.toBeTruthy();
+});
+
 test("preview reports how often a rule would have fired", async () => {
   const { t, projectId, owner } = await setup();
   await addRuns(t, projectId as never, "failed", 4);

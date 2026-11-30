@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { articleJsonLd, breadcrumbJsonLd, docMetadata, jsonLdString } from "@/lib/seo";
+import { articleJsonLd, breadcrumbJsonLd, docMetadata, jsonLdString, pageMetadata } from "@/lib/seo";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowRight, ChevronLeft } from "lucide-react";
@@ -18,7 +18,7 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string[] }> }): Promise<Metadata> {
   const doc = getDocBySegments((await params).slug);
-  return doc ? docMetadata(doc) : {};
+  return doc ? docMetadata(doc, pageMetadata({ title: doc.title, description: doc.description, path: `/docs/${doc.slug}` })) : {};
 }
 
 export default async function DocsArticlePage({ params }: { params: Promise<{ slug: string[] }> }) {

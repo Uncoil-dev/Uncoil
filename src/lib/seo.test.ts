@@ -109,8 +109,8 @@ test("roadmap, startups and sample report pages emit a breadcrumb that starts at
 });
 
 test("docMetadata keeps noindex docs out of search and indexes the rest", () => {
-  const base = { slug: "demo", title: "Demo guide", description: "How to run the demo guide end to end with Uncoil." };
-  assert.equal(docMetadata({ ...base, noindex: false }).robots, undefined);
-  assert.equal(docMetadata({ ...base, noindex: false }).alternates?.canonical, "/docs/demo");
-  assert.deepEqual(docMetadata({ ...base, noindex: true }).robots, { index: false, follow: false });
+  const page = { title: "Demo guide", alternates: { canonical: "/docs/demo" } };
+  assert.equal(docMetadata({ noindex: false }, page).robots, undefined);
+  assert.equal(docMetadata({ noindex: false }, page).alternates?.canonical, "/docs/demo");
+  assert.deepEqual(docMetadata({ noindex: true }, page).robots, { index: false, follow: false });
 });

@@ -89,9 +89,8 @@ export function pageMetadata({ title, description, path, image, type = "website"
 /** Utility routes (auth, onboarding, checkout, previews) must never be indexed. */
 export const noIndex: Metadata = { robots: { index: false, follow: false } };
 
-/** Metadata for a docs article; docs flagged `noindex` in frontmatter are kept out of search results. */
-export function docMetadata(doc: { slug: string; title: string; description: string; noindex: boolean }): Metadata {
-  const metadata = pageMetadata({ title: doc.title, description: doc.description, path: `/docs/${doc.slug}` });
+/** Keeps docs flagged `noindex` in frontmatter out of search results; other docs keep their page metadata unchanged. */
+export function docMetadata(doc: { noindex: boolean }, metadata: Metadata): Metadata {
   return doc.noindex ? { ...metadata, ...noIndex } : metadata;
 }
 

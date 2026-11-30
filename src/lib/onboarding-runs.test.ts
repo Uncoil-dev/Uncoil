@@ -18,8 +18,8 @@ describe("latestAgentRun", () => {
     expect(latestAgentRun([{ runId: "onboarding-abc" }, { runId: "doctor_123" }])).toBeNull();
   });
 
-  it("returns the last run the agent sent", () => {
-    const runs = [{ runId: "run_a" }, { runId: "doctor_123" }, { runId: "run_b" }, { runId: "onboarding-abc" }];
+  it("returns the newest run the agent sent from a newest-first list", () => {
+    const runs = [{ runId: "onboarding-abc" }, { runId: "run_b" }, { runId: "doctor_123" }, { runId: "run_a" }];
     expect(latestAgentRun(runs)).toEqual({ runId: "run_b" });
   });
 });

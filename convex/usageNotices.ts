@@ -6,6 +6,7 @@ import { escapeHtml, sendEmail } from "./notify";
 import { monthKey, shouldWarnAboutUsage, usageLevel } from "../src/lib/plan-limits";
 import { trialLine } from "../src/lib/checkout-trial";
 import { planById } from "../src/lib/pricing-plans";
+import { siteBase } from "./alertMessages";
 
 const RUN_SCAN_LIMIT = 20_000;
 
@@ -58,14 +59,14 @@ export const markPaused = internalMutation({
   },
 });
 
-const SITE = process.env.SITE_URL || "https://www.uncoil.dev";
+const SITE = siteBase(process.env.SITE_URL);
 
 /** The 80% email. Upgrade links go to the project's billing page, so the upgrade lands on the right project. */
 export function usageWarningEmail(item: { name: string; projectId: string; spans: number }) {
   const free = planById("free");
   const pro = planById("pro");
   const billingUrl = `${SITE}/dashboard/${item.projectId}/billing`;
-  const percent = Math.min(999, Math.round((item.spans / free.spanLimit) * 100));
+  const percent = Math.min(999, Math.floor((item.spans / free.spanLimit) * 100));
   const headline = `"${item.name}" has used ${percent}% of this month's ${free.spans} free spans.`;
   const detail = `When it reaches 100%, new data is not saved until the month resets. Pro is $${pro.monthly} a month for ${pro.spans} spans. Pro starts with a free trial: ${trialLine()}.`;
   return {

@@ -28,6 +28,18 @@ describe("clear errors", () => {
     new UncoilClient({ apiKey: "sk-openai-123", onError: (e) => seen.push(e) });
     expect(seen[0].code).toBe("odd_key");
   });
+  it.each(["uncoil_sk_test_abc", " uncoil_live_abc"])("names the uncoil_sk_live_ prefix for %j without logging the key", (key) => {
+    const seen: UncoilError[] = [];
+    new UncoilClient({ apiKey: key, onError: (e) => seen.push(e) });
+    expect(seen.map((e) => e.code)).toEqual(["odd_key"]);
+    expect(seen[0].message).toContain("uncoil_sk_live_");
+    expect(`${seen[0].message} ${seen[0].hint}`).not.toContain(key.trim());
+  });
+  it("accepts a padded live key", () => {
+    const seen: UncoilError[] = [];
+    new UncoilClient({ apiKey: `  ${KEY}\n`, onError: (e) => seen.push(e) });
+    expect(seen).toEqual([]);
+  });
   it("rejects a bad sample rate and bad host", () => {
     expect(() => new UncoilClient({ apiKey: KEY, sampleRate: 2 })).toThrow(/0 to 1/);
     expect(() => new UncoilClient({ apiKey: KEY, host: "not a url" })).toThrow(/valid web address/);

@@ -53,6 +53,8 @@ test("rules need a valid email and a sensible limit", async () => {
   const { projectId, owner } = await setup();
   await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, emailTo: ["nope"] })).rejects.toThrow(/email/i);
   await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, threshold: -1 })).rejects.toThrow(/limit/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, windowMinutes: Number.NaN })).rejects.toThrow(/window/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, windowMinutes: Number.POSITIVE_INFINITY })).rejects.toThrow(/window/i);
 });
 
 test("preview reports how often a rule would have fired", async () => {

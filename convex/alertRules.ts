@@ -134,6 +134,7 @@ export const create = mutation({
     const name = args.name.trim().slice(0, 80);
     if (!name) throw new Error("Give the rule a name");
     if (!Number.isFinite(args.threshold) || args.threshold < 0) throw new Error("Limit must be zero or more");
+    if (!Number.isFinite(args.windowMinutes)) throw new Error("Window must be a number of minutes");
     const emailTo = [...new Set(args.emailTo.map((email) => email.trim().toLowerCase()).filter(Boolean))].slice(0, 10);
     if (emailTo.some((email) => !EMAIL_PATTERN.test(email))) throw new Error("One of the email addresses isn't valid");
     const slackUrl = cleanSlackUrl(args.slackUrl);

@@ -7,7 +7,7 @@ const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
   const t = convexTest(schema, modules);
-  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" }));
   return { t, projectId, owner: t.withIdentity({ subject: "owner", orgId: "org" }), outsider: t.withIdentity({ subject: "outsider", orgId: "other" }) };
 }
 
@@ -53,6 +53,8 @@ test("rules need a valid email and a sensible limit", async () => {
   const { projectId, owner } = await setup();
   await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, emailTo: ["nope"] })).rejects.toThrow(/email/i);
   await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, threshold: -1 })).rejects.toThrow(/limit/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, windowMinutes: Number.NaN })).rejects.toThrow(/window/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, windowMinutes: Number.POSITIVE_INFINITY })).rejects.toThrow(/window/i);
 });
 
 test("preview reports how often a rule would have fired", async () => {

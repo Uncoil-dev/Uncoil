@@ -584,7 +584,7 @@ class UncoilClient:
         if cached and cached["expires_at"] > now:
             return cached["value"]
         try:
-            response = (self._http.get if self._http else _requests_fallback.get)(f"{self.host}/api/prompts/{name}", headers={"Authorization": f"Bearer {self.api_key}"}, params={"environment": environment}, timeout=10)
+            response = (self._http.get if self._http else _requests_fallback.get)(f"{self.host}/api/prompts/{quote(name, safe='')}", headers={"Authorization": f"Bearer {self.api_key}"}, params={"environment": environment}, timeout=10)
             if response.status_code >= 400:
                 raise RuntimeError(f"Prompt resolution failed ({response.status_code}): {response.text[:300]}. Check that a prompt named {name!r} with the label {environment!r} exists on the Prompts page.")
             value = response.json()

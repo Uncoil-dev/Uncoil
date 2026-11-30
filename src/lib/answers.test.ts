@@ -159,3 +159,14 @@ describe("trace-a-multi-agent-system", () => {
     for (const n of names) expect(sdk, n).toHaveProperty(n);
   });
 });
+
+describe("privacy answer", () => {
+  it("is registered and links to the redaction docs and security page", () => {
+    const a = answers.find((x) => x.slug === "keep-personal-data-out-of-ai-agent-traces");
+    expect(a).toBeDefined();
+    const hrefs = [a!.link, ...a!.related].map((l) => l.href);
+    expect(hrefs).toContain("/docs/redaction");
+    expect(hrefs).toContain("/security");
+    expect(hrefs).toContain("/answers/keep-ai-agent-traces-in-the-eu");
+  });
+});

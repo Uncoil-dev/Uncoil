@@ -62,7 +62,7 @@ class Observation:
             self.text = (self.text + text)[:10000]
         if event.get("type") == "message_delta" and event.get("usage"):
             self.usage(dict(self.data["metadata"].get("usage", {}), **{key: value for key, value in event["usage"].items() if value is not None}))
-        reason = (choices[0].get("finish_reason") if choices else None) or (delta.get("stop_reason") if isinstance(delta, dict) else None) or result.get("stop_reason")
+        reason = (choices[0].get("finish_reason") if choices else None) or (delta.get("stop_reason") if isinstance(delta, dict) else None) or result.get("stop_reason") or (result.get("incomplete_details") or {}).get("reason")
         if reason: self.data["metadata"]["finishReason"] = reason
         if event.get("type") in ("error", "response.failed"):
             error = event.get("error") or result.get("error") or {}
@@ -75,7 +75,7 @@ class Observation:
         self.data["latencyMs"] = int((time.time() - self.started) * 1000)
         self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else self.text
         self.data["metadata"]["cancelled"] = cancelled
-        if self.data["metadata"].get("finishReason") in ("length", "max_tokens"):
+        if self.data["metadata"].get("finishReason") in ("length", "max_tokens", "max_output_tokens"):
             # The model hit its token limit, so the answer is cut off; the tag makes that easy to filter for.
             self.data["tags"] = [*(getattr(self.client, "tags", None) or []), "truncated"]
         if error is not None or cancelled:

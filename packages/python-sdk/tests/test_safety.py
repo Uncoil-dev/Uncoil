@@ -138,6 +138,14 @@ def test_status_codes_map_to_helpful_messages():
     assert [e.code for e in seen] == ["forbidden", "rate_limited", "server_error", "rejected"]
 
 
+def test_payment_required_is_reported_once_as_a_plan_limit():
+    seen = []
+    client = UncoilClient(api_key=KEY, on_error=seen.append)
+    client._check_response(402)
+    assert [(e.code, e.status) for e in seen] == [("plan_limit", 402)]
+    assert "billing page" in seen[0].hint
+
+
 def test_paused_key_says_to_create_a_new_one_and_other_rejections_pass_the_reason():
     class Body:
         def __init__(self, body):

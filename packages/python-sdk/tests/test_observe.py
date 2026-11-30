@@ -1,3 +1,4 @@
+import collections.abc
 import asyncio
 import json
 import pytest
@@ -82,3 +83,15 @@ def test_async_functions_are_recorded_like_sync_ones(client):
     for field in ("toolName", "spanType", "input", "output"):
         assert async_step[field] == sync_step[field]
     assert json.loads(async_step["input"]) == {"args": ["a"], "kwargs": {"fresh": True}}
+
+
+@pytest.mark.parametrize("factory", [uncoil.observe, uncoil.trace_agent])
+def test_decorator_factories_keep_the_decorated_signature_for_type_checkers(factory):
+    """A decorator typed Callable[[F], F] lets mypy keep the arguments and result of the wrapped function."""
+    import typing
+
+    returned = typing.get_type_hints(factory)["return"]
+    assert typing.get_origin(returned) is collections.abc.Callable
+    (params, result) = typing.get_args(returned)
+    assert len(params) == 1 and isinstance(params[0], typing.TypeVar)
+    assert result is params[0]

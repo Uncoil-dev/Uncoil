@@ -74,3 +74,25 @@ test("promoting a trace twice reuses the dataset item and keeps other traces sep
   const items = await t.run((ctx) => ctx.db.query("datasetItems").collect());
   expect(items.map((item) => item.traceId).sort()).toEqual(["t1", "t2"]);
 });
+
+test("feedback dedupe keys only match within the same project", async () => {
+  const { t, owner, projectId } = await setup();
+  const otherProjectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash2", apiKeyStatus: "active" }));
+  const feedback = { traceId: "t1", kind: "thumb" as const, value: true, dedupeKey: "shared-key" };
+  const first = await owner.mutation(api.evaluationEngine.recordFeedback, { projectId, ...feedback });
+  expect(await owner.mutation(api.evaluationEngine.recordFeedback, { projectId, ...feedback })).toEqual(first);
+  const other = await owner.mutation(api.evaluationEngine.recordFeedback, { projectId: otherProjectId, ...feedback });
+  expect(other).not.toEqual(first);
+  expect(await owner.query(api.evaluation.listScores, { projectId: otherProjectId })).toHaveLength(1);
+});
+
+test("dashboard feedback rejects values that do not fit the feedback kind", async () => {
+  const { owner, projectId } = await setup();
+  const base = { projectId, traceId: "t1" };
+  await expect(owner.mutation(api.evaluationEngine.recordFeedback, { ...base, kind: "thumb", value: "up" })).rejects.toThrow("does not match");
+  await expect(owner.mutation(api.evaluationEngine.recordFeedback, { ...base, kind: "star", value: Number.NaN })).rejects.toThrow("does not match");
+  await expect(owner.mutation(api.evaluationEngine.recordFeedback, { ...base, kind: "text", value: "  " })).rejects.toThrow("does not match");
+  expect(await owner.query(api.evaluation.listScores, { projectId })).toEqual([]);
+  await owner.mutation(api.evaluationEngine.recordFeedback, { ...base, kind: "star", value: 4 });
+  expect(await owner.query(api.evaluation.listScores, { projectId })).toHaveLength(1);
+});

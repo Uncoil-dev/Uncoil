@@ -7,6 +7,14 @@ const BADGES: Record<HistoryState, { label: string; color: string }> = {
   muted: { label: "MUTED", color: "#8B93A1" },
 };
 
+const HISTORY_LIMIT = 200;
+
+/** Header text for the history list: the real count, or the cap once the list is full. */
+export function historyCountLabel(count: number) {
+  if (count >= HISTORY_LIMIT) return `Newest ${HISTORY_LIMIT}`;
+  return `${count} ${count === 1 ? "alert" : "alerts"}`;
+}
+
 export function historyBadge(state: HistoryState) {
   return BADGES[state] ?? BADGES.resolved;
 }

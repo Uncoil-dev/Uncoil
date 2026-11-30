@@ -41,9 +41,9 @@ export function metricSeries(runs: Run[], metric: AlertMetric, windowMinutes: nu
 export function describeBreach(rule: Pick<Doc<"alertRules">, "name" | "metric" | "threshold" | "windowMinutes">, value: number) {
   const per = rule.windowMinutes >= 1440 ? "day" : rule.windowMinutes === 60 ? "hour" : `${rule.windowMinutes} min`;
   switch (rule.metric) {
-    case "failed_runs": return `${rule.name}: ${value} failed runs in the last ${per} (limit ${rule.threshold}).`;
+    case "failed_runs": return `${rule.name}: ${value} failed ${value === 1 ? "run" : "runs"} in the last ${per} (limit ${rule.threshold}).`;
     case "cost_usd": return `${rule.name}: $${value.toFixed(2)} spent in the last ${per} (limit $${rule.threshold}).`;
     case "slow_p95_seconds": return `${rule.name}: slowest 5% of runs took ${value}s (limit ${rule.threshold}s).`;
-    default: return `${rule.name}: no runs for ${value} minutes (limit ${rule.threshold}).`;
+    default: return `${rule.name}: no runs for ${value} ${value === 1 ? "minute" : "minutes"} (limit ${rule.threshold}).`;
   }
 }

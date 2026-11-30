@@ -123,7 +123,7 @@ reply = gemini.chat.completions.create(
     model="gemini-2.5-flash",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
-      { title: "Option B: Google's own google-genai library", body: "There is no automatic wrapper for google-genai yet, so record the call as a step and copy the token counts from the response. The model call is then still visible in the run, with its tokens and time.", language: "python", code: `import uncoil
+      { title: "Option B: Google's own google-genai library", body: "There is no automatic wrapper for google-genai yet, so record the call as a step and copy the token counts from the response. prompt_token_count already includes cached tokens, so pass it as the input count and keep cached_content_token_count in metadata. Add thoughts_token_count to the output count, because it is reported separately from candidates_token_count. The model call is then still visible in the run, with its tokens and time.", language: "python", code: `import uncoil
 from google import genai
 
 client = genai.Client()
@@ -134,10 +134,15 @@ def ask(prompt: str) -> str:
             model="gemini-2.5-flash", contents=prompt
         )
         usage = response.usage_metadata
+        # Every count can be None, and thinking models report thought tokens
+        # apart from candidates_token_count. Gemini bills thoughts as output.
+        thoughts = usage.thoughts_token_count or 0
         step.set(
             model="gemini-2.5-flash",
             input_tokens=usage.prompt_token_count,
-            output_tokens=usage.candidates_token_count,
+            output_tokens=(usage.candidates_token_count or 0) + thoughts,
+            cached_tokens=usage.cached_content_token_count,
+            thoughts_tokens=thoughts,
         )
         step.set_output(response.text)
         return response.text` },
@@ -360,6 +365,73 @@ const reply = await groq.chat.completions.create({
       openAiCompatibleFaq("Groq"),
       { q: "Does streaming work?", a: "Yes. The wrapper records streamed responses, including the time to first token, and the stream reaches your code unchanged." },
       { q: "Will rate-limit errors show up?", a: "Yes. A 429 from Groq is recorded on the call and raised again, so you can see exactly when you were limited." },
+    ],
+  },
+  {
+    slug: "nvidia-nim",
+    name: "NVIDIA NIM",
+    title: "Trace NVIDIA NIM API calls",
+    description: "Trace NVIDIA NIM chat completions in Uncoil: model, tokens, latency and errors, using NIM's OpenAI-compatible API.",
+    answer: "To trace NVIDIA NIM with Uncoil, point the OpenAI client at the NIM endpoint and wrap it with the Uncoil SDK. Each call is recorded with the model, tokens, latency and any error.",
+    captures: ["NIM model name", "Prompt and completion tokens", "Latency, including streamed responses", "Rate-limit and auth errors in order"],
+    language: "python",
+    code: `import os
+import uncoil
+from openai import OpenAI
+
+nim = uncoil.wrap_openai(
+    OpenAI(
+        base_url="https://integrate.api.nvidia.com/v1",
+        api_key=os.environ["NVIDIA_API_KEY"],
+    )
+)
+
+reply = nim.chat.completions.create(
+    model="meta/llama-3.1-8b-instruct",
+    messages=[{"role": "user", "content": "Hello"}],
+)`,
+    steps: [
+      { title: "Install", body: "NIM speaks the OpenAI API, so the OpenAI library is all you need next to the Uncoil SDK.", language: "bash", code: `pip install uncoil-sdk openai` },
+      KEY_STEP,
+      { title: "Point the client at NIM and wrap it", body: "Set the base URL to the NIM endpoint and pass your NVIDIA API key, which the client sends as a bearer token. For a self-hosted NIM container, use its own /v1 URL instead.", language: "python", code: `import os
+import uncoil
+from openai import OpenAI
+
+nim = uncoil.wrap_openai(
+    OpenAI(
+        base_url="https://integrate.api.nvidia.com/v1",
+        api_key=os.environ["NVIDIA_API_KEY"],
+    )
+)
+
+reply = nim.chat.completions.create(
+    model="meta/llama-3.1-8b-instruct",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      { title: "Or use TypeScript", body: "The same setup works with the OpenAI client for Node.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const nim = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.NVIDIA_API_KEY,
+    baseURL: "https://integrate.api.nvidia.com/v1",
+  }),
+);
+
+const reply = await nim.chat.completions.create({
+  model: "meta/llama-3.1-8b-instruct",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      verify("Your NIM call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      COST_NOTE,
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("NVIDIA NIM"),
+      { q: "Does this work with a self-hosted NIM?", a: "Yes. Set the base URL to your container's /v1 address. The wrapper only reads the OpenAI-style call, so it does not matter where the model runs." },
     ],
   },
   {

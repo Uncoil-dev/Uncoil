@@ -4,6 +4,7 @@ import { paginationOptsValidator } from "convex/server";
 import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 
 const runStatusValidator = v.union(
   v.literal("running"),
@@ -394,11 +395,16 @@ export const getProjectOnboardingState = query({
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) return null;
 
-    const firstRun = await ctx.db
+    let firstRun = null;
+    for await (const run of ctx.db
       .query("agentRuns")
       .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
-      .order("asc")
-      .first();
+      .order("asc")) {
+      if (!isSetupCheckRun(run.runId)) {
+        firstRun = run;
+        break;
+      }
+    }
 
     return {
       projectId: project._id,

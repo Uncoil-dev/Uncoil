@@ -143,6 +143,18 @@ class TestUncoilClient:
         mock_http.assert_called_once()
 
     @patch(MOCK_TARGET)
+    def test_flush_without_a_timeout_waits_for_queued_spans(self, mock_http):
+        mock_http.side_effect = lambda *args, **kwargs: (time.sleep(0.2), MagicMock(status_code=202))[1]
+        client = UncoilClient(api_key="test-key")
+        client.ingest(runId="run-1", spanType="llm_call", input="hello")
+
+        assert uncoil.flush(timeout=None) is True
+        mock_http.assert_called_once()
+        client.ingest(runId="run-2", spanType="llm_call", input="again")
+        assert client.flush(timeout=None) is True
+        assert mock_http.call_count == 2
+
+    @patch(MOCK_TARGET)
     def test_sender_keeps_sending_when_reporting_an_error_fails(self, mock_http):
         mock_http.side_effect = [RuntimeError("down"), MagicMock(status_code=202)]
         client = UncoilClient(api_key="test-key")
@@ -153,6 +165,22 @@ class TestUncoilClient:
             assert client.flush(timeout=5) is True
 
         assert mock_http.call_count == 2
+
+    def test_sender_keeps_sending_after_a_non_exception_error(self):
+        client = UncoilClient(api_key="uncoil_sk_live_test")
+        sent = []
+
+        def post(span):
+            sent.append(span["input"])
+            if len(sent) == 1:
+                raise SystemExit
+
+        with patch.object(client, "_post_span", side_effect=post):
+            client.ingest(runId="run-1", spanType="llm_call", input="a")
+            client.ingest(runId="run-1", spanType="llm_call", input="b")
+            assert client.flush(timeout=5) is True
+
+        assert sent == ["a", "b"]
 
     @patch(MOCK_TARGET)
     def test_ingest_preserves_custom_metadata(self, mock_http):
@@ -420,3 +448,13 @@ class TestLatencyBudgetExceeded:
 
     def test_not_retryable(self):
         assert _is_retryable_error(LatencyBudgetExceeded("timeout"), ["timeout"]) is False
+
+
+class TestRunWithTimeout:
+    def test_timed_call_sees_the_callers_run_context(self):
+        token = uncoil._current_run.set("run-from-caller")
+        try:
+            seen = uncoil._run_with_timeout(lambda _t: uncoil._current_run.get(), 1000)
+        finally:
+            uncoil._current_run.reset(token)
+        assert seen == "run-from-caller"

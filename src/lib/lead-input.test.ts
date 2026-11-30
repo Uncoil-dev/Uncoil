@@ -28,6 +28,11 @@ describe("leadInputError", () => {
     expect(leadInputError({ email: "ada@example.com", message: "   " })).toBe("Add a message");
   });
 
+  it("asks for a message on a contact request even though the intent is set", () => {
+    expect(leadInputError({ email: "ada@example.com", intent: "contact", message: "  \n " })).toBe("Add a message");
+    expect(leadInputError({ email: "ada@example.com", intent: "contact", message: "Hi" })).toBeNull();
+  });
+
   it("names the field that is too long", () => {
     expect(leadInputError({ email: "ada@example.com", message: "Hi", useCase: "x".repeat(501) })).toBe(
       "Use case is too long (500 characters max)",

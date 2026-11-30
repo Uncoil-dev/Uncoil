@@ -71,6 +71,13 @@ describe("UncoilLangGraphHandler", () => {
     expect(records[1].toolName).toBe("graph");
   });
 
+  it("falls back to usage_metadata when llmOutput.tokenUsage is empty", () => {
+    const h = make();
+    h.handleLLMStart({}, ["hi"], "l1", undefined, { invocation_params: { model: "m-1" } });
+    h.handleLLMEnd({ llmOutput: { tokenUsage: {} }, generations: [[{ text: "ok", message: { usage_metadata: { input_tokens: 11, output_tokens: 4 } } }]] }, "l1");
+    expect(records[0]).toMatchObject({ inputTokens: 11, outputTokens: 4 });
+  });
+
   it("keeps cache details from usage_metadata", () => {
     const h = make();
     h.handleLLMStart({}, ["hi"], "l1", undefined, { invocation_params: { model: "m-1" } });

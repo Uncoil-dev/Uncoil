@@ -637,7 +637,7 @@ const xai = wrapOpenAI(
 );
 
 const reply = await xai.chat.completions.create({
-  model: "grok-4.7",
+  model: "grok-4.5",
   messages: [{ role: "user", content: "Hello" }],
 });`,
     steps: [
@@ -654,7 +654,7 @@ const xai = wrapOpenAI(
 );
 
 const reply = await xai.chat.completions.create({
-  model: "grok-4.7",
+  model: "grok-4.5",
   messages: [{ role: "user", content: "Hello" }],
 });` },
       { title: "Or in Python", body: "The same wrap in Python.", language: "python", code: `import os
@@ -667,7 +667,7 @@ xai = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = xai.chat.completions.create(
-    model="grok-4.7",
+    model="grok-4.5",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       verify("Your Grok call"),

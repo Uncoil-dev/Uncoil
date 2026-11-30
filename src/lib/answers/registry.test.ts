@@ -71,3 +71,16 @@ test("answers do not name Tinybird as a self-hosting service", () => {
     assert.ok(!/tinybird/i.test(text), `${a.slug} mentions Tinybird`);
   }
 });
+
+test("sampling answer uses the option names from the SDK READMEs", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const ts = await readFile("packages/ts-sdk/README.md", "utf8");
+  const py = await readFile("packages/python-sdk/README.md", "utf8");
+  const entry = answers.find((a: { slug: string }) => a.slug === "sample-agent-traces-in-production");
+  assert.ok(entry);
+  const text = JSON.stringify(entry);
+  for (const [name, readme] of [["sampleRate", ts], ["keepErrors", ts], ["sample_rate", py], ["keep_errors", py]] as const) {
+    assert.ok(text.includes(name), `answer names ${name}`);
+    assert.ok(readme.includes(name), `README documents ${name}`);
+  }
+});

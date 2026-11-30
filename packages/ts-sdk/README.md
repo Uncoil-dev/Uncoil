@@ -161,7 +161,7 @@ Prompt responses are cached for 60 seconds by default. Pass `{ cacheTtlMs: 0, fa
 
 MIT
 
-## Provider integrations (0.4.0)
+## Provider integrations
 
 Wrap an existing client once. Its normal calls, typed results, streaming chunks and errors keep working.
 Provider packages are optional; install the providers you use. Node.js is required (async context propagation).
@@ -230,11 +230,13 @@ const tools = traceTools({ searchDocs, sendEmail });   // any functions or { exe
 
 `init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic` and `new UncoilLangGraphHandler` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
 
-OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before. Copy-paste starters live in [`templates/`](./templates).
+OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before. Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/ts-sdk/templates).
 
 ## Sampling, redaction and clearer errors
 
 ```ts
+import { UncoilClient } from "@uncoil.dev/sdk";
+
 const uncoil = new UncoilClient({
   sampleRate: 0.1,                 // record about 1 in 10 runs; each run is kept or dropped whole
   redact: { patterns: [/ACME-\d{6}/] },   // emails, phones and card numbers are masked by default; add your own patterns
@@ -247,6 +249,8 @@ const uncoil = new UncoilClient({
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status and the error type are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
 ```ts
+import { UncoilClient } from "@uncoil.dev/sdk";
+
 const client = new UncoilClient({ captureContent: false }); // overrides the environment variable
 ```
 
@@ -288,7 +292,7 @@ Opens your browser so you can sign in (or create a free account), pick or create
 
 `npx @uncoil.dev/sdk <command>` runs the package's CLI directly. Once the package is installed, the same CLI is also available as `uncoil` and `uncoil-doctor`.
 
-`npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and now tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
+`npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
 
 ## Project check
 

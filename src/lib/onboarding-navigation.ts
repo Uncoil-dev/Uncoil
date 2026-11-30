@@ -1,5 +1,5 @@
-import { hasOneTimeApiKey } from "@/lib/onboarding-client-state";
-import { isSetupCheckRun } from "@/lib/onboarding-runs";
+import { hasOneTimeApiKey } from "./onboarding-client-state";
+import { isSetupCheckRun } from "./onboarding-runs";
 
 const PROJECT_ID_STORAGE_KEY = "uncoil.onboarding.projectId";
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";

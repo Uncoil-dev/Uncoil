@@ -109,3 +109,88 @@ test("a span with tokens and a priced model gets a cost from the project's price
 
   assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
 });
+
+test("gen_ai.response.model names the model when no request model is sent, and the request model still wins", async () => {
+  const input = { key: "ai.input", value: { stringValue: "hi" } };
+  const system = { key: "gen_ai.system", value: { stringValue: "openai" } };
+  const request = { key: "gen_ai.request.model", value: { stringValue: "gpt-4o" } };
+  const response = { key: "gen_ai.response.model", value: { stringValue: "gpt-4o-2024-08-06" } };
+  await exportSpans([
+    span({ spanId: "a", parentSpanId: "root", kind: 3, attributes: [system, response, input] }),
+    span({ spanId: "b", parentSpanId: "root", kind: 3, attributes: [response, request, input] }),
+    span({ spanId: "root" }),
+  ]);
+
+  assert.deepEqual(g.__sent.slice(0, 2).map((event) => event.data.modelId), ["gpt-4o-2024-08-06", "gpt-4o"]);
+});
+
+test("a protobuf body is answered with 415 and the JSON protocol hint", async () => {
+  const request = new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/x-protobuf" },
+    body: new Uint8Array([0x0a, 0x02, 0x08, 0x01]),
+  });
+  const response = await POST(request as never);
+
+  assert.equal(response.status, 415);
+  const body = (await response.json()) as { error: string };
+  assert.match(body.error, /OTEL_EXPORTER_OTLP_PROTOCOL=http\/json/);
+  assert.equal(g.__sent.length, 0);
+});
+
+test("boolean and numeric attribute values are read, and arrays are kept as JSON", async () => {
+  await exportSpans([
+    span({
+      spanId: "chunk",
+      parentSpanId: "root",
+      kind: 3,
+      attributes: [
+        { key: "ai.input", value: { stringValue: "hi" } },
+        { key: "uncoil.stream.chunk", value: { boolValue: true } },
+        { key: "uncoil.stream.final", value: { boolValue: false } },
+        { key: "gen_ai.usage.input_tokens", value: { intValue: 12 } },
+        { key: "gen_ai.response.finish_reasons", value: { arrayValue: { values: [{ stringValue: "stop" }] } } },
+      ],
+    }),
+  ]);
+
+  const data = g.__sent[0].data;
+  assert.equal(data.isStreamChunk, true);
+  assert.equal(data.streamFinal, false);
+  assert.equal(data.inputTokens, 12);
+  assert.deepEqual((data.metadata as Record<string, unknown>)["gen_ai.response.finish_reasons"], '[{"stringValue":"stop"}]');
+});
+
+test("resources without scopeSpans and spans without an end time are accepted", async () => {
+  const request = new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+    body: JSON.stringify({
+      resourceSpans: [{ resource: {} }, { scopeSpans: [{ spans: [span({ endTimeUnixNano: undefined })] }, {}] }],
+    }),
+  });
+  const response = await POST(request as never);
+
+  assert.equal(response.status, 202);
+  assert.equal(g.__sent[0].data.latencyMs, 0);
+  assert.equal(g.__sent[0].data.createdAt, "2023-11-14T22:13:20.000Z");
+});
+
+test("a span without a model falls back to the service name of its own resource", async () => {
+  const resource = (name: string) => ({ attributes: [{ key: "service.name", value: { stringValue: name } }] });
+  const child = (spanId: string) =>
+    span({ spanId, parentSpanId: "root", kind: 3, attributes: [{ key: "ai.input", value: { stringValue: "hi" } }] });
+  const request = new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+    body: JSON.stringify({
+      resourceSpans: [
+        { resource: resource("planner"), scopeSpans: [{ spans: [child("a")] }] },
+        { resource: resource("retriever"), scopeSpans: [{ spans: [child("b")] }] },
+      ],
+    }),
+  });
+  await POST(request as never);
+
+  assert.deepEqual(g.__sent.map((event) => event.data.modelId), ["planner", "retriever"]);
+});

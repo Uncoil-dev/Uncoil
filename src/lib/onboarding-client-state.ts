@@ -101,3 +101,6 @@ export function secondsSinceSignup(createdAt: Date | string | number | null | un
   if (!Number.isFinite(created) || created > now) return null;
   return Math.floor((now - created) / 1000);
 }
+
+/** Shown on the API key step: both SDKs load UNCOIL_ lines from these files when no key is set. */
+export const SDK_ENV_FILE_NOTE = "The Python and TypeScript SDKs read UNCOIL_ variables from .env.local or .env in your working folder when no key is set.";

@@ -1,5 +1,8 @@
 /** Every free tool, in one list that feeds the tools index, footer, sitemap, llms.txt and related links. */
 
+import { PRICES_CHECKED_LABEL } from "./models.ts";
+import { VENDOR_PRICES_AS_OF } from "./observability-bill.ts";
+
 export type ToolEntry = {
   slug: string;
   /** Short name used in lists and breadcrumbs. */
@@ -38,7 +41,7 @@ export const tools: readonly ToolEntry[] = [
     slug: "llm-price-comparison",
     name: "Model price comparison",
     title: "LLM API price comparison and monthly cost calculator",
-    description: "Compare the price of every major LLM API in one table, then work out what your app would cost per month on each model. Prices checked 17 October 2026.",
+    description: `Compare the price of every major LLM API in one table, then work out what your app would cost per month on each model. Prices checked ${PRICES_CHECKED_LABEL}.`,
     blurb: "Every model's price in one table, plus what your app costs per month on each.",
     group: "Cost",
     trackLine: "Prices tell you what a model costs on paper. Uncoil shows what your agent actually spends on each one.",
@@ -119,7 +122,7 @@ export const tools: readonly ToolEntry[] = [
     slug: "ai-observability-cost-calculator",
     name: "Tracing bill calculator",
     title: "LLM observability pricing calculator: Langfuse, LangSmith, Helicone and Uncoil",
-    description: "Enter your agent traffic and see the monthly bill on Langfuse, LangSmith, Helicone and Uncoil. Prices from each vendor's public pricing page, checked 19 November 2026. Free.",
+    description: `Enter your agent traffic and see the monthly bill on Langfuse, LangSmith, Helicone and Uncoil. Prices from each vendor's public pricing page, checked ${VENDOR_PRICES_AS_OF}. Free.`,
     blurb: "Same traffic, four bills: what tracing costs on each tool.",
     group: "Cost",
     trackLine: "A calculator guesses the volume. Uncoil counts your real spans, so you pick a plan from facts.",

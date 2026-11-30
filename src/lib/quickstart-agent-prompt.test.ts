@@ -38,4 +38,11 @@ describe("buildAgentPrompt", () => {
     expect(eu).not.toContain("python-dotenv");
     expect(eu).toContain('under "Traces will land in"');
   });
+
+  it("states the project's region and the matching UNCOIL_REGION value", () => {
+    const eu = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
+    const us = buildAgentPrompt({ lang: "python", region: "us", projectId: "p1" });
+    expect(eu).toContain("This project is in the Europe region (UNCOIL_REGION=eu, host eu.cloud.uncoil.dev).");
+    expect(us).toContain("This project is in the United States region (UNCOIL_REGION=us, host us.cloud.uncoil.dev).");
+  });
 });

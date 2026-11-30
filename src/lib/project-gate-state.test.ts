@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialIdentity, projectGateState, type GateAuth, type ProjectGateRoute } from "./project-gate-state";
+import { initialIdentity, projectGateState, resolveHomeProject, shouldForgetLastProject, type GateAuth, type ProjectGateRoute } from "./project-gate-state";
 const memory = { projectId: "a", identity: "user:org" };
 const input = (auth: GateAuth, route?: ProjectGateRoute, identity: string | null = memory.identity, projectId = "a") => ({ auth, route, identity, projectId });
 describe("project gate refresh retention", () => {
@@ -31,5 +31,31 @@ describe("project gate refresh retention", () => {
     expect(initialIdentity(`x.${btoa(JSON.stringify({ sub: "user", org_id: "org" }))}.x`)).toBe("user:org");
     expect(initialIdentity("broken")).toBeNull();
     expect(initialIdentity(`x.${btoa('{}')}.x`)).toBeNull();
+  });
+});
+
+describe("shouldForgetLastProject", () => {
+  it("keeps a different valid project when a stale link is not found", () => {
+    expect(shouldForgetLastProject("valid", "deleted", "not_found")).toBe(false);
+  });
+  it("forgets the project that is no longer reachable", () => {
+    expect(shouldForgetLastProject("deleted", "deleted", "not_found")).toBe(true);
+  });
+  it("forgets any memory when the account has no projects", () => {
+    expect(shouldForgetLastProject("other", "deleted", "no_projects")).toBe(true);
+    expect(shouldForgetLastProject(null, "deleted", "no_projects")).toBe(false);
+  });
+});
+
+describe("resolveHomeProject", () => {
+  it("opens the remembered project while it still exists", () => {
+    expect(resolveHomeProject(["a", "b"], "b")).toEqual({ projectId: "b", forgetStored: false });
+  });
+  it("opens the first project when the remembered one was deleted", () => {
+    expect(resolveHomeProject(["a", "b"], "gone")).toEqual({ projectId: "a", forgetStored: false });
+  });
+  it("drops a remembered project when the account has none left", () => {
+    expect(resolveHomeProject([], "gone")).toEqual({ projectId: null, forgetStored: true });
+    expect(resolveHomeProject([], null)).toEqual({ projectId: null, forgetStored: false });
   });
 });

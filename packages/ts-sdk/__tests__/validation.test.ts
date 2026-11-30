@@ -28,6 +28,17 @@ describe("client config validation", () => {
     expect(() => make({ host: "not a url" })).toThrowError(expect.objectContaining({ code: "bad_host" }));
   });
 
+  it("warns once about a plain http host, but not for https or loopback", () => {
+    const codes = (host: string) => {
+      const seen: string[] = [];
+      new UncoilClient({ apiKey: "uncoil_sk_test", host, onError: (e) => seen.push(e.code) });
+      return seen;
+    };
+    expect(codes("http://example.com")).toEqual(["insecure_host"]);
+    expect(codes("https://example.com")).toEqual([]);
+    for (const host of ["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"]) expect(codes(host)).toEqual([]);
+  });
+
   it("sends to the key's region when no region is configured", async () => {
     const saved = { UNCOIL_REGION: process.env.UNCOIL_REGION, TRACIFY_REGION: process.env.TRACIFY_REGION, UNCOIL_HOST: process.env.UNCOIL_HOST, TRACIFY_HOST: process.env.TRACIFY_HOST };
     for (const name of Object.keys(saved)) delete process.env[name];

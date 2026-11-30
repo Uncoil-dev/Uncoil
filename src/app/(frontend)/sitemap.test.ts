@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -98,5 +98,30 @@ describe("sitemap docs entries", () => {
     }
     const duplicates = urls.filter((url, i) => urls.indexOf(url) !== i);
     expect(duplicates).toEqual([]);
+  });
+
+  it("lists every llms.txt page in the sitemap and backs machine endpoints with a route", async () => {
+    const origin = "https://www.uncoil.dev";
+    const llms = readFileSync(join(originalCwd, "public", "llms.txt"), "utf8");
+    const links = [...llms.matchAll(/\]\((https:\/\/www\.uncoil\.dev[^)]*)\)/g)].map((m) => m[1]);
+    const endpointRoutes: Record<string, string> = {
+      "/api/docs/mcp": "src/app/(frontend)/api/docs/mcp/route.ts",
+      "/llms-full.txt": "src/app/(frontend)/llms-full.txt/route.ts",
+      "/blog/rss.xml": "src/app/(frontend)/blog/rss.xml/route.ts",
+      "/changelog/rss.xml": "src/app/(frontend)/changelog/rss.xml/route.ts",
+    };
+
+    vi.resetModules();
+    const { default: sitemap } = await import("./sitemap");
+    const urls = new Set((await sitemap()).map((entry) => entry.url));
+
+    for (const link of links) {
+      const path = link.slice(origin.length);
+      if (path in endpointRoutes) {
+        expect(existsSync(join(originalCwd, endpointRoutes[path])), link).toBe(true);
+      } else {
+        expect(urls.has(path === "/" ? origin : link), link).toBe(true);
+      }
+    }
   });
 });

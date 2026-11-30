@@ -172,3 +172,13 @@ def test_openai_responses_stream_reads_usage_from_completed_event():
     assert row['inputTokens']==90 and row['outputTokens']==30
     assert row['metadata']['usage']['output_tokens_details']['reasoning_tokens']==12
     raw.close()
+
+
+def test_openai_responses_cut_off_by_max_output_tokens_is_tagged_truncated():
+    recorder=Recorder(); recorder.tags=['prod']
+    cut=dict(RESPONSE,status='incomplete',incomplete_details=dict(reason='max_output_tokens'))
+    raw=OpenAI(api_key='test',http_client=httpx.Client(transport=transport(cut)))
+    uncoil.wrap_openai(raw,client=recorder).responses.create(model='test-model',input='hi',max_output_tokens=16)
+    row=llms(recorder)[0]
+    assert row['metadata']['finishReason']=='max_output_tokens' and row['tags']==['prod','truncated']
+    raw.close()

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
 import { answers, answerFaqJsonLd } from "./answers";
+import { getDocs } from "./markdoc-docs";
+import { productFeatureSlugs } from "./product-features";
+import { comparisons, integrationPages } from "./seo-pages";
 
 const internalHref = /^\/[a-z0-9][a-z0-9\-/]*$/;
 
@@ -46,6 +52,34 @@ describe("answers", () => {
       }
       const hrefs = links.map((l) => l.href);
       expect(new Set(hrefs).size, `${a.slug} repeats a link`).toBe(hrefs.length);
+    }
+  });
+});
+
+describe("answer links resolve", () => {
+  const dirSlugs = (dir: string) => new Set(readdirSync(join(process.cwd(), dir)));
+  const known: Record<string, Set<string>> = {
+    docs: new Set(getDocs().map((d) => d.slug)),
+    product: new Set<string>(productFeatureSlugs),
+    integrations: new Set(integrationPages.map((p) => p.slug)),
+    compare: new Set(comparisons.map((c) => c.slug)),
+    answers: new Set(answers.map((a) => a.slug)),
+    tools: dirSlugs("src/app/(frontend)/tools"),
+  };
+
+  it("points every link at an existing page", () => {
+    for (const a of answers) {
+      for (const l of [a.link, ...a.related]) {
+        const [section, slug, ...rest] = l.href.split("/").filter(Boolean);
+        if (section === "blog") {
+          expect(existsSync(join(process.cwd(), "content/blog", `${slug}.mdoc`)), `${a.slug}: ${l.href}`).toBe(true);
+        } else if (known[section]) {
+          if (slug) expect(known[section].has(slug), `${a.slug}: ${l.href}`).toBe(true);
+          expect(rest, `${a.slug}: ${l.href}`).toEqual([]);
+        } else {
+          expect(existsSync(join(process.cwd(), "src/app/(frontend)", section, "page.tsx")), `${a.slug}: ${l.href}`).toBe(true);
+        }
+      }
     }
   });
 });

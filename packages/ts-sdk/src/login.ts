@@ -34,8 +34,9 @@ const KEY_NAME = "UNCOIL_API_KEY";
 const PROJECT_ID_NAME = "UNCOIL_PROJECT_ID";
 const REGION_NAME = "UNCOIL_REGION";
 
-/** Sets or replaces variables in an env file's text and keeps every other line as it was. */
+/** Sets or replaces variables in an env file's text and keeps every other line, and the file's line endings, as they were. */
 export function upsertEnv(content: string, vars: Record<string, string | undefined>) {
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
   const lines = content === "" ? [] : content.replace(/\r\n/g, "\n").split("\n");
   if (lines.length && lines[lines.length - 1] === "") lines.pop();
   for (const [name, value] of Object.entries(vars)) {
@@ -45,7 +46,7 @@ export function upsertEnv(content: string, vars: Record<string, string | undefin
     const next = `${name}=${value}`;
     if (index >= 0) lines[index] = next; else lines.push(next);
   }
-  return `${lines.join("\n")}\n`;
+  return `${lines.join(eol)}${eol}`;
 }
 
 /** True when .gitignore text already keeps this file out of git. */

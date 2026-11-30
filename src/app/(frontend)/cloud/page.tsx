@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import { Globe2, ShieldCheck } from "lucide-react";
+import Link from "next/link";
 
-import { CloudShell } from "@/components/cloud/cloud-shell";
+import { BrandLogo } from "@/components/brand-logo";
 import { RegionOptions } from "@/components/cloud/region-options";
 import { getAvailableRegions } from "@/lib/regions";
 
@@ -21,28 +21,28 @@ export default async function CloudRegionPage({ searchParams }: { searchParams: 
   const next = AUTH_ENTRY_PATHS.includes(requestedPath) ? requestedPath : "/cloud/mode";
   const regions = getAvailableRegions();
   return (
-    <CloudShell
-      step="step 01 of 02"
-      eyebrow="Regional cloud"
-      title="Choose your region."
-      body="First choose where Uncoil runs. Next you pick Sandbox or Build on that regional cloud."
-      image="/images/company/region-link.png"
-      footer={<p className="text-xs leading-6 text-white/55">Regions are isolated. Choosing another region does not move an existing account or its data.</p>}
-    >
-      <div className="mb-6 grid gap-4 border-y border-white/20 py-5 sm:grid-cols-2">
-        <Fact icon={ShieldCheck} label="Regional boundary" />
-        <Fact icon={Globe2} label="Sandbox and Build" />
+    <main className="min-h-svh bg-[#090909] text-[#eceae3] selection:bg-[#f4d44d] selection:text-black">
+      <header className="flex h-16 items-center justify-between border-b border-[#eceae3]/15 px-5 md:px-8">
+        <Link href={process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev"} aria-label="Uncoil home" className="inline-flex min-h-11 items-center">
+          <BrandLogo />
+        </Link>
+        <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#eceae3]/60"><span className="max-sm:hidden">Step </span>1 of 2</span>
+      </header>
+      <div className="px-5 pb-12 pt-8 sm:px-8 md:px-12 lg:pt-10">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-end justify-between gap-x-10 gap-y-4">
+          <div>
+            <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#f4d44d]">Regional cloud</p>
+            <h1 className="mt-4 font-pixel text-[clamp(2.6rem,6vw,5.25rem)] leading-[0.9] tracking-[-0.07em]">Pick where your traces live.</h1>
+          </div>
+          <p className="max-w-sm text-base leading-7 text-[#eceae3]/75">Your account and its traces live in the region you pick. Next you choose Sandbox or Build.</p>
+        </div>
+        <div className="mt-6 lg:mt-8">
+          <RegionOptions regions={regions} next={next} intent="build" />
+        </div>
+        <p id="region-note" className="mx-auto mt-6 max-w-6xl font-mono text-[11px] uppercase leading-5 tracking-[0.1em] text-[#eceae3]/55">
+          Regions are isolated. Picking another region does not move an existing account or its data.
+        </p>
       </div>
-      <RegionOptions regions={regions} next={next} intent="build" />
-    </CloudShell>
-  );
-}
-
-function Fact({ icon: Icon, label }: { icon: typeof Globe2; label: string }) {
-  return (
-    <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.14em] text-white/75">
-      <Icon className="size-4 text-[#f4d44d]" aria-hidden="true" />
-      <span>{label}</span>
-    </div>
+    </main>
   );
 }

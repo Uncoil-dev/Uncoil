@@ -20,6 +20,9 @@ register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { answers } = await import("./index.ts");
 const { coreAnswers } = await import("./core.ts");
+const { answerMetadata } = await import("./index.ts");
+const { plans } = await import("../pricing-plans.ts");
+const { FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS } = await import("../plan-limits.ts");
 
 const slugs = new Set<string>(answers.map((a: { slug: string }) => a.slug));
 const filled = (s: unknown) => typeof s === "string" && s.trim().length > 0;
@@ -62,4 +65,38 @@ test("links into /answers/ resolve to a registered answer", () => {
       if (m) assert.ok(slugs.has(m[1]), `${a.slug} links to unknown answer ${l.href}`);
     }
   }
+});
+
+test("answers do not name Tinybird as a self-hosting service", () => {
+  // Spans are stored in ClickHouse; Tinybird is no longer part of a self-hosted install.
+  for (const a of answers) {
+    const text = JSON.stringify(a);
+    assert.ok(!/tinybird/i.test(text), `${a.slug} mentions Tinybird`);
+  }
+});
+
+test("answer meta descriptions end on a word boundary, not mid-word", () => {
+  for (const a of answers) {
+    const meta = answerMetadata(a);
+    const description = meta.description as string;
+    const body = description.replace(/…$/, "");
+    const [head] = body.endsWith(".") ? [body.slice(0, -1)] : [body];
+    const stem = a.answer.replace(/\s+/g, " ");
+    assert.ok(stem.startsWith(head.replace(/[.]$/, "")) || description.startsWith(stem), `${a.slug}: not a prefix of the answer`);
+    const next = stem.charAt(head.length);
+    assert.ok(next === "" || /[\s.,;:!?]/.test(next), `${a.slug}: cut mid-word: ${description.slice(-30)}`);
+    assert.equal(meta.openGraph?.url, `/answers/${a.slug}`);
+  }
+});
+
+test("the Free plan answer table quotes the limits the plan config and ingest enforce", () => {
+  const free = plans[0];
+  const answer = answers.find((a: { slug: string }) => a.slug === "free-open-source-ai-agent-monitoring");
+  assert.deepEqual(answer?.table?.rows, [
+    ["Spans per month", free.spanLimit.toLocaleString("en-US")],
+    ["Spans per day", FREE_DAILY_SPAN_LIMIT.toLocaleString("en-US")],
+    ["Projects", `${FREE_MAX_PROJECTS} per account`],
+    ["Members", free.members],
+    ["History", free.retention],
+  ]);
 });

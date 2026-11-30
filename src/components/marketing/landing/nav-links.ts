@@ -30,14 +30,13 @@ export const NAV_MENUS = {
   },
   Developers: {
     img: "/images/landing/span-anatomy.png",
-    feature: { title: "Your first trace.", body: "Install the SDK, send one run, and open it as a map.", href: "/docs", label: "Open the quickstart" },
+    feature: { title: "Your first trace.", body: "Install the SDK, send one run, and open it as a map.", href: "/docs/quickstart", label: "Open the quickstart" },
     links: [
       ["Docs", "Install and send your first trace", "/docs"],
       ["TypeScript SDK", "Trace Node and Next.js agents", "/docs/typescript"],
       ["Python SDK", "Instrument with a decorator", "/docs/python"],
       ["API reference", "Ingest from custom runtimes", "/docs/api"],
       ["Integrations", "LlamaIndex, AutoGen, Mastra and more", "/integrations"],
-      ["Glossary", "Agent tracing terms, explained", "/glossary"],
     ],
   },
   Company: {

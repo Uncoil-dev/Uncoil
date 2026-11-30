@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import { promptLines } from "./story.ts";
@@ -12,12 +13,19 @@ import { snapCell, targetCell } from "./grid.ts";
 import { flagKeepOut, placeSun, skySun } from "./sun.ts";
 import { CARRY_FROM, carrierX, exitProgress, riseOf, standingX } from "./handoff.ts";
 import { compare } from "./compare.ts";
+import { planAction, planPath } from "./price-links.ts";
+import { plans } from "../../../lib/pricing-plans.ts";
 import { drawGround } from "./morning.ts";
 import { PALE, INK, YELLOW, Px } from "./pixels.ts";
 import { PLATE, boardBox, ropeCells, scanReach, scanStop, scanStopIndex, scanStops, tailCells, whereLayout } from "./where-layout.ts";
 import { pebbles } from "./soil.ts";
 import { PLANK_LEFT, PLANK_STUB, spriteCells } from "./plank.ts";
 import { callCost, getModel } from "../../../lib/tools/models.ts";
+import { productFeatureSlugs } from "../../../lib/product-features.ts";
+import { integrationGuides } from "../../../lib/integration-guides.ts";
+import { HOME_LINKS, KIT_LINKS } from "./links.ts";
+import { STACKS, langsOf } from "./stacks.ts";
+import { FOR_YOU, SCREENS, SPEND } from "./after-data.ts";
 
 test("every inventory item has a square 12-cell sprite drawn only in cream and yellow", () => {
   assert.equal(new Set(KIT.map((k) => k.id)).size, KIT.length);
@@ -442,4 +450,49 @@ test("a sky sun between the copy and the flag never touches either, and gives wa
     assert.ok(sun.cy - sun.r >= copyEnd + 3 && sun.cy + sun.r <= flagTop - 4, `copy ends at ${copyEnd}: the sun leaves the gap`);
     assert.ok(sun.r <= 10 && sun.r >= 5);
   }
+});
+
+test("every plan on the price strip leads somewhere: Free to sign-up, paid plans to their own monthly checkout", () => {
+  const paths = plans.map((plan) => planPath(plan.id));
+  assert.equal(paths[0], "/sign-up");
+  assert.equal(new Set(paths).size, plans.length);
+  for (const plan of plans.filter((p) => p.id !== "free")) {
+    assert.match(planPath(plan.id), new RegExp(`plan=${plan.id}&interval=monthly$`));
+    assert.equal(planAction(plan), `Choose ${plan.name}`);
+  }
+  assert.equal(planAction(plans[0]), "Start free");
+});
+
+test("every link the homepage sections end on leads to a page that exists", () => {
+  const guide = readFileSync("public/llms.txt", "utf8");
+  const features: readonly string[] = productFeatureSlugs;
+  for (const href of HOME_LINKS) {
+    const [, area, slug] = href.split("/");
+    if (!slug) assert.ok(existsSync(`src/app/(frontend)/${area}/page.tsx`), `${href}: no such page`);
+    else if (area === "product") assert.ok(features.includes(slug), `${href}: not a feature page`);
+    else if (area === "integrations") assert.ok(integrationGuides.some((g) => g.slug === slug), `${href}: not an integration guide`);
+    else if (area === "docs") assert.ok(guide.includes(`https://www.uncoil.dev${href})`), `${href}: not a listed docs page`);
+    else assert.fail(`${href}: unknown area`);
+  }
+  for (const id of Object.keys(KIT_LINKS)) assert.ok(KIT.some((k) => k.id === id), `${id}: not an inventory item`);
+});
+
+test("every stack's code uses only calls the SDK READMEs document, and links to a real setup page", () => {
+  const readme = { ts: readFileSync("packages/ts-sdk/README.md", "utf8"), py: readFileSync("packages/python-sdk/README.md", "utf8") };
+  assert.equal(new Set(STACKS.map((s) => s.id)).size, STACKS.length);
+  for (const s of STACKS) {
+    assert.ok(langsOf(s).length > 0, `${s.id}: no code`);
+    assert.ok(HOME_LINKS.includes(s.href), `${s.id}: ${s.href} is not a checked homepage link`);
+    const imported = /import \{([^}]+)\} from "@uncoil\.dev\/sdk"/.exec(s.code.ts ?? "")?.[1].split(",").map((n) => n.trim()) ?? [];
+    for (const name of imported) assert.ok(readme.ts.includes(name), `${s.id}: ${name} is not in the TypeScript README`);
+    for (const [call] of (s.code.py ?? "").matchAll(/uncoil\.\w+\(/g)) assert.ok(readme.py.includes(call), `${s.id}: ${call} is not in the Python README`);
+  }
+});
+
+test("the fit check quotes the real plan prices and retention, and every screen links to a checked page", () => {
+  for (const p of plans) assert.ok(FOR_YOU.some((l) => l.includes(`$${p.monthly}`)), `${p.name}: price missing`);
+  // Hosting regions change over time, so the fit check never names one.
+  for (const l of FOR_YOU) assert.doesNotMatch(l, /region|residency|\bEU\b|United States/i);
+  for (const s of SCREENS) assert.ok(HOME_LINKS.includes(s.href), `${s.id}: ${s.href} is not a checked homepage link`);
+  assert.equal(SPEND.filter((v) => v === Math.max(...SPEND)).length, 1, "one day stands out");
 });

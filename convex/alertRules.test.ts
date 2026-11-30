@@ -2,11 +2,12 @@ import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
+import { alertEmailBody } from "./alertRules";
 const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
   const t = convexTest(schema, modules);
-  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }));
   return { t, projectId, owner: t.withIdentity({ subject: "owner", orgId: "org" }), outsider: t.withIdentity({ subject: "outsider", orgId: "other" }) };
 }
 
@@ -52,6 +53,16 @@ test("rules need a valid email and a sensible limit", async () => {
   const { projectId, owner } = await setup();
   await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, emailTo: ["nope"] })).rejects.toThrow(/email/i);
   await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, threshold: -1 })).rejects.toThrow(/limit/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, windowMinutes: Number.NaN })).rejects.toThrow(/window/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...rule, windowMinutes: Number.POSITIVE_INFINITY })).rejects.toThrow(/window/i);
+});
+
+test("a no-runs rule needs a limit shorter than its window, since it could never fire otherwise", async () => {
+  const { projectId, owner } = await setup();
+  const quiet = { ...rule, metric: "minutes_without_runs" as const, windowMinutes: 60 };
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...quiet, threshold: 60 })).rejects.toThrow(/shorter than the window/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...quiet, threshold: 120 })).rejects.toThrow(/shorter than the window/i);
+  await expect(owner.mutation(api.alertRules.create, { projectId, ...quiet, threshold: 59 })).resolves.toBeTruthy();
 });
 
 test("preview reports how often a rule would have fired", async () => {
@@ -70,6 +81,8 @@ test("Slack and webhook destinations are validated, hidden from the page and ret
   await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "http://example.com/hook" })).rejects.toThrow(/https/i);
   await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "https://127.0.0.1/hook" })).rejects.toThrow(/public/i);
   await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "https://localhost/hook" })).rejects.toThrow(/public/i);
+  await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "https://localhost./hook" })).rejects.toThrow(/public/i);
+  await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "https://db.internal./hook" })).rejects.toThrow(/public/i);
 
   const slackUrl = "https://hooks.slack.com/services/T000/B000/secret";
   const ruleId = await owner.mutation(api.alertRules.create, { ...base, slackUrl, webhookUrl: "https://hooks.example.com/uncoil" });
@@ -163,4 +176,23 @@ test("only people on the project can snooze or change quiet hours", async () => 
   await expect(outsider.mutation(api.alertRules.setQuietHours, { projectId, enabled: true, startMinute: 0, endMinute: 60, timezone: "UTC" })).rejects.toThrow();
   await expect(owner.mutation(api.alertRules.setQuietHours, { projectId, enabled: true, startMinute: 60, endMinute: 60, timezone: "UTC" })).rejects.toThrow();
   await expect(owner.mutation(api.alertRules.setQuietHours, { projectId, enabled: true, startMinute: 0, endMinute: 60, timezone: "Nowhere/Land" })).rejects.toThrow();
+});
+
+test("the alert email links to the project's alerts page in both bodies", () => {
+  const body = alertEmailBody("Failed runs: 3 <b>", "proj123");
+  expect(body.text).toContain("/dashboard/proj123/alerts");
+  expect(body.html).toContain('href="https://www.uncoil.dev/dashboard/proj123/alerts"');
+  expect(body.html).toContain("&lt;b&gt;");
+});
+
+test("pausing a firing rule resolves its open alerts", async () => {
+  const { t, projectId, owner } = await setup();
+  const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
+  await addRuns(t, projectId as never, "failed", 3);
+  await t.mutation(internal.alertRules.evaluate, { ruleId });
+  await owner.mutation(api.alertRules.setEnabled, { ruleId, enabled: false });
+  const alerts = await t.run((ctx) => ctx.db.query("alerts").collect());
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0].state).toBe("resolved");
+  expect(alerts[0].resolvedAt).toBeTypeOf("number");
 });

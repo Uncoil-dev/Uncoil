@@ -26,6 +26,16 @@ describe("continueSetupHref", () => {
   });
 });
 
+describe("continueSetupHref with runs", () => {
+  it("routes a project with a real run to the project, ignoring the saved step", () => {
+    expect(continueSetupHref("p1", "api-key", ["onboarding-abc", "run_1"])).toBe("/dashboard/p1");
+  });
+
+  it("keeps a project with only setup-check runs on the install step", () => {
+    expect(continueSetupHref("p1", "install", ["onboarding-abc", "doctor_1"])).toBe("/onboarding/install");
+  });
+});
+
 describe("getOnboardingHref", () => {
   let session: ReturnType<typeof createStorage>;
   let local: ReturnType<typeof createStorage>;

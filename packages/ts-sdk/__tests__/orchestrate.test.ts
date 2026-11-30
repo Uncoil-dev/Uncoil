@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   UncoilClient,
+  CostCeilingError,
   RuntimePolicy,
   UNCOIL_REGION_HOSTS,
 } from "../src/index";
@@ -281,7 +282,7 @@ describe("orchestrate: terminal failure", () => {
     expect(callFn).toHaveBeenCalledTimes(2);
   });
 
-  it("wraps non-Error throws", async () => {
+  it("throws a typed error with a hint when a non-Error was thrown", async () => {
     const client = makeClient();
     const callFn = vi.fn().mockRejectedValue("string error");
 
@@ -291,7 +292,11 @@ describe("orchestrate: terminal failure", () => {
         policy: makePolicy({ enforcementMode: "enforce" }),
         call: callFn,
       })
-    ).rejects.toThrow("All fallback models exhausted");
+    ).rejects.toMatchObject({
+      name: "UncoilError",
+      code: "fallbacks_exhausted",
+      hint: expect.stringContaining("retry policy"),
+    });
   });
 });
 
@@ -366,6 +371,16 @@ describe("orchestrate: cost ceiling enforcement", () => {
         }),
         call: vi.fn(),
       })
+    ).rejects.toSatisfy(
+      (e: unknown) =>
+        e instanceof CostCeilingError && e.daily === false && e.currentCost === 0.15 && e.ceiling === 0.1
+    );
+    await expect(
+      client.orchestrate({
+        model: "gpt-4o",
+        policy: makePolicy({ enforcementMode: "enforce", maxCostPerRun: 0.1 }),
+        call: vi.fn(),
+      })
     ).rejects.toThrow("Cost ceiling reached");
 
     restore();
@@ -384,6 +399,16 @@ describe("orchestrate: cost ceiling enforcement", () => {
           enforcementMode: "enforce",
           maxCostPerDay: 5.0,
         }),
+        call: vi.fn(),
+      })
+    ).rejects.toSatisfy(
+      (e: unknown) =>
+        e instanceof CostCeilingError && e.daily === true && e.currentCost === 6 && e.ceiling === 5
+    );
+    await expect(
+      client.orchestrate({
+        model: "gpt-4o",
+        policy: makePolicy({ enforcementMode: "enforce", maxCostPerDay: 5 }),
         call: vi.fn(),
       })
     ).rejects.toThrow("Daily cost ceiling reached");
@@ -549,5 +574,36 @@ describe("orchestrate: observe mode", () => {
     });
 
     expect(result).toBe("ok");
+  });
+});
+
+describe("CostCeilingError", () => {
+  it("carries a stable code and never prints undefined when the amounts are unknown", () => {
+    const known = new CostCeilingError(true, 6, 5);
+    expect(known.code).toBe("cost_ceiling_exceeded");
+    expect(known.message).toBe("Daily cost ceiling reached: $6.0000 >= $5");
+    expect(new CostCeilingError(false).message).toBe("Cost ceiling reached.");
+  });
+});
+
+describe("orchestrate without an API key", () => {
+  it("returns the call result and makes no cost-check request", async () => {
+    delete process.env.UNCOIL_API_KEY;
+    delete process.env.TRACIFY_API_KEY;
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const client = new UncoilClient({ host: "http://localhost:9999", onError: () => {} });
+      const result = await client.orchestrate({
+        policy: makePolicy({ enforcementMode: "enforce", maxCostPerRun: 1, maxCostPerDay: 5 }),
+        model: "gpt-4o",
+        input: "hi",
+        call: async () => "ok",
+      });
+      expect(result).toBe("ok");
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -45,6 +45,17 @@ export const syncSubscription = mutation({
     }
     if (!project) throw new Error("Billing project not found");
 
+    // A checkout-completed sync carries no subscription status. It only links the
+    // Stripe ids, so it must not overwrite a plan a subscription event already set.
+    if (args.status === undefined) {
+      await ctx.db.patch(project._id, {
+        stripeCustomerId: args.stripeCustomerId,
+        ...(args.stripeSubscriptionId ? { stripeSubscriptionId: args.stripeSubscriptionId } : {}),
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+
     const active = args.status && ["active", "trialing", "past_due"].includes(args.status);
     await ctx.db.patch(project._id, {
       stripeCustomerId: args.stripeCustomerId,

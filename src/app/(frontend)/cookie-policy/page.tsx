@@ -1,3 +1,4 @@
+import { LEGAL_UPDATED, formatLegalDate } from "@/lib/legal-dates";
 import { pageMetadata } from "@/lib/seo";
 import { LegalDocument } from "@/components/reading/legal-document";
 
@@ -17,7 +18,7 @@ export default function CookiePolicyPage() {
       eyebrow="Cookie policy"
       title="Small storage. Your call."
       description="What Uncoil keeps in your browser, and what you can switch off."
-      updated="16 May 2026"
+      updated={formatLegalDate(LEGAL_UPDATED["/cookie-policy"])}
       summary="We keep only what login and security need. Analytics is optional and you can turn it off whenever you like without losing anything."
       highlights={[
         { label: "Necessary", title: "Login and security.", body: "A small amount of storage keeps you signed in and the app working." },

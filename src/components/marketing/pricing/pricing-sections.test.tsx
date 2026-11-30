@@ -6,11 +6,18 @@ import { describe, expect, it } from "vitest";
 import { getCopy } from "@/lib/i18n";
 import { exampleBills, limitRows } from "@/lib/pricing-examples";
 import { formatPrice } from "@/lib/pricing-plans";
+import { PricingPage } from "./pricing-page";
 import { PricingClose, PricingFaq, PricingLimits } from "./pricing-sections";
 
 const t = getCopy("en").pricing;
 
 describe("pricing page server sections", () => {
+  it("opens the calculator on the exact default estimate of 8,000 runs", () => {
+    const html = renderToStaticMarkup(createElement(PricingPage));
+    expect(html).toMatch(/<output for="runs-per-month"[^>]*>8,000<\/output>/);
+    expect(html).toContain("64k");
+  });
+
   it("renders every FAQ question, adding the founding question only when the offer runs", () => {
     const html = renderToStaticMarkup(createElement(PricingFaq, { founding: false }));
     expect(html).toContain('id="faq-title"');

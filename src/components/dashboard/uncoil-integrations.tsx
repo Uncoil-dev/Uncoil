@@ -22,7 +22,7 @@ export function UncoilIntegrations({ projectId }: { projectId: string }) {
 
   async function save() {
     setSaving(true); setNotice("");
-    try { await updateProject({ projectId: projectId as Id<"projects">, slackWebhookUrl: slack.trim() || undefined, teamsWebhookUrl: teams.trim() || undefined, ...(discordCleared ? { discordWebhookUrl: "" } : discord.trim() ? { discordWebhookUrl: discord.trim() } : {}) }); setNotice("Integration settings saved."); } catch (error) { setNotice(error instanceof Error ? error.message : "Could not save integration settings."); } finally { setSaving(false); }
+    try { await updateProject({ projectId: projectId as Id<"projects">, slackWebhookUrl: slack.trim(), teamsWebhookUrl: teams.trim(), ...(discordCleared ? { discordWebhookUrl: "" } : discord.trim() ? { discordWebhookUrl: discord.trim() } : {}) }); setNotice("Integration settings saved."); } catch (error) { setNotice(error instanceof Error ? error.message : "Could not save integration settings."); } finally { setSaving(false); }
   }
 
   async function test(channel: "slack" | "teams" | "discord") {

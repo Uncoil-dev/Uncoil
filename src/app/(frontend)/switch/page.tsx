@@ -1,26 +1,18 @@
 import Link from "next/link";
 import { appHref } from "@/lib/app-links";
 import { pageMetadata, breadcrumbJsonLd, faqJsonLd, jsonLdString } from "@/lib/seo";
-import { comparisons } from "@/lib/seo-pages";
+import { comparisons, switchFaq as faq } from "@/lib/seo-pages";
 import { PageHeader } from "@/components/marketing/page-header";
 import { ClosingBand, CreamBand, DarkBand, Eyebrow, HeaderAction, SectionTitle } from "@/components/marketing/company/blocks";
 import { FaqList } from "@/components/marketing/company/faq-list";
 
 export const metadata = pageMetadata({
   title: "Switch to Uncoil: move from Langfuse, LangSmith or Helicone",
-  description: "A step-by-step guide to moving AI agent tracing to Uncoil from Langfuse, LangSmith, Helicone or plain OpenTelemetry. Run both side by side, then switch off the old one.",
+  description: "A step-by-step guide to moving AI agent tracing to Uncoil from Langfuse, LangSmith, Helicone or plain OpenTelemetry. Run both, then switch off the old one.",
   path: "/switch",
 });
 
 const moving = ["langfuse", "langsmith", "helicone"] as const;
-
-const faq = [
-  { q: "Do I have to rewrite my instrumentation?", a: "Usually not. Uncoil accepts OpenTelemetry (OTLP) over HTTP, so instrumentation that already exports OpenTelemetry spans only needs a new endpoint and key. Otherwise add the TypeScript or Python SDK." },
-  { q: "Can I run Uncoil next to my current tool?", a: "Yes, and we suggest it. Send traces to both for a week, check that runs and tool calls look right, then switch the old one off." },
-  { q: "Will my old traces move over?", a: "No. Uncoil starts with new traces. Keep your old tool read-only for as long as you want the history." },
-  { q: "What does it cost?", a: "Free for 25k spans a month. Pro is a flat $19 and Team a flat $39. Use the bill calculator to compare your own traffic." },
-  { q: "Does Uncoil sit in my request path?", a: "No. Uncoil receives traces after the work is done, so it cannot slow or break a model call." },
-];
 
 export default function SwitchPage() {
   const schema = [

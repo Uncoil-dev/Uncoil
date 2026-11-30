@@ -7,6 +7,10 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Features
+- On the homepage, each plan in the price strip is now a link: Free goes to sign-up, Pro and Team go to their own checkout.
+- The homepage has two more sections and three more quick answers. "After you sign up" shows the cost, alerts and error-group screens with a link to each. "Is this for me?" compares a log file with Uncoil and lists who it suits.
+- The homepage has a "Does it work with my stack?" section: pick OpenAI, Anthropic, LangChain / LangGraph, the Vercel AI SDK or OpenTelemetry and see the code that turns tracing on, with a copy button and a link to the full setup.
+- The homepage sections now lead somewhere: each name in the "works with" strip opens its setup page, the four "what you get" cards open their feature or docs page, and the story, fix and setup sections end on a link to read more.
 - Alerts can be sent to a Discord channel. Paste a Discord webhook link under Settings, Integrations; each message names the project, the rule that fired, the failing step and links to the run. A failed run posts once, however many error steps it has.
 - New How we work page at /how-we-work: public pricing, the MIT license, where data is stored, export and deletion, support by email, and what Uncoil does not do. Each line links to the page that shows it.
 - The pricing page now shows three example monthly bills and a table of retention, daily and monthly limits per plan, plus what happens when a limit is hit.
@@ -40,7 +44,22 @@ Every pull request description has a Changelog section: one ticked category and 
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
 
 ### Fixes
+- In the docs, the Next and Previous buttons now follow the sidebar order section by section, and each guide's number shows its place in that order.
+- The Send test button for Slack and Teams alerts now gives up after 10 seconds instead of waiting on a channel that does not answer, and no longer follows redirects.
+- Failed-run alerts now reach Slack and Microsoft Teams. Before, only the Send test button posted there; real alerts were dropped. Messages link to the run, and a run with several error steps posts once.
+- The first-trace and setup-reminder emails now only go to the signed-in account that owns the project.
+- The "no trace yet" reminder emails on day one and day three are no longer sent to people whose project already has a trace.
+- Screen readers now read out a failed project create on the first setup step and the test span result under "Not seeing anything? Check the connection".
+- The answer page on free, open-source agent monitoring now lists the services a self-hosted install needs (Convex, ClickHouse, Inngest and Redis), matching the self-hosting guide.
+- The Switch to Uncoil page now states the real Free plan (10k spans a month), and the comparison pages take their Uncoil prices and limits from the pricing page.
+- A new Pro or Team subscription could show as Free right after checkout when Stripe's payment events arrived in a certain order. The paid plan now stays in place.
+- The contact form now tells screen readers when a request was sent and lets browsers fill in name, email and company. Answers in the site assistant are read aloud as they arrive.
+- Homepage polish: the robot at dawn has a thin outline, not a block around it; the sun in the hero keeps clear of the numbered sign; the sun in the desktop menus sets and rises on the other side, never crossing the robot; on phones the log view has no gap, the menu no longer scrolls the page behind it and the closing scene has a full-size sun.
+- The pricing calculator now shows the exact run counts of its examples (3,000, 25,000 and 150,000 runs) and of its starting estimate, instead of the nearest slider stop.
+- The homepage no longer shows an error page when one of its pixel drawings is measured at zero width, for example in a hidden or very narrow window.
+- In the Developers menu, the "Open the quickstart" card now opens the quickstart guide instead of the docs home.
 - The traces list topic filter is faster on repeat loads, and the list response now says when a topic was worked out from the newest traces only. The demo project's traces list respects the topic filter.
+- Links to the pricing page shared in chat apps and social posts now show the page's own title and description instead of an older summary.
 
 ### SDK changes
 - TypeScript SDK: setting `UNCOIL_CAPTURE_CONTENT=false` (or `captureContent: false` on the client) keeps prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text out of everything the SDK sends. Names, timings, tokens, cost, status and error type are still recorded. Metadata you attach yourself is still sent.

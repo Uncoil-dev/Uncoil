@@ -19,7 +19,7 @@ export const freeOpenSourceMonitoring: Answer = {
   },
   points: [
     { heading: "What Free covers", body: "Tracing, the trace viewer and the cost view. Alert rules are part of Pro and Team." },
-    { heading: "Self-hosting", body: "The self-hosting guide shows how to build the app from the repository. It needs your own Convex and Tinybird setup, plus authentication and provider keys, so expect some work." },
+    { heading: "Self-hosting", body: "The self-hosting guide shows how to build the app from the repository. It needs your own Convex, ClickHouse, Inngest and Redis setup, plus authentication and provider keys, so expect some work." },
     { heading: "Other tools", body: "Other options exist. Our comparison page states what we know about them, and the right choice depends on your needs." },
   ],
   link: { href: "/docs/self-hosting", label: "Read the self-hosting guide" },

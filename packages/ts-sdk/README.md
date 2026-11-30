@@ -36,7 +36,26 @@ $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 
 The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch`.
 
-3. Instrument your agent:
+3. Call `init()` once at startup, then make a normal model call. Every OpenAI and Anthropic call is traced, with no client wrapping:
+
+```typescript
+import OpenAI from "openai";
+import { init } from "@uncoil.dev/sdk";
+
+await init().ready;
+
+const openai = new OpenAI();
+const reply = await openai.responses.create({ model: process.env.OPENAI_MODEL!, input: "Hello" });
+console.log(reply.output_text);
+```
+
+   The call shows up as a trace with its model, input, output, latency and tokens. `init()` also patches `@anthropic-ai/sdk`; see [Framework one-liners](#framework-one-liners) for LangChain, LangGraph and the Vercel AI SDK. To record steps by hand, see [Manual instrumentation](#manual-instrumentation).
+
+4. Run `npx @uncoil.dev/sdk doctor` to [check your setup](#setup-checker).
+
+## Manual instrumentation
+
+Record steps yourself with `traceAgent`, `llmCall` and `toolCall` when you call a model the SDK cannot patch, or want to log a step by hand:
 
 ```typescript
 import { traceAgent, llmCall, toolCall } from '@uncoil.dev/sdk';
@@ -65,8 +84,6 @@ const agent = traceAgent(async (query: string) => {
 
 `llmCall`, `toolCall` and `decision` made inside a `traceAgent` function are sent with that agent's settings,
 such as an `apiKey` passed to it. Outside one, they use `UNCOIL_API_KEY`.
-
-4. Run `npx @uncoil.dev/sdk doctor` to [check your setup](#setup-checker).
 
 ## Steps
 
@@ -106,20 +123,28 @@ avoid sending anything else you would not want stored.
 - **Granular Spans:** Manually record LLMs, tools, and custom decisions.
 - **Environment Aware:** Automatically picks up API keys from `process.env`.
 - **Lightweight:** Minimal dependencies. Runs on Node.js (it uses async context to keep concurrent runs apart), so use the Node.js runtime rather than the edge runtime.
-- **Session context:** Add `sessionId`, `endUserId`, `environment`, `release`, and `tags` to connect related traces.
+- **Session context:** Add `sessionId`, `endUserId`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each.
 - **Automatic release:** When `release` is not set, the client uses `UNCOIL_RELEASE`, then the commit variable of the deploy platform (Vercel, Railway, Render, Netlify, Cloudflare Pages, GitHub Actions, GitLab CI), then the short commit of the local git checkout. The local lookup runs once in Node, times out quickly and is skipped when git is missing or in edge and browser runtimes. It needs Node 20.16+ or 22.3+ (`process.getBuiltinModule`); on older Node it is skipped and the release stays empty.
 
 ## Feedback and evaluation scores
 
-Pass `projectId` when constructing the client to attach end-user feedback and typed scores to traces:
+Pass `projectId` when constructing the client to attach end-user feedback and typed scores to traces. Without it (the client does not read `UNCOIL_PROJECT_ID` for this), `feedback` and `score` do nothing. The trace id is the run id: read it with `currentRunId()` inside the `traceAgent` function and return it to your app so the thumbs-up button can send it back later.
 
 ```typescript
+import { UncoilClient, currentRunId, traceAgent } from "@uncoil.dev/sdk";
+
+const answer = traceAgent(async (question: string) => {
+  const reply = await callModel(question);
+  return { reply, runId: currentRunId() };
+});
+
 const client = new UncoilClient({ apiKey: process.env.UNCOIL_API_KEY, projectId: "your-project-id" });
+const { runId } = await answer("How do I reset my password?");
 client.feedback(runId, true, { kind: "thumb", comment: "Helpful answer" });
 client.score(runId, "answer_quality", 0.92, { dataType: "numeric" });
 ```
 
-These helpers use the project API key, deduplicate when given a `dedupeKey`, and never throw into the agent process.
+These helpers use the project API key, deduplicate when given a `dedupeKey`, and never throw into the agent process. A `NaN` or infinite number is not sent; it is reported once through `onError` as `bad_score_value`.
 
 ## Prompt deployment
 
@@ -127,7 +152,7 @@ Resolve a deployed prompt without shipping a new application build:
 
 ```typescript
 const deployed = await client.getPrompt("support-agent", "production");
-await client.ingest({ spanType: "llm", input: question, output, promptVersionId: deployed.version.id });
+await client.ingest({ spanType: "llm_call", input: question, output, promptVersionId: deployed.version.id });
 ```
 
 Prompt responses are cached for 60 seconds by default. Pass `{ cacheTtlMs: 0, fallback }` for development or guaranteed-availability behavior.
@@ -136,7 +161,7 @@ Prompt responses are cached for 60 seconds by default. Pass `{ cacheTtlMs: 0, fa
 
 MIT
 
-## Provider integrations (0.4.0)
+## Provider integrations
 
 Wrap an existing client once. Its normal calls, typed results, streaming chunks and errors keep working.
 Provider packages are optional; install the providers you use. Node.js is required (async context propagation).
@@ -203,11 +228,15 @@ const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMid
 const tools = traceTools({ searchDocs, sendEmail });   // any functions or { execute } tool objects
 ```
 
-OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before. Copy-paste starters live in [`templates/`](./templates).
+`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic` and `new UncoilLangGraphHandler` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
+
+OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before. Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/ts-sdk/templates).
 
 ## Sampling, redaction and clearer errors
 
 ```ts
+import { UncoilClient } from "@uncoil.dev/sdk";
+
 const uncoil = new UncoilClient({
   sampleRate: 0.1,                 // record about 1 in 10 runs; each run is kept or dropped whole
   redact: { patterns: [/ACME-\d{6}/] },   // emails, phones and card numbers are masked by default; add your own patterns
@@ -220,6 +249,8 @@ const uncoil = new UncoilClient({
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status and the error type are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
 ```ts
+import { UncoilClient } from "@uncoil.dev/sdk";
+
 const client = new UncoilClient({ captureContent: false }); // overrides the environment variable
 ```
 
@@ -234,16 +265,18 @@ import { flush } from "@uncoil.dev/sdk";
 
 export async function POST(request: Request) {
   const answer = await runAgent(await request.json());
-  await flush(); // waits for every pending span, up to 5 seconds by default
+  await flush(); // waits for every pending span, up to 10 seconds by default
   return Response.json(answer);
 }
 ```
 
-`flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout passes. A single client has the same method: `await uncoil.flush()`.
+`flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`.
 
 Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, set `redact: { pii: false }`.
 
 When a project reaches its monthly or daily plan limit, `onError` gets a `plan_limit_reached` or `daily_limit_reached` error that says when data is saved again and links to the plans page. A lower `sampleRate` does not lift a plan limit.
+
+A custom `host` that uses plain `http://` (other than `localhost`, `127.0.0.1` or `::1`) reports an `insecure_host` error once, because the API key would travel unencrypted. The client keeps working.
 
 A plain `402` response is reported as `plan_limit`: your plan's limit was reached and new spans are not recorded until you upgrade on the billing page or the limit resets.
 
@@ -259,7 +292,7 @@ Opens your browser so you can sign in (or create a free account), pick or create
 
 `npx @uncoil.dev/sdk <command>` runs the package's CLI directly. Once the package is installed, the same CLI is also available as `uncoil` and `uncoil-doctor`.
 
-`npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and now tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
+`npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
 
 ## Project check
 

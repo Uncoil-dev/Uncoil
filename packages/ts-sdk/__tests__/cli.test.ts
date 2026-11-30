@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { parseCommand, sdkVersion } from "../src/cli";
+import { optionValue, parseCommand, sdkVersion } from "../src/cli";
 
 describe("package bin", () => {
   it("names a bin after the unscoped package name, so `npx @uncoil.dev/sdk <command>` can pick it", () => {
@@ -33,5 +33,16 @@ describe("CLI command parsing", () => {
     expect(parseCommand(["--json"])).toEqual({ command: "doctor", args: ["--json"] });
     expect(parseCommand(["login", "--json"])).toEqual({ command: "login", args: ["--json"] });
     expect(parseCommand(["init"])).toEqual({ command: "init", args: [] });
+  });
+});
+
+describe("CLI option values", () => {
+  it("returns the value that follows an option", () => {
+    expect(optionValue(["--key", "uncoil_sk_live_abc"], 0)).toBe("uncoil_sk_live_abc");
+  });
+
+  it("does not take the next option as a value", () => {
+    expect(optionValue(["--key", "--json"], 0)).toBeUndefined();
+    expect(optionValue(["--key"], 0)).toBeUndefined();
   });
 });

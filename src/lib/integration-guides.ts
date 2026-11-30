@@ -306,6 +306,84 @@ def run(question: str):
     ],
   },
   {
+    slug: "cohere",
+    name: "Cohere",
+    title: "Trace Cohere API calls",
+    description: "Monitor Cohere chat calls in Uncoil with tokens, latency and errors, using a short manual step in Python or TypeScript.",
+    answer: "To trace Cohere with Uncoil, record each chat call as a step and copy the token counts from the response. The SDK has no automatic Cohere wrapper, so this is a few lines you write once.",
+    captures: ["Cohere model name for each call", "Input and output tokens from the response", "Latency and rate-limit errors", "Calls grouped into the agent run"],
+    language: "python",
+    code: `import cohere
+import uncoil
+
+co = cohere.ClientV2()
+
+def chat(model: str, prompt: str) -> str:
+    with uncoil.span("cohere-chat", type="llm", input=prompt) as step:
+        response = co.chat(model=model, messages=[{"role": "user", "content": prompt}])
+        tokens = response.usage.tokens
+        text = response.message.content[0].text
+        step.set(model=model, input_tokens=tokens.input_tokens, output_tokens=tokens.output_tokens)
+        step.set_output(text)
+        return text`,
+    steps: [
+      { title: "Install", body: "Nothing extra beyond the Cohere library and the Uncoil SDK.", language: "bash", code: `pip install uncoil-sdk cohere` },
+      KEY_STEP,
+      { title: "Record the chat call as a step", body: "Open a step around the call, then copy the model and the token counts from the response. If Cohere raises an error such as a rate limit, the step records it and the error still reaches your code.", language: "python", code: `import cohere
+import uncoil
+
+co = cohere.ClientV2()
+
+def chat(model: str, prompt: str) -> str:
+    with uncoil.span("cohere-chat", type="llm", input=prompt) as step:
+        response = co.chat(model=model, messages=[{"role": "user", "content": prompt}])
+        tokens = response.usage.tokens
+        text = response.message.content[0].text
+        step.set(model=model, input_tokens=tokens.input_tokens, output_tokens=tokens.output_tokens)
+        step.set_output(text)
+        return text` },
+      { title: "Or in TypeScript", body: "The same pattern with the Cohere TypeScript SDK.", language: "typescript", code: `import { CohereClientV2 } from "cohere-ai";
+import { span } from "@uncoil.dev/sdk";
+
+const cohere = new CohereClientV2({});
+
+export function chat(model: string, prompt: string) {
+  return span(
+    "cohere-chat",
+    async (step) => {
+      const response = await cohere.chat({
+        model,
+        messages: [{ role: "user", content: prompt }],
+      });
+      step.set({
+        model,
+        inputTokens: response.usage?.tokens?.inputTokens,
+        outputTokens: response.usage?.tokens?.outputTokens,
+      });
+      const first = response.message?.content?.[0];
+      return first && "text" in first ? first.text : "";
+    },
+    { type: "llm", input: prompt },
+  );
+}` },
+      { title: "Group calls into one run", body: "Wrap your agent's entry point with trace_agent (Python) or traceAgent (TypeScript). Every Cohere step made inside it joins the same trace, in order.", language: "python", code: `@uncoil.trace_agent(name="cohere-agent")
+def run(question: str):
+    plan = chat("command-r-plus", question)
+    return chat("command-r-plus", plan)` },
+      verify("Your Cohere call"),
+    ],
+    notes: [
+      { title: "Manual, on purpose", body: "The SDK wraps the OpenAI and Anthropic client shapes. Cohere uses a different API, so there is no one-line wrapper. The step above gives you the same fields with a few lines of your own." },
+      COST_NOTE,
+    ],
+    doc: "python",
+    faq: [
+      { q: "Can I trace Cohere streaming calls?", a: "Yes, with the same step. Read the usage that arrives with the final event of the stream and set the tokens when the stream ends." },
+      { q: "Will I see rate-limit errors?", a: "Yes. An error raised inside the step is recorded on it, with its type and message, and then raised again to your code." },
+      { q: "Does tracing change my requests or responses?", a: "No. The step only reads the response your code already receives. Uncoil never calls Cohere itself." },
+    ],
+  },
+  {
     slug: "groq",
     name: "Groq",
     title: "Trace Groq API calls",

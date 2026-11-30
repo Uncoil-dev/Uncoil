@@ -55,3 +55,13 @@ test("every setup guide has a title and at least one step with code and a langua
 test("the shared key step uses the placeholder live key prefix, not a real key", () => {
   expect(KEY_STEP.code).toContain('UNCOIL_API_KEY="uncoil_sk_live_..."');
 });
+
+test("the Cohere guide records calls with a manual step and is listed in the site guide", () => {
+  const guide = integrationGuides.find((g) => g.slug === "cohere");
+  expect(guide, "cohere guide").toBeDefined();
+  const code = (guide?.steps ?? []).map((s) => s.code ?? "").join("\n");
+  expect(code).toContain("uncoil.span(");
+  expect(code).not.toMatch(/wrap_openai|wrap_anthropic/);
+  const llms = readFileSync(new URL("../../public/llms.txt", import.meta.url), "utf8");
+  expect(llms).toContain("(https://www.uncoil.dev/integrations/cohere)");
+});

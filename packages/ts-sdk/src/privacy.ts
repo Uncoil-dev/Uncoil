@@ -19,7 +19,15 @@ export function stripSpanContent<T extends object>(span: T): T {
   delete copy.errorMessage;
   delete copy.stackTrace;
   delete copy.attachments;
-  const metadata = copy.metadata && typeof copy.metadata === "object" ? copy.metadata : {};
+  const metadata: Record<string, unknown> = { ...(copy.metadata && typeof copy.metadata === "object" ? copy.metadata : {}) };
+  // Provider wrappers record streamed tool calls here; the arguments are model-written content, the names are not.
+  if (Array.isArray(metadata.toolCalls)) {
+    metadata.toolCalls = metadata.toolCalls.map((call) => {
+      if (!call || typeof call !== "object") return call;
+      const { arguments: _arguments, ...rest } = call as Record<string, unknown>;
+      return rest;
+    });
+  }
   return { ...copy, input: "", output: "", metadata: { ...metadata, contentRecorded: false } } as unknown as T;
 }
 

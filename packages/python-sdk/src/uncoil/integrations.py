@@ -80,7 +80,7 @@ class Observation:
             self.data["tags"] = [*(getattr(self.client, "tags", None) or []), "truncated"]
         if error is not None or cancelled:
             self.data["errorType"] = "AbortError" if cancelled else error.__class__.__name__
-            self.data["errorMessage"] = _payload("Stream cancelled before completion" if cancelled else str(error))
+            self.data["errorMessage"] = _payload("Stream cancelled before completion" if cancelled else str(error) or error.__class__.__name__)
         if self.root: self.data["spanType"] = "error" if error is not None or cancelled else "run_end"
         try: self.client.ingest(**self.data)
         except Exception: pass

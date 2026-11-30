@@ -10,7 +10,7 @@ import { ReadPlayhead } from "@/components/reading/read-playhead";
 import { LegalToc } from "@/components/reading/legal-toc";
 import { NewsletterPanel } from "@/components/marketing/newsletter-panel";
 import { MarkdocDoc } from "@/components/docs/markdoc-doc";
-import { getDocBySegments, getDocs, getDocMarkdown } from "@/lib/markdoc-docs";
+import { getAdjacentDocs, getDocBySegments, getDocs, getDocMarkdown } from "@/lib/markdoc-docs";
 
 export function generateStaticParams() {
   return getDocs().map((doc) => ({ slug: [doc.slug] }));
@@ -28,9 +28,7 @@ export default async function DocsArticlePage({ params }: { params: Promise<{ sl
   const docs = getDocs();
   const navigationDocs = docs.map(({ slug, title, section }) => ({ slug, title, section }));
   const markdown = getDocMarkdown(doc.slug) ?? "";
-  const index = docs.findIndex((item) => item.slug === doc.slug);
-  const previous = docs[index - 1];
-  const next = docs[index + 1];
+  const { previous, next } = getAdjacentDocs(docs, doc.slug);
 
   const structuredData = [
     breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Docs", path: "/docs" }, { name: doc.title, path: `/docs/${doc.slug}` }]),

@@ -7,6 +7,8 @@ import { createHash } from "node:crypto";
 import { leadInputError } from "@/lib/lead-input";
 
 const clean = (value: unknown) => typeof value === "string" ? value.trim() : "";
+// 303 sends the browser back with GET; the default 307 would replay the form POST against the page.
+const backToContact = (request: NextRequest, result: "success" | "error") => NextResponse.redirect(new URL(`/contact?submitted=${result}`, request.url), 303);
 export async function POST(request: NextRequest) {
   let body: Record<string, unknown>;
   let browserForm = false;
@@ -19,10 +21,10 @@ export async function POST(request: NextRequest) {
       body = parsed as Record<string, unknown>;
     }
   } catch { return NextResponse.json({ error: "Invalid request" }, { status: 422 }); }
-  if (JSON.stringify(body).length > 16_000) return browserForm ? NextResponse.redirect(new URL("/contact?submitted=error", request.url)) : NextResponse.json({ error: "Invalid request" }, { status: 422 });
-  if (clean(body.website)) return NextResponse.json({ ok: true });
+  if (JSON.stringify(body).length > 16_000) return browserForm ? backToContact(request, "error") : NextResponse.json({ error: "Invalid request" }, { status: 422 });
+  if (clean(body.website)) return browserForm ? backToContact(request, "success") : NextResponse.json({ ok: true });
   const inputError = leadInputError(body);
-  if (inputError) return browserForm ? NextResponse.redirect(new URL("/contact?submitted=error", request.url)) : NextResponse.json({ error: inputError }, { status: 422 });
+  if (inputError) return browserForm ? backToContact(request, "error") : NextResponse.json({ error: inputError }, { status: 422 });
   const name = clean(body.name) || "Newsletter subscriber", email = clean(body.email).toLowerCase(), message = clean(body.message) || (clean(body.intent) === "newsletter" ? "Newsletter subscription" : "Contact request");
   const sourcePath = clean(body.sourcePath) || "/contact";
   const dedupeKey = createHash("sha256").update(`${email}|${sourcePath}|${message}`).digest("hex").slice(0, 32);
@@ -48,6 +50,6 @@ export async function POST(request: NextRequest) {
     if (internalEmailStatus === "failed" || acknowledgementEmailStatus === "failed") console.error("Lead email delivery failed", { leadId, internalEmailStatus, acknowledgementEmailStatus, error: emailError });
     const deliverySecret = process.env.UNCOIL_LEAD_DELIVERY_SECRET ?? process.env.TRACIFY_LEAD_DELIVERY_SECRET;
     if (deliverySecret) await getConvexClient().mutation(api.leads.recordDelivery, { deliverySecret, leadId, internalEmailStatus, acknowledgementEmailStatus, emailError });
-    return browserForm ? NextResponse.redirect(new URL("/contact?submitted=success", request.url)) : NextResponse.json({ ok: true });
+    return browserForm ? backToContact(request, "success") : NextResponse.json({ ok: true });
   } catch { return NextResponse.json({ error: "Unable to submit" }, { status: 503 }); }
 }

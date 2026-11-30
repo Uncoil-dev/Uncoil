@@ -18,6 +18,13 @@ function canAccessProject(
     project.clerkUserId === identity.subject;
 }
 
+// Spans can be ingested out of order, so session bounds are min/max of span times.
+function isEarlier(a: string, b: string) {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  return Number.isNaN(ta) || Number.isNaN(tb) ? a < b : ta < tb;
+}
+
 export const upsertFromSpan = mutation({
   args: {
     projectId: v.id("projects"),
@@ -68,7 +75,8 @@ export const upsertFromSpan = mutation({
       release: existing.release ?? args.release,
       traceName: existing.traceName ?? args.traceName,
       tags: [...new Set([...existing.tags, ...args.tags])].slice(0, 50),
-      lastSeenAt: args.createdAt,
+      firstSeenAt: isEarlier(args.createdAt, existing.firstSeenAt) ? args.createdAt : existing.firstSeenAt,
+      lastSeenAt: isEarlier(existing.lastSeenAt, args.createdAt) ? args.createdAt : existing.lastSeenAt,
       traceCount: existing.traceCount + (args.isNewTrace ? 1 : 0),
       spanCount: existing.spanCount + 1,
       totalCostUsd: existing.totalCostUsd + args.costUsd,

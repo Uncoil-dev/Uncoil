@@ -34,6 +34,12 @@ test("the usage email links to the project's own billing page", () => {
   expect(email.subject).toContain("85%");
 });
 
+test("the 80% email never reports 100% while the project can still save data", () => {
+  const email = usageWarningEmail({ name: "busy", projectId: "p123", spans: 9_996 });
+  expect(email.subject).toContain("99%");
+  expect(email.text).toContain("has used 99% of");
+});
+
 test("the 80% email says Pro starts with a free trial", () => {
   const email = usageWarningEmail({ name: "busy", projectId: "p123", spans: 8_500 });
   const sentence = `Pro starts with a free trial: ${trialLine()}.`;

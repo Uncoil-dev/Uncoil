@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
+import { answers } from "./answers";
 import { integrationGuides, KEY_STEP } from "./integration-guides";
 import { plans } from "./pricing-plans";
 import { comparisons, formatLastChecked, integrationPages, switchFaq, uncoilPlans } from "./seo-pages";
@@ -40,6 +41,14 @@ test("llms.txt links every integration page once", () => {
   for (const page of integrationPages) {
     const link = `(https://www.uncoil.dev/integrations/${page.slug})`;
     expect(llms.split(link).length - 1, page.slug).toBe(1);
+  }
+});
+
+test("llms.txt links every answer page once", () => {
+  const llms = readFileSync(new URL("../../public/llms.txt", import.meta.url), "utf8");
+  for (const answer of answers) {
+    const link = `(https://www.uncoil.dev/answers/${answer.slug})`;
+    expect(llms.split(link).length - 1, answer.slug).toBe(1);
   }
 });
 

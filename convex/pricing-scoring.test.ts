@@ -29,6 +29,15 @@ test("findPrice picks the longest matching prefix, case-insensitively", () => {
   assert.equal(findPrice("  gpt-4.1-nano ", SUGGESTED_PRICES)?.pattern, "gpt-4.1-nano");
 });
 
+test("findPrice matches Bedrock ids with region and vendor prefixes", () => {
+  const prices = [price("claude-3-5-sonnet", 3, 15), price("llama3-70b", 2.65, 3.5)];
+  assert.equal(findPrice("anthropic.claude-3-5-sonnet-20240620-v1:0", prices)?.pattern, "claude-3-5-sonnet");
+  assert.equal(findPrice("us.anthropic.claude-3-5-sonnet-20241022-v2:0", prices)?.pattern, "claude-3-5-sonnet");
+  assert.equal(findPrice("arn:aws:bedrock:us-east-1:123456789012:inference-profile/eu.anthropic.claude-3-5-sonnet-20241022-v2:0", prices)?.pattern, "claude-3-5-sonnet");
+  assert.equal(findPrice("meta.llama3-70b-instruct-v1:0", prices)?.pattern, "llama3-70b");
+  assert.equal(findPrice("publishers/google/models/gemini-1.5-pro", prices), null);
+});
+
 test("findPrice matches gateway-prefixed model ids and still prefers the longest name", () => {
   assert.equal(findPrice("openai/gpt-4o-mini", SUGGESTED_PRICES)?.pattern, "gpt-4o-mini");
   assert.equal(findPrice("azure/openai/GPT-4.1-nano", SUGGESTED_PRICES)?.pattern, "gpt-4.1-nano");

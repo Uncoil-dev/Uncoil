@@ -62,6 +62,12 @@ describe("client config validation", () => {
     expect(urls).toEqual(["https://us.cloud.uncoil.dev/api/ingest"]);
   });
 
+  it("ignores surrounding whitespace and repeated trailing slashes in the host", () => {
+    for (const host of ["https://uncoil.example.com//", "  https://uncoil.example.com/ \n"]) {
+      expect((make({ host }) as unknown as { host: string }).host).toBe("https://uncoil.example.com");
+    }
+  });
+
   it("still rejects a key whose region disagrees with the configured one", () => {
     expect(() => make({ apiKey: "uncoil_sk_live_us_abc", region: "eu" })).toThrowError(expect.objectContaining({ code: "region_mismatch" }));
   });

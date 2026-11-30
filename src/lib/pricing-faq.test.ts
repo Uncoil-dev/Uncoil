@@ -22,6 +22,13 @@ describe("pricing FAQ structured data", () => {
     expect(pricingFaqEntries(copy, true)).toHaveLength(pricingFaqEntries(copy, false).length + 1);
   });
 
+  it("states the member limits from plans and says seats are not charged per person", () => {
+    const answer = pricingFaqEntries(copy, false).find(([q]) => q.includes("people can join"))?.[1] ?? "";
+    expect(answer).not.toBe("");
+    for (const plan of plans) expect(answer).toContain(`${plan.name} includes ${plan.members}`);
+    expect(answer).toContain("not per person");
+  });
+
   it("states the plan history days from PLAN_RETENTION_DAYS", () => {
     const answer = pricingFaqEntries(copy, false).find(([q]) => q.includes("history window"))?.[1] ?? "";
     for (const days of Object.values(PLAN_RETENTION_DAYS)) expect(answer).toContain(String(days));

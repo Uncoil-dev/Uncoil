@@ -595,7 +595,7 @@ class UncoilClient:
         parent = current_span_id()
         if not span.get("parentSpanId") and parent and parent != span["spanId"]:
             span["parentSpanId"] = parent
-        for key in ("input", "output"):
+        for key in ("input", "output", "errorMessage"):
             if key in span and self.capture_content:
                 span[key] = _payload(span[key])
                 if self._redactor and span[key]:

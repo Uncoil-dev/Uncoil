@@ -44,16 +44,29 @@ function asStringArray(data: Record<string, unknown>, key: string, filename: str
   return value as string[];
 }
 
+/** Summary for a doc whose frontmatter has no description: the first prose paragraph, cut at a word boundary. */
+function descriptionFromBody(body: string) {
+  const paragraph = body.replace(/```[\s\S]*?```/g, "").split(/\n\s*\n/).map((block) => block.trim()).find((block) => block && !/^(#|\{%|[-*>|]|\d+\.)/.test(block));
+  const text = (paragraph ?? "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*_]/g, "").replace(/\s+/g, " ").trim();
+  if (text.length <= 155) return text;
+  return `${text.slice(0, 155).replace(/\s+\S*$/, "")}...`;
+}
+
 function readArticle(filename: string): DocArticle {
-  const source = fs.readFileSync(path.join(directory, filename), "utf8");
+  return parseDocSource(filename, fs.readFileSync(path.join(directory, filename), "utf8"));
+}
+
+export function parseDocSource(filename: string, source: string): DocArticle {
   const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/);
   if (!match) throw new Error(`${filename}: expected Markdoc frontmatter`);
   const data = parseYaml(match[1]) as Record<string, unknown>;
-  for (const field of ["slug", "title", "description", "section"]) if (typeof data[field] !== "string" || !data[field]) throw new Error(`${filename}: missing ${field}`);
+  for (const field of ["slug", "title", "section"]) if (typeof data[field] !== "string" || !data[field]) throw new Error(`${filename}: missing ${field}`);
   const contentType = data.contentType === undefined ? "reference" : data.contentType;
   if (!["reference", "quickstart", "guide", "faq", "self-hosting"].includes(String(contentType))) throw new Error(`${filename}: invalid contentType`);
   if (data.order !== undefined && (typeof data.order !== "number" || !Number.isFinite(data.order))) throw new Error(`${filename}: order must be a finite number`);
   if (data.noindex !== undefined && typeof data.noindex !== "boolean") throw new Error(`${filename}: noindex must be boolean`);
+  const description = asString(data, "description", filename) ?? descriptionFromBody(match[2].trim());
+  if (!description) throw new Error(`${filename}: missing description and no body text to summarise`);
   const lastUpdated = asString(data, "lastUpdated", filename);
   const sdkVersion = asString(data, "sdkVersion", filename);
   const apiVersion = asString(data, "apiVersion", filename);
@@ -76,7 +89,7 @@ function readArticle(filename: string): DocArticle {
     headings.push({ title, level, id: count === 1 ? baseId : `${baseId}-${count}` });
   }
   const bodyText = body.replace(/```[\s\S]*?```/g, " ").replace(/[`*_>#\[\]{}()]/g, " ").replace(/\s+/g, " ").trim();
-  return { slug: data.slug as string, title: data.title as string, description: data.description as string, section: data.section as string, order: typeof data.order === "number" ? data.order : 0, content, body, bodyText, headings, contentType: contentType as DocContentType, canonicalUrl: `${canonicalOrigin}/docs/${data.slug as string}`, lastUpdated, sdkVersion, apiVersion, noindex: data.noindex === true, relatedDocs, prerequisites };
+  return { slug: data.slug as string, title: data.title as string, description, section: data.section as string, order: typeof data.order === "number" ? data.order : 0, content, body, bodyText, headings, contentType: contentType as DocContentType, canonicalUrl: `${canonicalOrigin}/docs/${data.slug as string}`, lastUpdated, sdkVersion, apiVersion, noindex: data.noindex === true, relatedDocs, prerequisites };
 }
 
 let cache: DocArticle[] | undefined;

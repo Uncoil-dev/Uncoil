@@ -363,6 +363,73 @@ const reply = await groq.chat.completions.create({
     ],
   },
   {
+    slug: "nvidia-nim",
+    name: "NVIDIA NIM",
+    title: "Trace NVIDIA NIM API calls",
+    description: "Trace NVIDIA NIM chat completions in Uncoil: model, tokens, latency and errors, using NIM's OpenAI-compatible API.",
+    answer: "To trace NVIDIA NIM with Uncoil, point the OpenAI client at the NIM endpoint and wrap it with the Uncoil SDK. Each call is recorded with the model, tokens, latency and any error.",
+    captures: ["NIM model name", "Prompt and completion tokens", "Latency, including streamed responses", "Rate-limit and auth errors in order"],
+    language: "python",
+    code: `import os
+import uncoil
+from openai import OpenAI
+
+nim = uncoil.wrap_openai(
+    OpenAI(
+        base_url="https://integrate.api.nvidia.com/v1",
+        api_key=os.environ["NVIDIA_API_KEY"],
+    )
+)
+
+reply = nim.chat.completions.create(
+    model="meta/llama-3.1-8b-instruct",
+    messages=[{"role": "user", "content": "Hello"}],
+)`,
+    steps: [
+      { title: "Install", body: "NIM speaks the OpenAI API, so the OpenAI library is all you need next to the Uncoil SDK.", language: "bash", code: `pip install uncoil-sdk openai` },
+      KEY_STEP,
+      { title: "Point the client at NIM and wrap it", body: "Set the base URL to the NIM endpoint and pass your NVIDIA API key, which the client sends as a bearer token. For a self-hosted NIM container, use its own /v1 URL instead.", language: "python", code: `import os
+import uncoil
+from openai import OpenAI
+
+nim = uncoil.wrap_openai(
+    OpenAI(
+        base_url="https://integrate.api.nvidia.com/v1",
+        api_key=os.environ["NVIDIA_API_KEY"],
+    )
+)
+
+reply = nim.chat.completions.create(
+    model="meta/llama-3.1-8b-instruct",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      { title: "Or use TypeScript", body: "The same setup works with the OpenAI client for Node.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const nim = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.NVIDIA_API_KEY,
+    baseURL: "https://integrate.api.nvidia.com/v1",
+  }),
+);
+
+const reply = await nim.chat.completions.create({
+  model: "meta/llama-3.1-8b-instruct",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      verify("Your NIM call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      COST_NOTE,
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("NVIDIA NIM"),
+      { q: "Does this work with a self-hosted NIM?", a: "Yes. Set the base URL to your container's /v1 address. The wrapper only reads the OpenAI-style call, so it does not matter where the model runs." },
+    ],
+  },
+  {
     slug: "ollama",
     name: "Ollama",
     title: "Trace local Ollama models",

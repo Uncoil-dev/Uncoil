@@ -154,3 +154,23 @@ def test_real_retriever_run_emits_one_retrieval_span():
     assert retrieval["toolName"] == "Docs"
     assert "refunds" in retrieval["input"] and "about refunds" in retrieval["output"]
     assert retrieval["parentSpanId"] == spans(recorder, "agent")[0]["spanId"]
+
+
+def test_llm_start_finds_model_under_alternate_keys(module):
+    recorder = Recorder()
+    handler = module.UncoilCallbackHandler(client=recorder)
+    graph = uuid.uuid4()
+    handler.on_chain_start({}, {}, run_id=graph)
+    cases = [
+        dict(invocation_params={"model_name": "gpt-4o-mini"}),
+        dict(invocation_params={"model_id": "anthropic.claude-3-5-sonnet-20240620-v1:0"}),
+        dict(invocation_params={}, metadata={"ls_model_name": "gemini-1.5-pro"}),
+    ]
+    for extra in cases:
+        run = uuid.uuid4()
+        handler.on_llm_start({"name": "ChatModel"}, ["p"], run_id=run, parent_run_id=graph, **extra)
+        handler.on_llm_end({"generations": [[{"text": "ok"}]]}, run_id=run)
+    handler.on_chain_end({}, run_id=graph)
+
+    assert [s["modelId"] for s in spans(recorder, "llm_call")] == [
+        "gpt-4o-mini", "anthropic.claude-3-5-sonnet-20240620-v1:0", "gemini-1.5-pro"]

@@ -46,3 +46,23 @@ describe("CLI option values", () => {
     expect(optionValue(["--key"], 0)).toBeUndefined();
   });
 });
+
+describe("package entry", () => {
+  it("resolves the documented import through the exports map to a built module that loads", async () => {
+    const { createRequire } = await import("node:module");
+    const { existsSync } = await import("node:fs");
+    const require = createRequire(import.meta.url);
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+      exports: Record<string, { types: string; default: string }>;
+      types: string;
+    };
+    const entry = pkg.exports["."];
+    expect(entry.types).toBe(`./${pkg.types}`);
+    expect(existsSync(new URL(`../${entry.types}`, import.meta.url))).toBe(true);
+    // Self-reference by package name only works when an exports map exists.
+    const resolved = require.resolve("@uncoil.dev/sdk");
+    expect(resolved.endsWith("/dist/index.js")).toBe(true);
+    expect(typeof require("@uncoil.dev/sdk").UncoilClient).toBe("function");
+    expect(require("@uncoil.dev/sdk/package.json").name).toBe("@uncoil.dev/sdk");
+  });
+});

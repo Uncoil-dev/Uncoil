@@ -902,6 +902,72 @@ print(ask("Where is order A1?"))`, time: "2 min" },
     ],
   },
   {
+    slug: "google-adk",
+    name: "Google ADK",
+    title: "Trace Google Agent Development Kit agents",
+    description: "Trace Google ADK agents in Uncoil: one run per agent invocation, with your tools as steps. Python setup with copy-paste code.",
+    answer: "To trace a Google Agent Development Kit agent with Uncoil, wrap the function that drives the ADK Runner with trace_agent and put a step in each tool. The SDK has no direct ADK wrapper, so the run and the tool steps are added by hand.",
+    captures: ["One run per agent invocation", "Each tool call with input and output", "Failures in the order they happened", "Total time for the request"],
+    language: "python",
+    code: `import uncoil
+from google.adk.agents import Agent
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.genai import types
+
+def get_weather(city: str) -> dict:
+    """Return the weather for a city."""
+    with uncoil.span("get_weather", type="tool", input=city) as step:
+        result = {"status": "success", "report": f"Sunny in {city}"}
+        step.set_output(result)
+        return result
+
+agent = Agent(
+    name="weather_agent",
+    model="gemini-2.0-flash",
+    instruction="Answer weather questions with the get_weather tool.",
+    tools=[get_weather],
+)
+sessions = InMemorySessionService()
+runner = Runner(agent=agent, app_name="weather", session_service=sessions)
+
+@uncoil.trace_agent(name="adk-weather")
+async def ask(question: str) -> str:
+    await sessions.create_session(app_name="weather", user_id="u1", session_id="s1")
+    message = types.Content(role="user", parts=[types.Part(text=question)])
+    async for event in runner.run_async(user_id="u1", session_id="s1", new_message=message):
+        if event.is_final_response() and event.content:
+            return event.content.parts[0].text
+    return ""`,
+    steps: [
+      { title: "Install", body: "The Uncoil SDK next to Google's Agent Development Kit.", language: "bash", code: `pip install uncoil-sdk google-adk`, time: "1 min" },
+      KEY_STEP,
+      { title: "Wrap the run", body: "There is no automatic wrapper for ADK yet, so wrap the function that drives the Runner. Each call becomes one run, and anything recorded inside it joins that run.", language: "python", code: `@uncoil.trace_agent(name="adk-weather")
+async def ask(question: str) -> str:
+    message = types.Content(role="user", parts=[types.Part(text=question)])
+    async for event in runner.run_async(user_id="u1", session_id="s1", new_message=message):
+        if event.is_final_response() and event.content:
+            return event.content.parts[0].text
+    return ""`, time: "2 min" },
+      { title: "Put a step in each tool", body: "ADK builds the tool description from the function signature and docstring. A step inside the function shows which tools the agent called, with what, and what came back.", language: "python", code: `def get_weather(city: str) -> dict:
+    """Return the weather for a city."""
+    with uncoil.span("get_weather", type="tool", input=city) as step:
+        result = {"status": "success", "report": f"Sunny in {city}"}
+        step.set_output(result)
+        return result`, time: "2 min" },
+      verify("Your agent run"),
+    ],
+    notes: [
+      { title: "What is automatic and what is manual", body: "Nothing is recorded for ADK by itself. The run and the tool steps are the few lines above. Model calls that ADK makes to Gemini are not captured by these steps." },
+    ],
+    doc: "python",
+    faq: [
+      { q: "Does tracing change what my ADK agent does?", a: "No. The decorator and the steps record a copy and pass your call and its result through unchanged." },
+      { q: "Does it work with multi-agent setups?", a: "Yes. Put a step in each tool, and in the functions that sub-agents call, so each one is visible inside the run." },
+      { q: "Do I need Vertex AI?", a: "No. Uncoil wraps your own code, so it works with whichever way your ADK agent reaches its model." },
+    ],
+  },
+  {
     slug: "nextjs",
     name: "Next.js",
     title: "Trace Next.js AI routes and Server Actions",

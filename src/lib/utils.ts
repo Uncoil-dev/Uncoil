@@ -13,6 +13,10 @@ export function formatCurrency(amount: number) {
   }).format(amount)
 }
 
+export function formatAlertType(type: string) {
+  return type.replaceAll("_", " ")
+}
+
 export function formatDuration(ms: number) {
   if (ms < 1000) return `${ms}ms`
   const seconds = (ms / 1000).toFixed(1)

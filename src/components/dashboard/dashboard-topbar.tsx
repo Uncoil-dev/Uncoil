@@ -39,7 +39,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { DashboardCommandMenu } from "./dashboard-command-menu";
-import { cn, formatRelativeTime } from "@/lib/utils";
+import { cn, formatAlertType, formatRelativeTime } from "@/lib/utils";
 
 interface DashboardTopbarProps {
   title?: string;
@@ -339,7 +339,7 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
                                   alert.type === "cost_exceeded" ? "text-[#7d5e00]" : "text-red-600",
                                 )}
                               >
-                                {alert.type.replace("_", " ")}
+                                {formatAlertType(alert.type)}
                               </span>
                             </div>
                             <span className="shrink-0 font-mono text-[9px] text-black/55">

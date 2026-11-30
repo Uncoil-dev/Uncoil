@@ -53,7 +53,7 @@ class Observation:
 
     def collect(self, value):
         event = _dict(value)
-        result = event.get("response") or event.get("message") or event
+        result = next((part for part in (event.get("response"), event.get("message")) if isinstance(part, dict) and part), event)
         if result.get("usage") and event.get("type") != "message_delta": self.usage(result["usage"], result.get("model"))
         if result.get("model"): self.data["modelId"] = result["model"]
         delta = event.get("delta") or {}
@@ -75,7 +75,9 @@ class Observation:
         if reason: self.data["metadata"]["finishReason"] = reason
         if event.get("type") in ("error", "response.failed"):
             error = event.get("error") or result.get("error") or {}
-            self.finish(error=RuntimeError(error.get("message", "Provider stream failed")))
+            # Responses API error events carry the message at the top level instead of under "error".
+            message = error.get("message") if isinstance(error, dict) else None
+            self.finish(error=RuntimeError(message or (event["message"] if isinstance(event.get("message"), str) else None) or "Provider stream failed"))
         return text
 
     def finish(self, output=None, error=None, cancelled=False):
@@ -90,7 +92,7 @@ class Observation:
             self.data["tags"] = [*(getattr(self.client, "tags", None) or []), "truncated"]
         if error is not None or cancelled:
             self.data["errorType"] = "AbortError" if cancelled else error.__class__.__name__
-            self.data["errorMessage"] = _payload("Stream cancelled before completion" if cancelled else str(error))
+            self.data["errorMessage"] = _payload("Stream cancelled before completion" if cancelled else str(error) or error.__class__.__name__)
         if self.root: self.data["spanType"] = "error" if error is not None or cancelled else "run_end"
         try: self.client.ingest(**self.data)
         except Exception: pass

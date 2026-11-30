@@ -4,6 +4,7 @@ import { paginationOptsValidator } from "convex/server";
 import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { isJobAuthorized } from "./retention";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 
 const runStatusValidator = v.union(
@@ -13,6 +14,8 @@ const runStatusValidator = v.union(
   v.literal("cancelled"),
 );
 const MAX_COUNTABLE_RUNS = 1000;
+/** How many recent span ids a run remembers to recognise a span that is delivered again. */
+export const RECENT_SPAN_ID_LIMIT = 100;
 
 function canAccessProject(
   project: { clerkOrgId?: string; clerkUserId?: string },
@@ -41,6 +44,7 @@ async function upsertRunSummary(
     sessionId?: string;
     environment?: string;
     release?: string;
+    spanId?: string;
   },
 ) {
   const sessionId = args.sessionId?.trim() || undefined;
@@ -55,6 +59,13 @@ async function upsertRunSummary(
       q.eq("projectId", args.projectId).eq("runId", args.runId),
     )
     .unique();
+
+  if (existing && args.spanId && existing.recentSpanIds?.includes(args.spanId)) {
+    return { id: existing._id, created: false };
+  }
+  const recentSpanIds = args.spanId
+    ? [...(existing?.recentSpanIds ?? []), args.spanId].slice(-RECENT_SPAN_ID_LIMIT)
+    : existing?.recentSpanIds;
 
   if (!existing) {
     const id = await ctx.db.insert("agentRuns", {
@@ -72,6 +83,7 @@ async function upsertRunSummary(
       sessionId,
       environment: args.environment,
       release: args.release,
+      recentSpanIds,
     });
     if (status === "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment);
     return { id, created: true };
@@ -96,6 +108,7 @@ async function upsertRunSummary(
     environment: existing.environment ?? args.environment,
     release: existing.release ?? args.release,
     updatedAt: args.createdAt,
+    recentSpanIds,
   });
 
   return { id: existing._id, created: false };
@@ -112,6 +125,7 @@ export const upsertRunFromSpan = mutation({
     sessionId: v.optional(v.string()),
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
+    spanId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     return await upsertRunSummary(ctx, args);
@@ -419,6 +433,20 @@ export const getProjectOnboardingState = query({
       firstRunId: firstRun?.runId ?? null,
       firstSpanAt: firstRun?.createdAt ?? firstRun?.startedAt ?? null,
     };
+  },
+});
+
+// The onboarding reminder runs in the background without a signed-in user, so it is guarded by the shared job secret.
+export const jobHasFirstRun = query({
+  args: { jobSecret: v.string(), projectId: v.id("projects") },
+  returns: v.boolean(),
+  handler: async (ctx, { jobSecret, projectId }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Reminder job unauthorized");
+    const run = await ctx.db
+      .query("agentRuns")
+      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
+      .first();
+    return run !== null;
   },
 });
 

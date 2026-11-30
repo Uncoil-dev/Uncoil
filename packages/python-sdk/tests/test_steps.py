@@ -207,6 +207,17 @@ def test_public_entry_points_are_fully_annotated():
             assert param.annotation is not inspect.Parameter.empty, f"{name}({param.name}) has no annotation"
 
 
+@pytest.mark.parametrize("exit_signal", [KeyboardInterrupt, GeneratorExit])
+def test_interrupted_root_step_is_not_recorded_as_a_failed_run(client, capsys, exit_signal):
+    with pytest.raises(exit_signal):
+        with uncoil.span("agent-run", client=client, root=True):
+            raise exit_signal()
+    sent = client.sent[0]
+    assert sent["spanType"] == "run_end"
+    assert "errorType" not in sent and sent["output"] == ""
+    assert "run failed" not in capsys.readouterr().err
+
+
 def test_async_generator_agent_keeps_its_trace_open_while_streaming(client):
     @uncoil.trace_agent(client=client, name="stream")
     async def stream():

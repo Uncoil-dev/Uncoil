@@ -89,7 +89,8 @@ function observeStream<T extends object>(
               collect(event);
               yield event;
             }
-            complete = true;
+            // The OpenAI SDK ends iteration quietly when the request is aborted.
+            complete = !(target as Value).controller?.signal?.aborted;
           } catch (error) {
             obs.finish(text, error);
             throw error;

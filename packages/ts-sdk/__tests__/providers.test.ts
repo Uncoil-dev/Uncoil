@@ -116,6 +116,25 @@ describe("wrap clients", () => {
     expect(sent[0].ttftMs).toBeGreaterThanOrEqual(0);
   });
 
+  it("marks an openai stream aborted through its controller as cancelled even though iteration ends quietly", async () => {
+    const { sent, client } = telemetry();
+    const controller = new AbortController();
+    // The OpenAI SDK ends iteration without throwing when the request is aborted.
+    const stream = {
+      controller,
+      async *[Symbol.asyncIterator]() {
+        yield { model: "m", choices: [{ delta: { content: "Hi" } }] };
+        controller.abort();
+      },
+    };
+    const wrapped = wrapOpenAI({ chat: { completions: { create: async () => stream } } }, { client });
+    const result: any = await wrapped.chat.completions.create({ model: "m", messages: [], stream: true });
+    for await (const _ of result) void _;
+    expect(sent[0].output).toBe("Hi");
+    expect(sent[0].errorType).toBe("AbortError");
+    expect(sent[0].metadata.cancelled).toBe(true);
+  });
+
   it("records streamed openai tool calls and tags replies cut off at the length limit", async () => {
     const { sent, client } = telemetry();
     async function* chunks() {

@@ -10,7 +10,12 @@ _FALSE_VALUES = {"false", "0", "no", "off"}
 
 
 def resolve_capture_content(option: Optional[bool] = None) -> bool:
-    """An explicit option wins; otherwise UNCOIL_CAPTURE_CONTENT decides. Unset or unknown values capture."""
+    """An explicit option wins; otherwise UNCOIL_CAPTURE_CONTENT decides. Unset or unknown values capture.
+
+    A string option such as "false" is read like the environment variable instead of counting as truthy.
+    """
+    if isinstance(option, str):
+        return option.strip().lower() not in _FALSE_VALUES
     if option is not None:
         return bool(option)
     return (os.environ.get("UNCOIL_CAPTURE_CONTENT") or "").strip().lower() not in _FALSE_VALUES

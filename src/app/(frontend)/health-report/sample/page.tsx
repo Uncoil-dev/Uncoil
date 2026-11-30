@@ -1,4 +1,4 @@
-import { pageMetadata } from "@/lib/seo";
+import { breadcrumbJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
 import { ReportView } from "@/components/health-report/report-view";
 import { BuyButton } from "@/components/health-report/buy-button";
 import { buildHealthReport, HEALTH_REPORT_PRICE_USD } from "@/lib/health-report";
@@ -15,6 +15,7 @@ const sample = buildHealthReport(sampleSpans(), { now: new Date("2026-11-16T00:0
 export default function SampleReportPage() {
   return (
     <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Health report", path: "/health-report" }, { name: "Sample report", path: "/health-report/sample" }])) }} />
       <ReportView report={sample} sample />
       <section className="bg-[#090909] px-5 py-14 text-center text-[#eceae3]">
         <h2 className="font-pixel text-3xl tracking-[-0.06em] md:text-4xl">Get this for your own agents.</h2>

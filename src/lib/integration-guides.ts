@@ -554,6 +554,59 @@ reply = openrouter.chat.completions.create(
     ],
   },
   {
+    slug: "vercel-ai-gateway",
+    name: "Vercel AI Gateway",
+    title: "Trace Vercel AI Gateway calls",
+    description: "Monitor Vercel AI Gateway requests in Uncoil: which model answered, tokens, latency and errors, with the OpenAI client in TypeScript.",
+    answer: "To trace the Vercel AI Gateway with Uncoil, point the OpenAI client at the gateway's base URL and wrap it with the Uncoil SDK. Each request is recorded with the provider/model id you chose, tokens, latency and any error.",
+    captures: ["The provider/model id you requested", "Token usage and latency", "Gateway errors and rate limits", "Calls grouped into the agent run"],
+    language: "typescript",
+    code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const gateway = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.AI_GATEWAY_API_KEY,
+    baseURL: "https://ai-gateway.vercel.sh/v1",
+  }),
+);
+
+const reply = await gateway.chat.completions.create({
+  model: "anthropic/claude-sonnet-4.5",
+  messages: [{ role: "user", content: "Hello" }],
+});`,
+    steps: [
+      { title: "Install", body: "The gateway speaks the OpenAI Chat Completions format, so the OpenAI library is all you need.", language: "bash", code: `npm install @uncoil.dev/sdk openai` },
+      KEY_STEP,
+      { title: "Wrap the client", body: "Set the gateway base URL and your AI Gateway API key, then wrap the client. Model ids take the form provider/model.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const gateway = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.AI_GATEWAY_API_KEY,
+    baseURL: "https://ai-gateway.vercel.sh/v1",
+  }),
+);
+
+const reply = await gateway.chat.completions.create({
+  model: "anthropic/claude-sonnet-4.5",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      verify("Your gateway call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      { title: "Compare models in one place", body: "Because the provider/model id is recorded on every call, you can run the same agent on two models through the gateway and compare their runs side by side in Uncoil." },
+      COST_NOTE,
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("the Vercel AI Gateway"),
+      { q: "Do model ids with a slash work?", a: "Yes. Ids like anthropic/claude-sonnet-4.5 are stored exactly as you send them." },
+      { q: "Does it work with the Vercel AI SDK instead?", a: "Yes. If you call models through the AI SDK, use the Vercel AI SDK integration page and wrap the model with the Uncoil middleware." },
+    ],
+  },
+  {
     slug: "deepseek",
     name: "DeepSeek",
     title: "Trace DeepSeek API calls",

@@ -20,11 +20,14 @@ export async function POST(request: NextRequest) {
   const wrongRegion = getWrongRegionApiKeyResponse(apiKey);
   if (wrongRegion) return wrongRegion;
 
-  let body: Record<string, unknown>;
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
     return Response.json({ error: "Invalid JSON body" }, { status: 422 });
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return Response.json({ error: "Request body must be a JSON object" }, { status: 422 });
   }
 
   const { runId, incrementUsd } = body as { runId?: string; incrementUsd?: number };

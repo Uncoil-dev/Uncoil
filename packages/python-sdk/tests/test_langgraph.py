@@ -79,6 +79,15 @@ def test_error_callbacks_record_error_and_clear_state(module):
     assert span["toolName"] == "tool" and handler.runs == {}
 
 
+def test_tool_span_records_structured_arguments_when_langchain_provides_them(module):
+    recorder = Recorder()
+    handler = module.UncoilCallbackHandler(client=recorder)
+    run = uuid.uuid4()
+    handler.on_tool_start({"name": "search"}, "{'query': 'refunds'}", run_id=run, inputs={"query": "refunds"})
+    handler.on_tool_end("ok", run_id=run)
+    assert recorder.sent[0]["input"] == '{"query": "refunds"}'
+
+
 def test_duplicate_start_and_unknown_end_are_ignored(module):
     recorder = Recorder()
     handler = module.UncoilCallbackHandler(client=recorder)

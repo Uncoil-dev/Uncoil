@@ -37,7 +37,7 @@ class UncoilCallbackHandler(BaseCallbackHandler):
         # A human-in-the-loop pause raises GraphInterrupt; it ends the step normally instead of failing the run.
         if any(cls.__name__ == "GraphInterrupt" for cls in type(error).__mro__): self._end(run_id, interrupted=True)
         else: self._end(run_id, error=error)
-    def on_tool_start(self, serialized, input_str, *, run_id, parent_run_id=None, **kwargs): self._start("tool_call", kwargs.get("name") or (serialized or {}).get("name") or "tool", input_str, run_id, parent_run_id)
+    def on_tool_start(self, serialized, input_str, *, run_id, parent_run_id=None, **kwargs): self._start("tool_call", kwargs.get("name") or (serialized or {}).get("name") or "tool", kwargs["inputs"] if isinstance(kwargs.get("inputs"), dict) else input_str, run_id, parent_run_id)
     def on_tool_end(self, output, *, run_id, **kwargs): self._end(run_id, output)
     def on_tool_error(self, error, *, run_id, **kwargs): self._end(run_id, error=error)
     def on_retriever_start(self, serialized, query, *, run_id, parent_run_id=None, **kwargs): self._start("retrieval", kwargs.get("name") or (serialized or {}).get("name") or "retriever", query, run_id, parent_run_id)

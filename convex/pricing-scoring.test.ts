@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, resolveCostUsd, type ModelPrice } from "./modelPricing.ts";
+import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, parsePriceInput, resolveCostUsd, type ModelPrice } from "./modelPricing.ts";
 import { DEFAULT_JUDGE_MODEL, MAX_DAILY_LIMIT, checkTrigger, estimatedGradeCost, judgeCost, judgeModel, startOfUtcDay, stepMatches, type RuleTrigger } from "./autoScoring.ts";
 
 const price = (pattern: string, inputPerM = 1, outputPerM = 2): ModelPrice => ({ pattern, inputPerM, outputPerM });
@@ -23,10 +23,34 @@ test("checkPrices rejects bad lists", () => {
   assert.match(checkPrices(many) ?? "", /at most 50/);
 });
 
+test("a blank price field is flagged instead of being saved as free", () => {
+  assert.ok(Number.isNaN(parsePriceInput("")));
+  assert.ok(Number.isNaN(parsePriceInput("   ")));
+  assert.equal(parsePriceInput(" 0.15 "), 0.15);
+  assert.equal(parsePriceInput("0"), 0);
+  assert.match(checkPrices([price("a", parsePriceInput(""), 1)]) ?? "", /between 0/);
+});
+
 test("findPrice picks the longest matching prefix, case-insensitively", () => {
   assert.equal(findPrice("GPT-4o-mini-2024", SUGGESTED_PRICES)?.pattern, "gpt-4o-mini");
   assert.equal(findPrice("gpt-4o-2024", SUGGESTED_PRICES)?.pattern, "gpt-4o");
   assert.equal(findPrice("  gpt-4.1-nano ", SUGGESTED_PRICES)?.pattern, "gpt-4.1-nano");
+});
+
+test("findPrice matches Bedrock ids with region and vendor prefixes", () => {
+  const prices = [price("claude-3-5-sonnet", 3, 15), price("llama3-70b", 2.65, 3.5)];
+  assert.equal(findPrice("anthropic.claude-3-5-sonnet-20240620-v1:0", prices)?.pattern, "claude-3-5-sonnet");
+  assert.equal(findPrice("us.anthropic.claude-3-5-sonnet-20241022-v2:0", prices)?.pattern, "claude-3-5-sonnet");
+  assert.equal(findPrice("arn:aws:bedrock:us-east-1:123456789012:inference-profile/eu.anthropic.claude-3-5-sonnet-20241022-v2:0", prices)?.pattern, "claude-3-5-sonnet");
+  assert.equal(findPrice("meta.llama3-70b-instruct-v1:0", prices)?.pattern, "llama3-70b");
+  assert.equal(findPrice("publishers/google/models/gemini-1.5-pro", prices), null);
+});
+
+test("findPrice matches gateway-prefixed model ids and still prefers the longest name", () => {
+  assert.equal(findPrice("openai/gpt-4o-mini", SUGGESTED_PRICES)?.pattern, "gpt-4o-mini");
+  assert.equal(findPrice("azure/openai/GPT-4.1-nano", SUGGESTED_PRICES)?.pattern, "gpt-4.1-nano");
+  assert.equal(findPrice("openai/gpt-4o", [price("openai/gpt-4o", 5, 5), price("gpt-4o", 1, 1)])?.inputPerM, 5);
+  assert.equal(findPrice("openai/", SUGGESTED_PRICES), null);
 });
 
 test("findPrice returns null for unknown or empty inputs", () => {
@@ -54,6 +78,12 @@ test("resolveCostUsd fills the gap from project prices", () => {
   const prices = [price("custom", 1, 2)];
   assert.equal(resolveCostUsd(undefined, "custom-1", 1_000_000, 500_000, prices), 2);
   assert.equal(resolveCostUsd(0, "custom-1", 1_000_000, 0, prices), 1);
+});
+
+test("resolveCostUsd never stores a non-finite or negative cost", () => {
+  assert.equal(resolveCostUsd(Number.NaN, "unknown", 0, 0, undefined), 0);
+  assert.equal(resolveCostUsd(Number.NaN, "unknown", 100, 100, [price("custom")]), 0);
+  assert.equal(resolveCostUsd(-1, "custom", 0, 0, [price("custom")]), 0);
 });
 
 test("resolveCostUsd falls back to the reported value or zero", () => {

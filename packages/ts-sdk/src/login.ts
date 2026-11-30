@@ -34,8 +34,9 @@ const KEY_NAME = "UNCOIL_API_KEY";
 const PROJECT_ID_NAME = "UNCOIL_PROJECT_ID";
 const REGION_NAME = "UNCOIL_REGION";
 
-/** Sets or replaces variables in an env file's text and keeps every other line as it was. */
+/** Sets or replaces variables in an env file's text and keeps every other line, and the file's line endings, as they were. */
 export function upsertEnv(content: string, vars: Record<string, string | undefined>) {
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
   const lines = content === "" ? [] : content.replace(/\r\n/g, "\n").split("\n");
   if (lines.length && lines[lines.length - 1] === "") lines.pop();
   for (const [name, value] of Object.entries(vars)) {
@@ -45,7 +46,7 @@ export function upsertEnv(content: string, vars: Record<string, string | undefin
     const next = `${name}=${value}`;
     if (index >= 0) lines[index] = next; else lines.push(next);
   }
-  return `${lines.join("\n")}\n`;
+  return `${lines.join(eol)}${eol}`;
 }
 
 /** True when .gitignore text already keeps this file out of git. */
@@ -71,7 +72,8 @@ export function loadUncoilEnv(cwd: string, files = [".env.local", ".env"]) {
       const match = /^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
       if (!match || process.env[match[1]]) continue;
       const value = match[2];
-      process.env[match[1]] = /^(["']).*\1$/.test(value) ? value.slice(1, -1) : value.replace(/\s+#.*$/, "");
+      const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(value);
+      process.env[match[1]] = quoted ? quoted[2] : value.replace(/\s+#.*$/, "");
     }
   }
 }
@@ -111,7 +113,14 @@ async function post(url: string, body: unknown) {
   const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
   let data: any = null;
   try { data = await response.json(); } catch { /* not JSON */ }
-  return { status: response.status, data };
+  return { status: response.status, data, retryAfterMs: parseRetryAfterMs(response.headers.get("Retry-After")) };
+}
+
+/** Seconds from a Retry-After header as milliseconds, or undefined when absent or not a non-negative number. */
+function parseRetryAfterMs(value: string | null): number | undefined {
+  if (value === null || value.trim() === "") return undefined;
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
 }
 
 /** Browser sign-in for the terminal. Never prints or logs the key; it is written only to the env file. */
@@ -149,7 +158,7 @@ export async function runLogin(options: LoginOptions = {}): Promise<LoginResult>
     await sleep(waitMs);
     let polled;
     try { polled = await post(`${host}/api/cli/login/poll`, { deviceCode }); } catch { continue; }
-    if (polled.status === 429) { waitMs = Math.min(waitMs * 2, 15_000); continue; }
+    if (polled.status === 429) { waitMs = Math.min(polled.retryAfterMs ?? waitMs * 2, 15_000); continue; }
     waitMs = interval;
     const status = polled.data?.status;
     if (status === "pending") continue;

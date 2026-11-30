@@ -150,6 +150,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   let costUsd: number | undefined;
   let modelId: string | undefined;
   let systemId: string | undefined;
+  let responseModelId: string | undefined;
   let toolName: string | undefined;
   let spanType: string | undefined;
   let sessionId: string | undefined;
@@ -177,6 +178,9 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
       // GenAI semantic conventions (OpenLLMetry, etc.)
       case "gen_ai.system":
         systemId = val;
+        break;
+      case "gen_ai.response.model":
+        responseModelId = val;
         break;
       case "gen_ai.request.model":
       case "ai.model.id":
@@ -278,7 +282,8 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
     }
   }
 
-  modelId ??= systemId;
+  // The request model wins; the response model (the resolved model version) is next, then the provider name.
+  modelId ??= responseModelId || systemId;
   return { input, output, costUsd, modelId, toolName, spanType, sessionId, endUserId, environment, release, tags, traceName, inputTokens, outputTokens, ttftMs, retryCount, isStreamChunk, streamSequence, streamFinal, payloadFormat, stackTrace, timedOut, timeoutMs, metadata };
 }
 

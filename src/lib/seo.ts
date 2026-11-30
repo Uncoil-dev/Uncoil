@@ -222,3 +222,20 @@ export function kickerForPath(path: string) {
   if (path.startsWith("/changelog")) return "Changelog";
   return "AI agent observability";
 }
+
+const OG_DEFAULT_TITLE = "Every agent run, on the record.";
+const OG_DEFAULT_KICKER = "AI agent observability";
+
+/**
+ * Reads the `/og` query into card text. Blank or whitespace-only values fall back to the defaults so a
+ * link like `/og?title=` never renders an empty card, and overlong text is cut to what the card can hold.
+ */
+export function parseOgParams(params: URLSearchParams) {
+  const clean = (value: string | null, max: number) => (value ?? "").replace(/\s+/g, " ").trim().slice(0, max).trim();
+  return {
+    kind: params.get("kind") ?? "page",
+    title: clean(params.get("title"), 110) || OG_DEFAULT_TITLE,
+    kicker: clean(params.get("kicker"), 48) || OG_DEFAULT_KICKER,
+    sub: clean(params.get("sub"), 90) || undefined,
+  };
+}

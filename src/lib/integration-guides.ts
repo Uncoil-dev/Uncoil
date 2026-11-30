@@ -424,6 +424,67 @@ const reply = await ollama.chat.completions.create({
     ],
   },
   {
+    slug: "lm-studio",
+    name: "LM Studio",
+    title: "Trace local LM Studio models",
+    description: "Add observability to local LM Studio models: trace each call with model, tokens and latency in Uncoil, using LM Studio's OpenAI-compatible server.",
+    answer: "To trace LM Studio with Uncoil, start its local server, point the OpenAI client at http://localhost:1234/v1 and wrap it with the Uncoil SDK. Each local call is recorded with the model, tokens and latency.",
+    captures: ["Local model identifier", "Token counts reported by LM Studio", "Latency per call, including model load time", "Calls grouped into the agent run"],
+    language: "python",
+    code: `import uncoil
+from openai import OpenAI
+
+lmstudio = uncoil.wrap_openai(OpenAI(
+    base_url="http://localhost:1234/v1",
+    api_key="lm-studio",
+))
+
+reply = lmstudio.chat.completions.create(
+    model="your-model-identifier",
+    messages=[{"role": "user", "content": "Hello"}],
+)`,
+    steps: [
+      { title: "Start the local server", body: "Load a model in LM Studio and start the local server from the Developer tab, or from the command line. The OpenAI-compatible API listens on port 1234 by default.", language: "bash", code: `lms server start` },
+      { title: "Install", body: "The OpenAI library talks to LM Studio, so no LM Studio-specific package is needed.", language: "bash", code: `pip install uncoil-sdk openai` },
+      KEY_STEP,
+      { title: "Wrap the client", body: "LM Studio ignores the API key but the library wants one, so any text works. Use the model identifier shown in LM Studio.", language: "python", code: `import uncoil
+from openai import OpenAI
+
+lmstudio = uncoil.wrap_openai(OpenAI(
+    base_url="http://localhost:1234/v1",
+    api_key="lm-studio",
+))
+
+reply = lmstudio.chat.completions.create(
+    model="your-model-identifier",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      { title: "Or in TypeScript", body: "Same endpoint, same wrapper.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const lmstudio = wrapOpenAI(
+  new OpenAI({ baseURL: "http://localhost:1234/v1", apiKey: "lm-studio" }),
+);
+
+const reply = await lmstudio.chat.completions.create({
+  model: "your-model-identifier",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      verify("Your local call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      { title: "Your prompts leave your machine", body: "The model runs locally, but Uncoil is a hosted service, so the prompts and answers you record are sent to it. To keep content out, turn off input and output capture on the wrapper, or use the redaction options in the SDK." },
+      { title: "Local models cost nothing per call", body: "Uncoil only shows a dollar cost when you pass your own rates. For local models you can leave it out, or put in an estimate of your hardware cost per token." },
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("LM Studio"),
+      { q: "Can I run the server on another port?", a: "Yes. Change the port in LM Studio's server settings and use the same address as the base URL in your client." },
+      { q: "Why is my first call so slow?", a: "LM Studio may load the model into memory on the first call. In the trace you will see that first call take much longer than the rest." },
+    ],
+  },
+  {
     slug: "litellm",
     name: "LiteLLM",
     title: "Trace LiteLLM calls and proxy traffic",

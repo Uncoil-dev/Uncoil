@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import test, { beforeEach } from "node:test";
+
+// The route runs unchanged with the real region lookup. Only the three dependencies (Convex over
+// fetch, Tinybird, Redis) are stubbed.
+const stubs: Record<string, string> = {
+  "@/lib/redis-cache": `export const checkRedisHealth = async () => { if (globalThis.__health.redis) throw globalThis.__health.redis; };`,
+  "@/lib/tinybird": `export const checkTinybirdHealth = async () => { if (globalThis.__health.tinybird) throw globalThis.__health.tinybird; };`,
+};
+const srcRoot = new URL("../../../../../", import.meta.url).href;
+const hooks = `
+  const stubs = ${JSON.stringify(stubs)};
+  export async function resolve(specifier, context, next) {
+    if (specifier in stubs) return { url: "data:text/javascript," + encodeURIComponent(stubs[specifier]), shortCircuit: true };
+    if (specifier.startsWith("@/")) return next(${JSON.stringify(srcRoot)} + specifier.slice(2) + ".ts", context);
+    return next(specifier, context);
+  }`;
+register("data:text/javascript," + encodeURIComponent(hooks));
+
+type State = { redis?: Error; tinybird?: Error; convex: { status: number; body: unknown } | Error };
+const g = globalThis as unknown as { __health: State };
+const { GET } = await import("./route.ts");
+
+const originalFetch = globalThis.fetch;
+const originalEnv = { ...process.env };
+
+type Body = { ok: boolean; region: string; dependencies: Record<string, { ok: boolean; latencyMs?: number }> };
+const call = async () => {
+  const response = await GET();
+  return { response, body: (await response.json()) as Body };
+};
+
+beforeEach(() => {
+  process.env.NEXT_PUBLIC_UNCOIL_REGION = "eu";
+  process.env.NEXT_PUBLIC_CONVEX_SITE_URL = "https://convex.example";
+  process.env.INNGEST_EVENT_KEY = "key";
+  g.__health = { convex: { status: 200, body: { ok: true, region: "eu" } } };
+  globalThis.fetch = (async () => {
+    const convex = g.__health.convex;
+    if (convex instanceof Error) throw convex;
+    return new Response(JSON.stringify(convex.body), { status: convex.status });
+  }) as typeof fetch;
+});
+
+test.after(() => {
+  globalThis.fetch = originalFetch;
+  process.env = originalEnv;
+});
+
+test("all dependencies passing reports ok with latencies and no-store caching", async () => {
+  const { response, body } = await call();
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.region, "eu");
+  for (const name of ["convex", "tinybird", "redis"]) {
+    assert.equal(body.dependencies[name].ok, true);
+    assert.equal(typeof body.dependencies[name].latencyMs, "number");
+  }
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+});
+
+test("a Convex health body for the wrong region counts as failed", async () => {
+  g.__health.convex = { status: 200, body: { ok: true, region: "us" } };
+  const { response, body } = await call();
+  assert.equal(response.status, 503);
+  assert.equal(body.dependencies.convex.ok, false);
+  assert.equal(body.dependencies.tinybird.ok, true);
+  assert.equal(body.dependencies.redis.ok, true);
+});
+
+test("a thrown error fails only that dependency", async () => {
+  const failures: Array<[string, () => void]> = [
+    ["convex", () => { g.__health.convex = new Error("down"); }],
+    ["tinybird", () => { g.__health.tinybird = new Error("down"); }],
+    ["redis", () => { g.__health.redis = new Error("down"); }],
+  ];
+  for (const [failing, fail] of failures) {
+    g.__health = { convex: { status: 200, body: { ok: true, region: "eu" } } };
+    fail();
+    const { response, body } = await call();
+    assert.equal(response.status, 503, failing);
+    assert.equal(body.ok, false, failing);
+    for (const name of ["convex", "tinybird", "redis"]) {
+      assert.equal(body.dependencies[name].ok, name !== failing, `${failing} failing, checking ${name}`);
+    }
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+  }
+});

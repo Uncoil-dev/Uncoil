@@ -100,6 +100,15 @@ describe("steps", () => {
     expect(other?.parentSpanId).toBeUndefined();
   });
 
+  it("does not label a step under another run with the active trace name", async () => {
+    const client = new Recorder();
+    await span("outer", () => span("other-run", () => span("inner", () => undefined, { client }), { client, runId: "run-b" }), { client, runId: "run-a", root: true });
+    const traceNames = Object.fromEntries(client.sent.map((s) => [s.toolName, s.traceName]));
+    expect(traceNames.outer).toBe("outer");
+    expect(traceNames["other-run"]).not.toBe("outer");
+    expect(traceNames.inner).not.toBe("outer");
+  });
+
   it("observe records arguments and result", async () => {
     const client = new Recorder();
     const fetchDoc = observe(async function fetchDoc(url: string) { return { url }; }, { type: "tool", client });

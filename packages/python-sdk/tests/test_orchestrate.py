@@ -420,3 +420,13 @@ class TestLatencyBudgetExceeded:
 
     def test_not_retryable(self):
         assert _is_retryable_error(LatencyBudgetExceeded("timeout"), ["timeout"]) is False
+
+
+class TestRunWithTimeout:
+    def test_timed_call_sees_the_callers_run_context(self):
+        token = uncoil._current_run.set("run-from-caller")
+        try:
+            seen = uncoil._run_with_timeout(lambda _t: uncoil._current_run.get(), 1000)
+        finally:
+            uncoil._current_run.reset(token)
+        assert seen == "run-from-caller"

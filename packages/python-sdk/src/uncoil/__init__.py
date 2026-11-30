@@ -299,7 +299,8 @@ def _run_with_timeout(
         except Exception as e:
             exception[0] = e
 
-    future = _EXECUTOR.submit(target)
+    # Pool threads do not inherit the caller's context, so run in a copy of it to keep the current run and step.
+    future = _EXECUTOR.submit(contextvars.copy_context().run, target)
     try:
         future.result(timeout=timeout_ms / 1000)
     except FuturesTimeout:

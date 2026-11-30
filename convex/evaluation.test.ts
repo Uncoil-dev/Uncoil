@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -10,6 +11,10 @@ async function setup() {
   const t = convexTest(schema, modules);
   const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash", apiKeyStatus: "active" }));
   return { t, projectId, owner: t.withIdentity({ subject: "owner", orgId: "org" }), outsider: t.withIdentity({ subject: "outsider", orgId: "other" }) };
+}
+
+async function seedRun(t: Awaited<ReturnType<typeof setup>>["t"], projectId: Id<"projects">, runId: string) {
+  await t.run((ctx) => ctx.db.insert("agentRuns", { runId, status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: "2026-01-01T00:00:00Z", projectId }));
 }
 
 test("scores must match their type and name a trace or span", async () => {
@@ -64,10 +69,22 @@ test("editing an evaluator writes a new version and keeps its kind", async () =>
   await expect(outsider.mutation(api.evaluators.update, base)).rejects.toThrow("access denied");
 });
 
+test("promoting a trace twice reuses the dataset item and keeps other traces separate", async () => {
+  const { t, owner, projectId } = await setup();
+  const datasetId = await owner.mutation(api.evaluation.createDataset, { projectId, name: "golden" });
+  const first = await owner.mutation(api.evaluation.promoteTraceToDataset, { projectId, datasetId, traceId: " t1 ", input: "hello" });
+  expect(await owner.mutation(api.evaluation.promoteTraceToDataset, { projectId, datasetId, traceId: "t1", input: "hello again" })).toEqual(first);
+  const other = await owner.mutation(api.evaluation.promoteTraceToDataset, { projectId, datasetId, traceId: "t2", input: "bye" });
+  expect(other).not.toEqual(first);
+  const items = await t.run((ctx) => ctx.db.query("datasetItems").collect());
+  expect(items.map((item) => item.traceId).sort()).toEqual(["t1", "t2"]);
+});
+
 test("feedback dedupe keys only match within the same project", async () => {
   const { t, owner, projectId } = await setup();
   const otherProjectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash2", apiKeyStatus: "active" }));
   const feedback = { traceId: "t1", kind: "thumb" as const, value: true, dedupeKey: "shared-key" };
+  for (const id of [projectId, otherProjectId]) await seedRun(t, id, "t1");
   const first = await owner.mutation(api.evaluationEngine.recordFeedback, { projectId, ...feedback });
   expect(await owner.mutation(api.evaluationEngine.recordFeedback, { projectId, ...feedback })).toEqual(first);
   const other = await owner.mutation(api.evaluationEngine.recordFeedback, { projectId: otherProjectId, ...feedback });
@@ -83,8 +100,26 @@ test("feedback dedupe keys that differ only by whitespace are one submission", a
   expect(await owner.query(api.evaluation.listScores, { projectId })).toHaveLength(1);
 });
 
+test("feedback only attaches to a run that exists in the same project", async () => {
+  const { t, owner, projectId } = await setup();
+  const otherProjectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash2", apiKeyStatus: "active" }));
+  await seedRun(t, otherProjectId, "foreign-run");
+  const feedback = { projectId, kind: "thumb" as const, value: true };
+  await expect(owner.mutation(api.evaluationEngine.recordFeedback, { ...feedback, traceId: "missing-run" })).rejects.toThrow("Run not found");
+  await expect(owner.mutation(api.evaluationEngine.recordFeedback, { ...feedback, traceId: "foreign-run" })).rejects.toThrow("Run not found");
+  vi.stubEnv("EVALUATION_INTERNAL_SECRET", "s3cret");
+  const apiArgs = { ...feedback, internalSecret: "s3cret" };
+  await expect(t.mutation(api.evaluationEngine.recordApiFeedback, { ...apiArgs, traceId: "foreign-run" })).rejects.toThrow("Run not found");
+  await seedRun(t, projectId, "real-run");
+  await owner.mutation(api.evaluationEngine.recordFeedback, { ...feedback, traceId: "real-run" });
+  await t.mutation(api.evaluationEngine.recordApiFeedback, { ...apiArgs, traceId: "real-run" });
+  expect(await owner.query(api.evaluation.listScores, { projectId })).toHaveLength(2);
+  vi.unstubAllEnvs();
+});
+
 test("dashboard feedback rejects values that do not fit the feedback kind", async () => {
-  const { owner, projectId } = await setup();
+  const { t, owner, projectId } = await setup();
+  await seedRun(t, projectId, "t1");
   const base = { projectId, traceId: "t1" };
   await expect(owner.mutation(api.evaluationEngine.recordFeedback, { ...base, kind: "thumb", value: "up" })).rejects.toThrow("does not match");
   await expect(owner.mutation(api.evaluationEngine.recordFeedback, { ...base, kind: "star", value: Number.NaN })).rejects.toThrow("does not match");

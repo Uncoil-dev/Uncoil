@@ -24,7 +24,7 @@ process.env.CLICKHOUSE_URL = "https://ch.example.test/";
 process.env.CLICKHOUSE_USER = "reader";
 process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 
-const { sqlString, IS_ERROR, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, resolveTraceFlowFilters, listTraces } =
+const { sqlString, IS_ERROR, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings } =
   await import("./tinybird.ts");
 
 import { groupTraceTopics } from "./trace-topics.ts";
@@ -212,4 +212,18 @@ test("a topic is flagged as sampled only when more traces matched than were read
   const whole = await resolveTraceFlowFilters("p-sample", { fromMs: 0, toMs: 60_000, topic });
   assert.equal(whole.topicSampled, false);
   assert.equal((await listTraces("p-sample", whole)).sampled, false);
+});
+
+test("cost and savings queries escape the project id and clamp the day window", async () => {
+  const queries = [getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings];
+  for (const query of queries) {
+    calls.length = 0;
+    await query("p' OR 1=1 --\\", Number.NaN);
+    const sql = String(calls[0].init.body ?? decodeURIComponent(calls[0].url));
+    assert.ok(sql.includes("projectId = 'p'' OR 1=1 --\\\\'"), `${query.name} escapes projectId`);
+    assert.ok(sql.includes("INTERVAL 30 DAY"), `${query.name} falls back to 30 days for NaN`);
+    calls.length = 0;
+    await query("p", 100000);
+    assert.ok(String(calls[0].init.body ?? decodeURIComponent(calls[0].url)).includes("INTERVAL 365 DAY"), `${query.name} caps the window`);
+  }
 });

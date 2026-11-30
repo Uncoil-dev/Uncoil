@@ -22,6 +22,11 @@ export const plans: readonly Plan[] = [
   { id: "team", name: "Team", monthly: 39, spanLimit: 2_000_000, spans: "2m", retention: "90 days", members: "20", projects: "Unlimited", line: "For teams running agents in prod.", features: ["Release gates", "Collaboration + reviews", "Priority support"] },
 ];
 
+/** Pricing page title; the free span allowance comes from the Free plan. */
+export function pricingPageTitle() {
+  return `Pricing: ${plans[0].spanLimit.toLocaleString("en-US")} free spans a month`;
+}
+
 export const ANNUAL_DISCOUNT = 0.2;
 
 // Annual prices are the 20% discount rounded down to whole dollars a month ($19 -> $15, $39 -> $31).

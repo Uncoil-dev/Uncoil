@@ -40,3 +40,10 @@ test("the use case page emits one breadcrumb trail ending at the use case title"
   assert.match(page, /name: page\.title, path: `\/use-cases\/\$\{slug\}`/);
   assert.match(page, /application\/ld\+json/);
 });
+
+test("use case descriptions already fit the 110 to 160 character search snippet range", () => {
+  for (const [slug, page] of entries) {
+    assert.ok(page.description.length >= 110 && page.description.length <= 160, `${slug} description is ${page.description.length} characters`);
+    assert.match(page.description, /[.!?]$/, `${slug} description should end as a sentence`);
+  }
+});

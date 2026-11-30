@@ -22,6 +22,10 @@ export function legacyRunQuery(raw: RawQuery): string {
       out.set("dir", "desc");
     } else if (key === "model") {
       out.set("modelId", value);
+    } else if (key === "session") {
+      out.set("sessionId", value);
+    } else if (key === "limit") {
+      out.set("pageSize", value);
     } else {
       out.set(key, value);
     }

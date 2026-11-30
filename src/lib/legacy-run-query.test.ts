@@ -32,6 +32,10 @@ describe("legacyRunQuery", () => {
     expect(legacyRunQuery({ model: "gpt-5" })).toBe("modelId=gpt-5");
   });
 
+  it("renames session to sessionId and limit to pageSize", () => {
+    expect(legacyRunQuery({ session: "s_1", limit: "25" })).toBe("sessionId=s_1&pageSize=25");
+  });
+
   it("keeps keys Tracing already understands", () => {
     expect(legacyRunQuery({ q: "timeout", trace: "run_1" })).toBe("q=timeout&trace=run_1");
   });

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { glossaryTerms } from "./glossary";
+import { getPublicDocs } from "./markdoc-docs";
+import { productFeatureSlugs } from "./product-features";
+import { getUseCase } from "./use-cases";
 
 describe("glossaryTerms", () => {
   it("is non-empty and includes core and merged group terms", () => {
@@ -47,6 +50,23 @@ describe("glossaryTerms", () => {
       if (!t.link) continue;
       expect(t.link.href, t.slug).toMatch(/^\//);
       expect(t.link.label.trim(), t.slug).not.toBe("");
+    }
+  });
+
+  it("links only to pages that exist", () => {
+    const docs = new Set(getPublicDocs().map((d) => d.slug));
+    const features = new Set<string>(productFeatureSlugs);
+    const staticPages = new Set(["/pricing", "/security"]);
+    for (const t of glossaryTerms) {
+      if (!t.link) continue;
+      const [, section, slug] = t.link.href.split("/");
+      const ok =
+        section === "docs" ? docs.has(slug)
+        : section === "product" ? features.has(slug)
+        : section === "use-cases" ? Boolean(getUseCase(slug))
+        : section === "blog" ? Boolean(slug)
+        : staticPages.has(t.link.href);
+      expect(ok, `${t.slug} -> ${t.link.href}`).toBe(true);
     }
   });
 });

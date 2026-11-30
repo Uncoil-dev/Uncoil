@@ -1,5 +1,15 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { probeFailureMessage } from "./connection-check";
+import { ConnectionCheck, probeFailureMessage } from "./connection-check";
+
+describe("ConnectionCheck", () => {
+  // A live region is only read out reliably when it is on the page before its text changes.
+  it("has a status region for the test span result before any span is sent", () => {
+    const html = renderToStaticMarkup(createElement(ConnectionCheck, { apiKey: "", projectReady: "pass", elapsed: 0, probeState: "idle", onProbeState: () => {} }));
+    expect(html).toMatch(/role="status"/);
+  });
+});
 
 describe("probeFailureMessage", () => {
   it("tells people to copy the key again or make a new one on 401", () => {

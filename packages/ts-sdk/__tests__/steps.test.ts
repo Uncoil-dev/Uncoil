@@ -92,6 +92,14 @@ describe("steps", () => {
     }
   });
 
+  it("does not link a step to a parent from a different run", async () => {
+    const client = new Recorder();
+    await span("outer", () => span("other-run", () => undefined, { client, runId: "run-b" }), { client, runId: "run-a", root: true });
+    const other = client.sent.find((s) => s.toolName === "other-run");
+    expect(other).toMatchObject({ runId: "run-b" });
+    expect(other?.parentSpanId).toBeUndefined();
+  });
+
   it("observe records arguments and result", async () => {
     const client = new Recorder();
     const fetchDoc = observe(async function fetchDoc(url: string) { return { url }; }, { type: "tool", client });

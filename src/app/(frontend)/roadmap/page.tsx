@@ -1,4 +1,4 @@
-import { pageMetadata } from "@/lib/seo";
+import { breadcrumbJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
 import { PageHeader } from "@/components/marketing/page-header";
 import { ClosingBand, DarkBand, Eyebrow, HeaderAction, SectionTitle , StatStrip } from "@/components/marketing/company/blocks";
 import { RoadmapTrack } from "@/components/marketing/company/roadmap-track";
@@ -15,6 +15,7 @@ const sections = [
 export default function RoadmapPage() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Roadmap", path: "/roadmap" }])) }} />
       <PageHeader
         eyebrow="Trajectory / 2026 onward"
         title="The work, with its uncertainty intact."

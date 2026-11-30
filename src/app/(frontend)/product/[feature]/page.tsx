@@ -201,14 +201,14 @@ const productFeatures = {
     ],
     workflow: [
       { title: "Measure the baseline", body: "Use traces and cost analysis to understand ordinary and worst-case execution before selecting limits." },
-      { title: "Observe the proposed policy", body: "Record what would have been blocked or rerouted without changing live behavior." },
+      { title: "Observe the proposed policy", body: "Run the policy in observe mode: retries and fallbacks apply as configured and every attempt is recorded, while cost ceilings and the latency budget are not enforced." },
       { title: "Enforce and monitor", body: "Enable enforcement deliberately and watch fallback cost, retries, latency, and failures after release." },
     ],
     visual: "control",
     related: ["cost-dashboard", "failures"],
     faq: [
       { q: "What is runtime control for AI agents?", a: "Runtime control lets teams set explicit execution policy, such as cost ceilings, latency budgets, model fallback chains, and retry behavior, instead of hardcoding those limits into application code." },
-      { q: "What is observe mode versus enforce mode?", a: "Observe mode records what a policy would have blocked or rerouted without changing live behavior. Enforce mode actively applies the policy once its thresholds are validated." },
+      { q: "What is observe mode versus enforce mode?", a: "Observe mode applies your retry policy and fallback chain and records each attempt in the trace, but it does not stop calls at a cost ceiling or abort them at the latency budget. Enforce mode applies those limits too, so switch to it once the recorded numbers look right." },
       { q: "How do I set a cost ceiling for an AI agent?", a: "Define a positive per-run and daily spend limit based on baseline traces, run it in observe mode first, then enable enforcement once the limit reflects real production behavior." },
       { q: "What is a model fallback chain?", a: "A fallback chain is an ordered list of model identifiers used for recovery when a primary model call fails or times out, rather than relying on implicit provider behavior." },
       { q: "How do I set a retry policy for LLM calls?", a: "Configure attempt count, initial backoff, backoff multiplier, and which error classes are retryable, then monitor retry and fallback cost after enabling the policy." },

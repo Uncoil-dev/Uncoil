@@ -1,5 +1,5 @@
 import pytest
-from uncoil import UncoilClient
+from uncoil import UncoilClient, UncoilError
 
 KEY = "uncoil_sk_live_eu_abcdefghijklmnop"
 PROMPT = {"name": "greeting", "version": 3, "template": "Hello {{name}}"}
@@ -71,8 +71,12 @@ def test_error_response_returns_the_fallback(server, clock, status):
 @pytest.mark.parametrize("status", [404, 500])
 def test_error_response_without_fallback_raises(server, clock, status):
     server["responses"] = [FakeResponse(status)]
-    with pytest.raises(RuntimeError, match=str(status)):
-        make_client().get_prompt("greeting")
+    with pytest.raises(UncoilError) as raised:
+        make_client().get_prompt("greeting", environment="staging")
+    error = raised.value
+    assert error.code == ("prompt_not_found" if status == 404 else "prompt_failed")
+    assert error.status == status
+    assert "greeting" in error.hint and "staging" in error.hint
 
 
 def test_request_sends_environment_as_a_query_parameter(server, clock):

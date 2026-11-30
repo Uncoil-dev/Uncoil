@@ -138,7 +138,7 @@ deployed = client.get_prompt("support-agent", "production")
 client.ingest(spanType="llm", input=question, output=answer, promptVersionId=deployed["version"]["id"])
 ```
 
-Prompt responses are cached for 60 seconds by default. Use `cache_ttl_seconds=0` or provide a `fallback` for development and guaranteed-availability behavior.
+Prompt responses are cached for 60 seconds by default. Use `cache_ttl_seconds=0` or provide a `fallback` for development and guaranteed-availability behavior. When a prompt cannot be resolved and there is no cached copy or fallback, `get_prompt` raises `UncoilError` with `code` (`prompt_not_found` for a 404, `prompt_failed` otherwise), `status` and a `hint`.
 
 ## License
 

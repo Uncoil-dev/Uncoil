@@ -604,7 +604,11 @@ class UncoilClient:
         try:
             response = (self._http.get if self._http else _requests_fallback.get)(f"{self.host}/api/prompts/{name}", headers={"Authorization": f"Bearer {self.api_key}"}, params={"environment": environment}, timeout=10)
             if response.status_code >= 400:
-                raise RuntimeError(f"Prompt resolution failed ({response.status_code}): {response.text[:300]}. Check that a prompt named {name!r} with the label {environment!r} exists on the Prompts page.")
+                status = response.status_code
+                where = f"{name!r} with the label {environment!r}"
+                if status == 404:
+                    raise UncoilError("prompt_not_found", f"Prompt {name!r} has no version deployed to {environment!r} (404).", f"Check that a prompt named {name!r} with the label {environment!r} exists on the Prompts page.", status)
+                raise UncoilError("prompt_failed", f"Prompt resolution failed ({status}): {response.text[:300]}.", f"Try again shortly; if it keeps happening, check that a prompt named {where} exists and check the status page.", status)
             value = response.json()
             self._prompt_cache[key] = {"value": value, "expires_at": now + cache_ttl_seconds}
             return value

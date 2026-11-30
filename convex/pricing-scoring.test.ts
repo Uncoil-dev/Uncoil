@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, resolveCostUsd, type ModelPrice } from "./modelPricing.ts";
+import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, parsePriceInput, resolveCostUsd, type ModelPrice } from "./modelPricing.ts";
 import { DEFAULT_JUDGE_MODEL, MAX_DAILY_LIMIT, checkTrigger, estimatedGradeCost, judgeCost, judgeModel, startOfUtcDay, stepMatches, type RuleTrigger } from "./autoScoring.ts";
 
 const price = (pattern: string, inputPerM = 1, outputPerM = 2): ModelPrice => ({ pattern, inputPerM, outputPerM });
@@ -21,6 +21,14 @@ test("checkPrices rejects bad lists", () => {
   assert.match(checkPrices([{ ...price("a"), note: "n".repeat(201) }]) ?? "", /200/);
   const many = Array.from({ length: 51 }, (_, i) => price(`m${i}`));
   assert.match(checkPrices(many) ?? "", /at most 50/);
+});
+
+test("a blank price field is flagged instead of being saved as free", () => {
+  assert.ok(Number.isNaN(parsePriceInput("")));
+  assert.ok(Number.isNaN(parsePriceInput("   ")));
+  assert.equal(parsePriceInput(" 0.15 "), 0.15);
+  assert.equal(parsePriceInput("0"), 0);
+  assert.match(checkPrices([price("a", parsePriceInput(""), 1)]) ?? "", /between 0/);
 });
 
 test("findPrice picks the longest matching prefix, case-insensitively", () => {

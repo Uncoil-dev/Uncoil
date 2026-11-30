@@ -26,14 +26,13 @@ const docLastModified = (lastUpdated?: string) => {
   const date = new Date(lastUpdated ?? "");
   return Number.isNaN(date.getTime()) ? SITE_REVIEWED : date;
 };
-const INTERNAL_POSTS = new Set(["how-to-write-uncoil-blog-posts"]);
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = "https://www.uncoil.dev";
 
   const posts = await getPublishedPosts();
   const comparedPosts = new Set(comparisons.map((c) => c.post).filter(Boolean));
-  const blogPosts = posts.filter((post) => post.slug && !INTERNAL_POSTS.has(post.slug) && !comparedPosts.has(post.slug)).map((post) => ({
+  const blogPosts = posts.filter((post) => post.slug && !comparedPosts.has(post.slug)).map((post) => ({
     url: `${baseUrl}/blog/${post.slug}`,
     lastModified: new Date(getPostDate(post)),
     changeFrequency: "weekly" as const,

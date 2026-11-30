@@ -28,13 +28,11 @@ export const revalidate = 60;
 // Each "X vs Uncoil" post has a matching /compare page that now carries the full article, so the post points search engines there.
 const comparePageFor = (slug: string) => comparisons.find((c) => c.post === slug)?.slug;
 const canonicalPath = (slug: string) => { const compare = comparePageFor(slug); return compare ? `/compare/${compare}` : `/blog/${slug}`; };
-// Workflow notes for contributors, not reader-facing content.
-const internalPosts = new Set(["how-to-write-uncoil-blog-posts"]);
 export const dynamicParams = false;
 
 export async function generateStaticParams() {
   const posts = await getPublishedPosts();
-  return posts.filter((post) => post.slug && !internalPosts.has(post.slug)).map((post) => ({ slug: post.slug! }));
+  return posts.filter((post) => post.slug).map((post) => ({ slug: post.slug! }));
 }
 
 export async function generateMetadata({
@@ -75,7 +73,6 @@ export async function generateMetadata({
     alternates: {
       canonical,
     },
-    robots: { index: !internalPosts.has(slug), follow: true },
   };
 }
 
@@ -134,7 +131,7 @@ export default async function BlogPostPage({
 }) {
   const { slug } = await params;
   const post = await getPublishedPost(slug);
-  if (!post || internalPosts.has(slug)) notFound();
+  if (!post) notFound();
 
   const categories = post.categories;
   const tags = post.tags;

@@ -118,3 +118,10 @@ test("security.txt lists a contact, a future expiry and the canonical URL", () =
   assert.ok(Date.parse(expires) > Date.now(), "Expires must be in the future");
   assert.match(file, /^Canonical: https:\/\/www\.uncoil\.dev\/\.well-known\/security\.txt$/m);
 });
+
+test("integrations page lists LangGraph and makes no claims the SDKs cannot back", () => {
+  const page = read(`${app}/integrations/page.tsx`);
+  assert.match(page, /name: "LangGraph"/);
+  assert.doesNotMatch(page, /OTel callback handler/);
+  assert.doesNotMatch(page, /name: "PagerDuty"/);
+});

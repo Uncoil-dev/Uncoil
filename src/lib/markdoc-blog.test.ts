@@ -233,7 +233,7 @@ test("invalid frontmatter fails with the source filename", () => {
   });
 });
 
-test("an unparseable updatedAt fails with the source filename", () => {
+test("an unparsable updatedAt fails with the source filename", () => {
   const source = firstPost.replace("draft: false", "draft: false\nupdatedAt: last tuesday");
   withContentDirectory({ "stale.mdoc": source }, (directory) => {
     assert.throws(

@@ -356,7 +356,7 @@ export function ControlStage({ p, active }: StageProps) {
           <p className="mt-2 font-mono text-[11px] uppercase leading-5 tracking-[0.08em]">large model → fast model → stop</p>
         </div>
       </div>
-      <p className="mt-4 text-sm leading-6 text-black/65">{enforce ? "Enforcement is on. Runs that would cross the ceiling stop at it." : active === 1 ? "Observe mode changes nothing. It records what the policy would have done." : "Look at ordinary and worst-case runs before you pick a number."}</p>
+      <p className="mt-4 text-sm leading-6 text-black/65">{enforce ? "Enforcement is on. Runs that would cross the ceiling stop at it." : active === 1 ? "Observe mode does not stop runs at the ceiling or the latency budget. Retries and fallbacks still run and are recorded." : "Look at ordinary and worst-case runs before you pick a number."}</p>
     </div>
   );
 }

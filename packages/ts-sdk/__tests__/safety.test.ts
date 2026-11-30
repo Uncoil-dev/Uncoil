@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { UncoilClient, UncoilError, buildRedactor, sampleBucket, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
+import { UncoilClient, UncoilError, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 let sent: any[] = [];
@@ -27,6 +27,18 @@ describe("clear errors", () => {
     const seen: UncoilError[] = [];
     new UncoilClient({ apiKey: "sk-openai-123", onError: (e) => seen.push(e) });
     expect(seen[0].code).toBe("odd_key");
+  });
+  it.each(["uncoil_sk_test_abc", " uncoil_live_abc"])("names the uncoil_sk_live_ prefix for %j without logging the key", (key) => {
+    const seen: UncoilError[] = [];
+    new UncoilClient({ apiKey: key, onError: (e) => seen.push(e) });
+    expect(seen.map((e) => e.code)).toEqual(["odd_key"]);
+    expect(seen[0].message).toContain("uncoil_sk_live_");
+    expect(`${seen[0].message} ${seen[0].hint}`).not.toContain(key.trim());
+  });
+  it("accepts a padded live key", () => {
+    const seen: UncoilError[] = [];
+    new UncoilClient({ apiKey: `  ${KEY}\n`, onError: (e) => seen.push(e) });
+    expect(seen).toEqual([]);
   });
   it("rejects a bad sample rate and bad host", () => {
     expect(() => new UncoilClient({ apiKey: KEY, sampleRate: 2 })).toThrow(/0 to 1/);
@@ -66,6 +78,32 @@ describe("clear errors", () => {
     expect(seen[0].status).toBe(413);
     expect(seen[0].hint).toMatch(/captureContent: false/);
     expect(seen[0].message).not.toMatch(/Update the SDK/);
+  });
+  it("prints the fix next to the message when no onError handler is set", async () => {
+    mockFetch(413);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const client = new UncoilClient({ apiKey: KEY });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain("too large");
+    expect(String(warn.mock.calls[0][0])).toContain("captureContent: false");
+  });
+  it("stops sending until Retry-After has passed after a 429", async () => {
+    const calls = vi.fn(async () => Response.json({ error: "Ingestion rate limit exceeded.", code: "rate_limit_exceeded", retryAfterSeconds: 30 }, { status: 429, headers: { "Retry-After": "30" } }));
+    vi.stubGlobal("fetch", calls);
+    const now = vi.spyOn(Date, "now");
+    now.mockReturnValue(1_000_000);
+    const client = new UncoilClient({ apiKey: KEY, onError: () => {} });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    expect(calls).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(1_031_000);
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    expect(calls).toHaveBeenCalledTimes(2);
   });
   it("explains a paused key and how to replace it", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "This API key was paused.", code: "key_paused" }, { status: 403 })));
@@ -124,6 +162,13 @@ describe("clear errors", () => {
       expect(seen).toHaveLength(0);
     }
   });
+  it("flush(Infinity) waits for a slow send instead of giving up at once", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { await new Promise((r) => setTimeout(r, 50)); return new Response("{}", { status: 200 }); }));
+    const client = new UncoilClient({ apiKey: KEY });
+    await client.ingest({ spanType: "llm_call", runId: "r" });
+    expect(await client.flush(Number.POSITIVE_INFINITY)).toBe(true);
+  });
+
   it("reports an unreachable network without throwing", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
     const seen: UncoilError[] = [];
@@ -169,6 +214,25 @@ describe("sampling", () => {
     expect(sent).toHaveLength(0);
     await new UncoilClient({ apiKey: KEY }).ingest({ spanType: "llm_call", runId: "x" });
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("in-flight limit", () => {
+  it("drops spans beyond the limit once and sends again after sends finish", async () => {
+    const release: Array<() => void> = [];
+    const calls = vi.fn(() => new Promise<Response>((resolve) => { release.push(() => resolve(new Response("{}", { status: 200 }))); }));
+    vi.stubGlobal("fetch", calls);
+    const seen: UncoilError[] = [];
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
+    for (let i = 0; i < MAX_IN_FLIGHT_SPANS + 5; i++) await client.ingest({ spanType: "llm_call", runId: "r" });
+    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS);
+    expect(seen.map((e) => e.code)).toEqual(["queue_full"]);
+    release.forEach((r) => r());
+    expect(await client.flush()).toBe(true);
+    await client.ingest({ spanType: "llm_call", runId: "r" });
+    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS + 1);
+    release.forEach((r) => r());
+    expect(await client.flush()).toBe(true);
   });
 });
 
@@ -259,6 +323,22 @@ describe("framework helpers", () => {
     expect(sent.find((s) => s.output === "nested")).toMatchObject({ inputTokens: 8, outputTokens: 3 });
     expect(sent.find((s) => s.output === "s")).toMatchObject({ inputTokens: 8, outputTokens: 3 });
   });
+  it("keeps cache and reasoning token details without changing the totals", async () => {
+    mockFetch();
+    const mw = uncoilMiddleware({ client: new UncoilClient({ apiKey: KEY }) });
+    const model = { provider: "anthropic.messages", modelId: "claude-test" };
+    const v6 = { inputTokens: { total: 100, noCache: 20, cacheRead: 70, cacheWrite: 10 }, outputTokens: { total: 9, text: 4, reasoning: 5 } };
+    const v5 = { inputTokens: 40, outputTokens: 6, cachedInputTokens: 25, reasoningTokens: 2 };
+    await mw.wrapGenerate({ model, params: {}, doGenerate: async () => ({ content: [{ type: "text", text: "v6" }], usage: v6, finishReason: "stop" }) });
+    await mw.wrapGenerate({ model, params: {}, doGenerate: async () => ({ content: [{ type: "text", text: "v5" }], usage: v5, finishReason: "stop" }) });
+    await flush();
+    const six = sent.find((s) => s.output === "v6");
+    expect(six).toMatchObject({ inputTokens: 100, outputTokens: 9 });
+    expect(six.metadata.usage).toMatchObject({ input_token_details: { cache_read: 70, cache_write: 10 }, output_token_details: { reasoning: 5 } });
+    const five = sent.find((s) => s.output === "v5");
+    expect(five).toMatchObject({ inputTokens: 40, outputTokens: 6 });
+    expect(five.metadata.usage).toMatchObject({ input_token_details: { cache_read: 25 }, output_token_details: { reasoning: 2 } });
+  });
 });
 
 describe("flush", () => {
@@ -287,6 +367,15 @@ describe("flush", () => {
     await flushAll();
     expect(done).toEqual(["run_end"]);
   });
+  it("also waits for spans sent while the flush is already waiting", async () => {
+    const done = slowFetch(30);
+    const client = new UncoilClient({ apiKey: KEY });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    const flushed = client.flush();
+    setTimeout(() => { void client.ingest({ spanType: "run_end", runId: "r1" }); }, 10);
+    await expect(flushed).resolves.toBe(true);
+    expect(done).toEqual(["llm_call", "run_end"]);
+  });
   it("gives up after the timeout when a send hangs", async () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
     const client = new UncoilClient({ apiKey: KEY });
@@ -304,6 +393,15 @@ describe("templates", () => {
   });
 });
 
+describe("package README", () => {
+  it("passes only real span types to client.ingest", () => {
+    const readme = readFileSync(join(__dirname, "..", "README.md"), "utf8");
+    const used = [...readme.matchAll(/ingest\(\{\s*spanType:\s*["'](\w+)["']/g)].map((match) => match[1]);
+    expect(used.length).toBeGreaterThan(0);
+    expect(used.filter((type) => !["llm_call", "tool_call", "decision", "run_end", "error"].includes(type))).toEqual([]);
+  });
+});
+
 describe("unserialisable metadata", () => {
   it("still sends the span when metadata holds a BigInt or a circular object", async () => {
     mockFetch();
@@ -315,5 +413,17 @@ describe("unserialisable metadata", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0].metadata.rows).toBe("12");
     expect(sent[0].metadata.loop).toEqual({ name: "loop", self: "[Circular]" });
+  });
+
+  it("cuts a metadata value over the payload cap so the span stays under the server limit", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY });
+    await client.ingest({ spanType: "tool_call", runId: "r-big", metadata: { page: "x".repeat(2_000_000), rows: Array.from({ length: 50_000 }, (_, i) => i), small: "ok" } });
+    await flush();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].metadata.page).toMatch(/\[truncated 1990000 chars\]$/);
+    expect(typeof sent[0].metadata.rows).toBe("string");
+    expect(sent[0].metadata.small).toBe("ok");
+    expect(JSON.stringify(sent[0]).length).toBeLessThan(100_000);
   });
 });

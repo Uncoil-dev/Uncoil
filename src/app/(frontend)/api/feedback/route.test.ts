@@ -22,6 +22,15 @@ test("a missing required field is named in the error", async () => {
   expect(mutation).not.toHaveBeenCalled();
 });
 
+test("a body that is not a JSON object is rejected instead of failing", async () => {
+  for (const body of [null, 5, "text", [1]]) {
+    const response = await send(body);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "Request body must be a JSON object" });
+  }
+  expect(mutation).not.toHaveBeenCalled();
+});
+
 test("objects, arrays and null are rejected as feedback values", async () => {
   for (const value of [{ score: 1 }, [1], null]) {
     const response = await send({ ...valid, value });

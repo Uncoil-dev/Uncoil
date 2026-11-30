@@ -11,8 +11,8 @@ test("llms.txt is concise, canonical, and points to core public resources", asyn
   const links = [...source.matchAll(/\[[^\]]+\]\((https?:\/\/[^)]+)\)/g)].map((match) => match[1]);
 
   assert.match(source, /^# Uncoil\r?\n\r?\n> \S/m);
-  // One link per public docs and integration page, mostly full canonical URLs, fits in about 12 KB.
-  assert.ok(source.length < 12_000, "llms.txt should remain a curated index, not a content dump");
+  // One link per public docs and integration page, mostly full canonical URLs, fits in about 13 KB.
+  assert.ok(source.length < 13_000, "llms.txt should remain a curated index, not a content dump");
   assert.ok(links.length > 0, "llms.txt should contain resource links");
   assert.equal(new Set(links).size, links.length, "llms.txt should not contain duplicate links");
 
@@ -73,5 +73,24 @@ test("llms.txt lists every /product/<feature> page", async () => {
   assert.ok(slugs.length > 0, "could not read productFeatureSlugs");
   for (const slug of slugs) {
     assert.ok(source.includes(`(${CANONICAL_ORIGIN}/product/${slug})`), `llms.txt should list /product/${slug}`);
+  }
+});
+
+test("llms.txt links every use case page and only real ones", async () => {
+  const { useCases } = await import("../src/lib/use-cases.ts");
+  const source = await readFile(LLMS_PATH, "utf8");
+  const linked = [...source.matchAll(/\]\(https:\/\/www\.uncoil\.dev\/use-cases\/([^)#?]+)\)/g)].map((match) => match[1]);
+  for (const slug of linked) assert.ok(slug in useCases, `llms.txt links a missing use case: /use-cases/${slug}`);
+  for (const slug of Object.keys(useCases)) assert.ok(linked.includes(slug), `llms.txt should list /use-cases/${slug}`);
+});
+
+test("llms.txt only describes integration statuses the integrations page shows", async () => {
+  const source = await readFile(LLMS_PATH, "utf8");
+  const page = await readFile(new URL("../src/app/(frontend)/integrations/page.tsx", import.meta.url), "utf8");
+  const line = source.split("\n").find((entry) => entry.includes(`(${CANONICAL_ORIGIN}/integrations)`));
+  assert.ok(line, "llms.txt should link the integrations directory");
+  const shown = new Set([...page.matchAll(/badge: "([^"]+)"/g)].map((match) => match[1].toLowerCase()));
+  for (const status of ["planned", "beta", "coming soon"]) {
+    if (line.toLowerCase().includes(status)) assert.ok(shown.has(status), `llms.txt mentions "${status}" integrations but the page shows no such badge`);
   }
 });

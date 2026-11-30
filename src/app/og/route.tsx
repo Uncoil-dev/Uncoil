@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { ImageResponse } from "next/og";
 import type { NextRequest } from "next/server";
+import { parseOgParams } from "@/lib/seo";
 
 const SIZE = { width: 1200, height: 630 };
 const INK = "#090909";
@@ -58,11 +59,7 @@ function titleSize(title: string, kind: string) {
 }
 
 export async function GET(request: NextRequest) {
-  const params = request.nextUrl.searchParams;
-  const kind = params.get("kind") ?? "page";
-  const title = (params.get("title") ?? "Every agent run, on the record.").slice(0, 110);
-  const kicker = (params.get("kicker") ?? "AI agent observability").slice(0, 48);
-  const sub = params.get("sub")?.slice(0, 90);
+  const { kind, title, kicker, sub } = parseOgParams(request.nextUrl.searchParams);
   const [pixel, mono] = await Promise.all([pixelFont, monoFont]);
 
   return new ImageResponse(

@@ -259,6 +259,22 @@ describe("framework helpers", () => {
     expect(sent.find((s) => s.output === "nested")).toMatchObject({ inputTokens: 8, outputTokens: 3 });
     expect(sent.find((s) => s.output === "s")).toMatchObject({ inputTokens: 8, outputTokens: 3 });
   });
+  it("keeps cache and reasoning token details without changing the totals", async () => {
+    mockFetch();
+    const mw = uncoilMiddleware({ client: new UncoilClient({ apiKey: KEY }) });
+    const model = { provider: "anthropic.messages", modelId: "claude-test" };
+    const v6 = { inputTokens: { total: 100, noCache: 20, cacheRead: 70, cacheWrite: 10 }, outputTokens: { total: 9, text: 4, reasoning: 5 } };
+    const v5 = { inputTokens: 40, outputTokens: 6, cachedInputTokens: 25, reasoningTokens: 2 };
+    await mw.wrapGenerate({ model, params: {}, doGenerate: async () => ({ content: [{ type: "text", text: "v6" }], usage: v6, finishReason: "stop" }) });
+    await mw.wrapGenerate({ model, params: {}, doGenerate: async () => ({ content: [{ type: "text", text: "v5" }], usage: v5, finishReason: "stop" }) });
+    await flush();
+    const six = sent.find((s) => s.output === "v6");
+    expect(six).toMatchObject({ inputTokens: 100, outputTokens: 9 });
+    expect(six.metadata.usage).toMatchObject({ input_token_details: { cache_read: 70, cache_write: 10 }, output_token_details: { reasoning: 5 } });
+    const five = sent.find((s) => s.output === "v5");
+    expect(five).toMatchObject({ inputTokens: 40, outputTokens: 6 });
+    expect(five.metadata.usage).toMatchObject({ input_token_details: { cache_read: 25 }, output_token_details: { reasoning: 2 } });
+  });
 });
 
 describe("flush", () => {

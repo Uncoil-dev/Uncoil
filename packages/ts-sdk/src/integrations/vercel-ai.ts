@@ -5,10 +5,21 @@ type Value = Record<string, any>; // The AI SDK changes its result shapes betwee
 // AI SDK v6+ models report each count as an object ({ total, ... }); older versions report a number.
 const countOf = (value: unknown) => (value && typeof value === "object" ? (value as Value).total : value);
 
+// Cache and reasoning breakdowns go under input_token_details / output_token_details (the LangChain shape) so they reach
+// span metadata without being added to the totals a second time: the AI SDK totals already include them.
 function usageOf(usage: Value = {}) {
+  const nested = (value: unknown, key: string) => (value && typeof value === "object" ? (value as Value)[key] : undefined);
+  const present = (details: Value) => Object.fromEntries(Object.entries(details).filter(([, count]) => typeof count === "number"));
+  const input = present({
+    cache_read: nested(usage.inputTokens, "cacheRead") ?? usage.cachedInputTokens,
+    cache_write: nested(usage.inputTokens, "cacheWrite"),
+  });
+  const output = present({ reasoning: nested(usage.outputTokens, "reasoning") ?? usage.reasoningTokens });
   return {
     input_tokens: countOf(usage.inputTokens) ?? usage.promptTokens ?? 0,
     output_tokens: countOf(usage.outputTokens) ?? usage.completionTokens ?? 0,
+    ...(Object.keys(input).length ? { input_token_details: input } : {}),
+    ...(Object.keys(output).length ? { output_token_details: output } : {}),
   };
 }
 

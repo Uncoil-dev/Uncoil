@@ -114,3 +114,12 @@ export function getWrongRegion(apiKey: string, deploymentRegion = getDeploymentR
 export function getRegionKeyNote(region: UncoilRegion = getUncoilRegion()) {
   return `Your key is bound to Uncoil ${region.name} (${region.infrastructure}, ${region.location}).`;
 }
+
+/** Stat-strip entries for the status page, derived from the regions the board actually probes. */
+export function getStatusRegionSummary(): [[string, string], [string, string]] {
+  const regions = getAvailableRegions();
+  return [
+    [String(regions.length), regions.length === 1 ? "Regional probe, live" : "Regional probes, live"],
+    [regions.map((region) => region.shortName).join(" + "), regions.length === 1 ? "Only region available" : "Regions available"],
+  ];
+}

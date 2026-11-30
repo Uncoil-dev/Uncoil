@@ -5,7 +5,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
 import { escapeHtml, postJson, sendEmail, type DeliveryResult } from "./notify";
-import { slackPayload, webhookPayload, type AlertEvent } from "./alertMessages";
+import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { describeBreach, metricAt, metricSeries } from "./alertMetrics";
 
@@ -16,7 +16,7 @@ const metricValidator = v.union(
   v.literal("minutes_without_runs"),
 );
 
-const SITE = process.env.SITE_URL || "https://www.uncoil.dev";
+const SITE = siteBase(process.env.SITE_URL);
 const MAX_DELIVERIES_PER_RULE = 20;
 const MAX_RULES_PER_PROJECT = 25;
 const MAX_RUNS_SCANNED = 2000;
@@ -38,7 +38,7 @@ export function cleanWebhookUrl(raw: string | undefined) {
   if (!value) return undefined;
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("That webhook link doesn't look right"); }
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
   const privateHost = host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.includes(":") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || !host.includes(".");
   if (url.protocol !== "https:" || privateHost || url.username || url.password) throw new Error("Webhook links must be public https addresses");
   return url.toString();

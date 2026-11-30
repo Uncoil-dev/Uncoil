@@ -41,11 +41,16 @@ export function budgetLevel(spent: number, limitUsd: number, warnAtPercent: numb
   return "ok";
 }
 
+/** Whole-dollar limits read as "$100"; limits with cents keep both decimals so they line up with the spent amount. */
+function limitText(limitUsd: number) {
+  return Number.isInteger(limitUsd) ? "$" + limitUsd : "$" + limitUsd.toFixed(2);
+}
+
 export function describeBudget(name: string, level: Exclude<BudgetLevel, "ok">, spent: number, limitUsd: number, period: BudgetPeriod) {
   const where = period === "week" ? "this week" : "this month";
   return level === "over"
-    ? `${name}: $${spent.toFixed(2)} spent ${where}, over the $${limitUsd} budget.`
-    : `${name}: $${spent.toFixed(2)} spent ${where}, ${Math.round((spent / limitUsd) * 100)}% of the $${limitUsd} budget.`;
+    ? `${name}: $${spent.toFixed(2)} spent ${where}, over the ${limitText(limitUsd)} budget.`
+    : `${name}: $${spent.toFixed(2)} spent ${where}, ${Math.round((spent / limitUsd) * 100)}% of the ${limitText(limitUsd)} budget.`;
 }
 
 type Totals = { runs: number; failed: number; costUsd: number };
@@ -103,7 +108,7 @@ export function summaryLines(projectName: string, summary: WeeklySummary, budget
     `Spend: $${current.costUsd.toFixed(2)} (${change(current.costUsd, previous.costUsd)})`,
   ];
   if (summary.topModels.length) lines.push(`Biggest spend: ${summary.topModels.map((m) => `${m.model} $${m.costUsd.toFixed(2)}`).join(", ")}`);
-  for (const budget of budgets) lines.push(`Budget "${budget.name}": $${budget.spent.toFixed(2)} of $${budget.limitUsd} ${budget.period === "week" ? "this week" : "this month"}`);
+  for (const budget of budgets) lines.push(`Budget "${budget.name}": $${budget.spent.toFixed(2)} of ${limitText(budget.limitUsd)} ${budget.period === "week" ? "this week" : "this month"}`);
   return { title: `${projectName}: ${day(summary.from)} to ${day(summary.to - 1)}`, lines };
 }
 

@@ -21,6 +21,7 @@ const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER
 
 const PAYLOAD_TOO_LARGE_MESSAGE = "Payload too large. A request can be at most 1 MB; send fewer spans per request or shorter inputs and outputs.";
 const INVALID_API_KEY_MESSAGE = "Invalid API key. Send it as 'Authorization: Bearer <key>'; create a key on the API keys page of your project dashboard.";
+const EMPTY_BODY_MESSAGE = "Empty request body. Send one span as a JSON object, with 'Content-Type: application/json'.";
 const INVALID_JSON_MESSAGE = "Invalid JSON body. The request body must be valid JSON; check for trailing commas or truncated content.";
 
 function jsonString(value: unknown) {
@@ -53,6 +54,9 @@ export async function POST(request: NextRequest) {
     bodyBytes = new TextEncoder().encode(rawBody).byteLength;
     if (bodyBytes > MAX_BODY_BYTES) {
       return Response.json({ error: PAYLOAD_TOO_LARGE_MESSAGE }, { status: 413 });
+    }
+    if (rawBody.trim() === "") {
+      return Response.json({ error: EMPTY_BODY_MESSAGE }, { status: 422 });
     }
     body = JSON.parse(rawBody) as Record<string, unknown>;
   } catch {

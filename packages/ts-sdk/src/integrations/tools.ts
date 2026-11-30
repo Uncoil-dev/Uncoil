@@ -23,6 +23,20 @@ export function traceTools<T extends Record<string, any>>(tools: T, options: Int
   return traced as T;
 }
 
+/** An MCP tool reports failure by returning `{ isError: true, content: [...] }` rather than throwing. */
+function mcpToolError(value: unknown): Error | undefined {
+  if (!value || typeof value !== "object" || (value as { isError?: unknown }).isError !== true) return undefined;
+  const content = (value as { content?: unknown }).content;
+  const text = Array.isArray(content)
+    ? content.map((part) => (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "")).filter(Boolean).join("\n")
+    : "";
+  return new Error(text || "Tool returned an error result");
+}
+
+function finishTool(obs: ReturnType<typeof observation>, value: unknown) {
+  obs.finish(value, mcpToolError(value));
+}
+
 function wrapTool(name: string, fn: AnyFunction, options: IntegrationOptions): AnyFunction {
   return function (this: unknown, ...args: any[]) {
     const obs = observation("tool", name, args.length > 1 ? args : args[0], options);
@@ -38,11 +52,11 @@ function wrapTool(name: string, fn: AnyFunction, options: IntegrationOptions): A
     }
     if (outcome && typeof (outcome as Promise<unknown>).then === "function") {
       return (outcome as Promise<unknown>).then(
-        (value) => { obs.finish(value); return value; },
+        (value) => { finishTool(obs, value); return value; },
         (error) => { obs.finish(undefined, error); throw error; },
       );
     }
-    obs.finish(outcome);
+    finishTool(obs, outcome);
     return outcome;
   };
 }

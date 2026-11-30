@@ -11,7 +11,7 @@
 export const PRICES_CHECKED = "2026-10-17";
 export const PRICES_CHECKED_LABEL = "17 October 2026";
 export const PRICE_SOURCE_NOTE =
-  "Prices are public list prices in US dollars per million tokens, last checked on 17 October 2026. Providers change them often, so confirm on the provider page before you plan a budget.";
+  `Prices are public list prices in US dollars per million tokens, last checked on ${PRICES_CHECKED_LABEL}. Providers change them often, so confirm on the provider page before you plan a budget.`;
 
 export type Provider = "OpenAI" | "Anthropic" | "Google" | "Meta" | "Mistral" | "DeepSeek" | "xAI";
 

@@ -187,3 +187,14 @@ def test_bad_token_and_cost_values_are_omitted_without_raising(client):
     assert "outputTokens" not in step.fields and "costUsd" not in step.fields
     assert step.fields["inputTokens"] == 7
     assert [e.code for e in errors] == ["bad_number"]
+
+
+@pytest.mark.parametrize("exit_signal", [KeyboardInterrupt, GeneratorExit])
+def test_interrupted_root_step_is_not_recorded_as_a_failed_run(client, capsys, exit_signal):
+    with pytest.raises(exit_signal):
+        with uncoil.span("agent-run", client=client, root=True):
+            raise exit_signal()
+    sent = client.sent[0]
+    assert sent["spanType"] == "run_end"
+    assert "errorType" not in sent and sent["output"] == ""
+    assert "run failed" not in capsys.readouterr().err

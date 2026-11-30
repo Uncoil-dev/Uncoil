@@ -950,7 +950,9 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     try:
         yield current
     except BaseException as exc:
-        error = exc
+        # A Ctrl-C or an early-closed generator ends the step; it is not a failure of the code inside it.
+        if not isinstance(exc, (GeneratorExit, KeyboardInterrupt)):
+            error = exc
         raise
     finally:
         _current_span.reset(span_token)
@@ -965,7 +967,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             # The root closes the run: run_end or error is what marks a run completed or failed.
             payload["spanType"] = "error" if error is not None else "run_end"
             payload["metadata"] = {**current.metadata, "stepType": current.span_type}
-        if error is not None and not isinstance(error, (GeneratorExit, KeyboardInterrupt)):
+        if error is not None:
             payload["errorType"] = error.__class__.__name__
             payload["errorMessage"] = _payload(str(error))
             if root:

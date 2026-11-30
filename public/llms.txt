@@ -61,6 +61,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 ## Product
 
 - [Product overview](https://www.uncoil.dev/): Uncoil's core agent observability and evaluation capabilities.
+- Product pages: [Trace viewer](https://www.uncoil.dev/product/trace-viewer), [Costs](https://www.uncoil.dev/product/cost-dashboard), [Tool calls](https://www.uncoil.dev/product/tool-calls), [LLM calls](https://www.uncoil.dev/product/llm-calls), [Failures](https://www.uncoil.dev/product/failures), [Reports](https://www.uncoil.dev/product/reports), [Runtime control](https://www.uncoil.dev/product/runtime-control), [Evaluation](https://www.uncoil.dev/product/evaluation-engine), [Lifecycle](https://www.uncoil.dev/product/lifecycle).
 - [Pricing](https://www.uncoil.dev/pricing): Current plans and billing options.
 - [Discounts](https://www.uncoil.dev/startups): Reduced-price plans for early startups, students and educators, and open-source projects.
 - [Agent health report](https://www.uncoil.dev/health-report): One-off paid report on an AI agent's cost, errors and slow steps, built from a file of runs.

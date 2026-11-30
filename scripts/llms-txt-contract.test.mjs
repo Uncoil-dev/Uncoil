@@ -64,3 +64,14 @@ test("llms.txt says every docs page has a Markdown copy", async () => {
   const source = await readFile(LLMS_PATH, "utf8");
   assert.ok(source.includes(`${CANONICAL_ORIGIN}/docs/<slug>.md`), "llms.txt should describe the /docs/<slug>.md Markdown copies");
 });
+
+test("llms.txt lists every /product/<feature> page", async () => {
+  const source = await readFile(LLMS_PATH, "utf8");
+  const registry = await readFile(new URL("../src/lib/product-features.ts", import.meta.url), "utf8");
+  const list = registry.match(/productFeatureSlugs\s*=\s*\[([^\]]+)\]/)?.[1] ?? "";
+  const slugs = [...list.matchAll(/"([a-z0-9-]+)"/g)].map((match) => match[1]);
+  assert.ok(slugs.length > 0, "could not read productFeatureSlugs");
+  for (const slug of slugs) {
+    assert.ok(source.includes(`(${CANONICAL_ORIGIN}/product/${slug})`), `llms.txt should list /product/${slug}`);
+  }
+});

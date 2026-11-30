@@ -20,7 +20,15 @@ const stubs: Record<string, string> = {
     });`,
   "@/lib/inngest": `export const inngest = { createFunction: (config, handler) => ({ config, handler }), send: async () => {} };`,
   "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
-  "@/lib/span-pipeline": `export const persistSpan = async () => ({ created: true });`,
+  "@/lib/span-pipeline": `
+    const calls = (globalThis.__spanWrites ??= { rows: 0, runs: 0, sessions: 0, failRunOnce: false });
+    export const storeSpanRow = async () => { calls.rows++; };
+    export const recordRunSummary = async () => {
+      if (calls.failRunOnce) { calls.failRunOnce = false; throw new Error("convex unavailable"); }
+      calls.runs++;
+      return { created: true };
+    };
+    export const recordSessionSummary = async () => { calls.sessions++; };`,
   "@/lib/regions": `export const getUncoilRegion = () => ({ origin: "https://www.uncoil.dev" });`,
   "@/lib/retention-job": `export const runRetention = async () => ({});`,
   "@/lib/transactional-email": `export const sendTransactionalEmail = async () => {};`,
@@ -37,7 +45,8 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 type Handler = (ctx: { event: { data: unknown }; step: { run: (id: string, fn: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown>;
-const { processAlert } = (await import("./inngest-functions.ts")) as unknown as { processAlert: { handler: Handler } };
+const { processAlert, processSpan } = (await import("./inngest-functions.ts")) as unknown as { processAlert: { handler: Handler }; processSpan: { handler: Handler } };
+const spanWrites = (globalThis as unknown as { __spanWrites: { rows: number; runs: number; sessions: number; failRunOnce: boolean } }).__spanWrites;
 const step = { run: (_id: string, fn: () => Promise<unknown>) => fn() };
 const runFailed = (runId: string) => ({ data: { projectId: "p1", runId, type: "run_failed", message: `Run ${runId} encountered an error span.`, triggeredAt: new Date().toISOString() } });
 
@@ -58,4 +67,20 @@ test("webhook posts carry a timeout so a hanging webhook is cut off", async () =
 
   assert.equal(fetchMock.mock.calls.length, 2);
   for (const call of fetchMock.mock.calls) assert.ok((call.arguments[1] as RequestInit).signal instanceof AbortSignal);
+});
+
+test("retrying a span after the Convex write failed does not store the ClickHouse row or the run cost twice", async () => {
+  Object.assign(spanWrites, { rows: 0, runs: 0, sessions: 0, failRunOnce: true });
+  // Mirrors Inngest: a step that already succeeded is replayed from memory when the function is retried.
+  const memo = new Map<string, unknown>();
+  const durableStep = { run: async (id: string, fn: () => Promise<unknown>) => {
+    if (!memo.has(id)) memo.set(id, await fn());
+    return memo.get(id);
+  } };
+  const event = { data: { spanId: "s1", runId: "run-3", projectDocId: "p1", spanType: "llm_call", sessionId: "sess-1" } };
+
+  await assert.rejects(processSpan.handler({ event, step: durableStep }), /convex unavailable/);
+  await processSpan.handler({ event, step: durableStep });
+
+  assert.deepEqual({ rows: spanWrites.rows, runs: spanWrites.runs, sessions: spanWrites.sessions }, { rows: 1, runs: 1, sessions: 1 });
 });

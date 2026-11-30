@@ -97,7 +97,41 @@ function prepareSpans(list: RunSpan[]): RunSpan[] {
       : s,
   );
 
-  return cleaned.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const sorted = cleaned.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  return breakParentCycles(sorted);
+}
+
+/**
+ * Spans whose parent links form a loop (including a span that names itself as
+ * parent) have no root and no leaf, so the bottom-up build would silently drop
+ * them. Walk each parent chain once and detach the span that closes a loop so
+ * it surfaces as a root instead.
+ */
+function breakParentCycles(sorted: RunSpan[]): RunSpan[] {
+  const byId = new Map(sorted.map((s) => [s.spanId, s]));
+  const state = new Map<string, "walking" | "done">();
+  const detached = new Set<string>();
+
+  for (const start of sorted) {
+    const path: string[] = [];
+    let cur: RunSpan | undefined = start;
+    while (cur && !state.has(cur.spanId)) {
+      state.set(cur.spanId, "walking");
+      path.push(cur.spanId);
+      const parentId: string = cur.parentSpanId;
+      if (!parentId) break;
+      const parent = byId.get(parentId);
+      if (parent && state.get(parent.spanId) === "walking") {
+        detached.add(cur.spanId);
+        break;
+      }
+      cur = parent;
+    }
+    for (const id of path) state.set(id, "done");
+  }
+
+  if (detached.size === 0) return sorted;
+  return sorted.map((s) => (detached.has(s.spanId) ? { ...s, parentSpanId: "" } : s));
 }
 
 function buildDependencyGraph(sorted: RunSpan[]): {

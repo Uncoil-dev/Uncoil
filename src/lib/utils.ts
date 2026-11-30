@@ -6,6 +6,7 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export function formatCurrency(amount: number) {
+  if (!Number.isFinite(amount)) amount = 0
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
@@ -13,10 +14,15 @@ export function formatCurrency(amount: number) {
   }).format(amount)
 }
 
+export function formatAlertType(type: string) {
+  return type.replaceAll("_", " ")
+}
+
 export function formatDuration(ms: number) {
-  if (ms < 1000) return `${ms}ms`
-  const seconds = (ms / 1000).toFixed(1)
-  return `${seconds}s`
+  if (!Number.isFinite(ms) || ms <= 0) return "0ms"
+  const rounded = Math.round(ms)
+  if (rounded < 1000) return `${rounded}ms`
+  return `${(ms / 1000).toFixed(1)}s`
 }
 
 export function formatRelativeTime(date: string | number) {

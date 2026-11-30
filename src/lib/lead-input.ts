@@ -24,3 +24,12 @@ export function leadInputError(body: Record<string, unknown>): string | null {
   if (!clean(body.intent) && !clean(body.message)) return "Add a message";
   return null;
 }
+
+const GENERIC_LEAD_ERROR = "We couldn’t send that. Please try again.";
+
+/** Picks the message to show after a failed submission: the server's reason for a rejected or throttled request, otherwise a generic retry prompt. */
+export function leadSubmitErrorMessage(status: number, payload: unknown): string {
+  if (status !== 422 && status !== 429) return GENERIC_LEAD_ERROR;
+  const error = payload && typeof payload === "object" ? (payload as { error?: unknown }).error : undefined;
+  return typeof error === "string" && error.trim() && error !== "Invalid request" ? error : GENERIC_LEAD_ERROR;
+}

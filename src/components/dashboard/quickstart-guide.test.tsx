@@ -14,7 +14,7 @@ vi.mock("convex/react", async () => {
   };
 });
 
-const { KeyStep, QuickstartGuide, quickstartSteps } = await import("./quickstart-guide");
+const { KeyStep, QuickstartGuide, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
 
 const env = keyEnvLines("uncoil_sk_live_eu_••••••••abcd", "eu");
 
@@ -48,5 +48,19 @@ describe("quickstart connected state", () => {
   it("reports connected once the agent sends a run", () => {
     runIds.current = ["doctor_9f8e7d6c", "run_a1b2c3"];
     expect(render()).toContain("Connected");
+  });
+});
+
+describe("quickstart copy", () => {
+  it("reports no copy and shows a select fallback when the clipboard write is rejected", async () => {
+    vi.stubGlobal("navigator", { clipboard: { writeText: () => Promise.reject(new Error("denied")) } });
+    expect(await copyOutcome("env", "KEY=1")).toBeNull();
+    vi.stubGlobal("navigator", { clipboard: { writeText: () => Promise.resolve() } });
+    expect(await copyOutcome("env", "KEY=1")).toBe("env");
+    vi.unstubAllGlobals();
+    const html = renderToStaticMarkup(createElement(KeyStep, { projectId: "p1", shown: env, copyEnv: env, hasKey: true, done: null, failed: "env", onCopy: () => {} }));
+    expect(html).toContain("Copy failed");
+    expect(html).toContain("select-all");
+    expect(html).not.toContain("Copied");
   });
 });

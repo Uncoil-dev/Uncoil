@@ -95,8 +95,13 @@ export function runsToCsv(runs: RunCsvInput[]) {
   );
 }
 
+/** CSV downloads start with a UTF-8 byte order mark so Excel decodes non-ASCII text correctly. */
+export function downloadBody(body: string, type: string) {
+  return type.startsWith("text/csv") && !body.startsWith("\uFEFF") ? `\uFEFF${body}` : body;
+}
+
 export function downloadFile(name: string, body: string, type: string) {
-  const url = URL.createObjectURL(new Blob([body], { type }));
+  const url = URL.createObjectURL(new Blob([downloadBody(body, type)], { type }));
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
@@ -142,7 +147,9 @@ function stringify(value: unknown) {
 /** Text of one content part: plain text, an Anthropic tool_use or tool_result block, an "[image]" marker for image parts (their base64 data is not shown), or nothing. */
 function partText(part: unknown): string {
   if (!part || typeof part !== "object") return "";
-  const p = part as { type?: unknown; text?: unknown; name?: unknown; input?: unknown; content?: unknown };
+  const p = part as { type?: unknown; text?: unknown; name?: unknown; input?: unknown; content?: unknown; functionCall?: { name?: unknown; args?: unknown }; functionResponse?: { name?: unknown; response?: unknown } };
+  if (p.functionCall) return `tool_call ${String(p.functionCall.name ?? "")}(${stringify(p.functionCall.args ?? {})})`;
+  if (p.functionResponse) return `tool_result ${String(p.functionResponse.name ?? "")}: ${stringify(p.functionResponse.response ?? "")}`;
   if (p.type === "image" || p.type === "image_url" || p.type === "input_image") return "[image]";
   if (p.type === "tool_use") return `tool_use ${String(p.name ?? "")}(${stringify(p.input ?? {})})`;
   if (p.type === "tool_result") {
@@ -158,21 +165,25 @@ function openAiCallText(call: unknown): string {
   return `tool_call ${fn.name}(${stringify(fn.arguments ?? "")})`;
 }
 
-/** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`). */
+/** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`) and Gemini `contents` with `parts`. */
 export function chatMessages(value: unknown): ChatMessage[] | null {
-  const list = Array.isArray(value) ? value : value && typeof value === "object" && Array.isArray((value as { messages?: unknown }).messages) ? (value as { messages: unknown[] }).messages : null;
+  const list = Array.isArray(value) ? value : value && typeof value === "object" && Array.isArray((value as { messages?: unknown }).messages) ? (value as { messages: unknown[] }).messages
+    : value && typeof value === "object" && Array.isArray((value as { contents?: unknown }).contents) ? (value as { contents: unknown[] }).contents : null;
   if (!list || !list.length) return null;
   const messages: ChatMessage[] = [];
   for (const item of list) {
-    if (!item || typeof item !== "object" || typeof (item as { role?: unknown }).role !== "string") return null;
-    const content = (item as { content?: unknown }).content;
+    if (!item || typeof item !== "object") return null;
+    const parts = (item as { parts?: unknown }).parts;
+    const role = (item as { role?: unknown }).role ?? (Array.isArray(parts) ? "user" : undefined);
+    if (typeof role !== "string") return null;
+    const content = (item as { content?: unknown }).content ?? parts;
     const base = typeof content === "string" ? content
       : Array.isArray(content) ? content.map(partText).filter(Boolean).join("\n")
       : content === undefined || content === null ? "" : JSON.stringify(content, null, 2);
     const calls = (item as { tool_calls?: unknown }).tool_calls;
     const callText = Array.isArray(calls) ? calls.map(openAiCallText).filter(Boolean).join("\n") : "";
     const text = [base, callText].filter(Boolean).join("\n");
-    messages.push({ role: (item as { role: string }).role, content: text });
+    messages.push({ role, content: text });
   }
   return messages;
 }

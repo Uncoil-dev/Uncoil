@@ -79,6 +79,17 @@ test("Python integration pages that promise model calls switch on init() in thei
   }
 });
 
+test("each integration error is listed once and comes with a cause, a fix and what Uncoil shows", () => {
+  const entries = integrationPages.flatMap((p) => (p.troubleshooting ?? []).map((t) => ({ slug: p.slug, ...t })));
+  expect(entries.length).toBeGreaterThan(0);
+  const errors = entries.map((e) => e.error);
+  expect(errors.filter((e, i) => errors.indexOf(e) !== i)).toEqual([]);
+  for (const e of entries) {
+    for (const field of [e.error, e.cause, e.fix, e.inUncoil]) expect(field.trim(), e.slug).not.toBe("");
+    if (e.code) expect(e.code.trim(), e.error).not.toBe("");
+  }
+});
+
 test("runtime cards on the integrations page name only runtimes the SDKs and guides cover", () => {
   const page = readFileSync("src/app/(frontend)/integrations/page.tsx", "utf8");
   const card = (name: string) => page.match(new RegExp(`name: "${name}", description: "([^"]*)"`))?.[1] ?? "";

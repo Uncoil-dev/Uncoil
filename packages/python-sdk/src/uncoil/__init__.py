@@ -566,7 +566,7 @@ class UncoilClient:
             self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", "Check your internet connection and the host setting. Your app keeps running; these spans are dropped."))
 
     def _clean_numbers(self, span: Dict[str, Any]):
-        """Clamp a negative or non-finite latencyMs to 0 and drop a negative or non-finite costUsd, which the server would reject."""
+        """Clamp a negative or non-finite latencyMs to 0 and drop other negative or non-finite numbers (costUsd, token counts, timings), which the server would reject."""
         def bad(value: Any) -> bool:
             return isinstance(value, (int, float)) and not isinstance(value, bool) and not (math.isfinite(value) and value >= 0)
         found = False
@@ -576,8 +576,12 @@ class UncoilClient:
         if bad(span.get("costUsd")):
             del span["costUsd"]
             found = True
+        for key in ("inputTokens", "outputTokens", "ttftMs", "retryCount", "streamSequence", "timeoutMs"):
+            if bad(span.get(key)):
+                del span[key]
+                found = True
         if found:
-            self._report(UncoilError("bad_number", "A span had a negative or non-finite latencyMs or costUsd.", "latencyMs was set to 0 and costUsd was omitted. Check the clock and cost calculation that produced the value."))
+            self._report(UncoilError("bad_number", "A span had a negative or non-finite number in latencyMs, costUsd, a token count or a timing field.", "latencyMs was set to 0 and the other bad values were omitted. Check the clock and cost calculation that produced the value."))
 
     def ingest(self, **kwargs):
         if not self.api_key:

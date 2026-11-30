@@ -372,3 +372,13 @@ def test_negative_or_non_finite_numbers_are_cleaned_before_sending():
     assert b["latencyMs"] == 0 and "costUsd" not in b
     assert c["latencyMs"] == 120 and c["costUsd"] == 0.5
     assert [e.code for e in seen] == ["bad_number"]
+
+
+def test_negative_token_and_timing_counts_are_dropped_before_sending():
+    seen = []
+    client = Recorder(on_error=seen.append)
+    client.ingest(name="a", latencyMs=10, inputTokens=-3, outputTokens=float("nan"), ttftMs=-1, retryCount=2)
+    a = client.sent[0]
+    assert "inputTokens" not in a and "outputTokens" not in a and "ttftMs" not in a
+    assert a["retryCount"] == 2 and a["latencyMs"] == 10
+    assert [e.code for e in seen] == ["bad_number"]

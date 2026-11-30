@@ -395,6 +395,22 @@ export function createBlogRepository(contentDirectory = defaultContentDirectory)
       if (seen.has(post.slug)) throw new Error(`Duplicate blog slug: ${post.slug}`);
       seen.add(post.slug);
     }
+
+    const bySlug = new Map(posts.map((post) => [post.slug, post]));
+    for (const post of posts) {
+      const source = `${post.id}.mdoc`;
+      const listed = new Set<string>();
+      for (const slug of post.relatedPosts) {
+        if (slug === post.slug) throw new Error(`${source}: relatedPosts lists the post itself (${slug})`);
+        if (listed.has(slug)) throw new Error(`${source}: relatedPosts lists ${slug} more than once`);
+        listed.add(slug);
+        const target = bySlug.get(slug);
+        if (!target) throw new Error(`${source}: relatedPosts references unknown slug ${slug}`);
+        if (target.draft && !post.draft) {
+          throw new Error(`${source}: relatedPosts references draft post ${slug}`);
+        }
+      }
+    }
     return posts;
   }
 

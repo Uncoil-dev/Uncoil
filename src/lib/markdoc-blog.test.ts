@@ -117,7 +117,7 @@ test("category filtering accepts multiple categories with OR matching", () => {
 });
 
 test("a post exposes validated metadata and a transformed Markdoc tree", () => {
-  withContentDirectory({ "first.mdoc": firstPost }, (directory) => {
+  withContentDirectory({ "first.mdoc": firstPost, "second.mdoc": secondPost }, (directory) => {
     const post = createBlogRepository(directory).getPublishedPost("first-post");
     assert.ok(post);
     assert.equal(post.heroImage?.src, "/media/first.jpg");
@@ -142,7 +142,7 @@ test("interactive blog tags declare their renderer targets", () => {
 
 test("decorative title punctuation does not change heading anchors", () => {
   withContentDirectory(
-    { "slash.mdoc": firstPost.replace("## Section heading", "## Section: Evidence / action") },
+    { "slash.mdoc": firstPost.replace("## Section heading", "## Section: Evidence / action"), "second.mdoc": secondPost },
     (directory) => {
       const post = createBlogRepository(directory).getPublishedPost("first-post");
       assert.equal(post?.headings[0]?.id, "section-evidence-action");
@@ -199,4 +199,21 @@ test("invalid frontmatter fails with the source filename", () => {
       /broken\.mdoc: frontmatter field “slug” must be a non-empty string/,
     );
   });
+});
+
+test("relatedPosts must name other existing, non-draft posts without repeats", () => {
+  const withRelated = (related: string) => firstPost.replace("relatedPosts: [second-post]", `relatedPosts: ${related}`);
+  const load = (related: string) =>
+    withContentDirectory(
+      { "first.mdoc": withRelated(related), "second.mdoc": secondPost, "draft.mdoc": draftPost },
+      (directory) => {
+        createBlogRepository(directory).getAllPosts();
+      },
+    );
+
+  assert.doesNotThrow(() => load("[second-post]"));
+  assert.throws(() => load("[first-post]"), /first\.mdoc.*relatedPosts.*itself/);
+  assert.throws(() => load("[second-post, second-post]"), /first\.mdoc.*relatedPosts.*more than once/);
+  assert.throws(() => load("[no-such-post]"), /first\.mdoc.*relatedPosts.*no-such-post/);
+  assert.throws(() => load("[draft-post]"), /first\.mdoc.*relatedPosts.*draft/);
 });

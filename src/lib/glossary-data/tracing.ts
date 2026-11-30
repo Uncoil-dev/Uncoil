@@ -79,6 +79,20 @@ export const tracingTerms: readonly Term[] = [
       "Keep every failed and every slow run, and sample the normal ones. Sampling at random can drop exactly the run you need to debug later. Record the sampling rate, so counts from sampled data can be scaled correctly.",
   },
   {
+    slug: "tail-based-sampling",
+    term: "Tail-based sampling",
+    group,
+    definition:
+      "Tail-based sampling decides whether to keep a trace after it has finished, using what happened in it, such as an error or a long duration. Head-based sampling decides when the trace starts, before anything is known about the outcome.",
+    expansion:
+      "Because the decision comes at the end, a tail-based sampler can keep every failed or slow run and sample the healthy rest. The cost is that spans must be held until the trace completes, which needs more memory and a short wait before the decision. Head-based sampling is cheaper and simpler, but it can drop the one run you needed.",
+    example:
+      "A sampler waits for each run to finish. It keeps runs with an error or a duration over 20 seconds, and keeps 5% of the others.",
+    related: ["trace-sampling", "distributed-tracing", "error-rate"],
+    inPractice:
+      "Always keep errors and slow runs, and sample the rest. Record the sampling rate so counts from sampled data can be scaled back correctly.",
+  },
+  {
     slug: "distributed-tracing",
     term: "Distributed tracing",
     group,

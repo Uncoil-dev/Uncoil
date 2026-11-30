@@ -67,8 +67,10 @@ export class CostCeilingError extends Error {
   readonly ceiling?: number;
   readonly currentCost?: number;
   readonly daily: boolean;
+  readonly code = "cost_ceiling_exceeded";
   constructor(daily: boolean, currentCost?: number, ceiling?: number) {
-    super(`${daily ? "Daily cost" : "Cost"} ceiling reached: $${currentCost?.toFixed(4)} >= $${ceiling}`);
+    const amounts = currentCost !== undefined && ceiling !== undefined ? `: $${currentCost.toFixed(4)} >= $${ceiling}` : ".";
+    super(`${daily ? "Daily cost" : "Cost"} ceiling reached${amounts}`);
     this.name = "CostCeilingError";
     this.ceiling = ceiling;
     this.currentCost = currentCost;

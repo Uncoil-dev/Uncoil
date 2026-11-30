@@ -572,3 +572,12 @@ describe("orchestrate: observe mode", () => {
     expect(result).toBe("ok");
   });
 });
+
+describe("CostCeilingError", () => {
+  it("carries a stable code and never prints undefined when the amounts are unknown", () => {
+    const known = new CostCeilingError(true, 6, 5);
+    expect(known.code).toBe("cost_ceiling_exceeded");
+    expect(known.message).toBe("Daily cost ceiling reached: $6.0000 >= $5");
+    expect(new CostCeilingError(false).message).toBe("Cost ceiling reached.");
+  });
+});

@@ -36,6 +36,14 @@ describe("legacyRunQuery", () => {
     expect(legacyRunQuery({ session: "s_1", limit: "25" })).toBe("sessionId=s_1&pageSize=25");
   });
 
+  it("turns sort=spans into most steps first", () => {
+    expect(legacyRunQuery({ sort: "spans" })).toBe("sort=steps&dir=desc");
+  });
+
+  it("renames minCost to minCostUsd", () => {
+    expect(legacyRunQuery({ minCost: "0.5" })).toBe("minCostUsd=0.5");
+  });
+
   it("keeps keys Tracing already understands", () => {
     expect(legacyRunQuery({ q: "timeout", trace: "run_1" })).toBe("q=timeout&trace=run_1");
   });

@@ -1,0 +1,26 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { TracingExplorer } from "./tracing-explorer";
+
+// Only the Convex mutation hook is replaced; the toolbar itself renders for real.
+vi.mock("convex/react", () => ({ useMutation: () => async () => undefined, useQuery: () => undefined }));
+
+describe("TracingExplorer toolbar", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("links to the Steps page with the active filters", () => {
+    vi.stubGlobal("window", { location: { search: "?status=error&trace=t1&view=tree", pathname: "/dashboard/p1/tracing" } });
+    const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
+    const link = [...html.matchAll(/<a [^>]*>[^<]*<\/a>/g)].map((m) => m[0]).find((a) => a.includes("/steps?"));
+    expect(link).toBeDefined();
+    expect(link).toMatch(/>Steps<\/a>$/);
+    expect(link).toContain('aria-label="Open Steps with the current filters"');
+    const href = link!.match(/href="([^"]*)"/)![1].replaceAll("&amp;", "&");
+    expect(href.startsWith("/dashboard/p1/steps?")).toBe(true);
+    const params = new URLSearchParams(href.split("?")[1]);
+    expect(params.get("status")).toBe("error");
+    expect(params.get("range")).toBe("90d");
+    expect(params.has("trace")).toBe(false);
+  });
+});

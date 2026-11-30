@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LEGAL_UPDATED, formatLegalDate } from "@/lib/legal-dates";
 import { comparisons } from "@/lib/seo-pages";
 
 const doc = (slug: string, extra = "") =>
@@ -57,5 +58,21 @@ describe("sitemap docs entries", () => {
     const urls = (await sitemap()).map((entry) => entry.url);
 
     expect(urls).toContain("https://www.uncoil.dev/how-we-work");
+  });
+
+  it("dates each legal page by the day shown in its Updated label", async () => {
+    workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
+    mkdirSync(join(workspace, "content", "docs"), { recursive: true });
+    process.chdir(workspace);
+    vi.resetModules();
+
+    const { default: sitemap } = await import("./sitemap");
+    const entries = await sitemap();
+
+    for (const [path, iso] of Object.entries(LEGAL_UPDATED)) {
+      const entry = entries.find((e) => e.url === `https://www.uncoil.dev${path}`);
+      expect(entry?.lastModified, path).toEqual(new Date(`${iso}T00:00:00.000Z`));
+    }
+    expect(formatLegalDate("2026-05-16")).toBe("16 May 2026");
   });
 });

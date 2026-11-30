@@ -1,3 +1,4 @@
+import { LEGAL_UPDATED, formatLegalDate } from "@/lib/legal-dates";
 import { pageMetadata } from "@/lib/seo";
 import { LegalDocument } from "@/components/reading/legal-document";
 import { Reveal } from "@/components/marketing/landing/reveal";
@@ -49,7 +50,7 @@ export default function PrivacyPage() {
       eyebrow="Privacy policy"
       title="What enters. What stays. What leaves."
       description="How Uncoil handles the information that passes through it, in the order it happens."
-      updated="16 May 2026"
+      updated={formatLegalDate(LEGAL_UPDATED["/privacy"])}
       summary="We collect your account details and the traces your SDK sends, use them only to run and improve Uncoil, encrypt them, and let you control optional analytics at any time."
       highlights={[
         { label: "Collection", title: "Only what runs the service.", body: "Account details and the telemetry your SDK sends." },

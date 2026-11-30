@@ -5,6 +5,7 @@ import { answers } from "@/lib/answers";
 import { productFeatureSlugs } from "@/lib/product-features";
 import { glossaryTerms } from "@/lib/glossary";
 import { tools } from "@/lib/tools/registry";
+import { LEGAL_UPDATED } from "@/lib/legal-dates";
 import { useCases } from "@/lib/use-cases";
 import type { MetadataRoute } from "next";
 
@@ -54,9 +55,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${baseUrl}/security`, lastModified: pageLastModified("/security"), changeFrequency: "monthly", priority: 0.6 },
     { url: `${baseUrl}/status`, lastModified: pageLastModified("/status"), changeFrequency: "daily", priority: 0.5 },
     { url: `${baseUrl}/contact`, lastModified: pageLastModified("/contact"), changeFrequency: "monthly", priority: 0.5 },
-    { url: `${baseUrl}/privacy`, lastModified: SITE_REVIEWED, changeFrequency: "yearly", priority: 0.3 },
-    { url: `${baseUrl}/cookie-policy`, lastModified: SITE_REVIEWED, changeFrequency: "yearly", priority: 0.3 },
-    { url: `${baseUrl}/terms`, lastModified: SITE_REVIEWED, changeFrequency: "yearly", priority: 0.3 },
+    { url: `${baseUrl}/privacy`, lastModified: new Date(`${LEGAL_UPDATED["/privacy"]}T00:00:00.000Z`), changeFrequency: "yearly", priority: 0.3 },
+    { url: `${baseUrl}/cookie-policy`, lastModified: new Date(`${LEGAL_UPDATED["/cookie-policy"]}T00:00:00.000Z`), changeFrequency: "yearly", priority: 0.3 },
+    { url: `${baseUrl}/terms`, lastModified: new Date(`${LEGAL_UPDATED["/terms"]}T00:00:00.000Z`), changeFrequency: "yearly", priority: 0.3 },
     { url: `${baseUrl}/changelog`, lastModified: SITE_REVIEWED, changeFrequency: "weekly", priority: 0.6 },
     { url: `${baseUrl}/docs`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.8 },
     { url: `${baseUrl}/tools`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.8 },

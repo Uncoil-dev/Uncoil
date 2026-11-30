@@ -23,6 +23,13 @@ describe("topics command", () => {
     await expect(fetchTopics({ apiKey: "uncoil_sk_live_x" })).rejects.toThrow("Invalid API key");
   });
 
+  it("explains network failures and timeouts instead of surfacing fetch internals", async () => {
+    vi.stubGlobal("fetch", async () => { throw new TypeError("fetch failed"); });
+    await expect(fetchTopics({ apiKey: "uncoil_sk_live_x", host: "https://example.test" })).rejects.toThrow("Could not reach https://example.test");
+    vi.stubGlobal("fetch", async () => { throw new DOMException("timeout", "TimeoutError"); });
+    await expect(fetchTopics({ apiKey: "uncoil_sk_live_x", host: "https://example.test" })).rejects.toThrow("timed out");
+  });
+
   it("prints one line per topic with its error rate and sample traces", () => {
     const text = formatTopics({ total: 4, sampled: true, topics: [{ id: "t1", name: "refund order", count: 4, errorRate: 0.25, sampleRunIds: ["r0", "r1"] }] });
     expect(text).toContain("refund order");

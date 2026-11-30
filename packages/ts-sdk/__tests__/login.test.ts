@@ -17,6 +17,9 @@ describe("env file helpers", () => {
     expect(upsertEnv("", { X: "1" })).toBe("X=1\n");
     expect(upsertEnv("UNCOIL_REGION=us\nB=2\n", { UNCOIL_REGION: undefined })).toBe("B=2\n");
   });
+  it("keeps CRLF line endings when updating an env file", () => {
+    expect(upsertEnv("A=1\r\nUNCOIL_API_KEY=old\r\n", { UNCOIL_API_KEY: "new", UNCOIL_PROJECT_ID: "p1" })).toBe("A=1\r\nUNCOIL_API_KEY=new\r\nUNCOIL_PROJECT_ID=p1\r\n");
+  });
   it("recognises ignore rules", () => {
     expect(gitignoreCovers("node_modules\n.env.local\n", ".env.local")).toBe(true);
     expect(gitignoreCovers(".env*\n", ".env.local")).toBe(true);
@@ -40,6 +43,15 @@ describe("env file helpers", () => {
     expect(process.env.UNCOIL_PROJECT_ID).toBe("abc");
     expect(process.env.UNCOIL_REGION).toBe("eu");
     expect(process.env.OTHER).toBeUndefined();
+    delete process.env.UNCOIL_REGION;
+  });
+
+  it("drops a trailing comment after a quoted value", () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, ".env"), 'UNCOIL_PROJECT_ID="abc" # my project\nUNCOIL_REGION=\'eu\'  # europe\n');
+    loadUncoilEnv(dir);
+    expect(process.env.UNCOIL_PROJECT_ID).toBe("abc");
+    expect(process.env.UNCOIL_REGION).toBe("eu");
     delete process.env.UNCOIL_REGION;
   });
 });
@@ -109,6 +121,18 @@ describe("login flow", () => {
     server("approved");
     const { result } = await run(tmp(), { now: () => Date.now() + 1_000_000 });
     expect(result.message).toBe("Timed out waiting for the browser. Run the command again with --no-browser and open the printed address yourself.");
+  });
+  it("waits for the Retry-After time when polling is rate limited", async () => {
+    let polls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/api/cli/login/start")) return Response.json({ deviceCode: "d".repeat(43), userCode: "BCDF-GHJK", verificationUrl: "https://eu.cloud.uncoil.dev/cli/login?code=BCDF-GHJK", expiresAt: Date.now() + 600_000, interval: 2 });
+      polls++;
+      if (polls === 1) return Response.json({ error: "Polling too fast" }, { status: 429, headers: { "Retry-After": "10" } });
+      return Response.json({ status: "denied" });
+    }));
+    const waits: number[] = [];
+    await run(tmp(), { sleep: async (ms: number) => { waits.push(ms); } });
+    expect(waits).toEqual([2000, 10_000]);
   });
   it("prints JSON events with --json", async () => {
     server("approved");

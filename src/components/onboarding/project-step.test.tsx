@@ -36,4 +36,8 @@ describe("ProjectStep", () => {
   it("names the address the confirmation email went to", () => {
     expect(verificationSentMessage("a@example.com")).toContain("a@example.com");
   });
+
+  it("has an alert region on the page, so a failed create is read out", () => {
+    expect(renderToStaticMarkup(createElement(ProjectStep))).toMatch(/role="alert"/);
+  });
 });

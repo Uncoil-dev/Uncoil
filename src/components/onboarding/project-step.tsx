@@ -7,7 +7,7 @@ import { api } from "convex/_generated/api";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { captureAnalytics } from "@/lib/analytics";
-import { projectCreateError } from "@/lib/project-errors";
+import { MAX_PROJECT_NAME_LENGTH, projectCreateError, projectNameError } from "@/lib/project-errors";
 
 import { OnboardingHeader } from "@/components/onboarding/onboarding-shell";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
@@ -54,7 +54,12 @@ export function ProjectStep() {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = name.trim();
-    if (!trimmed || isCreating) return;
+    if (isCreating) return;
+    const nameProblem = projectNameError(trimmed);
+    if (nameProblem) {
+      setError(nameProblem);
+      return;
+    }
 
     if (!isSessionPending && !session) {
       router.push("/sign-in");
@@ -157,6 +162,7 @@ export function ProjectStep() {
         id="project-name"
         value={name}
         autoFocus
+        maxLength={MAX_PROJECT_NAME_LENGTH}
         onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => { setName(event.target.value); publishOnboardingDraft({ name: event.target.value }); }}
         placeholder="research-agent-prod"
@@ -190,7 +196,7 @@ export function ProjectStep() {
         placeholder="e.g. my agent loops and burns money, and I can't see why"
         className="w-full resize-none border border-black bg-[#f3f2ed] px-4 py-3 font-mono text-sm text-black outline-none transition-colors placeholder:text-black/55 focus:bg-white focus:shadow-[4px_4px_0_#f4d44d]"
       />
-      {error ? <p className="mt-3 text-sm text-[#EF4444]">{error}</p> : null}
+      <div role="alert">{error ? <p className="mt-3 text-sm text-[#EF4444]">{error}</p> : null}</div>
       {needsVerification ? (
         <button
           type="button"

@@ -171,7 +171,14 @@ export const setEnabled = mutation({
     const rule = await ctx.db.get(ruleId);
     if (!rule) throw new Error("Rule not found");
     await requireProject(ctx, rule.projectId);
-    await ctx.db.patch(ruleId, { enabled, ...(enabled ? {} : { state: "ok" as const }), updatedAt: Date.now() });
+    const now = Date.now();
+    await ctx.db.patch(ruleId, { enabled, ...(enabled ? {} : { state: "ok" as const }), updatedAt: now });
+    if (enabled) return;
+    // A paused rule is no longer evaluated, so close what it left open instead of leaving it active forever.
+    const open = await ctx.db.query("alerts").withIndex("by_ruleId", (q) => q.eq("ruleId", ruleId)).order("desc").take(20);
+    for (const alert of open) {
+      if ((alert.state ?? "active") === "active") await ctx.db.patch(alert._id, { state: "resolved", resolvedAt: now });
+    }
   },
 });
 

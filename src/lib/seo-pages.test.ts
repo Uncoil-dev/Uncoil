@@ -43,6 +43,14 @@ test("llms.txt links every integration page once", () => {
   }
 });
 
+test("llms.txt links every comparison page once", () => {
+  const llms = readFileSync(new URL("../../public/llms.txt", import.meta.url), "utf8");
+  for (const c of comparisons) {
+    const link = `(https://www.uncoil.dev/compare/${c.slug})`;
+    expect(llms.split(link).length - 1, c.slug).toBe(1);
+  }
+});
+
 test("every setup guide has a title and at least one step with code and a language", () => {
   for (const guide of integrationGuides) {
     expect(guide.title.trim(), guide.slug).not.toBe("");

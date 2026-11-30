@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { breadcrumbJsonLd, fitDescription, fitTitle, fitTitleText, jsonLdString, kickerForPath } from "./seo.ts";
+import { breadcrumbJsonLd, pageBreadcrumbJsonLd, fitDescription, fitTitle, fitTitleText, jsonLdString, kickerForPath } from "./seo.ts";
 
 test("short titles keep the brand suffix", () => {
   assert.equal(fitTitle("Pricing"), "Pricing");
@@ -39,6 +39,15 @@ test("breadcrumb positions start at 1 and item URLs are absolute", () => {
     { "@type": "ListItem", position: 1, name: "Home", item: "https://www.uncoil.dev/" },
     { "@type": "ListItem", position: 2, name: "Blog", item: "https://www.uncoil.dev/blog" },
   ]);
+});
+
+test("page breadcrumbs give a Home then page trail for contact, changelog and status", () => {
+  for (const [name, path] of [["Contact", "/contact"], ["Changelog", "/changelog"], ["Status", "/status"]] as const) {
+    assert.deepEqual(pageBreadcrumbJsonLd(name, path).itemListElement, [
+      { "@type": "ListItem", position: 1, name: "Home", item: "https://www.uncoil.dev/" },
+      { "@type": "ListItem", position: 2, name, item: `https://www.uncoil.dev${path}` },
+    ]);
+  }
 });
 
 test("JSON-LD output cannot close the surrounding script tag", () => {

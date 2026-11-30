@@ -270,3 +270,48 @@ describe("real LangGraph callbacks", () => {
 describe("LangGraph inside a manual root",()=>{it("inherits the enclosing run and parent",async()=>{const handler=new UncoilLangGraphHandler({client:telemetry});await span("outer",()=>{handler.handleChainStart({}, {}, "graph-id");handler.handleChainEnd({},"graph-id");},{client:telemetry,root:true});expect(records).toHaveLength(2);expect(records[0].runId).toBe(records[1].runId);expect(records[0].parentSpanId).toBe(records[1].spanId);expect(records[0].spanType).toBe("agent");});});
 
 describe("Anthropic cache token accounting",()=>{it("includes cache reads/writes in total input while preserving raw usage",async()=>{const usage={input_tokens:8,output_tokens:3,cache_creation_input_tokens:20,cache_read_input_tokens:30};const client=wrapAnthropic(new Anthropic({apiKey:"fake",fetch:async()=>json({id:"msg",type:"message",role:"assistant",model:"test-model",content:[{type:"text",text:"ok"}],stop_reason:"end_turn",stop_sequence:null,usage})}),{client:telemetry});await client.messages.create({model:"test-model",max_tokens:20,messages:[]});expect(records[0].inputTokens).toBe(58);expect(records[0].metadata.usage).toMatchObject(usage);});});
+
+describe("OpenAI usage details", () => {
+  const details = {
+    prompt_tokens: 100,
+    completion_tokens: 40,
+    total_tokens: 140,
+    prompt_tokens_details: { cached_tokens: 64 },
+    completion_tokens_details: { reasoning_tokens: 25 },
+  };
+  it("keeps cached and reasoning token details from a chat completion", async () => {
+    const ai = wrapOpenAI(
+      new OpenAI({ apiKey: "fake", fetch: async () => json({ ...completion, usage: details }) }),
+      { client: telemetry },
+    );
+    await ai.chat.completions.create({ model: "test-model", messages: [] });
+    expect(records[0]).toMatchObject({ inputTokens: 100, outputTokens: 40 });
+    expect(records[0].metadata.usage).toMatchObject(details);
+  });
+  it("reads Responses API usage from a streamed response.completed event", async () => {
+    const usage = {
+      input_tokens: 90,
+      output_tokens: 30,
+      total_tokens: 120,
+      input_tokens_details: { cached_tokens: 50 },
+      output_tokens_details: { reasoning_tokens: 12 },
+    };
+    const response = { id: "resp_1", object: "response", model: "test-model", status: "completed", output: [], usage };
+    const ai = wrapOpenAI(
+      new OpenAI({
+        apiKey: "fake",
+        fetch: async () =>
+          eventStream([
+            { type: "response.created", sequence_number: 0, response: { ...response, status: "in_progress", usage: null } },
+            { type: "response.completed", sequence_number: 1, response },
+          ]),
+      }),
+      { client: telemetry },
+    );
+    for await (const event of await ai.responses.create({ model: "test-model", input: "hi", stream: true })) {
+      expect(event).toBeDefined();
+    }
+    expect(records[0]).toMatchObject({ inputTokens: 90, outputTokens: 30 });
+    expect(records[0].metadata.usage).toMatchObject(usage);
+  });
+});

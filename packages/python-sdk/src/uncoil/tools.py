@@ -1,3 +1,4 @@
+import asyncio
 import functools
 import inspect
 import time
@@ -5,7 +6,7 @@ from typing import Any, Callable, Dict, Optional
 
 
 def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
-    from . import _client  # imported late: this module is loaded from the package itself
+    from . import _client, _payload  # imported late: this module is loaded from the package itself
 
     def record(args, kwargs, output, started, error=None):
         data = {
@@ -17,7 +18,7 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
         }
         if error is not None:
             data["errorType"] = type(error).__name__
-            data["errorMessage"] = str(error)
+            data["errorMessage"] = _payload(str(error))
         try:
             _client(client).ingest(**data)
         except Exception:
@@ -29,7 +30,8 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
             started = time.time()
             try:
                 result = await fn(*args, **kwargs)
-            except Exception as error:
+            except (Exception, asyncio.CancelledError) as error:
+                # A tool cut off by a timeout or a cancelled task raises CancelledError, which is not an Exception.
                 record(args, kwargs, None, started, error)
                 raise
             record(args, kwargs, result, started)
@@ -44,6 +46,17 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
         except Exception as error:
             record(args, kwargs, None, started, error)
             raise
+        if inspect.isawaitable(result):
+            # A callable object with an async __call__ looks synchronous but returns a coroutine: record once it is awaited.
+            async def finish():
+                try:
+                    value = await result
+                except Exception as error:
+                    record(args, kwargs, None, started, error)
+                    raise
+                record(args, kwargs, value, started)
+                return value
+            return finish()
         record(args, kwargs, result, started)
         return result
     return wrapper

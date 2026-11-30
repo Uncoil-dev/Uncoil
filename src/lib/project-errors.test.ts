@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ConvexError } from "convex/values";
-import { projectCreateError } from "./project-errors.ts";
+import { MAX_PROJECT_NAME_LENGTH, projectCreateError, projectNameError } from "./project-errors.ts";
 
 test("string ConvexError data becomes the message with an empty code", () => {
   assert.deepEqual(projectCreateError(new ConvexError("Plan limit reached")), {
@@ -33,4 +33,17 @@ test("plain errors use their own message", () => {
 test("unknown values use the fallback", () => {
   assert.deepEqual(projectCreateError("oops"), { code: "", message: "Project creation failed." });
   assert.deepEqual(projectCreateError(null, "Nope"), { code: "", message: "Nope" });
+});
+
+test("project_limit errors carry a pricing hint and other codes do not", () => {
+  const limit = projectCreateError(new ConvexError({ code: "project_limit", message: "Project limit reached" }));
+  assert.deepEqual(limit.hint, { href: "/pricing", label: "See plans" });
+  assert.equal(projectCreateError(new ConvexError({ code: "LIMIT", message: "x" })).hint, undefined);
+});
+
+test("a project name over the length limit is refused before it is sent", () => {
+  assert.equal(projectNameError("my-first-agent"), "");
+  assert.equal(projectNameError("a".repeat(MAX_PROJECT_NAME_LENGTH)), "");
+  assert.match(projectNameError("a".repeat(MAX_PROJECT_NAME_LENGTH + 1)), /100 characters or fewer/);
+  assert.equal(projectNameError("   "), "Enter a project name.");
 });

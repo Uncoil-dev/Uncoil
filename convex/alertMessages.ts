@@ -15,13 +15,30 @@ export function slackEscape(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/** Slack rejects a section block whose text is over 3000 characters. */
+const SLACK_SECTION_LIMIT = 3000;
+
+/** Escapes and shortens to at most `max` characters, cutting between characters so an escape such as `&lt;` is never split. */
+function slackEscapeTrimmed(value: string, max: number) {
+  const escaped = slackEscape(value);
+  if (escaped.length <= max) return escaped;
+  let out = "";
+  for (const char of value) {
+    const piece = slackEscape(char);
+    if (out.length + piece.length > max - 1) break;
+    out += piece;
+  }
+  return `${out}…`;
+}
+
 export function slackPayload(info: Info) {
   const { emoji, title } = HEADINGS[info.event];
-  const heading = `${emoji} ${title}: ${slackEscape(info.ruleName)}`;
+  const heading = `${emoji} ${title}: ${slackEscapeTrimmed(info.ruleName, 200)}`;
+  const sectionBody = slackEscapeTrimmed(info.message, SLACK_SECTION_LIMIT - heading.length - 3);
   return {
-    text: `${heading}. ${info.message}`,
+    text: `${heading}. ${slackEscape(info.message)}`,
     blocks: [
-      { type: "section", text: { type: "mrkdwn", text: `*${heading}*\n${slackEscape(info.message)}` } },
+      { type: "section", text: { type: "mrkdwn", text: `*${heading}*\n${sectionBody}` } },
       { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "Open in Uncoil" }, url: info.dashboardUrl }] },
     ],
   };
@@ -36,5 +53,42 @@ export function webhookPayload(info: Info) {
     projectId: info.projectId,
     dashboardUrl: info.dashboardUrl,
     firedAt: info.at,
+  };
+}
+
+/** Slack message for a cost budget warning or overrun. The budget name is user text, so it is escaped. */
+export function budgetSlackPayload(level: "warning" | "over", heading: string, message: string) {
+  return { text: `${level === "over" ? ":rotating_light:" : ":warning:"} *${heading}*\n${slackEscape(message)}` };
+}
+
+/** Base address for links in outgoing messages: the configured site with spaces and trailing slashes removed, or the canonical host. */
+export function siteBase(configured: string | undefined) {
+  return (configured ?? "").trim().replace(/\/+$/, "") || "https://www.uncoil.dev";
+}
+
+type RunAlert = { label: string; message: string; runUrl: string };
+
+/** Slack message for a failed-run alert. The message comes from the agent, so it is escaped and kept within one section. */
+export function runAlertSlackPayload({ label, message, runUrl }: RunAlert) {
+  const heading = `:rotating_light: Uncoil alert: ${slackEscapeTrimmed(label.toUpperCase(), 200)}`;
+  return {
+    text: `${heading}. ${slackEscapeTrimmed(message, SLACK_SECTION_LIMIT)}`,
+    blocks: [
+      { type: "section", text: { type: "mrkdwn", text: `*${heading}*\n${slackEscapeTrimmed(message, SLACK_SECTION_LIMIT - heading.length - 3)}` } },
+      { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "View trace" }, url: runUrl, style: "primary" }] },
+    ],
+  };
+}
+
+/** Teams message card for a failed-run alert. */
+export function runAlertTeamsPayload({ label, message, runUrl }: RunAlert) {
+  return {
+    "@type": "MessageCard",
+    "@context": "http://schema.org/extensions",
+    summary: `Uncoil alert: ${label}`,
+    themeColor: "000000",
+    title: `🚨 Uncoil alert: ${label.toUpperCase()}`,
+    text: message,
+    potentialAction: [{ "@type": "OpenUri", name: "View trace", targets: [{ os: "default", uri: runUrl }] }],
   };
 }

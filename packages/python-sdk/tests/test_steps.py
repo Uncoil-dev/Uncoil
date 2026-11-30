@@ -143,6 +143,20 @@ def test_last_run_id_names_the_run_a_traced_call_just_sent(client):
     assert asyncio.run(check()) == client.sent[-1]["runId"] != client.sent[0]["runId"]
 
 
+def test_last_run_id_names_the_outer_run_when_an_agent_calls_another(client):
+    @uncoil.trace_agent(client=client, name="helper")
+    def helper():
+        return "ok"
+
+    @uncoil.trace_agent(client=client, name="lead")
+    def lead():
+        return helper()
+
+    lead()
+    outer = next(span for span in client.sent if span["toolName"] == "lead")
+    assert uncoil.last_run_id() == outer["runId"]
+
+
 def _failure_lines(capsys, fail=True, **options):
     client = Recorder()
     client.project_id = "proj_1"
@@ -174,3 +188,64 @@ def test_failure_line_is_silent_for_passing_runs_production_and_opt_out(capsys, 
     assert _failure_lines(capsys)[1] == []
     assert UncoilClient(api_key="uncoil_sk_live_eu_test", environment="production").failure_links is False
     assert UncoilClient(api_key="uncoil_sk_live_eu_test", environment="production", failure_links=True).failure_links is True
+
+
+def test_step_set_sends_time_to_first_token_as_a_span_field(client):
+    with uncoil.span("chat", type="llm", client=client) as step:
+        step.set(model="claude-test", ttft_ms=284)
+    assert step.fields["ttftMs"] == 284
+    assert "ttft_ms" not in step.metadata
+
+
+def test_bad_token_and_cost_values_are_omitted_without_raising(client):
+    errors = []
+    client.on_error = errors.append
+    uncoil.llm_call("p", "r", "claude", 0.01, 5, client=client, input_tokens=float("nan"), output_tokens="12")
+    llm = client.sent[-1]
+    assert "inputTokens" not in llm and llm["outputTokens"] == 12
+    with uncoil.span("step", client=client) as step:
+        step.set(output_tokens="n/a", input_tokens="7", cost_usd=float("inf"))
+    assert "outputTokens" not in step.fields and "costUsd" not in step.fields
+    assert step.fields["inputTokens"] == 7
+    assert [e.code for e in errors] == ["bad_number"]
+
+
+def test_public_entry_points_are_fully_annotated():
+    import inspect
+    names = ["span", "llm_call", "tool_call", "langgraph_callback", "init", "uninit", "wrap_openai", "wrap_anthropic"]
+    for name in names:
+        func = getattr(uncoil, name)
+        signature = inspect.signature(func)
+        assert signature.return_annotation is not inspect.Signature.empty, f"{name} has no return annotation"
+        for param in signature.parameters.values():
+            assert param.annotation is not inspect.Parameter.empty, f"{name}({param.name}) has no annotation"
+
+
+@pytest.mark.parametrize("exit_signal", [KeyboardInterrupt, GeneratorExit])
+def test_interrupted_root_step_is_not_recorded_as_a_failed_run(client, capsys, exit_signal):
+    with pytest.raises(exit_signal):
+        with uncoil.span("agent-run", client=client, root=True):
+            raise exit_signal()
+    sent = client.sent[0]
+    assert sent["spanType"] == "run_end"
+    assert "errorType" not in sent and sent["output"] == ""
+    assert "run failed" not in capsys.readouterr().err
+
+
+def test_async_generator_agent_keeps_its_trace_open_while_streaming(client):
+    @uncoil.trace_agent(client=client, name="stream")
+    async def stream():
+        for i in range(2):
+            with uncoil.span("chunk", client=client):
+                yield i
+
+    async def consume():
+        return [item async for item in stream()]
+
+    assert asyncio.run(consume()) == [0, 1]
+    spans = [span for span in client.sent if span.get("toolName") == "stream"]
+    assert len(spans) == 1 and spans[0]["spanType"] == "run_end"
+    chunks = [span for span in client.sent if span.get("toolName") == "chunk"]
+    assert len(chunks) == 2
+    assert {c["parentSpanId"] for c in chunks} == {spans[0]["spanId"]}
+    assert {c["runId"] for c in chunks} == {spans[0]["runId"]}

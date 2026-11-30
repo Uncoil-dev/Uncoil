@@ -1,4 +1,5 @@
 import { appHref } from "@/lib/app-links";
+import { parseReleaseLog } from "@/lib/changelog-feed";
 import { pageMetadata } from "@/lib/seo";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -12,15 +13,8 @@ export const metadata = { ...baseMetadata, alternates: { ...baseMetadata.alterna
 
 const releaseSource = readFileSync(resolve(process.cwd(), "docs/releases.md"), "utf8");
 
-const releases = [...releaseSource.matchAll(/^## \[(.+?)\](?: — (\d{4}-\d{2}-\d{2}))?\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)].map((match) => {
-  const groups = [...match[3].matchAll(/^### (.+)\n([\s\S]*?)(?=^### |(?![\s\S]))/gm)]
-    .map((g) => ({
-      name: g[1],
-      items: [...g[2].matchAll(/^- (.+)$/gm)].map((i) => i[1]).filter((text) => !/^none\.?$/i.test(text.trim())),
-    }))
-    .filter((g) => g.items.length > 0);
-  return { code: match[1], date: match[2] ?? "Unreleased", groups };
-});
+const releases = parseReleaseLog(releaseSource).map((r) => ({ ...r, date: r.date ?? "Unreleased" }));
+const releasedCount = releases.filter((r) => r.code !== "Unreleased").length;
 
 function formatDate(date: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
@@ -40,7 +34,7 @@ export default function ChangelogPage() {
         <HeaderAction href="/roadmap">See what is next</HeaderAction>
         <HeaderAction href="/docs" kind="secondary">Read the docs</HeaderAction>
       </PageHeader>
-      <StatStrip stats={[[String(releases.length),"Entries in the log"],[latest?.code ?? "-","Latest release"],["Open","Every note, no filler"],["Plain","No inflated patch notes"]]} />
+      <StatStrip stats={[[String(releasedCount),"Releases in the log"],[latest?.code ?? "-","Latest release"],["Open","Every note, no filler"],["Plain","No inflated patch notes"]]} />
 
       <DarkBand>
         <Eyebrow>Release index</Eyebrow>

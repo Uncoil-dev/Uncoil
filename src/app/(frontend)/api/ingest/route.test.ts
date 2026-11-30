@@ -75,6 +75,12 @@ describe("POST /api/ingest rejections", () => {
     expect((await unknown.json()).error).toMatch(/API keys page/);
   });
 
+  it("401 names the expected key prefix when the key has a different one", async () => {
+    const res = await call(JSON.stringify(span), { authorization: "Bearer sk-abc123" });
+    expect(res.status).toBe(401);
+    expect((await res.json()).error).toMatch(/start with 'uncoil_sk_live_'/);
+  });
+
   it("429 keeps its code and says when to retry", async () => {
     state.quota = { allowed: false, remaining: 0, retryAfterSeconds: 42 };
     const res = await call(JSON.stringify(span));

@@ -15,7 +15,7 @@ export const retentionFaq: Entry = [
 /** Seat answer, with member counts taken from the plan data. */
 export const seatsFaq: Entry = [
   "How many people can join a project?",
-  `Each paid plan has one fixed price and a member limit. You do not pay per person. ${plans
+  `Every plan has a fixed price and a member limit, so you do not pay per person. ${plans
     .map((plan) => `${plan.name} includes ${plan.members} ${plan.members === "1" ? "member" : "members"}`)
     .join(", ")}.`,
 ];

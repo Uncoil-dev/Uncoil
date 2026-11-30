@@ -2,6 +2,7 @@ import { coreAnswers } from "./core";
 import { trackAgentCosts } from "./entries/track-ai-agent-costs";
 import { noPerSeatPricing } from "./entries/ai-agent-observability-without-per-seat-pricing";
 import { debugFailingAgentRun } from "./entries/debug-failing-ai-agent-run";
+import { traceRetention } from "./entries/how-long-are-ai-agent-traces-kept";
 import { whatIsAgentObservability } from "./entries/what-is-ai-agent-observability";
 import { traceWithoutProxy } from "./entries/trace-llm-calls-without-a-proxy";
 import { findCostliestCall } from "./entries/find-costliest-tool-or-model-call";
@@ -25,6 +26,7 @@ export const answers: readonly Answer[] = [
   trackAgentCosts,
   noPerSeatPricing,
   debugFailingAgentRun,
+  traceRetention,
   whatIsAgentObservability,
   traceWithoutProxy,
   findCostliestCall,

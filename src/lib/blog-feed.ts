@@ -47,8 +47,7 @@ export function buildBlogRss(posts: BlogPost[]) {
   <title>Uncoil Blog</title>
   <link>${BASE_URL}/blog</link>
   <description>Engineering insights, agent patterns, and production AI from the Uncoil team.</description>
-  <language>en</language>
-  <lastBuildDate>${new Date(newest).toUTCString()}</lastBuildDate>
+  <language>en</language>${newest ? `\n  <lastBuildDate>${new Date(newest).toUTCString()}</lastBuildDate>` : ""}
   <atom:link href="${BASE_URL}/blog/rss.xml" rel="self" type="application/rss+xml"/>${items}
 </channel>
 </rss>`;

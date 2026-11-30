@@ -219,6 +219,8 @@ export const comparisons: readonly Comparison[] = [
       ["Evaluation", "Evaluators, datasets and experiments", uncoilRows.eval],
     ],
     faq: [{ q: "Is Uncoil built on OpenTelemetry?", a: "Uncoil ingests OpenTelemetry (OTLP) spans, so instrumentation you write for one OpenTelemetry-compatible tool carries over." }],
+    asOf: "30 November 2026",
+    sources: [{ label: "Phoenix on GitHub", href: "https://github.com/Arize-ai/phoenix" }],
   },
   {
     slug: "braintrust",
@@ -605,10 +607,12 @@ export const answer = traceAgent(async (question: string) => {
     name: "LlamaIndex",
     title: "Trace LlamaIndex agents and RAG",
     description: "Trace LlamaIndex queries, retrieval and agent steps in Uncoil with the Python SDK, with tokens, latency and cost per run.",
-    answer: "To trace LlamaIndex with Uncoil, wrap each query or agent run in the Python SDK's trace_agent decorator and record retrieval as its own step. Model calls made through a wrapped provider client join the same trace.",
+    answer: "To trace LlamaIndex with Uncoil, wrap each query or agent run in the Python SDK's trace_agent decorator and record retrieval as its own step. Call uncoil.init() once at startup and the OpenAI and Anthropic calls LlamaIndex makes join the same trace.",
     captures: ["One trace per query or agent run", "Retrieval as a separate step", "Model calls with tokens and cost", "Errors and slow steps in order"],
     language: "python",
     code: `import uncoil
+
+uncoil.init()  # records the OpenAI and Anthropic calls LlamaIndex makes
 
 @uncoil.trace_agent(name="docs-rag")
 def answer(question: str):
@@ -628,6 +632,8 @@ def answer(question: str):
     captures: ["One trace per conversation", "Tool execution per agent turn", "Model calls with tokens and cost", "Loops and failed turns"],
     language: "python",
     code: `import uncoil
+
+uncoil.init()  # records the OpenAI and Anthropic calls AutoGen makes
 
 @uncoil.trace_agent(name="autogen-team")
 async def run_team(task: str):

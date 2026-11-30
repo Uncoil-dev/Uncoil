@@ -70,14 +70,27 @@ async function connectRedis() {
   return client;
 }
 
+const HEALTH_TIMEOUT_MS = 4_000;
+
+/** Connect and ping inside one time budget, so a hanging connect cannot outlast it. */
 export async function checkRedisHealth() {
-  const client = await connectRedis();
-  if (!client) throw new Error("REDIS_URL is not set");
-  const response = await Promise.race([
-    client.ping(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Redis health check timed out")), 4_000)),
-  ]);
-  if (response !== "PONG") throw new Error("Redis did not return PONG");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Redis health check timed out")), HEALTH_TIMEOUT_MS);
+  });
+  try {
+    const response = await Promise.race([
+      (async () => {
+        const client = await connectRedis();
+        if (!client) throw new Error("REDIS_URL is not set");
+        return client.ping();
+      })(),
+      timeout,
+    ]);
+    if (response !== "PONG") throw new Error("Redis did not return PONG");
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function consumeRateLimit(

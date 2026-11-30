@@ -18,6 +18,16 @@ describe("pricing FAQ structured data", () => {
     });
   }
 
+  it("names the founder code and offer in every language", () => {
+    for (const locale of ["en", "no", "de"] as const) {
+      const [, answer] = getCopy(locale).pricing.foundingFaq;
+      expect(answer).toContain("FOUNDER");
+      expect(answer).not.toContain("FOUNDING40");
+      expect(answer).toMatch(/10/);
+      expect(answer).toMatch(/3/);
+    }
+  });
+
   it("adds the founding question only when founding", () => {
     expect(pricingFaqEntries(copy, true)).toHaveLength(pricingFaqEntries(copy, false).length + 1);
   });

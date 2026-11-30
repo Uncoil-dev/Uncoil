@@ -141,7 +141,7 @@ export const en: Copy = {
         ["Support", "Community", "Standard", "Priority", ""]
       ] },
     ],
-    foundingFaq: ["What is the founding deal?", "The first 20 paying teams get 40% off Pro or Team for as long as they stay. Type FOUNDING40 in the promo box on the Stripe page."],
+    foundingFaq: ["What is the founding deal?", "The first 10 paying teams get 3 months free on Pro or Team, plus a setup call with the founder. Type FOUNDER in the promo box on the Stripe page. After that it is the normal price, and you can cancel any time."],
     faqEyebrow: "Questions",
     faqTitle: "Quick answers.",
     faqs: [

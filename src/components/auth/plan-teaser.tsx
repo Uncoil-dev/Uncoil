@@ -11,7 +11,7 @@ export function PlanTeaser({ founding = false }: { founding?: boolean }) {
       </p>
       {founding && (
         <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.12em]">
-          <span className="bg-black px-1.5 py-0.5 text-[#f4d44d]">Founding deal</span> First 20 paying teams get 40% off, for good.
+          <span className="bg-black px-1.5 py-0.5 text-[#f4d44d]">Founding deal</span> First 10 paying teams get 3 months free. Code FOUNDER.
         </p>
       )}
     </div>

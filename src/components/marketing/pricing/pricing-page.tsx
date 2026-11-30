@@ -339,9 +339,9 @@ function Compare({ interval, recommended, t }: { interval: BillingInterval; reco
 }
 
 const foundingCopy: Record<Locale, { tag: string; line: string; cta: string }> = {
-  en: { tag: "Founding members", line: "The first 20 paying teams get 40% off, for as long as they stay.", cta: "Claim it on Pro or Team" },
-  de: { tag: "Gründungsmitglieder", line: "Die ersten 20 zahlenden Teams erhalten 40 % Rabatt, solange sie dabei bleiben.", cta: "Mit Pro oder Team sichern" },
-  no: { tag: "Grunnleggende medlemmer", line: "De første 20 betalende teamene får 40 % avslag så lenge de er med.", cta: "Ta det med Pro eller Team" },
+  en: { tag: "Founding members", line: "The first 10 paying teams get 3 months free plus a setup call. Use code FOUNDER at checkout.", cta: "Claim it on Pro or Team" },
+  de: { tag: "Gründungsmitglieder", line: "Die ersten 10 zahlenden Teams erhalten 3 Monate gratis und ein Einrichtungsgespräch. Code FOUNDER an der Kasse.", cta: "Mit Pro oder Team sichern" },
+  no: { tag: "Grunnleggende medlemmer", line: "De første 10 betalende teamene får 3 måneder gratis og en oppsettsamtale. Bruk koden FOUNDER i kassen.", cta: "Ta det med Pro eller Team" },
 };
 
 /** Yellow strip above the plans while the founding-member coupon is live. */

@@ -141,7 +141,7 @@ export const de: Copy = {
         ["Support", "Community", "Standard", "Priorität", ""]
       ] },
     ],
-    foundingFaq: ["Was ist das Gründungsangebot?", "Die ersten 20 zahlenden Teams erhalten 40 % Rabatt auf Pro oder Team, solange sie dabei bleiben. Gib FOUNDING40 im Aktionscode-Feld auf der Stripe-Seite ein."],
+    foundingFaq: ["Was ist das Gründungsangebot?", "Die ersten 10 zahlenden Teams erhalten 3 Monate Pro oder Team gratis und ein Einrichtungsgespräch mit dem Gründer. Gib FOUNDER im Aktionscode-Feld auf der Stripe-Seite ein. Danach gilt der normale Preis, jederzeit kündbar."],
     faqEyebrow: "Fragen",
     faqTitle: "Kurze Antworten.",
     faqs: [

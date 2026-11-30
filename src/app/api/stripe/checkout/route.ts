@@ -35,7 +35,7 @@ export async function POST(request: Request) {
   const origin = getPublicOrigin(request);
   const plan = body.plan;
   const trialDays = trialDaysFor(project);
-  // Stripe shows its own promotion code box, so customers type codes (for example FOUNDING40) there.
+  // Stripe shows its own promotion code box, so customers type codes (for example FOUNDER) there.
   const session = await stripe.checkout.sessions.create(
     {
       mode: "subscription",

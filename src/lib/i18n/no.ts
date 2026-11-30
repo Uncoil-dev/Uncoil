@@ -141,7 +141,7 @@ export const no: Copy = {
         ["Støtte", "Fellesskap", "Standard", "Prioritert", ""]
       ] },
     ],
-    foundingFaq: ["Hva er grunnleggertilbudet?", "De første 20 betalende teamene får 40 % avslag på Pro eller Team så lenge de er med. Skriv inn FOUNDING40 i kodefeltet på Stripe-siden."],
+    foundingFaq: ["Hva er grunnleggertilbudet?", "De første 10 betalende teamene får 3 måneder gratis på Pro eller Team, pluss en oppsettsamtale med gründeren. Skriv inn FOUNDER i kodefeltet på Stripe-siden. Etter det gjelder vanlig pris, og du kan si opp når som helst."],
     faqEyebrow: "Spørsmål",
     faqTitle: "Raske svar.",
     faqs: [

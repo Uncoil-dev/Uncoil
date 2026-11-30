@@ -1,4 +1,5 @@
 import os
+import math
 import sys
 import time
 import atexit
@@ -601,6 +602,10 @@ class UncoilClient:
             return
         if not self.project_id:
             print("Uncoil Warning: project_id is required for feedback and score helpers. Pass project_id= to UncoilClient; the id is in the dashboard URL and in project settings.")
+            return
+        value = payload.get("value")
+        if isinstance(value, float) and not math.isfinite(value):
+            self._report(UncoilError("bad_score_value", f"The value {value!r} is not a valid number, so this feedback or score was not sent.", "Pass a finite number, a boolean or a string."))
             return
         if not self.capture_content:
             payload = strip_feedback_content(payload)

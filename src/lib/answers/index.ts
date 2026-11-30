@@ -11,6 +11,7 @@ import { freeOpenSourceMonitoring } from "./entries/free-open-source-ai-agent-mo
 import { alertOnAgentSpend } from "./entries/alert-when-ai-agent-spends-too-much";
 import { keepTracesInEu } from "./entries/keep-ai-agent-traces-in-the-eu";
 import { traceMultiAgentSystem } from "./entries/trace-a-multi-agent-system";
+import { findAgentLoop } from "./entries/find-ai-agent-loop";
 import { faqJsonLd } from "@/lib/seo";
 import type { Answer } from "./types";
 
@@ -34,6 +35,7 @@ export const answers: readonly Answer[] = [
   alertOnAgentSpend,
   keepTracesInEu,
   traceMultiAgentSystem,
+  findAgentLoop,
 ];
 
 /** FAQPage structured data for an answer page: its question and answer. */

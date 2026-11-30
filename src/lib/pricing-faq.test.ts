@@ -3,7 +3,7 @@ import { getCopy } from "@/lib/i18n";
 import { faqJsonLd } from "@/lib/seo";
 import { PLAN_RETENTION_DAYS } from "@/lib/retention";
 import { pricingFaqEntries, pricingFaqItems } from "@/lib/pricing-faq";
-import { plans } from "@/lib/pricing-plans";
+import { plans, pricingPageTitle } from "@/lib/pricing-plans";
 
 describe("pricing FAQ structured data", () => {
   const copy = getCopy("en").pricing;
@@ -47,5 +47,12 @@ describe("pricing copy follows pricing-plans", () => {
     const answers = copy.faqs.map((f) => f[1]).join("\n");
     expect(answers).toContain(`Free gives you ${withCommas(free.spanLimit)} spans a month, up to ${free.projects} projects and ${free.retention} of history`);
     expect(answers).toContain(`Free stops saving new data at ${withCommas(free.spanLimit)} spans a month`);
+  });
+});
+
+describe("pricing page title", () => {
+  it("quotes the Free plan span allowance", () => {
+    expect(pricingPageTitle()).toBe("Pricing: 10,000 free spans a month");
+    expect(pricingPageTitle()).toContain(plans[0].spanLimit.toLocaleString("en-US"));
   });
 });

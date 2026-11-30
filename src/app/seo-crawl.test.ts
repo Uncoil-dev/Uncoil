@@ -28,6 +28,30 @@ describe("utility routes outside robots.txt", () => {
   });
 });
 
+describe("private route groups", () => {
+  const layouts = {
+    "/sign-in and /sign-up": () => import("./(frontend)/(auth)/layout"),
+    "/auth": () => import("./(frontend)/auth/layout"),
+    "/cloud": () => import("./(frontend)/cloud/layout"),
+    "/pricing/checkout": () => import("./(frontend)/pricing/checkout/layout"),
+    "/admin": () => import("./(frontend)/admin/layout"),
+    "/accept-invitation": () => import("./(frontend)/accept-invitation/layout"),
+    "/forgot-password": () => import("./(frontend)/forgot-password/layout"),
+    "/reset-password": () => import("./(frontend)/reset-password/layout"),
+  };
+
+  it.each(Object.entries(layouts))("serve noindex on %s", async (_route, load) => {
+    const { metadata } = await load();
+    expect(metadata.robots).toMatchObject({ index: false });
+  });
+
+  it("keeps their paths out of the sitemap", async () => {
+    const paths = (await sitemap()).map((e) => e.url.replace(BASE, ""));
+    const prefixes = ["/sign-in", "/sign-up", "/auth", "/cloud", "/pricing/checkout", "/admin", "/accept-invitation", "/forgot-password", "/reset-password", "/dashboard", "/onboarding", "/demo", "/share", "/cli"];
+    expect(paths.filter((p) => prefixes.some((x) => p === x || p.startsWith(`${x}/`)))).toEqual([]);
+  });
+});
+
 describe("sitemap crawlability", () => {
   it("lists every product page from the shared product list", async () => {
     const products = (await sitemap()).map((e) => e.url).filter((url) => url.startsWith(`${BASE}/product/`));

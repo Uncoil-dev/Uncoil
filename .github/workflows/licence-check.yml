@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# Superseded runs on a pull request are cancelled; main and merge queue runs are never cancelled.
+concurrency:
+  group: licence-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   licences:
     runs-on: ubuntu-latest

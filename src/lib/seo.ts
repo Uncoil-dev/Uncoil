@@ -89,6 +89,11 @@ export function pageMetadata({ title, description, path, image, type = "website"
 /** Utility routes (auth, onboarding, checkout, previews) must never be indexed. */
 export const noIndex: Metadata = { robots: { index: false, follow: false } };
 
+/** Keeps docs flagged `noindex` in frontmatter out of search results; other docs keep their page metadata unchanged. */
+export function docMetadata(doc: { noindex: boolean }, metadata: Metadata): Metadata {
+  return doc.noindex ? { ...metadata, ...noIndex } : metadata;
+}
+
 export function breadcrumbJsonLd(items: ReadonlyArray<{ name: string; path: string }>) {
   return {
     "@context": "https://schema.org",

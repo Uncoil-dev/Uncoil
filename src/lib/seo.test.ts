@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { breadcrumbJsonLd, pageBreadcrumbJsonLd, fitDescription, fitTitle, fitTitleText, jsonLdString, kickerForPath } from "./seo.ts";
+import { breadcrumbJsonLd, docMetadata, pageBreadcrumbJsonLd, fitDescription, fitTitle, fitTitleText, jsonLdString, kickerForPath } from "./seo.ts";
 
 test("short titles keep the brand suffix", () => {
   assert.equal(fitTitle("Pricing"), "Pricing");
@@ -112,4 +112,11 @@ test("roadmap, startups and sample report pages emit a breadcrumb that starts at
     assert.match(src, /breadcrumbJsonLd\(\[\{ name: "Uncoil", path: "\/" \}/, dir);
     assert.ok(src.includes(`path: "${path}" }])`), dir);
   }
+});
+
+test("docMetadata keeps noindex docs out of search and indexes the rest", () => {
+  const page = { title: "Demo guide", alternates: { canonical: "/docs/demo" } };
+  assert.equal(docMetadata({ noindex: false }, page).robots, undefined);
+  assert.equal(docMetadata({ noindex: false }, page).alternates?.canonical, "/docs/demo");
+  assert.deepEqual(docMetadata({ noindex: true }, page).robots, { index: false, follow: false });
 });

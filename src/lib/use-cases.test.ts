@@ -46,6 +46,17 @@ test("the use case page emits one breadcrumb trail ending at the use case title"
   assert.match(page, /application\/ld\+json/);
 });
 
+test("every use case sends readers to a docs page that exists", async () => {
+  const { useCaseDocs, docsHrefForUseCase } = await import("./use-case-docs.ts");
+  const { existsSync } = await import("node:fs");
+  assert.deepEqual(Object.keys(useCaseDocs).sort(), Object.keys(useCases).sort());
+  for (const [slug, doc] of Object.entries(useCaseDocs)) {
+    assert.ok(existsSync(new URL(`../../content/docs/${doc}.mdoc`, import.meta.url)), `${slug} links to missing docs page: ${doc}`);
+    assert.equal(docsHrefForUseCase(slug), `/docs/${doc}`);
+  }
+  assert.equal(docsHrefForUseCase("unknown"), "/docs");
+});
+
 test("use case descriptions already fit the 110 to 160 character search snippet range", () => {
   for (const [slug, page] of entries) {
     assert.ok(page.description.length >= 110 && page.description.length <= 160, `${slug} description is ${page.description.length} characters`);

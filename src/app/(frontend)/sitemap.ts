@@ -41,6 +41,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }));
 
   const documentation = getPublicDocs();
+  // The docs index changes whenever one of its pages does, so it takes the newest page date.
+  const docsIndexModified = new Date(Math.max(SITE_REVIEWED.getTime(), ...documentation.map((doc) => docLastModified(doc.lastUpdated).getTime())));
 
   return [
     { url: baseUrl, lastModified: pageLastModified("/"), changeFrequency: "weekly", priority: 1.0 },
@@ -58,7 +60,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${baseUrl}/cookie-policy`, lastModified: SITE_REVIEWED, changeFrequency: "yearly", priority: 0.3 },
     { url: `${baseUrl}/terms`, lastModified: SITE_REVIEWED, changeFrequency: "yearly", priority: 0.3 },
     { url: `${baseUrl}/changelog`, lastModified: SITE_REVIEWED, changeFrequency: "weekly", priority: 0.6 },
-    { url: `${baseUrl}/docs`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.8 },
+    { url: `${baseUrl}/docs`, lastModified: docsIndexModified, changeFrequency: "monthly", priority: 0.8 },
     { url: `${baseUrl}/tools`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.8 },
     ...tools.map((t) => ({ url: `${baseUrl}/tools/${t.slug}`, lastModified: SITE_REVIEWED, changeFrequency: (t.slug === "ai-api-status" ? "daily" : "monthly") as "daily" | "monthly", priority: 0.8 })),
     { url: `${baseUrl}/about`, lastModified: pageLastModified("/about"), changeFrequency: "monthly", priority: 0.6 },

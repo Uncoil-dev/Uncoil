@@ -97,4 +97,24 @@ describe("sitemap docs dates", () => {
       vi.resetModules();
     }
   });
+
+  it("dates the docs index by its most recently updated page", async () => {
+    const cwd = process.cwd();
+    const workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-docs-"));
+    try {
+      mkdirSync(join(workspace, "content", "docs"), { recursive: true });
+      const page = (slug: string, date: string) => `---\nslug: ${slug}\ntitle: ${slug}\ndescription: A ${slug} page.\nsection: Start\nlastUpdated: "${date}"\n---\n\nBody.\n`;
+      writeFileSync(join(workspace, "content", "docs", "older.mdoc"), page("older", "2026-11-12"));
+      writeFileSync(join(workspace, "content", "docs", "newer.mdoc"), page("newer", "2026-11-28"));
+      process.chdir(workspace);
+      vi.resetModules();
+      const { default: freshSitemap } = await import("./(frontend)/sitemap");
+      const entry = (await freshSitemap()).find((e) => e.url === `${BASE}/docs`);
+      expect(entry?.lastModified).toEqual(new Date("2026-11-28T00:00:00.000Z"));
+    } finally {
+      process.chdir(cwd);
+      rmSync(workspace, { recursive: true, force: true });
+      vi.resetModules();
+    }
+  });
 });

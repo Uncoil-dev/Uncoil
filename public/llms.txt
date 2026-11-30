@@ -24,6 +24,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Plans and limits](https://www.uncoil.dev/docs/plans-and-limits), [Switching](https://www.uncoil.dev/docs/switching), [Health report](https://www.uncoil.dev/docs/health-report), [Codex and OpenCode plugins](https://www.uncoil.dev/docs/coding-agent-plugins).
 - [Integrations](https://www.uncoil.dev/docs/integrations): Implementation guidance for supported integrations.
 - [Self-hosting](https://www.uncoil.dev/docs/self-hosting): Self-hosting guidance and constraints.
+- More guides: [Trace and inspect agent runs](https://www.uncoil.dev/docs/observability), [API and data platform](https://www.uncoil.dev/docs/api-platform), [Public API](https://www.uncoil.dev/docs/public-api), [MCP and agent access](https://www.uncoil.dev/docs/mcp-server), [AI engineering lifecycle](https://www.uncoil.dev/docs/lifecycle), [Prompt caching and reuse](https://www.uncoil.dev/docs/prompt-caching), [Playwright agent observability](https://www.uncoil.dev/docs/playwright).
 - [Docs MCP server](https://www.uncoil.dev/api/docs/mcp): Read-only Model Context Protocol server exposing Uncoil's documentation as structured resources for MCP-compatible agent clients.
 
 ## Compare and learn

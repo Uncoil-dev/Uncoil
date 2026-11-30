@@ -323,7 +323,7 @@ def test_prompt_and_feedback_errors_say_how_to_fix_them(capsys):
 
     client = UncoilClient(api_key=KEY)
     client._http = Http()
-    with pytest.raises(RuntimeError) as caught:
+    with pytest.raises(UncoilError) as caught:
         client.get_prompt("support-reply", environment="staging")
     assert "404" in str(caught.value)
     assert "'support-reply'" in str(caught.value) and "'staging'" in str(caught.value)

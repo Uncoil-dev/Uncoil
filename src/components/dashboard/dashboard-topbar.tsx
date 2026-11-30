@@ -40,7 +40,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { DashboardCommandMenu } from "./dashboard-command-menu";
-import { cn, formatRelativeTime } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 interface DashboardTopbarProps {
   title?: string;

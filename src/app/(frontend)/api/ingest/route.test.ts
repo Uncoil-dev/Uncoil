@@ -71,6 +71,14 @@ describe("POST /api/ingest rejections", () => {
     expect(body.error).toMatch(/Wait 42 seconds/);
   });
 
+  it("422 names the field when nesting is too deep to serialize instead of a server error", async () => {
+    const depth = 100_000;
+    const nested = "[".repeat(depth) + "]".repeat(depth);
+    const res = await call(`{"spanId":"s1","runId":"r1","spanType":"llm_call","createdAt":"${span.createdAt}","latencyMs":10,"input":${nested}}`);
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/input is nested too deeply/);
+  });
+
   it("202 accepts a valid span", async () => {
     const res = await call(JSON.stringify(span));
     expect(res.status).toBe(202);

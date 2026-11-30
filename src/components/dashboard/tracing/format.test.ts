@@ -5,6 +5,7 @@ import {
   chatMessages,
   compactNumber,
   contentNotRecorded,
+  downloadBody,
   emptyTracesState,
   listPaging,
   formatCost,
@@ -254,6 +255,12 @@ test("runsToCsv neutralises formula-like run values", () => {
   assert.equal(header, '"run_id","status","model","session_id","spans","cost_usd","started_at"');
   assert.ok(row.startsWith(`"'=HYPERLINK(""x"")"`));
   assert.ok(row.includes(`"'@gpt"`));
+});
+
+test("downloadBody: CSV gets one UTF-8 BOM, other types are untouched", () => {
+  assert.equal(downloadBody('"h"\r\n"日本語"', "text/csv;charset=utf-8"), '\uFEFF"h"\r\n"日本語"');
+  assert.equal(downloadBody("\uFEFFx", "text/csv"), "\uFEFFx");
+  assert.equal(downloadBody("{}", "application/json"), "{}");
 });
 
 test("parseRunStatusFilter accepts run statuses and falls back to all for anything else", () => {

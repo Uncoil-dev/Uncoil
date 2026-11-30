@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
+import { budgetSlackPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
 import { describeBreach, metricAt, metricSeries } from "./alertMetrics.ts";
 
 type Run = Parameters<typeof metricAt>[0][number];
@@ -36,11 +36,21 @@ test("slackEscape escapes the three mrkdwn characters", () => {
 
 test("slackPayload builds heading, escaped body and button per event", () => {
   const fired = slackPayload(info);
-  assert.equal(fired.text, ":rotating_light: Alert: Errors &lt;prod&gt; &amp; co. Too many <failures> & more");
+  assert.equal(fired.text, ":rotating_light: Alert: Errors &lt;prod&gt; &amp; co. Too many &lt;failures&gt; &amp; more");
   assert.equal(fired.blocks[0].text?.text, "*:rotating_light: Alert: Errors &lt;prod&gt; &amp; co*\nToo many &lt;failures&gt; &amp; more");
   assert.equal(fired.blocks[1].elements?.[0].url, info.dashboardUrl);
   assert.match(slackPayload({ ...info, event: "alert.resolved" }).text, /^:white_check_mark: Back to normal: /);
   assert.match(slackPayload({ ...info, event: "alert.test" }).text, /^:test_tube: Test message: /);
+});
+
+test("slackPayload keeps a channel mention in the message from being parsed", () => {
+  assert.doesNotMatch(slackPayload({ ...info, message: "<!channel> spend is up" }).text, /<!channel>/);
+});
+
+test("budgetSlackPayload escapes the budget name in the message", () => {
+  const payload = budgetSlackPayload("over", "Budget passed", "<!here> Team & Co passed $50");
+  assert.equal(payload.text, ":rotating_light: *Budget passed*\n&lt;!here&gt; Team &amp; Co passed $50");
+  assert.match(budgetSlackPayload("warning", "Budget warning", "x").text, /^:warning: /);
 });
 
 test("slackPayload throws on an unknown event", () => {

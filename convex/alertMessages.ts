@@ -19,7 +19,7 @@ export function slackPayload(info: Info) {
   const { emoji, title } = HEADINGS[info.event];
   const heading = `${emoji} ${title}: ${slackEscape(info.ruleName)}`;
   return {
-    text: `${heading}. ${info.message}`,
+    text: `${heading}. ${slackEscape(info.message)}`,
     blocks: [
       { type: "section", text: { type: "mrkdwn", text: `*${heading}*\n${slackEscape(info.message)}` } },
       { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "Open in Uncoil" }, url: info.dashboardUrl }] },
@@ -37,4 +37,9 @@ export function webhookPayload(info: Info) {
     dashboardUrl: info.dashboardUrl,
     firedAt: info.at,
   };
+}
+
+/** Slack message for a cost budget warning or overrun. The budget name is user text, so it is escaped. */
+export function budgetSlackPayload(level: "warning" | "over", heading: string, message: string) {
+  return { text: `${level === "over" ? ":rotating_light:" : ":warning:"} *${heading}*\n${slackEscape(message)}` };
 }

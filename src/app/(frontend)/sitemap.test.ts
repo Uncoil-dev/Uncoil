@@ -47,6 +47,29 @@ describe("sitemap docs entries", () => {
     }
   });
 
+  it("dates the blog index by the most recently changed published post", async () => {
+    workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
+    mkdirSync(join(workspace, "content", "docs"), { recursive: true });
+    mkdirSync(join(workspace, "content", "blog"), { recursive: true });
+    const post = (slug: string, dates: string) =>
+      `---\ntitle: ${slug}\nslug: ${slug}\nexcerpt: Excerpt.\nauthor: Uncoil Team\n${dates}---\n\nBody.\n`;
+    writeFileSync(
+      join(workspace, "content", "blog", "newer.mdoc"),
+      post("newer", "publishedAt: 2026-03-01T00:00:00.000Z\n"),
+    );
+    writeFileSync(
+      join(workspace, "content", "blog", "older.mdoc"),
+      post("older", "publishedAt: 2026-01-01T00:00:00.000Z\nupdatedAt: 2026-06-01T00:00:00.000Z\n"),
+    );
+    process.chdir(workspace);
+    vi.resetModules();
+
+    const { default: sitemap } = await import("./sitemap");
+    const entry = (await sitemap()).find((e) => e.url === "https://www.uncoil.dev/blog");
+
+    expect(entry?.lastModified).toEqual(new Date("2026-06-01T00:00:00.000Z"));
+  });
+
   it("lists the how-we-work page", async () => {
     workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
     mkdirSync(join(workspace, "content", "docs"), { recursive: true });

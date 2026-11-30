@@ -1,4 +1,5 @@
 import { pageMetadata } from "@/lib/seo";
+import { traceStorageSentence } from "@/lib/data-locations";
 import { LegalDocument } from "@/components/reading/legal-document";
 import { Reveal } from "@/components/marketing/landing/reveal";
 
@@ -9,13 +10,13 @@ const sections = [
   { id: "collection", title: "Collection", body: "We collect information you provide directly and technical data generated through use of the platform.", bullets: ["Account information such as name, email, and organization.", "Telemetry sent through the SDK, including spans, tool calls, and model logs.", "Usage data such as browser type and platform interaction."] },
   { id: "use", title: "Use", body: "Collected data is used to provide, maintain, protect, and improve the service. Product analytics is enabled by default and can be rejected or changed at any time through the privacy preferences control. Marketing cookies and marketing scripts are not currently used.", bullets: ["Process and visualize agent telemetry.", "Provide cost and performance analytics.", "Send requested system alerts and notifications."] },
   { id: "protection", title: "Protection", body: "Telemetry is encrypted in transit and at rest. Access is limited to authorized people and systems needed to provide the service.", bullets: [] },
-  { id: "data-residency", title: "Data residency", body: "For the EU region, account data, traces, and cache are stored in Ireland. Inngest Cloud currently processes queued span events in the United States, so the EU region is not end-to-end EU-resident.", bullets: ["Span input and output are redacted before being sent to the US event-processing provider.", "Stripe processes billing and payment information as a separate payment provider; Uncoil does not store full card numbers.", "Redis and the EU application data services are operated in the documented EU region."] },
+  { id: "data-residency", title: "Data residency", body: `For the EU region, ${traceStorageSentence()} Inngest Cloud currently processes queued span events in the United States, so the EU region is not end-to-end EU-resident.`, bullets: ["Span input and output are redacted before being sent to the US event-processing provider.", "Stripe processes billing and payment information as a separate payment provider; Uncoil does not store full card numbers.", "Redis and the EU application data services are operated in the documented EU region."] },
   { id: "control", title: "Control", body: "You can accept, reject, or change optional analytics preferences at any time through the privacy preferences control or the cookie policy. Questions and privacy requests can be sent directly to privacy@uncoil.dev.", bullets: [] },
 ] as const;
 
 const flow = [
   { step: "01", title: "Your app", body: "The SDK sends spans: tool calls, model calls and logs. Obvious secrets are removed before they leave." },
-  { step: "02", title: "Uncoil EU", body: "Account data, traces and cache are stored in Ireland, encrypted in transit and at rest." },
+  { step: "02", title: "Uncoil EU", body: `${traceStorageSentence()} Both are encrypted in transit and at rest.` },
   { step: "03", title: "Event queue", body: "Inngest Cloud processes queued span events in the United States. Span input and output are redacted first." },
 ] as const;
 

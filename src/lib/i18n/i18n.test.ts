@@ -94,3 +94,22 @@ test("pricing table Free requests per minute matches the enforced ingest limit",
     assert.equal(Number(row[1].replace(/\D/g, "")), enforced);
   }
 });
+
+test("pricing comparison tables in every language match the plan config and enforced limits", async () => {
+  const { plans } = await import("../pricing-plans.ts");
+  const { dailySpanLimit, FREE_MAX_PROJECTS } = await import("../plan-limits.ts");
+  const { planRetentionDays } = await import("../retention.ts");
+  const digits = (cell: string) => Number(cell.replace(/\D/g, ""));
+  for (const dict of [en, de, no]) {
+    const { compareGroups, retentionCells } = dict.pricing;
+    const [limits, people] = compareGroups;
+    const cells = (rows: typeof limits.rows | typeof people.rows, index: number) => rows[index].slice(1, 4);
+    assert.deepEqual(cells(limits.rows, 0).map(digits), plans.map((plan) => plan.spanLimit));
+    assert.deepEqual(cells(limits.rows, 1).map((cell) => (/\d/.test(cell) ? digits(cell) : null)), plans.map((plan) => dailySpanLimit(plan.id)));
+    assert.equal(cells(people.rows, 0)[0], String(FREE_MAX_PROJECTS));
+    assert.deepEqual(cells(people.rows, 0).map((cell, i) => (/\d/.test(cell) ? cell : "Unlimited") === plans[i].projects), [true, true, true]);
+    assert.deepEqual(cells(people.rows, 1), plans.map((plan) => plan.members));
+    assert.deepEqual(cells(people.rows, 2).map(digits), plans.map((plan) => planRetentionDays(plan.id)));
+    assert.deepEqual(retentionCells.map(digits), plans.map((plan) => planRetentionDays(plan.id)));
+  }
+});

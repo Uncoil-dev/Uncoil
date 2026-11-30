@@ -111,7 +111,7 @@ export function contentNotRecorded(metadata: string | object | null | undefined)
 }
 
 export function parsePayload(raw: string | null | undefined): unknown {
-  if (raw === null || raw === undefined || raw === "") return "";
+  if (raw === null || raw === undefined || raw.trim() === "") return "";
   try {
     const parsed = JSON.parse(raw);
     return typeof parsed === "string" ? tryJson(parsed) : parsed;

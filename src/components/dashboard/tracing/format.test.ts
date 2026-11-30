@@ -148,6 +148,10 @@ test("parsePayload: JSON, double-encoded JSON, plain text and empty", () => {
   assert.equal(parsePayload(undefined), "");
 });
 
+test("parsePayload: whitespace-only input counts as empty", () => {
+  assert.equal(parsePayload("  \n\t"), "");
+});
+
 test("chatMessages: recognises message arrays and rejects other shapes", () => {
   assert.deepEqual(chatMessages([{ role: "user", content: "hi" }]), [{ role: "user", content: "hi" }]);
   assert.deepEqual(chatMessages({ messages: [{ role: "assistant", content: [{ text: "a" }, { text: "b" }] }] }), [{ role: "assistant", content: "a\nb" }]);

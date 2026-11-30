@@ -14,6 +14,7 @@ import threading
 import re
 import contextlib
 import contextvars
+import inspect
 from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from .release import resolve_release
@@ -1038,6 +1039,20 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             if client is None:
                 client = UncoilClient(environment=environment, release=release, deployment_id=deployment_id, session_id=session_id, end_user_id=end_user_id, tags=tags)
             return client
+
+        # An async generator function returns at once, so the trace must stay open until the stream is consumed.
+        if inspect.isasyncgenfunction(func):
+            @functools.wraps(func)
+            async def asyncgen_wrapper(*args, **kwargs):
+                run_id = str(uuid.uuid4())
+                _last_run.set(run_id)
+                items: List[Any] = []
+                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
+                    async for item in func(*args, **kwargs):
+                        items.append(item)
+                        yield item
+                    step.set_output(items)
+            return asyncgen_wrapper
 
         if asyncio.iscoroutinefunction(func):
             @functools.wraps(func)

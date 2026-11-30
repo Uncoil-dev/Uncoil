@@ -383,7 +383,7 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
   );
 }
 
-function validateSettings(values: {
+export function validateSettings(values: {
   name: string;
   clientName: string;
   reportNotes: string;
@@ -414,7 +414,7 @@ function validateSettings(values: {
     }
   | { ok: false; error: string } {
   const name = values.name.trim();
-  const costThresholdUsd = Number(values.costThreshold);
+  const costThresholdUsd = values.costThreshold.trim() === "" ? Number.NaN : Number(values.costThreshold);
   const maxDurationSeconds = Number(values.maxDuration);
   const maxStallMinutes = Number(values.maxStall);
   const slackWebhookUrl = values.slackWebhookUrl.trim();

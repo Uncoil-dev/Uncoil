@@ -277,3 +277,17 @@ describe("templates", () => {
     expect(missing).toEqual([]);
   });
 });
+
+describe("unserialisable metadata", () => {
+  it("still sends the span when metadata holds a BigInt or a circular object", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY });
+    const loop: Record<string, unknown> = { name: "loop" };
+    loop.self = loop;
+    await client.ingest({ spanType: "tool_call", runId: "r-meta", metadata: { rows: 12n, loop } });
+    await flush();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].metadata.rows).toBe("12");
+    expect(sent[0].metadata.loop).toEqual({ name: "loop", self: "[Circular]" });
+  });
+});

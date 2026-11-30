@@ -359,6 +359,15 @@ def load_uncoil_env(cwd: Optional[str] = None) -> None:
                 os.environ[match.group(1)] = value[1:-1] if re.match(r"^([\"']).*\1$", value) else re.sub(r"\s+#.*$", "", value)
 
 
+def _retry_after_seconds(response: Any) -> float:
+    """Seconds to wait before retrying, from the Retry-After header: default 1, capped at 5."""
+    try:
+        value = float((getattr(response, "headers", None) or {}).get("Retry-After", 1))
+    except (TypeError, ValueError):
+        value = 1.0
+    return min(max(value, 0.0), 5.0) if value == value else 1.0
+
+
 class UncoilClient:
     # Spans waiting to be sent; when full, new spans are dropped instead of slowing the app.
     MAX_QUEUED_SPANS = 1000
@@ -561,16 +570,22 @@ class UncoilClient:
         return True
 
     def _post_span(self, span: Dict[str, Any]):
+        """Send one span from the background sender; a 503 is retried once after Retry-After (default 1s, at most 5s)."""
         try:
             headers = {
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json"
             }
-            if self._http:
-                response = self._http.post(self.ingest_url, headers=headers, json=span)
-            else:
-                response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=2)
-            status = getattr(response, "status_code", 200)
+            for attempt in range(2):
+                if self._http:
+                    response = self._http.post(self.ingest_url, headers=headers, json=span)
+                else:
+                    response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=2)
+                status = getattr(response, "status_code", 200)
+                if status == 503 and attempt == 0:
+                    time.sleep(_retry_after_seconds(response))
+                    continue
+                break
             if status == 429 and self._report_plan_limit(response):
                 return
             self._check_response(status, response)

@@ -24,7 +24,7 @@ process.env.CLICKHOUSE_URL = "https://ch.example.test/";
 process.env.CLICKHOUSE_USER = "reader";
 process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 
-const { sqlString, IS_ERROR, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, resolveTraceFlowFilters, listTraces } =
+const { sqlString, IS_ERROR, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces } =
   await import("./tinybird.ts");
 
 import { groupTraceTopics } from "./trace-topics.ts";
@@ -119,6 +119,16 @@ test("exportAnalyticsPage escapes the project id, floors paging and picks the or
   assert.match(String(calls[1].init.body), /ORDER BY createdAt, scoreId LIMIT 2000/);
   reply = () => new Response("", { status: 400 });
   await assert.rejects(exportAnalyticsPage("spans", "p", 0), /Analytics export failed: 400/);
+});
+
+test("searchTraces floors and clamps the day window and row limit to whole numbers", async () => {
+  await searchTraces("p", { days: 1.5, limit: 2.5 });
+  const body = String(calls[0].init.body);
+  assert.match(body, /INTERVAL 1 DAY/);
+  assert.match(body, /LIMIT 2\n/);
+  await searchTraces("p", { days: 500, limit: 0.4 });
+  assert.match(String(calls[1].init.body), /INTERVAL 90 DAY/);
+  assert.match(String(calls[1].init.body), /LIMIT 1\n/);
 });
 
 test("getSpansForRun filters by run and project", async () => {

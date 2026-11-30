@@ -42,6 +42,12 @@ describe("observation", () => {
     expect(aborted.sent[0].metadata.cancelled).toBe(true);
   });
 
+  it("reads the message and name from a plain-object error", () => {
+    const { sent, obs } = setup();
+    obs.finish("", { name: "RateLimitError", message: "slow down" });
+    expect(sent[0]).toMatchObject({ errorType: "RateLimitError", errorMessage: "slow down" });
+  });
+
   it("honors captureInput and captureOutput false", () => {
     const { sent, obs } = setup({ captureInput: false, captureOutput: false });
     obs.finish("secret");

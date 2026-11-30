@@ -45,6 +45,11 @@ test("splitMatch separates the matched text", () => {
   assert.deepEqual(splitMatch("abc", ""), ["abc", "", ""]);
 });
 
+test("splitMatch keeps offsets aligned when lower-casing changes text length", () => {
+  assert.deepEqual(splitMatch("İstanbul timeout", "timeout"), ["İstanbul ", "timeout", ""]);
+  assert.deepEqual(splitMatch("a.b (x)", "(x)"), ["a.b ", "(x)", ""]);
+});
+
 test("clampCursor keeps the cursor inside a shrinking match list", () => {
   assert.equal(clampCursor(null, 3), null);
   assert.equal(clampCursor(1, 3), 1);

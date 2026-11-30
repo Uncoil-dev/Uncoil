@@ -15,7 +15,8 @@ function codeEvaluate(rule: string, output: string, expectedOutput?: string) {
 export async function POST(request: NextRequest) {
   let body: { projectId?: string; jobId?: string };
   try { body = await request.json() as { projectId?: string; jobId?: string }; } catch { return Response.json({ error: "Invalid JSON" }, { status: 422 }); }
-  if (!body.projectId || !body.jobId) return Response.json({ error: "projectId and jobId are required" }, { status: 422 });
+  const invalid = (["projectId", "jobId"] as const).find((field) => typeof body?.[field] !== "string" || !body[field]);
+  if (invalid) return Response.json({ error: `${invalid} must be a non-empty string` }, { status: 422 });
   let convex;
   try { convex = await getAuthedConvexClient(); } catch { return Response.json({ error: "Authentication or Convex configuration is unavailable" }, { status: 503 }); }
   let setup;

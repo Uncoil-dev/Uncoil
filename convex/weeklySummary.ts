@@ -9,9 +9,10 @@ import { MAX_RUNS_SCANNED, runsSince } from "./budgets";
 import { postJson, sendEmail } from "./notify";
 import { buildWeeklySummary, periodBounds, renderSummaryEmail, spendBetween, summaryLines } from "./spendMetrics";
 import type { BudgetLine } from "./spendMetrics";
+import { siteBase } from "./alertMessages";
 
 const DAY = 24 * 60 * 60_000;
-const SITE = process.env.SITE_URL || "https://www.uncoil.dev";
+const SITE = siteBase(process.env.SITE_URL);
 
 async function requireProject(ctx: QueryCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();

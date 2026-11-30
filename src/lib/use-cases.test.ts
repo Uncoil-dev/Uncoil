@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { useCases } from "./use-cases.ts";
+import { getUseCase, useCases } from "./use-cases.ts";
 
 const entries = Object.entries(useCases);
 
@@ -34,6 +34,11 @@ test("every footer use case link points to a page that exists", () => {
   for (const slug of linked) assert.ok(slug in useCases, `footer links to missing use case: ${slug}`);
 });
 
+test("getUseCase returns undefined for slugs that are not use cases, including inherited object keys", () => {
+  assert.equal(getUseCase("research"), useCases.research);
+  for (const slug of ["constructor", "toString", "__proto__", "hasOwnProperty", "missing"]) assert.equal(getUseCase(slug), undefined, slug);
+});
+
 test("the use case page emits one breadcrumb trail ending at the use case title", () => {
   const page = readFileSync(new URL("../app/(frontend)/use-cases/[slug]/page.tsx", import.meta.url), "utf8");
   assert.equal(page.match(/breadcrumbJsonLd\(/g)?.length, 1);
@@ -50,4 +55,11 @@ test("every use case sends readers to a docs page that exists", async () => {
     assert.equal(docsHrefForUseCase(slug), `/docs/${doc}`);
   }
   assert.equal(docsHrefForUseCase("unknown"), "/docs");
+});
+
+test("use case descriptions already fit the 110 to 160 character search snippet range", () => {
+  for (const [slug, page] of entries) {
+    assert.ok(page.description.length >= 110 && page.description.length <= 160, `${slug} description is ${page.description.length} characters`);
+    assert.match(page.description, /[.!?]$/, `${slug} description should end as a sentence`);
+  }
 });

@@ -1,5 +1,6 @@
 import { pageMetadata } from "@/lib/seo";
 import { getTool, toolPath } from "@/lib/tools/registry";
+import { PRICES_CHECKED_LABEL } from "@/lib/tools/models";
 import { ContextChecker } from "@/components/marketing/tools/context-checker";
 import { ToolPage, type Faq, type Step } from "@/components/marketing/tools/tool-page";
 
@@ -31,7 +32,7 @@ export default function Page() {
       toolTitle="Check the window before you hit the wall."
       steps={steps}
       faqs={faqs}
-      notes={<p>{"Context windows are the maximum a model accepts, taken from the same price list as our other tools and checked 17 October 2026. Models read less reliably near the limit, so \u201ctight\u201d starts at 80% used. Token counts are exact for OpenAI models and estimated (about \u00b115%) for others."}</p>}
+      notes={<p>{`Context windows are the maximum a model accepts, taken from the same price list as our other tools and checked ${PRICES_CHECKED_LABEL}. Models read less reliably near the limit, so \u201ctight\u201d starts at 80% used. Token counts are exact for OpenAI models and estimated (about \u00b115%) for others.`}</p>}
     >
       <ContextChecker />
     </ToolPage>

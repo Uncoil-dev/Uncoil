@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cn, formatCurrency, formatDuration, formatRelativeTime } from "./utils.ts";
+import { cn, formatAlertType, formatCurrency, formatDuration, formatRelativeTime } from "./utils.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -39,6 +39,22 @@ test("formatDuration uses seconds with one decimal from one second", () => {
   assert.equal(formatDuration(65_000), "65.0s");
 });
 
+test("formatDuration rounds fractional milliseconds and rolls over at one second", () => {
+  assert.equal(formatDuration(12.6), "13ms");
+  assert.equal(formatDuration(999.6), "1.0s");
+});
+
+test("formatDuration shows 0ms for NaN, infinite and negative values", () => {
+  assert.equal(formatDuration(Number.NaN), "0ms");
+  assert.equal(formatDuration(Number.POSITIVE_INFINITY), "0ms");
+  assert.equal(formatDuration(-5), "0ms");
+});
+
+test("formatCurrency shows zero for NaN and infinite amounts", () => {
+  assert.equal(formatCurrency(Number.NaN), "$0.0000");
+  assert.equal(formatCurrency(Number.POSITIVE_INFINITY), "$0.0000");
+});
+
 test("formatRelativeTime reports recent times as just now", () => {
   assert.equal(formatRelativeTime(Date.now()), "just now");
   assert.equal(formatRelativeTime(Date.now() - 30_000), "just now");
@@ -59,4 +75,9 @@ test("formatRelativeTime accepts ISO strings", () => {
 test("formatRelativeTime falls back to a locale date after a week", () => {
   const old = Date.now() - 30 * DAY;
   assert.equal(formatRelativeTime(old), new Date(old).toLocaleDateString());
+});
+
+test("formatAlertType replaces every underscore with a space", () => {
+  assert.equal(formatAlertType("run_failed"), "run failed");
+  assert.equal(formatAlertType("evaluation_monitor_recovery"), "evaluation monitor recovery");
 });

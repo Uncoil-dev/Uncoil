@@ -43,7 +43,6 @@ const PREVIOUSLY_LISTED = [
   "src/lib/experiment-compare.test.ts",
   "src/lib/explain-failure.test.ts",
   "src/lib/free-plan-limits.test.ts",
-  "src/lib/glossary-data/glossary.test.ts",
   "src/lib/group-filters.test.ts",
   "src/lib/i18n/i18n.test.ts",
   "src/lib/ingest-cache.test.ts",

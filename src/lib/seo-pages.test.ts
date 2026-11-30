@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
+import { getPublicDocs } from "./markdoc-docs";
 import { integrationGuides, KEY_STEP } from "./integration-guides";
 import { plans } from "./pricing-plans";
 import { comparisons, formatLastChecked, integrationPages, switchFaq, uncoilPlans } from "./seo-pages";
@@ -10,6 +11,15 @@ test("every comparison has a valid lastChecked date", () => {
     const d = new Date(`${c.lastChecked}T00:00:00Z`);
     expect(Number.isNaN(d.getTime()), c.slug).toBe(false);
     expect(d.toISOString().slice(0, 10)).toBe(c.lastChecked);
+  }
+});
+
+test("comparisons that state a vendor's license or hosting model cite a source", () => {
+  for (const c of comparisons) {
+    const text = JSON.stringify([c.oneLine, c.theirs, c.rows]);
+    if (!/licen[sc]e|open[- ]source|source-available/i.test(text)) continue;
+    expect(c.sources?.length ?? 0, c.slug).toBeGreaterThan(0);
+    for (const s of c.sources ?? []) expect(s.href, c.slug).toMatch(/^https:\/\//);
   }
 });
 
@@ -43,6 +53,11 @@ test("llms.txt links every integration page once", () => {
   }
 });
 
+test("llms.txt links every public docs page", () => {
+  const llms = readFileSync(new URL("../../public/llms.txt", import.meta.url), "utf8");
+  for (const doc of getPublicDocs()) expect(llms, doc.slug).toContain(`(https://www.uncoil.dev/docs/${doc.slug})`);
+});
+
 test("every setup guide has a title and at least one step with code and a language", () => {
   for (const guide of integrationGuides) {
     expect(guide.title.trim(), guide.slug).not.toBe("");
@@ -54,4 +69,25 @@ test("every setup guide has a title and at least one step with code and a langua
 
 test("the shared key step uses the placeholder live key prefix, not a real key", () => {
   expect(KEY_STEP.code).toContain('UNCOIL_API_KEY="uncoil_sk_live_..."');
+});
+
+test("Python integration pages that promise model calls switch on init() in their code", () => {
+  for (const page of integrationPages) {
+    if (page.language !== "python" || !page.captures.some((c) => /model calls/i.test(c))) continue;
+    const code = [page.code, ...(page.steps ?? []).filter((s) => s.language === "python").map((s) => s.code ?? "")].join("\n");
+    expect(code, page.slug).toMatch(/uncoil\.init\(/);
+  }
+});
+
+test("runtime cards on the integrations page name only runtimes the SDKs and guides cover", () => {
+  const page = readFileSync("src/app/(frontend)/integrations/page.tsx", "utf8");
+  const card = (name: string) => page.match(new RegExp(`name: "${name}", description: "([^"]*)"`))?.[1] ?? "";
+  const shipped = [...integrationPages, ...integrationGuides].map((g) => JSON.stringify(g)).join(" ");
+  const python = card("Python");
+  expect(python).not.toBe("");
+  for (const framework of ["FastAPI", "Flask"]) {
+    if (python.includes(framework)) expect(shipped, framework).toContain(framework);
+  }
+  expect(card("Next.js")).not.toBe("");
+  if (/middleware/i.test(card("Next.js"))) expect(shipped).toMatch(/Next\.js middleware/i);
 });

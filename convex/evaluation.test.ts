@@ -63,3 +63,14 @@ test("editing an evaluator writes a new version and keeps its kind", async () =>
   await expect(owner.mutation(api.evaluators.update, { ...base, criteria: " " })).rejects.toThrow("required");
   await expect(outsider.mutation(api.evaluators.update, base)).rejects.toThrow("access denied");
 });
+
+test("feedback dedupe keys only match within the same project", async () => {
+  const { t, owner, projectId } = await setup();
+  const otherProjectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash2", apiKeyStatus: "active" }));
+  const feedback = { traceId: "t1", kind: "thumb" as const, value: true, dedupeKey: "shared-key" };
+  const first = await owner.mutation(api.evaluationEngine.recordFeedback, { projectId, ...feedback });
+  expect(await owner.mutation(api.evaluationEngine.recordFeedback, { projectId, ...feedback })).toEqual(first);
+  const other = await owner.mutation(api.evaluationEngine.recordFeedback, { projectId: otherProjectId, ...feedback });
+  expect(other).not.toEqual(first);
+  expect(await owner.query(api.evaluation.listScores, { projectId: otherProjectId })).toHaveLength(1);
+});

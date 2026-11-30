@@ -293,7 +293,7 @@ export const recordFeedback = mutation({
     await getProject(ctx, args.projectId);
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
     if (args.dedupeKey) {
-      const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first();
+      const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
       if (existing) return existing._id;
     }
     const feedbackId = await ctx.db.insert("evaluationFeedback", { ...args, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, reason: args.reason?.trim() || undefined, comment: args.comment?.trim() || undefined, dedupeKey: args.dedupeKey?.trim() || undefined, createdAt: Date.now() });
@@ -310,7 +310,7 @@ export const recordApiFeedback = mutation({
     if (!project) throw new Error("Project not found");
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
     if (args.dedupeKey) {
-      const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first();
+      const existing = await ctx.db.query("evaluationFeedback").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).filter((q) => q.eq(q.field("projectId"), args.projectId)).first();
       if (existing) return existing._id;
     }
     const now = Date.now();

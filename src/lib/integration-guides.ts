@@ -554,6 +554,70 @@ reply = openrouter.chat.completions.create(
     ],
   },
   {
+    slug: "hugging-face",
+    name: "Hugging Face",
+    title: "Trace Hugging Face Inference calls",
+    description: "Monitor Hugging Face inference requests in Uncoil: model, tokens, latency and errors, with the OpenAI client pointed at your endpoint in Python or TypeScript.",
+    answer: "To trace Hugging Face with Uncoil, point the OpenAI client at your Hugging Face endpoint's OpenAI-compatible base URL and wrap it with the Uncoil SDK. Each request is recorded with the model, tokens, latency and any error.",
+    captures: ["The model name you requested", "Token usage and latency", "Endpoint errors and rate limits", "Calls grouped into the agent run"],
+    language: "typescript",
+    code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const hf = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.HF_TOKEN, // your Hugging Face access token
+    baseURL: "<YOUR_ENDPOINT_BASE_URL>", // your endpoint's OpenAI-compatible base URL
+  }),
+);
+
+const reply = await hf.chat.completions.create({
+  model: "<YOUR_MODEL_ID>",
+  messages: [{ role: "user", content: "Hello" }],
+});`,
+    steps: [
+      { title: "Install", body: "Hugging Face's OpenAI-compatible endpoints work with the OpenAI library.", language: "bash", code: `npm install @uncoil.dev/sdk openai` },
+      KEY_STEP,
+      { title: "Wrap the client", body: "Replace the placeholders with the base URL and model from your own Hugging Face endpoint, and use your access token as the key.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const hf = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.HF_TOKEN,
+    baseURL: "<YOUR_ENDPOINT_BASE_URL>",
+  }),
+);
+
+const reply = await hf.chat.completions.create({
+  model: "<YOUR_MODEL_ID>",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      { title: "Or in Python", body: "The same two lines in Python.", language: "python", code: `import os
+import uncoil
+from openai import OpenAI
+
+hf = uncoil.wrap_openai(OpenAI(
+    api_key=os.environ["HF_TOKEN"],
+    base_url="<YOUR_ENDPOINT_BASE_URL>",
+))
+
+reply = hf.chat.completions.create(
+    model="<YOUR_MODEL_ID>",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      verify("Your Hugging Face call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      COST_NOTE,
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("Hugging Face"),
+      { q: "Where do I find my base URL?", a: "Use the OpenAI-compatible URL shown for your own Hugging Face endpoint. The values in these examples are placeholders you replace." },
+    ],
+  },
+  {
     slug: "deepseek",
     name: "DeepSeek",
     title: "Trace DeepSeek API calls",

@@ -619,6 +619,71 @@ reply = deepseek.chat.completions.create(
     ],
   },
   {
+    slug: "moonshot-kimi",
+    name: "Moonshot Kimi",
+    title: "Trace Moonshot Kimi API calls",
+    description: "Trace Kimi requests made through Moonshot's OpenAI-compatible API in Uncoil: model, tokens, latency and errors, in Python or TypeScript.",
+    answer: "To trace Kimi with Uncoil, point the OpenAI client at Moonshot's base URL and wrap it with the Uncoil SDK. Each request is recorded with the model, tokens, latency and any error.",
+    captures: ["The model name you requested", "Token usage and latency", "Provider errors and rate limits", "Calls grouped into the agent run"],
+    language: "typescript",
+    code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const kimi = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.MOONSHOT_API_KEY,
+    baseURL: "https://api.moonshot.ai/v1",
+  }),
+);
+
+const reply = await kimi.chat.completions.create({
+  model: "kimi-k3.1-pro",
+  messages: [{ role: "user", content: "Hello" }],
+});`,
+    steps: [
+      { title: "Install", body: "Moonshot's API is OpenAI-compatible, so it uses the OpenAI library.", language: "bash", code: `npm install @uncoil.dev/sdk openai` },
+      KEY_STEP,
+      { title: "Wrap the client", body: "Set Moonshot's base URL and your Moonshot key, then wrap the client.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const kimi = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.MOONSHOT_API_KEY,
+    baseURL: "https://api.moonshot.ai/v1",
+  }),
+);
+
+const reply = await kimi.chat.completions.create({
+  model: "kimi-k3.1-pro",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      { title: "Or in Python", body: "The same wrap in Python.", language: "python", code: `import os
+import uncoil
+from openai import OpenAI
+
+kimi = uncoil.wrap_openai(OpenAI(
+    api_key=os.environ["MOONSHOT_API_KEY"],
+    base_url="https://api.moonshot.ai/v1",
+))
+
+reply = kimi.chat.completions.create(
+    model="kimi-k3.1-pro",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      verify("Your Kimi call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      COST_NOTE,
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("Kimi"),
+      { q: "Which model names can I use?", a: "Any model name Moonshot accepts. Uncoil stores the name exactly as you send it, so check Moonshot's model list for the current ids." },
+      { q: "Do I need a separate SDK for Kimi?", a: "No. The Uncoil wrapper works on the OpenAI client, which Moonshot's API is compatible with." },
+    ],
+  },
+  {
     slug: "mistral",
     name: "Mistral",
     title: "Trace Mistral API calls",

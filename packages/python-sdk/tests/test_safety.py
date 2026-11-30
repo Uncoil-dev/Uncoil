@@ -139,6 +139,17 @@ def test_key_from_another_region_than_the_configured_one_is_rejected():
     assert caught.value.code == "region_mismatch"
 
 
+def test_blank_host_env_falls_back_to_the_region_host(monkeypatch):
+    monkeypatch.setenv("UNCOIL_HOST", "   ")
+    client = UncoilClient(api_key=KEY)
+    assert client.host == "https://eu.cloud.uncoil.dev"
+
+
+def test_padded_host_is_trimmed(monkeypatch):
+    monkeypatch.setenv("UNCOIL_HOST", " https://eu.cloud.uncoil.dev/ \n")
+    assert UncoilClient(api_key=KEY).host == "https://eu.cloud.uncoil.dev"
+
+
 def test_status_codes_map_to_helpful_messages():
     seen = []
     client = UncoilClient(api_key=KEY, on_error=seen.append)

@@ -138,6 +138,25 @@ export interface SpanData {
   promptVersionId?: string;
 }
 
+/** Options for `UncoilClient.feedback`. */
+export interface FeedbackOptions {
+  kind?: 'thumb' | 'star' | 'text';
+  spanId?: string;
+  reason?: string;
+  comment?: string;
+  endUserId?: string;
+  dedupeKey?: string;
+  projectId?: string;
+}
+
+/** Options for `UncoilClient.score`. */
+export interface ScoreOptions {
+  dataType?: 'numeric' | 'boolean' | 'categorical' | 'text';
+  spanId?: string;
+  comment?: string;
+  projectId?: string;
+}
+
 export interface PromptResolution {
   prompt: { id: string; name: string; description?: string; type: "text" | "chat" };
   version: { id: string; version: number; content: string; variables: string[]; labels: string[]; model?: string; createdAt: number };
@@ -619,13 +638,13 @@ export class UncoilClient {
   }
 
   /** Attach end-user feedback to a trace or span. The request is fire-and-forget like span ingestion. */
-  feedback(traceId: string, value: boolean | number | string, options: { kind?: 'thumb' | 'star' | 'text'; spanId?: string; reason?: string; comment?: string; endUserId?: string; dedupeKey?: string; projectId?: string } = {}) {
+  feedback(traceId: string, value: boolean | number | string, options: FeedbackOptions = {}) {
     if (!this.validScoreValue(value) || !this.apiKey || !(options.projectId || this.projectId)) return;
     fetch(`${this.host}/api/feedback`, { method: 'POST', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(this.feedbackBody({ projectId: options.projectId || this.projectId, traceId, spanId: options.spanId, kind: options.kind || (typeof value === 'number' ? 'star' : typeof value === 'boolean' ? 'thumb' : 'text'), value, reason: options.reason, comment: options.comment, endUserId: options.endUserId, dedupeKey: options.dedupeKey })) }).catch((error) => this.report(new UncoilError("feedback_failed", `Could not record feedback (${error?.message ?? error}).`, "Check your internet connection and the host setting. Your app keeps running; this feedback is dropped.")));
   }
 
   /** Attach a typed score to a trace or span through the feedback API. */
-  score(traceId: string, name: string, value: boolean | number | string, options: { dataType?: 'numeric' | 'boolean' | 'categorical' | 'text'; spanId?: string; comment?: string; projectId?: string } = {}) {
+  score(traceId: string, name: string, value: boolean | number | string, options: ScoreOptions = {}) {
     if (!this.validScoreValue(value) || !this.apiKey || !(options.projectId || this.projectId)) return;
     fetch(`${this.host}/api/feedback`, { method: 'POST', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(this.feedbackBody({ projectId: options.projectId || this.projectId, traceId, spanId: options.spanId, kind: 'text', name, value, dataType: options.dataType, comment: options.comment })) }).catch((error) => this.report(new UncoilError("score_failed", `Could not record score (${error?.message ?? error}).`, "Check your internet connection and the host setting. Your app keeps running; this score is dropped.")));
   }

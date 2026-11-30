@@ -38,7 +38,7 @@ export function cleanWebhookUrl(raw: string | undefined) {
   if (!value) return undefined;
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("That webhook link doesn't look right"); }
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
   const privateHost = host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.includes(":") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || !host.includes(".");
   if (url.protocol !== "https:" || privateHost || url.username || url.password) throw new Error("Webhook links must be public https addresses");
   return url.toString();

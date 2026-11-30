@@ -5,6 +5,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
 import { EMAIL_PATTERN, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
+import { budgetSlackPayload } from "./alertMessages";
 import { escapeHtml, postJson, sendEmail } from "./notify";
 import { budgetLevel, describeBudget, periodBounds, projectSpend, spendBetween } from "./spendMetrics";
 
@@ -175,7 +176,7 @@ export const checkAll = internalAction({
             idempotencyKey: `budget-${budgetId}-${notice.periodKey}-${notice.level}`,
           }));
         }
-        if (notice.slackUrl) sends.push(postJson("slack", notice.slackUrl, { text: `${notice.level === "over" ? ":rotating_light:" : ":warning:"} *${heading}*\n${notice.message}` }));
+        if (notice.slackUrl) sends.push(postJson("slack", notice.slackUrl, budgetSlackPayload(notice.level, heading, notice.message)));
         if (notice.webhookUrl) {
           sends.push(postJson("webhook", notice.webhookUrl, {
             event: notice.level === "over" ? "budget.exceeded" : "budget.warning",

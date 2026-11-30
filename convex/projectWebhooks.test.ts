@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { validateDiscordWebhookUrl, validateSlackWebhookUrl, validateTeamsWebhookUrl } from "./projects";
@@ -115,5 +115,93 @@ describe("discord webhook storage", () => {
     expect(await stored(t, projectId)).toBe(url);
     await owner.mutation(api.projects.updateProject, { projectId, name: "Acme", discordWebhookUrl: "" });
     expect(await owner.query(api.projects.getProjectById, { projectId })).toMatchObject({ hasDiscordWebhook: false });
+  });
+
+  test("a project name longer than 100 characters is rejected and the old name stays", async () => {
+    const { t, owner, projectId } = await setup();
+    await expect(owner.mutation(api.projects.updateProject, { projectId, name: "a".repeat(101) })).rejects.toThrow(/100 characters/);
+    expect(await t.run(async (ctx) => (await ctx.db.get(projectId))?.name)).toBe("Acme");
+    await owner.mutation(api.projects.updateProject, { projectId, name: "a".repeat(100) });
+  });
+});
+
+describe("test alerts", () => {
+  const modules = import.meta.glob("./**/*.ts");
+  afterEach(() => vi.unstubAllGlobals());
+
+  test.each(["slack", "teams"] as const)("the %s test post is cut off after a timeout and does not follow redirects", async (channel) => {
+    const fetchMock = vi.fn(async () => new Response("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", {
+      name: "Acme", clerkOrgId: "org", clerkUserId: "owner",
+      slackWebhookUrl: `https://hooks.slack.com/services/${fakePath}`,
+      teamsWebhookUrl: `https://contoso.webhook.office.com/webhookb2/${fakePath}`,
+    }));
+    const owner = t.withIdentity({ subject: "owner", orgId: "org", orgRole: "org:admin" });
+
+    await owner.action(api.projects.sendTestAlert, { projectId, channel });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(init.redirect).toBe("manual");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+});
+
+describe("project text settings", () => {
+  const modules = import.meta.glob("./**/*.ts");
+
+  async function setup() {
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Acme", clerkOrgId: "org", clerkUserId: "owner" }));
+    return { t, projectId, owner: t.withIdentity({ subject: "owner", orgId: "org", orgRole: "org:admin" }) };
+  }
+
+  test("rejects a client name or report notes longer than the stored limit", async () => {
+    const { owner, projectId } = await setup();
+    await expect(
+      owner.mutation(api.projects.updateProject, { projectId, name: "Acme", clientName: "c".repeat(101) }),
+    ).rejects.toThrow("Client name must be 100 characters or fewer");
+    await expect(
+      owner.mutation(api.projects.updateProject, { projectId, name: "Acme", reportNotes: "n".repeat(1001) }),
+    ).rejects.toThrow("Report notes must be 1000 characters or fewer");
+  });
+
+  test("saves a trimmed client name and notes at the limit", async () => {
+    const { t, owner, projectId } = await setup();
+    await owner.mutation(api.projects.updateProject, {
+      projectId,
+      name: "Acme",
+      clientName: `  ${"c".repeat(100)}  `,
+      reportNotes: "n".repeat(1000),
+    });
+    const saved = await t.run((ctx) => ctx.db.get(projectId));
+    expect(saved?.clientName).toBe("c".repeat(100));
+    expect(saved?.reportNotes).toHaveLength(1000);
+  });
+});
+
+describe("redaction rule storage", () => {
+  const modules = import.meta.glob("./**/*.ts");
+
+  async function setup() {
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Acme", clerkOrgId: "org", clerkUserId: "owner" }));
+    return { t, projectId, owner: t.withIdentity({ subject: "owner", orgId: "org", orgRole: "org:admin" }) };
+  }
+
+  test("a rule name that redaction does not know is rejected instead of silently ignored", async () => {
+    const { t, owner, projectId } = await setup();
+    await expect(
+      owner.mutation(api.projects.updateProject, { projectId, name: "Acme", redactionRules: ["email", "passport"] }),
+    ).rejects.toThrow("Unknown redaction rule: passport");
+    expect((await t.run((ctx) => ctx.db.get(projectId)))?.redactionRules).toBeUndefined();
+  });
+
+  test("known rule names are saved", async () => {
+    const { t, owner, projectId } = await setup();
+    await owner.mutation(api.projects.updateProject, { projectId, name: "Acme", redactionRules: ["email", "ssn"] });
+    expect((await t.run((ctx) => ctx.db.get(projectId)))?.redactionRules).toEqual(["email", "ssn"]);
   });
 });

@@ -24,7 +24,7 @@ process.env.CLICKHOUSE_URL = "https://ch.example.test/";
 process.env.CLICKHOUSE_USER = "reader";
 process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 
-const { sqlString, IS_ERROR, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, resolveTraceFlowFilters, listTraces } =
+const { sqlString, IS_ERROR, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings } =
   await import("./tinybird.ts");
 
 import { groupTraceTopics } from "./trace-topics.ts";
@@ -121,6 +121,16 @@ test("exportAnalyticsPage escapes the project id, floors paging and picks the or
   await assert.rejects(exportAnalyticsPage("spans", "p", 0), /Analytics export failed: 400/);
 });
 
+test("searchTraces floors and clamps the day window and row limit to whole numbers", async () => {
+  await searchTraces("p", { days: 1.5, limit: 2.5 });
+  const body = String(calls[0].init.body);
+  assert.match(body, /INTERVAL 1 DAY/);
+  assert.match(body, /LIMIT 2\n/);
+  await searchTraces("p", { days: 500, limit: 0.4 });
+  assert.match(String(calls[1].init.body), /INTERVAL 90 DAY/);
+  assert.match(String(calls[1].init.body), /LIMIT 1\n/);
+});
+
 test("getSpansForRun filters by run and project", async () => {
   await getSpansForRun("run'1", "proj1");
   assert.match(String(calls[0].init.body), /run''1/);
@@ -212,4 +222,18 @@ test("a topic is flagged as sampled only when more traces matched than were read
   const whole = await resolveTraceFlowFilters("p-sample", { fromMs: 0, toMs: 60_000, topic });
   assert.equal(whole.topicSampled, false);
   assert.equal((await listTraces("p-sample", whole)).sampled, false);
+});
+
+test("cost and savings queries escape the project id and clamp the day window", async () => {
+  const queries = [getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings];
+  for (const query of queries) {
+    calls.length = 0;
+    await query("p' OR 1=1 --\\", Number.NaN);
+    const sql = String(calls[0].init.body ?? decodeURIComponent(calls[0].url));
+    assert.ok(sql.includes("projectId = 'p'' OR 1=1 --\\\\'"), `${query.name} escapes projectId`);
+    assert.ok(sql.includes("INTERVAL 30 DAY"), `${query.name} falls back to 30 days for NaN`);
+    calls.length = 0;
+    await query("p", 100000);
+    assert.ok(String(calls[0].init.body ?? decodeURIComponent(calls[0].url)).includes("INTERVAL 365 DAY"), `${query.name} caps the window`);
+  }
 });

@@ -34,4 +34,10 @@ describe("FirstRunPanel", () => {
   it("does not suggest alerts while still waiting", () => {
     expect(render(null)).not.toContain("/alerts");
   });
+
+  it("after a passing test span, tells people the SDK reads .env only from the folder the agent starts in", () => {
+    const html = renderToStaticMarkup(createElement(FirstRunPanel, { projectName: "demo", projectId: "p1", keyDisplay: "k", elapsed: 90, run: null, probeAccepted: true }));
+    expect(html).toContain("from the folder that holds your .env file");
+    expect(html).toContain("UNCOIL_API_KEY");
+  });
 });

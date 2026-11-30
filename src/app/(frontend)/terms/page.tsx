@@ -1,3 +1,4 @@
+import { LEGAL_UPDATED, formatLegalDate } from "@/lib/legal-dates";
 import { pageMetadata } from "@/lib/seo";
 import { LegalDocument } from "@/components/reading/legal-document";
 
@@ -18,7 +19,7 @@ export default function TermsPage() {
       eyebrow="Terms of service"
       title="The rules of the relationship."
       description="The ground rules for using Uncoil, written to be read."
-      updated="16 May 2026"
+      updated={formatLegalDate(LEGAL_UPDATED["/terms"])}
       summary="Use Uncoil to observe your agents, stay within your plan and the law, and know the service is provided as it is."
       highlights={[
         { label: "Use", title: "Observe your agents.", body: "Use Uncoil within your plan and the law." },

@@ -123,7 +123,7 @@ reply = gemini.chat.completions.create(
     model="gemini-2.5-flash",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
-      { title: "Option B: Google's own google-genai library", body: "There is no automatic wrapper for google-genai yet, so record the call as a step and copy the token counts from the response. The model call is then still visible in the run, with its tokens and time.", language: "python", code: `import uncoil
+      { title: "Option B: Google's own google-genai library", body: "There is no automatic wrapper for google-genai yet, so record the call as a step and copy the token counts from the response. prompt_token_count already includes cached tokens, so pass it as the input count and keep cached_content_token_count in metadata. Add thoughts_token_count to the output count, because it is reported separately from candidates_token_count. The model call is then still visible in the run, with its tokens and time.", language: "python", code: `import uncoil
 from google import genai
 
 client = genai.Client()
@@ -134,10 +134,15 @@ def ask(prompt: str) -> str:
             model="gemini-2.5-flash", contents=prompt
         )
         usage = response.usage_metadata
+        # Every count can be None, and thinking models report thought tokens
+        # apart from candidates_token_count. Gemini bills thoughts as output.
+        thoughts = usage.thoughts_token_count or 0
         step.set(
             model="gemini-2.5-flash",
             input_tokens=usage.prompt_token_count,
-            output_tokens=usage.candidates_token_count,
+            output_tokens=(usage.candidates_token_count or 0) + thoughts,
+            cached_tokens=usage.cached_content_token_count,
+            thoughts_tokens=thoughts,
         )
         step.set_output(response.text)
         return response.text` },

@@ -14,6 +14,10 @@ export function formatCurrency(amount: number) {
   }).format(amount)
 }
 
+export function formatAlertType(type: string) {
+  return type.replaceAll("_", " ")
+}
+
 export function formatDuration(ms: number) {
   if (!Number.isFinite(ms) || ms <= 0) return "0ms"
   const rounded = Math.round(ms)

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cn, formatCurrency, formatDuration, formatRelativeTime } from "./utils.ts";
+import { cn, formatAlertType, formatCurrency, formatDuration, formatRelativeTime } from "./utils.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -80,4 +80,9 @@ test("formatRelativeTime falls back to a locale date after a week", () => {
 test("formatRelativeTime reports unparseable timestamps as unknown instead of just now", () => {
   assert.equal(formatRelativeTime("not-a-date"), "Unknown");
   assert.equal(formatRelativeTime(Number.NaN), "Unknown");
+});
+
+test("formatAlertType replaces every underscore with a space", () => {
+  assert.equal(formatAlertType("run_failed"), "run failed");
+  assert.equal(formatAlertType("evaluation_monitor_recovery"), "evaluation monitor recovery");
 });

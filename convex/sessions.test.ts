@@ -123,3 +123,15 @@ test("queries are scoped to project members and ordered by last activity", async
   expect(await outsider.query(api.sessions.getBySessionId, { projectId, sessionId: "new" })).toBeNull();
   expect(await t.query(api.sessions.listByProject, { projectId })).toEqual([]);
 });
+
+test("spans arriving out of order keep the earliest first-seen and latest last-seen times", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.mutation(api.sessions.upsertFromSpan, span(projectId, { createdAt: "2026-01-01T00:05:00.000Z" }));
+  await t.mutation(api.sessions.upsertFromSpan, span(projectId, { createdAt: "2026-01-01T00:01:00.000Z" }));
+  await t.mutation(api.sessions.upsertFromSpan, span(projectId, { createdAt: "2026-01-01T00:03:00.000Z" }));
+  const session = await owner.query(api.sessions.getBySessionId, { projectId, sessionId: "s1" });
+  expect(session).toMatchObject({
+    firstSeenAt: "2026-01-01T00:01:00.000Z",
+    lastSeenAt: "2026-01-01T00:05:00.000Z",
+  });
+});

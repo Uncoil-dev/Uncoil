@@ -79,6 +79,26 @@ def test_error_callbacks_record_error_and_clear_state(module):
     assert span["toolName"] == "tool" and handler.runs == {}
 
 
+def test_nested_llm_error_with_empty_message_keeps_parent_and_names_the_error(module):
+    recorder = Recorder()
+    handler = module.UncoilCallbackHandler(client=recorder)
+    graph, node, llm = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    handler.on_chain_start({}, {}, run_id=graph, name="g")
+    handler.on_chain_start({}, {}, run_id=node, parent_run_id=graph, name="node")
+    handler.on_llm_start({}, ["p"], run_id=llm, parent_run_id=node)
+    handler.on_llm_error(TimeoutError(), run_id=llm)
+    handler.on_chain_error(TimeoutError(), run_id=node)
+    handler.on_chain_error(TimeoutError(), run_id=graph)
+
+    llm_span, = spans(recorder, "llm_call")
+    node_span, = spans(recorder, "agent")
+    root, = spans(recorder, "error")
+    assert llm_span["parentSpanId"] == node_span["spanId"] == str(node)
+    assert node_span["parentSpanId"] == root["spanId"] == str(graph)
+    assert llm_span["errorType"] == "TimeoutError" and llm_span["errorMessage"] == "TimeoutError"
+    assert handler.runs == {}
+
+
 def test_tool_span_records_structured_arguments_when_langchain_provides_them(module):
     recorder = Recorder()
     handler = module.UncoilCallbackHandler(client=recorder)

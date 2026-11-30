@@ -55,6 +55,10 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Invalid JSON body" }, { status: 422 });
   }
 
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return Response.json({ error: "Request body must be a JSON object describing one span" }, { status: 422 });
+  }
+
   const validation = validatePayload(body);
   if (!validation.ok) {
     return Response.json({ error: validation.error }, { status: 422 });

@@ -18,6 +18,7 @@ import {
   stepKind,
   toCsv,
   runsToCsv,
+  parseRunStatusFilter,
   traceRowLabel,
 } from "./format.ts";
 
@@ -148,6 +149,10 @@ test("parsePayload: JSON, double-encoded JSON, plain text and empty", () => {
   assert.equal(parsePayload(undefined), "");
 });
 
+test("parsePayload: whitespace-only input counts as empty", () => {
+  assert.equal(parsePayload("  \n\t"), "");
+});
+
 test("chatMessages: recognises message arrays and rejects other shapes", () => {
   assert.deepEqual(chatMessages([{ role: "user", content: "hi" }]), [{ role: "user", content: "hi" }]);
   assert.deepEqual(chatMessages({ messages: [{ role: "assistant", content: [{ text: "a" }, { text: "b" }] }] }), [{ role: "assistant", content: "a\nb" }]);
@@ -156,6 +161,15 @@ test("chatMessages: recognises message arrays and rejects other shapes", () => {
   assert.equal(chatMessages([{ content: "no role" }]), null);
   assert.equal(chatMessages("text"), null);
   assert.equal(chatMessages(null), null);
+});
+
+test("chatMessages: image parts show an [image] marker instead of an empty message or base64 data", () => {
+  const data = "A".repeat(5000);
+  const messages = chatMessages([
+    { role: "user", content: [{ type: "text", text: "what is this?" }, { type: "image_url", image_url: { url: `data:image/png;base64,${data}` } }] },
+    { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data } }] },
+  ]);
+  assert.deepEqual(messages, [{ role: "user", content: "what is this?\n[image]" }, { role: "user", content: "[image]" }]);
 });
 
 test("previewText: last chat message, collapsed whitespace, 160 char cap", () => {
@@ -234,4 +248,11 @@ test("runsToCsv neutralises formula-like run values", () => {
   assert.equal(header, '"run_id","status","model","session_id","spans","cost_usd","started_at"');
   assert.ok(row.startsWith(`"'=HYPERLINK(""x"")"`));
   assert.ok(row.includes(`"'@gpt"`));
+});
+
+test("parseRunStatusFilter accepts run statuses and falls back to all for anything else", () => {
+  assert.equal(parseRunStatusFilter("failed"), "failed");
+  assert.equal(parseRunStatusFilter("running"), "running");
+  assert.equal(parseRunStatusFilter("bogus"), "all");
+  assert.equal(parseRunStatusFilter(null), "all");
 });

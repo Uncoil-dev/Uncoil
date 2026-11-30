@@ -6,6 +6,7 @@ import { useQuery } from "convex/react";
 import { Check, Copy } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
+import { useCopyText } from "@/hooks/use-copy-text";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
 
 export const SNIPPETS = {
@@ -13,14 +14,14 @@ export const SNIPPETS = {
   python: { label: "Python", install: "pip install uncoil-sdk", env: "UNCOIL_API_KEY=your_key_here", code: `import uncoil\n\nuncoil.init()  # call once at startup\n# every OpenAI, Anthropic and LangChain call is now traced` },
 } as const;
 
-function Copyable({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false);
+export function Copyable({ label, value }: { label: string; value: string }) {
+  const { state, copy, label: copyButtonLabel } = useCopyText();
   return (
     <div className="border border-[#262C35] bg-[#0B0D10]">
       <div className="flex items-center justify-between border-b border-[#1F242C] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[#8B93A1]">
         <span>{label}</span>
-        <button type="button" onClick={() => void navigator.clipboard.writeText(value).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1500); })} className="inline-flex items-center gap-1.5 hover:text-[#F4D44D]">
-          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}{copied ? "Copied" : "Copy"}
+        <button type="button" onClick={() => void copy(value)} className="inline-flex items-center gap-1.5 hover:text-[#F4D44D]">
+          {state === "copied" ? <Check className="size-3" /> : <Copy className="size-3" />}{copyButtonLabel("Copy")}
         </button>
       </div>
       <pre className="overflow-x-auto px-4 py-3 font-mono text-[12px] leading-6 text-[#E6E9EE]">{value}</pre>

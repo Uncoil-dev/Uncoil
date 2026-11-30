@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { parseDocSource, getDoc, getDocBySegments, getDocs, getDocsMarkdownIndex, getPublicDocs } from "./markdoc-docs.ts";
+import { parseDocSource, getDoc, getDocBySegments, getDocs, getDocsMarkdownIndex, getPublicDocs, getAdjacentDocs } from"./markdoc-docs.ts";
 import { getAllPosts } from "./markdoc-blog.ts";
 
 test("public docs load from their dedicated Markdoc repository", () => {
@@ -28,4 +28,17 @@ test("a doc without a frontmatter description gets one from its first paragraph"
   assert.throws(() => parseDocSource("demo.mdoc", "---\nslug: demo\ntitle: Demo\nsection: Guides\n---\n## Only a heading\n"), /missing description/);
   const long = parseDocSource("demo.mdoc", source("").replace("Send your", "word ".repeat(60) + "Send your"));
   assert.ok(long.description.length <= 158 && long.description.endsWith("..."));
+});
+
+test("previous and next links skip noindex docs", () => {
+  const docs = [
+    { slug: "a", noindex: false },
+    { slug: "hidden", noindex: true },
+    { slug: "b", noindex: false },
+    { slug: "c", noindex: false },
+  ];
+  assert.deepEqual(getAdjacentDocs(docs, "a"), { previous: null, next: docs[2] });
+  assert.deepEqual(getAdjacentDocs(docs, "c"), { previous: docs[2], next: null });
+  assert.deepEqual(getAdjacentDocs(docs, "hidden"), { previous: docs[0], next: docs[2] });
+  assert.deepEqual(getAdjacentDocs(docs, "missing"), { previous: null, next: null });
 });

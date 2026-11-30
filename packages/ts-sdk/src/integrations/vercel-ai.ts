@@ -12,6 +12,14 @@ function usageOf(usage: Value = {}) {
   };
 }
 
+// Tool call names from a generate result: `content` parts in v5+, a `toolCalls` array in older versions.
+function toolCallsOf(result: Value): string[] {
+  const calls = Array.isArray(result.content)
+    ? result.content.filter((part: Value) => part?.type === "tool-call")
+    : Array.isArray(result.toolCalls) ? result.toolCalls : [];
+  return calls.map((call: Value) => call?.toolName).filter((name: unknown): name is string => typeof name === "string");
+}
+
 function textOf(result: Value): string {
   if (typeof result.text === "string") return result.text;
   if (Array.isArray(result.content))
@@ -35,7 +43,8 @@ export function uncoilMiddleware(options: IntegrationOptions = {}) {
       try {
         const result = await doGenerate();
         if (result.usage) obs.usage(usageOf(result.usage));
-        obs.data.metadata = { ...obs.data.metadata, finishReason: result.finishReason };
+        const toolCalls = toolCallsOf(result);
+        obs.data.metadata = { ...obs.data.metadata, finishReason: result.finishReason, ...(toolCalls.length ? { toolCalls } : {}) };
         obs.finish(textOf(result));
         return result;
       } catch (error) {

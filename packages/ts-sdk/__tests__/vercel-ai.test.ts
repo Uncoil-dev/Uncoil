@@ -101,6 +101,25 @@ describe("uncoilMiddleware wrapGenerate", () => {
     expect(llmSpans()[0]).toMatchObject({ output: "hi", inputTokens: 9, outputTokens: 3 });
   });
 
+  it("records tool call names and finish reason from a generate result", async () => {
+    await middleware().wrapGenerate({
+      model,
+      params: {},
+      doGenerate: async () => ({
+        content: [{ type: "tool-call", toolName: "search" }, { type: "tool-call", toolName: "fetch" }],
+        finishReason: "tool-calls",
+      }),
+    });
+    await middleware().wrapGenerate({
+      model,
+      params: {},
+      doGenerate: async () => ({ text: "", toolCalls: [{ toolName: "lookup" }] }),
+    });
+    await flush();
+    expect(llmSpans()[0].metadata).toMatchObject({ finishReason: "tool-calls", toolCalls: ["search", "fetch"] });
+    expect(llmSpans()[1].metadata).toMatchObject({ toolCalls: ["lookup"] });
+  });
+
   it("joins only the text parts of a content array", async () => {
     await middleware().wrapGenerate({
       model,

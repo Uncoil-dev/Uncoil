@@ -619,6 +619,71 @@ reply = deepseek.chat.completions.create(
     ],
   },
   {
+    slug: "sambanova",
+    name: "SambaNova Cloud",
+    title: "Trace SambaNova Cloud calls",
+    description: "Trace SambaNova Cloud requests in Uncoil: model, tokens, latency and errors, with the OpenAI client pointed at SambaNova in Python or TypeScript.",
+    answer: "To trace SambaNova Cloud with Uncoil, point the OpenAI client at SambaNova's base URL and wrap it with the Uncoil SDK. Each request is recorded with the model, tokens, latency and any error.",
+    captures: ["The model name you requested", "Token usage and latency", "Provider errors and rate limits", "Calls grouped into the agent run"],
+    language: "typescript",
+    code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const sambanova = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.SAMBANOVA_API_KEY,
+    baseURL: "https://api.sambanova.ai/v1",
+  }),
+);
+
+const reply = await sambanova.chat.completions.create({
+  model: "Meta-Llama-3.3-70B-Instruct",
+  messages: [{ role: "user", content: "Hello" }],
+});`,
+    steps: [
+      { title: "Install", body: "SambaNova Cloud's API is OpenAI-compatible, so it uses the OpenAI library.", language: "bash", code: `npm install @uncoil.dev/sdk openai` },
+      KEY_STEP,
+      { title: "Wrap the client", body: "Set SambaNova's base URL and your SambaNova key, then wrap the client.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const sambanova = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.SAMBANOVA_API_KEY,
+    baseURL: "https://api.sambanova.ai/v1",
+  }),
+);
+
+const reply = await sambanova.chat.completions.create({
+  model: "Meta-Llama-3.3-70B-Instruct",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      { title: "Or in Python", body: "The same wrap in Python.", language: "python", code: `import os
+import uncoil
+from openai import OpenAI
+
+sambanova = uncoil.wrap_openai(OpenAI(
+    api_key=os.environ["SAMBANOVA_API_KEY"],
+    base_url="https://api.sambanova.ai/v1",
+))
+
+reply = sambanova.chat.completions.create(
+    model="Meta-Llama-3.3-70B-Instruct",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      verify("Your SambaNova call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      COST_NOTE,
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("SambaNova Cloud"),
+      { q: "Which model names can I use?", a: "Any model name SambaNova Cloud accepts. Uncoil stores the name exactly as you send it, so check SambaNova's docs for the current list." },
+      { q: "Do I need a separate SDK for SambaNova?", a: "No. The Uncoil wrapper works on the OpenAI client, which SambaNova Cloud's API is compatible with." },
+    ],
+  },
+  {
     slug: "mistral",
     name: "Mistral",
     title: "Trace Mistral API calls",

@@ -47,7 +47,7 @@ export const planner = traceAgent(async (goal: string) => {
   ],
   link: { href: "/docs/trace-anatomy", label: "Read what is in a trace" },
   related: [
-    { href: "/glossary/agent-handoff", label: "Agent handoff" },
+    { href: "/blog/multi-agent-orchestration-patterns", label: "Multi-agent orchestration patterns" },
     { href: "/docs/typescript", label: "TypeScript SDK" },
   ],
 };

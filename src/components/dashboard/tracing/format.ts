@@ -1,7 +1,10 @@
 export function formatDuration(ms: number | null | undefined) {
-  const value = Number(ms ?? 0);
-  if (!Number.isFinite(value) || value <= 0) return "0 ms";
-  if (value < 1000) return `${Math.round(value)} ms`;
+  const raw = Number(ms ?? 0);
+  if (!Number.isFinite(raw) || raw <= 0) return "0 ms";
+  // Round to whole ms, and sub-minute values to the 0.1 s shown, so a unit never prints as "1000 ms" or "60.0 s".
+  let value = Math.round(raw);
+  if (value >= 10_000 && value < 60_000) value = Math.round(value / 100) * 100;
+  if (value < 1000) return `${value} ms`;
   if (value < 60_000) return `${(value / 1000).toFixed(value < 10_000 ? 2 : 1)} s`;
   if (value >= 86_400_000) return `${Math.floor(value / 86_400_000)}d ${Math.floor(value % 86_400_000 / 3_600_000)}h`;
   if (value >= 3_600_000) return `${Math.floor(value / 3_600_000)}h ${Math.floor(value % 3_600_000 / 60_000)}m`;

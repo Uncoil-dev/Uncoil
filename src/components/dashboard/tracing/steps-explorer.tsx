@@ -2,6 +2,7 @@
 import { PageTitle } from "@/components/dashboard/page-title";
 import { FirstTraceEmpty } from "../first-trace-empty";
 import { SavedViews } from "./saved-views";
+import { LiveToggle, useTracingLive } from "./live-toggle";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StepListRow } from "@/lib/tinybird";
@@ -21,7 +22,6 @@ import { stepsShortcut } from "./steps-shortcuts";
 import { TracePanel, TRACE_VIEWS, type TraceView } from "./trace-panel";
 import { TypeIcon } from "./trace-views";
 import { SampleSteps } from "../empty/samples";
-import { readTracingLive } from "./live-toggle";
 
 type Query = Record<string, string>;
 type Result = {
@@ -96,7 +96,7 @@ export function StepsExplorer({
   const [error, setError] = useState<string | null>(null);
   const [settled, setSettled] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [live, setLive] = useState(true);
+  const [live, setLive] = useTracingLive();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [fresh, setFresh] = useState(new Set<string>());
   const latestData = useRef<Result | null>(null);
@@ -136,12 +136,12 @@ export function StepsExplorer({
   }, [query]);
   // Browser-only preferences are read after hydration, without restarting the initial data request.
   useEffect(() => {
-    // Browser preference hydration is intentionally deferred until mount.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLive(readTracingLive());
-    setFiltersOpen(window.innerWidth >= 768);
+    const open = setTimeout(() => setFiltersOpen(window.innerWidth >= 768), 0);
     const timer = setInterval(() => setClock(Date.now()), 10000);
-    return () => clearInterval(timer);
+    return () => {
+      clearTimeout(open);
+      clearInterval(timer);
+    };
   }, []);
   useEffect(() => {
     const id = ++requestId.current,
@@ -366,6 +366,14 @@ export function StepsExplorer({
             update({ from: String(from), to: String(to) })
           }
           onReset={() => update({ from: "", to: "" })}
+        />
+        <LiveToggle
+          live={live}
+          fixedWindow={Boolean(query.from || query.to)}
+          onToggle={() => {
+            if (!live) setNow(Date.now());
+            setLive(!live);
+          }}
         />
         <button
           type="button"

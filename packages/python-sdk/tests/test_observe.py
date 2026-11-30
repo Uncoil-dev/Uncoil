@@ -1,3 +1,5 @@
+import os
+import threading
 import collections.abc
 import asyncio
 import json
@@ -114,6 +116,32 @@ def test_async_generator_errors_are_recorded_and_raised(client):
         asyncio.run(consume())
     step = only_step(client)
     assert step["toolName"] == "astream" and step["errorType"] == "RuntimeError"
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_forked_child_does_not_resend_or_wait_on_the_parents_queued_spans():
+    gate = threading.Event()
+
+    class Blocking(UncoilClient):
+        def _post_span(self, span):
+            gate.wait(5)
+
+    blocking = Blocking(api_key="uncoil_sk_live_eu_test")
+    for _ in range(3):
+        blocking._send_span({"spanId": "s"})
+    read_end, write_end = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.write(write_end, f"{blocking._queue.qsize()} {blocking.flush(0.2)}".encode())
+        finally:
+            os._exit(0)
+    os.waitpid(pid, 0)
+    gate.set()
+    os.close(write_end)
+    queued, flushed = os.read(read_end, 100).decode().split()
+    os.close(read_end)
+    assert (queued, flushed) == ("0", "True")
 
 
 def test_methods_do_not_record_self_or_cls_as_input(client):

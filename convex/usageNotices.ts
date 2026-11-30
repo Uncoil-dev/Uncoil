@@ -4,6 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { escapeHtml, sendEmail } from "./notify";
 import { monthKey, shouldWarnAboutUsage, usageLevel } from "../src/lib/plan-limits";
+import { trialLine } from "../src/lib/checkout-trial";
 import { planById } from "../src/lib/pricing-plans";
 
 const RUN_SCAN_LIMIT = 20_000;
@@ -66,7 +67,7 @@ export function usageWarningEmail(item: { name: string; projectId: string; spans
   const billingUrl = `${SITE}/dashboard/${item.projectId}/billing`;
   const percent = Math.min(999, Math.round((item.spans / free.spanLimit) * 100));
   const headline = `"${item.name}" has used ${percent}% of this month's ${free.spans} free spans.`;
-  const detail = `When it reaches 100%, new data is not saved until the month resets. Pro is $${pro.monthly} a month for ${pro.spans} spans.`;
+  const detail = `When it reaches 100%, new data is not saved until the month resets. Pro is $${pro.monthly} a month for ${pro.spans} spans. Pro starts with a free trial: ${trialLine()}.`;
   return {
     subject: `Your Uncoil project "${item.name}" is at ${percent}% of the free limit`,
     text: `${headline}\n\n${detail}\n${billingUrl}\n\nNothing to do if you are fine with the limit.`,

@@ -67,7 +67,8 @@ describe("quickstart snippets match the published SDKs", () => {
   });
 
   it("uses score options both SDKs accept", () => {
-    expect(tsIndex).toMatch(/score\(traceId: string, name: string, value: boolean \| number \| string, options: \{ dataType\?:/);
+    expect(tsIndex).toMatch(/score\(traceId: string, name: string, value: boolean \| number \| string, options: ScoreOptions/);
+    expect(tsIndex).toMatch(/interface ScoreOptions \{\s*dataType\?:/);
     expect(pyInit).toMatch(/def score\(self, trace_id: str, name: str, value: .+?, data_type: /);
   });
 

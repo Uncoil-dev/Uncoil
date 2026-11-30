@@ -143,7 +143,7 @@ export async function ingestEvaluationScore(score: {
 }
 
 export async function getEvaluationScoreTimeseries(projectId: string, scoreName: string, days = 7) {
-  const sql = `SELECT toStartOfHour(createdAt) AS bucket, count() AS sampleCount, avgIf(valueNumeric, dataType = 'numeric') AS averageScore, countIf(status IN ('failed', 'error')) / count() AS failureRate, countIf(dataType = 'boolean' AND valueBoolean = 1) / greatest(countIf(dataType = 'boolean'), 1) AS booleanPassRate FROM evaluation_scores WHERE projectId = '${sqlString(projectId)}' AND scoreName = '${sqlString(scoreName)}' AND createdAt >= now() - INTERVAL ${Math.min(Math.max(days, 1), 90)} DAY GROUP BY bucket ORDER BY bucket ASC`;
+  const sql = `SELECT toStartOfHour(createdAt) AS bucket, count() AS sampleCount, avgIf(valueNumeric, dataType = 'numeric') AS averageScore, countIf(status IN ('failed', 'error')) / count() AS failureRate, countIf(dataType = 'boolean' AND valueBoolean = 1) / greatest(countIf(dataType = 'boolean'), 1) AS booleanPassRate FROM evaluation_scores WHERE projectId = '${sqlString(projectId)}' AND scoreName = '${sqlString(scoreName)}' AND createdAt >= now() - INTERVAL ${Math.min(Math.max(Math.floor(days), 1), 90)} DAY GROUP BY bucket ORDER BY bucket ASC`;
   const res = await analyticsSql(sql);
   if (!res.ok) throw new Error(`Evaluation score query failed: ${res.status} ${await res.text()}`);
   const data = await res.json();
@@ -294,8 +294,8 @@ export type TraceSearchFilters = {
 
 export async function searchTraces(projectId: string, filters: TraceSearchFilters) {
   const where = [`projectId = '${sqlString(projectId)}'`];
-  const days = Math.min(Math.max(filters.days ?? 30, 1), 90);
-  const limit = Math.min(Math.max(filters.limit ?? 50, 1), 100);
+  const days = Math.min(Math.max(Math.floor(filters.days ?? 30), 1), 90);
+  const limit = Math.min(Math.max(Math.floor(filters.limit ?? 50), 1), 100);
   where.push(`createdAt >= now() - INTERVAL ${days} DAY`);
   if (filters.sessionId) where.push(`sessionId = '${sqlString(filters.sessionId)}'`);
   if (filters.endUserId) where.push(`endUserId = '${sqlString(filters.endUserId)}'`);

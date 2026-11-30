@@ -462,9 +462,17 @@ export class UncoilClient {
     return true;
   }
 
+  /** Spans are dropped without a request until this time, after a 429 that said when to retry. */
+  private ingestPausedUntil = 0;
+
   private async checkIngestResponse(response: Response) {
     if (response.ok) return;
     const status = response.status;
+    if (status === 429) {
+      // Every rejected request counts toward pausing the key, so wait out Retry-After (at most an hour) instead of sending more.
+      const retryAfter = Number(response.headers.get("Retry-After"));
+      if (Number.isFinite(retryAfter) && retryAfter > 0) this.ingestPausedUntil = Date.now() + Math.min(retryAfter, 3600) * 1000;
+    }
     // 4xx bodies carry `{ error }` saying what was wrong with the span; show it so the fix is obvious.
     // Read a clone so later handlers can still read the body.
     const body: { error?: unknown; code?: unknown } | undefined = status >= 400 && status < 500
@@ -485,6 +493,7 @@ export class UncoilClient {
 
   async ingest(data: SpanData) {
     if (!this.apiKey) return;
+    if (Date.now() < this.ingestPausedUntil) return;
 
     const context = stepContext.getStore();
     const spanId = data.spanId || createId();

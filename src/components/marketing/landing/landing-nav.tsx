@@ -13,7 +13,7 @@ import { NAV_MENUS, NAV_PRICING } from "./nav-links";
 import { PhoneMenu } from "./phone-menu/phone-menu";
 import { buildTrace, findHere } from "./phone-menu/trace";
 import { ChromeScene } from "./chrome-scene";
-import { deviceShift, waterfallBar } from "./chrome-layout";
+import { deviceShift, menuCardWidth, waterfallBar } from "./chrome-layout";
 import s from "./landing-nav.module.css";
 
 const menus = NAV_MENUS;
@@ -315,7 +315,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
                   onFocus={() => setPoint(null)}
                   className={`group flex flex-col border border-[#eceae3]/15 hover:border-[#eceae3]/40 ${ring}`}
                 >
-                  <ChromeScene fill rows={26} pages={PAGES} marks={MARKS} lit={sectionIndex} target={robotAt} className="border-b border-[#eceae3]/15" />
+                  <ChromeScene fill fixedSun rows={46} pages={PAGES} marks={MARKS} lit={sectionIndex} target={robotAt} className="border-b border-[#eceae3]/15" />
                   <span className="flex flex-col p-5">
                     <span className={`${mono} text-[10px] text-[#eceae3]/55`}>
                       Featured · step <span className="text-[#f4d44d]">0{sectionIndex + 1}</span> of 05
@@ -368,7 +368,7 @@ function MenuPanel({ name, index, cell, hereLink, onPoint, onPick, children }: {
   }, [cell, name]);
 
   return (
-    <div className="mx-auto grid max-w-[1440px] grid-cols-[minmax(0,1fr)_minmax(300px,360px)] gap-8 px-8 pb-8 pt-5 xl:grid-cols-[minmax(0,1fr)_400px] xl:gap-12">
+    <div className="mx-auto grid max-w-[1440px] gap-8 px-8 pb-8 pt-5 xl:gap-12" style={{ gridTemplateColumns: `minmax(0,1fr) ${menuCardWidth(cell)}px` }}>
       <div onMouseLeave={() => onPoint(null)}>
         <p className={`${mono} flex items-center justify-between gap-4 border-b border-[#eceae3]/15 pb-3 text-[10px] text-[#eceae3]/55`}>
           <span>

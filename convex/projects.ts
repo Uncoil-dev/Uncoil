@@ -201,6 +201,12 @@ function validateProjectSettings(args: {
   if (args.name !== undefined && args.name.trim().length > 100) {
     throw new Error("Project name must be 100 characters or fewer");
   }
+  if (args.clientName !== undefined && args.clientName.trim().length > 100) {
+    throw new Error("Client name must be 100 characters or fewer");
+  }
+  if (args.reportNotes !== undefined && args.reportNotes.trim().length > 1000) {
+    throw new Error("Report notes must be 1000 characters or fewer");
+  }
   if (
     args.costThresholdUsd !== undefined &&
     (!Number.isFinite(args.costThresholdUsd) || args.costThresholdUsd < 0)

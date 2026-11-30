@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
+import { getPublicDocs } from "./markdoc-docs";
 import { integrationGuides, KEY_STEP } from "./integration-guides";
 import { plans } from "./pricing-plans";
 import { comparisons, formatLastChecked, integrationPages, switchFaq, uncoilPlans } from "./seo-pages";
@@ -41,6 +42,11 @@ test("llms.txt links every integration page once", () => {
     const link = `(https://www.uncoil.dev/integrations/${page.slug})`;
     expect(llms.split(link).length - 1, page.slug).toBe(1);
   }
+});
+
+test("llms.txt links every public docs page", () => {
+  const llms = readFileSync(new URL("../../public/llms.txt", import.meta.url), "utf8");
+  for (const doc of getPublicDocs()) expect(llms, doc.slug).toContain(`(https://www.uncoil.dev/docs/${doc.slug})`);
 });
 
 test("every setup guide has a title and at least one step with code and a language", () => {

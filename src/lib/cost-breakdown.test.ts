@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { changePercent, costPerThousandTokens, cumulative, stackSeries } from "./cost-breakdown";
+import { changePercent, costPerThousandTokens, cumulative, formatCostUsd, stackSeries } from "./cost-breakdown";
+
+describe("formatCostUsd", () => {
+  it("uses the precision of the rounded value at tier boundaries", () => {
+    expect(formatCostUsd(0)).toBe("$0.00");
+    expect(formatCostUsd(Number.NaN)).toBe("$0.00");
+    expect(formatCostUsd(1234.5)).toBe("$1,235");
+    expect(formatCostUsd(99.999)).toBe("$100");
+    expect(formatCostUsd(12.345)).toBe("$12.35");
+    expect(formatCostUsd(0.99999)).toBe("$1.00");
+    expect(formatCostUsd(0.5)).toBe("$0.5000");
+    expect(formatCostUsd(0.0099999)).toBe("$0.0100");
+    expect(formatCostUsd(0.000123)).toBe("$0.000123");
+  });
+});
 
 const HOUR = 3600;
 const at = (hour: number) => `2026-10-20 ${String(hour).padStart(2, "0")}:00:00`;

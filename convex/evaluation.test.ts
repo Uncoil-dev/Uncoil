@@ -93,7 +93,8 @@ test("feedback dedupe keys only match within the same project", async () => {
 });
 
 test("feedback dedupe keys that differ only by whitespace are one submission", async () => {
-  const { owner, projectId } = await setup();
+  const { t, owner, projectId } = await setup();
+  await seedRun(t, projectId, "t1");
   const feedback = { projectId, traceId: "t1", kind: "thumb" as const, value: true };
   const first = await owner.mutation(api.evaluationEngine.recordFeedback, { ...feedback, dedupeKey: "retry-key" });
   expect(await owner.mutation(api.evaluationEngine.recordFeedback, { ...feedback, dedupeKey: "  retry-key\n" })).toEqual(first);

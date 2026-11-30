@@ -93,3 +93,24 @@ test("rename, relative and absolute ranges survive; blank names fail", async () 
   expect(row.editable).toBe(true);
 });
 test("shared IDs cannot cross projects or reveal private views",async()=>{const {t,owner,member,projectId}=await setup();const other=await t.run(ctx=>ctx.db.insert("projects",{name:"Other",clerkUserId:"member"}));const id=await owner.mutation(api.savedViews.save,{projectId,...state});expect(await member.query(api.savedViews.get,{projectId,id})).toBeNull();expect(await member.query(api.savedViews.get,{projectId:other,id})).toBeNull();await expect(member.mutation(api.savedViews.save,{projectId:other,id,...state})).rejects.toThrow("Only the owner");});
+test("oversized names and views are rejected and each owner is capped at 100 views per project", async () => {
+  const { owner, member, projectId } = await setup();
+  await expect(
+    owner.mutation(api.savedViews.save, { projectId, ...state, name: "x".repeat(81) }),
+  ).rejects.toThrow("between 1 and 80");
+  await expect(
+    owner.mutation(api.savedViews.save, {
+      projectId,
+      ...state,
+      columns: Array.from({ length: 65 }, (_, i) => `meta:c${i}`),
+    }),
+  ).rejects.toThrow("too large");
+  for (let i = 0; i < 100; i++)
+    await owner.mutation(api.savedViews.save, { projectId, ...state, name: `View ${i}` });
+  await expect(
+    owner.mutation(api.savedViews.save, { projectId, ...state }),
+  ).rejects.toThrow("up to 100 views");
+  await expect(
+    member.mutation(api.savedViews.save, { projectId, ...state }),
+  ).resolves.toBeDefined();
+});

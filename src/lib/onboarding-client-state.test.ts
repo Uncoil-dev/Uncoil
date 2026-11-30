@@ -11,7 +11,12 @@ import {
   setOneTimeApiKey,
   setReturnPath,
   subscribeToOneTimeApiKey,
+  SDK_ENV_FILE_NOTE,
 } from "./onboarding-client-state";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadUncoilEnv } from "../../packages/ts-sdk/src/login";
 
 function createStorage() {
   const data = new Map<string, string>();
@@ -167,6 +172,26 @@ describe("onboarding client state", () => {
       expect(secondsSinceSignup(undefined, now)).toBeNull();
       expect(secondsSinceSignup("not a date", now)).toBeNull();
       expect(secondsSinceSignup(new Date(now + 5_000), now)).toBeNull();
+    });
+  });
+
+  describe("SDK_ENV_FILE_NOTE", () => {
+    it("names the files the SDK really reads the key from", () => {
+      const dir = mkdtempSync(join(tmpdir(), "uncoil-env-note-"));
+      const name = "UNCOIL_ENV_NOTE_CHECK";
+      try {
+        for (const file of [".env.local", ".env"]) {
+          delete process.env[name];
+          writeFileSync(join(dir, file), `${name}=from-${file}\n`);
+          loadUncoilEnv(dir, [file]);
+          expect(process.env[name]).toBe(`from-${file}`);
+          expect(SDK_ENV_FILE_NOTE).toContain(file);
+          rmSync(join(dir, file));
+        }
+      } finally {
+        delete process.env[name];
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
   });
 });

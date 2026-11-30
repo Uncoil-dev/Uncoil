@@ -24,11 +24,12 @@ async function requireProject(ctx: QueryCtx, projectId: Id<"projects">) {
 
 async function build(ctx: QueryCtx, projectId: Id<"projects">, now: number) {
   const project = await ctx.db.get(projectId);
+  const budgets = (await ctx.db.query("costBudgets").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(10)).filter((budget) => budget.enabled);
   // Two weeks for the comparison, or back to the 1st when a monthly budget line needs more.
-  const { runs, truncated } = await runsSince(ctx, projectId, Math.min(now - 14 * DAY, periodBounds("month", now).start));
+  const since = budgets.some((budget) => budget.period === "month") ? Math.min(now - 14 * DAY, periodBounds("month", now).start) : now - 14 * DAY;
+  const { runs, truncated } = await runsSince(ctx, projectId, since);
   const summary = buildWeeklySummary(runs, now);
-  const budgets = await ctx.db.query("costBudgets").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(10);
-  const lines: BudgetLine[] = budgets.filter((budget) => budget.enabled).map((budget) => {
+  const lines: BudgetLine[] = budgets.map((budget) => {
     const bounds = periodBounds(budget.period, now);
     const scoped = budget.environment ? runs.filter((run) => run.environment === budget.environment) : runs;
     return { name: budget.name, period: budget.period, limitUsd: budget.limitUsd, spent: spendBetween(scoped, bounds.start, bounds.end) };

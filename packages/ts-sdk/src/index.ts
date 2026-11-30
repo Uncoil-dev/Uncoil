@@ -337,7 +337,7 @@ export class UncoilClient {
     this.apiKey = (config.apiKey || (process.env.UNCOIL_API_KEY || process.env.TRACIFY_API_KEY) || '').trim();
     this.onError = config.onError;
     this.captureContent = resolveCaptureContent(config.captureContent);
-    if (config.sampleRate !== undefined && !(config.sampleRate >= 0 && config.sampleRate <= 1)) {
+    if (config.sampleRate !== undefined && !(typeof config.sampleRate === "number" && Number.isFinite(config.sampleRate) && config.sampleRate >= 0 && config.sampleRate <= 1)) {
       throw new UncoilError("bad_sample_rate", `sampleRate must be a number from 0 to 1, but got ${String(config.sampleRate)}.`, "Use 1 to record every run, 0.1 to record about one in ten.");
     }
     this.sampleRate = config.sampleRate ?? 1;

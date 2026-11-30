@@ -9,7 +9,7 @@ const sampledOut = (client: UncoilClient, runId: string, data: Record<string, un
   (client as unknown as { sampledOut(id: string, d: Record<string, unknown>): boolean }).sampledOut(runId, data);
 
 describe("client config validation", () => {
-  it.each([-0.1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])("rejects sampleRate %s", (rate) => {
+  it.each([-0.1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "0.5" as unknown as number])("rejects sampleRate %s", (rate) => {
     try {
       make({ sampleRate: rate });
       expect.unreachable("constructor should throw");

@@ -333,3 +333,16 @@ def test_prompt_and_feedback_errors_say_how_to_fix_them(capsys):
     warning = capsys.readouterr().out
     assert "project_id=" in warning and "UncoilClient" in warning
     assert "dashboard URL" in warning and "project settings" in warning
+
+
+def test_negative_or_non_finite_numbers_are_cleaned_before_sending():
+    seen = []
+    client = Recorder(on_error=seen.append)
+    client.ingest(name="a", latencyMs=-5, costUsd=float("nan"))
+    client.ingest(name="b", latencyMs=float("inf"), costUsd=-1)
+    client.ingest(name="c", latencyMs=120, costUsd=0.5)
+    a, b, c = client.sent
+    assert a["latencyMs"] == 0 and "costUsd" not in a
+    assert b["latencyMs"] == 0 and "costUsd" not in b
+    assert c["latencyMs"] == 120 and c["costUsd"] == 0.5
+    assert [e.code for e in seen] == ["bad_number"]

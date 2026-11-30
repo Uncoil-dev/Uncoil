@@ -41,6 +41,7 @@ export async function persistSpan(span: SpanEvent) {
     runId: span.runId, projectId, costUsd: span.costUsd, spanType: span.spanType, createdAt: span.createdAt,
     modelId: span.modelId || undefined, sessionId: span.sessionId || undefined,
     environment: span.environment || undefined, release: span.release || undefined,
+    spanId: span.spanId || undefined,
   });
 
   if (span.sessionId) {
@@ -49,7 +50,7 @@ export async function persistSpan(span: SpanEvent) {
       projectId, sessionId: span.sessionId, endUserId: span.endUserId || undefined,
       environment: span.environment || undefined, release: span.release || undefined,
       traceName: span.traceName || undefined, tags: span.tags ?? [], createdAt: span.createdAt,
-      costUsd: span.costUsd, status, isNewTrace: run.created,
+      costUsd: span.costUsd, status, isNewTrace: run.created, spanId: span.spanId || undefined,
     });
   }
   return run;

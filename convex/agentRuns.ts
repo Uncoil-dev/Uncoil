@@ -13,6 +13,8 @@ const runStatusValidator = v.union(
   v.literal("cancelled"),
 );
 const MAX_COUNTABLE_RUNS = 1000;
+/** How many recent span ids a run remembers to recognise a span that is delivered again. */
+export const RECENT_SPAN_ID_LIMIT = 100;
 
 function canAccessProject(
   project: { clerkOrgId?: string; clerkUserId?: string },
@@ -41,6 +43,7 @@ async function upsertRunSummary(
     sessionId?: string;
     environment?: string;
     release?: string;
+    spanId?: string;
   },
 ) {
   const isFailed = args.spanType === "error";
@@ -54,6 +57,13 @@ async function upsertRunSummary(
       q.eq("projectId", args.projectId).eq("runId", args.runId),
     )
     .unique();
+
+  if (existing && args.spanId && existing.recentSpanIds?.includes(args.spanId)) {
+    return { id: existing._id, created: false };
+  }
+  const recentSpanIds = args.spanId
+    ? [...(existing?.recentSpanIds ?? []), args.spanId].slice(-RECENT_SPAN_ID_LIMIT)
+    : existing?.recentSpanIds;
 
   if (!existing) {
     const id = await ctx.db.insert("agentRuns", {
@@ -71,6 +81,7 @@ async function upsertRunSummary(
       sessionId: args.sessionId,
       environment: args.environment,
       release: args.release,
+      recentSpanIds,
     });
     if (status === "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment);
     return { id, created: true };
@@ -95,6 +106,7 @@ async function upsertRunSummary(
     environment: existing.environment ?? args.environment,
     release: existing.release ?? args.release,
     updatedAt: args.createdAt,
+    recentSpanIds,
   });
 
   return { id: existing._id, created: false };
@@ -111,6 +123,7 @@ export const upsertRunFromSpan = mutation({
     sessionId: v.optional(v.string()),
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
+    spanId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     return await upsertRunSummary(ctx, args);

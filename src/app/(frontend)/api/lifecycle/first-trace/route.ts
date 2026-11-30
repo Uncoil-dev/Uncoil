@@ -8,5 +8,5 @@ export async function POST(request: NextRequest) {
   if (!/^\S+@\S+\.\S+$/.test(email)) return NextResponse.json({ error: "Invalid email" }, { status: 422 });
   // The trace lives on this deployment's region host, like the reminder email's links.
   const origin = getUncoilRegion().origin;
-  try { await sendTransactionalEmail({ to: email, ...renderFirstTraceEmail({ name: typeof body?.name === "string" ? body.name : undefined, projectId: String(body?.projectId || ""), runId: String(body?.runId || ""), origin }), idempotencyKey: `first-trace-${email}-${String(body?.runId || "first")}` }); return NextResponse.json({ ok: true }); } catch (error) { console.error("First trace email failed", error); return NextResponse.json({ ok: false }, { status: 202 }); }
+  try { await sendTransactionalEmail({ to: email, ...renderFirstTraceEmail({ name: typeof body?.name === "string" ? body.name : undefined, projectId: String(body?.projectId || ""), runId: String(body?.runId || ""), origin }), idempotencyKey: `first-trace-${email}-${String(body?.projectId || "first")}` }); return NextResponse.json({ ok: true }); } catch (error) { console.error("First trace email failed", error); return NextResponse.json({ ok: false }, { status: 202 }); }
 }

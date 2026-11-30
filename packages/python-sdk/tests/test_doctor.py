@@ -97,6 +97,15 @@ def test_region_mismatch_is_caught(calls):
     assert not calls
 
 
+def test_unknown_region_in_environment_fails_like_the_sdk(calls, monkeypatch):
+    calls.fake()
+    monkeypatch.setenv("UNCOIL_REGION", "eu-west")
+    result = doctor.run_doctor(api_key=KEY)
+    assert not result["ok"] and status(result, "region") == "fail"
+    assert "UNCOIL_REGION" in result["checks"][-1]["hint"]
+    assert not calls
+
+
 def test_unreachable_host_skips_trace(calls):
     calls.fake(reach="down")
     result = doctor.run_doctor(api_key=KEY)

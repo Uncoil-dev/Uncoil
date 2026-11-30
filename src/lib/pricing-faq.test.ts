@@ -19,4 +19,14 @@ describe("pricing FAQ structured data", () => {
   it("adds the founding question only when founding", () => {
     expect(pricingFaqEntries(copy, true)).toHaveLength(pricingFaqEntries(copy, false).length + 1);
   });
+
+  it("answers the same questions in every language, including the paid-plan trial", () => {
+    for (const locale of ["no", "de"] as const) {
+      const localized = getCopy(locale).pricing;
+      expect(localized.faqs).toHaveLength(copy.faqs.length);
+      expect(localized.faqs.some(([, answer]) => answer.includes("7"))).toBe(true);
+      const trialIndex = copy.faqs.findIndex(([question]) => question.startsWith("Is there a trial"));
+      expect(localized.faqs[trialIndex][1]).toContain("7");
+    }
+  });
 });

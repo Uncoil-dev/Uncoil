@@ -43,6 +43,7 @@ async function upsertRunSummary(
     release?: string;
   },
 ) {
+  const sessionId = args.sessionId?.trim() || undefined;
   const isFailed = args.spanType === "error";
   const isCompleted = args.spanType === "run_end";
   const status = isFailed ? "failed" : isCompleted ? "completed" : "running";
@@ -68,7 +69,7 @@ async function upsertRunSummary(
       primaryModel: args.modelId || undefined,
       createdAt: args.createdAt,
       updatedAt: args.createdAt,
-      sessionId: args.sessionId,
+      sessionId,
       environment: args.environment,
       release: args.release,
     });
@@ -91,7 +92,7 @@ async function upsertRunSummary(
     lastSpanAt: args.createdAt,
     finishedAt: finishedAt ?? existing.finishedAt,
     primaryModel: existing.primaryModel ?? args.modelId ?? undefined,
-    sessionId: existing.sessionId ?? args.sessionId,
+    sessionId: existing.sessionId || sessionId,
     environment: existing.environment ?? args.environment,
     release: existing.release ?? args.release,
     updatedAt: args.createdAt,

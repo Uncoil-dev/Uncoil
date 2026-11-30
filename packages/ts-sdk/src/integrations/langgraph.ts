@@ -143,8 +143,13 @@ export class UncoilLangGraphHandler {
   handleLLMEnd(output: any, id: string) {
     const run = this.runs.get(id);
     const generation = output?.generations?.[0]?.[0];
-    const usage =
-      output?.llmOutput?.tokenUsage ?? generation?.message?.usage_metadata;
+    // Streaming providers can report an empty tokenUsage object; use the first source that has counts.
+    const hasCounts = (u?: Record<string, unknown>) =>
+      u && (u.input_tokens ?? u.promptTokens) !== undefined;
+    const usage = [
+      output?.llmOutput?.tokenUsage,
+      generation?.message?.usage_metadata,
+    ].find(hasCounts);
     if (usage)
       // Keep the whole usage object (total_tokens, input_token_details.cache_read, ...) in metadata.
       run?.usage({

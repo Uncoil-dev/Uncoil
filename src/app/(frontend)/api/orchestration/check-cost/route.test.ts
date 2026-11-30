@@ -28,6 +28,13 @@ describe("POST /api/orchestration/check-cost", () => {
     expect(mutation).not.toHaveBeenCalled();
   });
 
+  it.each(["null", "[]", "5", '"text"'])("rejects the non-object JSON body %s with 422", async (raw) => {
+    const response = await post(raw);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "Request body must be a JSON object" });
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it("rejects a run id over 200 characters before calling Convex", async () => {
     const response = await post(JSON.stringify({ runId: "x".repeat(201), incrementUsd: 1 }));
     expect(response.status).toBe(422);

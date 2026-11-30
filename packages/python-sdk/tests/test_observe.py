@@ -1,3 +1,4 @@
+import collections.abc
 import asyncio
 import json
 import pytest
@@ -104,3 +105,15 @@ def test_methods_do_not_record_self_or_cls_as_input(client):
     Tools.lookup("b")
     Tools.plain("c")
     assert [json.loads(step["input"]) for step in client.sent] == [["a"], ["b"], ["c"]]
+
+
+@pytest.mark.parametrize("factory", [uncoil.observe, uncoil.trace_agent])
+def test_decorator_factories_keep_the_decorated_signature_for_type_checkers(factory):
+    """A decorator typed Callable[[F], F] lets mypy keep the arguments and result of the wrapped function."""
+    import typing
+
+    returned = typing.get_type_hints(factory)["return"]
+    assert typing.get_origin(returned) is collections.abc.Callable
+    (params, result) = typing.get_args(returned)
+    assert len(params) == 1 and isinstance(params[0], typing.TypeVar)
+    assert result is params[0]

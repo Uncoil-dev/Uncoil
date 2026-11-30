@@ -146,6 +146,7 @@ export const no: Copy = {
     faqTitle: "Raske svar.",
     faqs: [
       ["Hva er en span?", "Ett registrert steg i en kjøring: et modellkall, et verktøykall eller et oppslag. En kjøring med seks steg er seks spans. Planene er satt etter spans per måned."],
+      ["Finnes det en prøveperiode for Pro og Team?", "Ja. Nye betalte abonnementer starter med 7 dager gratis. Du legger inn et kort i kassen, og det belastes ikke før prøveperioden er over. Sier du opp før det, betaler du ingenting. Hvert prosjekt får én prøveperiode."],
       ["Kan jeg prøve uten å betale?", "Ja. Gratis gir 10 000 spans i måneden, opptil 2 prosjekter og 7 dagers historikk. Uten kort. Du bekrefter e-posten før du lager den første nøkkelen."],
       ["Hva skjer når jeg når grensen?", "Gratis slutter å lagre nye data ved 10 000 spans i måneden, eller 2 000 på én dag. Pro og Team får først 10 % buffer. Du får aldri ekstra regning, og det som er lagret blir liggende. Tellerne nullstilles hver måned (UTC), eller du oppgraderer når som helst."],
       ["Betaler jeg per plass eller per prosjekt?", "En betalt plan dekker ett prosjekt: det du velger i kassen. De andre prosjektene dine blir på Gratis til du oppgraderer dem. Hver plan har en medlemsgrense, men ingen pris per plass."],

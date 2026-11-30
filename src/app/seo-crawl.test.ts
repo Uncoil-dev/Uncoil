@@ -45,7 +45,6 @@ describe("private route groups", () => {
     "/operations-preview": () => import("./(frontend)/operations-preview/layout"),
     "/tracing-preview": () => import("./(frontend)/tracing-preview/layout"),
     "/uncoil-preview": () => import("./(frontend)/uncoil-preview/layout"),
-    "/alternative": () => import("./(frontend)/alternative/page"),
   };
 
   it.each(Object.entries(layouts))("serve noindex on %s", async (_route, load) => {

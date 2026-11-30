@@ -14,6 +14,12 @@ for (const dir of ["onboarding", "dashboard", "(auth)", "cloud", "forgot-passwor
   });
 }
 
+// Unreleased homepage previews are internal: they live under /admin and check admin access.
+test("homepage composer preview is admin-only, not a public page", () => {
+  assert.ok(!existsSync(`${app}/alternative`), "/alternative must not be a public route");
+  assert.match(read(`${app}/admin/composer/preview/page.tsx`), /requireLibraryAccess\("\/admin\/composer\/preview"\)/);
+});
+
 // Thin utility pages that are reachable but should not rank.
 test("refer page is noindex", () => assert.match(read(`${app}/refer/page.tsx`), /\.\.\.noIndex\b/));
 

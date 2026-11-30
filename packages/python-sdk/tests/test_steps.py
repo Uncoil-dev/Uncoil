@@ -212,6 +212,17 @@ def test_trace_agent_identity_applies_to_every_step_with_a_shared_client(client)
     assert "sessionId" not in client.sent[-1]
 
 
+@pytest.mark.parametrize("exit_signal", [KeyboardInterrupt, GeneratorExit])
+def test_interrupted_root_step_is_not_recorded_as_a_failed_run(client, capsys, exit_signal):
+    with pytest.raises(exit_signal):
+        with uncoil.span("agent-run", client=client, root=True):
+            raise exit_signal()
+    sent = client.sent[0]
+    assert sent["spanType"] == "run_end"
+    assert "errorType" not in sent and sent["output"] == ""
+    assert "run failed" not in capsys.readouterr().err
+
+
 def test_async_generator_agent_keeps_its_trace_open_while_streaming(client):
     @uncoil.trace_agent(client=client, name="stream")
     async def stream():

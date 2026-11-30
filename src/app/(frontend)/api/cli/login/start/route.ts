@@ -15,7 +15,9 @@ export async function POST(request: NextRequest) {
   }
   let body: { publicKey?: unknown; newProjectName?: unknown };
   try {
-    body = await request.json();
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Body is not an object");
+    body = parsed as typeof body;
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 422 });
   }

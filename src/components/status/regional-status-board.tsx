@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { getAvailableRegions, type UncoilRegionId } from "@/lib/regions";
+import { classifyRegionProbe, getAvailableRegions, type RegionProbeState, type UncoilRegionId } from "@/lib/regions";
 
-type RegionState = "checking" | "operational" | "unavailable";
+type RegionState = "checking" | RegionProbeState;
 
 const beat = "M0 40 L60 40 L72 40 L80 14 L90 66 L98 40 L170 40 L230 40 L242 40 L250 14 L260 66 L268 40 L340 40 L400 40 L412 40 L420 14 L430 66 L438 40 L500 40";
 const flat = "M0 40 L500 40";
@@ -13,7 +13,7 @@ function Pulse({ state }: { state: RegionState }) {
   const reduce = useReducedMotion();
   const live = state === "operational";
   return (
-    <svg viewBox="0 0 500 80" className="h-20 w-full overflow-visible" role="img" aria-label={live ? "Heartbeat line, region responding" : state === "checking" ? "Checking region" : "Flat line, region not responding"}>
+    <svg viewBox="0 0 500 80" className="h-20 w-full overflow-visible" role="img" aria-label={live ? "Heartbeat line, region responding" : state === "checking" ? "Checking region" : state === "degraded" ? "Flat line, region reporting a problem" : "Flat line, region not responding"}>
       <path d={flat} stroke="#ffffff" strokeOpacity="0.15" strokeWidth="2" fill="none" />
       <motion.path
         d={live ? beat : flat}
@@ -41,10 +41,10 @@ export function RegionalStatusBoard() {
       const timeout = window.setTimeout(() => controller.abort(), 5000);
       fetch(`${region.origin}/api/health/region`, { cache: "no-store", signal: controller.signal })
         .then(async (response) => {
-          const body = await response.json() as { ok?: boolean; region?: string };
-          const operational = response.ok && body.ok === true && body.region === region.id;
-          setStates((current) => ({ ...current, [region.id]: operational ? "operational" : "unavailable" }));
-          if (operational) setMs((current) => ({ ...current, [region.id]: Math.round(performance.now() - started) }));
+          const body: unknown = await response.json().catch(() => null);
+          const next = classifyRegionProbe(region.id, response.ok, body);
+          setStates((current) => ({ ...current, [region.id]: next }));
+          if (next === "operational") setMs((current) => ({ ...current, [region.id]: Math.round(performance.now() - started) }));
         })
         .catch(() => setStates((current) => ({ ...current, [region.id]: "unavailable" })))
         .finally(() => window.clearTimeout(timeout));
@@ -61,7 +61,7 @@ export function RegionalStatusBoard() {
         <div className={`mt-14 grid gap-4 ${getAvailableRegions().length > 1 ? "md:grid-cols-2" : ""}`}>
           {getAvailableRegions().map((region) => {
             const state = states[region.id];
-            const label = state === "operational" ? "Responding" : state === "unavailable" ? "Not responding" : "Checking";
+            const label = state === "operational" ? "Responding" : state === "degraded" ? "Degraded" : state === "unavailable" ? "Not responding" : "Checking";
             return (
               <article key={region.id} className={`border p-7 ${state === "operational" ? "border-[#f4d44d]" : "border-white/15"} bg-[#111]`}>
                 <div className="flex items-start justify-between gap-4">

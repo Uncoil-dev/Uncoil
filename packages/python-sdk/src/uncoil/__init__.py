@@ -9,6 +9,7 @@ import json
 import math
 import uuid
 import functools
+import inspect
 import asyncio
 import threading
 import re
@@ -18,6 +19,7 @@ import inspect
 from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from .release import resolve_release
+from .version import __version__
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, TypeVar, Union, cast
@@ -979,7 +981,9 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     try:
         yield current
     except BaseException as exc:
-        error = exc
+        # A Ctrl-C or an early-closed generator ends the step; it is not a failure of the code inside it.
+        if not isinstance(exc, (GeneratorExit, KeyboardInterrupt)):
+            error = exc
         raise
     finally:
         _current_span.reset(span_token)
@@ -994,7 +998,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             # The root closes the run: run_end or error is what marks a run completed or failed.
             payload["spanType"] = "error" if error is not None else "run_end"
             payload["metadata"] = {**current.metadata, "stepType": current.span_type}
-        if error is not None and not isinstance(error, (GeneratorExit, KeyboardInterrupt)):
+        if error is not None:
             payload["errorType"] = error.__class__.__name__
             payload["errorMessage"] = _payload(str(error))
             if root:
@@ -1025,8 +1029,16 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
     def decorator(func: _F) -> _F:
         step_name = name or func.__name__
 
+        # A method's self or cls is the object the call is made on, not an argument, and its repr is noise.
+        try:
+            first = next(iter(inspect.signature(func).parameters), None)
+        except (TypeError, ValueError):
+            first = None
+        skip_bound = 1 if first in ("self", "cls") else 0
+
         def describe(args, kwargs):
             if not capture_input: return None
+            args = args[skip_bound:]
             return {"args": list(args), "kwargs": kwargs} if kwargs else list(args)
 
         if asyncio.iscoroutinefunction(func):

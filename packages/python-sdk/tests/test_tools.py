@@ -113,3 +113,19 @@ def test_error_message_has_secrets_redacted():
         tools["call_api"]("t")
     message = tool_spans(recorder)[0]["errorMessage"]
     assert "abcdefghijklmnop1234567890" not in message
+
+
+@pytest.mark.asyncio
+async def test_async_tool_cut_off_by_a_timeout_is_recorded_as_an_error():
+    recorder = Recorder()
+
+    async def slow(seconds):
+        await asyncio.sleep(seconds)
+
+    tools = trace_tools({"slow": slow}, client=recorder)
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(tools["slow"](5), timeout=0.01)
+    spans = tool_spans(recorder)
+    assert len(spans) == 1
+    assert spans[0]["toolName"] == "slow"
+    assert spans[0]["errorType"] == "CancelledError"

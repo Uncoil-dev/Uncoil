@@ -3,6 +3,7 @@ import { JournalHero, TopicStory, TraceArchive, type JournalPost } from "@/compo
 import { getReadingTime } from "@/components/blog/reading-time";
 import { Reveal } from "@/components/marketing/landing/reveal";
 import { PostArt } from "@/components/reading/post-art";
+import { isInternalPost } from "@/lib/internal-posts";
 import { getCategoryOptions, getPostDate, getPublishedPosts } from "@/lib/markdoc-blog";
 import Link from "next/link";
 
@@ -14,7 +15,8 @@ function formatDate(date: string) {
 }
 
 export default async function BlogPage() {
-  const [posts, categoryOptions] = await Promise.all([getPublishedPosts(), getCategoryOptions()]);
+  const [allPosts, categoryOptions] = await Promise.all([getPublishedPosts(), getCategoryOptions()]);
+  const posts = allPosts.filter((post) => !isInternalPost(post.slug));
   const categories = categoryOptions.map((option) => option.value);
   const journal: JournalPost[] = posts.map((post) => ({
     slug: post.slug!,

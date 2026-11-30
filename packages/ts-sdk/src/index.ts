@@ -197,16 +197,22 @@ const SECRET_PATTERNS: RegExp[] = [
 ];
 const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)["']?\s*[:=]\s*["']?)[^\s"',}]{6,}/gi;
 
-/** JSON replacer that writes BigInt as text and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
+/** JSON replacer that writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
 function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown {
-  const ancestors: unknown[] = [];
+  const originals: unknown[] = [];
+  const emitted: unknown[] = [];
   return function (this: unknown, _key, val) {
     if (typeof val === 'bigint') return val.toString();
     if (typeof val !== 'object' || val === null) return val;
-    while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) ancestors.pop();
-    if (ancestors.includes(val)) return '[Circular]';
-    ancestors.push(val);
-    return val;
+    while (emitted.length > 0 && emitted[emitted.length - 1] !== this) { emitted.pop(); originals.pop(); }
+    if (originals.includes(val)) return '[Circular]';
+    const out = val instanceof Map ? [...val.entries()]
+      : val instanceof Set ? [...val.values()]
+      : val instanceof Error ? { name: val.name, message: val.message }
+      : val;
+    originals.push(val);
+    emitted.push(out);
+    return out;
   };
 }
 

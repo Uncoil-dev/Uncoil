@@ -72,7 +72,7 @@ export function ProjectStep() {
       const result = await createProject({ name: trimmed });
       // Optional and best effort: a failed save never blocks the project.
       if (goal.trim()) void saveAnswer({ answer: goal.trim() }).catch(() => undefined);
-      if (session?.user.email) void fetch("/api/lifecycle/onboarding-reminder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: session.user.email, name: session.user.name, projectId: result.projectId, projectName: trimmed }) }).catch(() => undefined);
+      void fetch("/api/lifecycle/onboarding-reminder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId: result.projectId, projectName: trimmed }) }).catch(() => undefined);
       if (isPostHogConfigured) {
         captureAnalytics("project_created", { creation_flow: "onboarding" });
       }

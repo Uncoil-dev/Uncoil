@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { breadcrumbJsonLd, fitDescription, fitTitle, fitTitleText, jsonLdString, kickerForPath } from "./seo.ts";
+import { breadcrumbJsonLd, fitDescription, fitTitle, fitTitleText, jsonLdString, kickerForPath, ogImageUrl, pageMetadata, parseOgParams } from "./seo.ts";
 
 test("short titles keep the brand suffix", () => {
   assert.equal(fitTitle("Pricing"), "Pricing");
@@ -86,4 +86,30 @@ test("footer and pricing page link to how-we-work", async () => {
   const { readFileSync } = await import("node:fs");
   assert.match(readFileSync("src/components/marketing/landing/landing-footer.tsx", "utf8"), /"\/how-we-work"/);
   assert.match(readFileSync("src/components/marketing/pricing/pricing-page.tsx", "utf8"), /href="\/how-we-work"/);
+});
+
+test("blank share-card params fall back to the defaults instead of an empty card", () => {
+  const blank = parseOgParams(new URLSearchParams("title=%20%20&kicker=&sub=%20"));
+  assert.equal(blank.title, "Every agent run, on the record.");
+  assert.equal(blank.kicker, "AI agent observability");
+  assert.equal(blank.sub, undefined);
+  assert.equal(blank.kind, "page");
+});
+
+test("share-card params round-trip from ogImageUrl and are trimmed to fit", () => {
+  const url = new URL(ogImageUrl({ title: "  Pricing   plans ", kicker: "Pricing" }), "https://www.uncoil.dev");
+  const card = parseOgParams(url.searchParams);
+  assert.equal(card.title, "Pricing plans");
+  assert.equal(card.kicker, "Pricing");
+  assert.equal(parseOgParams(new URLSearchParams({ title: "x".repeat(300) })).title.length, 110);
+});
+
+test("page metadata carries canonical, Open Graph and X values with image alt text", () => {
+  const meta = pageMetadata({ title: "Pricing", description: "Plans for teams that run AI agents in production and need traces, cost and alerts.", path: "/pricing" });
+  assert.equal(meta.alternates?.canonical, "/pricing");
+  assert.equal(meta.openGraph?.url, "/pricing");
+  const image = (meta.openGraph?.images as Array<{ url: string; alt: string }>)[0];
+  assert.equal(image.alt, "Pricing | Uncoil");
+  assert.ok(image.url.startsWith("/og?title=Pricing"));
+  assert.deepEqual((meta.twitter as { images: string[] }).images, [image.url]);
 });

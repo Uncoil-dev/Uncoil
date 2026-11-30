@@ -7,7 +7,7 @@ const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
   const t = convexTest(schema, modules);
-  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" }));
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }));
   return { t, projectId, owner: t.withIdentity({ subject: "owner", orgId: "org" }), outsider: t.withIdentity({ subject: "outsider", orgId: "other" }) };
 }
 
@@ -79,6 +79,8 @@ test("Slack and webhook destinations are validated, hidden from the page and ret
   await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "http://example.com/hook" })).rejects.toThrow(/https/i);
   await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "https://127.0.0.1/hook" })).rejects.toThrow(/public/i);
   await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "https://localhost/hook" })).rejects.toThrow(/public/i);
+  await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "https://localhost./hook" })).rejects.toThrow(/public/i);
+  await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "https://db.internal./hook" })).rejects.toThrow(/public/i);
 
   const slackUrl = "https://hooks.slack.com/services/T000/B000/secret";
   const ruleId = await owner.mutation(api.alertRules.create, { ...base, slackUrl, webhookUrl: "https://hooks.example.com/uncoil" });

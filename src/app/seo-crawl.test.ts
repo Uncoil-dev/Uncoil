@@ -8,7 +8,10 @@ import sitemap from "./(frontend)/sitemap";
 import nextConfig from "../../next.config";
 import { useCases } from "@/lib/use-cases";
 import { metadata as cliLoginMetadata } from "./(frontend)/cli/login/layout";
+import { generateMetadata as caseMetadata, generateStaticParams as caseParams } from "./(frontend)/use-cases/[slug]/page";
 import { generateMetadata as shareMetadata } from "./(frontend)/share/[token]/page";
+
+vi.mock("@/components/marketing/pages/use-case-page", () => ({ UseCasePage: () => null }));
 
 const BASE = "https://www.uncoil.dev";
 
@@ -76,6 +79,24 @@ describe("sitemap crawlability", () => {
   it("lists every use-case page from the shared use-case map", async () => {
     const pages = (await sitemap()).map((e) => e.url).filter((url) => url.startsWith(`${BASE}/use-cases/`));
     expect(pages).toEqual(Object.keys(useCases).map((slug) => `${BASE}/use-cases/${slug}`));
+  });
+});
+
+describe("use-case page metadata", () => {
+  it("gives every served slug a unique title and its own canonical and share URL", async () => {
+    const params = caseParams();
+    expect(params.map((p) => p.slug)).toEqual(Object.keys(useCases));
+    const titles: string[] = [];
+    for (const { slug } of params) {
+      const meta = await caseMetadata({ params: Promise.resolve({ slug }) });
+      expect(meta.alternates?.canonical).toBe(`/use-cases/${slug}`);
+      expect(meta.openGraph).toMatchObject({ url: `/use-cases/${slug}` });
+      expect(meta.description).toBeTruthy();
+      const title = meta.title as string | { absolute: string };
+      titles.push(typeof title === "string" ? title : title.absolute);
+    }
+    expect(new Set(titles).size).toBe(titles.length);
+    expect(await caseMetadata({ params: Promise.resolve({ slug: "missing" }) })).toEqual({});
   });
 });
 

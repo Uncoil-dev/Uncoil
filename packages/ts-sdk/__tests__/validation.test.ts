@@ -135,6 +135,14 @@ describe("client config validation", () => {
     expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: "odd_key" }));
   });
 
+  it("points out quotes or a Bearer prefix pasted around the key", () => {
+    for (const apiKey of ['"uncoil_sk_live_abc"', "Bearer uncoil_sk_live_abc"]) {
+      const onError = vi.fn();
+      new UncoilClient({ apiKey, onError });
+      expect(String(onError.mock.calls[0][0].hint)).toContain("paste only the key itself");
+    }
+  });
+
   it("does not let a throwing onError handler break construction", () => {
     expect(() => new UncoilClient({ apiKey: "bad", onError: () => { throw new Error("boom"); } })).not.toThrow();
   });

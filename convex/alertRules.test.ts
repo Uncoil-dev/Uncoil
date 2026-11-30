@@ -2,11 +2,12 @@ import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
+import { alertEmailBody } from "./alertRules";
 const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
   const t = convexTest(schema, modules);
-  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }));
   return { t, projectId, owner: t.withIdentity({ subject: "owner", orgId: "org" }), outsider: t.withIdentity({ subject: "outsider", orgId: "other" }) };
 }
 
@@ -70,6 +71,8 @@ test("Slack and webhook destinations are validated, hidden from the page and ret
   await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "http://example.com/hook" })).rejects.toThrow(/https/i);
   await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "https://127.0.0.1/hook" })).rejects.toThrow(/public/i);
   await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "https://localhost/hook" })).rejects.toThrow(/public/i);
+  await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "https://localhost./hook" })).rejects.toThrow(/public/i);
+  await expect(owner.mutation(api.alertRules.create, { ...base, webhookUrl: "https://db.internal./hook" })).rejects.toThrow(/public/i);
 
   const slackUrl = "https://hooks.slack.com/services/T000/B000/secret";
   const ruleId = await owner.mutation(api.alertRules.create, { ...base, slackUrl, webhookUrl: "https://hooks.example.com/uncoil" });
@@ -163,4 +166,11 @@ test("only people on the project can snooze or change quiet hours", async () => 
   await expect(outsider.mutation(api.alertRules.setQuietHours, { projectId, enabled: true, startMinute: 0, endMinute: 60, timezone: "UTC" })).rejects.toThrow();
   await expect(owner.mutation(api.alertRules.setQuietHours, { projectId, enabled: true, startMinute: 60, endMinute: 60, timezone: "UTC" })).rejects.toThrow();
   await expect(owner.mutation(api.alertRules.setQuietHours, { projectId, enabled: true, startMinute: 0, endMinute: 60, timezone: "Nowhere/Land" })).rejects.toThrow();
+});
+
+test("the alert email links to the project's alerts page in both bodies", () => {
+  const body = alertEmailBody("Failed runs: 3 <b>", "proj123");
+  expect(body.text).toContain("/dashboard/proj123/alerts");
+  expect(body.html).toContain('href="https://www.uncoil.dev/dashboard/proj123/alerts"');
+  expect(body.html).toContain("&lt;b&gt;");
 });

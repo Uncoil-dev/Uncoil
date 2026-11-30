@@ -1,4 +1,4 @@
-import { traced, isInsideWrapped } from "./providers";
+import { traced, isInsideWrapped, providerFromBaseURL } from "./providers";
 import type { IntegrationOptions } from "./observation";
 
 type Target = { provider: string; endpoint: string; module: string; exportName: string };
@@ -14,16 +14,18 @@ const restore: Array<() => void> = [];
 // A real dynamic import (tsc would turn `import()` into `require` in this CommonJS build).
 const esmImport = new Function("name", "return import(name)") as (name: string) => Promise<any>;
 
-function patch(cls: any, target: Target, options: IntegrationOptions) {
+function patch(cls: any, target: Target, options: IntegrationOptions): boolean {
   const original = cls?.prototype?.create;
-  if (typeof original !== "function" || original.__uncoil) return;
+  if (typeof original !== "function") return false;
+  if (original.__uncoil) return true;
   const patched = function (this: unknown, ...args: any[]) {
     if (isInsideWrapped()) return original.apply(this, args);
-    return traced(target.provider, target.endpoint, (params) => original.apply(this, [params, ...args.slice(1)]), args[0], options, false);
+    return traced(target.provider, target.endpoint, (params) => original.apply(this, [params, ...args.slice(1)]), args[0], options, false, target.provider === "openai" ? providerFromBaseURL((this as any)?._client?.baseURL) : target.provider);
   };
   (patched as any).__uncoil = true;
   cls.prototype.create = patched;
   restore.push(() => { cls.prototype.create = original; });
+  return true;
 }
 
 /**
@@ -37,15 +39,24 @@ function patch(cls: any, target: Target, options: IntegrationOptions) {
  * `uncoilMiddleware()`. Use these OR `init()` for the same model calls, not both, or they are recorded twice.
  */
 export function init(options: IntegrationOptions = {}): (() => void) & { ready: Promise<void> } {
+  return initTargets(TARGETS, options);
+}
+
+/** Patches the given targets and warns once, after both builds were tried, if none of them was found. */
+export function initTargets(targets: Target[], options: IntegrationOptions = {}): (() => void) & { ready: Promise<void> } {
   uninit();
+  let found = false;
   const pending: Promise<void>[] = [];
-  for (const target of TARGETS) {
-    try { patch(require(target.module)[target.exportName], target, options); } catch { /* package not installed */ }
+  for (const target of targets) {
+    try { if (patch(require(target.module)[target.exportName], target, options)) found = true; } catch { /* package not installed */ }
     pending.push(
-      esmImport(target.module).then((mod) => patch(mod[target.exportName], target, options)).catch(() => { /* not installed or no ES build */ }),
+      esmImport(target.module).then((mod) => { if (patch(mod[target.exportName], target, options)) found = true; }).catch(() => { /* not installed or no ES build */ }),
     );
   }
-  return Object.assign(() => uninit(), { ready: Promise.all(pending).then(() => undefined) });
+  const ready = Promise.all(pending).then(() => {
+    if (!found) console.warn("Uncoil Warning: init() found no supported model library (openai, @anthropic-ai/sdk), so nothing is traced. Install one, or use the manual API (wrapOpenAI, wrapAnthropic, or trace).");
+  });
+  return Object.assign(() => uninit(), { ready });
 }
 
 /** Switch off everything `init()` switched on. */

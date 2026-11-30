@@ -145,3 +145,21 @@ def test_explicit_false_beats_env_true(requests_sent, monkeypatch):
     uncoil.llm_call(SECRET, SECRET, "m", 0, 1, client=client)
     sent = spans(requests_sent, client)
     assert SECRET not in json.dumps(sent)
+
+
+@pytest.mark.parametrize("value", ["false", "0", " Off "])
+def test_string_option_is_parsed_like_the_env_var(requests_sent, value):
+    client = make(capture_content=value)
+    uncoil.llm_call(SECRET, "answer", "m", 0, 1, client=client)
+    sent = spans(requests_sent, client)
+    assert SECRET not in json.dumps(sent) and sent[0]["metadata"]["contentRecorded"] is False
+
+
+def test_failing_redaction_hook_sends_no_text_and_does_not_raise(requests_sent):
+    errors = []
+    client = make(redact={"fn": lambda text: 1 / 0}, on_error=errors.append)
+    uncoil.llm_call(SECRET, SECRET, "m", 0, 1, client=client, input_tokens=4)
+    sent = spans(requests_sent, client)
+    assert SECRET not in json.dumps(sent) and sent[0]["inputTokens"] == 4
+    assert sent[0]["metadata"]["contentRecorded"] is False
+    assert [e.code for e in errors] == ["redact_failed"]

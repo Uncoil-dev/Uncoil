@@ -2,9 +2,9 @@ import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // The email provider is external; capture what would be sent.
-const sent: Array<{ text: string; html: string }> = [];
+const sent: Array<{ text: string; html: string; idempotencyKey?: string }> = [];
 vi.mock("@/lib/transactional-email", () => ({
-  sendTransactionalEmail: async (message: { text: string; html: string }) => void sent.push(message),
+  sendTransactionalEmail: async (message: { text: string; html: string; idempotencyKey?: string }) => void sent.push(message),
 }));
 
 const { POST } = await import("./route");
@@ -25,5 +25,16 @@ describe("POST /api/lifecycle/first-trace", () => {
     expect((await POST(request)).status).toBe(200);
     expect(sent[0].text).toContain("https://us.cloud.uncoil.dev/dashboard/p1/tracing/run%201");
     expect(sent[0].html).toContain('href="https://us.cloud.uncoil.dev/dashboard/p1/tracing/run%201"');
+  });
+
+  it("uses the same idempotency key for different runs in one project", async () => {
+    for (const runId of ["run-1", "run-2"]) {
+      await POST(new NextRequest("https://us.cloud.uncoil.dev/api/lifecycle/first-trace", {
+        method: "POST",
+        body: JSON.stringify({ email: "dev@example.com", projectId: "p1", runId }),
+      }));
+    }
+    expect(sent).toHaveLength(2);
+    expect(sent[0].idempotencyKey).toBe(sent[1].idempotencyKey);
   });
 });

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
+import { initTargets } from "../src/integrations/auto";
 import { init, uninit, wrapOpenAI, UncoilClient } from "../src/index";
 
 // init() patches the package's CommonJS build (the one `require` gets), so load that build here.
@@ -51,5 +52,16 @@ describe("init()", () => {
     uninit();
     await new OpenAI({ apiKey: "fake", fetch: async () => json(completion) }).chat.completions.create({ model: "test-model", messages: [] });
     expect(records).toHaveLength(0);
+  });
+  it("warns once when no supported library is installed, and not when one is found", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await initTargets([{ provider: "openai", endpoint: "chat.completions.create", module: "uncoil-missing-lib", exportName: "Completions" }]).ready;
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain("openai");
+      warn.mockClear();
+      await init({ client: telemetry }).ready;
+      expect(warn).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
   });
 });

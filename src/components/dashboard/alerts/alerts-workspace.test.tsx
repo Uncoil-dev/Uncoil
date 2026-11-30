@@ -9,6 +9,7 @@ vi.mock("convex/react", () => ({
   useMutation: () => async () => null,
 }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: null }) } }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }), usePathname: () => "/dashboard/p1/alerts", useSearchParams: () => new URLSearchParams() }));
 
 const { default: AlertsPage } = await import("../../../app/(frontend)/dashboard/[projectId]/alerts/page");
 

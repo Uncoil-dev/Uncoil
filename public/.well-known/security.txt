@@ -1,0 +1,5 @@
+Contact: mailto:security@uncoil.dev
+Expires: 2027-11-29T00:00:00.000Z
+Canonical: https://www.uncoil.dev/.well-known/security.txt
+Policy: https://www.uncoil.dev/security
+Preferred-Languages: en

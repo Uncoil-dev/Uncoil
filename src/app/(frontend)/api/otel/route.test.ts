@@ -97,6 +97,20 @@ test("the request model wins over gen_ai.system in either attribute order", asyn
   assert.deepEqual(g.__sent.slice(0, 3).map((event) => event.data.modelId), ["gpt-4o", "gpt-4o", "openai"]);
 });
 
+test("gen_ai.response.model names the model when no request model is sent, and the request model still wins", async () => {
+  const input = { key: "ai.input", value: { stringValue: "hi" } };
+  const system = { key: "gen_ai.system", value: { stringValue: "openai" } };
+  const request = { key: "gen_ai.request.model", value: { stringValue: "gpt-4o" } };
+  const response = { key: "gen_ai.response.model", value: { stringValue: "gpt-4o-2024-08-06" } };
+  await exportSpans([
+    span({ spanId: "a", parentSpanId: "root", kind: 3, attributes: [system, response, input] }),
+    span({ spanId: "b", parentSpanId: "root", kind: 3, attributes: [response, request, input] }),
+    span({ spanId: "root" }),
+  ]);
+
+  assert.deepEqual(g.__sent.slice(0, 2).map((event) => event.data.modelId), ["gpt-4o-2024-08-06", "gpt-4o"]);
+});
+
 test("a protobuf body is answered with 415 and the JSON protocol hint", async () => {
   const request = new Request("https://uncoil.test/api/otel", {
     method: "POST",

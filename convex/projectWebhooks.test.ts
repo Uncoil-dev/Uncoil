@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { validateDiscordWebhookUrl, validateSlackWebhookUrl, validateTeamsWebhookUrl } from "./projects";
@@ -122,6 +122,30 @@ describe("discord webhook storage", () => {
     await expect(owner.mutation(api.projects.updateProject, { projectId, name: "a".repeat(101) })).rejects.toThrow(/100 characters/);
     expect(await t.run(async (ctx) => (await ctx.db.get(projectId))?.name)).toBe("Acme");
     await owner.mutation(api.projects.updateProject, { projectId, name: "a".repeat(100) });
+  });
+});
+
+describe("test alerts", () => {
+  const modules = import.meta.glob("./**/*.ts");
+  afterEach(() => vi.unstubAllGlobals());
+
+  test.each(["slack", "teams"] as const)("the %s test post is cut off after a timeout and does not follow redirects", async (channel) => {
+    const fetchMock = vi.fn(async () => new Response("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", {
+      name: "Acme", clerkOrgId: "org", clerkUserId: "owner",
+      slackWebhookUrl: `https://hooks.slack.com/services/${fakePath}`,
+      teamsWebhookUrl: `https://contoso.webhook.office.com/webhookb2/${fakePath}`,
+    }));
+    const owner = t.withIdentity({ subject: "owner", orgId: "org", orgRole: "org:admin" });
+
+    await owner.action(api.projects.sendTestAlert, { projectId, channel });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(init.redirect).toBe("manual");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 });
 

@@ -67,6 +67,32 @@ describe("clear errors", () => {
     expect(seen[0].hint).toMatch(/captureContent: false/);
     expect(seen[0].message).not.toMatch(/Update the SDK/);
   });
+  it("prints the fix next to the message when no onError handler is set", async () => {
+    mockFetch(413);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const client = new UncoilClient({ apiKey: KEY });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain("too large");
+    expect(String(warn.mock.calls[0][0])).toContain("captureContent: false");
+  });
+  it("stops sending until Retry-After has passed after a 429", async () => {
+    const calls = vi.fn(async () => Response.json({ error: "Ingestion rate limit exceeded.", code: "rate_limit_exceeded", retryAfterSeconds: 30 }, { status: 429, headers: { "Retry-After": "30" } }));
+    vi.stubGlobal("fetch", calls);
+    const now = vi.spyOn(Date, "now");
+    now.mockReturnValue(1_000_000);
+    const client = new UncoilClient({ apiKey: KEY, onError: () => {} });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    expect(calls).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(1_031_000);
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    expect(calls).toHaveBeenCalledTimes(2);
+  });
   it("explains a paused key and how to replace it", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "This API key was paused.", code: "key_paused" }, { status: 403 })));
     const seen: UncoilError[] = [];

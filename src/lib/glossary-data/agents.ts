@@ -323,6 +323,21 @@ export const agentTerms: readonly Term[] = [
     inPractice:
       "Log every time a guardrail blocks or changes an output, with the reason. Too many blocks hurt users, and too few miss risks. Review a sample of blocked runs each week and tune the rules.",
   },
+  {
+    slug: "idempotent-tool-call",
+    term: "Idempotent tool call",
+    group: agentGroup,
+    definition:
+      "An idempotent tool call is one that has the same effect whether it runs once or several times with the same input. It is what keeps a retried agent from charging a card or sending an email twice.",
+    expansion:
+      "Agents retry after timeouts, errors and restarts, and often cannot tell whether the first attempt reached the other system. Reads are naturally safe to repeat, but writes are not. The usual fix is an idempotency key: a unique value sent with the request so the receiving service recognizes a repeat and returns the original result instead of acting again.",
+    example:
+      "A refund tool sends the key \"refund-order-1042\" with each request. The first call issues the refund. When the agent retries after a timeout, the payment service sees the same key and returns the existing refund instead of creating a second one.",
+    related: ["tool-use", "retry-with-backoff", "agent-loop", "human-in-the-loop"],
+    link: { href: "/product/tool-calls", label: "See how tool calls are traced" },
+    inPractice:
+      "Derive the key from the task, such as the order id and action, not from a random value generated on each attempt. Record the key on the tool span so repeated calls are easy to spot in a trace. For tools that cannot accept a key, check the current state before acting.",
+  },
 
   // Retrieval
   {

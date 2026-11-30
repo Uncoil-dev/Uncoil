@@ -154,6 +154,19 @@ class LatencyBudgetExceeded(Exception):
     pass
 
 
+class CostCeilingExceeded(Exception):
+    """Raised when a per-run or daily cost ceiling stops a call.
+
+    ``ceiling`` and ``current_cost`` are in USD; ``daily`` is True for the daily ceiling.
+    """
+
+    def __init__(self, message: str, ceiling: Optional[float] = None, current_cost: float = 0, daily: bool = False):
+        super().__init__(message)
+        self.ceiling = ceiling
+        self.current_cost = current_cost
+        self.daily = daily
+
+
 class CancellationToken:
     """
     Cooperative cancellation token passed to the user's call function.
@@ -708,9 +721,9 @@ class UncoilClient:
                                 },
                             )
                             if model_index < len(all_models) - 1:
-                                last_error = Exception(f"Cost ceiling reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}")
+                                last_error = CostCeilingExceeded(f"Cost ceiling reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}", check.get("ceiling"), check.get("currentCost", 0), False)
                                 break
-                            raise Exception(f"Cost ceiling reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}")
+                            raise CostCeilingExceeded(f"Cost ceiling reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}", check.get("ceiling"), check.get("currentCost", 0), False)
 
                     if policy.max_cost_per_day is not None:
                         check = self._check_cost(run_id, estimated_cost)
@@ -737,9 +750,9 @@ class UncoilClient:
                                 },
                             )
                             if model_index < len(all_models) - 1:
-                                last_error = Exception(f"Daily cost ceiling reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}")
+                                last_error = CostCeilingExceeded(f"Daily cost ceiling reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}", check.get("ceiling"), check.get("currentCost", 0), True)
                                 break
-                            raise Exception(f"Daily cost ceiling reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}")
+                            raise CostCeilingExceeded(f"Daily cost ceiling reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}", check.get("ceiling"), check.get("currentCost", 0), True)
 
                 # Latency budget enforcement via cooperative cancellation
                 try:

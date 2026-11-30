@@ -8,6 +8,7 @@ from uncoil import (
     RuntimePolicy,
     CancellationToken,
     LatencyBudgetExceeded,
+    CostCeilingExceeded,
     _is_retryable_error,
 )
 
@@ -302,6 +303,43 @@ class TestUncoilClient:
         )
         assert result == {"result": "ok"}
         assert client._last_fail_open is True
+
+    @pytest.mark.parametrize(
+        "reason,policy_kwargs,daily,message",
+        [
+            ("maxCostPerRun", {"max_cost_per_run": 0.5}, False, "Cost ceiling reached: $0.6000 >= $0.5"),
+            ("maxCostPerDay", {"max_cost_per_day": 0.5}, True, "Daily cost ceiling reached: $0.6000 >= $0.5"),
+        ],
+    )
+    @patch(MOCK_TARGET)
+    def test_orchestrate_raises_cost_ceiling_exceeded(self, mock_http, reason, policy_kwargs, daily, message):
+        def side_effect(url, *args, **kwargs):
+            if not url.endswith("/check-cost"):
+                return MagicMock(status_code=202)
+            blocked = MagicMock()
+            blocked.status_code = 200
+            blocked.json.return_value = {
+                "allowed": False,
+                "reason": reason,
+                "currentCost": 0.6,
+                "ceiling": 0.5,
+            }
+            return blocked
+
+        mock_http.side_effect = side_effect
+        client = UncoilClient(api_key="test-key")
+        policy = RuntimePolicy(enforcement_mode="enforce", **policy_kwargs)
+        with pytest.raises(CostCeilingExceeded) as exc_info:
+            client.orchestrate(
+                input_data={"prompt": "hello"},
+                policy=policy,
+                call=lambda m, t: {"result": "ok"},
+                model="gpt-4o",
+            )
+        assert exc_info.value.ceiling == 0.5
+        assert exc_info.value.current_cost == 0.6
+        assert exc_info.value.daily is daily
+        assert str(exc_info.value) == message
 
     @patch(MOCK_TARGET)
     def test_orchestrate_success_resets_failopen_flag(self, mock_http):

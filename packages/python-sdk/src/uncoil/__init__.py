@@ -609,12 +609,19 @@ class UncoilClient:
         parent = current_span_id()
         if not span.get("parentSpanId") and parent and parent != span["spanId"]:
             span["parentSpanId"] = parent
-        for key in ("input", "output", "errorMessage"):
-            if key in span and self.capture_content:
-                span[key] = _payload(span[key])
-                if self._redactor and span[key]:
-                    span[key] = self._redactor(span[key])
-        if not self.capture_content:
+        content_ok = self.capture_content
+        if content_ok:
+            try:
+                for key in ("input", "output", "errorMessage"):
+                    if key in span:
+                        span[key] = _payload(span[key])
+                        if self._redactor and span[key]:
+                            span[key] = self._redactor(span[key])
+            except Exception as error:
+                # A failing redaction hook must not break the caller's agent or let unredacted text through.
+                content_ok = False
+                self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this span was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
+        if not content_ok:
             span = strip_span_content(span)
         span.setdefault("release", self.release or (os.environ.get("UNCOIL_RELEASE") or os.environ.get("TRACIFY_RELEASE")))
         span.setdefault("environment", self.environment or (os.environ.get("UNCOIL_ENVIRONMENT") or os.environ.get("TRACIFY_ENVIRONMENT")))

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { productFeatureSlugs } from "./product-features.ts";
+import { isProductFeatureSlug, productFeatureSlugs } from "./product-features.ts";
 
 test("product feature slugs are unique, URL-safe path segments", () => {
   assert.ok(productFeatureSlugs.length > 0);
@@ -17,3 +17,8 @@ test("core product pages stay in the route list", () => {
   }
 });
 
+
+test("isProductFeatureSlug rejects inherited object keys and unknown slugs", () => {
+  assert.equal(isProductFeatureSlug("trace-viewer"), true);
+  for (const slug of ["constructor", "toString", "__proto__", "missing"]) assert.equal(isProductFeatureSlug(slug), false, slug);
+});

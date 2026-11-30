@@ -123,20 +123,28 @@ avoid sending anything else you would not want stored.
 - **Granular Spans:** Manually record LLMs, tools, and custom decisions.
 - **Environment Aware:** Automatically picks up API keys from `process.env`.
 - **Lightweight:** Minimal dependencies. Runs on Node.js (it uses async context to keep concurrent runs apart), so use the Node.js runtime rather than the edge runtime.
-- **Session context:** Add `sessionId`, `endUserId`, `environment`, `release`, and `tags` to connect related traces.
+- **Session context:** Add `sessionId`, `endUserId`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each.
 - **Automatic release:** When `release` is not set, the client uses `UNCOIL_RELEASE`, then the commit variable of the deploy platform (Vercel, Railway, Render, Netlify, Cloudflare Pages, GitHub Actions, GitLab CI), then the short commit of the local git checkout. The local lookup runs once in Node, times out quickly and is skipped when git is missing or in edge and browser runtimes. It needs Node 20.16+ or 22.3+ (`process.getBuiltinModule`); on older Node it is skipped and the release stays empty.
 
 ## Feedback and evaluation scores
 
-Pass `projectId` when constructing the client to attach end-user feedback and typed scores to traces:
+Pass `projectId` when constructing the client to attach end-user feedback and typed scores to traces. Without it (the client does not read `UNCOIL_PROJECT_ID` for this), `feedback` and `score` do nothing. The trace id is the run id: read it with `currentRunId()` inside the `traceAgent` function and return it to your app so the thumbs-up button can send it back later.
 
 ```typescript
+import { UncoilClient, currentRunId, traceAgent } from "@uncoil.dev/sdk";
+
+const answer = traceAgent(async (question: string) => {
+  const reply = await callModel(question);
+  return { reply, runId: currentRunId() };
+});
+
 const client = new UncoilClient({ apiKey: process.env.UNCOIL_API_KEY, projectId: "your-project-id" });
+const { runId } = await answer("How do I reset my password?");
 client.feedback(runId, true, { kind: "thumb", comment: "Helpful answer" });
 client.score(runId, "answer_quality", 0.92, { dataType: "numeric" });
 ```
 
-These helpers use the project API key, deduplicate when given a `dedupeKey`, and never throw into the agent process.
+These helpers use the project API key, deduplicate when given a `dedupeKey`, and never throw into the agent process. A `NaN` or infinite number is not sent; it is reported once through `onError` as `bad_score_value`.
 
 ## Prompt deployment
 
@@ -144,7 +152,7 @@ Resolve a deployed prompt without shipping a new application build:
 
 ```typescript
 const deployed = await client.getPrompt("support-agent", "production");
-await client.ingest({ spanType: "llm", input: question, output, promptVersionId: deployed.version.id });
+await client.ingest({ spanType: "llm_call", input: question, output, promptVersionId: deployed.version.id });
 ```
 
 Prompt responses are cached for 60 seconds by default. Pass `{ cacheTtlMs: 0, fallback }` for development or guaranteed-availability behavior.
@@ -153,7 +161,7 @@ Prompt responses are cached for 60 seconds by default. Pass `{ cacheTtlMs: 0, fa
 
 MIT
 
-## Provider integrations (0.4.0)
+## Provider integrations
 
 Wrap an existing client once. Its normal calls, typed results, streaming chunks and errors keep working.
 Provider packages are optional; install the providers you use. Node.js is required (async context propagation).
@@ -220,11 +228,15 @@ const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMid
 const tools = traceTools({ searchDocs, sendEmail });   // any functions or { execute } tool objects
 ```
 
-OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before. Copy-paste starters live in [`templates/`](./templates).
+`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic` and `new UncoilLangGraphHandler` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
+
+OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before. Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/ts-sdk/templates).
 
 ## Sampling, redaction and clearer errors
 
 ```ts
+import { UncoilClient } from "@uncoil.dev/sdk";
+
 const uncoil = new UncoilClient({
   sampleRate: 0.1,                 // record about 1 in 10 runs; each run is kept or dropped whole
   redact: { patterns: [/ACME-\d{6}/] },   // emails, phones and card numbers are masked by default; add your own patterns
@@ -237,6 +249,8 @@ const uncoil = new UncoilClient({
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status and the error type are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
 ```ts
+import { UncoilClient } from "@uncoil.dev/sdk";
+
 const client = new UncoilClient({ captureContent: false }); // overrides the environment variable
 ```
 
@@ -278,7 +292,7 @@ Opens your browser so you can sign in (or create a free account), pick or create
 
 `npx @uncoil.dev/sdk <command>` runs the package's CLI directly. Once the package is installed, the same CLI is also available as `uncoil` and `uncoil-doctor`.
 
-`npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and now tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
+`npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
 
 ## Project check
 

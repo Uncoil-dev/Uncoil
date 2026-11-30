@@ -7,7 +7,7 @@ import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { relativeTime } from "@/components/dashboard/tracing/format";
-import { historyBadge, historyLink, matchesHistoryFilter, type HistoryFilter } from "./alert-history-view";
+import { historyBadge, historyCountLabel, historyLink, matchesHistoryFilter, type HistoryFilter } from "./alert-history-view";
 
 const FILTERS: Array<{ id: HistoryFilter; label: string }> = [
   { id: "all", label: "All" },
@@ -41,7 +41,7 @@ export function AlertHistory({ projectId }: { projectId: string }) {
             <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => setFilter(item.id)} className={`h-7 border px-2.5 text-[12px] ${filter === item.id ? "border-[#F4D44D] text-[#F4D44D]" : "border-[#262C35] text-[#8B93A1] hover:text-[#E6E9EE]"}`}>{item.label}</button>
           ))}
         </div>
-        <span className="ml-auto text-[11px] text-[#6B7380]">Newest 200</span>
+        <span className="ml-auto text-[11px] text-[#6B7380]">{data ? historyCountLabel(data.items.length) : ""}</span>
       </header>
       {data === undefined ? (
         <div className="space-y-px p-4" aria-label="Loading history">{Array.from({ length: 5 }).map((_, i) => <div key={i} className="h-12 animate-pulse bg-[#0E1115]" />)}</div>

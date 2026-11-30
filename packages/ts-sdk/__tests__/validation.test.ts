@@ -9,7 +9,7 @@ const sampledOut = (client: UncoilClient, runId: string, data: Record<string, un
   (client as unknown as { sampledOut(id: string, d: Record<string, unknown>): boolean }).sampledOut(runId, data);
 
 describe("client config validation", () => {
-  it.each([-0.1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])("rejects sampleRate %s", (rate) => {
+  it.each([-0.1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "0.5" as unknown as number])("rejects sampleRate %s", (rate) => {
     try {
       make({ sampleRate: rate });
       expect.unreachable("constructor should throw");
@@ -28,10 +28,18 @@ describe("client config validation", () => {
     expect(() => make({ host: "not a url" })).toThrowError(expect.objectContaining({ code: "bad_host" }));
   });
 
+  it("rejects a host without an http or https scheme", () => {
+    for (const host of ["localhost:3000", "ftp://x"]) {
+      expect(() => make({ host })).toThrowError(expect.objectContaining({ code: "bad_host" }));
+    }
+    expect(() => make({ host: "https://eu.cloud.uncoil.dev" })).not.toThrow();
+    expect(() => make({ host: "http://localhost:3000" })).not.toThrow();
+  });
+
   it("warns once about a plain http host, but not for https or loopback", () => {
     const codes = (host: string) => {
       const seen: string[] = [];
-      new UncoilClient({ apiKey: "uncoil_sk_test", host, onError: (e) => seen.push(e.code) });
+      new UncoilClient({ apiKey: "uncoil_sk_live_test", host, onError: (e) => seen.push(e.code) });
       return seen;
     };
     expect(codes("http://example.com")).toEqual(["insecure_host"]);
@@ -52,6 +60,12 @@ describe("client config validation", () => {
       for (const [name, value] of Object.entries(saved)) if (value !== undefined) process.env[name] = value;
     }
     expect(urls).toEqual(["https://us.cloud.uncoil.dev/api/ingest"]);
+  });
+
+  it("ignores surrounding whitespace and repeated trailing slashes in the host", () => {
+    for (const host of ["https://uncoil.example.com//", "  https://uncoil.example.com/ \n"]) {
+      expect((make({ host }) as unknown as { host: string }).host).toBe("https://uncoil.example.com");
+    }
   });
 
   it("still rejects a key whose region disagrees with the configured one", () => {
@@ -119,6 +133,14 @@ describe("client config validation", () => {
     const onError = vi.fn();
     new UncoilClient({ apiKey: "not-a-real-key", onError });
     expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: "odd_key" }));
+  });
+
+  it("points out quotes or a Bearer prefix pasted around the key", () => {
+    for (const apiKey of ['"uncoil_sk_live_abc"', "Bearer uncoil_sk_live_abc"]) {
+      const onError = vi.fn();
+      new UncoilClient({ apiKey, onError });
+      expect(String(onError.mock.calls[0][0].hint)).toContain("paste only the key itself");
+    }
   });
 
   it("does not let a throwing onError handler break construction", () => {

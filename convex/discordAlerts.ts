@@ -2,8 +2,9 @@ import { v } from "convex/values";
 import { internalAction, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { buildDiscordAlertPayload } from "./discordAlert";
+import { siteBase } from "./alertMessages";
 
-const SITE = process.env.SITE_URL || "https://www.uncoil.dev";
+const SITE = siteBase(process.env.SITE_URL);
 
 /** The Discord address and project name for an alert; kept internal so the address never reaches a client. */
 export const webhookForProject = internalQuery({

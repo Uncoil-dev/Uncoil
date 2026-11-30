@@ -46,6 +46,17 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
         except Exception as error:
             record(args, kwargs, None, started, error)
             raise
+        if inspect.isawaitable(result):
+            # A callable object with an async __call__ looks synchronous but returns a coroutine: record once it is awaited.
+            async def finish():
+                try:
+                    value = await result
+                except Exception as error:
+                    record(args, kwargs, None, started, error)
+                    raise
+                record(args, kwargs, value, started)
+                return value
+            return finish()
         record(args, kwargs, result, started)
         return result
     return wrapper

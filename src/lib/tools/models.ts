@@ -59,6 +59,7 @@ export const models: readonly Model[] = [
   { id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: "Anthropic", family: "claude", input: 4, output: 20, cached: 0.2, context: 1000000, maxOutput: 128000 },
   { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", provider: "Anthropic", family: "claude", input: 2, output: 10, cached: 0.1, context: 1000000, maxOutput: 128000 },
   { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", provider: "Anthropic", family: "claude", input: 0.1, output: 0.5, cached: 0.01, context: 1000000, maxOutput: 128000 },
+  { id: "claude-opus-4-8", name: "Claude Opus 4.8", provider: "Anthropic", family: "claude", input: 5, output: 25, cached: 0.5, context: 1000000 },
   { id: "claude-opus-4-7", name: "Claude Opus 4.7", provider: "Anthropic", family: "claude", input: 5, output: 25, cached: 0.5, context: 1000000, maxOutput: 128000 },
   { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", provider: "Anthropic", family: "claude", input: 3, output: 15, cached: 0.3, context: 1000000, maxOutput: 128000 },
   { id: "claude-haiku-4-5", name: "Claude Haiku 4.5", provider: "Anthropic", family: "claude", input: 1, output: 5, cached: 0.1, context: 200000, maxOutput: 64000 },

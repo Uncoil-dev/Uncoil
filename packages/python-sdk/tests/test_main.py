@@ -89,3 +89,19 @@ def test_topics_exits_1_with_the_server_message_on_401(monkeypatch, capsys, topi
     host, _ = topics_server
     assert run_module(monkeypatch, "topics", "--key", "uncoil_sk_live_bad", "--host", host) == 1
     assert "Invalid API key." in capsys.readouterr().err
+
+
+def _host_error_codes(host):
+    import uncoil
+
+    codes = []
+    uncoil.UncoilClient(api_key="uncoil_sk_live_test", host=host, on_error=lambda error: codes.append(error.code))
+    return codes
+
+
+def test_plain_http_host_is_reported_once_but_local_and_https_hosts_are_quiet(monkeypatch):
+    monkeypatch.delenv("UNCOIL_REGION", raising=False)
+    assert _host_error_codes("http://example.com") == ["insecure_host"]
+    assert _host_error_codes("https://example.com") == []
+    for host in ["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"]:
+        assert _host_error_codes(host) == []

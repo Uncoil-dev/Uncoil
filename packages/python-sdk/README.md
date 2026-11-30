@@ -216,6 +216,9 @@ Copy-paste starters live in [`templates/`](./templates).
 ## Sampling, redaction and clearer errors
 
 ```python
+import re
+import uncoil
+
 client = uncoil.UncoilClient(
     sample_rate=0.1,                                   # record about 1 in 10 runs; each run is kept or dropped whole
     redact={"patterns": [re.compile(r"ACME-\d{6}")]},  # emails, phones and card numbers are masked by default; add your own

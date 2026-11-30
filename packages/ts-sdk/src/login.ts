@@ -71,7 +71,8 @@ export function loadUncoilEnv(cwd: string, files = [".env.local", ".env"]) {
       const match = /^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
       if (!match || process.env[match[1]]) continue;
       const value = match[2];
-      process.env[match[1]] = /^(["']).*\1$/.test(value) ? value.slice(1, -1) : value.replace(/\s+#.*$/, "");
+      const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(value);
+      process.env[match[1]] = quoted ? quoted[2] : value.replace(/\s+#.*$/, "");
     }
   }
 }

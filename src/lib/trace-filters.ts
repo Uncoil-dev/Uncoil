@@ -70,3 +70,18 @@ export function parseTraceFilters(searchParams: URLSearchParams, now = Date.now(
     pageSize: boundedInteger(searchParams.get("pageSize"), 200),
   };
 }
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The last `days` days and the `days` before them. Edges sit on whole seconds and the earlier window ends one
+ * second before the later one starts, because the queries treat both ends as inclusive at second precision.
+ */
+export function comparisonWindows(days: number, now: number) {
+  const end = Math.floor(now / 1000) * 1000;
+  const split = end - days * DAY_MS;
+  return {
+    current: { from: split, to: end },
+    previous: { from: split - days * DAY_MS, to: split - 1000 },
+  };
+}

@@ -560,6 +560,74 @@ def ask(model: str, prompt: str) -> str:
     ],
   },
   {
+    slug: "together-ai",
+    name: "Together AI",
+    title: "Trace Together AI calls",
+    description: "Trace Together AI chat completions in Uncoil: model, tokens, latency and errors, with the OpenAI client in Python or TypeScript.",
+    answer: "To trace Together AI with Uncoil, point the OpenAI client at Together's base URL and wrap it with the Uncoil SDK. Each chat.completions call is recorded with the model, tokens, latency and any error.",
+    captures: ["The open model you called", "Prompt and completion tokens", "Latency, including streamed responses", "Provider errors and rate limits in order"],
+    language: "typescript",
+    code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const together = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.TOGETHER_API_KEY,
+    baseURL: "https://api.together.ai/v1",
+  }),
+);
+
+const reply = await together.chat.completions.create({
+  model: "openai/gpt-oss-120b",
+  messages: [{ role: "user", content: "Hello" }],
+});`,
+    steps: [
+      { title: "Install", body: "Together serves an OpenAI-compatible API, so you use the OpenAI library.", language: "bash", code: `npm install @uncoil.dev/sdk openai` },
+      KEY_STEP,
+      { title: "Wrap the client", body: "Set Together's base URL and your Together key (TOGETHER_API_KEY), then wrap the client.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const together = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.TOGETHER_API_KEY,
+    baseURL: "https://api.together.ai/v1",
+  }),
+);
+
+const reply = await together.chat.completions.create({
+  model: "openai/gpt-oss-120b",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      { title: "In Python", body: "The same pattern works with the OpenAI library for Python.", language: "python", code: `import os
+import openai
+import uncoil
+
+together = uncoil.wrap_openai(
+    openai.OpenAI(
+        api_key=os.environ["TOGETHER_API_KEY"],
+        base_url="https://api.together.ai/v1",
+    )
+)
+
+reply = together.chat.completions.create(
+    model="openai/gpt-oss-120b",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      verify("Your Together AI call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      { title: "Same code, different models", body: "Together hosts many open models behind one endpoint. The model id you pass is recorded on each call, so you can compare models across runs." },
+      COST_NOTE,
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("Together AI"),
+      { q: "Does streaming work?", a: "Yes. The wrapper records streamed responses, including the time to first token, and the stream reaches your code unchanged." },
+      { q: "Will rate-limit errors show up?", a: "Yes. A 429 from Together is recorded on the call and raised again, so you can see exactly when you were limited." },
+    ],
+  },
+  {
     slug: "openrouter",
     name: "OpenRouter",
     title: "Trace OpenRouter calls",

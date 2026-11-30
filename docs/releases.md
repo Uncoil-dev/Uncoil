@@ -7,6 +7,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Features
+- New Together AI setup page at /integrations/together-ai: wrap the OpenAI client pointed at Together's endpoint, in Python or TypeScript.
 - On the homepage, each plan in the price strip is now a link: Free goes to sign-up, Pro and Team go to their own checkout.
 - The homepage has two more sections and three more quick answers. "After you sign up" shows the cost, alerts and error-group screens with a link to each. "Is this for me?" compares a log file with Uncoil and lists who it suits.
 - The homepage has a "Does it work with my stack?" section: pick OpenAI, Anthropic, LangChain / LangGraph, the Vercel AI SDK or OpenTelemetry and see the code that turns tracing on, with a copy button and a link to the full setup.

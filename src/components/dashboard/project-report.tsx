@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useProjectStats } from "@/hooks/use-project-stats";
-import { formatCurrency, formatRelativeTime } from "@/lib/utils";
+import { formatAlertType, formatCurrency, formatRelativeTime } from "@/lib/utils";
 
 const REPORT_RANGE_DAYS = 30;
 
@@ -151,7 +151,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
                 >
                   <div className="flex items-center justify-between gap-3">
                     <span className="font-mono text-[11px] uppercase tracking-widest text-black print:text-white">
-                      {alert.type.replace("_", " ")}
+                      {formatAlertType(alert.type)}
                     </span>
                     <span className="font-mono text-[10px] text-black/55 print:text-white">
                       {formatRelativeTime(alert.triggeredAt)}

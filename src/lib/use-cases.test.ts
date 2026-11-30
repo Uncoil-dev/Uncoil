@@ -38,3 +38,10 @@ test("getUseCase returns undefined for slugs that are not use cases, including i
   assert.equal(getUseCase("research"), useCases.research);
   for (const slug of ["constructor", "toString", "__proto__", "hasOwnProperty", "missing"]) assert.equal(getUseCase(slug), undefined, slug);
 });
+
+test("the use case page emits one breadcrumb trail ending at the use case title", () => {
+  const page = readFileSync(new URL("../app/(frontend)/use-cases/[slug]/page.tsx", import.meta.url), "utf8");
+  assert.equal(page.match(/breadcrumbJsonLd\(/g)?.length, 1);
+  assert.match(page, /name: page\.title, path: `\/use-cases\/\$\{slug\}`/);
+  assert.match(page, /application\/ld\+json/);
+});

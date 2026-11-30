@@ -133,7 +133,7 @@ test("security.txt lists a contact, a future expiry and the canonical URL", () =
 });
 
 test("integrations page lists LangGraph and makes no claims the SDKs cannot back", () => {
-  const page = read(`${app}/integrations/page.tsx`);
+  const page = read("src/lib/integrations-list.ts");
   assert.match(page, /name: "LangGraph"/);
   assert.doesNotMatch(page, /OTel callback handler/);
   assert.doesNotMatch(page, /name: "PagerDuty"/);

@@ -123,6 +123,8 @@ export default defineSchema({
     sessionId: v.optional(v.string()),
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
+    // Most recent span ids counted into this run, so a span delivered twice is counted once.
+    recentSpanIds: v.optional(v.array(v.string())),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])
@@ -150,6 +152,8 @@ export default defineSchema({
       v.literal("failed"),
       v.literal("cancelled"),
     ),
+    // Most recent span ids counted into this session, so a span delivered twice is counted once.
+    recentSpanIds: v.optional(v.array(v.string())),
   })
     .index("by_projectId_and_sessionId", ["projectId", "sessionId"])
     .index("by_projectId_and_lastSeenAt", ["projectId", "lastSeenAt"]),

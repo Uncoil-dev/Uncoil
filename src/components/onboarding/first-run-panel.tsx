@@ -29,7 +29,7 @@ export function firstRunStats(run: ArrivedRun): Array<[string, string]> {
 function hintFor(elapsed: number, probeAccepted: boolean) {
   if (elapsed < 20) return null;
   if (elapsed < 60) return "Run your agent once now. A single run is enough.";
-  if (probeAccepted) return "Your key and our servers work. Check that your agent loads the .env file before it starts.";
+  if (probeAccepted) return "Your key and our servers work. Start your agent from the folder that holds your .env file, or set UNCOIL_API_KEY in its environment.";
   return "Still quiet. Open “Not seeing anything?” below and send a test span to find out which side is stuck.";
 }
 

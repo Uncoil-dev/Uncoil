@@ -525,7 +525,7 @@ export const work = traceAgent(async (task: string) => {
 }, { environment: "production", release: "2.14" });`,
     py: `import uncoil
 
-@uncoil.trace_agent(environment="production")
+@uncoil.trace_agent(environment="production", release="2.14")
 def work(task):
     with uncoil.span("plan", type="llm", input=task):
         plan = call_model(task)
@@ -542,7 +542,7 @@ export const answer = traceAgent(async (question: string) => {
 }, { environment: "production", release: "2.15" });`,
     py: `import uncoil
 
-@uncoil.trace_agent(environment="production")
+@uncoil.trace_agent(environment="production", release="2.15")
 def answer(question):
     with uncoil.span("answer", type="llm", input=question):
         return call_model(question)`,

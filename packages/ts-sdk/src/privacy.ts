@@ -3,13 +3,14 @@
  * With content capture off, spans keep names, timings, token counts, cost, status and the error type;
  * prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text are left out. Metadata you attach yourself is still sent.
  */
+import { readEnv } from "./env";
 
 const FALSE_VALUES = new Set(["false", "0", "no", "off"]);
 
 /** An explicit option wins; otherwise UNCOIL_CAPTURE_CONTENT decides. Unset or unknown values capture. */
 export function resolveCaptureContent(option?: boolean): boolean {
   if (option !== undefined) return option;
-  return !FALSE_VALUES.has((process.env.UNCOIL_CAPTURE_CONTENT ?? "").trim().toLowerCase());
+  return !FALSE_VALUES.has((readEnv("UNCOIL_CAPTURE_CONTENT") ?? "").trim().toLowerCase());
 }
 
 /** Return the span without message text. Ingestion needs input or output present, so both stay as empty strings. */
@@ -18,7 +19,15 @@ export function stripSpanContent<T extends object>(span: T): T {
   delete copy.errorMessage;
   delete copy.stackTrace;
   delete copy.attachments;
-  const metadata = copy.metadata && typeof copy.metadata === "object" ? copy.metadata : {};
+  const metadata: Record<string, unknown> = { ...(copy.metadata && typeof copy.metadata === "object" ? copy.metadata : {}) };
+  // Provider wrappers record streamed tool calls here; the arguments are model-written content, the names are not.
+  if (Array.isArray(metadata.toolCalls)) {
+    metadata.toolCalls = metadata.toolCalls.map((call) => {
+      if (!call || typeof call !== "object") return call;
+      const { arguments: _arguments, ...rest } = call as Record<string, unknown>;
+      return rest;
+    });
+  }
   return { ...copy, input: "", output: "", metadata: { ...metadata, contentRecorded: false } } as unknown as T;
 }
 

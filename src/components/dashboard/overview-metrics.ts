@@ -97,6 +97,6 @@ export function buildQualityTrendSeries(
   }
   return lastDays(range, now).map((day) => {
     const entry = byDay.get(day);
-    return { day, passRate: entry ? (entry.passed / entry.total) * 100 : 0 };
+    return { day, passRate: entry ? (entry.passed / entry.total) * 100 : null };
   });
 }

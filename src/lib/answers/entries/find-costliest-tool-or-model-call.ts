@@ -2,6 +2,7 @@ import type { Answer } from "../types";
 
 export const findCostliestCall: Answer = {
   slug: "find-costliest-tool-or-model-call",
+  updated: "2026-11-27",
   question: "How do I find which tool call or model call costs the most in an agent?",
   title: "Finding the costliest call in an agent",
   answer:

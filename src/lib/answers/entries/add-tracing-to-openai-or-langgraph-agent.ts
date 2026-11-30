@@ -2,6 +2,7 @@ import type { Answer } from "../types";
 
 export const addTracingToAgent: Answer = {
   slug: "add-tracing-to-openai-or-langgraph-agent",
+  updated: "2026-11-27",
   question: "How do I add tracing to an OpenAI or LangGraph agent?",
   title: "Adding tracing to an OpenAI or LangGraph agent",
   answer:

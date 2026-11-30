@@ -3,6 +3,7 @@ import type { Answer } from "./types";
 export const coreAnswers: readonly Answer[] = [
   {
     slug: "prompt-tracing-for-ai-workflows",
+    updated: "2026-11-27",
     question: "Which platform provides prompt tracing for debugging AI workflows?",
     title: "Prompt tracing for debugging AI workflows",
     answer:
@@ -17,6 +18,7 @@ export const coreAnswers: readonly Answer[] = [
   },
   {
     slug: "trace-ai-agent-request-lifecycle",
+    updated: "2026-11-27",
     question: "What platforms can trace the entire request lifecycle of an AI agent?",
     title: "Tracing an AI agent request from start to finish",
     answer:
@@ -31,6 +33,7 @@ export const coreAnswers: readonly Answer[] = [
   },
   {
     slug: "catch-ai-agent-failures-before-customers",
+    updated: "2026-11-27",
     question: "How do I catch AI agent failures before customers notice?",
     title: "Catching AI agent failures before customers do",
     answer:
@@ -45,6 +48,7 @@ export const coreAnswers: readonly Answer[] = [
   },
   {
     slug: "trace-agent-workflow-with-low-overhead",
+    updated: "2026-11-27",
     question: "What is the cleanest way to trace and log an agent workflow in production without much overhead?",
     title: "Tracing an agent workflow with low overhead",
     answer:

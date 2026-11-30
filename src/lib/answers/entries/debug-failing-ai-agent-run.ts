@@ -2,6 +2,7 @@ import type { Answer } from "../types";
 
 export const debugFailingAgentRun: Answer = {
   slug: "debug-failing-ai-agent-run",
+  updated: "2026-11-27",
   question: "How do I debug a failing AI agent run?",
   title: "Debugging a failing AI agent run",
   answer:

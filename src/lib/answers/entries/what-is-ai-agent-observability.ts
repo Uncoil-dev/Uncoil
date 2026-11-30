@@ -2,6 +2,7 @@ import type { Answer } from "../types";
 
 export const whatIsAgentObservability: Answer = {
   slug: "what-is-ai-agent-observability",
+  updated: "2026-11-27",
   question: "What is AI agent observability and why does it matter?",
   title: "What is AI agent observability?",
   answer:

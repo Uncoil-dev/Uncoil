@@ -2,6 +2,7 @@ import type { Answer } from "../types";
 
 export const trackAgentCosts: Answer = {
   slug: "track-ai-agent-costs",
+  updated: "2026-11-27",
   question: "What is the best way to track AI agent costs?",
   title: "Tracking AI agent costs",
   answer:

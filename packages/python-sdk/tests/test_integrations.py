@@ -172,3 +172,16 @@ def test_openai_responses_stream_reads_usage_from_completed_event():
     assert row['inputTokens']==90 and row['outputTokens']==30
     assert row['metadata']['usage']['output_tokens_details']['reasoning_tokens']==12
     raw.close()
+
+
+def test_openai_responses_stream_records_function_calls_as_output():
+    recorder=Recorder()
+    calls=[dict(type='function_call',id='fc_1',call_id='call_1',name='get_weather',arguments='{"city": "Paris"}',status='completed'),
+        dict(type='function_call',id='fc_2',call_id='call_2',name='get_time',arguments='{"tz": ',status='completed')]
+    events=[dict(type='response.created',sequence_number=0,response=dict(RESPONSE,status='in_progress',usage=None,output=[])),
+        dict(type='response.completed',sequence_number=1,response=dict(RESPONSE,output=calls))]
+    raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(events)))
+    list(uncoil.wrap_openai(raw,client=recorder).responses.create(model='test-model',input='hi',stream=True))
+    output=llms(recorder)[0]['output']
+    assert [(c['name'],c['arguments']) for c in json.loads(output)]==[('get_weather','{"city": "Paris"}'),('get_time','{"tz": ')]
+    raw.close()

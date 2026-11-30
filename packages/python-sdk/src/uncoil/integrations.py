@@ -19,6 +19,7 @@ class Observation:
         self.started = time.time()
         self.ended = False
         self.text = ""
+        self.calls = None
         inherited = current_run_id()
         self.implicit = scope is None and inherited == "unknown"
         self.root_id = str(uuid.uuid4()) if self.implicit else None
@@ -64,6 +65,10 @@ class Observation:
             self.usage(dict(self.data["metadata"].get("usage", {}), **{key: value for key, value in event["usage"].items() if value is not None}))
         reason = (choices[0].get("finish_reason") if choices else None) or (delta.get("stop_reason") if isinstance(delta, dict) else None) or result.get("stop_reason")
         if reason: self.data["metadata"]["finishReason"] = reason
+        items = result.get("output") if event.get("type") == "response.completed" else None
+        if isinstance(items, list) and any(_dict(item).get("type") == "function_call" for item in items):
+            # A streamed Responses reply that calls tools has no text deltas; the completed event carries the calls.
+            self.calls = [_dict(item) or item for item in items]
         if event.get("type") in ("error", "response.failed"):
             error = event.get("error") or result.get("error") or {}
             self.finish(error=RuntimeError(error.get("message", "Provider stream failed")))
@@ -73,7 +78,7 @@ class Observation:
         if self.ended: return
         self.ended = True
         self.data["latencyMs"] = int((time.time() - self.started) * 1000)
-        self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else self.text
+        self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else self.calls if self.calls is not None else self.text
         self.data["metadata"]["cancelled"] = cancelled
         if self.data["metadata"].get("finishReason") in ("length", "max_tokens"):
             # The model hit its token limit, so the answer is cut off; the tag makes that easy to filter for.

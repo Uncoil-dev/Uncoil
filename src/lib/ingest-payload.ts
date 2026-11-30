@@ -60,7 +60,7 @@ export function validatePayload(body: Record<string, unknown>):
     return { ok: false, error: "latencyMs must be a non-negative number" };
   }
   if (!hasInputOrOutput) {
-    return { ok: false, error: "input or output is required" };
+    return { ok: false, error: "input, output or attachments is required: none was sent. Add the step's prompt or arguments as input and its result as output." };
   }
 
   if (body.costUsd !== undefined && typeof body.costUsd !== "number") {

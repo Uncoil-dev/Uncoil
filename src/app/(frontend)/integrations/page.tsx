@@ -37,7 +37,6 @@ const integrations: Integration[] = [
   { name: "Redis", description: "Track cache hits, misses, and rate-limiter state as spans in the agent pipeline.", category: "Infrastructure" },
   { name: "Slack", description: "Route alerts and failed-trace notifications into Slack channels through webhooks.", category: "Alerts" },
   { name: "Microsoft Teams", description: "Route alerts and failed-trace notifications into a Teams channel through an incoming webhook or Power Automate flow.", category: "Alerts" },
-  { name: "PagerDuty", description: "Escalate high-severity agent failures into the on-call workflow.", category: "Alerts" },
   { name: "Webhooks", description: "Send spans, alerts, cost thresholds, and orchestration events to any HTTP endpoint.", category: "Alerts" },
   { name: "Codex", description: "Send every Codex turn to Uncoil as a trace, with tool calls, errors and token use, through a hook-based plugin.", category: "Agent tooling" },
   { name: "OpenCode", description: "Send every OpenCode reply and its tool calls to Uncoil as a trace through a single-file plugin.", category: "Agent tooling" },

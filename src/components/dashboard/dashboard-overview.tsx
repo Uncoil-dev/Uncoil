@@ -67,6 +67,8 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
   const [evidence, setEvidence] = useState("");
   const [nextAction, setNextAction] = useState("");
   const [owner, setOwner] = useState("");
+  const [savingReview, setSavingReview] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
 
   const searchParams = useSearchParams();
   const pathname = usePathname();
@@ -382,6 +384,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
                       type="button"
                       className="h-8 border border-zinc-700 px-2 font-mono text-[10px] uppercase text-zinc-300 hover:border-zinc-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-100"
                       onClick={() => {
+                        setReviewError(null);
                         setReviewRun({ runId: run.runId, spanCount: run.spanCount });
                         setEvidence("");
                         setNextAction("");
@@ -506,6 +509,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
               />
             </label>
           </div>
+          {reviewError ? <p role="alert" className="font-mono text-xs text-zinc-100">{reviewError}</p> : null}
           <div className="flex justify-end gap-2">
             <Button
               variant="outline"
@@ -515,18 +519,22 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
               Cancel
             </Button>
             <Button
-              disabled={!evidence.trim() || !nextAction.trim()}
-              onClick={() => {
+              disabled={savingReview || !evidence.trim() || !nextAction.trim()}
+              onClick={async () => {
                 if (!reviewRun) return;
-                void createInvestigation({
+                setSavingReview(true);
+                const error = await saveReview(() => createInvestigation({
                   projectId: projectId as Id<"projects">,
                   traceId: reviewRun.runId,
                   label: cause,
                   notes: `${evidence.trim()}\nNext action: ${nextAction.trim()}${owner.trim() ? `\nOwner: ${owner.trim()}` : ""}`,
-                }).then(() => setReviewRun(null));
+                }));
+                setSavingReview(false);
+                setReviewError(error);
+                if (!error) setReviewRun(null);
               }}
             >
-              Save review
+              {savingReview ? "Saving..." : "Save review"}
             </Button>
           </div>
         </DialogContent>
@@ -718,6 +726,18 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
 }
 
 // ---- Helpers ----
+
+export const REVIEW_SAVE_FAILED = "The review was not saved. Check your connection and try again.";
+
+/** Runs the save and returns the message to show: null when it worked, a plain error when it failed. */
+export async function saveReview(save: () => Promise<unknown>) {
+  try {
+    await save();
+    return null;
+  } catch {
+    return REVIEW_SAVE_FAILED;
+  }
+}
 
 function formatGraphCurrency(value: number) {
   return new Intl.NumberFormat("en-US", {

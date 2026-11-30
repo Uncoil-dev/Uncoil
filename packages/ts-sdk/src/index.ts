@@ -843,7 +843,8 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     client.ingest({
       spanId: step.id,
       runId,
-      parentSpanId: options.root ? undefined : parent?.spanId,
+      // A step started under another run id has no parent there, so the trace tree never links across runs.
+      parentSpanId: options.root || parent?.runId !== runId ? undefined : parent?.spanId,
       spanType: options.root ? (failed ? 'error' : 'run_end') : step.type,
       toolName: step.name,
       input: step.input,

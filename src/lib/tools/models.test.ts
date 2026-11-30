@@ -116,3 +116,11 @@ test("Claude Opus 4.8 is priced at the Anthropic list rates", () => {
   // 1M fresh input + 1M output + 1M cache-read input at $5 / $25 / $0.50 per million.
   assert.equal(callCost(model, 2_000_000, 1_000_000, 1_000_000), 5 + 25 + 0.5);
 });
+
+test("Claude Fable 5.2 is priced at the published $8 / $40 rate with a $0.20 cache read", () => {
+  const fable = getModel("claude-fable-5-2");
+  assert.ok(fable, "claude-fable-5-2 is listed");
+  assert.equal(fable.provider, "Anthropic");
+  assert.equal(callCost(fable, 1_000_000, 1_000_000), 48);
+  assert.equal(callCost(fable, 1_000_000, 0, 1_000_000), 0.2);
+});

@@ -54,6 +54,7 @@ export const models: readonly Model[] = [
   { id: "o3", name: "o3", provider: "OpenAI", family: "openai", input: 2, output: 8, cached: 0.5, context: 200000, maxOutput: 100000 },
   { id: "o4-mini", name: "o4-mini", provider: "OpenAI", family: "openai", input: 1.1, output: 4.4, cached: 0.275, context: 200000, maxOutput: 100000 },
   // Anthropic
+  { id: "claude-fable-5-2", name: "Claude Fable 5.2", provider: "Anthropic", family: "claude", input: 8, output: 40, cached: 0.2, context: 1000000, maxOutput: 128000 },
   { id: "claude-fable-5-1", name: "Claude Fable 5.1", provider: "Anthropic", family: "claude", input: 10, output: 50, cached: 0.25, context: 1000000, maxOutput: 128000 },
   { id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: "Anthropic", family: "claude", input: 4, output: 20, cached: 0.2, context: 1000000, maxOutput: 128000 },
   { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", provider: "Anthropic", family: "claude", input: 2, output: 10, cached: 0.1, context: 1000000, maxOutput: 128000 },

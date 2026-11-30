@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { onboardingSuccessTarget } from "./onboarding-redirect.ts";
+import { onboardingSuccessTarget, onboardingWaitingTarget } from "./onboarding-redirect.ts";
 
 test("success screen sends users to the first run, or back to install", () => {
   assert.equal(
@@ -16,4 +16,11 @@ test("success screen sends users to the first run, or back to install", () => {
   assert.equal(onboardingSuccessTarget("//evil.com", "r"), "/onboarding/install");
   assert.equal(onboardingSuccessTarget("p", "a/b?c=d"), "/onboarding/install");
   assert.equal(onboardingSuccessTarget(["p", "q"], "r"), "/onboarding/install");
+});
+
+test("waiting screen keeps the project when the link names one", () => {
+  assert.equal(onboardingWaitingTarget("proj_1"), "/dashboard/proj_1/tracing");
+  assert.equal(onboardingWaitingTarget(undefined), "/onboarding/install");
+  assert.equal(onboardingWaitingTarget("../x"), "/onboarding/install");
+  assert.equal(onboardingWaitingTarget(["p", "q"]), "/onboarding/install");
 });

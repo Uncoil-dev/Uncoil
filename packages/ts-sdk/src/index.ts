@@ -378,7 +378,9 @@ export class UncoilClient {
     this.endUserId = config.endUserId;
     this.tags = config.tags;
     this.failureLinks = config.failureLinks ?? (process.env.NODE_ENV !== 'production' && config.environment !== 'production');
-    try { new URL(this.host); } catch {
+    let validHost = false;
+    try { validHost = ['http:', 'https:'].includes(new URL(this.host).protocol); } catch { /* handled below */ }
+    if (!validHost) {
       throw new UncoilError("bad_host", `The host "${this.host}" is not a valid web address.`, 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use region: "eu" or "us".');
     }
     const { protocol, hostname } = new URL(this.host);

@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import ApiKeysProjectlessPage from "@/app/(frontend)/dashboard/api-keys/page";
 import { projectlessHref } from "./projectless-redirect";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: () => undefined }) }));
 
 const storage = (value: string | null) => ({ getItem: (key: string) => (key === "uncoil.lastProjectId" ? value : null) });
 
@@ -15,5 +19,12 @@ describe("projectlessHref", () => {
   it("falls back to the project picker with no usable last project", () => {
     expect(projectlessHref("costs", storage(null))).toBe("/dashboard");
     expect(projectlessHref("costs", storage("no-project"))).toBe("/dashboard");
+  });
+});
+
+describe("/dashboard/api-keys without a project", () => {
+  it("redirects to a project instead of waiting on a key lookup that never runs", () => {
+    const html = renderToStaticMarkup(ApiKeysProjectlessPage());
+    expect(html).toContain("Opening your project");
   });
 });

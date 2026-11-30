@@ -120,6 +120,11 @@ test("metricAt filters by environment and rounds cost", () => {
   assert.equal(metricAt(runs, "cost_usd", 60, AT), 5.33);
 });
 
+test("metricAt ignores non-finite run costs so one bad run cannot hide a cost breach", () => {
+  const runs = [run({ totalCostUsd: 4 }), run({ totalCostUsd: Number.NaN }), run({ totalCostUsd: 2 })];
+  assert.equal(metricAt(runs, "cost_usd", 60, AT), 6);
+});
+
 test("metricAt computes p95 duration and skips unfinished or negative runs", () => {
   const runs = Array.from({ length: 20 }, (_, i) =>
     run({ startedAt: minutesAgo(10), finishedAt: new Date(AT - 10 * 60_000 + (i + 1) * 1000).toISOString() }),

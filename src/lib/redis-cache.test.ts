@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import {
   checkRedisHealth,
   consumeRateLimit,
@@ -101,5 +101,25 @@ test("an unreachable Redis degrades cache helpers to misses and rejects rate lim
     delete process.env.REDIS_URL;
     await globalThis.__uncoilRedisClient?.destroy();
     globalThis.__uncoilRedisClient = undefined;
+  }
+});
+
+test("checkRedisHealth times out when the connect itself hangs", async () => {
+  process.env.REDIS_URL = "redis://127.0.0.1:1";
+  globalThis.__uncoilRedisClient = {
+    isOpen: false,
+    connect: () => new Promise(() => {}),
+    ping: async () => "PONG",
+  } as unknown as typeof globalThis.__uncoilRedisClient;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const result = assert.rejects(checkRedisHealth(), /timed out/);
+    mock.timers.tick(4_000);
+    await result;
+  } finally {
+    mock.timers.reset();
+    delete process.env.REDIS_URL;
+    globalThis.__uncoilRedisClient = undefined;
+    globalThis.__uncoilRedisConnectPromise = undefined;
   }
 });

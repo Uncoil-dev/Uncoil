@@ -50,6 +50,12 @@ describe("POST /api/ingest rejections", () => {
     expect((await res.json()).error).toMatch(/must be valid JSON/);
   });
 
+  it("422 says the body is empty instead of blaming JSON syntax", async () => {
+    const res = await call("  ");
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/Empty request body/);
+  });
+
   it("401 points to the API keys page for a missing or unknown key", async () => {
     const missing = await call(JSON.stringify(span), {});
     expect(missing.status).toBe(401);

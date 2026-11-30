@@ -183,6 +183,21 @@ def test_openai_embeddings_are_recorded_as_one_retrieval_span_without_vectors():
     assert '0.25' not in json.dumps(span['output'])
     raw.close()
 
+def test_anthropic_tool_use_blocks_recorded_for_reply_and_stream():
+    recorder=Recorder()
+    body=dict(MESSAGE,content=[dict(type='tool_use',id='toolu_1',name='get_weather',input=dict(city='Paris'))],stop_reason='tool_use')
+    raw=Anthropic(api_key='test',http_client=httpx.Client(transport=transport(body)))
+    uncoil.wrap_anthropic(raw,client=recorder).messages.create(model='test-model',max_tokens=5,messages=[])
+    assert llms(recorder)[0]['metadata']['toolCalls']==[dict(id='toolu_1',name='get_weather',arguments='{"city": "Paris"}')]
+    events=[dict(type='message_start',message=dict(MESSAGE,content=[],usage=dict(input_tokens=8,output_tokens=0))),
+        dict(type='content_block_start',index=0,content_block=dict(type='tool_use',id='toolu_2',name='lookup',input={})),
+        dict(type='content_block_delta',index=0,delta=dict(type='input_json_delta',partial_json='{"q":')),
+        dict(type='content_block_delta',index=0,delta=dict(type='input_json_delta',partial_json='"x"}')),
+        dict(type='message_delta',delta=dict(stop_reason='tool_use',stop_sequence=None),usage=dict(output_tokens=9))]
+    streamed=Anthropic(api_key='test',http_client=httpx.Client(transport=streaming_transport(events,True)))
+    list(uncoil.wrap_anthropic(streamed,client=recorder).messages.create(model='test-model',max_tokens=5,messages=[],stream=True))
+    assert llms(recorder)[1]['metadata']['toolCalls']==[dict(id='toolu_2',name='lookup',arguments='{"q":"x"}')]
+
 
 RESPONSE_USAGE=dict(input_tokens=90,output_tokens=30,total_tokens=120,input_tokens_details=dict(cached_tokens=50),output_tokens_details=dict(reasoning_tokens=12))
 RESPONSE=dict(id='resp_1',object='response',created_at=1,model='test-model',status='completed',output=[],parallel_tool_calls=True,tool_choice='auto',tools=[],usage=RESPONSE_USAGE)

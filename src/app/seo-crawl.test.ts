@@ -38,6 +38,11 @@ describe("private route groups", () => {
     "/accept-invitation": () => import("./(frontend)/accept-invitation/layout"),
     "/forgot-password": () => import("./(frontend)/forgot-password/layout"),
     "/reset-password": () => import("./(frontend)/reset-password/layout"),
+    "/onboarding": () => import("./(frontend)/onboarding/layout"),
+    "/operations-preview": () => import("./(frontend)/operations-preview/layout"),
+    "/tracing-preview": () => import("./(frontend)/tracing-preview/layout"),
+    "/uncoil-preview": () => import("./(frontend)/uncoil-preview/layout"),
+    "/alternative": () => import("./(frontend)/alternative/page"),
   };
 
   it.each(Object.entries(layouts))("serve noindex on %s", async (_route, load) => {
@@ -47,7 +52,7 @@ describe("private route groups", () => {
 
   it("keeps their paths out of the sitemap", async () => {
     const paths = (await sitemap()).map((e) => e.url.replace(BASE, ""));
-    const prefixes = ["/sign-in", "/sign-up", "/auth", "/cloud", "/pricing/checkout", "/admin", "/accept-invitation", "/forgot-password", "/reset-password", "/dashboard", "/onboarding", "/demo", "/share", "/cli"];
+    const prefixes = ["/sign-in", "/sign-up", "/auth", "/cloud", "/pricing/checkout", "/admin", "/accept-invitation", "/forgot-password", "/reset-password", "/dashboard", "/onboarding", "/demo", "/share", "/cli", "/classic", "/refer", "/alternative", "/library", "/operations-preview", "/tracing-preview", "/uncoil-preview"];
     expect(paths.filter((p) => prefixes.some((x) => p === x || p.startsWith(`${x}/`)))).toEqual([]);
   });
 });

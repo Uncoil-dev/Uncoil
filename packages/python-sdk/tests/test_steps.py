@@ -210,6 +210,22 @@ def test_bad_token_and_cost_values_are_omitted_without_raising(client):
     assert [e.code for e in errors] == ["bad_number"]
 
 
+def test_trace_agent_identity_applies_to_every_step_with_a_shared_client(client):
+    @uncoil.trace_agent(client=client, name="answer", session_id="s9", end_user_id="u9", tags=["t"])
+    def answer():
+        with uncoil.span("search", type="tool", client=client):
+            pass
+        uncoil.tool_call("lookup", "q", "a", 1, client=client)
+
+    answer()
+    assert {span["toolName"] for span in client.sent} == {"answer", "search", "lookup"}
+    for recorded in client.sent:
+        assert recorded["sessionId"] == "s9" and recorded["endUserId"] == "u9" and recorded["tags"] == ["t"]
+
+    uncoil.tool_call("after", "q", "a", 1, client=client)
+    assert "sessionId" not in client.sent[-1]
+
+
 def test_public_entry_points_are_fully_annotated():
     import inspect
     names = ["span", "llm_call", "tool_call", "langgraph_callback", "init", "uninit", "wrap_openai", "wrap_anthropic"]

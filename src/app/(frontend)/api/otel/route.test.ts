@@ -96,3 +96,17 @@ test("the request model wins over gen_ai.system in either attribute order", asyn
 
   assert.deepEqual(g.__sent.slice(0, 3).map((event) => event.data.modelId), ["gpt-4o", "gpt-4o", "openai"]);
 });
+
+test("a protobuf body is answered with 415 and the JSON protocol hint", async () => {
+  const request = new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/x-protobuf" },
+    body: new Uint8Array([0x0a, 0x02, 0x08, 0x01]),
+  });
+  const response = await POST(request as never);
+
+  assert.equal(response.status, 415);
+  const body = (await response.json()) as { error: string };
+  assert.match(body.error, /OTEL_EXPORTER_OTLP_PROTOCOL=http\/json/);
+  assert.equal(g.__sent.length, 0);
+});

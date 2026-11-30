@@ -288,6 +288,14 @@ export async function POST(request: NextRequest) {
   const wrongRegion = getWrongRegionApiKeyResponse(apiKey);
   if (wrongRegion) return wrongRegion;
 
+  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
+  if (contentType.includes("protobuf")) {
+    return Response.json(
+      { error: "Protobuf bodies are not supported. Set OTEL_EXPORTER_OTLP_PROTOCOL=http/json and send OTLP JSON." },
+      { status: 415 },
+    );
+  }
+
   let body: OtlpTracesExportRequest;
   try {
     const rawBody = await request.text();

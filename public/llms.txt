@@ -30,16 +30,16 @@ Use the documentation for implementation details and the blog for explanatory gu
 ## Compare and learn
 
 - [Compare Uncoil with other tools](https://www.uncoil.dev/compare): Uncoil vs Langfuse, LangSmith, Helicone, Arize Phoenix, Braintrust and others.
-- [Uncoil vs Langfuse](https://www.uncoil.dev/compare/langfuse): How Uncoil and Langfuse differ on tracing, cost tracking, evaluation and hosting, and when each is the better choice.
-- [Uncoil vs LangSmith](https://www.uncoil.dev/compare/langsmith): How Uncoil and LangSmith differ on tracing, cost tracking, evaluation and hosting, and when each is the better choice.
-- [Uncoil vs Helicone](https://www.uncoil.dev/compare/helicone): How Uncoil and Helicone differ on tracing, cost tracking, evaluation and hosting, and when each is the better choice.
-- [Uncoil vs Arize Phoenix](https://www.uncoil.dev/compare/arize-phoenix): How Uncoil and Arize Phoenix differ on tracing, cost tracking, evaluation and hosting, and when each is the better choice.
-- [Uncoil vs Braintrust](https://www.uncoil.dev/compare/braintrust): How Uncoil and Braintrust differ on tracing, cost tracking, evaluation and hosting, and when each is the better choice.
-- [Uncoil vs Opik](https://www.uncoil.dev/compare/opik): How Uncoil and Opik differ on tracing, cost tracking, evaluation and hosting, and when each is the better choice.
-- [Uncoil vs AgentOps](https://www.uncoil.dev/compare/agentops): How Uncoil and AgentOps differ on tracing, cost tracking, evaluation and hosting, and when each is the better choice.
-- [Uncoil vs Pydantic Logfire](https://www.uncoil.dev/compare/logfire): How Uncoil and Pydantic Logfire differ on tracing, cost tracking, evaluation and hosting, and when each is the better choice.
-- [Uncoil vs W&B Weave](https://www.uncoil.dev/compare/weave): How Uncoil and W&B Weave differ on tracing, cost tracking, evaluation and hosting, and when each is the better choice.
-- [Uncoil vs Datadog LLM Observability](https://www.uncoil.dev/compare/datadog): How Uncoil and Datadog LLM Observability differ on tracing, cost tracking, evaluation and hosting, and when each is the better choice.
+- [Uncoil vs Langfuse](https://www.uncoil.dev/compare/langfuse): Tracing, cost tracking, evaluation and hosting compared.
+- [Uncoil vs LangSmith](https://www.uncoil.dev/compare/langsmith): Tracing, cost tracking, evaluation and hosting compared.
+- [Uncoil vs Helicone](https://www.uncoil.dev/compare/helicone): Tracing, cost tracking, evaluation and hosting compared.
+- [Uncoil vs Arize Phoenix](https://www.uncoil.dev/compare/arize-phoenix): Tracing, cost tracking, evaluation and hosting compared.
+- [Uncoil vs Braintrust](https://www.uncoil.dev/compare/braintrust): Tracing, cost tracking, evaluation and hosting compared.
+- [Uncoil vs Opik](https://www.uncoil.dev/compare/opik): Tracing, cost tracking, evaluation and hosting compared.
+- [Uncoil vs AgentOps](https://www.uncoil.dev/compare/agentops): Tracing, cost tracking, evaluation and hosting compared.
+- [Uncoil vs Pydantic Logfire](https://www.uncoil.dev/compare/logfire): Tracing, cost tracking, evaluation and hosting compared.
+- [Uncoil vs W&B Weave](https://www.uncoil.dev/compare/weave): Tracing, cost tracking, evaluation and hosting compared.
+- [Uncoil vs Datadog LLM Observability](https://www.uncoil.dev/compare/datadog): Tracing, cost tracking, evaluation and hosting compared.
 - [Free tools for AI agent builders](https://www.uncoil.dev/tools): Browser-based tools, no sign-up.
 - [Agent log checker](https://www.uncoil.dev/tools/agent-log-checker): Find the first failure, slow steps and wasted tokens in a pasted log.
 - [Token counter](https://www.uncoil.dev/tools/token-counter): Token counts and prices for GPT, Claude, Gemini and more (exact for OpenAI, estimates for others).

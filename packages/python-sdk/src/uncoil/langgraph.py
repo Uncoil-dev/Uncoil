@@ -55,8 +55,12 @@ class UncoilCallbackHandler(BaseCallbackHandler):
         if run:
             raw = _dict(response)
             generations = raw.get("generations") or [[]]
-            message = generations[0][0].get("message", {}) if generations and generations[0] else {}
-            usage = (raw.get("llm_output") or {}).get("token_usage") or message.get("usage_metadata")
-            if usage: run.usage(usage)
+            message = (generations[0][0].get("message") if generations and generations[0] else None) or {}
+            output = raw.get("llm_output") or {}
+            usage = output.get("token_usage") or message.get("usage_metadata")
+            # The provider reports the concrete model (e.g. a dated snapshot) that served the call.
+            served = output.get("model_name") or (message.get("response_metadata") or {}).get("model_name")
+            if usage: run.usage(usage, served if isinstance(served, str) and served else None)
+            elif isinstance(served, str) and served: run.data["modelId"] = served
         self._end(run_id, _dict(response))
     def on_llm_error(self, error, *, run_id, **kwargs): self._end(run_id, error=error)

@@ -52,6 +52,18 @@ export function changePercent(current: number, previous: number) {
   return ((current - previous) / previous) * 100;
 }
 
+/**
+ * Dollar amount with precision that shrinks as the value grows. The tier is picked from the rounded value, so an
+ * amount just under a boundary (0.99999, 0.0099999) prints as "$1.00" / "$0.0100" rather than a longer "$1.0000".
+ */
+export function formatCostUsd(value: number) {
+  if (!value || !Number.isFinite(value)) return "$0.00";
+  if (value >= 99.995) return `$${value.toLocaleString("en", { maximumFractionDigits: 0 })}`;
+  if (value >= 0.99995) return `$${value.toFixed(2)}`;
+  if (value >= 0.0099995) return `$${value.toFixed(4)}`;
+  return `$${value.toFixed(6)}`;
+}
+
 /** Dollars per thousand tokens, or null when no tokens were recorded. */
 export function costPerThousandTokens(costUsd: number, tokens: number) {
   return tokens > 0 ? (costUsd / tokens) * 1000 : null;

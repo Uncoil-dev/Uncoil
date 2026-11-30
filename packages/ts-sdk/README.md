@@ -152,7 +152,7 @@ Resolve a deployed prompt without shipping a new application build:
 
 ```typescript
 const deployed = await client.getPrompt("support-agent", "production");
-await client.ingest({ spanType: "llm", input: question, output, promptVersionId: deployed.version.id });
+await client.ingest({ spanType: "llm_call", input: question, output, promptVersionId: deployed.version.id });
 ```
 
 Prompt responses are cached for 60 seconds by default. Pass `{ cacheTtlMs: 0, fallback }` for development or guaranteed-availability behavior.

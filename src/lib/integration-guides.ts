@@ -363,6 +363,74 @@ const reply = await groq.chat.completions.create({
     ],
   },
   {
+    slug: "cloudflare-workers-ai",
+    name: "Cloudflare Workers AI",
+    title: "Trace Cloudflare Workers AI calls",
+    description: "Trace Cloudflare Workers AI chat completions in Uncoil: model, tokens, latency and errors, using the OpenAI client and Cloudflare's compatible endpoint.",
+    answer: "To trace Cloudflare Workers AI with Uncoil, point the OpenAI client at Cloudflare's OpenAI-compatible endpoint for your account and wrap it with the Uncoil SDK. Each chat completion is recorded with the model, tokens, latency and any error.",
+    captures: ["Workers AI model name", "Prompt and completion tokens", "Latency per call", "Errors from the endpoint in order"],
+    language: "python",
+    code: `import os
+import uncoil
+from openai import OpenAI
+
+account_id = os.environ["CLOUDFLARE_ACCOUNT_ID"]
+
+workers_ai = uncoil.wrap_openai(OpenAI(
+    api_key=os.environ["CLOUDFLARE_API_TOKEN"],
+    base_url=f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
+))
+
+reply = workers_ai.chat.completions.create(
+    model="@cf/meta/llama-3.1-8b-instruct",
+    messages=[{"role": "user", "content": "Hello"}],
+)`,
+    steps: [
+      { title: "Install", body: "The OpenAI library talks to Workers AI, so no Cloudflare-specific package is needed.", language: "bash", code: `pip install uncoil-sdk openai` },
+      KEY_STEP,
+      { title: "Wrap the client", body: "Use your Cloudflare account ID in the base URL and a Cloudflare API token with Workers AI access as the key. Model names start with @cf/.", language: "python", code: `import os
+import uncoil
+from openai import OpenAI
+
+account_id = os.environ["CLOUDFLARE_ACCOUNT_ID"]
+
+workers_ai = uncoil.wrap_openai(OpenAI(
+    api_key=os.environ["CLOUDFLARE_API_TOKEN"],
+    base_url=f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
+))
+
+reply = workers_ai.chat.completions.create(
+    model="@cf/meta/llama-3.1-8b-instruct",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      { title: "Or in TypeScript", body: "Same endpoint, same wrapper.", language: "typescript", code: `import OpenAI from "openai";
+import { wrapOpenAI } from "@uncoil.dev/sdk";
+
+const workersAi = wrapOpenAI(
+  new OpenAI({
+    apiKey: process.env.CLOUDFLARE_API_TOKEN,
+    baseURL: \`https://api.cloudflare.com/client/v4/accounts/\${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/v1\`,
+  }),
+);
+
+const reply = await workersAi.chat.completions.create({
+  model: "@cf/meta/llama-3.1-8b-instruct",
+  messages: [{ role: "user", content: "Hello" }],
+});` },
+      verify("Your Workers AI call"),
+    ],
+    notes: [
+      LABEL_NOTE,
+      COST_NOTE,
+    ],
+    doc: "provider-integrations",
+    faq: [
+      openAiCompatibleFaq("Cloudflare Workers AI"),
+      { q: "Does this cover the Workers AI binding inside a Worker?", a: "No. The wrapper records calls made through an OpenAI-style client. Calls made with the env.AI binding are not recorded by it." },
+      { q: "Will errors from the endpoint show up?", a: "Yes. An error raised by the call is recorded on it, with its type and message, and then raised again to your code." },
+    ],
+  },
+  {
     slug: "ollama",
     name: "Ollama",
     title: "Trace local Ollama models",

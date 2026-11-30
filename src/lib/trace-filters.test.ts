@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { comparisonWindows, EDGE_SEPARATOR, facetValues, parseTraceFilters } from "./trace-filters";
+import { comparisonWindows, EDGE_SEPARATOR, facetValues, parseTraceFilters, invalidTraceParam } from"./trace-filters";
 
 const NOW = Date.UTC(2026, 9, 19, 12, 0, 0);
 const DAY = 24 * 60 * 60 * 1000;
@@ -28,6 +28,27 @@ describe("facetValues", () => {
     expect(facetValues("x".repeat(300))?.[0]).toHaveLength(200);
     const many = Array.from({ length: 80 }, (_, i) => `v${i}`).join(",");
     expect(facetValues(many)).toHaveLength(50);
+  });
+});
+
+describe("invalidTraceParam", () => {
+  const check = (query: string) => invalidTraceParam(new URLSearchParams(query));
+
+  it("accepts absent, empty and valid values", () => {
+    expect(check("")).toBeNull();
+    expect(check("status=&page=")).toBeNull();
+    expect(check("status=error&from=1700000000000&to=1700000060000&page=2&pageSize=50")).toBeNull();
+  });
+
+  it("names an unknown status that would otherwise list every run", () => {
+    expect(check("status=failed")).toBe("status");
+  });
+
+  it("names non-numeric or negative range and paging values", () => {
+    expect(check("from=yesterday")).toBe("from");
+    expect(check("to=-5")).toBe("to");
+    expect(check("page=abc")).toBe("page");
+    expect(check("pageSize=NaN")).toBe("pageSize");
   });
 });
 

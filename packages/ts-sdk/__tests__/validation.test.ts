@@ -28,6 +28,14 @@ describe("client config validation", () => {
     expect(() => make({ host: "not a url" })).toThrowError(expect.objectContaining({ code: "bad_host" }));
   });
 
+  it("rejects a host without an http or https scheme", () => {
+    for (const host of ["localhost:3000", "ftp://x"]) {
+      expect(() => make({ host })).toThrowError(expect.objectContaining({ code: "bad_host" }));
+    }
+    expect(() => make({ host: "https://eu.cloud.uncoil.dev" })).not.toThrow();
+    expect(() => make({ host: "http://localhost:3000" })).not.toThrow();
+  });
+
   it("warns once about a plain http host, but not for https or loopback", () => {
     const codes = (host: string) => {
       const seen: string[] = [];

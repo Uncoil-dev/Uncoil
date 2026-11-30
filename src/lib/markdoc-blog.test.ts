@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import Markdoc from "@markdoc/markdoc";
+
 import {
   blogMarkdocConfig,
   createBlogRepository,
@@ -172,6 +174,19 @@ test("extractBlogHeadings gives duplicate headings unique ids", () => {
     extractBlogHeadings(body).map((heading) => heading.id),
     ["setup", "setup-2", "setup-3", "section"],
   );
+});
+
+test("rendered headings carry the same unique ids as the table of contents", () => {
+  const body = firstPost.replace("## Section heading", "## Setup\n\n## Setup\n\n## !!!");
+  withContentDirectory({ "dupe.mdoc": body }, (directory) => {
+    const post = createBlogRepository(directory).getPublishedPost("first-post");
+    assert.ok(post);
+    const ids = post.content.children.flatMap((node) =>
+      Markdoc.Tag.isTag(node) && node.name === "h2" ? [node.attributes.id] : [],
+    );
+    assert.deepEqual(ids, post.headings.map((heading) => heading.id));
+    assert.deepEqual(ids, ["setup", "setup-2", "section"]);
+  });
 });
 
 test("extractBlogFaqItems reads question and answer pairs for FAQPage schema", () => {

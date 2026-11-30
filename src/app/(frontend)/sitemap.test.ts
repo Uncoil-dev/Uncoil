@@ -58,4 +58,22 @@ describe("sitemap docs entries", () => {
 
     expect(urls).toContain("https://www.uncoil.dev/how-we-work");
   });
+
+  it("lists each URL once, on the canonical origin, without trailing slashes", async () => {
+    workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
+    mkdirSync(join(workspace, "content", "docs"), { recursive: true });
+    process.chdir(workspace);
+    vi.resetModules();
+
+    const { default: sitemap } = await import("./sitemap");
+    const urls = (await sitemap()).map((entry) => entry.url);
+    const origin = "https://www.uncoil.dev";
+
+    for (const url of urls) {
+      expect(url === origin || url.startsWith(`${origin}/`), url).toBe(true);
+      expect(url.length > origin.length + 1 ? url.endsWith("/") : false, url).toBe(false);
+    }
+    const duplicates = urls.filter((url, i) => urls.indexOf(url) !== i);
+    expect(duplicates).toEqual([]);
+  });
 });

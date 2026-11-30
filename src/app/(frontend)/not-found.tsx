@@ -1,6 +1,9 @@
 import Link from "next/link";
 
 import { StatusScene, statusButton, statusButtonGhost } from "@/components/brand/status-scene";
+import { noIndex } from "@/lib/seo";
+
+export const metadata = { title: "Page not found", ...noIndex };
 
 export default function NotFound() {
   return (
@@ -13,8 +16,10 @@ export default function NotFound() {
         broken
         actions={
           <>
-            <Link href="/dashboard" className={statusButton}>Go to dashboard</Link>
-            <Link href="/" className={statusButtonGhost}>Back home</Link>
+            <Link href="/" className={statusButton}>Back home</Link>
+            <Link href="/docs" className={statusButtonGhost}>Read the docs</Link>
+            <Link href="/blog" className={statusButtonGhost}>Blog</Link>
+            <Link href="/dashboard" className={statusButtonGhost}>Go to dashboard</Link>
           </>
         }
       />

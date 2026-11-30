@@ -220,6 +220,8 @@ const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMid
 const tools = traceTools({ searchDocs, sendEmail });   // any functions or { execute } tool objects
 ```
 
+`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic` and `new UncoilLangGraphHandler` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
+
 OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before. Copy-paste starters live in [`templates/`](./templates).
 
 ## Sampling, redaction and clearer errors

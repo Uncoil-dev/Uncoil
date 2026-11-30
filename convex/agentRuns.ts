@@ -4,6 +4,7 @@ import { paginationOptsValidator } from "convex/server";
 import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { isJobAuthorized } from "./retention";
 
 const runStatusValidator = v.union(
   v.literal("running"),
@@ -412,6 +413,20 @@ export const getProjectOnboardingState = query({
       firstRunId: firstRun?.runId ?? null,
       firstSpanAt: firstRun?.createdAt ?? firstRun?.startedAt ?? null,
     };
+  },
+});
+
+// The onboarding reminder runs in the background without a signed-in user, so it is guarded by the shared job secret.
+export const jobHasFirstRun = query({
+  args: { jobSecret: v.string(), projectId: v.id("projects") },
+  returns: v.boolean(),
+  handler: async (ctx, { jobSecret, projectId }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Reminder job unauthorized");
+    const run = await ctx.db
+      .query("agentRuns")
+      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
+      .first();
+    return run !== null;
   },
 });
 

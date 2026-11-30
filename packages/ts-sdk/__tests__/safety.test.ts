@@ -386,4 +386,16 @@ describe("unserialisable metadata", () => {
     expect(sent[0].metadata.rows).toBe("12");
     expect(sent[0].metadata.loop).toEqual({ name: "loop", self: "[Circular]" });
   });
+
+  it("cuts a metadata value over the payload cap so the span stays under the server limit", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY });
+    await client.ingest({ spanType: "tool_call", runId: "r-big", metadata: { page: "x".repeat(2_000_000), rows: Array.from({ length: 50_000 }, (_, i) => i), small: "ok" } });
+    await flush();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].metadata.page).toMatch(/\[truncated 1990000 chars\]$/);
+    expect(typeof sent[0].metadata.rows).toBe("string");
+    expect(sent[0].metadata.small).toBe("ok");
+    expect(JSON.stringify(sent[0]).length).toBeLessThan(100_000);
+  });
 });

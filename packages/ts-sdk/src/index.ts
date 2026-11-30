@@ -229,6 +229,22 @@ function payload(value: unknown): string {
   return text.length > MAX_PAYLOAD_CHARS ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]` : text;
 }
 
+/** Cut metadata values longer than the payload cap so one oversized value cannot push the span past the server's body limit. */
+function capMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
+  const capped: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(metadata)) {
+    let text: string | undefined;
+    if (typeof value === 'string') text = value;
+    else if (value !== null && typeof value === 'object') {
+      try { text = JSON.stringify(value, safeReplacer()); } catch { text = undefined; }
+    }
+    capped[key] = text !== undefined && text.length > MAX_PAYLOAD_CHARS
+      ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]`
+      : value;
+  }
+  return capped;
+}
+
 const PII_PATTERNS: RegExp[] = [
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
   /(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b/g,
@@ -513,7 +529,7 @@ export class UncoilClient {
       traceName: data.traceName ?? context?.traceName,
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
-      metadata: data.metadata || {},
+      metadata: data.metadata && typeof data.metadata === 'object' ? capMetadata(data.metadata) : {},
       input: this.captureContent ? this.clean(data.input) : '',
       output: this.captureContent ? this.clean(data.output) : '',
       release: data.release ?? this.release,

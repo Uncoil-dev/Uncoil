@@ -28,7 +28,7 @@ const productFeatures = {
   "trace-viewer": {
     title: "Trace Viewer",
     eyebrow: "Debug one run without losing the system around it",
-    description: "Follow an agent request from its root span through model calls, tools, retries, and the final output. The trace keeps timing, cost, payloads, environment, release, and quality evidence in one inspection path.",
+    description: "Follow an agent request from its root span through model calls, tools, retries, and the final output, with timing, cost, payloads, and quality evidence.",
     outcome: "Move from a failed answer to the exact operation that produced it.",
     bestFor: "Engineers investigating wrong answers, slow runs, unexpected tool behavior, or regressions tied to a release.",
     details: [
@@ -55,7 +55,7 @@ const productFeatures = {
   "cost-dashboard": {
     title: "Cost Dashboard",
     eyebrow: "Explain spend at the level where it is created",
-    description: "Break agent cost down by day, run, model, and tool. Separate ordinary execution from retry and fallback overhead, then open the traces behind an expensive change.",
+    description: "Break agent cost down by day, run, model, and tool. Separate ordinary execution from retry and fallback overhead, then open the traces behind a cost jump.",
     outcome: "Turn a rising invoice into a ranked set of engineering decisions.",
     bestFor: "Teams comparing model choices, investigating cost regressions, or setting practical budgets for production agents.",
     details: [
@@ -82,7 +82,7 @@ const productFeatures = {
   "tool-calls": {
     title: "Tool Calls",
     eyebrow: "Treat every agent action as an inspectable contract",
-    description: "See which tool was called, the arguments it received, what it returned, how long it took, and whether it failed. Keep the call attached to the reasoning path that selected it.",
+    description: "See which tool was called, the arguments it received, what it returned, how long it took, and whether it failed, tied to the step that chose it.",
     outcome: "Distinguish a reasoning failure from an integration failure.",
     bestFor: "Agent teams operating search, database, browser, API, and internal function tools in production.",
     details: [
@@ -109,7 +109,7 @@ const productFeatures = {
   "llm-calls": {
     title: "LLM Calls",
     eyebrow: "Make model behavior measurable inside the workflow",
-    description: "Capture model identity, inputs, outputs, tokens, cost, latency, and time to first token for every generation. Compare calls in context instead of judging the final response alone.",
+    description: "Capture model, inputs, outputs, tokens, cost, latency, and time to first token for every generation. Compare calls in context, not just the final response.",
     outcome: "Know which model interaction changed quality, latency, or cost.",
     bestFor: "Teams routing across models, tuning prompts, or diagnosing quality and performance at generation level.",
     details: [
@@ -163,7 +163,7 @@ const productFeatures = {
   reports: {
     title: "Project Reports",
     eyebrow: "Give stakeholders the operating record without the dashboard tour",
-    description: "Create a print-friendly project summary covering run volume, spend, failures, model and tool usage, and alert activity. Keep the report grounded in the same telemetry engineers inspect.",
+    description: "Create a print-friendly project summary covering run volume, spend, failures, model and tool usage, and alert activity, from the telemetry engineers inspect.",
     outcome: "Share a compact operational review that can survive outside the dashboard.",
     bestFor: "Engineering leads, product owners, and review meetings that need a stable account of a project window.",
     details: [
@@ -190,7 +190,7 @@ const productFeatures = {
   "runtime-control": {
     title: "Runtime Control",
     eyebrow: "Turn observed limits into explicit execution policy",
-    description: "Configure per-run and daily cost ceilings, latency budgets, ordered model fallbacks, and retry behavior. Start in observe mode, then enforce when the policy matches production reality.",
+    description: "Configure per-run and daily cost ceilings, latency budgets, ordered model fallbacks, and retry behavior. Start in observe mode, then enforce.",
     outcome: "Keep recovery behavior and resource limits deliberate under pressure.",
     bestFor: "Platform teams that need consistent guardrails across agent runs without hiding the policy in application code.",
     details: [
@@ -217,7 +217,7 @@ const productFeatures = {
   "evaluation-engine": {
     title: "Evaluation Engine",
     eyebrow: "Attach repeatable quality evidence to agent behavior",
-    description: "Build versioned datasets, configure deterministic or model-based evaluators, run offline suites, score live traces, route failures to review, and monitor quality thresholds.",
+    description: "Build versioned datasets, set deterministic or model-based evaluators, run offline suites, score live traces, route failures to review, and watch thresholds.",
     outcome: "Replace subjective spot checks with a trace-linked evaluation record.",
     bestFor: "Teams validating prompt, model, retrieval, policy, and workflow changes before and after release.",
     details: [

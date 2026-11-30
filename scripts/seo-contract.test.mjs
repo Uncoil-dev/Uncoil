@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, globSync } from "node:fs";
 import { test } from "node:test";
 
 const app = "src/app/(frontend)";
@@ -124,4 +124,34 @@ test("integrations page lists LangGraph and makes no claims the SDKs cannot back
   assert.match(page, /name: "LangGraph"/);
   assert.doesNotMatch(page, /OTel callback handler/);
   assert.doesNotMatch(page, /name: "PagerDuty"/);
+});
+
+// Search results cut titles past 60 characters and descriptions past 160. pageMetadata trims silently,
+// so the written copy must already fit rather than rely on being cut mid-thought.
+test("static page titles and descriptions passed to pageMetadata fit search results as written", () => {
+  const tooLong = [];
+  for (const file of globSync(`${app}/**/page.tsx`)) {
+    const source = read(file);
+    if (!source.includes("pageMetadata(")) continue;
+    for (const [, text] of source.matchAll(/\bdescription:\s*"((?:[^"\\]|\\.)*)"/g)) if (text.length > 160) tooLong.push(`${file}: description (${text.length}) ${text.slice(0, 50)}`);
+    for (const [, text] of source.matchAll(/\btitle:\s*"((?:[^"\\]|\\.)*)"/g)) if (text.length > 60) tooLong.push(`${file}: title (${text.length}) ${text}`);
+  }
+  assert.deepEqual(tooLong, []);
+});
+
+// Every public page that is not a noindex utility route needs the full Open Graph and X card set.
+test("home and root metadata carry an og:image and a large X card", () => {
+  for (const file of [`${app}/page.tsx`, "src/components/site-root.tsx"]) {
+    const source = read(file);
+    assert.match(source, /openGraph:[\s\S]*images:/, file);
+    assert.match(source, /twitter:\s*\{\s*card: "summary_large_image"[\s\S]*images:/, file);
+  }
+});
+
+test("pageMetadata always returns og:image and twitter image values", async () => {
+  const { pageMetadata } = await import("../src/lib/seo.ts");
+  const meta = pageMetadata({ title: "A page", description: "Short.", path: "/x" });
+  assert.ok(meta.openGraph.images.length > 0);
+  assert.equal(meta.twitter.card, "summary_large_image");
+  assert.ok(meta.twitter.images.length > 0);
 });

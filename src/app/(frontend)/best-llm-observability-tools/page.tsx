@@ -96,7 +96,7 @@ export default function BestToolsPage() {
         <Eyebrow dark={false}>Questions</Eyebrow>
         <SectionTitle>Quick answers.</SectionTitle>
         <div className="mt-10"><FaqList items={faq} /></div>
-        <p className="mt-10 text-sm text-black/60">Next: <Link className="underline" href="/glossary/llm-observability">what is LLM observability</Link>, <Link className="underline" href="/integrations/opentelemetry">send OpenTelemetry traces</Link>, <Link className="underline" href="/pricing">pricing</Link>.</p>
+        <p className="mt-10 text-sm text-black/60">Next: <Link className="underline" href="/blog/ai-agent-observability-complete-guide">the AI agent observability guide</Link>, <Link className="underline" href="/integrations/opentelemetry">send OpenTelemetry traces</Link>, <Link className="underline" href="/pricing">pricing</Link>.</p>
       </CreamBand>
       <ClosingBand title="Try it on your own agent." body="Free to start. First trace in minutes." actions={[{ href: appHref("/sign-up"), label: "Start free", primary: true }, { href: "/compare", label: "See comparisons" }]} />
     </div>

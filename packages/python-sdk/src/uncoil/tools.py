@@ -1,3 +1,4 @@
+import asyncio
 import functools
 import inspect
 import time
@@ -29,7 +30,8 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
             started = time.time()
             try:
                 result = await fn(*args, **kwargs)
-            except Exception as error:
+            except (Exception, asyncio.CancelledError) as error:
+                # A tool cut off by a timeout or a cancelled task raises CancelledError, which is not an Exception.
                 record(args, kwargs, None, started, error)
                 raise
             record(args, kwargs, result, started)

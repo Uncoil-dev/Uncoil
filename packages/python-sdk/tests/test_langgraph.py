@@ -91,6 +91,15 @@ def test_tool_message_output_records_its_content(module):
     assert span["output"] == "42 results"
 
 
+def test_tool_span_records_structured_arguments_when_langchain_provides_them(module):
+    recorder = Recorder()
+    handler = module.UncoilCallbackHandler(client=recorder)
+    run = uuid.uuid4()
+    handler.on_tool_start({"name": "search"}, "{'query': 'refunds'}", run_id=run, inputs={"query": "refunds"})
+    handler.on_tool_end("ok", run_id=run)
+    assert recorder.sent[0]["input"] == '{"query": "refunds"}'
+
+
 def test_duplicate_start_and_unknown_end_are_ignored(module):
     recorder = Recorder()
     handler = module.UncoilCallbackHandler(client=recorder)
@@ -166,3 +175,23 @@ def test_real_retriever_run_emits_one_retrieval_span():
     assert retrieval["toolName"] == "Docs"
     assert "refunds" in retrieval["input"] and "about refunds" in retrieval["output"]
     assert retrieval["parentSpanId"] == spans(recorder, "agent")[0]["spanId"]
+
+
+def test_llm_end_records_served_model_and_tolerates_null_message(module):
+    recorder = Recorder()
+    handler = module.UncoilCallbackHandler(client=recorder)
+    graph, first, second = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    handler.on_chain_start({}, {}, run_id=graph)
+    handler.on_llm_start({}, ["p"], run_id=first, parent_run_id=graph)
+    handler.on_llm_end(
+        {"generations": [[{"message": {"response_metadata": {"model_name": "m-2024"}}}]],
+         "llm_output": {"token_usage": {"prompt_tokens": 4, "completion_tokens": 1}, "model_name": "m-2024"}},
+        run_id=first,
+    )
+    handler.on_llm_start({}, ["p"], run_id=second, parent_run_id=graph)
+    handler.on_llm_end({"generations": [[{"text": "hi", "message": None}]]}, run_id=second)
+    handler.on_chain_end({}, run_id=graph)
+
+    served, plain = spans(recorder, "llm_call")
+    assert (served["modelId"], served["inputTokens"], served["outputTokens"]) == ("m-2024", 4, 1)
+    assert plain["modelId"] == "model" and handler.runs == {}

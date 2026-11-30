@@ -26,7 +26,7 @@ import type { SavedRunView } from "./dashboard-contracts";
 import { FilterBuilder, type FilterCondition, type FilterColumnDef } from "./filter-builder";
 import { ColumnVisibilityMenu, useColumnVisibility, type ColumnVisibilityDef } from "./column-visibility-menu";
 import { EmptyState } from "./empty/empty-state";
-import { runsToCsv } from "./tracing/format";
+import { parseRunStatusFilter, runsToCsv } from "./tracing/format";
 import { SampleRuns } from "./empty/samples";
 
 const RUNS_TABLE_COLUMNS: ColumnVisibilityDef[] = [
@@ -59,7 +59,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
-  const [statusFilter, setStatusFilter] = useState<string>(() => searchParams.get("status") ?? "all");
+  const [statusFilter, setStatusFilter] = useState<string>(() => parseRunStatusFilter(searchParams.get("status")));
   const [sort, setSort] = useState(() => searchParams.get("sort") ?? "newest");
   const [modelFilter, setModelFilter] = useState(() => searchParams.get("model") ?? "");
   const [sessionFilter, setSessionFilter] = useState(() => searchParams.get("session") ?? "");

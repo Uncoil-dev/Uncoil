@@ -6,13 +6,23 @@ export const dynamic = "force-dynamic";
 
 type DependencyState = { ok: boolean; latencyMs: number };
 
+// A dependency that ignores its own timeout must not keep the whole response waiting: the browser
+// probe on the status page gives up after 5 seconds and would show the region as not responding.
+const CHECK_DEADLINE_MS = 4_500;
+
 async function check(name: "convex" | "tinybird" | "redis", task: () => Promise<void>): Promise<[string, DependencyState]> {
   const startedAt = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await task();
+    await Promise.race([
+      task(),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${name} health check timed out`)), CHECK_DEADLINE_MS); }),
+    ]);
     return [name, { ok: true, latencyMs: Date.now() - startedAt }];
   } catch {
     return [name, { ok: false, latencyMs: Date.now() - startedAt }];
+  } finally {
+    clearTimeout(timer);
   }
 }
 

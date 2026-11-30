@@ -44,6 +44,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
 
 ### Fixes
+- The first-trace and setup-reminder emails now only go to the signed-in account that owns the project.
 - The "no trace yet" reminder emails on day one and day three are no longer sent to people whose project already has a trace.
 - Screen readers now read out a failed project create on the first setup step and the test span result under "Not seeing anything? Check the connection".
 - The answer page on free, open-source agent monitoring now lists the services a self-hosted install needs (Convex, ClickHouse, Inngest and Redis), matching the self-hosting guide.

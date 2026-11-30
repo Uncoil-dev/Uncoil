@@ -145,7 +145,7 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
       <ol className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${steps.length}, 1fr)` }} aria-label="Setup progress">
         {steps.map((id, i) => (
           <li key={id}>
-            <button type="button" onClick={() => setStep(i)} aria-current={i === step ? "step" : undefined} className="group block w-full text-left">
+            <button type="button" onClick={() => setStep(i)} aria-label={`Step ${i + 1}: ${STEP_INFO[id].label}`} aria-current={i === step ? "step" : undefined} className="group block w-full text-left">
               <span className={`block h-1.5 transition-colors ${i < step || arrived ? "bg-[#f4d44d]" : i === step ? "bg-[#f4f3ee]" : "bg-[#2a2a2a]"}`} />
               <span className={`mt-2 hidden font-mono text-[10px] uppercase tracking-[0.14em] sm:block ${i === step ? "text-[#f4f3ee]" : "text-[#6f6f6a] group-hover:text-[#b4b4ad]"}`}>{STEP_INFO[id].label}</span>
             </button>

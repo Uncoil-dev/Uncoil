@@ -202,7 +202,10 @@ const coreTerms: readonly Term[] = [
       "LLM-as-a-judge is an evaluation method where one language model scores another model's or agent's output against a rubric, such as correctness, helpfulness or safety.",
     expansion:
       "It scales far beyond manual review, but judges have biases, so teams validate them against a human-labeled sample before trusting the scores.",
-    related: ["agent-evaluation", "evaluation-dataset"],
+    related: ["agent-evaluation", "evaluation-dataset", "evals", "online-evaluation", "golden-dataset", "human-feedback"],
+    example:
+      "A judge model grades 200 support replies for correctness. A person scores 40 of the same replies, and the judge agrees on 36, so the team trusts its scores for that rubric and rechecks the sample after each judge prompt change.",
+    link: { href: "/docs/evaluation", label: "Read about evaluation" },
     inPractice:
       "Write a clear rubric, and check the judge against a sample scored by a person before you trust it. Judges favor long and confident answers, so compare scores across versions rather than reading one number alone.",
   },

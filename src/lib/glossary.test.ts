@@ -17,6 +17,15 @@ describe("glossaryTerms", () => {
     );
   });
 
+  it("links LLM-as-a-judge to the evaluation docs and the human checks it needs", () => {
+    const term = glossaryTerms.find((t) => t.slug === "llm-as-a-judge");
+    expect(term?.link?.href).toBe("/docs/evaluation");
+    expect(term?.example).toBeTruthy();
+    expect(term?.related).toEqual(
+      expect.arrayContaining(["evals", "online-evaluation", "golden-dataset", "human-feedback"]),
+    );
+  });
+
   it("has unique, url-safe slugs", () => {
     const slugs = glossaryTerms.map((t) => t.slug);
     expect(new Set(slugs).size).toBe(slugs.length);

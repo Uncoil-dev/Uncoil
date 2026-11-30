@@ -34,6 +34,7 @@ const footerGroups = [
     [
       ["Status", "/status"],
       ["Changelog", "/changelog"],
+      ["Request a feature", "https://github.com/Uncoil-dev/Uncoil/discussions/categories/ideas"],
       ["Privacy", "/privacy"],
       ["Terms", "/terms"],
     ],

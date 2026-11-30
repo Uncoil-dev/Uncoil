@@ -11,4 +11,11 @@ describe("Footer", () => {
       expect(nav).toContain(`href="${href}"`);
     }
   });
+
+  it("links to the public ideas board so visitors can ask for a feature", () => {
+    const html = renderToStaticMarkup(createElement(Footer));
+    const nav = html.match(/<nav aria-label="Footer"[\s\S]*?<\/nav>/)?.[0] ?? "";
+    expect(nav).toContain('href="https://github.com/Uncoil-dev/Uncoil/discussions/categories/ideas"');
+    expect(nav).toContain(">Request a feature<");
+  });
 });

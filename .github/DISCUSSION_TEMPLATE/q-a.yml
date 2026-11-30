@@ -1,0 +1,19 @@
+labels: ["question"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What are you trying to do, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: stack
+    attributes:
+      label: Your stack and SDK version
+      description: For example uncoil 0.4 with the OpenAI SDK on Python 3.12.
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Error text, a run link or a short code sample. Remove API keys and secrets first.

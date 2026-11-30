@@ -20,6 +20,7 @@ class Observation:
         self.started = time.time()
         self.ended = False
         self.text = ""
+        self.tool_calls = {}
         inherited = current_run_id()
         self.implicit = scope is None and inherited == "unknown"
         self.root_id = str(uuid.uuid4()) if self.implicit else None
@@ -82,9 +83,16 @@ class Observation:
             self.data.setdefault("ttftMs", int((time.time() - self.started) * 1000))
             self.text = (self.text + text)[:10000]
         self._anthropic_tools(event, result)
+        for call in (choices[0].get("delta") or {}).get("tool_calls") or [] if choices else []:
+            # Chat completion streams send each tool call in pieces keyed by index; the arguments string arrives in fragments.
+            entry = self.tool_calls.setdefault(call.get("index", 0), dict(id=None, type="function", function=dict(name="", arguments="")))
+            entry["id"] = call.get("id") or entry["id"]
+            function = call.get("function") or {}
+            entry["function"]["name"] += function.get("name") or ""
+            entry["function"]["arguments"] = (entry["function"]["arguments"] + (function.get("arguments") or ""))[:10000]
         if event.get("type") == "message_delta" and event.get("usage"):
             self.usage(dict(self.data["metadata"].get("usage", {}), **{key: value for key, value in event["usage"].items() if value is not None}))
-        reason = (choices[0].get("finish_reason") if choices else None) or (delta.get("stop_reason") if isinstance(delta, dict) else None) or result.get("stop_reason")
+        reason = (choices[0].get("finish_reason") if choices else None) or (delta.get("stop_reason") if isinstance(delta, dict) else None) or result.get("stop_reason") or (result.get("incomplete_details") or {}).get("reason")
         if reason: self.data["metadata"]["finishReason"] = reason
         if event.get("type") in ("error", "response.failed"):
             error = event.get("error") or result.get("error") or {}
@@ -95,9 +103,10 @@ class Observation:
         if self.ended: return
         self.ended = True
         self.data["latencyMs"] = int((time.time() - self.started) * 1000)
-        self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else self.text
+        streamed = [dict(message=dict(role="assistant", content=self.text or None, tool_calls=[self.tool_calls[key] for key in sorted(self.tool_calls)]))] if self.tool_calls else self.text
+        self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else streamed
         self.data["metadata"]["cancelled"] = cancelled
-        if self.data["metadata"].get("finishReason") in ("length", "max_tokens"):
+        if self.data["metadata"].get("finishReason") in ("length", "max_tokens", "max_output_tokens"):
             # The model hit its token limit, so the answer is cut off; the tag makes that easy to filter for.
             self.data["tags"] = [*(getattr(self.client, "tags", None) or []), "truncated"]
         if error is not None or cancelled:
@@ -183,12 +192,23 @@ class _Stream:
         self.observation.collect(message)
         self.observation.finish(_dict(message).get("content"))
         return message
+    def get_final_text(self):
+        # Goes through get_final_message so the stream is read by this wrapper and its usage is recorded.
+        if hasattr(self.raw, "__aiter__"):
+            async def final(): return _message_text(await self.get_final_message())
+            return final()
+        return _message_text(self.get_final_message())
     def until_done(self):
         if hasattr(self.raw, "__aiter__"):
             async def done():
                 async for _ in self: pass
             return done()
         for _ in self: pass
+
+
+def _message_text(message):
+    blocks = _dict(message).get("content") or []
+    return "".join(b.get("text") or "" for b in blocks if isinstance(b, dict) and b.get("type") == "text")
 
 
 class _StreamManager:
@@ -292,14 +312,14 @@ class _ClientProxy:
     def __getattr__(self, key):
         value = getattr(self._target, key)
         path = self._path + ("." if self._path else "") + key
-        allowed = ("chat.completions.create", "responses.create", "embeddings.create") if self._provider == "openai" else ("messages.create", "messages.stream", "beta.messages.create", "beta.messages.stream")
+        allowed = ("chat.completions.create", "chat.completions.parse", "responses.create", "responses.parse", "embeddings.create", "chat.completions.with_raw_response.create", "responses.with_raw_response.create", "embeddings.with_raw_response.create") if self._provider == "openai" else ("messages.create", "messages.stream", "beta.messages.create", "beta.messages.stream", "messages.with_raw_response.create", "beta.messages.with_raw_response.create")
         if path in allowed and callable(value):
             def call(*args, **kwargs):
                 token = _inside_wrapped.set(True)
                 try: return _traced_call(self._provider, path, value, args, kwargs, self._options)
                 finally: _inside_wrapped.reset(token)
             return call
-        if path in ("chat", "chat.completions", "responses", "embeddings", "messages", "beta", "beta.messages"):
+        if path in ("chat", "chat.completions", "chat.completions.with_raw_response", "responses", "responses.with_raw_response", "embeddings", "embeddings.with_raw_response", "messages", "messages.with_raw_response", "beta", "beta.messages", "beta.messages.with_raw_response"):
             if path not in self._cache: self._cache[path] = _ClientProxy(value, self._provider, self._options, path, self._cache)
             return self._cache[path]
         return value

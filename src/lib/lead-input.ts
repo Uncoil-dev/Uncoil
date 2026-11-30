@@ -21,6 +21,17 @@ export function leadInputError(body: Record<string, unknown>): string | null {
   const tooLong = Object.entries(LEAD_FIELD_LIMITS).find(([key, max]) => clean(body[key]).length > max);
   if (tooLong) return `${label(tooLong[0])} is too long (${tooLong[1]} characters max)`;
   if (!looksLikeEmail(clean(body.email))) return "Enter a valid email address";
-  if (!clean(body.intent) && !clean(body.message)) return "Add a message";
+  // A contact request (the default intent) needs a message; other intents such as newsletter sign-ups carry none.
+  const intent = clean(body.intent);
+  if ((!intent || intent === "contact") && !clean(body.message)) return "Add a message";
   return null;
+}
+
+const GENERIC_LEAD_ERROR = "We couldn’t send that. Please try again.";
+
+/** Picks the message to show after a failed submission: the server's reason for a rejected or throttled request, otherwise a generic retry prompt. */
+export function leadSubmitErrorMessage(status: number, payload: unknown): string {
+  if (status !== 422 && status !== 429) return GENERIC_LEAD_ERROR;
+  const error = payload && typeof payload === "object" ? (payload as { error?: unknown }).error : undefined;
+  return typeof error === "string" && error.trim() && error !== "Invalid request" ? error : GENERIC_LEAD_ERROR;
 }

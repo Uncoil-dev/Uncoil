@@ -33,7 +33,8 @@ function captureAnthropicTools(obs: Observation, value: Value, result: Value) {
     obs.data.metadata = { ...obs.data.metadata, toolCalls: calls };
   }
 }
-function capture(obs: Observation, value: Value) {
+/** `partial` is the text streamed so far, kept as the output when the stream reports a failure. */
+function capture(obs: Observation, value: Value, partial = "") {
   const result = value.response ?? value.message ?? value;
   if (result.usage && value.type !== "message_delta")
     obs.usage(result.usage, result.model ?? obs.data.modelId);
@@ -83,7 +84,7 @@ function capture(obs: Observation, value: Value) {
         "Provider stream failed",
     );
     e.name = value.error?.type ?? "ProviderError";
-    obs.finish(undefined, e);
+    obs.finish(partial, e);
   }
   return delta ?? "";
 }
@@ -94,7 +95,7 @@ function observeStream<T extends object>(
 ): T {
   let text = "";
   const collect = (event: Value) => {
-    const delta = capture(obs, event);
+    const delta = capture(obs, event, text);
     if (typeof delta === "string") text = (text + delta).slice(0, 10000);
   };
   // SDK event-emitter helpers consume their own stream. Observe events without iterating it twice.
@@ -117,7 +118,8 @@ function observeStream<T extends object>(
               collect(event);
               yield event;
             }
-            complete = true;
+            // The OpenAI SDK ends iteration quietly when the request is aborted.
+            complete = !(target as Value).controller?.signal?.aborted;
           } catch (error) {
             obs.finish(text, error);
             throw error;
@@ -194,6 +196,7 @@ export function traced(
   rawParams: any,
   options: IntegrationOptions,
   markWrapped = true,
+  label = provider,
 ): any {
   const params = { ...(rawParams ?? {}) };
   if (
@@ -204,7 +207,7 @@ export function traced(
   )
     params.stream_options = { ...params.stream_options, include_usage: true };
   const obs = observation(
-    provider,
+    label,
     params.model ?? "",
     params.system
       ? [{ role: "system", content: params.system }, ...(params.messages ?? [])]
@@ -224,10 +227,30 @@ export function traced(
     insideWrapped = before;
   }
 }
+const OPENAI_COMPATIBLE_HOSTS: [string, string][] = [
+  ["api.groq.com", "groq"],
+  ["api.mistral.ai", "mistral"],
+  ["together.ai", "together"],
+  ["together.xyz", "together"],
+  ["openrouter.ai", "openrouter"],
+];
+/** Name the service an OpenAI client talks to from its base URL, so Groq, Mistral, Together and OpenRouter calls are not recorded as OpenAI. */
+export function providerFromBaseURL(baseURL: unknown): string {
+  if (typeof baseURL !== "string") return "openai";
+  let host: string;
+  try {
+    host = new URL(baseURL).hostname.toLowerCase();
+  } catch {
+    return "openai";
+  }
+  const match = OPENAI_COMPATIBLE_HOSTS.find(([suffix]) => host === suffix || host.endsWith(`.${suffix}`));
+  return match?.[1] ?? "openai";
+}
 function wrap<T extends object>(
   client: T,
   provider: string,
   options: IntegrationOptions,
+  label = provider,
 ): T {
   if (wrapped.has(client)) return client;
   const cache = new WeakMap<object, object>();
@@ -257,7 +280,7 @@ function wrap<T extends object>(
               ];
         if (typeof value === "function" && allowed.includes(endpoint))
           return (...args: any[]) =>
-            traced(provider, endpoint, (params) => value.apply(obj, [params, ...args.slice(1)]), args[0], options);
+            traced(provider, endpoint, (params) => value.apply(obj, [params, ...args.slice(1)]), args[0], options, true, label);
         if (
           value &&
           typeof value === "object" &&
@@ -286,7 +309,7 @@ export function wrapOpenAI<T extends object>(
   client: T,
   options: IntegrationOptions = {},
 ): T {
-  return wrap(client, "openai", options);
+  return wrap(client, "openai", options, providerFromBaseURL((client as any).baseURL));
 }
 export function wrapAnthropic<T extends object>(
   client: T,

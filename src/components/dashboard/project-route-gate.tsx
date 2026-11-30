@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 
 import { api } from "convex/_generated/api";
 import { useAuthIdentity } from "@/components/auth/auth-identity";
-import { projectGateState, type ProjectGateMemory } from "@/lib/project-gate-state";
+import { projectGateState, shouldForgetLastProject, type ProjectGateMemory } from "@/lib/project-gate-state";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 
@@ -50,10 +50,13 @@ export function ProjectRouteGate({
       return;
     }
 
-    window.localStorage.removeItem(LAST_PROJECT_STORAGE_KEY);
-    window.sessionStorage.removeItem(PROJECT_ID_STORAGE_KEY);
-    return;
-  }, [auth.status, isAuthenticated, routeState, router]);
+    if (routeState.status === "no_projects" || routeState.status === "not_found") {
+      if (shouldForgetLastProject(window.localStorage.getItem(LAST_PROJECT_STORAGE_KEY), projectId, routeState.status)) {
+        window.localStorage.removeItem(LAST_PROJECT_STORAGE_KEY);
+      }
+      window.sessionStorage.removeItem(PROJECT_ID_STORAGE_KEY);
+    }
+  }, [auth.status, isAuthenticated, projectId, routeState, router]);
 
   if (auth.status === "error") {
     const returnPath =

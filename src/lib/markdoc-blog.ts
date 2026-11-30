@@ -343,10 +343,12 @@ export type BlogFaqItem = { question: string; answer: string };
 
 export function extractBlogFaqItems(body: string): BlogFaqItem[] {
   const items: BlogFaqItem[] = [];
-  const pattern = /{%\s*faq-item\s+question="([^"]*)"\s+answer="([^"]*)"\s*\/%}/g;
+  // Attribute values may contain backslash-escaped quotes, which Markdoc unescapes when rendering.
+  const pattern = /{%\s*faq-item\s+question="((?:[^"\\]|\\.)*)"\s+answer="((?:[^"\\]|\\.)*)"\s*\/%}/g;
+  const unescape = (value: string) => value.replace(/\\(.)/g, "$1");
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(body)) !== null) {
-    items.push({ question: match[1], answer: match[2] });
+    items.push({ question: unescape(match[1]), answer: unescape(match[2]) });
   }
   return items;
 }

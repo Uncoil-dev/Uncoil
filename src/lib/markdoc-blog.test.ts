@@ -203,6 +203,13 @@ test("extractBlogFaqItems reads question and answer pairs for FAQPage schema", (
   ]);
 });
 
+test("extractBlogFaqItems keeps answers that contain escaped quotes", () => {
+  const body = '{% faq-item question="Is it \\"safe\\"?" answer="A phrase like \\"what about the other one\\" has no stable meaning." /%}';
+  assert.deepEqual(extractBlogFaqItems(body), [
+    { question: 'Is it "safe"?', answer: 'A phrase like "what about the other one" has no stable meaning.' },
+  ]);
+});
+
 test("extractBlogFaqItems returns an empty list when a post has no FAQ tags", () => {
   assert.deepEqual(extractBlogFaqItems("# Heading\n\nJust a paragraph."), []);
 });

@@ -14,6 +14,15 @@ test("every comparison has a valid lastChecked date", () => {
   }
 });
 
+test("comparisons that state a vendor's license or hosting model cite a source", () => {
+  for (const c of comparisons) {
+    const text = JSON.stringify([c.oneLine, c.theirs, c.rows]);
+    if (!/licen[sc]e|open[- ]source|source-available/i.test(text)) continue;
+    expect(c.sources?.length ?? 0, c.slug).toBeGreaterThan(0);
+    for (const s of c.sources ?? []) expect(s.href, c.slug).toMatch(/^https:\/\//);
+  }
+});
+
 test("compare and switch pages quote the plans from the pricing page", () => {
   const [free, pro, team] = plans;
   const cost = switchFaq.find((f) => f.q === "What does it cost?")?.a ?? "";

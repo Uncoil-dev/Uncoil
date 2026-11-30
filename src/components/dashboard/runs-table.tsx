@@ -250,7 +250,6 @@ export function RunsTable({ projectId }: RunsTableProps) {
     setMinCost(view.minCost);
     setMinSpans(view.minSpans);
     setDays(view.days ?? "30");
-    // eslint-disable-next-line react-hooks/purity
     setStartedAtAfter(startedAtAfterForDays(view.days));
     setPageSize(view.limit);
     setPageIndex(0);

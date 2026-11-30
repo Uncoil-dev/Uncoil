@@ -17,7 +17,10 @@ export function buildAgentPrompt({ lang, region, projectId }: { lang: Quickstart
   const doctorPass = 'It must name the project under "Traces will land in" and send one test trace.';
   const traceUrl = `${UNCOIL_REGIONS[region].origin}/dashboard/${projectId}/tracing`;
 
+  const { name: regionName, hostname } = UNCOIL_REGIONS[region];
+
   return `Set up Uncoil tracing in this project. Uncoil records every model call and tool call of an AI agent so I can debug it. Follow these steps in order and stop to tell me if one fails.
+This project is in the ${regionName} region (UNCOIL_REGION=${region}, host ${hostname}). Do not point the SDK at another host.
 
 1. Look at the project first: which model SDK does it use (openai, Anthropic, LangChain or something else)? Tell me in one line.
 2. Install: ${install}

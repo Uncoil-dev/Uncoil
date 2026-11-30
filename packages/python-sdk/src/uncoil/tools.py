@@ -5,7 +5,7 @@ from typing import Any, Callable, Dict, Optional
 
 
 def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
-    from . import _client  # imported late: this module is loaded from the package itself
+    from . import _client, _payload  # imported late: this module is loaded from the package itself
 
     def record(args, kwargs, output, started, error=None):
         data = {
@@ -17,7 +17,7 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
         }
         if error is not None:
             data["errorType"] = type(error).__name__
-            data["errorMessage"] = str(error)
+            data["errorMessage"] = _payload(str(error))
         try:
             _client(client).ingest(**data)
         except Exception:

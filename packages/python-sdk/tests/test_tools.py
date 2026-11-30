@@ -100,3 +100,16 @@ def test_async_tool_exception_is_recorded_and_reraised():
     with pytest.raises(KeyError):
         asyncio.run(tools["fail"]())
     assert tool_spans(recorder)[0]["errorType"] == "KeyError"
+
+
+def test_error_message_has_secrets_redacted():
+    recorder = Recorder()
+
+    def call_api(token):
+        raise RuntimeError("401 for Authorization: Bearer abcdefghijklmnop1234567890")
+
+    tools = trace_tools({"call_api": call_api}, client=recorder)
+    with pytest.raises(RuntimeError):
+        tools["call_api"]("t")
+    message = tool_spans(recorder)[0]["errorMessage"]
+    assert "abcdefghijklmnop1234567890" not in message

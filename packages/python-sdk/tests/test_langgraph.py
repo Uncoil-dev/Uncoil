@@ -79,6 +79,26 @@ def test_error_callbacks_record_error_and_clear_state(module):
     assert span["toolName"] == "tool" and handler.runs == {}
 
 
+def test_nested_llm_error_with_empty_message_keeps_parent_and_names_the_error(module):
+    recorder = Recorder()
+    handler = module.UncoilCallbackHandler(client=recorder)
+    graph, node, llm = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    handler.on_chain_start({}, {}, run_id=graph, name="g")
+    handler.on_chain_start({}, {}, run_id=node, parent_run_id=graph, name="node")
+    handler.on_llm_start({}, ["p"], run_id=llm, parent_run_id=node)
+    handler.on_llm_error(TimeoutError(), run_id=llm)
+    handler.on_chain_error(TimeoutError(), run_id=node)
+    handler.on_chain_error(TimeoutError(), run_id=graph)
+
+    llm_span, = spans(recorder, "llm_call")
+    node_span, = spans(recorder, "agent")
+    root, = spans(recorder, "error")
+    assert llm_span["parentSpanId"] == node_span["spanId"] == str(node)
+    assert node_span["parentSpanId"] == root["spanId"] == str(graph)
+    assert llm_span["errorType"] == "TimeoutError" and llm_span["errorMessage"] == "TimeoutError"
+    assert handler.runs == {}
+
+
 def test_tool_span_records_structured_arguments_when_langchain_provides_them(module):
     recorder = Recorder()
     handler = module.UncoilCallbackHandler(client=recorder)
@@ -179,6 +199,26 @@ def test_interrupt_raised_inside_a_tool_pauses_the_step_instead_of_failing(modul
 
     assert spans(recorder, "error") == [] and all("errorType" not in s for s in recorder.sent)
     assert spans(recorder, "tool_call")[0]["metadata"]["interrupted"] is True
+
+
+def test_llm_start_finds_model_under_alternate_keys(module):
+    recorder = Recorder()
+    handler = module.UncoilCallbackHandler(client=recorder)
+    graph = uuid.uuid4()
+    handler.on_chain_start({}, {}, run_id=graph)
+    cases = [
+        dict(invocation_params={"model_name": "gpt-4o-mini"}),
+        dict(invocation_params={"model_id": "anthropic.claude-3-5-sonnet-20240620-v1:0"}),
+        dict(invocation_params={}, metadata={"ls_model_name": "gemini-1.5-pro"}),
+    ]
+    for extra in cases:
+        run = uuid.uuid4()
+        handler.on_llm_start({"name": "ChatModel"}, ["p"], run_id=run, parent_run_id=graph, **extra)
+        handler.on_llm_end({"generations": [[{"text": "ok"}]]}, run_id=run)
+    handler.on_chain_end({}, run_id=graph)
+
+    assert [s["modelId"] for s in spans(recorder, "llm_call")] == [
+        "gpt-4o-mini", "anthropic.claude-3-5-sonnet-20240620-v1:0", "gemini-1.5-pro"]
 
 
 def test_llm_end_records_served_model_and_tolerates_null_message(module):

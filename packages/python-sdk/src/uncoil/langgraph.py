@@ -45,7 +45,10 @@ class UncoilCallbackHandler(BaseCallbackHandler):
     def on_retriever_end(self, documents, *, run_id, **kwargs): self._end(run_id, [getattr(doc, "page_content", doc) for doc in documents or []])
     def on_retriever_error(self, error, *, run_id, **kwargs): self._end(run_id, error=error)
     def on_llm_start(self, serialized, prompts, *, run_id, parent_run_id=None, **kwargs):
-        model = (kwargs.get("invocation_params") or {}).get("model") or (serialized or {}).get("name") or "model"
+        params, meta = kwargs.get("invocation_params") or {}, kwargs.get("metadata") or {}
+        # Chat models name the model under different keys; LangChain also copies it to metadata as ls_model_name.
+        found = params.get("model") or params.get("model_name") or params.get("model_id") or meta.get("ls_model_name")
+        model = found if isinstance(found, str) and found else (serialized or {}).get("name") or "model"
         self._start("llm_call", model, prompts, run_id, parent_run_id, model)
     def on_chat_model_start(self, serialized, messages, *, run_id, parent_run_id=None, **kwargs): self.on_llm_start(serialized, messages, run_id=run_id, parent_run_id=parent_run_id, **kwargs)
     def on_llm_new_token(self, token, *, run_id, **kwargs):

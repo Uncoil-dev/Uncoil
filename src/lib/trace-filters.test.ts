@@ -112,6 +112,11 @@ describe("parseTraceFilters", () => {
     expect(parse("topic=x'%20OR%201=1").topic).toBeUndefined();
   });
 
+  it("trims the search text and treats a blank query as no search", () => {
+    expect(parse("q=%20%20timeout%20").query).toBe("timeout");
+    expect(parse("q=%20%20%20").query).toBeUndefined();
+  });
+
   it("keeps page and page size to whole numbers a SQL offset can hold", () => {
     expect(parse("page=2.7&pageSize=25.5")).toMatchObject({ page: 2, pageSize: 25 });
     const huge = parse("page=1e300&pageSize=1e300");

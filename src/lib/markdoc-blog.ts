@@ -364,6 +364,10 @@ function parsePost(source: string, filename: string): BlogPost {
   if (Number.isNaN(Date.parse(publishedAt))) {
     throw new Error(`${filename}: frontmatter field “publishedAt” must be an ISO date`);
   }
+  const updatedAt = optionalString(data, "updatedAt");
+  if (updatedAt !== undefined && Number.isNaN(Date.parse(updatedAt))) {
+    throw new Error(`${filename}: frontmatter field “updatedAt” must be an ISO date`);
+  }
   if (data.draft !== undefined && typeof data.draft !== "boolean") {
     throw new Error(`${filename}: frontmatter field “draft” must be a boolean`);
   }
@@ -388,7 +392,7 @@ function parsePost(source: string, filename: string): BlogPost {
     slug,
     excerpt,
     publishedAt: new Date(publishedAt).toISOString(),
-    updatedAt: optionalString(data, "updatedAt"),
+    updatedAt: updatedAt && new Date(updatedAt).toISOString(),
     author,
     draft: data.draft === true,
     categories: stringArray(data, "categories", filename),

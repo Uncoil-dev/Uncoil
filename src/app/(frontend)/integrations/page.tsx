@@ -22,7 +22,8 @@ const faqs = [
 const integrations: Integration[] = [
   { name: "OpenTelemetry (OTLP)", description: "Ingest spans through the standard OTLP HTTP JSON protocol. Any OTel-instrumented library or exporter works out of the box.", badge: "Native", category: "Tracing" },
   { name: "OpenLLMetry", description: "Drop-in LLM observability instrumentation for OpenAI, Anthropic, Cohere, and more.", badge: "Compatible", category: "Tracing" },
-  { name: "LangChain", description: "Trace LangChain agents, chains, and tool calls through the built-in OTel callback handler.", category: "Frameworks" },
+  { name: "LangChain", description: "Trace LangChain agents, chains, and tool calls through the Python SDK callback handler, which `init()` registers automatically.", category: "Frameworks" },
+  { name: "LangGraph", description: "Trace LangGraph graph runs, node steps and tool calls through the Python or TypeScript SDK.", category: "Frameworks" },
   { name: "CrewAI", description: "Monitor CrewAI multi-agent workflows through Python SDK instrumentation.", category: "Frameworks" },
   { name: "LlamaIndex", description: "Trace LlamaIndex queries, retrieval and agent steps through Python SDK instrumentation.", category: "Frameworks" },
   { name: "Mastra", description: "Trace Mastra agents and workflows through the TypeScript SDK or OpenTelemetry.", category: "Frameworks" },
@@ -37,7 +38,7 @@ const integrations: Integration[] = [
   { name: "Redis", description: "Track cache hits, misses, and rate-limiter state as spans in the agent pipeline.", category: "Infrastructure" },
   { name: "Slack", description: "Route alerts and failed-trace notifications into Slack channels through webhooks.", category: "Alerts" },
   { name: "Microsoft Teams", description: "Route alerts and failed-trace notifications into a Teams channel through an incoming webhook or Power Automate flow.", category: "Alerts" },
-  { name: "PagerDuty", description: "Escalate high-severity agent failures into the on-call workflow.", category: "Alerts" },
+  { name: "Discord", description: "Route alerts and failed-trace notifications into a Discord channel through a webhook.", category: "Alerts" },
   { name: "Webhooks", description: "Send spans, alerts, cost thresholds, and orchestration events to any HTTP endpoint.", category: "Alerts" },
   { name: "Codex", description: "Send every Codex turn to Uncoil as a trace, with tool calls, errors and token use, through a hook-based plugin.", category: "Agent tooling" },
   { name: "OpenCode", description: "Send every OpenCode reply and its tool calls to Uncoil as a trace through a single-file plugin.", category: "Agent tooling" },

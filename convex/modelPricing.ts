@@ -54,12 +54,13 @@ export function costFromTokens(price: ModelPrice, inputTokens: number, outputTok
 }
 
 /**
- * The cost to store for a step. A cost the SDK reported always wins; the project's own prices only fill the gap
+ * The cost to store for a step. A positive cost the SDK reported always wins; the project's own prices only fill the gap
  * when the step has none (or zero) and has token counts.
  */
 export function resolveCostUsd(reported: number | undefined, modelId: string | undefined, inputTokens: number, outputTokens: number, prices: ModelPrice[] | undefined) {
   if (typeof reported === "number" && Number.isFinite(reported) && reported > 0) return reported;
-  if (!(inputTokens > 0 || outputTokens > 0)) return reported ?? 0;
+  const fallback = typeof reported === "number" && Number.isFinite(reported) && reported > 0 ? reported : 0;
+  if (!(inputTokens > 0 || outputTokens > 0)) return fallback;
   const price = findPrice(modelId, prices);
-  return price ? costFromTokens(price, inputTokens, outputTokens) : (reported ?? 0);
+  return price ? costFromTokens(price, inputTokens, outputTokens) : fallback;
 }

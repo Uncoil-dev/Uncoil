@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { FAQS } from "@/components/marketing/home/faq";
+import { BACKUP_DAYS } from "./data-locations";
 import { CLASSIC_HOME_PATH, HOME_DESIGN, usesOverlayNav } from "./homepage";
 
 describe("homepage nav layout", () => {
@@ -20,5 +22,12 @@ describe("homepage switch", () => {
     const page = readFileSync(new URL("../app/(frontend)/page.tsx", import.meta.url), "utf8");
     const imports = [...page.matchAll(/^import .* from "@\/components\/marketing\/(home\/home-page|landing\/landing-page)";$/gm)].map((m) => m[1]);
     expect(imports).toEqual([HOME_DESIGN === "classic" ? "landing/landing-page" : "home/home-page"]);
+  });
+});
+
+describe("homepage FAQ", () => {
+  it("says backups outlive a project deletion for the backup window", () => {
+    const answer = FAQS.find(([q]) => q === "Can I export or delete my data?")?.[1] ?? "";
+    expect(answer).toContain(`Encrypted backups roll off within ${BACKUP_DAYS} days`);
   });
 });

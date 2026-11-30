@@ -11,7 +11,7 @@
 export const PRICES_CHECKED = "2026-10-17";
 export const PRICES_CHECKED_LABEL = "17 October 2026";
 export const PRICE_SOURCE_NOTE =
-  "Prices are public list prices in US dollars per million tokens, last checked on 17 October 2026. Providers change them often, so confirm on the provider page before you plan a budget.";
+  `Prices are public list prices in US dollars per million tokens, last checked on ${PRICES_CHECKED_LABEL}. Providers change them often, so confirm on the provider page before you plan a budget.`;
 
 export type Provider = "OpenAI" | "Anthropic" | "Google" | "Meta" | "Mistral" | "DeepSeek" | "xAI";
 
@@ -54,10 +54,12 @@ export const models: readonly Model[] = [
   { id: "o3", name: "o3", provider: "OpenAI", family: "openai", input: 2, output: 8, cached: 0.5, context: 200000, maxOutput: 100000 },
   { id: "o4-mini", name: "o4-mini", provider: "OpenAI", family: "openai", input: 1.1, output: 4.4, cached: 0.275, context: 200000, maxOutput: 100000 },
   // Anthropic
+  { id: "claude-fable-5-2", name: "Claude Fable 5.2", provider: "Anthropic", family: "claude", input: 8, output: 40, cached: 0.2, context: 1000000, maxOutput: 128000 },
   { id: "claude-fable-5-1", name: "Claude Fable 5.1", provider: "Anthropic", family: "claude", input: 10, output: 50, cached: 0.25, context: 1000000, maxOutput: 128000 },
   { id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: "Anthropic", family: "claude", input: 4, output: 20, cached: 0.2, context: 1000000, maxOutput: 128000 },
   { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", provider: "Anthropic", family: "claude", input: 2, output: 10, cached: 0.1, context: 1000000, maxOutput: 128000 },
   { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", provider: "Anthropic", family: "claude", input: 0.1, output: 0.5, cached: 0.01, context: 1000000, maxOutput: 128000 },
+  { id: "claude-opus-4-8", name: "Claude Opus 4.8", provider: "Anthropic", family: "claude", input: 5, output: 25, cached: 0.5, context: 1000000 },
   { id: "claude-opus-4-7", name: "Claude Opus 4.7", provider: "Anthropic", family: "claude", input: 5, output: 25, cached: 0.5, context: 1000000, maxOutput: 128000 },
   { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", provider: "Anthropic", family: "claude", input: 3, output: 15, cached: 0.3, context: 1000000, maxOutput: 128000 },
   { id: "claude-haiku-4-5", name: "Claude Haiku 4.5", provider: "Anthropic", family: "claude", input: 1, output: 5, cached: 0.1, context: 200000, maxOutput: 64000 },

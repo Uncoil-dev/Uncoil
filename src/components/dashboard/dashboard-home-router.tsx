@@ -9,6 +9,9 @@ import { NoProjectStart } from "@/components/dashboard/no-project-start";
 import { api } from "convex/_generated/api";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
+import { resolveHomeProject } from "@/lib/project-gate-state";
+
+import { readLocalStorage, removeLocalStorage, writeLocalStorage } from "@/lib/safe-storage";
 
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
 
@@ -26,15 +29,17 @@ export function DashboardHomeRouter() {
       router.replace(`/sign-in?redirect_url=${encodeURIComponent("/dashboard")}`);
       return;
     }
-    if (!projects?.length) return;
+    if (!projects) return;
 
-    const storedProjectId = window.localStorage.getItem(LAST_PROJECT_STORAGE_KEY);
-    const project =
-      projects.find((candidate) => candidate._id === storedProjectId) ??
-      projects[0];
+    const { projectId, forgetStored } = resolveHomeProject(
+      projects.map((project) => project._id),
+      readLocalStorage(LAST_PROJECT_STORAGE_KEY),
+    );
+    if (forgetStored) removeLocalStorage(LAST_PROJECT_STORAGE_KEY);
+    if (!projectId) return;
 
-    window.localStorage.setItem(LAST_PROJECT_STORAGE_KEY, project._id);
-    router.replace(`/dashboard/${project._id}/tracing`);
+    writeLocalStorage(LAST_PROJECT_STORAGE_KEY, projectId);
+    router.replace(`/dashboard/${projectId}/tracing`);
   }, [auth.status, projects, router]);
 
   if (auth.status === "error") {

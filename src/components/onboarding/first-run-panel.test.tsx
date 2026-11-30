@@ -42,4 +42,10 @@ describe("FirstRunPanel", () => {
     const html = renderToStaticMarkup(createElement(FirstRunPanel, { projectName: "demo", projectId: "p1", keyDisplay: "k", elapsed: 5, run: null, probeState: "failed" }));
     expect(html).toContain('href="/docs/troubleshooting"');
   });
+
+  it("after a passing test span, tells people the SDK reads .env only from the folder the agent starts in", () => {
+    const html = renderToStaticMarkup(createElement(FirstRunPanel, { projectName: "demo", projectId: "p1", keyDisplay: "k", elapsed: 90, run: null, probeState: "accepted" }));
+    expect(html).toContain("from the folder that holds your .env file");
+    expect(html).toContain("UNCOIL_API_KEY");
+  });
 });

@@ -33,7 +33,7 @@ export function hintFor(elapsed: number, probeState: ProbeState) {
   if (probeState === "failed") return FAILED_PROBE_HINT;
   if (elapsed < 20) return null;
   if (elapsed < 60) return "Run your agent once now. A single run is enough.";
-  if (probeState === "accepted") return "Your key and our servers work. Check that your agent loads the .env file before it starts.";
+  if (probeState === "accepted") return "Your key and our servers work. Start your agent from the folder that holds your .env file, or set UNCOIL_API_KEY in its environment.";
   return "Still quiet. Open “Not seeing anything?” below and send a test span to find out which side is stuck.";
 }
 

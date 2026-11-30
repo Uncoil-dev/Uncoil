@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
+import { parsePageIndexParam, startedAtAfterForDays } from "@/lib/runs-url-params";
 import {
   Table,
   TableBody,
@@ -67,7 +68,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
   const [minCost, setMinCost] = useState(() => searchParams.get("minCost") ?? "");
   const [minSpans, setMinSpans] = useState(() => searchParams.get("minSpans") ?? "");
   const [days, setDays] = useState(() => searchParams.get("days") ?? "30");
-  const [startedAtAfter, setStartedAtAfter] = useState(() => new Date(Date.now() - Math.max(1, Number(searchParams.get("days") ?? "30")) * 86400000).toISOString());
+  const [startedAtAfter, setStartedAtAfter] = useState(() => startedAtAfterForDays(searchParams.get("days")));
   const [selectedRunIds, setSelectedRunIds] = useState<Set<string>>(new Set());
 
   // Adapts the FilterBuilder's generic condition list onto the individual
@@ -109,7 +110,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
     });
   }
   const initialPageSize = [10, 25, 50].includes(Number(searchParams.get("limit"))) ? Number(searchParams.get("limit")) : 10;
-  const initialPageIndex = Math.max(0, Number(searchParams.get("page") || "1") - 1);
+  const initialPageIndex = parsePageIndexParam(searchParams.get("page"));
   const [pageSize, setPageSize] = useState(initialPageSize);
   const [pageIndex, setPageIndex] = useState(initialPageIndex);
   const [pendingNextPage, setPendingNextPage] = useState(false);
@@ -249,7 +250,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
     setMinSpans(view.minSpans);
     setDays(view.days ?? "30");
     // eslint-disable-next-line react-hooks/purity
-    setStartedAtAfter(new Date(Date.now() - Math.max(1, Number(view.days ?? "30")) * 86400000).toISOString());
+    setStartedAtAfter(startedAtAfterForDays(view.days));
     setPageSize(view.limit);
     setPageIndex(0);
     updateQuery({ q: view.q, status: view.status, sort: view.sort, model: view.model, session: view.session, environment: view.environment, release: view.release, minCost: view.minCost, minSpans: view.minSpans, days: view.days ?? "30", page: 1, limit: view.limit });

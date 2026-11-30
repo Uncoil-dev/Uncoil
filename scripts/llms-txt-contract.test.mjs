@@ -64,3 +64,14 @@ test("llms.txt says every docs page has a Markdown copy", async () => {
   const source = await readFile(LLMS_PATH, "utf8");
   assert.ok(source.includes(`${CANONICAL_ORIGIN}/docs/<slug>.md`), "llms.txt should describe the /docs/<slug>.md Markdown copies");
 });
+
+test("llms.txt only describes integration statuses the integrations page shows", async () => {
+  const source = await readFile(LLMS_PATH, "utf8");
+  const page = await readFile(new URL("../src/app/(frontend)/integrations/page.tsx", import.meta.url), "utf8");
+  const line = source.split("\n").find((entry) => entry.includes(`(${CANONICAL_ORIGIN}/integrations)`));
+  assert.ok(line, "llms.txt should link the integrations directory");
+  const shown = new Set([...page.matchAll(/badge: "([^"]+)"/g)].map((match) => match[1].toLowerCase()));
+  for (const status of ["planned", "beta", "coming soon"]) {
+    if (line.toLowerCase().includes(status)) assert.ok(shown.has(status), `llms.txt mentions "${status}" integrations but the page shows no such badge`);
+  }
+});

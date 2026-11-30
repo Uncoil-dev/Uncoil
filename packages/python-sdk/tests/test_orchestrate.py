@@ -244,6 +244,21 @@ class TestUncoilClient:
             )
 
     @patch(MOCK_TARGET)
+    def test_orchestrate_typed_error_when_no_attempt_ran(self, mock_http):
+        mock_http.return_value = MagicMock(status_code=202)
+        client = UncoilClient(api_key="test-key")
+        policy = RuntimePolicy(fallback_chain=["gpt-4o"], max_attempts=-1)
+        with pytest.raises(uncoil.UncoilError) as exc:
+            client.orchestrate(
+                input_data={"prompt": "hello"},
+                policy=policy,
+                call=lambda model, token: "ok",
+                model="gpt-4o",
+            )
+        assert exc.value.code == "fallbacks_exhausted"
+        assert "retry policy" in exc.value.hint
+
+    @patch(MOCK_TARGET)
     def test_orchestrate_passes_cancellation_token(self, mock_http):
         mock_http.return_value = MagicMock(status_code=202)
         client = UncoilClient(api_key="test-key")

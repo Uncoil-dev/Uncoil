@@ -282,7 +282,7 @@ describe("orchestrate: terminal failure", () => {
     expect(callFn).toHaveBeenCalledTimes(2);
   });
 
-  it("wraps non-Error throws", async () => {
+  it("throws a typed error with a hint when a non-Error was thrown", async () => {
     const client = makeClient();
     const callFn = vi.fn().mockRejectedValue("string error");
 
@@ -292,7 +292,11 @@ describe("orchestrate: terminal failure", () => {
         policy: makePolicy({ enforcementMode: "enforce" }),
         call: callFn,
       })
-    ).rejects.toThrow("All fallback models exhausted");
+    ).rejects.toMatchObject({
+      name: "UncoilError",
+      code: "fallbacks_exhausted",
+      hint: expect.stringContaining("retry policy"),
+    });
   });
 });
 

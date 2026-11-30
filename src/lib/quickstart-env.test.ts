@@ -10,4 +10,11 @@ describe("keyEnvLines", () => {
   it("writes the same values as PowerShell environment variables", () => {
     expect(keyEnvLines("uncoil_sk_live_us_abc", "us").powershell).toBe('$env:UNCOIL_API_KEY="uncoil_sk_live_us_abc"\n$env:UNCOIL_REGION="us"');
   });
+
+  it("trims whitespace and drops values with quotes or line breaks", () => {
+    expect(keyEnvLines("  uncoil_sk_live_eu_abc \n".trimEnd(), "eu").dotenv).toBe("UNCOIL_API_KEY=uncoil_sk_live_eu_abc\nUNCOIL_REGION=eu");
+    const bad = keyEnvLines('abc"; rm -rf ~', "eu\nX=1");
+    expect(bad.dotenv).toBe("UNCOIL_API_KEY=\nUNCOIL_REGION=");
+    expect(bad.powershell).toBe('$env:UNCOIL_API_KEY=""\n$env:UNCOIL_REGION=""');
+  });
 });

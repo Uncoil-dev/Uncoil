@@ -6,7 +6,7 @@ import { ORG_PROFILES } from "@/lib/about";
 
 export const metadata = pageMetadata({
   title: "About the AI agent observability platform",
-  description: "Uncoil at uncoil.dev is an observability and evaluation platform for AI agents: traces, tool calls, cost, alerts and release checks. Find our SDKs, code and docs here.",
+  description: "Uncoil at uncoil.dev is an observability and evaluation platform for AI agents: traces, tool calls, cost, alerts and release checks. Find our SDKs and docs.",
   path: "/about",
 });
 

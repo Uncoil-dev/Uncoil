@@ -4,7 +4,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { noEvaluatorsCache } from "@/lib/ingest-cache";
-import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
+import { recordRunSummary, recordSessionSummary, storeSpanRow, type SpanEvent } from "@/lib/span-pipeline";
 import { getUncoilRegion } from "@/lib/regions";
 import { runRetention } from "@/lib/retention-job";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
@@ -26,8 +26,13 @@ export const processSpan = inngest.createFunction(
 
     // /api/ingest stores spans itself before acknowledging them; only older queued events still need storing here.
     if (!span.persisted) {
-      await step.run("persist-span", async () => {
-        await persistSpan(span as SpanEvent);
+      // Separate steps: a retry after a Convex failure must not write the ClickHouse row again or add the span's cost to the run twice.
+      await step.run("store-span-row", async () => {
+        await storeSpanRow(span as SpanEvent);
+      });
+      const run = await step.run("record-run-summary", async () => recordRunSummary(span as SpanEvent));
+      await step.run("record-session-summary", async () => {
+        await recordSessionSummary(span as SpanEvent, run.created);
       });
     }
 

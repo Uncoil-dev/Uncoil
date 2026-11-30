@@ -5,7 +5,7 @@ import { useMutation } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { Badge } from "@/components/ui/badge";
-import { formatRelativeTime } from "@/lib/utils";
+import { formatAlertType, formatRelativeTime } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -82,7 +82,7 @@ export function AlertsList({ projectId }: AlertsListProps) {
                   "rounded-none border-0 px-0 font-mono text-[10px]",
                   alert.type === "cost_exceeded" ? "text-amber-500" : "text-red-600"
                 )}>
-                  {alert.type.replace("_", " ").toUpperCase()}
+                  {formatAlertType(alert.type).toUpperCase()}
                 </Badge>
                 <span className="text-[10px] text-black/55 font-mono">
                   {formatRelativeTime(alert.triggeredAt)}

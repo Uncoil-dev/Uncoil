@@ -68,6 +68,12 @@ test("formatCost: precision depends on magnitude", () => {
   assert.equal(formatCost(1_000_000), "$1000000.00");
 });
 
+test("formatCost: a nonzero cost below the display precision is not shown as zero", () => {
+  assert.equal(formatCost(0.000004), "<$0.00001");
+  assert.equal(formatCost(0.00004), "$0.00004");
+  assert.equal(formatCost(0.000005), "$0.00001");
+});
+
 test("compactNumber: small, zero, negative and large values", () => {
   assert.equal(compactNumber(0), "0");
   assert.equal(compactNumber(null), "0");

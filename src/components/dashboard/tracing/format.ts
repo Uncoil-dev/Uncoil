@@ -12,6 +12,7 @@ export function formatDuration(ms: number | null | undefined) {
 export function formatCost(usd: number | null | undefined) {
   const value = Number(usd ?? 0);
   if (!value) return "$0";
+  if (value > 0 && value < 0.000005) return "<$0.00001";
   if (value < 0.01) return `$${value.toFixed(5)}`;
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }

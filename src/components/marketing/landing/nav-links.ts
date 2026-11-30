@@ -37,7 +37,6 @@ export const NAV_MENUS = {
       ["Python SDK", "Instrument with a decorator", "/docs/python"],
       ["API reference", "Ingest from custom runtimes", "/docs/api"],
       ["Integrations", "LlamaIndex, AutoGen, Mastra and more", "/integrations"],
-      ["Glossary", "Agent tracing terms, explained", "/glossary"],
     ],
   },
   Company: {

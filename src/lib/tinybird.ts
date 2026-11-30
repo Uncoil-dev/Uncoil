@@ -69,6 +69,12 @@ export function sqlString(value: string) {
   return value.replace(/\\/g, "\\\\").replace(/'/g, "''");
 }
 
+/** Whole number of days clamped to 1..maxDays; non-finite input falls back to the default. */
+export function clampDays(days: number, fallback = 30, maxDays = 365) {
+  const whole = Number.isFinite(days) ? Math.floor(days) : fallback;
+  return Math.min(Math.max(whole, 1), maxDays);
+}
+
 /**
  * Ingest a single span row into the ClickHouse `spans` table.
  */
@@ -163,14 +169,15 @@ export async function getSpansForRun(runId: string, projectId: string) {
  * Aggregate cost per day for a project.
  */
 export async function getDailyCosts(projectId: string, days = 30) {
+  const safeDays = clampDays(days);
   const sql = `
     SELECT
       toDate(createdAt) AS day,
       sum(costUsd)      AS totalCostUsd,
       count()           AS spanCount
     FROM spans
-    WHERE projectId = '${projectId}'
-      AND createdAt >= now() - INTERVAL ${days} DAY
+    WHERE projectId = '${sqlString(projectId)}'
+      AND createdAt >= now() - INTERVAL ${safeDays} DAY
     GROUP BY day
     ORDER BY day ASC
   `;
@@ -187,6 +194,7 @@ export async function getDailyCosts(projectId: string, days = 30) {
  * Get per-model cost breakdown for a project.
  */
 export async function getCostByModel(projectId: string, days = 30) {
+  const safeDays = clampDays(days);
   const sql = `
     SELECT
       modelId,
@@ -199,9 +207,9 @@ export async function getCostByModel(projectId: string, days = 30) {
       quantile(0.95)(latencyMs) AS p95LatencyMs,
       quantile(0.99)(latencyMs) AS p99LatencyMs
     FROM spans
-    WHERE projectId = '${projectId}'
+    WHERE projectId = '${sqlString(projectId)}'
       AND spanType = 'llm_call'
-      AND createdAt >= now() - INTERVAL ${days} DAY
+      AND createdAt >= now() - INTERVAL ${safeDays} DAY
     GROUP BY modelId
     ORDER BY totalCostUsd DESC
   `;
@@ -218,6 +226,7 @@ export async function getCostByModel(projectId: string, days = 30) {
  * Get per-tool cost and latency breakdown for a project.
  */
 export async function getCostByTool(projectId: string, days = 30) {
+  const safeDays = clampDays(days);
   const sql = `
     SELECT
       toolName,
@@ -225,9 +234,9 @@ export async function getCostByTool(projectId: string, days = 30) {
       count()        AS spanCount,
       avg(latencyMs) AS avgLatencyMs
     FROM spans
-    WHERE projectId = '${projectId}'
+    WHERE projectId = '${sqlString(projectId)}'
       AND toolName != ''
-      AND createdAt >= now() - INTERVAL ${days} DAY
+      AND createdAt >= now() - INTERVAL ${safeDays} DAY
     GROUP BY toolName
     ORDER BY totalCostUsd DESC
     LIMIT 10
@@ -243,6 +252,7 @@ export async function getCostByTool(projectId: string, days = 30) {
 
 /** Get cost, token, and latency breakdown per end-user identifier. */
 export async function getCostByUser(projectId: string, days = 30) {
+  const safeDays = clampDays(days);
   const sql = `
     SELECT
       endUserId,
@@ -251,9 +261,9 @@ export async function getCostByUser(projectId: string, days = 30) {
       count() AS spanCount,
       avg(latencyMs) AS avgLatencyMs
     FROM spans
-    WHERE projectId = '${projectId}'
+    WHERE projectId = '${sqlString(projectId)}'
       AND endUserId != ''
-      AND createdAt >= now() - INTERVAL ${days} DAY
+      AND createdAt >= now() - INTERVAL ${safeDays} DAY
     GROUP BY endUserId
     ORDER BY totalCostUsd DESC
     LIMIT 20
@@ -895,6 +905,7 @@ export async function traceFilterOptions(projectId: string, fromMs: number, toMs
  * Returns calls retried, calls fell back, calls blocked, and estimated cost savings.
  */
 export async function getOrchestrationSavings(projectId: string, days = 30) {
+  const safeDays = clampDays(days);
   const sql = `
     SELECT
       countIf(
@@ -918,8 +929,8 @@ export async function getOrchestrationSavings(projectId: string, days = 30) {
           AND spanType = 'llm_call'
       ) AS primaryCostUsd
     FROM spans
-    WHERE projectId = '${projectId}'
-      AND createdAt >= now() - INTERVAL ${days} DAY
+    WHERE projectId = '${sqlString(projectId)}'
+      AND createdAt >= now() - INTERVAL ${safeDays} DAY
       AND JSONHas(metadata, 'orchestrationAttempt')
   `;
   const res = await analyticsSql(sql);

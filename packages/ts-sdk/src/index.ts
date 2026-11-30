@@ -397,7 +397,7 @@ export class UncoilClient {
   }
 
   /** Tell the app about a problem once per kind: through `onError` if given, otherwise as a console warning. */
-  private report(error: UncoilError) {
+  report(error: UncoilError) {
     if (this.warned.has(error.code)) return;
     this.warned.add(error.code);
     if (this.onError) {
@@ -773,7 +773,7 @@ export class Step {
   metadata: Record<string, any>;
   fields: Partial<Pick<SpanData, 'modelId' | 'inputTokens' | 'outputTokens' | 'costUsd'>> = {};
 
-  constructor(readonly name: string, readonly type: StepType, readonly input?: unknown, metadata?: Record<string, any>) {
+  constructor(readonly name: string, readonly type: StepType, readonly input?: unknown, metadata?: Record<string, any>, private readonly report?: (error: UncoilError) => void) {
     this.metadata = { ...(metadata ?? {}) };
   }
 
@@ -785,9 +785,12 @@ export class Step {
   /** Record what the step measured; anything not listed goes into metadata. */
   set({ model, inputTokens, outputTokens, costUsd, ...metadata }: { model?: string; inputTokens?: number; outputTokens?: number; costUsd?: number; [key: string]: any }) {
     if (model !== undefined) this.fields.modelId = model;
-    if (inputTokens !== undefined) this.fields.inputTokens = inputTokens;
-    if (outputTokens !== undefined) this.fields.outputTokens = outputTokens;
-    if (costUsd !== undefined) this.fields.costUsd = costUsd;
+    const measured = { inputTokens, outputTokens, costUsd };
+    for (const [key, value] of Object.entries(measured) as [keyof typeof measured, number | undefined][]) {
+      if (value === undefined) continue;
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) this.fields[key] = value;
+      else this.report?.(new UncoilError("bad_number", `step.set ignored ${key}=${String(value)} on "${this.name}"; the server only accepts finite numbers of at least 0.`, "Pass a finite, non-negative number, or leave the field out."));
+    }
     Object.assign(this.metadata, metadata);
     return this;
   }
@@ -817,12 +820,12 @@ export function defaultClient() {
  *     const docs = await span("search-docs", (step) => search(query), { type: "tool", input: query });
  */
 export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, options: StepOptions = {}): Promise<T> {
-  const step = new Step(name, options.type ?? 'span', options.input, options.metadata);
   const parent = stepContext.getStore();
+  const client = options.client ?? parent?.client ?? defaultClient();
+  const step = new Step(name, options.type ?? 'span', options.input, options.metadata, (error) => client.report(error));
   const inheritedRun = options.runId || parent?.runId || currentRunId();
   const runId = inheritedRun === "unknown" ? createId() : inheritedRun;
   const started = Date.now();
-  const client = options.client ?? parent?.client ?? defaultClient();
   const finish = (error?: unknown) => {
     const failed = error !== undefined;
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);

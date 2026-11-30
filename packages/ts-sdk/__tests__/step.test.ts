@@ -32,6 +32,21 @@ describe("Step.set", () => {
     expect(s.metadata).not.toHaveProperty("costUsd");
   });
 
+  it("drops non-finite or negative numbers, reports bad_number once, and still sends the span", async () => {
+    const errors: string[] = [];
+    const c = new UncoilClient({ apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", onError: (e) => errors.push(e.code) });
+    await span("chat", (step) => {
+      step.set({ inputTokens: NaN, outputTokens: 0, costUsd: -1 });
+      step.set({ inputTokens: Infinity });
+    }, { type: "llm", client: c });
+    await flush();
+    const s = sentStep("chat");
+    expect(s).toMatchObject({ outputTokens: 0 });
+    expect(s).not.toHaveProperty("inputTokens");
+    expect(s.costUsd).toBe(0);
+    expect(errors).toEqual(["bad_number"]);
+  });
+
   it("keeps earlier values when a later call passes undefined", async () => {
     await span("chat", (step) => {
       step.set({ model: "claude-test", inputTokens: 12, outputTokens: 4, costUsd: 0.25 });

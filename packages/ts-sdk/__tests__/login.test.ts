@@ -119,6 +119,18 @@ describe("login flow", () => {
     const { result } = await run(tmp(), { now: () => Date.now() + 1_000_000 });
     expect(result.message).toBe("Timed out waiting for the browser. Run the command again with --no-browser and open the printed address yourself.");
   });
+  it("waits for the Retry-After time when polling is rate limited", async () => {
+    let polls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/api/cli/login/start")) return Response.json({ deviceCode: "d".repeat(43), userCode: "BCDF-GHJK", verificationUrl: "https://eu.cloud.uncoil.dev/cli/login?code=BCDF-GHJK", expiresAt: Date.now() + 600_000, interval: 2 });
+      polls++;
+      if (polls === 1) return Response.json({ error: "Polling too fast" }, { status: 429, headers: { "Retry-After": "10" } });
+      return Response.json({ status: "denied" });
+    }));
+    const waits: number[] = [];
+    await run(tmp(), { sleep: async (ms: number) => { waits.push(ms); } });
+    expect(waits).toEqual([2000, 10_000]);
+  });
   it("prints JSON events with --json", async () => {
     server("approved");
     const { lines } = await run(tmp(), { json: true });

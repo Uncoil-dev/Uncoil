@@ -112,7 +112,14 @@ async function post(url: string, body: unknown) {
   const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
   let data: any = null;
   try { data = await response.json(); } catch { /* not JSON */ }
-  return { status: response.status, data };
+  return { status: response.status, data, retryAfterMs: parseRetryAfterMs(response.headers.get("Retry-After")) };
+}
+
+/** Seconds from a Retry-After header as milliseconds, or undefined when absent or not a non-negative number. */
+function parseRetryAfterMs(value: string | null): number | undefined {
+  if (value === null || value.trim() === "") return undefined;
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
 }
 
 /** Browser sign-in for the terminal. Never prints or logs the key; it is written only to the env file. */
@@ -150,7 +157,7 @@ export async function runLogin(options: LoginOptions = {}): Promise<LoginResult>
     await sleep(waitMs);
     let polled;
     try { polled = await post(`${host}/api/cli/login/poll`, { deviceCode }); } catch { continue; }
-    if (polled.status === 429) { waitMs = Math.min(waitMs * 2, 15_000); continue; }
+    if (polled.status === 429) { waitMs = Math.min(polled.retryAfterMs ?? waitMs * 2, 15_000); continue; }
     waitMs = interval;
     const status = polled.data?.status;
     if (status === "pending") continue;

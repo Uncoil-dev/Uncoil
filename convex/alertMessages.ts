@@ -60,3 +60,8 @@ export function webhookPayload(info: Info) {
 export function budgetSlackPayload(level: "warning" | "over", heading: string, message: string) {
   return { text: `${level === "over" ? ":rotating_light:" : ":warning:"} *${heading}*\n${slackEscape(message)}` };
 }
+
+/** Base address for links in outgoing messages: the configured site with spaces and trailing slashes removed, or the canonical host. */
+export function siteBase(configured: string | undefined) {
+  return (configured ?? "").trim().replace(/\/+$/, "") || "https://www.uncoil.dev";
+}

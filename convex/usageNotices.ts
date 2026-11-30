@@ -6,6 +6,7 @@ import { escapeHtml, sendEmail } from "./notify";
 import { monthKey, shouldWarnAboutUsage, usageLevel } from "../src/lib/plan-limits";
 import { trialLine } from "../src/lib/checkout-trial";
 import { planById } from "../src/lib/pricing-plans";
+import { siteBase } from "./alertMessages";
 
 const RUN_SCAN_LIMIT = 20_000;
 
@@ -58,7 +59,7 @@ export const markPaused = internalMutation({
   },
 });
 
-const SITE = process.env.SITE_URL || "https://www.uncoil.dev";
+const SITE = siteBase(process.env.SITE_URL);
 
 /** The 80% email. Upgrade links go to the project's billing page, so the upgrade lands on the right project. */
 export function usageWarningEmail(item: { name: string; projectId: string; spans: number }) {

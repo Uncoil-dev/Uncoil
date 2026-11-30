@@ -5,7 +5,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
 import { escapeHtml, postJson, sendEmail, type DeliveryResult } from "./notify";
-import { slackPayload, webhookPayload, type AlertEvent } from "./alertMessages";
+import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { describeBreach, metricAt, metricSeries } from "./alertMetrics";
 
@@ -16,7 +16,7 @@ const metricValidator = v.union(
   v.literal("minutes_without_runs"),
 );
 
-const SITE = process.env.SITE_URL || "https://www.uncoil.dev";
+const SITE = siteBase(process.env.SITE_URL);
 const MAX_DELIVERIES_PER_RULE = 20;
 const MAX_RULES_PER_PROJECT = 25;
 const MAX_RUNS_SCANNED = 2000;

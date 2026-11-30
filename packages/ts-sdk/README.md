@@ -128,10 +128,18 @@ avoid sending anything else you would not want stored.
 
 ## Feedback and evaluation scores
 
-Pass `projectId` when constructing the client to attach end-user feedback and typed scores to traces:
+Pass `projectId` when constructing the client to attach end-user feedback and typed scores to traces. Without it (the client does not read `UNCOIL_PROJECT_ID` for this), `feedback` and `score` do nothing. The trace id is the run id: read it with `currentRunId()` inside the `traceAgent` function and return it to your app so the thumbs-up button can send it back later.
 
 ```typescript
+import { UncoilClient, currentRunId, traceAgent } from "@uncoil.dev/sdk";
+
+const answer = traceAgent(async (question: string) => {
+  const reply = await callModel(question);
+  return { reply, runId: currentRunId() };
+});
+
 const client = new UncoilClient({ apiKey: process.env.UNCOIL_API_KEY, projectId: "your-project-id" });
+const { runId } = await answer("How do I reset my password?");
 client.feedback(runId, true, { kind: "thumb", comment: "Helpful answer" });
 client.score(runId, "answer_quality", 0.92, { dataType: "numeric" });
 ```

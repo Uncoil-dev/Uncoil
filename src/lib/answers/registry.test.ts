@@ -71,3 +71,13 @@ test("answers do not name Tinybird as a self-hosting service", () => {
     assert.ok(!/tinybird/i.test(text), `${a.slug} mentions Tinybird`);
   }
 });
+
+test("per-step field names appear in the trace anatomy reference", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const doc = await readFile("content/docs/trace-anatomy.mdoc", "utf8");
+  const answer = answers.find((a: { slug: string }) => a.slug === "what-to-record-per-agent-step");
+  assert.ok(answer?.table);
+  for (const row of answer.table.rows) {
+    for (const field of row[1].split(", ")) assert.ok(doc.includes("`" + field + "`"), field);
+  }
+});

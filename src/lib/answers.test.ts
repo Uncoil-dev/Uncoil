@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { answers, answerFaqJsonLd } from "./answers";
+import { glossaryTerms } from "./glossary";
 
 const internalHref = /^\/[a-z0-9][a-z0-9\-/]*$/;
 
@@ -148,6 +149,29 @@ describe("trace-a-multi-agent-system", () => {
   it("links the trace anatomy docs and the handoff glossary entry", () => {
     expect(a?.link.href).toBe("/docs/trace-anatomy");
     expect(a?.related.map((l) => l.href)).toContain("/glossary/agent-handoff");
+  });
+
+  it("uses only SDK names that the package exports", async () => {
+    const sdk = await import("../../packages/ts-sdk/src/index");
+    const code = a?.code?.[0]?.text ?? "";
+    const imported = /import \{([^}]+)\} from "@uncoil\.dev\/sdk"/.exec(code)?.[1] ?? "";
+    const names = imported.split(",").map((n) => n.trim()).filter(Boolean);
+    expect(names.length).toBeGreaterThan(0);
+    for (const n of names) expect(sdk, n).toHaveProperty(n);
+  });
+});
+
+describe("trace-a-rag-pipeline", () => {
+  const a = answers.find((x) => x.slug === "trace-a-rag-pipeline");
+
+  it("links glossary entries that exist", () => {
+    expect(a).toBeDefined();
+    const glossary = [a!.link, ...a!.related].filter((l) => l.href.startsWith("/glossary/"));
+    expect(glossary.length).toBeGreaterThan(0);
+    for (const l of glossary) {
+      const slug = l.href.slice("/glossary/".length);
+      expect(glossaryTerms.some((t) => t.slug === slug), l.href).toBe(true);
+    }
   });
 
   it("uses only SDK names that the package exports", async () => {

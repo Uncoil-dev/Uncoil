@@ -86,8 +86,13 @@ export function runsToCsv(runs: RunCsvInput[]) {
   );
 }
 
+/** CSV downloads start with a UTF-8 byte order mark so Excel decodes non-ASCII text correctly. */
+export function downloadBody(body: string, type: string) {
+  return type.startsWith("text/csv") && !body.startsWith("\uFEFF") ? `\uFEFF${body}` : body;
+}
+
 export function downloadFile(name: string, body: string, type: string) {
-  const url = URL.createObjectURL(new Blob([body], { type }));
+  const url = URL.createObjectURL(new Blob([downloadBody(body, type)], { type }));
   const link = document.createElement("a");
   link.href = url;
   link.download = name;

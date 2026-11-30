@@ -158,4 +158,16 @@ describe("trace-a-multi-agent-system", () => {
     expect(names.length).toBeGreaterThan(0);
     for (const n of names) expect(sdk, n).toHaveProperty(n);
   });
+
+  it("lists the switching steps in order and links the switching pages", () => {
+    const a = answers.find((x) => x.slug === "switch-ai-agent-tracing-tools");
+    expect(a?.steps?.map((s) => s.heading)).toEqual([
+      "Run both side by side",
+      "Add init()",
+      "Compare a few runs",
+      "Remove the old setup",
+    ]);
+    const hrefs = [a?.link.href, ...(a?.related.map((r) => r.href) ?? [])];
+    expect(hrefs).toEqual(["/switch", "/docs/switching", "/integrations/opentelemetry"]);
+  });
 });

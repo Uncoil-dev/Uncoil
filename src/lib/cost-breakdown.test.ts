@@ -26,6 +26,17 @@ describe("cost breakdown helpers", () => {
     expect(stackSeries([{ bucket: at(1), model: "", costUsd: 1 }], HOUR, { from: start(1), to: start(1) }).models).toEqual(["No model"]);
   });
 
+  it("ignores missing or non-finite costs instead of poisoning totals", () => {
+    const rows = [
+      { bucket: at(1), model: "a", costUsd: 2 }, { bucket: at(1), model: "a", costUsd: Number.NaN },
+      { bucket: at(1), model: "b", costUsd: 1 }, { bucket: at(1), model: "b", costUsd: Number.POSITIVE_INFINITY },
+    ];
+    const series = stackSeries(rows, HOUR, { from: start(1), to: start(1) });
+    expect(series.models).toEqual(["a", "b"]);
+    expect(series.buckets.map((bucket) => bucket.parts)).toEqual([[2, 1]]);
+    expect(series.buckets[0].total).toBe(3);
+  });
+
   it("adds up a running total", () => expect(cumulative([1, 0, 2.5])).toEqual([1, 1, 3.5]));
 
   it("compares with the previous period only when it had spend", () => {

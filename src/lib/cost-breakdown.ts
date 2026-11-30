@@ -15,6 +15,7 @@ const bucketStart = (bucket: string) => Date.parse(bucket.includes("T") ? bucket
  */
 export function stackSeries(rows: CostSeriesRow[], bucketSeconds: number, range: { from: number; to: number }, top = 5): StackedSeries {
   const bucketMs = bucketSeconds * 1000;
+  rows = rows.map((row) => (Number.isFinite(row.costUsd) ? row : { ...row, costUsd: 0 }));
   const totals = new Map<string, number>();
   for (const row of rows) totals.set(row.model || NO_MODEL, (totals.get(row.model || NO_MODEL) ?? 0) + row.costUsd);
   const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([model]) => model);

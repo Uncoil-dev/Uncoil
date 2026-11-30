@@ -270,7 +270,7 @@ class _ClientProxy:
     def __getattr__(self, key):
         value = getattr(self._target, key)
         path = self._path + ("." if self._path else "") + key
-        allowed = ("chat.completions.create", "responses.create", "embeddings.create") if self._provider == "openai" else ("messages.create", "messages.stream", "beta.messages.create", "beta.messages.stream")
+        allowed = ("chat.completions.create", "chat.completions.parse", "responses.create", "responses.parse", "embeddings.create") if self._provider == "openai" else ("messages.create", "messages.stream", "beta.messages.create", "beta.messages.stream")
         if path in allowed and callable(value):
             def call(*args, **kwargs):
                 token = _inside_wrapped.set(True)

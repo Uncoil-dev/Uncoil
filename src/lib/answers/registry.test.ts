@@ -71,3 +71,13 @@ test("answers do not name Tinybird as a self-hosting service", () => {
     assert.ok(!/tinybird/i.test(text), `${a.slug} mentions Tinybird`);
   }
 });
+
+test("table rows have one cell per column", () => {
+  for (const a of answers) {
+    if (!a.table) continue;
+    for (const row of a.table.rows) {
+      assert.equal(row.length, a.table.columns.length, `${a.slug}: ${row[0]}`);
+      for (const cell of row) assert.ok(filled(cell), `${a.slug}: empty cell`);
+    }
+  }
+});

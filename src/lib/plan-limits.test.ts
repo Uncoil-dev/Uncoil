@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { trimOversizedSpan, dailySpanLimit, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage } from "./plan-limits.ts";
+import { readFileSync } from "node:fs";
+import { plans } from "./pricing-plans.ts";
+import { trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage } from "./plan-limits.ts";
 
 test("free stops at its limit, Pro and Team at their limit plus 10%", () => {
   assert.equal(enforcedSpanLimit("free"), 10_000);
@@ -72,4 +74,18 @@ test("usage warning is sent once a month, for Free only, from 80%", () => {
 test("limit messages and responses point to the pricing page", () => {
   assert.match(planLimitMessage(10_000), /uncoil\.dev\/pricing/);
   assert.match(planLimitMessage(550_000, "pro"), /uncoil\.dev\/pricing/);
+});
+
+test("the plans-and-limits docs table quotes the numbers the code enforces", () => {
+  const [free, pro, team] = plans;
+  const fmt = (n: number) => n.toLocaleString("en-US");
+  const doc = readFileSync(new URL("../../content/docs/plans-and-limits.mdoc", import.meta.url), "utf8");
+  const row = (label: string) => doc.split("\n").find((line) => line.startsWith(`| ${label} |`))?.split("|").slice(2, 5).map((cell) => cell.trim());
+  assert.deepEqual(row("Spans per month"), plans.map((plan) => fmt(plan.spanLimit)));
+  assert.deepEqual(row("Spans per day"), [fmt(FREE_DAILY_SPAN_LIMIT), "No daily cap", "No daily cap"]);
+  assert.deepEqual(row("Projects"), [`${FREE_MAX_PROJECTS} per account`, pro.projects, team.projects]);
+  assert.deepEqual(row("Members"), plans.map((plan) => plan.members));
+  assert.deepEqual(row("History"), plans.map((plan) => plan.retention));
+
+  assert.equal(String(FREE_MAX_PROJECTS), free.projects);
 });

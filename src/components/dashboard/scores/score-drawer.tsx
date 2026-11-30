@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { copyFeedbackLabel } from "./copy-feedback";
 import { formatScoreValue, parseScoreInput, SOURCE_TEXT, type ScoreRow } from "@/lib/score-utils";
 
 export const control = "h-7 rounded border border-[#262C35] bg-[#0E1115] px-2.5 text-xs text-[#C9CED6] hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D]";
@@ -30,7 +31,7 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
 
 export function ScorePanel({ projectId, row, onClose, onFilter, now }: { projectId: string; row: ScoreRow; onClose: () => void; onFilter: (name: string) => void; now: number }) {
   const sameTrace = useQuery(api.evaluationEngine.traceQuality, row.traceId ? { projectId: projectId as Id<"projects">, traceId: row.traceId } : "skip");
-  const [copied, setCopied] = useState(false);
+  const [copyLabel, setCopyLabel] = useState<string | null>(null);
   const others = (sameTrace?.scores ?? []).filter((score) => score._id !== row._id);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -49,7 +50,7 @@ export function ScorePanel({ projectId, row, onClose, onFilter, now }: { project
         </dl>
         <div className="flex flex-wrap gap-1.5">
           <button type="button" onClick={() => onFilter(row.name)} className={control}>Show all “{row.name.length > 24 ? `${row.name.slice(0, 23)}…` : row.name}”</button>
-          <button type="button" onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}${window.location.pathname}?id=${row._id}`); setCopied(true); setTimeout(() => setCopied(false), 1500); }} className={control}>{copied ? "Link copied" : "Copy link"}</button>
+          <button type="button" onClick={() => { void copyFeedbackLabel(`${window.location.origin}${window.location.pathname}?id=${row._id}`, "Link copied").then((label) => { setCopyLabel(label); setTimeout(() => setCopyLabel(null), 1500); }); }} className={control}>{copyLabel ?? "Copy link"}</button>
         </div>
         {row.traceId ? (
           <div>

@@ -7,7 +7,7 @@ import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
 import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
 import { StartedAt } from "./started-at";
-import { changePercent, costPerThousandTokens, cumulative, stackSeries, type StackedSeries } from "@/lib/cost-breakdown";
+import { changePercent, formatCostUsd, costPerThousandTokens, cumulative, stackSeries, type StackedSeries } from "@/lib/cost-breakdown";
 import type { CostBreakdown, CostDimension, CostGroup } from "@/lib/tinybird";
 import { SampleCosts } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -32,13 +32,7 @@ const FILTER_PARAMS = TABS.map((tab) => tab.param);
 // Tonal ramp so the only accent is yellow; the legend names every slice.
 const SLICE_COLORS = ["#F4D44D", "#E6E9EE", "#9AA3B2", "#6B7380", "#454C58", "#2C323B"];
 
-function money(value: number) {
-  if (!value) return "$0.00";
-  if (value >= 100) return `$${value.toLocaleString("en", { maximumFractionDigits: 0 })}`;
-  if (value >= 1) return `$${value.toFixed(2)}`;
-  if (value >= 0.01) return `$${value.toFixed(4)}`;
-  return `$${value.toFixed(6)}`;
-}
+const money = formatCostUsd;
 const percent = (value: number) => `${value >= 10 || value === 0 ? value.toFixed(0) : value.toFixed(1)}%`;
 
 function niceMax(value: number) {

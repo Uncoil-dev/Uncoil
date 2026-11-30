@@ -5,12 +5,12 @@ import { useMemo, useState } from "react";
 import { Plus, Trash2, Wand2 } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, type ModelPrice } from "../../../convex/modelPricing";
+import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, parsePriceInput, type ModelPrice } from "../../../convex/modelPricing";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, usd } from "./settings-kit";
 
 type Row = { pattern: string; inputPerM: string; outputPerM: string; note: string };
 const toRow = (price: ModelPrice): Row => ({ pattern: price.pattern, inputPerM: String(price.inputPerM), outputPerM: String(price.outputPerM), note: price.note ?? "" });
-const toPrice = (row: Row): ModelPrice => ({ pattern: row.pattern.trim(), inputPerM: Number(row.inputPerM), outputPerM: Number(row.outputPerM), note: row.note.trim() || undefined });
+const toPrice = (row: Row): ModelPrice => ({ pattern: row.pattern.trim(), inputPerM: parsePriceInput(row.inputPerM), outputPerM: parsePriceInput(row.outputPerM), note: row.note.trim() || undefined });
 
 /** Prices a project sets for its own models. A step that arrives with tokens but no cost is priced from this list. */
 export function UncoilModelDefinitions({ projectId }: { projectId: string }) {

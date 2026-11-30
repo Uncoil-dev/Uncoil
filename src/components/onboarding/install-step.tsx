@@ -15,7 +15,7 @@ import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft
 import { OnboardingHeader } from "@/components/onboarding/onboarding-shell";
 import { clearOneTimeApiKey, getOneTimeApiKey, secondsSinceSignup } from "@/lib/onboarding-client-state";
 import { getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
-import { latestAgentRun } from "@/lib/onboarding-runs";
+import { firstTraceProperties, latestAgentRun } from "@/lib/onboarding-runs";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
 import { setTemporaryTitle } from "@/lib/document-title";
 
@@ -75,12 +75,12 @@ export function InstallStep() {
     if (session?.user.email) {
       void fetch("/api/lifecycle/first-trace", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: session.user.email, name: session.user.name, projectId: onboardingState.projectId, runId: realFirstRun.runId }) }).catch(() => undefined);
     }
-    captureAnalytics("first_trace_received", {
-      elapsed_seconds: elapsed,
-      seconds_since_signup: secondsSinceSignup(session?.user.createdAt),
-      source: probeState === "accepted" ? "onboarding_probe" : "agent",
+    captureAnalytics("first_trace_received", firstTraceProperties({
+      elapsedSeconds: elapsed,
+      secondsSinceSignup: secondsSinceSignup(session?.user.createdAt),
+      probeAccepted: probeState === "accepted",
       region: region.id,
-    });
+    }));
   }, [elapsed, onboardingState, projectId, realFirstRun, probeState, region.id, session?.user.createdAt, session?.user.email, session?.user.name, updateProgress]);
 
   // Tell the server we reached this step, so the dashboard can send people back here.

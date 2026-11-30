@@ -27,4 +27,11 @@ describe("docs MCP server errors", () => {
     expect(json.error.code).toBe(-32601);
     expect(json.error.message).toBe("Unknown tool. Available tools: list_docs, search_docs, read_doc");
   });
+
+  it("reports a failed tool call as a tool result with isError set", async () => {
+    const { json } = await post(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "read_doc", arguments: { slug: "missing" } } }));
+    expect(json.error).toBeUndefined();
+    expect(json.result.isError).toBe(true);
+    expect(json.result.content[0].text).toContain("Unknown documentation slug");
+  });
 });

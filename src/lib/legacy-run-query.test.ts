@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import RunsPage from "@/app/(frontend)/dashboard/[projectId]/runs/page";
+import RunDetailPage from "@/app/(frontend)/dashboard/[projectId]/runs/[runId]/page";
 import { legacyRunQuery } from "./legacy-run-query";
 
 describe("legacyRunQuery", () => {
@@ -56,5 +57,21 @@ describe("old Runs page", () => {
       searchParams: Promise.resolve({ status: "failed", days: "7" }),
     }).then(() => null, (error: { digest?: string }) => error.digest?.split(";")[2]);
     expect(redirectTo).toBe("/dashboard/p1/tracing?status=error&range=7d");
+  });
+});
+
+describe("old run detail page", () => {
+  const redirectFor = (runId: string) =>
+    RunDetailPage({ params: Promise.resolve({ projectId: "p1", runId }) }).then(
+      () => null,
+      (error: { digest?: string }) => error.digest?.split(";")[2],
+    );
+
+  it("keeps an already-encoded run id encoded once", async () => {
+    expect(await redirectFor("run%2F1")).toBe("/dashboard/p1/tracing/run%2F1");
+  });
+
+  it("does not throw on a malformed percent sequence", async () => {
+    expect(await redirectFor("run%E0%A4%A")).toBe("/dashboard/p1/tracing/run%25E0%25A4%25A");
   });
 });

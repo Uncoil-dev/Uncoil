@@ -556,7 +556,13 @@ export class UncoilClient {
         },
         body: JSON.stringify(span, safeReplacer()),
       });
-      const send = doFetch().then(async (response) => {
+      // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
+      const fetchOnce = () => doFetch().catch(async (err) => {
+        if (err?.name === "TimeoutError" || err?.name === "AbortError") throw err;
+        await sleep(1000);
+        return doFetch();
+      });
+      const send = fetchOnce().then(async (response) => {
         // A 503 means storage is briefly unavailable and the route asks for a retry; a 502 or 504 is a gateway hiccup in front of it. Try once more after Retry-After (at most 5s).
         if (response.status === 502 || response.status === 503 || response.status === 504) {
           const retryAfter = Number(response.headers.get("Retry-After") ?? 1);

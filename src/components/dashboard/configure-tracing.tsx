@@ -14,7 +14,7 @@ export const SNIPPETS = {
   python: { label: "Python", install: "pip install uncoil-sdk", env: "UNCOIL_API_KEY=your_key_here", code: `import uncoil\n\nuncoil.init()  # call once at startup\n# every OpenAI, Anthropic and LangChain call is now traced` },
 } as const;
 
-function Copyable({ label, value }: { label: string; value: string }) {
+export function Copyable({ label, value }: { label: string; value: string }) {
   const { state, copy, label: copyButtonLabel } = useCopyText();
   return (
     <div className="border border-[#262C35] bg-[#0B0D10]">

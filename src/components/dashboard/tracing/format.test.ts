@@ -40,6 +40,11 @@ test("formatDuration: picks the unit by magnitude", () => {
   assert.equal(formatDuration(90_000_000), "1d 1h");
 });
 
+test("formatDuration: values that round up to the next unit use that unit", () => {
+  assert.equal(formatDuration(999.6), "1.00 s");
+  assert.equal(formatDuration(59_960), "1m 0s");
+});
+
 test("formatDuration: very large values stay in days", () => {
   assert.equal(formatDuration(86_400_000 * 400), "400d 0h");
 });

@@ -11,7 +11,12 @@ export type DiscordAlertInput = {
 };
 
 function trim(text: string, max: number) {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  if (text.length <= max) return text;
+  let end = max - 1;
+  // Do not end on the first half of a surrogate pair (emoji and other astral characters).
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${text.slice(0, end)}…`;
 }
 
 export function buildDiscordAlertPayload(input: DiscordAlertInput) {

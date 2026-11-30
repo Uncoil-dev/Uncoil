@@ -2,7 +2,7 @@ export type CommandItem = readonly [label: string, href: string];
 
 export type CommandKeyResult = { active: number; navigateTo?: string; close?: boolean };
 
-/** Destinations whose label matches the query, with run and session lookups first for longer queries. */
+/** Destinations whose label matches the query, followed by run and session lookups for longer queries. */
 export function buildCommandItems(query: string, projectId?: string, basePath?: string): CommandItem[] {
   const base = basePath ?? (projectId ? `/dashboard/${projectId}` : "/dashboard");
   const destinations: CommandItem[] = [
@@ -37,11 +37,18 @@ export function buildCommandItems(query: string, projectId?: string, basePath?: 
           [`Open session “${lookup}”`, `${base}/sessions/${encodeURIComponent(lookup)}`],
         ]
       : [];
-  return [...lookups, ...destinations].filter(([label]) => label.toLowerCase().includes(lookup.toLowerCase()));
+  const matches = destinations.filter(([label]) => label.toLowerCase().includes(lookup.toLowerCase()));
+  return [...matches, ...lookups];
 }
 
 /** Moves the highlight with Up and Down (wrapping), opens it on Enter and closes on Escape. */
-export function resolveCommandKey(key: string, active: number, items: readonly CommandItem[]): CommandKeyResult | null {
+export function resolveCommandKey(
+  key: string,
+  active: number,
+  items: readonly CommandItem[],
+  isComposing = false,
+): CommandKeyResult | null {
+  if (isComposing) return null;
   const count = items.length;
   if (key === "Escape") return { active, close: true };
   if (!count) return null;

@@ -6,18 +6,18 @@ describe("dashboard command menu keys", () => {
   it("types a query, presses Down and Enter, and navigates to the highlighted match", () => {
     const items = buildCommandItems("eval", "p1");
     expect(items.map(([label]) => label)).toEqual([
-      "Inspect run “eval”",
-      "Open session “eval”",
       "Evaluators",
       "Evaluation",
       "Evaluation rules",
+      "Inspect run “eval”",
+      "Open session “eval”",
     ]);
 
     const down = resolveCommandKey("ArrowDown", 0, items);
     expect(down).toEqual({ active: 1 });
 
     const enter = resolveCommandKey("Enter", down!.active, items);
-    expect(enter?.navigateTo).toBe("/dashboard/p1/sessions/eval");
+    expect(enter?.navigateTo).toBe("/dashboard/p1/evaluation");
     expect(enter?.close).toBe(true);
   });
 
@@ -25,6 +25,16 @@ describe("dashboard command menu keys", () => {
     const items = buildCommandItems("eval", "p1");
     expect(resolveCommandKey("ArrowUp", 0, items)?.active).toBe(4);
     expect(resolveCommandKey("Enter", 0, buildCommandItems("zzzz"))).toBeNull();
+  });
+
+  it("opens the page, not a lookup, when the query names a destination", () => {
+    const items = buildCommandItems("settings", "p1");
+    expect(resolveCommandKey("Enter", 0, items)?.navigateTo).toBe("/dashboard/p1/settings");
+  });
+
+  it("ignores keys while an IME composition is active", () => {
+    const items = buildCommandItems("eval", "p1");
+    expect(resolveCommandKey("Enter", 0, items, true)).toBeNull();
   });
 
   it("clears the query when the menu closes", () => {

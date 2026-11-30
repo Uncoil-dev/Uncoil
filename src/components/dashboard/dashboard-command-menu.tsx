@@ -61,6 +61,10 @@ function CommandDialog({ projectId, basePath }: { projectId?: string; basePath?:
   const items = useMemo(() => buildCommandItems(query, projectId, basePath), [basePath, projectId, query]);
   const activeIndex = Math.min(active, Math.max(items.length - 1, 0));
 
+  useEffect(() => {
+    document.getElementById(`command-menu-option-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
+
   function close() {
     setOpen(false);
     setQuery("");
@@ -68,7 +72,8 @@ function CommandDialog({ projectId, basePath }: { projectId?: string; basePath?:
   }
 
   function onInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
-    const result = resolveCommandKey(event.key, activeIndex, items);
+    const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+    const result = resolveCommandKey(event.key, activeIndex, items, composing);
     if (!result) return;
     event.preventDefault();
     setActive(result.active);
@@ -98,6 +103,7 @@ function CommandDialog({ projectId, basePath }: { projectId?: string; basePath?:
               onKeyDown={onInputKeyDown}
               role="combobox"
               aria-expanded="true"
+              aria-autocomplete="list"
               aria-controls="command-menu-results"
               aria-activedescendant={items.length ? `command-menu-option-${activeIndex}` : undefined}
               placeholder="Search dashboard…"
@@ -117,7 +123,7 @@ function CommandDialog({ projectId, basePath }: { projectId?: string; basePath?:
                 href={href}
                 onClick={close}
                 onMouseMove={() => setActive(index)}
-                className={`flex items-center justify-between relative border border-transparent px-3 py-3 font-mono text-xs !text-[#b4b4b4] transition-colors hover:!bg-[#181818] hover:!text-white hover:before:absolute hover:before:inset-y-0 hover:before:left-0 hover:before:w-[3px] hover:before:bg-[#f4d44d] focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/55${index === activeIndex ? " !bg-[#181818] !text-white before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-[#f4d44d]" : ""}`}
+                className={`flex items-center justify-between relative border border-transparent px-3 py-3 font-mono text-xs !text-[#b4b4b4] transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/55${index === activeIndex ? " !bg-[#181818] !text-white before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-[#f4d44d]" : ""}`}
               >
                 <span>{label}</span>
                 <ArrowUpRight className="size-3 !text-white/45" aria-hidden="true" />

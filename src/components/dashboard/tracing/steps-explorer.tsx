@@ -2,6 +2,7 @@
 import { PageTitle } from "@/components/dashboard/page-title";
 import { FirstTraceEmpty } from "../first-trace-empty";
 import { SavedViews } from "./saved-views";
+import { LiveToggle, useTracingLive } from "./live-toggle";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StepListRow } from "@/lib/tinybird";
@@ -95,7 +96,7 @@ export function StepsExplorer({
   const [error, setError] = useState<string | null>(null);
   const [settled, setSettled] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [live, setLive] = useState(true);
+  const [live, setLive] = useTracingLive();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [fresh, setFresh] = useState(new Set<string>());
   const latestData = useRef<Result | null>(null);
@@ -135,12 +136,12 @@ export function StepsExplorer({
   }, [query]);
   // Browser-only preferences are read after hydration, without restarting the initial data request.
   useEffect(() => {
-    // Browser preference hydration is intentionally deferred until mount.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLive(localStorage.getItem("uncoil.tracing.live") !== "paused");
-    setFiltersOpen(window.innerWidth >= 768);
+    const open = setTimeout(() => setFiltersOpen(window.innerWidth >= 768), 0);
     const timer = setInterval(() => setClock(Date.now()), 10000);
-    return () => clearInterval(timer);
+    return () => {
+      clearTimeout(open);
+      clearInterval(timer);
+    };
   }, []);
   useEffect(() => {
     const id = ++requestId.current,
@@ -365,6 +366,14 @@ export function StepsExplorer({
             update({ from: String(from), to: String(to) })
           }
           onReset={() => update({ from: "", to: "" })}
+        />
+        <LiveToggle
+          live={live}
+          fixedWindow={Boolean(query.from || query.to)}
+          onToggle={() => {
+            if (!live) setNow(Date.now());
+            setLive(!live);
+          }}
         />
         <button
           type="button"
@@ -767,6 +776,8 @@ export function StepsExplorer({
           onFilter={(k, v) =>
             update({ [k]: encodeValues([v]), trace: "", step: "" })
           }
+          hasPrev={rows.findIndex((r) => r.spanId === query.step) > 0}
+          hasNext={rows.findIndex((r) => r.spanId === query.step) < rows.length - 1}
           onStep={(delta) => {
             const i = rows.findIndex((r) => r.spanId === query.step);
             const next = rows[i + delta];

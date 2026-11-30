@@ -1,19 +1,20 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { useMutation } from "convex/react";
 import { api } from "convex/_generated/api";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { captureAnalytics } from "@/lib/analytics";
-import { projectCreateError } from "@/lib/project-errors";
+import { MAX_PROJECT_NAME_LENGTH, projectCreateError, projectNameError } from "@/lib/project-errors";
 
 import { OnboardingHeader } from "@/components/onboarding/onboarding-shell";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
 import { setOneTimeApiKey } from "@/lib/onboarding-client-state";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
+import { queuedSubmitAction, verificationSentMessage } from "@/components/onboarding/project-step-queue";
 
 const API_KEY_COPIED_STORAGE_KEY = "uncoil.onboarding.apiKeyCopied";
 const PROJECT_ID_STORAGE_KEY = "uncoil.onboarding.projectId";
@@ -39,17 +40,26 @@ export function ProjectStep() {
   const [needsVerification, setNeedsVerification] = useState(false);
   const [verificationSent, setVerificationSent] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const readyWaiter = useRef<((status: typeof auth.status) => void) | null>(null);
+  const [sentTo, setSentTo] = useState("");
 
   async function resendVerification() {
     if (!session?.user.email) return;
-    await authClient.sendVerificationEmail({ email: session.user.email, callbackURL: "/onboarding/project" }).catch(() => undefined);
+    const email = session.user.email;
+    await authClient.sendVerificationEmail({ email, callbackURL: "/onboarding/project" }).catch(() => undefined);
+    setSentTo(email);
     setVerificationSent(true);
   }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = name.trim();
-    if (!trimmed || isCreating) return;
+    if (isCreating) return;
+    const nameProblem = projectNameError(trimmed);
+    if (nameProblem) {
+      setError(nameProblem);
+      return;
+    }
 
     if (!isSessionPending && !session) {
       router.push("/sign-in");
@@ -57,7 +67,16 @@ export function ProjectStep() {
     }
 
     if (isConvexLoading) {
-      setError("Still getting your account ready. Try again in a moment.");
+      // Hold the submit and run it as soon as the workspace session settles.
+      setError("");
+      setIsCreating(true);
+      const status = await new Promise<typeof auth.status>((resolve) => { readyWaiter.current = resolve; });
+      if (queuedSubmitAction(true, status) !== "run") {
+        setIsCreating(false);
+        setError("Still getting your account ready. Try again in a moment.");
+        return;
+      }
+      await createNow(trimmed);
       return;
     }
 
@@ -66,13 +85,17 @@ export function ProjectStep() {
       return;
     }
 
+    await createNow(trimmed);
+  }
+
+  async function createNow(trimmed: string) {
     setIsCreating(true);
     setError("");
     try {
       const result = await createProject({ name: trimmed });
       // Optional and best effort: a failed save never blocks the project.
       if (goal.trim()) void saveAnswer({ answer: goal.trim() }).catch(() => undefined);
-      if (session?.user.email) void fetch("/api/lifecycle/onboarding-reminder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: session.user.email, name: session.user.name, projectId: result.projectId, projectName: trimmed }) }).catch(() => undefined);
+      void fetch("/api/lifecycle/onboarding-reminder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId: result.projectId, projectName: trimmed }) }).catch(() => undefined);
       if (isPostHogConfigured) {
         captureAnalytics("project_created", { creation_flow: "onboarding" });
       }
@@ -90,6 +113,12 @@ export function ProjectStep() {
       setIsCreating(false);
     }
   }
+
+  useEffect(() => {
+    if (auth.status === "loading") return;
+    readyWaiter.current?.(auth.status);
+    readyWaiter.current = null;
+  }, [auth.status]);
 
   if (isSessionPending) {
     return (
@@ -133,6 +162,7 @@ export function ProjectStep() {
         id="project-name"
         value={name}
         autoFocus
+        maxLength={MAX_PROJECT_NAME_LENGTH}
         onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => { setName(event.target.value); publishOnboardingDraft({ name: event.target.value }); }}
         placeholder="research-agent-prod"
@@ -166,7 +196,7 @@ export function ProjectStep() {
         placeholder="e.g. my agent loops and burns money, and I can't see why"
         className="w-full resize-none border border-black bg-[#f3f2ed] px-4 py-3 font-mono text-sm text-black outline-none transition-colors placeholder:text-black/55 focus:bg-white focus:shadow-[4px_4px_0_#f4d44d]"
       />
-      {error ? <p className="mt-3 text-sm text-[#EF4444]">{error}</p> : null}
+      <div role="alert">{error ? <p className="mt-3 text-sm text-[#EF4444]">{error}</p> : null}</div>
       {needsVerification ? (
         <button
           type="button"
@@ -174,7 +204,7 @@ export function ProjectStep() {
           disabled={verificationSent}
           className="mt-2 font-mono text-[12px] text-black underline underline-offset-4 disabled:no-underline disabled:text-black/55"
         >
-          {verificationSent ? "Sent. Check your inbox, then try again." : "Send the confirmation email again"}
+          {verificationSent ? verificationSentMessage(sentTo) : "Send the confirmation email again"}
         </button>
       ) : null}
 

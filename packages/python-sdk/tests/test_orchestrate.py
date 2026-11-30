@@ -8,6 +8,7 @@ from uncoil import (
     RuntimePolicy,
     CancellationToken,
     LatencyBudgetExceeded,
+    CostCeilingExceeded,
     _is_retryable_error,
 )
 
@@ -142,6 +143,46 @@ class TestUncoilClient:
         mock_http.assert_called_once()
 
     @patch(MOCK_TARGET)
+    def test_flush_without_a_timeout_waits_for_queued_spans(self, mock_http):
+        mock_http.side_effect = lambda *args, **kwargs: (time.sleep(0.2), MagicMock(status_code=202))[1]
+        client = UncoilClient(api_key="test-key")
+        client.ingest(runId="run-1", spanType="llm_call", input="hello")
+
+        assert uncoil.flush(timeout=None) is True
+        mock_http.assert_called_once()
+        client.ingest(runId="run-2", spanType="llm_call", input="again")
+        assert client.flush(timeout=None) is True
+        assert mock_http.call_count == 2
+
+    @patch(MOCK_TARGET)
+    def test_sender_keeps_sending_when_reporting_an_error_fails(self, mock_http):
+        mock_http.side_effect = [RuntimeError("down"), MagicMock(status_code=202)]
+        client = UncoilClient(api_key="test-key")
+
+        with patch("builtins.print", side_effect=ValueError("I/O operation on closed file")):
+            client.ingest(runId="run-1", spanType="llm_call", input="a")
+            client.ingest(runId="run-2", spanType="llm_call", input="b")
+            assert client.flush(timeout=5) is True
+
+        assert mock_http.call_count == 2
+
+    def test_sender_keeps_sending_after_a_non_exception_error(self):
+        client = UncoilClient(api_key="uncoil_sk_live_test")
+        sent = []
+
+        def post(span):
+            sent.append(span["input"])
+            if len(sent) == 1:
+                raise SystemExit
+
+        with patch.object(client, "_post_span", side_effect=post):
+            client.ingest(runId="run-1", spanType="llm_call", input="a")
+            client.ingest(runId="run-1", spanType="llm_call", input="b")
+            assert client.flush(timeout=5) is True
+
+        assert sent == ["a", "b"]
+
+    @patch(MOCK_TARGET)
     def test_ingest_preserves_custom_metadata(self, mock_http):
         mock_http.return_value = MagicMock(status_code=202)
 
@@ -243,6 +284,21 @@ class TestUncoilClient:
             )
 
     @patch(MOCK_TARGET)
+    def test_orchestrate_typed_error_when_no_attempt_ran(self, mock_http):
+        mock_http.return_value = MagicMock(status_code=202)
+        client = UncoilClient(api_key="test-key")
+        policy = RuntimePolicy(fallback_chain=["gpt-4o"], max_attempts=-1)
+        with pytest.raises(uncoil.UncoilError) as exc:
+            client.orchestrate(
+                input_data={"prompt": "hello"},
+                policy=policy,
+                call=lambda model, token: "ok",
+                model="gpt-4o",
+            )
+        assert exc.value.code == "fallbacks_exhausted"
+        assert "retry policy" in exc.value.hint
+
+    @patch(MOCK_TARGET)
     def test_orchestrate_passes_cancellation_token(self, mock_http):
         mock_http.return_value = MagicMock(status_code=202)
         client = UncoilClient(api_key="test-key")
@@ -303,6 +359,43 @@ class TestUncoilClient:
         assert result == {"result": "ok"}
         assert client._last_fail_open is True
 
+    @pytest.mark.parametrize(
+        "reason,policy_kwargs,daily,message",
+        [
+            ("maxCostPerRun", {"max_cost_per_run": 0.5}, False, "Cost ceiling reached: $0.6000 >= $0.5"),
+            ("maxCostPerDay", {"max_cost_per_day": 0.5}, True, "Daily cost ceiling reached: $0.6000 >= $0.5"),
+        ],
+    )
+    @patch(MOCK_TARGET)
+    def test_orchestrate_raises_cost_ceiling_exceeded(self, mock_http, reason, policy_kwargs, daily, message):
+        def side_effect(url, *args, **kwargs):
+            if not url.endswith("/check-cost"):
+                return MagicMock(status_code=202)
+            blocked = MagicMock()
+            blocked.status_code = 200
+            blocked.json.return_value = {
+                "allowed": False,
+                "reason": reason,
+                "currentCost": 0.6,
+                "ceiling": 0.5,
+            }
+            return blocked
+
+        mock_http.side_effect = side_effect
+        client = UncoilClient(api_key="test-key")
+        policy = RuntimePolicy(enforcement_mode="enforce", **policy_kwargs)
+        with pytest.raises(CostCeilingExceeded) as exc_info:
+            client.orchestrate(
+                input_data={"prompt": "hello"},
+                policy=policy,
+                call=lambda m, t: {"result": "ok"},
+                model="gpt-4o",
+            )
+        assert exc_info.value.ceiling == 0.5
+        assert exc_info.value.current_cost == 0.6
+        assert exc_info.value.daily is daily
+        assert str(exc_info.value) == message
+
     @patch(MOCK_TARGET)
     def test_orchestrate_success_resets_failopen_flag(self, mock_http):
         call_count = {"n": 0}
@@ -355,3 +448,13 @@ class TestLatencyBudgetExceeded:
 
     def test_not_retryable(self):
         assert _is_retryable_error(LatencyBudgetExceeded("timeout"), ["timeout"]) is False
+
+
+class TestRunWithTimeout:
+    def test_timed_call_sees_the_callers_run_context(self):
+        token = uncoil._current_run.set("run-from-caller")
+        try:
+            seen = uncoil._run_with_timeout(lambda _t: uncoil._current_run.get(), 1000)
+        finally:
+            uncoil._current_run.reset(token)
+        assert seen == "run-from-caller"

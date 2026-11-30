@@ -83,7 +83,8 @@ export function getUncoilRegion(id: UncoilRegionId = getDeploymentRegion()) {
 }
 
 export function getRegionForHostname(hostname: string | null | undefined): UncoilRegionId | null {
-  const normalized = hostname?.split(":")[0].toLowerCase();
+  // A trailing dot marks a fully qualified name and names the same host.
+  const normalized = hostname?.split(":")[0].toLowerCase().replace(/\.$/, "");
   if (!normalized) return null;
   if (normalized === "eu.cloud.uncoil.dev") return "eu";
   return (Object.values(UNCOIL_REGIONS).find((region) => region.hostname === normalized)?.id ?? null);
@@ -107,4 +108,33 @@ export function getApiKeyRegion(apiKey: string): UncoilRegionId | null {
 export function getWrongRegion(apiKey: string, deploymentRegion = getDeploymentRegion()) {
   const keyRegion = getApiKeyRegion(apiKey);
   return keyRegion && keyRegion !== deploymentRegion ? UNCOIL_REGIONS[keyRegion] : null;
+}
+
+export type RegionProbeState = "operational" | "degraded" | "unavailable";
+
+/**
+ * Maps a regional health response to a status-board state. A region that answers with its own
+ * id but reports `ok: false` (HTTP 503 with a dependency failing) is degraded, not unreachable;
+ * a response that is not a health report for this region counts as unavailable.
+ */
+export function classifyRegionProbe(regionId: UncoilRegionId, httpOk: boolean, body: unknown): RegionProbeState {
+  if (typeof body !== "object" || body === null) return "unavailable";
+  const { ok, region } = body as { ok?: unknown; region?: unknown };
+  if (region !== regionId) return "unavailable";
+  if (ok === true) return httpOk ? "operational" : "degraded";
+  return ok === false ? "degraded" : "unavailable";
+}
+
+/** One sentence naming the region a new API key is bound to, built from the shared region data. */
+export function getRegionKeyNote(region: UncoilRegion = getUncoilRegion()) {
+  return `Your key is bound to Uncoil ${region.name} (${region.infrastructure}, ${region.location}).`;
+}
+
+/** Stat-strip entries for the status page, derived from the regions the board actually probes. */
+export function getStatusRegionSummary(): [[string, string], [string, string]] {
+  const regions = getAvailableRegions();
+  return [
+    [String(regions.length), regions.length === 1 ? "Regional probe, live" : "Regional probes, live"],
+    [regions.map((region) => region.shortName).join(" + "), regions.length === 1 ? "Only region available" : "Regions available"],
+  ];
 }

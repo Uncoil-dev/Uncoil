@@ -81,6 +81,20 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
     expect(spans.some((s) => s.spanType === "llm_call" && s.errorType === "Error")).toBe(true);
   });
 
+  it("keeps streamed tool call arguments out of the metadata", async () => {
+    process.env.UNCOIL_CAPTURE_CONTENT = "false";
+    const client = make();
+    const toolChunk = (function_: Record<string, string>) => ({ ...completion, object: "chat.completion.chunk", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "c1", function: function_ }] }, finish_reason: null }], usage: null });
+    const chunks = [toolChunk({ name: "lookup", arguments: `{"q":"${SECRET}"}` }), { ...completion, choices: [] }];
+    const ok = wrapOpenAI(new OpenAI({ apiKey: "fake", fetch: async () => eventStream(chunks) }), { client });
+    const result = await ok.chat.completions.create({ model: "test-model", messages: [{ role: "user", content: "hi" }], stream: true } as never);
+    for await (const chunk of result as unknown as AsyncIterable<unknown>) void chunk;
+    await client.flush();
+    const llm = spansSent().find((s) => s.spanType === "llm_call");
+    expect(JSON.stringify(llm)).not.toContain(SECRET);
+    expect(llm?.metadata.toolCalls).toEqual([{ id: "c1", name: "lookup" }]);
+  });
+
   it("sends no feedback or score text", async () => {
     const client = make({ captureContent: false });
     client.feedback("t1", SECRET, { comment: SECRET, reason: SECRET });

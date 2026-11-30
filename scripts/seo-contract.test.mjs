@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, globSync } from "node:fs";
 import { test } from "node:test";
 
 const app = "src/app/(frontend)";
@@ -14,11 +14,24 @@ for (const dir of ["onboarding", "dashboard", "(auth)", "cloud", "forgot-passwor
   });
 }
 
+// Unknown public URLs (docs, blog, product, use-case slugs) render the root not-found page.
+test("the root not-found page is noindex and links public visitors to docs and blog", () => {
+  const page = read(`${app}/not-found.tsx`);
+  assert.match(page, /\.\.\.noIndex\b/);
+  for (const href of ["/", "/docs", "/blog"]) assert.ok(page.includes(`href="${href}"`), href);
+});
+
+// Unreleased homepage previews are internal: they live under /admin and check admin access.
+test("homepage composer preview is admin-only, not a public page", () => {
+  assert.ok(!existsSync(`${app}/alternative`), "/alternative must not be a public route");
+  assert.match(read(`${app}/admin/composer/preview/page.tsx`), /requireLibraryAccess\("\/admin\/composer\/preview"\)/);
+});
+
 // Thin utility pages that are reachable but should not rank.
 test("refer page is noindex", () => assert.match(read(`${app}/refer/page.tsx`), /\.\.\.noIndex\b/));
 
 // Public pages must use the shared helper so canonical, Open Graph and X card values stay complete.
-for (const file of ["changelog/page.tsx", "roadmap/page.tsx", "status/page.tsx", "privacy/page.tsx", "terms/page.tsx", "cookie-policy/page.tsx", "security/page.tsx", "contact/page.tsx", "integrations/page.tsx", "glossary/page.tsx", "blog/page.tsx", "docs/page.tsx", "pricing/page.tsx", "product/[feature]/page.tsx", "use-cases/[slug]/page.tsx", "docs/[...slug]/page.tsx"]) {
+for (const file of ["changelog/page.tsx", "roadmap/page.tsx", "status/page.tsx", "privacy/page.tsx", "terms/page.tsx", "cookie-policy/page.tsx", "security/page.tsx", "contact/page.tsx", "integrations/page.tsx", "blog/page.tsx", "docs/page.tsx", "pricing/page.tsx", "product/[feature]/page.tsx", "use-cases/[slug]/page.tsx", "docs/[...slug]/page.tsx"]) {
   test(`${file} ships full social metadata`, () => assert.match(read(`${app}/${file}`), /pageMetadata\(/));
 }
 
@@ -117,4 +130,74 @@ test("security.txt lists a contact, a future expiry and the canonical URL", () =
   assert.ok(expires, "Expires missing");
   assert.ok(Date.parse(expires) > Date.now(), "Expires must be in the future");
   assert.match(file, /^Canonical: https:\/\/www\.uncoil\.dev\/\.well-known\/security\.txt$/m);
+});
+
+test("integrations page lists LangGraph and makes no claims the SDKs cannot back", () => {
+  const page = read(`${app}/integrations/page.tsx`);
+  assert.match(page, /name: "LangGraph"/);
+  assert.doesNotMatch(page, /OTel callback handler/);
+  assert.doesNotMatch(page, /name: "PagerDuty"/);
+});
+
+test("the retired glossary redirects to live pages and nothing links to it", () => {
+  const config = read("next.config.ts");
+  assert.match(config, /source: "\/glossary\/:term\*", destination: "\/blog\/ai-agent-observability-complete-guide"/);
+  assert.doesNotMatch(config, /destination: "\/glossary/);
+  assert.ok(!existsSync(`${app}/glossary`), "glossary routes should be removed");
+  for (const file of ["src/components/marketing/landing/nav-links.ts", "src/components/marketing/landing/landing-footer.tsx", "public/llms.txt", `${app}/sitemap.ts`]) {
+    assert.doesNotMatch(read(file), /\/glossary/, `${file} still links the glossary`);
+  }
+});
+
+test("blog redirects land on published posts", () => {
+  const config = read("next.config.ts");
+  const targets = [...config.matchAll(/destination: "\/blog\/([a-z0-9-]+)"/g)].map((m) => m[1]);
+  assert.ok(targets.length > 20);
+  for (const slug of new Set(targets)) {
+    const file = `content/blog/${slug}.mdoc`;
+    assert.ok(existsSync(file), `${slug} redirect target is missing`);
+    assert.match(read(file), /^draft: false$/m, `${slug} redirect target is unpublished`);
+  }
+});
+
+test("answer redirects point away from removed answers", () => {
+  const index = read("src/lib/answers/index.ts");
+  const entrySlugs = [...index.matchAll(/from "\.\/entries\/([a-z0-9-]+)"/g)].map((m) => m[1]);
+  const coreSlugs = [...read("src/lib/answers/core.ts").matchAll(/slug: "([a-z0-9-]+)"/g)].map((m) => m[1]);
+  const live = new Set([...entrySlugs, ...coreSlugs].map((slug) => `/answers/${slug}`));
+  const config = read("next.config.ts");
+  for (const [, source, destination] of config.matchAll(/source: "(\/answers\/[a-z0-9-]+)", destination: "([^"]+)"/g)) {
+    assert.ok(!live.has(source), `${source} is still an answer page but redirects`);
+    if (destination.startsWith("/answers/")) assert.ok(live.has(destination), `${destination} is not a live answer`);
+  }
+});
+
+// Search results cut titles past 60 characters and descriptions past 160. pageMetadata trims silently,
+// so the written copy must already fit rather than rely on being cut mid-thought.
+test("static page titles and descriptions passed to pageMetadata fit search results as written", () => {
+  const tooLong = [];
+  for (const file of globSync(`${app}/**/page.tsx`)) {
+    const source = read(file);
+    if (!source.includes("pageMetadata(")) continue;
+    for (const [, text] of source.matchAll(/\bdescription:\s*"((?:[^"\\]|\\.)*)"/g)) if (text.length > 160) tooLong.push(`${file}: description (${text.length}) ${text.slice(0, 50)}`);
+    for (const [, text] of source.matchAll(/\btitle:\s*"((?:[^"\\]|\\.)*)"/g)) if (text.length > 60) tooLong.push(`${file}: title (${text.length}) ${text}`);
+  }
+  assert.deepEqual(tooLong, []);
+});
+
+// Every public page that is not a noindex utility route needs the full Open Graph and X card set.
+test("home and root metadata carry an og:image and a large X card", () => {
+  for (const file of [`${app}/page.tsx`, "src/components/site-root.tsx"]) {
+    const source = read(file);
+    assert.match(source, /openGraph:[\s\S]*images:/, file);
+    assert.match(source, /twitter:\s*\{\s*card: "summary_large_image"[\s\S]*images:/, file);
+  }
+});
+
+test("pageMetadata always returns og:image and twitter image values", async () => {
+  const { pageMetadata } = await import("../src/lib/seo.ts");
+  const meta = pageMetadata({ title: "A page", description: "Short.", path: "/x" });
+  assert.ok(meta.openGraph.images.length > 0);
+  assert.equal(meta.twitter.card, "summary_large_image");
+  assert.ok(meta.twitter.images.length > 0);
 });

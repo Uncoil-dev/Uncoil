@@ -90,4 +90,9 @@ describe("parseTraceFilters", () => {
     expect(parse("topic=other").topic).toBe("other");
     expect(parse("topic=x'%20OR%201=1").topic).toBeUndefined();
   });
+
+  it("trims the search text and treats a blank query as no search", () => {
+    expect(parse("q=%20%20timeout%20").query).toBe("timeout");
+    expect(parse("q=%20%20%20").query).toBeUndefined();
+  });
 });

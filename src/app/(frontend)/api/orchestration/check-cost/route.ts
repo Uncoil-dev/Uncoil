@@ -50,17 +50,15 @@ export async function POST(request: NextRequest) {
 
   const projectDocId = project._id as Id<"projects">;
 
-  // Fetch the full project to get runtimePolicy
-  const fullProject = await convex.query(api.projects.getProjectById, {
-    projectId: projectDocId,
+  const policy = await convex.query(api.projects.getRuntimePolicyByApiKey, {
+    apiKeyHash: hashApiKey(apiKey),
   });
 
-  if (!fullProject?.runtimePolicy) {
+  if (!policy) {
     // No policy configured — allow everything
     return Response.json({ allowed: true, reason: "no_policy" });
   }
 
-  const policy = fullProject.runtimePolicy;
   const today = new Date().toISOString().slice(0, 10);
 
   // Check per-run ceiling

@@ -44,6 +44,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
 
 ### Fixes
+- The Send test button for Slack and Teams alerts now gives up after 10 seconds instead of waiting on a channel that does not answer.
 - The first-trace and setup-reminder emails now only go to the signed-in account that owns the project.
 - The "no trace yet" reminder emails on day one and day three are no longer sent to people whose project already has a trace.
 - Screen readers now read out a failed project create on the first setup step and the test span result under "Not seeing anything? Check the connection".
@@ -84,6 +85,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - Added repository, compatibility, release, and regional documentation foundations.
 
 ### Fixes
+- The Send test button for Slack and Teams alerts now gives up after 10 seconds instead of waiting on a channel that does not answer.
 - Corrected SDK quickstart terminology and package usage documentation.
 
 ### SDK changes

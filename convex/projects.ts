@@ -1100,6 +1100,8 @@ export const sendTestAlert = action({
           title: "uncoil test alert",
           text: `Project ${project.name} is connected to this Teams channel.`,
         }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
       });
 
       if (!response.ok) {
@@ -1139,6 +1141,8 @@ export const sendTestAlert = action({
           },
         ],
       }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (!response.ok) {

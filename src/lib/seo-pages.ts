@@ -219,6 +219,8 @@ export const comparisons: readonly Comparison[] = [
       ["Evaluation", "Evaluators, datasets and experiments", uncoilRows.eval],
     ],
     faq: [{ q: "Is Uncoil built on OpenTelemetry?", a: "Uncoil ingests OpenTelemetry (OTLP) spans, so instrumentation you write for one OpenTelemetry-compatible tool carries over." }],
+    asOf: "30 November 2026",
+    sources: [{ label: "Phoenix on GitHub", href: "https://github.com/Arize-ai/phoenix" }],
   },
   {
     slug: "braintrust",

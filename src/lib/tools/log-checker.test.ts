@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyzeLog, classifyError } from "./log-checker.ts";
+import { analyzeLog, classifyError, formatMs } from "./log-checker.ts";
 
 const trace = [
   { name: "plan", type: "llm", model: "gpt-4o", usage: { prompt_tokens: 1200, completion_tokens: 150 }, duration_ms: 900, start_time: "2026-10-17T10:00:00Z" },
@@ -87,4 +87,10 @@ test("a healthy trace reports no problems", () => {
   const a = analyzeLog(JSON.stringify([{ name: "a", type: "llm", model: "x", usage: { prompt_tokens: 100, completion_tokens: 10 }, duration_ms: 100 }, { name: "b", type: "tool", duration_ms: 90 }]));
   assert.equal(a.totals.errors, 0);
   assert.equal(a.findings[0].id, "clean");
+});
+
+test("formatMs carries rounded seconds into the minute count", () => {
+  assert.equal(formatMs(119_700), "2 min 0 s");
+  assert.equal(formatMs(125_000), "2 min 5 s");
+  assert.equal(formatMs(60_000), "1 min 0 s");
 });

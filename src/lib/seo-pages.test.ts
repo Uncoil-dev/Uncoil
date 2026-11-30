@@ -14,6 +14,15 @@ test("every comparison has a valid lastChecked date", () => {
   }
 });
 
+test("comparisons that state a vendor's license or hosting model cite a source", () => {
+  for (const c of comparisons) {
+    const text = JSON.stringify([c.oneLine, c.theirs, c.rows]);
+    if (!/licen[sc]e|open[- ]source|source-available/i.test(text)) continue;
+    expect(c.sources?.length ?? 0, c.slug).toBeGreaterThan(0);
+    for (const s of c.sources ?? []) expect(s.href, c.slug).toMatch(/^https:\/\//);
+  }
+});
+
 test("compare and switch pages quote the plans from the pricing page", () => {
   const [free, pro, team] = plans;
   const cost = switchFaq.find((f) => f.q === "What does it cost?")?.a ?? "";
@@ -79,4 +88,17 @@ test("each integration error is listed once and comes with a cause, a fix and wh
     for (const field of [e.error, e.cause, e.fix, e.inUncoil]) expect(field.trim(), e.slug).not.toBe("");
     if (e.code) expect(e.code.trim(), e.error).not.toBe("");
   }
+});
+
+test("runtime cards on the integrations page name only runtimes the SDKs and guides cover", () => {
+  const page = readFileSync("src/app/(frontend)/integrations/page.tsx", "utf8");
+  const card = (name: string) => page.match(new RegExp(`name: "${name}", description: "([^"]*)"`))?.[1] ?? "";
+  const shipped = [...integrationPages, ...integrationGuides].map((g) => JSON.stringify(g)).join(" ");
+  const python = card("Python");
+  expect(python).not.toBe("");
+  for (const framework of ["FastAPI", "Flask"]) {
+    if (python.includes(framework)) expect(shipped, framework).toContain(framework);
+  }
+  expect(card("Next.js")).not.toBe("");
+  if (/middleware/i.test(card("Next.js"))) expect(shipped).toMatch(/Next\.js middleware/i);
 });

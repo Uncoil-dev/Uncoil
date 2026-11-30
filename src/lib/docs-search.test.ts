@@ -31,3 +31,10 @@ test("dock links hold only what the search bar shows and still find guides by ti
   assert.ok(JSON.stringify(links).length * 4 < JSON.stringify(toDockDocs(docs)).length);
   assert.equal(searchDockLinks(links, "python")[0]?.slug, "python");
 });
+
+test("excerpt centres on a query word when the exact phrase is absent", () => {
+  const filler = "lorem ipsum dolor sit amet ".repeat(20);
+  const doc = { slug: "g", title: "Guide", description: "", section: "Guides", headings: [], noindex: false, bodyText: `${filler}Set the timeout before you retry. ${filler}` };
+  const [result] = searchDocs([doc], "retry budget");
+  assert.ok(result.excerpt.includes("timeout before you retry"));
+});

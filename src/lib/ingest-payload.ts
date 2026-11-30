@@ -60,7 +60,7 @@ export function validatePayload(body: Record<string, unknown>):
     return { ok: false, error: "latencyMs must be a non-negative number" };
   }
   if (!hasInputOrOutput) {
-    return { ok: false, error: "input or output is required" };
+    return { ok: false, error: "input, output or attachments is required: none was sent. Add the step's prompt or arguments as input and its result as output." };
   }
 
   if (body.costUsd !== undefined && typeof body.costUsd !== "number") {
@@ -115,6 +115,15 @@ export function validatePayload(body: Record<string, unknown>):
     (typeof body.metadata !== "object" || body.metadata === null || Array.isArray(body.metadata))
   ) {
     return { ok: false, error: "metadata must be an object" };
+  }
+
+  // Redaction and storage serialize these fields; nesting deep enough to overflow the stack would otherwise surface as a 500.
+  for (const key of ["input", "output", "attachments", "metadata"] as const) {
+    try {
+      JSON.stringify(body[key]);
+    } catch {
+      return { ok: false, error: `${key} is nested too deeply to store; flatten it or send it as a string` };
+    }
   }
 
   return { ok: true, payload: body as SpanPayload };

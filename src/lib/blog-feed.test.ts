@@ -46,4 +46,11 @@ describe("blog rss feed", () => {
     ]);
     expect(xml.indexOf("/blog/updated-old")).toBeLessThan(xml.indexOf("/blog/recent"));
   });
+
+  it("omits lastBuildDate instead of the 1970 epoch when there are no posts", () => {
+    const xml = buildBlogRss([]);
+    expect(xml).not.toContain("lastBuildDate");
+    expect(xml).not.toContain("1970");
+    expect(xml).toContain("</channel>");
+  });
 });

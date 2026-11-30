@@ -31,3 +31,13 @@ export function shouldForgetLastProject(stored: string | null, projectId: string
   if (stored === null) return false;
   return status === "no_projects" || stored === projectId;
 }
+
+/**
+ * The project the dashboard home opens: the remembered one when the account still has it, else the first.
+ * With no projects it opens nothing and reports whether a remembered id is now stale and should be dropped.
+ */
+export function resolveHomeProject(projectIds: readonly string[], stored: string | null) {
+  if (projectIds.length === 0) return { projectId: null, forgetStored: stored !== null };
+  const projectId = stored !== null && projectIds.includes(stored) ? stored : projectIds[0];
+  return { projectId, forgetStored: false };
+}

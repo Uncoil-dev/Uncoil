@@ -124,3 +124,36 @@ describe("discord webhook storage", () => {
     await owner.mutation(api.projects.updateProject, { projectId, name: "a".repeat(100) });
   });
 });
+
+describe("project text settings", () => {
+  const modules = import.meta.glob("./**/*.ts");
+
+  async function setup() {
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Acme", clerkOrgId: "org", clerkUserId: "owner" }));
+    return { t, projectId, owner: t.withIdentity({ subject: "owner", orgId: "org", orgRole: "org:admin" }) };
+  }
+
+  test("rejects a client name or report notes longer than the stored limit", async () => {
+    const { owner, projectId } = await setup();
+    await expect(
+      owner.mutation(api.projects.updateProject, { projectId, name: "Acme", clientName: "c".repeat(101) }),
+    ).rejects.toThrow("Client name must be 100 characters or fewer");
+    await expect(
+      owner.mutation(api.projects.updateProject, { projectId, name: "Acme", reportNotes: "n".repeat(1001) }),
+    ).rejects.toThrow("Report notes must be 1000 characters or fewer");
+  });
+
+  test("saves a trimmed client name and notes at the limit", async () => {
+    const { t, owner, projectId } = await setup();
+    await owner.mutation(api.projects.updateProject, {
+      projectId,
+      name: "Acme",
+      clientName: `  ${"c".repeat(100)}  `,
+      reportNotes: "n".repeat(1000),
+    });
+    const saved = await t.run((ctx) => ctx.db.get(projectId));
+    expect(saved?.clientName).toBe("c".repeat(100));
+    expect(saved?.reportNotes).toHaveLength(1000);
+  });
+});

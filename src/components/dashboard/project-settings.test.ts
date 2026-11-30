@@ -1,33 +1,42 @@
 import { describe, expect, it } from "vitest";
 import { validateSettings } from "./project-settings";
 
-const valid = {
+const base = {
   name: "Support agent",
   clientName: "",
   reportNotes: "",
   costThreshold: "5",
   maxDuration: "300",
-  maxStall: "5",
+  maxStall: "10",
   slackWebhookUrl: "",
   teamsWebhookUrl: "",
-  redactionEnabled: true,
+  redactionEnabled: false,
   redactionRules: [],
-  retentionDays: "30",
 };
 
-describe("validateSettings", () => {
-  it("accepts a complete form", () => {
-    expect(validateSettings(valid)).toMatchObject({ ok: true });
+describe("validateSettings retention", () => {
+  it("rejects a window longer than the plan keeps before saving", () => {
+    expect(validateSettings({ ...base, retentionDays: "90", planTier: "free" })).toEqual({
+      ok: false,
+      error: "Your plan keeps data for 7 days at most",
+    });
   });
 
+  it("accepts a window within the plan and any window on plans without a limit", () => {
+    expect(validateSettings({ ...base, retentionDays: "7", planTier: "free" }).ok).toBe(true);
+    expect(validateSettings({ ...base, retentionDays: "365", planTier: "enterprise" }).ok).toBe(true);
+  });
+});
+
+describe("validateSettings cost threshold", () => {
   it("rejects a blank cost threshold instead of saving it as 0", () => {
-    expect(validateSettings({ ...valid, costThreshold: "  " })).toEqual({
+    expect(validateSettings({ ...base, costThreshold: "  ", retentionDays: "7" })).toEqual({
       ok: false,
       error: "Cost threshold must be a non-negative number",
     });
   });
 
   it("still allows an explicit 0 cost threshold", () => {
-    expect(validateSettings({ ...valid, costThreshold: "0" })).toMatchObject({ ok: true });
+    expect(validateSettings({ ...base, costThreshold: "0", retentionDays: "7" }).ok).toBe(true);
   });
 });

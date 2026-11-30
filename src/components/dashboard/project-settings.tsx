@@ -85,6 +85,7 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
       redactionEnabled,
       redactionRules,
       retentionDays,
+      planTier: project?.planTier,
     });
     if (!parsed.ok) {
       setNotice(null);
@@ -395,6 +396,7 @@ export function validateSettings(values: {
   redactionEnabled: boolean;
   redactionRules: string[];
   retentionDays: string;
+  planTier?: string;
 }):
   | {
       ok: true;
@@ -440,6 +442,10 @@ export function validateSettings(values: {
   }
   if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650) {
     return { ok: false, error: "Retention must be an integer between 1 and 3650 days" };
+  }
+  const planDays = planRetentionDays(values.planTier);
+  if (planDays !== null && retentionDays > planDays) {
+    return { ok: false, error: `Your plan keeps data for ${planDays} days at most` };
   }
 
   return {

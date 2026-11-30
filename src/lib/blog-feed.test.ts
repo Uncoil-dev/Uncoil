@@ -38,4 +38,11 @@ describe("blog rss feed", () => {
     ]);
     expect(xml).toContain("<lastBuildDate>Wed, 04 Mar 2026 00:00:00 GMT</lastBuildDate>");
   });
+
+  it("omits lastBuildDate instead of the 1970 epoch when there are no posts", () => {
+    const xml = buildBlogRss([]);
+    expect(xml).not.toContain("lastBuildDate");
+    expect(xml).not.toContain("1970");
+    expect(xml).toContain("</channel>");
+  });
 });

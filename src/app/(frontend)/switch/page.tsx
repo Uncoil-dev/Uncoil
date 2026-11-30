@@ -8,7 +8,7 @@ import { FaqList } from "@/components/marketing/company/faq-list";
 
 export const metadata = pageMetadata({
   title: "Switch to Uncoil: move from Langfuse, LangSmith or Helicone",
-  description: "A step-by-step guide to moving AI agent tracing to Uncoil from Langfuse, LangSmith, Helicone or plain OpenTelemetry. Run both side by side, then switch off the old one.",
+  description: "A step-by-step guide to moving AI agent tracing to Uncoil from Langfuse, LangSmith, Helicone or plain OpenTelemetry. Run both, then switch off the old one.",
   path: "/switch",
 });
 

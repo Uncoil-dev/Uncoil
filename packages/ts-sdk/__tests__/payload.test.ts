@@ -43,4 +43,21 @@ describe("integrationPayload", () => {
     expect(result.startsWith("a".repeat(MAX_PAYLOAD_CHARS))).toBe(true);
     expect(result.slice(MAX_PAYLOAD_CHARS)).toBe(`… [truncated ${extra} chars]`);
   });
+
+  it("keeps readable JSON for circular references and BigInt values", () => {
+    const loop: Record<string, unknown> = { name: "a" };
+    loop.self = loop;
+    expect(integrationPayload(loop)).toBe('{"name":"a","self":"[Circular]"}');
+    expect(integrationPayload({ id: 12n })).toBe('{"id":"12"}');
+    const shared = { x: 1 };
+    expect(integrationPayload({ a: shared, b: shared })).toBe('{"a":{"x":1},"b":{"x":1}}');
+  });
+
+  it("keeps the contents of Map, Set and Error values", () => {
+    expect(integrationPayload({ m: new Map([["a", 1]]), s: new Set([1, 2]) })).toBe('{"m":[["a",1]],"s":[1,2]}');
+    expect(integrationPayload({ err: new TypeError("bad input") })).toBe('{"err":{"name":"TypeError","message":"bad input"}}');
+    const m = new Map<string, unknown>();
+    m.set("self", m);
+    expect(integrationPayload(m)).toBe('[["self","[Circular]"]]');
+  });
 });

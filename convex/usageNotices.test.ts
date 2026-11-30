@@ -2,6 +2,7 @@ import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { internal } from "./_generated/api";
 import { usageWarningEmail } from "./usageNotices";
+import { trialLine } from "../src/lib/checkout-trial";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
 
@@ -31,6 +32,19 @@ test("the usage email links to the project's own billing page", () => {
   expect(email.html).toContain('href="https://www.uncoil.dev/dashboard/p123/billing"');
   expect(email.text).toContain("https://www.uncoil.dev/dashboard/p123/billing");
   expect(email.subject).toContain("85%");
+});
+
+test("the 80% email never reports 100% while the project can still save data", () => {
+  const email = usageWarningEmail({ name: "busy", projectId: "p123", spans: 9_996 });
+  expect(email.subject).toContain("99%");
+  expect(email.text).toContain("has used 99% of");
+});
+
+test("the 80% email says Pro starts with a free trial", () => {
+  const email = usageWarningEmail({ name: "busy", projectId: "p123", spans: 8_500 });
+  const sentence = `Pro starts with a free trial: ${trialLine()}.`;
+  expect(email.text).toContain(sentence);
+  expect(email.html).toContain(sentence);
 });
 
 test("a Free project gets one 80% notice and one paused notice per month", async () => {

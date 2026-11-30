@@ -18,7 +18,10 @@ export function csvColumnLabel(id: string) {
 export function csvColumnValue(id: string, row: ExportTrace): string | number {
   if (isMetaColumn(id)) return row.meta?.[id.slice(5)] ?? "";
   if (id === "status") return Number(row.errorCount) > 0 ? "error" : "ok";
-  if (id === "tokens") return Number(row.inputTokens) + Number(row.outputTokens);
+  if (id === "tokens") {
+    const parts = [row.inputTokens, row.outputTokens].map((n) => Number(n ?? 0));
+    return row.inputTokens == null && row.outputTokens == null || !parts.every(Number.isFinite) ? "" : parts[0] + parts[1];
+  }
   if (id === "tags") return JSON.stringify(row.tags ?? []);
   if (id === "input" || id === "output") return previewText(id === "input" ? row.inputPreview : row.outputPreview);
   const value = row[FIELDS[id] ?? id as keyof ExportTrace];

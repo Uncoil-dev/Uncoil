@@ -902,6 +902,76 @@ print(ask("Where is order A1?"))`, time: "2 min" },
     ],
   },
   {
+    slug: "instructor",
+    name: "Instructor",
+    title: "Trace Instructor calls and validation retries",
+    description: "Trace Instructor in Uncoil: wrap the provider client, patch it with Instructor, and see every validation retry as its own call with its own tokens.",
+    answer: "To trace Instructor with Uncoil, wrap the OpenAI or Anthropic client with the Uncoil SDK first, then patch the wrapped client with Instructor. Each validation retry is then its own traced call with its own tokens.",
+    captures: ["Every call Instructor makes, including retries", "Tokens and latency for each attempt", "Validation errors that triggered a retry", "Calls grouped into the agent run"],
+    language: "python",
+    code: `import instructor
+import uncoil
+from openai import OpenAI
+from pydantic import BaseModel
+
+class User(BaseModel):
+    name: str
+    age: int
+
+client = instructor.from_openai(uncoil.wrap_openai(OpenAI()))
+
+user = client.chat.completions.create(
+    model="gpt-4o-mini",
+    response_model=User,
+    max_retries=3,
+    messages=[{"role": "user", "content": "Ada is 36 years old."}],
+)`,
+    steps: [
+      { title: "Install", body: "Install the Uncoil SDK next to Instructor and the provider library you already use.", language: "bash", code: `pip install uncoil-sdk instructor openai`, time: "1 min" },
+      KEY_STEP,
+      { title: "Wrap the client, then patch it", body: "Wrap the provider client with Uncoil first and hand the wrapped client to Instructor. Instructor then makes its calls through the wrapper, so each attempt is recorded, not just the final answer.", language: "python", code: `import instructor
+import uncoil
+from openai import OpenAI
+
+client = instructor.from_openai(uncoil.wrap_openai(OpenAI()))`, time: "1 min" },
+      { title: "Same pattern for Anthropic", body: "For Claude, wrap the Anthropic client and patch it with from_anthropic.", language: "python", code: `import instructor
+import uncoil
+from anthropic import Anthropic
+
+client = instructor.from_anthropic(uncoil.wrap_anthropic(Anthropic()))`, time: "1 min" },
+      { title: "Call it with a response model", body: "Use Instructor as usual. When validation fails, Instructor sends the error back to the model and tries again, up to max_retries.", language: "python", code: `from pydantic import BaseModel, field_validator
+
+class User(BaseModel):
+    name: str
+    age: int
+
+    @field_validator("age")
+    @classmethod
+    def age_is_plausible(cls, value: int) -> int:
+        if not 0 < value < 120:
+            raise ValueError("age must be between 1 and 119")
+        return value
+
+user = client.chat.completions.create(
+    model="gpt-4o-mini",
+    response_model=User,
+    max_retries=3,
+    messages=[{"role": "user", "content": "Ada is 36 years old."}],
+)`, time: "2 min" },
+      verify("Instructor"),
+    ],
+    notes: [
+      { title: "Retries show as separate steps", body: "Each retry is its own call in the run, with its own input tokens and output tokens. A request that needed three attempts shows three steps, so the extra spend is visible instead of hidden in one total." },
+      COST_NOTE,
+    ],
+    doc: "costs",
+    faq: [
+      { q: "Does tracing change how Instructor validates?", a: "No. The wrapper passes each call straight through and records a copy. Instructor still validates the response and retries exactly as before." },
+      { q: "Why wrap the client before patching it?", a: "Instructor calls the client you give it. Wrapping first means every attempt, including retries, goes through the Uncoil wrapper." },
+      { q: "How do I see what retries cost?", a: "Open the run and look at the repeated calls. Each one lists its own tokens, so you can add up the retries. The cost docs explain how dollar cost is calculated." },
+    ],
+  },
+  {
     slug: "nextjs",
     name: "Next.js",
     title: "Trace Next.js AI routes and Server Actions",

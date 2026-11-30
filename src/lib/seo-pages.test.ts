@@ -55,3 +55,12 @@ test("every setup guide has a title and at least one step with code and a langua
 test("the shared key step uses the placeholder live key prefix, not a real key", () => {
   expect(KEY_STEP.code).toContain('UNCOIL_API_KEY="uncoil_sk_live_..."');
 });
+
+test("the Instructor guide wraps the provider client before patching it and links the cost docs", () => {
+  const guide = integrationGuides.find((g) => g.slug === "instructor");
+  expect(guide).toBeDefined();
+  expect(guide!.steps).toContain(KEY_STEP);
+  expect(guide!.code.indexOf("uncoil.wrap_openai")).toBeGreaterThan(-1);
+  expect(guide!.code).toMatch(/from_openai\(uncoil\.wrap_openai\(/);
+  expect(guide!.doc).toBe("costs");
+});

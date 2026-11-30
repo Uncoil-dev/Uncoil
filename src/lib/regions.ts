@@ -108,3 +108,8 @@ export function getWrongRegion(apiKey: string, deploymentRegion = getDeploymentR
   const keyRegion = getApiKeyRegion(apiKey);
   return keyRegion && keyRegion !== deploymentRegion ? UNCOIL_REGIONS[keyRegion] : null;
 }
+
+/** One sentence naming the region a new API key is bound to, built from the shared region data. */
+export function getRegionKeyNote(region: UncoilRegion = getUncoilRegion()) {
+  return `Your key is bound to Uncoil ${region.name} (${region.infrastructure}, ${region.location}).`;
+}

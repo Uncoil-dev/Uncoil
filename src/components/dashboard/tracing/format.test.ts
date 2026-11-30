@@ -18,6 +18,7 @@ import {
   stepKind,
   toCsv,
   runsToCsv,
+  parseRunStatusFilter,
   traceRowLabel,
 } from "./format.ts";
 
@@ -221,4 +222,11 @@ test("runsToCsv neutralises formula-like run values", () => {
   assert.equal(header, '"run_id","status","model","session_id","spans","cost_usd","started_at"');
   assert.ok(row.startsWith(`"'=HYPERLINK(""x"")"`));
   assert.ok(row.includes(`"'@gpt"`));
+});
+
+test("parseRunStatusFilter accepts run statuses and falls back to all for anything else", () => {
+  assert.equal(parseRunStatusFilter("failed"), "failed");
+  assert.equal(parseRunStatusFilter("running"), "running");
+  assert.equal(parseRunStatusFilter("bogus"), "all");
+  assert.equal(parseRunStatusFilter(null), "all");
 });

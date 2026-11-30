@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getTool, toolPath, tools } from "./registry.ts";
-import { getModel, models, providers } from "./models.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { VENDOR_PRICES_AS_OF } from "./observability-bill.ts";
+import { getModel, models, PRICES_CHECKED_LABEL, providers } from "./models.ts";
 
 const groups = ["Debug", "Cost", "Build", "Live"];
 
@@ -46,4 +48,18 @@ test("getModel finds a model by id and returns undefined otherwise", () => {
   for (const m of models) assert.equal(getModel(m.id), m);
   assert.equal(getModel("no-such-model"), undefined);
   assert.equal(getModel(""), undefined);
+});
+
+test("tool descriptions and page copy take the price-check date from the shared constant", () => {
+  const datePattern = /\b\d{1,2} (?:January|February|March|April|May|June|July|August|September|October|November|December) \d{4}\b/g;
+  const pagesDir = new URL("../../app/(frontend)/tools/", import.meta.url);
+  for (const entry of readdirSync(pagesDir, { withFileTypes: true }).filter((e) => e.isDirectory())) {
+    const source = readFileSync(new URL(`${entry.name}/page.tsx`, pagesDir), "utf8");
+    assert.equal(source.match(datePattern), null, `${entry.name}/page.tsx hard-codes a date; use PRICES_CHECKED_LABEL`);
+  }
+  for (const t of tools) {
+    for (const date of t.description.match(datePattern) ?? []) {
+      assert.ok([PRICES_CHECKED_LABEL, VENDOR_PRICES_AS_OF].includes(date), `${t.slug} description has a date other than a price-check constant`);
+    }
+  }
 });

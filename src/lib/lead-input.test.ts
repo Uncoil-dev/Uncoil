@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { leadInputError, looksLikeEmail } from "./lead-input";
+import { leadInputError, leadSubmitErrorMessage, looksLikeEmail } from "./lead-input";
 
 describe("leadInputError", () => {
   it("accepts a contact request and a newsletter signup", () => {
@@ -39,5 +39,20 @@ describe("leadInputError", () => {
 
   it("rejects fields that are not text", () => {
     expect(leadInputError({ email: "ada@example.com", message: ["Hi"] })).toBe("Invalid request");
+  });
+});
+
+describe("leadSubmitErrorMessage", () => {
+  it("shows the server's reason for a rejected or throttled request", () => {
+    expect(leadSubmitErrorMessage(422, { error: "Enter a valid email address" })).toBe("Enter a valid email address");
+    expect(leadSubmitErrorMessage(429, { error: "Please try again later" })).toBe("Please try again later");
+  });
+
+  it("falls back to a retry prompt for server failures and unreadable replies", () => {
+    const generic = "We couldn’t send that. Please try again.";
+    expect(leadSubmitErrorMessage(503, { error: "Unable to submit" })).toBe(generic);
+    expect(leadSubmitErrorMessage(422, { error: "Invalid request" })).toBe(generic);
+    expect(leadSubmitErrorMessage(422, null)).toBe(generic);
+    expect(leadSubmitErrorMessage(0, null)).toBe(generic);
   });
 });

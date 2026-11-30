@@ -20,11 +20,11 @@ function disallowed(): string[] {
 }
 
 describe("utility routes outside robots.txt", () => {
-  it("serve noindex so crawlers can read the tag", async () => {
+  it("serve noindex and are disallowed in robots.txt", async () => {
     expect(cliLoginMetadata.robots).toMatchObject({ index: false });
     const share = await shareMetadata({ params: Promise.resolve({ token: "missing" }) });
     expect(share.robots).toMatchObject({ index: false });
-    expect(disallowed()).not.toContain("/share/");
+    expect(disallowed()).toEqual(expect.arrayContaining(["/share/", "/cli/login"]));
   });
 });
 

@@ -332,7 +332,12 @@ async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise
   const delay = Number.isNaN(timeoutMs) ? 0 : Math.min(timeoutMs, 2_147_483_647);
   const timedOut = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), delay); });
   try {
-    return await Promise.race([Promise.allSettled([...sends]).then(() => true), timedOut]);
+    // Sends queued while waiting (a final span emitted by work still unwinding) are awaited too.
+    const drained = (async () => {
+      while (sends.size > 0) await Promise.allSettled([...sends]);
+      return true as const;
+    })();
+    return await Promise.race([drained, timedOut]);
   } finally {
     clearTimeout(timer);
   }

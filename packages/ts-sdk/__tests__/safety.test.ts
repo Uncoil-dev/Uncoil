@@ -339,6 +339,15 @@ describe("flush", () => {
     await flushAll();
     expect(done).toEqual(["run_end"]);
   });
+  it("also waits for spans sent while the flush is already waiting", async () => {
+    const done = slowFetch(30);
+    const client = new UncoilClient({ apiKey: KEY });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    const flushed = client.flush();
+    setTimeout(() => { void client.ingest({ spanType: "run_end", runId: "r1" }); }, 10);
+    await expect(flushed).resolves.toBe(true);
+    expect(done).toEqual(["llm_call", "run_end"]);
+  });
   it("gives up after the timeout when a send hangs", async () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
     const client = new UncoilClient({ apiKey: KEY });

@@ -130,10 +130,11 @@ function stringify(value: unknown) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-/** Text of one content part: plain text, an Anthropic tool_use or tool_result block, or nothing. */
+/** Text of one content part: plain text, an Anthropic tool_use or tool_result block, an "[image]" marker for image parts (their base64 data is not shown), or nothing. */
 function partText(part: unknown): string {
   if (!part || typeof part !== "object") return "";
   const p = part as { type?: unknown; text?: unknown; name?: unknown; input?: unknown; content?: unknown };
+  if (p.type === "image" || p.type === "image_url" || p.type === "input_image") return "[image]";
   if (p.type === "tool_use") return `tool_use ${String(p.name ?? "")}(${stringify(p.input ?? {})})`;
   if (p.type === "tool_result") {
     const inner = Array.isArray(p.content) ? p.content.map(partText).filter(Boolean).join("\n") : p.content === undefined || p.content === null ? "" : stringify(p.content);

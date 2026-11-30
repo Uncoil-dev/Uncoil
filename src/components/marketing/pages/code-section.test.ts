@@ -51,4 +51,15 @@ describe("setup snippets", () => {
       }
     }
   });
+
+  it("pass the same trace options in Python as in TypeScript", () => {
+    const options: [string, string][] = [["environment", "environment"], ["release", "release"], ["sessionId", "session_id"], ["endUserId", "end_user_id"]];
+    for (const [slug, snippet] of Object.entries(snippets)) {
+      for (const [tsKey, pyKey] of options) {
+        if (new RegExp(`\\b${tsKey}:`).test(snippet.ts)) {
+          expect(snippet.py, `${slug} python ${pyKey}`).toMatch(new RegExp(`\\b${pyKey}=`));
+        }
+      }
+    }
+  });
 });

@@ -179,3 +179,27 @@ test("listBySpan and listByRun never return another project's comments for a sha
   expect(bySpan.map((c) => c.content)).toEqual(["mine"]);
   expect(byRun.map((c) => c.content)).toEqual(["mine"]);
 });
+
+test("listRunNotes keeps the newest notes, oldest first, once a run has more than the page size", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => {
+    for (let i = 1; i <= 205; i++) {
+      await ctx.db.insert("comments", {
+        spanId: "run:run-big",
+        projectId,
+        runId: "run-big",
+        userId: "owner",
+        userName: "Olive",
+        content: `note ${i}`,
+        createdAt: i,
+      });
+    }
+  });
+  const notes = await owner.query(api.comments.listRunNotes, {
+    projectId,
+    runId: "run-big",
+  });
+  expect(notes).toHaveLength(200);
+  expect(notes[0].content).toBe("note 6");
+  expect(notes[199].content).toBe("note 205");
+});

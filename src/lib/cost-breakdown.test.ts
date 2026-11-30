@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { changePercent, costPerThousandTokens, cumulative, stackSeries } from "./cost-breakdown";
+import { changePercent, costPerThousandTokens, cumulative, formatCostUsd, stackSeries } from "./cost-breakdown";
+
+describe("formatCostUsd", () => {
+  it("uses the precision of the rounded value at tier boundaries", () => {
+    expect(formatCostUsd(0)).toBe("$0.00");
+    expect(formatCostUsd(Number.NaN)).toBe("$0.00");
+    expect(formatCostUsd(1234.5)).toBe("$1,235");
+    expect(formatCostUsd(99.999)).toBe("$100");
+    expect(formatCostUsd(12.345)).toBe("$12.35");
+    expect(formatCostUsd(0.99999)).toBe("$1.00");
+    expect(formatCostUsd(0.5)).toBe("$0.5000");
+    expect(formatCostUsd(0.0099999)).toBe("$0.0100");
+    expect(formatCostUsd(0.000123)).toBe("$0.000123");
+  });
+});
 
 const HOUR = 3600;
 const at = (hour: number) => `2026-10-20 ${String(hour).padStart(2, "0")}:00:00`;
@@ -17,6 +31,15 @@ describe("cost breakdown helpers", () => {
     expect(series.buckets.map((bucket) => bucket.total)).toEqual([9, 2.5]);
   });
 
+  it("keeps the grouped slice distinct from a model that is itself called Other", () => {
+    const rows = [
+      { bucket: at(1), model: "Other", costUsd: 5 }, { bucket: at(1), model: "b", costUsd: 3 }, { bucket: at(1), model: "c", costUsd: 1 },
+    ];
+    const series = stackSeries(rows, HOUR, { from: start(1), to: start(1) }, 2);
+    expect(series.models).toEqual(["Other", "b", "Other (grouped)"]);
+    expect(series.buckets[0].parts).toEqual([5, 3, 1]);
+  });
+
   it("fills quiet buckets with zeros", () => {
     const series = stackSeries([{ bucket: at(1), model: "a", costUsd: 1 }, { bucket: at(4), model: "a", costUsd: 2 }], HOUR, { from: start(1), to: start(4) });
     expect(series.buckets.map((bucket) => bucket.total)).toEqual([1, 0, 0, 2]);
@@ -24,6 +47,17 @@ describe("cost breakdown helpers", () => {
 
   it("labels steps without a model", () => {
     expect(stackSeries([{ bucket: at(1), model: "", costUsd: 1 }], HOUR, { from: start(1), to: start(1) }).models).toEqual(["No model"]);
+  });
+
+  it("ignores missing or non-finite costs instead of poisoning totals", () => {
+    const rows = [
+      { bucket: at(1), model: "a", costUsd: 2 }, { bucket: at(1), model: "a", costUsd: Number.NaN },
+      { bucket: at(1), model: "b", costUsd: 1 }, { bucket: at(1), model: "b", costUsd: Number.POSITIVE_INFINITY },
+    ];
+    const series = stackSeries(rows, HOUR, { from: start(1), to: start(1) });
+    expect(series.models).toEqual(["a", "b"]);
+    expect(series.buckets.map((bucket) => bucket.parts)).toEqual([[2, 1]]);
+    expect(series.buckets[0].total).toBe(3);
   });
 
   it("adds up a running total", () => expect(cumulative([1, 0, 2.5])).toEqual([1, 1, 3.5]));

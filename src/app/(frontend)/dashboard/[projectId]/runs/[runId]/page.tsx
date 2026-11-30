@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { legacyRunPath } from "@/lib/legacy-run-query";
 
 export default async function RunDetailPage({
   params,
@@ -7,5 +8,5 @@ export default async function RunDetailPage({
 }) {
   const { projectId, runId } = await params;
 
-  redirect(`/dashboard/${projectId}/tracing/${encodeURIComponent(runId)}`);
+  redirect(legacyRunPath(projectId, runId));
 }

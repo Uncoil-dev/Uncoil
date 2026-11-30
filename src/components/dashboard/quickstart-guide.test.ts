@@ -24,6 +24,12 @@ describe("quickstart instrument snippets", () => {
     expect(code).not.toContain("What is Uncoil?");
   });
 
+  it("links Python users to the Python guide and TypeScript users to the TypeScript quickstart for recording their own steps", () => {
+    expect(SNIPPETS.python.code).toContain("https://www.uncoil.dev/docs/python");
+    expect(SNIPPETS.python.code).not.toContain("/docs/quickstart");
+    expect(SNIPPETS.typescript.code).toContain("https://www.uncoil.dev/docs/quickstart");
+  });
+
   it("points to the setup check command for each language while waiting for the first trace", () => {
     expect(SNIPPETS.python.doctor).toBe("python -m uncoil doctor");
     expect(SNIPPETS.typescript.doctor).toBe("npx @uncoil.dev/sdk doctor");

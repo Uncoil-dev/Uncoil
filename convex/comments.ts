@@ -144,13 +144,15 @@ export const listRunNotes = query({
     if (!identity) return [];
     const project = await ctx.db.get(args.projectId);
     if (!project || !canAccessProject(project, identity)) return [];
-    return await ctx.db
+    // Take the newest 200 so a long thread never hides recent notes, then show oldest first.
+    const newest = await ctx.db
       .query("comments")
       .withIndex("by_projectId_spanId", (q) =>
         q.eq("projectId", args.projectId).eq("spanId", runNoteKey(args.runId)),
       )
-      .order("asc")
+      .order("desc")
       .take(200);
+    return newest.reverse();
   },
 });
 

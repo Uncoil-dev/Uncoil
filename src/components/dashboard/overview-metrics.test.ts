@@ -37,6 +37,11 @@ describe("buildLaunchPlan", () => {
 describe("overview chart series", () => {
   const now = new Date("2026-03-10T01:30:00Z");
 
+  it("leaves the pass rate empty on days with no results instead of plotting 0%", () => {
+    const series = buildQualityTrendSeries(2, [{ createdAt: Date.parse("2026-03-10T00:10:00Z"), status: "passed" }], now);
+    expect(series.map((point) => point.passRate)).toEqual([null, 100]);
+  });
+
   it("labels a UTC day bucket with that same day in any time zone", () => {
     expect(formatChartDay("2026-03-10")).toBe("Mar 10");
   });
@@ -65,6 +70,6 @@ describe("overview chart series", () => {
       { status: "passed" },
     ];
     expect(buildQualityTrendSeries(1, results, now)).toEqual([{ day: "2026-03-10", passRate: 50 }]);
-    expect(buildQualityTrendSeries(1, [], now)).toEqual([{ day: "2026-03-10", passRate: 0 }]);
+    expect(buildQualityTrendSeries(1, [], now)).toEqual([{ day: "2026-03-10", passRate: null }]);
   });
 });

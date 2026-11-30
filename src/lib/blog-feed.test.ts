@@ -39,6 +39,14 @@ describe("blog rss feed", () => {
     expect(xml).toContain("<lastBuildDate>Wed, 04 Mar 2026 00:00:00 GMT</lastBuildDate>");
   });
 
+  it("lists items newest first by the pubDate they show", () => {
+    const xml = buildBlogRss([
+      post({ slug: "recent", publishedAt: "2026-03-01T00:00:00Z" }),
+      post({ slug: "updated-old", publishedAt: "2026-01-01T00:00:00Z", updatedAt: "2026-05-01T00:00:00Z" }),
+    ]);
+    expect(xml.indexOf("/blog/updated-old")).toBeLessThan(xml.indexOf("/blog/recent"));
+  });
+
   it("omits lastBuildDate instead of the 1970 epoch when there are no posts", () => {
     const xml = buildBlogRss([]);
     expect(xml).not.toContain("lastBuildDate");

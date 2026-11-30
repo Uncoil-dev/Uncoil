@@ -383,7 +383,7 @@ async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise
  * Call it before a short script or serverless request handler returns.
  * Resolves to false if sends are still in flight after `timeoutMs`.
  */
-export function flush(timeoutMs = 5_000): Promise<boolean> {
+export function flush(timeoutMs = 10_000): Promise<boolean> {
   return waitFor(pendingSends, timeoutMs);
 }
 
@@ -606,7 +606,7 @@ export class UncoilClient {
    * Wait until the spans this client has sent have finished sending.
    * Resolves to false if sends are still in flight after `timeoutMs`.
    */
-  flush(timeoutMs = 5_000): Promise<boolean> {
+  flush(timeoutMs = 10_000): Promise<boolean> {
     return waitFor(this.pending, timeoutMs);
   }
 

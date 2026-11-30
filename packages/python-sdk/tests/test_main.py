@@ -39,6 +39,15 @@ def test_exit_code_comes_from_the_setup_check(monkeypatch, doctor_main, code):
     assert run_module(monkeypatch, "doctor", "--no-send") == code
 
 
+def test_flush_waits_ten_seconds_by_default_for_module_and_client():
+    import inspect
+
+    import uncoil
+
+    assert inspect.signature(uncoil.flush).parameters["timeout"].default == 10
+    assert inspect.signature(uncoil.UncoilClient.flush).parameters["timeout"].default == 10
+
+
 @pytest.fixture
 def topics_server():
     """A local stand-in for /api/sdk/topics that answers 401 unless the key is right."""

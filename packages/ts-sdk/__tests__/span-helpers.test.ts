@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { llmCall, toolCall, decision } from "../src/index";
+import { llmCall, toolCall, decision, flush } from "../src/index";
 
 // The helpers use the shared default client, which reads its key from the environment on first use.
 beforeEach(() => { vi.stubEnv("UNCOIL_API_KEY", "uncoil_sk_live_eu_test"); });
@@ -35,5 +35,21 @@ describe("span helpers", () => {
     await helper(fields);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ ...fields, spanType });
+  });
+
+  it("flush waits 10 seconds by default, then reports false while a send is still pending", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", () => new Promise(() => {}));
+      void llmCall(fields);
+      let result: boolean | undefined;
+      void flush().then((value) => { result = value; });
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(result).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(result).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -23,7 +23,6 @@ export const whatIsAgentObservability: Answer = {
   ],
   link: { href: "/docs/observability", label: "Read the observability guide" },
   related: [
-    { href: "/glossary", label: "Glossary" },
     { href: "/blog/ai-agent-observability-complete-guide", label: "The complete guide" },
     { href: "/docs/trace-anatomy", label: "What is in a trace" },
   ],

@@ -21,6 +21,6 @@ export const debugFailingAgentRun: Answer = {
   related: [
     { href: "/docs/observability", label: "Trace and inspect agent runs" },
     { href: "/docs/tool-calls", label: "Instrument tool calls" },
-    { href: "/glossary/llm-tracing", label: "What is LLM tracing?" },
+    { href: "/blog/llm-tracing-explained", label: "LLM tracing explained" },
   ],
 };

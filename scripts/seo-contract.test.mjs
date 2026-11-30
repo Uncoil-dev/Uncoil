@@ -18,7 +18,7 @@ for (const dir of ["onboarding", "dashboard", "(auth)", "cloud", "forgot-passwor
 test("refer page is noindex", () => assert.match(read(`${app}/refer/page.tsx`), /\.\.\.noIndex\b/));
 
 // Public pages must use the shared helper so canonical, Open Graph and X card values stay complete.
-for (const file of ["changelog/page.tsx", "roadmap/page.tsx", "status/page.tsx", "privacy/page.tsx", "terms/page.tsx", "cookie-policy/page.tsx", "security/page.tsx", "contact/page.tsx", "integrations/page.tsx", "glossary/page.tsx", "blog/page.tsx", "docs/page.tsx", "pricing/page.tsx", "product/[feature]/page.tsx", "use-cases/[slug]/page.tsx", "docs/[...slug]/page.tsx"]) {
+for (const file of ["changelog/page.tsx", "roadmap/page.tsx", "status/page.tsx", "privacy/page.tsx", "terms/page.tsx", "cookie-policy/page.tsx", "security/page.tsx", "contact/page.tsx", "integrations/page.tsx", "blog/page.tsx", "docs/page.tsx", "pricing/page.tsx", "product/[feature]/page.tsx", "use-cases/[slug]/page.tsx", "docs/[...slug]/page.tsx"]) {
   test(`${file} ships full social metadata`, () => assert.match(read(`${app}/${file}`), /pageMetadata\(/));
 }
 
@@ -124,4 +124,14 @@ test("integrations page lists LangGraph and makes no claims the SDKs cannot back
   assert.match(page, /name: "LangGraph"/);
   assert.doesNotMatch(page, /OTel callback handler/);
   assert.doesNotMatch(page, /name: "PagerDuty"/);
+});
+
+test("the retired glossary redirects to live pages and nothing links to it", () => {
+  const config = read("next.config.ts");
+  assert.match(config, /source: "\/glossary\/:term\*", destination: "\/blog\/ai-agent-observability-complete-guide"/);
+  assert.doesNotMatch(config, /destination: "\/glossary/);
+  assert.ok(!existsSync(`${app}/glossary`), "glossary routes should be removed");
+  for (const file of ["src/components/marketing/landing/nav-links.ts", "src/components/marketing/landing/landing-footer.tsx", "public/llms.txt", `${app}/sitemap.ts`]) {
+    assert.doesNotMatch(read(file), /\/glossary/, `${file} still links the glossary`);
+  }
 });

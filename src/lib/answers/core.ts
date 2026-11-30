@@ -13,7 +13,7 @@ export const coreAnswers: readonly Answer[] = [
       { heading: "How to start", body: "Install the SDK, wrap your model client, and run your workflow once. The first trace appears within seconds." },
     ],
     link: { href: "/docs/quickstart", label: "Send your first trace" },
-    related: [{ href: "/glossary/llm-tracing", label: "What is LLM tracing?" }, { href: "/blog/llm-tracing-explained", label: "LLM tracing explained" }, { href: "/docs/trace-anatomy", label: "What is in a trace" }],
+    related: [{ href: "/blog/llm-tracing-explained", label: "LLM tracing explained" }, { href: "/docs/trace-anatomy", label: "What is in a trace" }],
   },
   {
     slug: "trace-ai-agent-request-lifecycle",
@@ -27,7 +27,7 @@ export const coreAnswers: readonly Answer[] = [
       { heading: "Find the failure fast", body: "Look for the first span with an error or an unusual delay, then read its inputs and outputs." },
     ],
     link: { href: "/product/trace-viewer", label: "See the trace viewer" },
-    related: [{ href: "/integrations/opentelemetry", label: "Trace with OpenTelemetry" }, { href: "/glossary/ai-agent-trace", label: "What is an AI agent trace?" }, { href: "/blog/ai-agent-observability-complete-guide", label: "The complete observability guide" }],
+    related: [{ href: "/integrations/opentelemetry", label: "Trace with OpenTelemetry" }, { href: "/blog/ai-agent-observability-complete-guide", label: "The complete observability guide" }],
   },
   {
     slug: "catch-ai-agent-failures-before-customers",
@@ -41,7 +41,7 @@ export const coreAnswers: readonly Answer[] = [
       { heading: "Close the loop", body: "Add each fixed failure to an evaluation dataset so the same problem is caught before the next release." },
     ],
     link: { href: "/product/failures", label: "See how failures are shown" },
-    related: [{ href: "/glossary/agent-evaluation", label: "What is agent evaluation?" }, { href: "/blog/ai-agent-monitoring", label: "AI agent monitoring" }, { href: "/docs/release-gates", label: "Release gates" }],
+    related: [{ href: "/blog/ai-agent-monitoring", label: "AI agent monitoring" }, { href: "/docs/release-gates", label: "Release gates" }],
   },
   {
     slug: "trace-agent-workflow-with-low-overhead",
@@ -55,6 +55,6 @@ export const coreAnswers: readonly Answer[] = [
       { heading: "Control the volume", body: "Sample routine runs, keep every failed run, and trim large payloads you do not need to read." },
     ],
     link: { href: "/docs/typescript", label: "Read the TypeScript SDK docs" },
-    related: [{ href: "/docs/python", label: "Python SDK docs" }, { href: "/docs/troubleshooting", label: "Troubleshoot your first trace" }, { href: "/glossary/span", label: "What is a span?" }],
+    related: [{ href: "/docs/python", label: "Python SDK docs" }, { href: "/docs/troubleshooting", label: "Troubleshoot your first trace" }],
   },
 ];

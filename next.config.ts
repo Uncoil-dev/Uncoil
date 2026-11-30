@@ -58,8 +58,14 @@ const nextConfig: NextConfig = {
       { source: "/blog/how-to-estimate-ai-agent-costs", destination: "/blog/reduce-llm-costs-without-hurting-quality", permanent: true },
       { source: "/blog/ai-agent-evaluation-in-production", destination: "/blog/ai-agent-evaluation-practical-guide", permanent: true },
       { source: "/blog/ai-agent-testing-unit-tests-production-evals", destination: "/blog/ai-agent-evaluation-practical-guide", permanent: true },
-      { source: "/glossary/cost-per-run", destination: "/blog/reduce-llm-costs-without-hurting-quality", permanent: true },
-      { source: "/glossary/cost-budget", destination: "/blog/reduce-llm-costs-without-hurting-quality", permanent: true },
+      // The glossary is retired. Terms with a closer live page go there; the rest go to the complete guide.
+      { source: "/glossary/:term(cost-per-run|cost-budget|llm-cost-tracking|token|tokens)", destination: "/blog/reduce-llm-costs-without-hurting-quality", permanent: true },
+      { source: "/glossary/:term(llm-tracing|span|trace-id|ai-agent-trace)", destination: "/blog/llm-tracing-explained", permanent: true },
+      { source: "/glossary/:term(opentelemetry|otel)", destination: "/blog/opentelemetry-llm-tracing", permanent: true },
+      { source: "/glossary/:term(trace-waterfall|trace-viewer)", destination: "/product/trace-viewer", permanent: true },
+      { source: "/glossary/:term(tool-call|tool-calling)", destination: "/product/tool-calls", permanent: true },
+      { source: "/glossary/:term(regression-testing|agent-evaluation)", destination: "/blog/ai-agent-regression-testing", permanent: true },
+      { source: "/glossary/:term*", destination: "/blog/ai-agent-observability-complete-guide", permanent: true },
       // Old post URLs that still get Google impressions. Each goes to the closest live post.
       { source: "/blog/what-is-agent-tracing-llm-observability", destination: "/blog/llm-tracing-explained", permanent: true },
       { source: "/blog/ai-observability-complete-guide-ml-engineers", destination: "/blog/ai-agent-observability-complete-guide", permanent: true },
@@ -69,10 +75,9 @@ const nextConfig: NextConfig = {
       // Pages that competed for the same search as a stronger page: 301 to the one that should rank.
       { source: "/blog/instrumenting-ai-agents-for-observability", destination: "/blog/ai-agent-observability-complete-guide", permanent: true },
       { source: "/answers/ai-agent-observability-best-practices", destination: "/blog/ai-agent-observability-complete-guide", permanent: true },
-      { source: "/answers/what-is-a-trace-viewer", destination: "/glossary/trace-viewer", permanent: true },
+      { source: "/answers/what-is-a-trace-viewer", destination: "/product/trace-viewer", permanent: true },
       { source: "/answers/arize-alternative-for-agents", destination: "/compare/arize-phoenix", permanent: true },
       { source: "/answers/opentelemetry-ingestion-for-ai-agents", destination: "/integrations/opentelemetry", permanent: true },
-      { source: "/glossary/ai-agent-tracking", destination: "/glossary/ai-agent-observability", permanent: true },
       // The Norwegian and German pages are off for now. Send them to the English pages.
       { source: "/:locale(no|de)", destination: "/", permanent: false },
       { source: "/:locale(no|de)/:path*", destination: "/:path*", permanent: false },

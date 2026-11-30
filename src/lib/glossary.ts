@@ -17,6 +17,8 @@ export type Term = {
   inPractice?: string;
   /** Where to go next in the product or docs. */
   link?: { href: string; label: string };
+  /** Optional ISO date (YYYY-MM-DD) the term last changed. Dates the glossary hub in the sitemap. */
+  lastUpdated?: string;
 };
 
 const coreTerms: readonly Term[] = [

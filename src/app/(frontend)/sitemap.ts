@@ -26,6 +26,13 @@ const docLastModified = (lastUpdated?: string) => {
   const date = new Date(lastUpdated ?? "");
   return Number.isNaN(date.getTime()) ? SITE_REVIEWED : date;
 };
+// A hub is dated by its newest child page that carries a valid lastUpdated date; with none, it uses the baseline.
+const newestChildDate = (children: readonly { lastUpdated?: string }[]) => {
+  const times = children
+    .map((child) => new Date(child.lastUpdated ?? "").getTime())
+    .filter((time) => !Number.isNaN(time));
+  return times.length ? new Date(Math.max(...times)) : SITE_REVIEWED;
+};
 const INTERNAL_POSTS = new Set(["how-to-write-uncoil-blog-posts"]);
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
@@ -49,7 +56,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${baseUrl}/health-report`, lastModified: new Date("2026-11-19T00:00:00.000Z"), changeFrequency: "monthly", priority: 0.7 },
     { url: `${baseUrl}/health-report/sample`, lastModified: new Date("2026-11-19T00:00:00.000Z"), changeFrequency: "monthly", priority: 0.6 },
     { url: `${baseUrl}/roadmap`, lastModified: SITE_REVIEWED, changeFrequency: "weekly", priority: 0.6 },
-    { url: `${baseUrl}/integrations`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.6 },
+    { url: `${baseUrl}/integrations`, lastModified: newestChildDate(integrationPages), changeFrequency: "monthly", priority: 0.6 },
     { url: `${baseUrl}/startups`, lastModified: pageLastModified("/startups"), changeFrequency: "monthly", priority: 0.5 },
     { url: `${baseUrl}/security`, lastModified: pageLastModified("/security"), changeFrequency: "monthly", priority: 0.6 },
     { url: `${baseUrl}/status`, lastModified: pageLastModified("/status"), changeFrequency: "daily", priority: 0.5 },
@@ -65,7 +72,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${baseUrl}/how-we-work`, lastModified: pageLastModified("/how-we-work"), changeFrequency: "monthly", priority: 0.5 },
     { url: `${baseUrl}/answers`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.7 },
     ...answers.map((a) => ({ url: `${baseUrl}/answers/${a.slug}`, lastModified: SITE_REVIEWED, changeFrequency: "monthly" as const, priority: 0.7 })),
-    { url: `${baseUrl}/glossary`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.7 },
+    { url: `${baseUrl}/glossary`, lastModified: newestChildDate(glossaryTerms), changeFrequency: "monthly", priority: 0.7 },
     ...documentation.map((doc) => ({ url: `${baseUrl}/docs/${doc.slug}`, lastModified: docLastModified(doc.lastUpdated), changeFrequency: "monthly" as const, priority: 0.7 })),
     ...productFeatureSlugs.map((slug) => ({ url: `${baseUrl}/product/${slug}`, lastModified: SITE_REVIEWED, changeFrequency: "monthly" as const, priority: 0.8 })),
     ...Object.keys(useCases).map((slug) => ({ url: `${baseUrl}/use-cases/${slug}`, lastModified: SITE_REVIEWED, changeFrequency: "monthly" as const, priority: 0.7 })),

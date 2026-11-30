@@ -384,6 +384,8 @@ export type IntegrationPage = {
   steps?: readonly IntegrationStep[];
   /** Optional plain notes on what is and is not traced, shown after the steps. */
   notes?: readonly { title: string; body: string }[];
+  /** Optional ISO date (YYYY-MM-DD) the page last changed. Dates the integrations hub in the sitemap. */
+  lastUpdated?: string;
 };
 
 export type IntegrationStep = {

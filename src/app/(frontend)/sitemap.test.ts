@@ -58,4 +58,34 @@ describe("sitemap docs entries", () => {
 
     expect(urls).toContain("https://www.uncoil.dev/how-we-work");
   });
+  it("dates the glossary and integrations hubs by their newest child page, else the baseline", async () => {
+    workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
+    mkdirSync(join(workspace, "content", "docs"), { recursive: true });
+    process.chdir(workspace);
+    const hubDate = async (path: string) => {
+      const { default: sitemap } = await import("./sitemap");
+      return (await sitemap()).find((e) => e.url === `https://www.uncoil.dev${path}`)?.lastModified;
+    };
+
+    vi.resetModules();
+    const baseline = await hubDate("/glossary");
+    expect(baseline).toEqual(new Date("2026-10-25T00:00:00.000Z"));
+
+    vi.resetModules();
+    const glossary = await vi.importActual<typeof import("@/lib/glossary")>("@/lib/glossary");
+    const seo = await vi.importActual<typeof import("@/lib/seo-pages")>("@/lib/seo-pages");
+    vi.doMock("@/lib/glossary", () => ({
+      ...glossary,
+      glossaryTerms: glossary.glossaryTerms.map((t, i) => ({ ...t, lastUpdated: i === 0 ? "2026-11-20" : i === 1 ? "2026-11-29" : undefined })),
+    }));
+    vi.doMock("@/lib/seo-pages", () => ({
+      ...seo,
+      integrationPages: seo.integrationPages.map((p, i) => ({ ...p, lastUpdated: i === 0 ? "2026-11-22" : undefined })),
+    }));
+
+    expect(await hubDate("/glossary")).toEqual(new Date("2026-11-29T00:00:00.000Z"));
+    expect(await hubDate("/integrations")).toEqual(new Date("2026-11-22T00:00:00.000Z"));
+    vi.doUnmock("@/lib/glossary");
+    vi.doUnmock("@/lib/seo-pages");
+  });
 });

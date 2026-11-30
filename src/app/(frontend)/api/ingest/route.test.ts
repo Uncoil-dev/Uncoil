@@ -50,6 +50,14 @@ describe("POST /api/ingest rejections", () => {
     expect((await res.json()).error).toMatch(/must be valid JSON/);
   });
 
+  it("422 says the body must be a JSON object when it is valid JSON of another type", async () => {
+    for (const raw of ["null", "[]", "42", '"text"']) {
+      const res = await call(raw);
+      expect(res.status, raw).toBe(422);
+      expect((await res.json()).error).toMatch(/JSON object/);
+    }
+  });
+
   it("422 says the body is empty instead of blaming JSON syntax", async () => {
     const res = await call("  ");
     expect(res.status).toBe(422);
@@ -65,6 +73,12 @@ describe("POST /api/ingest rejections", () => {
     const unknown = await call(JSON.stringify(span));
     expect(unknown.status).toBe(401);
     expect((await unknown.json()).error).toMatch(/API keys page/);
+  });
+
+  it("401 names the expected key prefix when the key has a different one", async () => {
+    const res = await call(JSON.stringify(span), { authorization: "Bearer sk-abc123" });
+    expect(res.status).toBe(401);
+    expect((await res.json()).error).toMatch(/start with 'uncoil_sk_live_'/);
   });
 
   it("429 keeps its code and says when to retry", async () => {

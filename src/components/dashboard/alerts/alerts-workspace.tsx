@@ -34,6 +34,24 @@ function readSaved(): SavedView[] {
 }
 const EMPTY_SAVED: SavedView[] = [];
 
+export type RuleFilters = { status: Status; tag: string | null; query: string };
+export const NO_FILTERS: RuleFilters = { status: "all", tag: null, query: "" };
+
+type Filterable = { status: Exclude<Status, "all">; tags?: string[]; name: string; environment?: string | null };
+export function filterRules<T extends Filterable>(rules: T[], { status, tag, query }: RuleFilters): T[] {
+  const needle = query.trim().toLowerCase();
+  return rules.filter((rule) => (status === "all" || rule.status === status) && (!tag || (rule.tags ?? []).includes(tag)) && (!needle || `${rule.name} ${rule.environment ?? ""}`.toLowerCase().includes(needle)));
+}
+
+export function NoRulesMatch({ onClear }: { onClear: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 p-6 text-[#8B93A1]">
+      <p>No rules match these filters.</p>
+      <button type="button" onClick={onClear} className="h-7 border border-[#262C35] px-2.5 text-[12px] text-[#E6E9EE] hover:border-[#4A5260]">Clear filters</button>
+    </div>
+  );
+}
+
 const COLORS = { firing: "#FF6B6B", ok: "#5BE3A0", paused: "#6B7380" } as const;
 
 const viewListeners = new Set<() => void>();
@@ -87,7 +105,8 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
   const rules = useMemo(() => (data?.rules ?? []).map((rule) => ({ ...rule, status: (!rule.enabled ? "paused" : rule.state === "firing" ? "firing" : "ok") as Exclude<Status, "all"> })), [data]);
   const allTags = [...new Set(rules.flatMap((rule) => rule.tags ?? []))].sort();
   const counts = { all: rules.length, firing: rules.filter((r) => r.status === "firing").length, ok: rules.filter((r) => r.status === "ok").length, paused: rules.filter((r) => r.status === "paused").length };
-  const visible = rules.filter((rule) => (status === "all" || rule.status === status) && (!tag || (rule.tags ?? []).includes(tag)) && (!query.trim() || `${rule.name} ${rule.environment ?? ""}`.toLowerCase().includes(query.trim().toLowerCase())));
+  const visible = filterRules(rules, { status, tag, query });
+  function clearFilters() { setStatus(NO_FILTERS.status); setTag(NO_FILTERS.tag); setQuery(NO_FILTERS.query); }
   const firing = rules.filter((r) => r.status === "firing");
 
   const chip = (value: Status, label: string) => (
@@ -162,7 +181,7 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
           </div>
           <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_280px]">
             <div className="min-w-0">
-              {visible.length === 0 ? <p className="p-6 text-[#8B93A1]">No rules match these filters.</p> : view === "cards" ? (
+              {visible.length === 0 ? <NoRulesMatch onClear={clearFilters} /> : view === "cards" ? (
                 <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
                   {visible.map((rule) => {
                     const config = METRICS[rule.metric];

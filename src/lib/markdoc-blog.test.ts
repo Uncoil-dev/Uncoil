@@ -249,3 +249,13 @@ test("relatedPosts must name other existing, non-draft posts without repeats", (
   assert.throws(() => load("[no-such-post]"), /first\.mdoc.*relatedPosts.*no-such-post/);
   assert.throws(() => load("[draft-post]"), /first\.mdoc.*relatedPosts.*draft/);
 });
+
+test("an unparsable updatedAt fails with the source filename", () => {
+  const source = firstPost.replace("draft: false", "draft: false\nupdatedAt: last tuesday");
+  withContentDirectory({ "stale.mdoc": source }, (directory) => {
+    assert.throws(
+      () => createBlogRepository(directory).getAllPosts(),
+      /stale\.mdoc: frontmatter field “updatedAt” must be an ISO date/,
+    );
+  });
+});

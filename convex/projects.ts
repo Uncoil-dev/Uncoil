@@ -1,4 +1,5 @@
 import { planRetentionDays } from "../src/lib/retention";
+import { DEFAULT_REDACTION_RULES } from "../src/lib/redaction";
 import { FREE_MAX_PROJECTS } from "../src/lib/free-plan-limits";
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
@@ -197,6 +198,11 @@ function validateProjectSettings(args: {
 }) {
   if (args.name !== undefined && args.name.trim().length === 0) {
     throw new Error("Project name is required");
+  }
+  for (const rule of args.redactionRules ?? []) {
+    if (!(DEFAULT_REDACTION_RULES as readonly string[]).includes(rule)) {
+      throw new Error(`Unknown redaction rule: ${rule}`);
+    }
   }
   if (args.name !== undefined && args.name.trim().length > 100) {
     throw new Error("Project name must be 100 characters or fewer");
@@ -742,6 +748,20 @@ export const getById = query({
   },
 });
 
+/** Who onboarding emails for this project go to: the signed-in caller, and only if they can open the project. */
+export const lifecycleRecipient = query({
+  args: { projectId: v.id("projects") },
+  returns: v.union(v.object({ email: v.string(), name: v.string() }), v.null()),
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const email = identity?.email?.trim().toLowerCase();
+    if (!identity || !email) return null;
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) return null;
+    return { email, name: identity.name ?? "" };
+  },
+});
+
 export const getProjectsByOrg = query({
   args: {},
   handler: async (ctx) => {
@@ -1080,6 +1100,8 @@ export const sendTestAlert = action({
           title: "uncoil test alert",
           text: `Project ${project.name} is connected to this Teams channel.`,
         }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
       });
 
       if (!response.ok) {
@@ -1119,6 +1141,8 @@ export const sendTestAlert = action({
           },
         ],
       }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (!response.ok) {

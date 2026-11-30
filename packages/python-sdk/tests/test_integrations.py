@@ -223,6 +223,51 @@ def test_openai_responses_stream_reads_usage_from_completed_event():
     assert row['metadata']['usage']['output_tokens_details']['reasoning_tokens']==12
     raw.close()
 
+class DroppingBody(httpx.SyncByteStream):
+    """Sends the first chat chunk, then fails like a connection reset."""
+    def __iter__(self):
+        yield sse(chat_events()[:1]).replace('data: [DONE]\n\n','').encode()
+        raise httpx.ReadError('connection reset')
+
+class AsyncDroppingBody(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield sse(chat_events()[:1]).replace('data: [DONE]\n\n','').encode()
+        raise httpx.ReadError('connection reset')
+
+def test_openai_stream_dropped_mid_response_records_error_and_partial_output():
+    recorder=Recorder()
+    raw=OpenAI(api_key='test',max_retries=0,http_client=httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200,headers={'content-type':'text/event-stream'},stream=DroppingBody(),request=request))))
+    with pytest.raises(Exception):
+        for _ in uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='test-model',messages=[],stream=True): pass
+    span=llms(recorder)[0]
+    assert len(llms(recorder))==1 and span['errorType'] and span['output']=='hello' and span['metadata']['cancelled'] is False
+    raw.close()
+
+@pytest.mark.asyncio
+async def test_async_openai_stream_dropped_mid_response_records_error():
+    recorder=Recorder()
+    raw=AsyncOpenAI(api_key='test',max_retries=0,http_client=httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200,headers={'content-type':'text/event-stream'},stream=AsyncDroppingBody(),request=request))))
+    with pytest.raises(Exception):
+        async for _ in await uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='test-model',messages=[],stream=True): pass
+    assert len(llms(recorder))==1 and llms(recorder)[0]['errorType'] and llms(recorder)[0]['output']=='hello'
+    await raw.close()
+
+def test_openai_stream_abandoned_after_first_chunk_ends_span_as_cancelled():
+    recorder=Recorder(); raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(chat_events())))
+    for _ in uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='test-model',messages=[],stream=True): break
+    span=llms(recorder)[0]
+    assert len(llms(recorder))==1 and span['errorType']=='AbortError' and span['metadata']['cancelled'] is True and span['output']=='hello'
+    raw.close()
+
+def test_openai_responses_error_event_keeps_provider_message():
+    recorder=Recorder()
+    events=[dict(type='response.created',sequence_number=0,response=dict(RESPONSE,status='in_progress',usage=None)),dict(type='error',sequence_number=1,code='server_error',message='The model overloaded',param=None)]
+    raw=OpenAI(api_key='test',http_client=httpx.Client(transport=streaming_transport(events)))
+    list(uncoil.wrap_openai(raw,client=recorder).responses.create(model='test-model',input='hi',stream=True))
+    row=llms(recorder)[0]
+    assert len(llms(recorder))==1 and row['errorMessage']=='The model overloaded' and row['metadata']['cancelled'] is False
+    raw.close()
+
 
 def test_openai_responses_cut_off_by_max_output_tokens_is_tagged_truncated():
     recorder=Recorder(); recorder.tags=['prod']

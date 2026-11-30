@@ -35,6 +35,7 @@ const footerGroups = [
       ["Status", "/status"],
       ["Changelog", "/changelog"],
       ["Privacy", "/privacy"],
+      ["Terms", "/terms"],
     ],
   ],
 ] as const;
@@ -89,7 +90,7 @@ export function Footer() {
               Start free <ArrowRight className="size-3" />
             </Link>
           </div>
-          <div className="grid grid-cols-2 gap-x-10 gap-y-8 sm:grid-cols-4">
+          <nav aria-label="Footer" className="grid grid-cols-2 gap-x-10 gap-y-8 sm:grid-cols-4">
             {footerGroups.map(([title, links]) => (
               <div
                 key={title}
@@ -107,7 +108,7 @@ export function Footer() {
                 ))}
               </div>
             ))}
-          </div>
+          </nav>
         </div>
         <div className="select-none pt-8 font-pixel text-[clamp(5.5rem,18.2vw,18rem)] leading-[0.66] tracking-[-0.1em] text-black">
           uncoil

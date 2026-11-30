@@ -105,3 +105,14 @@ def test_plain_http_host_is_reported_once_but_local_and_https_hosts_are_quiet(mo
     assert _host_error_codes("https://example.com") == []
     for host in ["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"]:
         assert _host_error_codes(host) == []
+
+
+def test_insecure_host_warning_leaves_out_credentials_in_the_host(monkeypatch):
+    import uncoil
+
+    monkeypatch.delenv("UNCOIL_REGION", raising=False)
+    errors = []
+    uncoil.UncoilClient(api_key="uncoil_sk_live_test", host="http://user:" + "pw123@example.com", on_error=errors.append)
+    assert [error.code for error in errors] == ["insecure_host"]
+    assert "pw123" not in str(errors[0])
+    assert "example.com" in str(errors[0])

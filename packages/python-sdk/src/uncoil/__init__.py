@@ -374,7 +374,9 @@ class UncoilClient:
             raise UncoilError("bad_host", f"The host {self.host!r} is not a valid web address.", "Use a full address such as 'https://eu.cloud.uncoil.dev', or drop the host option and use region='eu' or 'us'.")
         parsed_host = urlsplit(self.host)
         if parsed_host.scheme == "http" and (parsed_host.hostname or "") not in ("localhost", "127.0.0.1", "::1"):
-            self._report(UncoilError("insecure_host", f"The host {self.host!r} uses http, so your API key is sent unencrypted.", "Use an https:// address. Plain http is only safe for local development on localhost."))
+            # Leave out any user:password part so the warning never prints credentials.
+            shown_host = f"http://{parsed_host.netloc.rpartition('@')[2]}"
+            self._report(UncoilError("insecure_host", f"The host {shown_host!r} uses http, so your API key is sent unencrypted.", "Use an https:// address. Plain http is only safe for local development on localhost."))
         host_region = next((key for key, value in self.REGION_HOSTS.items() if value == self.host), None)
         if key_region and host_region and key_region != host_region:
             raise UncoilError("region_mismatch", f"Uncoil API key region mismatch: this key belongs to {key_region.upper()}, but the client is configured for {host_region.upper()}.", f"Set region='{key_region}' (or UNCOIL_REGION={key_region}), or create a key in the {host_region.upper()} region.")

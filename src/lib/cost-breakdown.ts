@@ -21,7 +21,8 @@ export function stackSeries(rows: CostSeriesRow[], bucketSeconds: number, range:
   const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([model]) => model);
   const named = ranked.slice(0, top);
   const hasOther = ranked.length > top;
-  const models = hasOther ? [...named, OTHER_MODELS] : named;
+  const otherLabel = named.includes(OTHER_MODELS) ? `${OTHER_MODELS} (grouped)` : OTHER_MODELS;
+  const models = hasOther ? [...named, otherLabel] : named;
   const index = new Map(named.map((model, position) => [model, position]));
   const byStart = new Map<number, number[]>();
   const starts = new Set<number>();

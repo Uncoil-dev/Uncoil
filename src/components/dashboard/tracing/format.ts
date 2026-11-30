@@ -66,6 +66,24 @@ export function toCsv(header: string[], rows: Array<Array<string | number>>) {
   return [header, ...rows].map((row) => row.map(cell).join(",")).join("\r\n");
 }
 
+export type RunCsvInput = {
+  runId: string;
+  status: string;
+  primaryModel?: string | null;
+  sessionId?: string | null;
+  spanCount: number;
+  totalCostUsd: number;
+  startedAt: string | number;
+};
+
+/** CSV for the runs table export, with formula-safe cells. */
+export function runsToCsv(runs: RunCsvInput[]) {
+  return toCsv(
+    ["run_id", "status", "model", "session_id", "spans", "cost_usd", "started_at"],
+    runs.map((run) => [run.runId, run.status, run.primaryModel ?? "", run.sessionId ?? "", run.spanCount, run.totalCostUsd, run.startedAt]),
+  );
+}
+
 export function downloadFile(name: string, body: string, type: string) {
   const url = URL.createObjectURL(new Blob([body], { type }));
   const link = document.createElement("a");

@@ -26,6 +26,7 @@ import type { SavedRunView } from "./dashboard-contracts";
 import { FilterBuilder, type FilterCondition, type FilterColumnDef } from "./filter-builder";
 import { ColumnVisibilityMenu, useColumnVisibility, type ColumnVisibilityDef } from "./column-visibility-menu";
 import { EmptyState } from "./empty/empty-state";
+import { runsToCsv } from "./tracing/format";
 import { SampleRuns } from "./empty/samples";
 
 const RUNS_TABLE_COLUMNS: ColumnVisibilityDef[] = [
@@ -356,12 +357,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
 
   function exportSelectedRuns() {
     const selected = visibleRuns.filter((run) => selectedRunIds.has(run._id));
-    const escapeCsv = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
-    const rows = [
-      ["run_id", "status", "model", "session_id", "spans", "cost_usd", "started_at"],
-      ...selected.map((run) => [run.runId, run.status, run.primaryModel ?? "", run.sessionId ?? "", run.spanCount, run.totalCostUsd, run.startedAt]),
-    ];
-    const csv = rows.map((row) => row.map((value) => escapeCsv(value)).join(",")).join("\n");
+    const csv = runsToCsv(selected);
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const anchor = document.createElement("a");
     anchor.href = url;

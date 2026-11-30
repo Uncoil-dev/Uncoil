@@ -14,9 +14,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useProjectStats } from "@/hooks/use-project-stats";
 import { formatCurrency, formatRelativeTime } from "@/lib/utils";
 
+const REPORT_RANGE_DAYS = 30;
+
 export function ProjectReport({ projectId }: { projectId: string }) {
   const summary = useQuery(api.projects.getProjectManagementSummary, projectId ? {
     projectId: projectId as Id<"projects">,
+    days: REPORT_RANGE_DAYS,
   } : "skip");
   const alerts = useQuery(api.alerts.listByProject, projectId ? {
     projectId: projectId as Id<"projects">,
@@ -28,7 +31,7 @@ export function ProjectReport({ projectId }: { projectId: string }) {
     null;
   const { stats, loading } = useProjectStats({
     projectId,
-    range: 30,
+    range: REPORT_RANGE_DAYS,
     liveRefreshKey,
   });
 

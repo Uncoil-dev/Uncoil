@@ -15,13 +15,30 @@ export function slackEscape(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/** Slack rejects a section block whose text is over 3000 characters. */
+const SLACK_SECTION_LIMIT = 3000;
+
+/** Escapes and shortens to at most `max` characters, cutting between characters so an escape such as `&lt;` is never split. */
+function slackEscapeTrimmed(value: string, max: number) {
+  const escaped = slackEscape(value);
+  if (escaped.length <= max) return escaped;
+  let out = "";
+  for (const char of value) {
+    const piece = slackEscape(char);
+    if (out.length + piece.length > max - 1) break;
+    out += piece;
+  }
+  return `${out}…`;
+}
+
 export function slackPayload(info: Info) {
   const { emoji, title } = HEADINGS[info.event];
-  const heading = `${emoji} ${title}: ${slackEscape(info.ruleName)}`;
+  const heading = `${emoji} ${title}: ${slackEscapeTrimmed(info.ruleName, 200)}`;
+  const sectionBody = slackEscapeTrimmed(info.message, SLACK_SECTION_LIMIT - heading.length - 3);
   return {
     text: `${heading}. ${slackEscape(info.message)}`,
     blocks: [
-      { type: "section", text: { type: "mrkdwn", text: `*${heading}*\n${slackEscape(info.message)}` } },
+      { type: "section", text: { type: "mrkdwn", text: `*${heading}*\n${sectionBody}` } },
       { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "Open in Uncoil" }, url: info.dashboardUrl }] },
     ],
   };

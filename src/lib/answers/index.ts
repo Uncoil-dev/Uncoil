@@ -7,7 +7,7 @@ import { freeOpenSourceMonitoring } from "./entries/free-open-source-ai-agent-mo
 import { alertOnAgentSpend } from "./entries/alert-when-ai-agent-spends-too-much";
 import { keepTracesInEu } from "./entries/keep-ai-agent-traces-in-the-eu";
 import { traceMultiAgentSystem } from "./entries/trace-a-multi-agent-system";
-import { faqJsonLd } from "@/lib/seo";
+import { faqJsonLd, pageMetadata } from "@/lib/seo";
 import type { Answer } from "./types";
 
 export type { Answer };
@@ -31,4 +31,9 @@ export const answers: readonly Answer[] = [
 /** FAQPage structured data for an answer page: its question and answer. */
 export function answerFaqJsonLd(a: Pick<Answer, "question" | "answer">) {
   return faqJsonLd([{ q: a.question, a: a.answer }]);
+}
+
+/** Title, canonical and share-card metadata for an answer page. The description is fitted from the full answer so it ends at a sentence or word boundary. */
+export function answerMetadata(a: Answer) {
+  return pageMetadata({ title: a.title, description: a.answer, path: `/answers/${a.slug}` });
 }

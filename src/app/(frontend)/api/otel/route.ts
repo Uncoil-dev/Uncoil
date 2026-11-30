@@ -3,6 +3,7 @@ import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
 
+import { resolveCostUsd } from "convex/modelPricing";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
@@ -425,6 +426,10 @@ export async function POST(request: NextRequest) {
         const runId = getAttr(otelSpan.attributes, "ai.run.id")
           ?? `otel_${otelSpan.traceId}`;
 
+        const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
+        const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
+        const modelId = attrs.modelId ?? defaultServiceName;
+
         const payload = {
           spanId: otelSpan.spanId,
           runId,
@@ -436,8 +441,8 @@ export async function POST(request: NextRequest) {
           latencyMs: nanoToMs(otelSpan.endTimeUnixNano) && nanoToMs(otelSpan.startTimeUnixNano)
             ? nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano)
             : 0,
-          costUsd: attrs.costUsd ?? 0,
-          modelId: attrs.modelId ?? defaultServiceName,
+          costUsd: resolveCostUsd(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices),
+          modelId,
           toolName: attrs.toolName ?? "",
           metadata: redactionEnabled ? redactRecord(attrs.metadata, redactionRules) : attrs.metadata,
           parentSpanId: otelSpan.parentSpanId ?? "",
@@ -447,8 +452,8 @@ export async function POST(request: NextRequest) {
           release: attrs.release ?? getAttr(resourceSpans.resource?.attributes, "service.version") ?? "",
           tags: attrs.tags,
           traceName: attrs.traceName ?? otelSpan.name,
-          inputTokens: attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0),
-          outputTokens: attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0),
+          inputTokens,
+          outputTokens,
           ttftMs: attrs.ttftMs ?? Number(attrs.metadata.ttftMs ?? 0),
           retryCount: attrs.retryCount ?? Number(attrs.metadata.retryCount ?? 0),
           errorType: otelSpan.status?.code === 2 ? "otel_error" : "",

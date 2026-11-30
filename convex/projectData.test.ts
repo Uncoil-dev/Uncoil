@@ -37,6 +37,13 @@ test("delete needs the exact name and word, then clears everything", async () =>
   expect(await t.run((ctx) => ctx.db.query("comments").collect())).toHaveLength(0);
 });
 
+test("onboarding emails go only to a signed-in member of the project", async () => {
+  const { t, projectId } = await setup();
+  expect(await t.withIdentity({ subject: "owner", orgId: "org", email: "Owner@Example.com", name: "O" }).query(api.projects.lifecycleRecipient, { projectId })).toEqual({ email: "owner@example.com", name: "O" });
+  expect(await t.withIdentity({ subject: "x", orgId: "other", email: "x@example.com" }).query(api.projects.lifecycleRecipient, { projectId })).toBeNull();
+  expect(await t.query(api.projects.lifecycleRecipient, { projectId })).toBeNull();
+});
+
 test("management summary counts every run and alert past 250 and is empty-safe", async () => {
   const { t, owner, outsider, projectId } = await setup();
   const empty = await owner.query(api.projects.getProjectManagementSummary, { projectId });

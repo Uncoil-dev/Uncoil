@@ -11,6 +11,8 @@ import { ConvexAuthState } from "@/components/auth/convex-auth-state";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { resolveHomeProject } from "@/lib/project-gate-state";
 
+import { readLocalStorage, removeLocalStorage, writeLocalStorage } from "@/lib/safe-storage";
+
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
 
 export function DashboardHomeRouter() {
@@ -31,12 +33,12 @@ export function DashboardHomeRouter() {
 
     const { projectId, forgetStored } = resolveHomeProject(
       projects.map((project) => project._id),
-      window.localStorage.getItem(LAST_PROJECT_STORAGE_KEY),
+      readLocalStorage(LAST_PROJECT_STORAGE_KEY),
     );
-    if (forgetStored) window.localStorage.removeItem(LAST_PROJECT_STORAGE_KEY);
+    if (forgetStored) removeLocalStorage(LAST_PROJECT_STORAGE_KEY);
     if (!projectId) return;
 
-    window.localStorage.setItem(LAST_PROJECT_STORAGE_KEY, projectId);
+    writeLocalStorage(LAST_PROJECT_STORAGE_KEY, projectId);
     router.replace(`/dashboard/${projectId}/tracing`);
   }, [auth.status, projects, router]);
 

@@ -11,6 +11,14 @@ export function escapeXml(text: string) {
     .replace(/'/g, "&apos;");
 }
 
+/** Split a release note into plain and `inline code` segments so the page can style code and plain-text consumers can drop the backticks. */
+export function splitInlineCode(text: string): { text: string; code: boolean }[] {
+  return text
+    .split(/`([^`]+)`/)
+    .map((part, i) => ({ text: part, code: i % 2 === 1 }))
+    .filter((part) => part.text !== "");
+}
+
 /** True for a real calendar date written as YYYY-MM-DD. */
 function isCalendarDate(date: string) {
   const parsed = new Date(`${date}T00:00:00Z`);
@@ -47,7 +55,7 @@ export function buildChangelogRss(releases: FeedRelease[]) {
   const items = releases
     .map((r) => {
       const link = `${BASE_URL}/changelog#release-${r.code}`;
-      const summary = r.items.slice(0, 5).join(" ");
+      const summary = r.items.slice(0, 5).map((t) => splitInlineCode(t).map((p) => p.text).join("")).join(" ");
       return `
     <item>
       <title>${escapeXml(`Release ${r.code}`)}</title>

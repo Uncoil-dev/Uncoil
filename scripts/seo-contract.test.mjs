@@ -14,6 +14,13 @@ for (const dir of ["onboarding", "dashboard", "(auth)", "cloud", "forgot-passwor
   });
 }
 
+// Unknown public URLs (docs, blog, product, use-case slugs) render the root not-found page.
+test("the root not-found page is noindex and links public visitors to docs and blog", () => {
+  const page = read(`${app}/not-found.tsx`);
+  assert.match(page, /\.\.\.noIndex\b/);
+  for (const href of ["/", "/docs", "/blog"]) assert.ok(page.includes(`href="${href}"`), href);
+});
+
 // Unreleased homepage previews are internal: they live under /admin and check admin access.
 test("homepage composer preview is admin-only, not a public page", () => {
   assert.ok(!existsSync(`${app}/alternative`), "/alternative must not be a public route");

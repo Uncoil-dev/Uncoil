@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { budgetSlackPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
+import { budgetSlackPayload, runAlertSlackPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
 import { describeBreach, metricAt, metricSeries } from "./alertMetrics.ts";
 
 type Run = Parameters<typeof metricAt>[0][number];
@@ -67,6 +67,13 @@ test("slackPayload trims before escaping so an escape sequence is never cut in h
   assert.ok(text.length <= 3000);
   const body = text.split("\n")[1];
   assert.match(body, /^(&lt;)+…$/);
+});
+
+test("a failed-run Slack message from a long agent error stays within one section block", () => {
+  const payload = runAlertSlackPayload({ label: "run failed", message: "<&".repeat(3000), runUrl: "https://www.uncoil.dev/dashboard/p/runs/r" });
+  const text = (payload.blocks[0] as { text: { text: string } }).text.text;
+  assert.ok(text.length <= 3000);
+  assert.match(text.split("\n")[1], /^(&lt;&amp;)+(&lt;)?…$/);
 });
 
 test("slackPayload throws on an unknown event", () => {

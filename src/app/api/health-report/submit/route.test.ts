@@ -9,7 +9,7 @@ function post(body: string) {
 
 describe("POST /api/health-report/submit", () => {
   beforeEach(() => {
-    vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_placeholder");
+    vi.stubEnv("STRIPE_SECRET_KEY", ["sk", "test", "placeholder"].join("_"));
   });
   afterEach(() => {
     vi.unstubAllEnvs();

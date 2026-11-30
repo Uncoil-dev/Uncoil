@@ -138,6 +138,17 @@ def test_status_codes_map_to_helpful_messages():
     assert [e.code for e in seen] == ["forbidden", "rate_limited", "server_error", "rejected"]
 
 
+def test_oversized_span_says_to_send_less_instead_of_updating_the_sdk():
+    seen = []
+    client = UncoilClient(api_key=KEY, on_error=seen.append)
+    client._check_response(413)
+    client._check_response(413)
+    assert [e.code for e in seen] == ["payload_too_large"]
+    assert "capture_content=False" in seen[0].hint
+    assert "Update the SDK" not in seen[0].hint
+    assert seen[0].status == 413
+
+
 def test_paused_key_says_to_create_a_new_one_and_other_rejections_pass_the_reason():
     class Body:
         def __init__(self, body):

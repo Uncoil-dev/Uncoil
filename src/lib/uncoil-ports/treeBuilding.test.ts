@@ -74,6 +74,20 @@ describe("buildSpanTree", () => {
     expect(roots[1]!.depth).toBe(0);
   });
 
+  it("keeps spans whose parent links form a loop, rooting the earliest one", () => {
+    const { roots, nodeMap } = buildSpanTree([
+      span("a", "b", 10),
+      span("b", "a", 0),
+      span("self", "self", 20),
+      span("under-loop", "a", 30),
+    ]);
+    expect(ids(roots)).toEqual(["b", "self"]);
+    expect(ids(nodeMap.get("b")!.children)).toEqual(["a"]);
+    expect(ids(nodeMap.get("a")!.children)).toEqual(["under-loop"]);
+    expect(nodeMap.size).toBe(4);
+    expect(nodeMap.get("under-loop")!.depth).toBe(2);
+  });
+
   it("returns an empty tree for no spans", () => {
     const { roots, nodeMap } = buildSpanTree([]);
     expect(roots).toEqual([]);

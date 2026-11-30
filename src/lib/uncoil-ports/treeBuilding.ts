@@ -97,7 +97,47 @@ function prepareSpans(list: RunSpan[]): RunSpan[] {
       : s,
   );
 
-  return cleaned.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  return breakParentCycles(cleaned).sort(
+    (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  );
+}
+
+/**
+ * Spans whose parent links loop back on themselves (including a span that
+ * names itself as parent) have no root and no leaf, so the bottom-up build
+ * would silently drop them and everything beneath them. Break each loop at
+ * its earliest-starting span (ties by id), which becomes a root.
+ */
+function breakParentCycles(list: RunSpan[]): RunSpan[] {
+  const byId = new Map(list.map((s) => [s.spanId, s]));
+  const done = new Set<string>();
+  const detached = new Set<string>();
+
+  for (const start of list) {
+    const path: string[] = [];
+    const onPath = new Set<string>();
+    let id: string | undefined = start.spanId;
+    while (id && !done.has(id) && !onPath.has(id)) {
+      onPath.add(id);
+      path.push(id);
+      id = byId.get(id)!.parentSpanId;
+    }
+    if (id && onPath.has(id)) {
+      const cycle = path.slice(path.indexOf(id));
+      let first = cycle[0]!;
+      for (const c of cycle) {
+        const a = byId.get(c)!;
+        const b = byId.get(first)!;
+        const diff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+        if (diff < 0 || (diff === 0 && c < first)) first = c;
+      }
+      detached.add(first);
+      byId.set(first, { ...byId.get(first)!, parentSpanId: "" });
+    }
+    for (const p of path) done.add(p);
+  }
+
+  return detached.size === 0 ? list : list.map((s) => byId.get(s.spanId)!);
 }
 
 function buildDependencyGraph(sorted: RunSpan[]): {

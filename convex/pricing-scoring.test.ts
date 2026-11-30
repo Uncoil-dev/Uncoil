@@ -56,6 +56,12 @@ test("resolveCostUsd fills the gap from project prices", () => {
   assert.equal(resolveCostUsd(0, "custom-1", 1_000_000, 0, prices), 1);
 });
 
+test("resolveCostUsd never stores a non-finite or negative cost", () => {
+  assert.equal(resolveCostUsd(Number.NaN, "unknown", 0, 0, undefined), 0);
+  assert.equal(resolveCostUsd(Number.NaN, "unknown", 100, 100, [price("custom")]), 0);
+  assert.equal(resolveCostUsd(-1, "custom", 0, 0, [price("custom")]), 0);
+});
+
 test("resolveCostUsd falls back to the reported value or zero", () => {
   assert.equal(resolveCostUsd(undefined, "custom", 0, 0, [price("custom")]), 0);
   assert.equal(resolveCostUsd(0, "custom", 0, 0, [price("custom")]), 0);

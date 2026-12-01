@@ -6,10 +6,11 @@ import { LandingFooter } from "@/components/marketing/landing/landing-footer";
 import { LandingNav } from "@/components/marketing/landing/landing-nav";
 import { usesOverlayNav } from "@/lib/homepage";
 import { FooterTrace } from "@/components/marketing/chrome/footer-trace";
+import { FooterCurtain } from "@/components/marketing/chrome/footer-curtain";
 import { FooterLogoFirst, FooterRunLog, FooterStatement, FooterWaterfall } from "@/components/marketing/chrome/footer-variants";
 import { useVariant } from "@/components/marketing/chrome/variant";
 
-const FOOTER_OPTIONS = [FooterTrace, FooterLogoFirst, FooterWaterfall, FooterStatement, FooterRunLog];
+const FOOTER_OPTIONS = [FooterTrace, FooterLogoFirst, FooterWaterfall, FooterStatement, FooterRunLog, FooterCurtain];
 
 function Footer() {
   const Option = FOOTER_OPTIONS[useVariant("footer") - 1];

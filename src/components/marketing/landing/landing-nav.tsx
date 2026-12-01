@@ -18,6 +18,7 @@ import s from "./landing-nav.module.css";
 import { PanelTrace } from "@/components/marketing/chrome/menu-panels";
 import { MenuGrid, MenuIndex, MenuRun, MenuSpans } from "@/components/marketing/chrome/menu-variants";
 import { useVariant } from "@/components/marketing/chrome/variant";
+import { FullMenu } from "@/components/marketing/chrome/full-menu";
 
 const MENU_OPTIONS = [PanelTrace, MenuSpans, MenuIndex, MenuGrid, MenuRun];
 
@@ -88,6 +89,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
   const here = findHere(SECTIONS, pathname);
   const menuOption = useVariant("menu");
   const Option = MENU_OPTIONS[menuOption - 1];
+  const full = menuOption === 6;
 
   useMotionValueEvent(scrollY, "change", (y) => {
     const prev = scrollY.getPrevious() ?? 0;
@@ -224,7 +226,8 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
         <div className={`relative transition-colors duration-300 ${solidAlways || solid || active ? "bg-[#090909] shadow-[inset_0_-1px_0_rgb(236_234_227/0.15)]" : "bg-transparent"}`}>
           <nav className="mx-auto flex h-16 max-w-[1440px] items-center gap-4 px-5 md:px-8" aria-label="Main">
             <Logo />
-            <ul className="hidden h-full min-w-0 flex-1 items-stretch justify-center lg:flex">
+            {full && <span className="flex-1" />}
+            <ul className={`hidden h-full min-w-0 flex-1 items-stretch justify-center ${full ? "" : "lg:flex"}`}>
               {names.map((name, i) => {
                 const isOpen = active === name;
                 const isHere = here?.section === i;
@@ -276,6 +279,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
             </ul>
             {/* The margin keeps Pricing clear of Sign in: wider than the gap between two menu items. */}
             <div className="ml-auto flex shrink-0 items-center gap-2 lg:ml-4">
+              {full && <FullMenu />}
               {session ? (
                 <Link href={appHref("/dashboard")} className={`hidden h-11 items-center bg-[#f4d44d] px-4 text-[10px] text-[#090909] hover:bg-[#fff4b5] sm:inline-flex ${mono} focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[#eceae3]`}>
                   Dashboard

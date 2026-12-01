@@ -3,9 +3,9 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Minus, Plus } from "lucide-react";
 import { ART } from "./menu-bold";
-import type { TakeProps } from "./menu-takes";
+import type { Menu, TakeProps } from "./menu-takes";
 
 const mono = "font-mono text-[10px] uppercase tracking-[0.14em]";
 const art = "[image-rendering:pixelated]";
@@ -16,7 +16,8 @@ const shade = "absolute inset-0 bg-[linear-gradient(to_top,#090909_8%,rgba(9,9,9
 function Accordion({ index, menu, onPick }: TakeProps) {
   const [at, setAt] = useState(0);
   return (
-    <ul className="flex h-[360px] gap-px bg-white/15">
+    <>
+    <ul className="flex h-[360px] gap-px border-b border-white/15 bg-white/15">
       {menu.links.map(([t, b, href], i) => (
         <li key={href} className="min-w-0 bg-[#090909] transition-[flex-grow] duration-500 ease-[cubic-bezier(.16,1,.3,1)] motion-reduce:transition-none" style={{ flexGrow: at === i ? 5 : 1, flexBasis: 0 }}>
           <Link href={href} onClick={onPick} onMouseEnter={() => setAt(i)} onFocus={() => setAt(i)} className="relative flex h-full flex-col justify-between overflow-hidden p-5">
@@ -38,6 +39,17 @@ function Accordion({ index, menu, onPick }: TakeProps) {
         </li>
       ))}
     </ul>
+    <Link href={menu.feature.href} onClick={onPick} className="group mx-auto flex max-w-[1440px] items-center justify-between gap-8 px-8 py-4">
+      <span className="flex min-w-0 items-baseline gap-4">
+        <span className={`shrink-0 text-[#f4d44d] ${mono}`}>Featured</span>
+        <span className="font-pixel text-xl tracking-[-0.05em]">{menu.feature.title}</span>
+        <span className="truncate text-sm text-white/50">{menu.feature.body}</span>
+      </span>
+      <span className={`flex shrink-0 items-center gap-2 text-[#f4d44d] group-hover:text-white ${mono}`}>
+        {menu.feature.label} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+      </span>
+    </Link>
+    </>
   );
 }
 
@@ -139,3 +151,43 @@ function Labels({ index, menu, onPick }: TakeProps) {
 }
 
 export const MENU_GALLERY = [Accordion, Backdrop, Skyline, Cards, Labels];
+
+/**
+ * The phone menu that goes with the picture menu: each section is a picture strip, and the open
+ * one unfolds into its pages. One section is always open.
+ */
+export function PhoneSections({ menus, onPick }: { menus: Record<string, Menu>; onPick: () => void }) {
+  const [at, setAt] = useState(0);
+  return (
+    <div className="-mx-5 border-y border-white/15 bg-[#090909]">
+      {Object.entries(menus).map(([name, menu], s) => (
+        <div key={name} className="border-b border-white/15 last:border-b-0">
+          <button type="button" onClick={() => setAt(s)} aria-expanded={at === s} className="relative flex h-[88px] w-full items-center justify-between overflow-hidden px-5 text-left">
+            <Image src={pic(s, 1)} alt="" fill unoptimized sizes="100vw" className={`object-cover transition-all duration-500 ${at === s ? "opacity-80" : "opacity-25 grayscale"} ${art}`} />
+            <span className="absolute inset-0 bg-[linear-gradient(to_right,#090909_10%,rgba(9,9,9,0.2)_100%)]" aria-hidden="true" />
+            <span className="relative flex items-baseline gap-3">
+              <span className={`text-[#f4d44d] ${mono}`}>0{s + 1}</span>
+              <span className="font-pixel text-[2.5rem] leading-none tracking-[-0.06em]">{name}</span>
+            </span>
+            {at === s ? <Minus className="relative size-5 text-[#f4d44d]" aria-hidden="true" /> : <Plus className="relative size-5 text-white/60" aria-hidden="true" />}
+          </button>
+          {at === s && (
+            <ul className="px-5 pb-4 pt-1">
+              {menu.links.map(([t, b, href], i) => (
+                <li key={href} className="animate-[chromeIn_.4s_cubic-bezier(.16,1,.3,1)_both] border-t border-white/10 first:border-t-0" style={{ animationDelay: `${i * 40}ms` }}>
+                  <Link href={href} onClick={onPick} className="flex items-center justify-between gap-4 py-3">
+                    <span>
+                      <span className="block font-pixel text-2xl leading-none tracking-[-0.05em]">{t}</span>
+                      <span className="mt-1.5 block text-[13px] text-white/50">{b}</span>
+                    </span>
+                    <ArrowUpRight className="size-4 shrink-0 text-[#f4d44d]" aria-hidden="true" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}

@@ -11,7 +11,7 @@ import { DitherEmber } from "@/components/marketing/landing/dither-ember";
 import { traceReachY } from "./trace-reach";
 import { FLOATING_TAKE, MENU_TAKES } from "./menu-takes";
 import { MENU_BOLD } from "./menu-bold";
-import { MENU_GALLERY } from "./menu-gallery";
+import { MENU_GALLERY, PhoneSections } from "./menu-gallery";
 
 const ALL_TAKES = [...MENU_TAKES, ...MENU_BOLD, ...MENU_GALLERY];
 
@@ -320,26 +320,10 @@ export function LandingNav({ solidAlways = false, take = 0 }: { solidAlways?: bo
                 </button>
               </div>
               <motion.div className="mt-8 grid gap-10" initial="hide" animate="show" variants={{ show: { transition: { staggerChildren: 0.06, delayChildren: 0.2 } } }}>
-                {names.map((name, i) => (
-                  <motion.div key={name} variants={{ hide: { opacity: 0, y: 24 }, show: { opacity: 1, y: 0 } }} className="relative pl-5">
-                    <span className="absolute -left-[3.5px] -top-[3.5px] size-2 bg-white/60" aria-hidden="true" />
-                    <span className="absolute bottom-1 left-0 top-0 w-px bg-white/15" aria-hidden="true" />
-                    <p className="pt-3 font-mono text-[10px] uppercase tracking-[0.16em] text-white/45">
-                      <span className="text-[#f4d44d]">0{i + 1}</span> / {name}
-                    </p>
-                    <ul className="mt-3 grid gap-1">
-                      {menus[name].links.map(([t, , href]) => (
-                        <li key={href}>
-                          <Link href={href} onClick={() => setMobile(false)} className="group flex items-center font-pixel text-4xl tracking-[-0.06em] hover:text-[#f4d44d]">
-                            <span className="-ml-5 mr-3 h-px w-3 shrink-0 bg-white/25 group-hover:bg-[#f4d44d]" aria-hidden="true" />
-                            {t}
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </motion.div>
-                ))}
-                <motion.div variants={{ hide: { opacity: 0, y: 24 }, show: { opacity: 1, y: 0 } }} className="grid gap-3 border-t border-white/20 pt-8">
+                <motion.div variants={{ hide: { opacity: 0, y: 24 }, show: { opacity: 1, y: 0 } }}>
+                  <PhoneSections menus={menus} onPick={() => setMobile(false)} />
+                </motion.div>
+                <motion.div variants={{ hide: { opacity: 0, y: 24 }, show: { opacity: 1, y: 0 } }} className="grid gap-3">
                   <Link href="/pricing" onClick={() => setMobile(false)} className="font-pixel text-4xl tracking-[-0.06em]">
                     <span className="mr-3 font-mono text-[10px] tracking-[0.16em] text-[#f4d44d]">05 /</span>Pricing
                   </Link>

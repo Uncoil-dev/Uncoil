@@ -8,7 +8,7 @@ export const FOOTER_GROUPS = [
   ["Developers", [["Docs", "/docs"], ["Quickstart", "/docs/quickstart"], ["TypeScript SDK", "/docs/typescript"], ["Python SDK", "/docs/python"], ["MCP server", "/docs/mcp-server"], ["API reference", "/docs/api"]]],
   ["Works with", [["All integrations", "/integrations"], ["OpenAI", "/integrations/openai"], ["Anthropic", "/integrations/anthropic"], ["LangGraph", "/integrations/langgraph"], ["Vercel AI SDK", "/integrations/vercel-ai-sdk"], ["OpenTelemetry", "/integrations/opentelemetry"]]],
   ["Resources", [["Free tools", "/tools"], ["Token counter", "/tools/token-counter"], ["LLM prices", "/tools/llm-price-comparison"], ["Compare tools", "/compare"], ["vs Langfuse", "/compare/langfuse"], ["vs LangSmith", "/compare/langsmith"]]],
-  ["Company", [["About", "/about"], ["Blog", "/blog"], ["Changelog", "/changelog"], ["Roadmap", "/roadmap"], ["Security", "/security"], ["Contact", "/contact"]]],
+  ["Company", [["About", "/about"], ["Blog", "/blog"], ["Changelog", "/changelog"], ["How we work", "/how-we-work"], ["Roadmap", "/roadmap"], ["Security", "/security"], ["Contact", "/contact"]]],
 ] as const;
 
 export const FINE_PRINT = [
@@ -18,5 +18,3 @@ export const FINE_PRINT = [
   ["Cookies", "/cookie-policy"],
   ["Status", "/status"],
 ] as const;
-
-export const LOGO_SOURCE = { svg: "/logos/uncoil/uncoil-logo-crisp-on-dark.svg" } as const;

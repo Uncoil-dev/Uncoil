@@ -26,12 +26,12 @@ test("use case titles are unique, so page titles and metadata do not collide", (
   assert.equal(new Set(titles).size, titles.length);
 });
 
-test("every footer use case link points to a page that exists", () => {
-  const footer = readFileSync(new URL("../components/marketing/landing/landing-footer.tsx", import.meta.url), "utf8");
-  const linked = [...footer.matchAll(/"\/use-cases\/([^"]+)"/g)].map((match) => match[1]!);
-  // The footer lists its use case links as double-quoted literals; fail loudly if that changes so this check never passes on zero links.
-  assert.ok(linked.length > 0, "no use case links found in the footer");
-  for (const slug of linked) assert.ok(slug in useCases, `footer links to missing use case: ${slug}`);
+test("every use case link in the site menu points to a page that exists", () => {
+  const menu = readFileSync(new URL("../components/marketing/landing/nav-links.ts", import.meta.url), "utf8");
+  const linked = [...menu.matchAll(/"\/use-cases\/([^"]+)"/g)].map((match) => match[1]!);
+  // The menu lists its use case links as double-quoted literals; fail loudly if that changes so this check never passes on zero links.
+  assert.ok(linked.length > 0, "no use case links found in the site menu");
+  for (const slug of linked) assert.ok(slug in useCases, `site menu links to missing use case: ${slug}`);
 });
 
 test("getUseCase returns undefined for slugs that are not use cases, including inherited object keys", () => {

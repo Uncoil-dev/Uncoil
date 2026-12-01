@@ -14,15 +14,3 @@ export function KitSprite({ i, scale = 1, className = "" }: { i: number; scale?:
     </svg>
   );
 }
-
-/** A bridge plank from the pixel world, used between words in a moving strip. */
-export function Plank({ className = "" }: { className?: string }) {
-  const cell = useCell();
-  return (
-    <svg viewBox="0 0 8 3" width={8 * cell} height={3 * cell} shapeRendering="crispEdges" className={`shrink-0 ${className}`} aria-hidden="true">
-      <rect width="8" height="2" fill="#090909" />
-      <rect x="2" y="1" width="1" height="1" fill="#f4d44d" />
-      <rect x="1" y="2" width="6" height="1" fill="#090909" />
-    </svg>
-  );
-}

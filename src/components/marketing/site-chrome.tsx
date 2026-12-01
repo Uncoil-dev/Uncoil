@@ -8,13 +8,21 @@ import { usesOverlayNav } from "@/lib/homepage";
 import { FooterTrace } from "@/components/marketing/chrome/footer-trace";
 import { FooterCurtain } from "@/components/marketing/chrome/footer-curtain";
 import { FooterLogoFirst, FooterRunLog, FooterStatement, FooterWaterfall } from "@/components/marketing/chrome/footer-variants";
+import { LandingFooter as OriginalFooter } from "@/components/marketing/chrome/original/landing-footer";
+import { LandingNav as OriginalNav } from "@/components/marketing/chrome/original/landing-nav";
+import { FooterBigFive, FooterLogoLed, FooterOneLine, FooterSplit, FooterTrim } from "@/components/marketing/chrome/original/footer-takes";
 import { useVariant } from "@/components/marketing/chrome/variant";
 
-const FOOTER_OPTIONS = [FooterTrace, FooterLogoFirst, FooterWaterfall, FooterStatement, FooterRunLog, FooterCurtain];
+const FOOTER_OPTIONS = [FooterTrace, FooterLogoFirst, FooterWaterfall, FooterStatement, FooterRunLog, FooterCurtain, OriginalFooter, FooterTrim, FooterOneLine, FooterLogoLed, FooterSplit, FooterBigFive];
 
 function Footer() {
   const Option = FOOTER_OPTIONS[useVariant("footer") - 1];
   return Option ? <Option /> : <LandingFooter />;
+}
+
+function Nav({ solidAlways }: { solidAlways?: boolean }) {
+  const menu = useVariant("menu");
+  return menu >= 7 ? <OriginalNav solidAlways={solidAlways} take={menu - 7} /> : <LandingNav solidAlways={solidAlways} />;
 }
 
 // The chat widget is closed until clicked, so it does not need to block page load.
@@ -34,7 +42,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   if (usesOverlayNav(pathname)) {
     return (
       <>
-        <LandingNav />
+        <Nav />
         {children}
         <Footer />
         <SiteAssistant />
@@ -44,7 +52,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
 
   return (
     <>
-      <LandingNav solidAlways />
+      <Nav solidAlways />
       <div className="h-16 bg-[#090909]" aria-hidden="true" />
       {children}
       <Footer />

@@ -10,6 +10,14 @@ updates:
       npm-root:
         patterns:
           - "*"
+    ignore:
+      # Tailwind 4.3.5 pulls in an ESM-only magic-string that the Node 22.11
+      # production build image cannot require(); stay on 4.3.3 until the
+      # build image moves to Node 22.12 or later.
+      - dependency-name: "tailwindcss"
+        versions: [">=4.3.5"]
+      - dependency-name: "@tailwindcss/postcss"
+        versions: [">=4.3.5"]
     open-pull-requests-limit: 5
 
   - package-ecosystem: "npm"

@@ -9,6 +9,7 @@ import { copyText } from "@/lib/clipboard";
 import { escapeSearch } from "./search-escape";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
+import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { stepKind, TraceGraph, TraceTimeline, TypeIcon } from "./trace-views";
 
 type Span = {
@@ -221,8 +222,13 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-3 py-2">
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</h2>
         <button type="button" onClick={() => setSide("ask")} className="h-7 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
-        <ScoreRunButton projectId={projectId} traceId={runId} className={toolButton} />
-        <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => { const url = new URL(window.location.href); url.searchParams.set("trace", runId); return url.toString(); }} />
+        {/* Scores and share links live in the database, which the public demo project is not part of. */}
+        {projectId === DEMO_PROJECT_ID ? null : (
+          <>
+            <ScoreRunButton projectId={projectId} traceId={runId} className={toolButton} />
+            <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => { const url = new URL(window.location.href); url.searchParams.set("trace", runId); return url.toString(); }} />
+          </>
+        )}
         <button type="button" onClick={downloadJson} disabled={!spans?.length} aria-label="Download trace as JSON" className={`${toolButton} disabled:opacity-40`}>JSON</button>
         <button type="button" aria-label="Previous trace" onClick={() => onStep(-1)} disabled={!hasPrev} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↑</button>
         <button type="button" aria-label="Next trace" onClick={() => onStep(1)} disabled={!hasNext} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↓</button>

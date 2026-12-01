@@ -19,7 +19,7 @@ const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:
  * One open menu, full width: its pages as a sheet of ruled boxes that flip to cream when pointed
  * at, the featured page as a picture card beside them, and the robot walking the homepage's night
  * path along the bottom. Nothing moves under the pointer, so every box is a steady target. A
- * yellow pixel edge closes the panel so it stands apart from the page under it.
+ * yellow line closes the panel so it stands apart from the page under it.
  */
 export function MenuPanel({ name, menu, onPick }: { name: string; menu: MenuContent; onPick: () => void }) {
   return (

@@ -9,6 +9,7 @@ import { comparisons, integrationPages } from "../../lib/seo-pages";
 const CHROME_FILES = [
   "src/components/marketing/footer.tsx",
   "src/components/marketing/landing/landing-footer.tsx",
+  "src/components/marketing/chrome/links.ts",
   "src/components/marketing/landing/nav-links.ts",
   "src/components/marketing/navbar.tsx",
   "src/app/(frontend)/product/[feature]/page.tsx",

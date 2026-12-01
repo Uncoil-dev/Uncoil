@@ -144,7 +144,7 @@ test("the retired glossary redirects to live pages and nothing links to it", () 
   assert.match(config, /source: "\/glossary\/:term\*", destination: "\/blog\/ai-agent-observability-complete-guide"/);
   assert.doesNotMatch(config, /destination: "\/glossary/);
   assert.ok(!existsSync(`${app}/glossary`), "glossary routes should be removed");
-  for (const file of ["src/components/marketing/landing/nav-links.ts", "src/components/marketing/landing/landing-footer.tsx", "public/llms.txt", `${app}/sitemap.ts`]) {
+  for (const file of ["src/components/marketing/landing/nav-links.ts", "src/components/marketing/chrome/links.ts", "public/llms.txt", `${app}/sitemap.ts`]) {
     assert.doesNotMatch(read(file), /\/glossary/, `${file} still links the glossary`);
   }
 });

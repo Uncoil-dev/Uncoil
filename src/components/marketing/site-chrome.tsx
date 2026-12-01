@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
-import { LandingFooter } from "@/components/marketing/landing/landing-footer";
+import { SiteFooter } from "@/components/marketing/chrome/site-footer";
 import { LandingNav } from "@/components/marketing/landing/landing-nav";
 import { usesOverlayNav } from "@/lib/homepage";
 
@@ -25,7 +25,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
       <>
         <LandingNav />
         {children}
-        <LandingFooter />
+        <SiteFooter />
         <SiteAssistant />
       </>
     );
@@ -36,7 +36,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
       <LandingNav solidAlways />
       <div className="h-16 bg-[#090909]" aria-hidden="true" />
       {children}
-      <LandingFooter />
+      <SiteFooter />
       <SiteAssistant />
     </>
   );

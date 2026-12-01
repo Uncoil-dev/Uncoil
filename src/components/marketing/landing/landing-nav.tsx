@@ -3,7 +3,7 @@
 import { appHref } from "@/lib/app-links";
 import Image from "next/image";
 import Link from "next/link";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { usePathname } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { motion, useMotionValueEvent, useScroll } from "framer-motion";
@@ -12,15 +12,13 @@ import { useCell } from "@/components/marketing/home/use-grid";
 import { NAV_MENUS, NAV_PRICING } from "./nav-links";
 import { PhoneMenu } from "./phone-menu/phone-menu";
 import { buildTrace, findHere } from "./phone-menu/trace";
-import { ChromeScene } from "./chrome-scene";
-import { deviceShift, menuCardWidth, waterfallBar } from "./chrome-layout";
+import { MenuPanel } from "@/components/marketing/chrome/menu-panel";
 import s from "./landing-nav.module.css";
 
 const menus = NAV_MENUS;
 type MenuName = keyof typeof menus;
 const names = Object.keys(menus) as MenuName[];
-const { sections: SECTIONS, total: PAGES } = buildTrace();
-const MARKS = SECTIONS.map((x) => x.start);
+const { sections: SECTIONS } = buildTrace();
 
 const mono = "font-mono uppercase tracking-[0.14em]";
 // One focus ring for the whole bar: yellow on black, drawn inside so nothing clips it.
@@ -65,7 +63,6 @@ function BarsIcon() {
 export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
   const [active, setActive] = useState<MenuName | null>(null);
   const [swap, setSwap] = useState(false);
-  const [point, setPoint] = useState<number | null>(null);
   const [mobile, setMobile] = useState(false);
   const [solid, setSolid] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -111,7 +108,6 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
   const open = (name: MenuName | null) => {
     setSwap(active !== null && name !== null);
     setActive(name);
-    setPoint(null);
   };
   const close = (focusTrigger = false) => {
     const was = active;
@@ -193,11 +189,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
 
   useEffect(() => () => window.clearTimeout(leaveTimer.current), []);
 
-  const sectionIndex = active ? names.indexOf(active) : -1;
   const menu = active ? menus[active] : null;
-  const section = sectionIndex >= 0 ? SECTIONS[sectionIndex] : null;
-  const hereInMenu = here && here.section === sectionIndex ? here.link : null;
-  const robotAt = section ? section.start + (point ?? hereInMenu ?? 0) : 0;
 
   return (
     <>
@@ -243,11 +235,10 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
                       aria-controls="site-menu-panel"
                       className={`group relative flex h-full items-center gap-2 whitespace-nowrap px-3 text-[11px] xl:px-5 ${mono} ${ring} ${isOpen ? "text-[#eceae3]" : "text-[#eceae3]/70 hover:text-[#eceae3]"}`}
                     >
-                      <span className={isHere ? "bg-[#f4d44d] px-1 text-[#090909]" : "text-[#f4d44d]"}>0{i + 1}</span>
                       {name}
                       {isHere && <span className="sr-only">(current section)</span>}
                       <Caret open={isOpen} />
-                      <span className={`${s.mark} pointer-events-none absolute inset-x-0 bottom-0 bg-[#f4d44d] ${isOpen ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"}`} style={{ height: cell }} aria-hidden="true" />
+                      <span className={`${s.mark} pointer-events-none absolute inset-x-0 bottom-0 bg-[#f4d44d] ${isOpen || isHere ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"}`} style={{ height: cell }} aria-hidden="true" />
                     </button>
                   </li>
                 );
@@ -261,9 +252,8 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
                   aria-current={here?.section === names.length ? "page" : undefined}
                   className={`group relative flex h-full items-center gap-2 whitespace-nowrap px-3 text-[11px] text-[#eceae3]/70 hover:text-[#eceae3] xl:px-5 ${mono} ${ring}`}
                 >
-                  <span className={here?.section === names.length ? "bg-[#f4d44d] px-1 text-[#090909]" : "text-[#f4d44d]"}>0{names.length + 1}</span>
                   {NAV_PRICING.label}
-                  <span className={`${s.mark} pointer-events-none absolute inset-x-0 bottom-0 scale-x-0 bg-[#f4d44d] group-hover:scale-x-100`} style={{ height: cell }} aria-hidden="true" />
+                  <span className={`${s.mark} pointer-events-none absolute inset-x-0 bottom-0 bg-[#f4d44d] ${here?.section === names.length ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"}`} style={{ height: cell }} aria-hidden="true" />
                 </Link>
               </li>
             </ul>
@@ -297,7 +287,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
             </div>
           </nav>
 
-          {menu && active && section && (
+          {menu && active && (
             <div
               ref={panel}
               id="site-menu-panel"
@@ -305,29 +295,9 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
               aria-label={`${active} menu`}
               data-swap={swap}
               onKeyDown={onPanelKey}
-              className={`${s.panel} absolute inset-x-0 top-full hidden border-b border-[#eceae3]/15 bg-[#090909] text-[#eceae3] lg:block`}
+              className={`${s.panel} absolute inset-x-0 top-full hidden border-b-2 border-[#eceae3] bg-[#090909] text-[#eceae3] lg:block`}
             >
-              <MenuPanel name={active} index={sectionIndex} cell={cell} hereLink={hereInMenu} onPoint={setPoint} onPick={() => open(null)}>
-                <Link
-                  href={menu.feature.href}
-                  onClick={() => open(null)}
-                  onMouseEnter={() => setPoint(null)}
-                  onFocus={() => setPoint(null)}
-                  className={`group flex flex-col border border-[#eceae3]/15 hover:border-[#eceae3]/40 ${ring}`}
-                >
-                  <ChromeScene fill fixedSun rows={46} pages={PAGES} marks={MARKS} lit={sectionIndex} target={robotAt} className="border-b border-[#eceae3]/15" />
-                  <span className="flex flex-col p-5">
-                    <span className={`${mono} text-[10px] text-[#eceae3]/55`}>
-                      Featured · step <span className="text-[#f4d44d]">0{sectionIndex + 1}</span> of 05
-                    </span>
-                    <span className="mt-2 font-pixel text-[26px] leading-[1.05] tracking-[-0.04em] group-hover:text-[#fff4b5]">{menu.feature.title}</span>
-                    <span className="mt-2 text-sm leading-5 text-[#eceae3]/65">{menu.feature.body}</span>
-                    <span className={`${mono} mt-4 inline-flex items-center gap-2 pt-4 text-[10px] text-[#f4d44d]`}>
-                      {menu.feature.label} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden="true" />
-                    </span>
-                  </span>
-                </Link>
-              </MenuPanel>
+              <MenuPanel menu={menu} onPick={() => open(null)} />
             </div>
           )}
         </div>
@@ -335,87 +305,5 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
 
       {mobile && <PhoneMenu currentPath={pathname} signedIn={!!session} onClose={closeMobile} />}
     </>
-  );
-}
-
-/**
- * One open menu: its six pages as a waterfall, one row per page. Each row is the page's number,
- * title and one-line description, and its bar on the menu's run: page n starts where page n-1
- * ended, so the bars step down to the right like spans in a trace.
- */
-function MenuPanel({ name, index, cell, hereLink, onPoint, onPick, children }: {
-  name: MenuName;
-  index: number;
-  cell: number;
-  hereLink: number | null;
-  onPoint: (j: number | null) => void;
-  onPick: () => void;
-  children: React.ReactNode;
-}) {
-  const links = menus[name].links;
-  const lane = useRef<HTMLSpanElement>(null);
-  const [geo, setGeo] = useState({ cells: 0, shift: 0 });
-
-  useLayoutEffect(() => {
-    const el = lane.current;
-    if (!el) return;
-    const measure = () => setGeo({ cells: Math.floor(el.clientWidth / cell), shift: deviceShift(el.getBoundingClientRect().left, window.devicePixelRatio || 1) });
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-    // The rows (and so the measured lane) are new elements for each menu.
-  }, [cell, name]);
-
-  return (
-    <div className="mx-auto grid max-w-[1440px] gap-8 px-8 pb-8 pt-5 xl:gap-12" style={{ gridTemplateColumns: `minmax(0,1fr) ${menuCardWidth(cell)}px` }}>
-      <div onMouseLeave={() => onPoint(null)}>
-        <p className={`${mono} flex items-center justify-between gap-4 border-b border-[#eceae3]/15 pb-3 text-[10px] text-[#eceae3]/55`}>
-          <span>
-            <span className="text-[#f4d44d]">0{index + 1}</span> / {name} · {links.length} pages
-          </span>
-          <span className="normal-case tracking-[0.08em]">run · uncoil.dev/{name.toLowerCase()}</span>
-        </p>
-        <ul className="mt-1">
-          {links.map(([title, body, href], j) => {
-            const bar = waterfallBar(geo.cells, links.length, j);
-            const isHere = hereLink === j;
-            return (
-              <li key={href} className={s.row} style={{ "--d": `${j * 25}ms` } as CSSProperties}>
-                <Link
-                  href={href}
-                  onClick={onPick}
-                  onMouseEnter={() => onPoint(j)}
-                  onFocus={() => onPoint(j)}
-                  aria-current={isHere ? "page" : undefined}
-                  className={`group grid grid-cols-[2rem_minmax(0,19rem)_minmax(0,1fr)] items-center gap-4 py-2 ${ring} ${isHere ? "bg-[#eceae3]/[0.05]" : "hover:bg-[#eceae3]/[0.04] focus-visible:bg-[#eceae3]/[0.04]"}`}
-                >
-                  <span className={`${mono} pl-1 text-[10px] text-[#f4d44d]`}>0{j + 1}</span>
-                  <span className="min-w-0">
-                    <span className="flex items-center gap-2">
-                      <span className="truncate font-pixel text-[21px] leading-7 tracking-[-0.04em] group-hover:text-[#fff4b5] group-focus-visible:text-[#fff4b5]">{title}</span>
-                      {isHere && <span className={`${mono} shrink-0 bg-[#f4d44d] px-1.5 py-1 text-[9px] leading-none text-[#090909]`}>You are here</span>}
-                    </span>
-                    <span className="block truncate text-[13px] leading-5 text-[#eceae3]/60 group-hover:text-[#eceae3]/80">{body}</span>
-                  </span>
-                  <span ref={j === 0 ? lane : undefined} className="relative block self-stretch" aria-hidden="true">
-                    {geo.cells > 0 && (
-                      <span className="absolute inset-y-0 left-0 right-0" style={{ transform: `translateX(${geo.shift}px)` }}>
-                        {bar.start > 0 && <span className={`${s.wait} absolute left-0`} style={{ top: `calc(50% - ${cell / 2}px)`, height: cell, width: (bar.start - 1) * cell }} />}
-                        <span
-                          className={`${s.bar} absolute ${isHere ? "bg-[#f4d44d] shadow-[inset_0_var(--c)_0_#fff4b5]" : "bg-[#eceae3] group-hover:bg-[#f4d44d] group-focus-visible:bg-[#f4d44d]"}`}
-                          style={{ left: bar.start * cell, width: bar.width * cell, top: `calc(50% - ${(3 * cell) / 2}px)`, height: 3 * cell, "--d": `${60 + j * 40}ms` } as CSSProperties}
-                        />
-                      </span>
-                    )}
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-      {children}
-    </div>
   );
 }

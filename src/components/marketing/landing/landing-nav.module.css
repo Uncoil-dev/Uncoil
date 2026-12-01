@@ -1,17 +1,4 @@
-/* Motion for the desktop menus. The panel opens in four hard steps, top down, the way the phone
-   menu's bars draw in. Moving between menus swaps the boxes without replaying the panel. All of
-   it is off under reduced motion. */
-
-.panel {
-  animation: open 160ms steps(4, end) both;
-}
-.panel[data-swap="true"] {
-  animation: none;
-}
-@keyframes open {
-  from { clip-path: inset(0 0 100% 0); }
-  to { clip-path: inset(0 0 0 0); }
-}
+/* Motion for the bar's small parts. Both are off under reduced motion. */
 
 /* The block under a menu item: grows from the left in two hard steps. */
 .mark {
@@ -24,7 +11,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .panel { animation: none; }
   .mark,
   .caret { transition: none; }
 }

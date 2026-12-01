@@ -6,11 +6,11 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { usePathname } from "next/navigation";
 import { ArrowRight } from "lucide-react";
-import { motion, useMotionValueEvent, useScroll } from "framer-motion";
+import { AnimatePresence, motion, useMotionValueEvent, useReducedMotion, useScroll } from "framer-motion";
 import { authClient } from "@/lib/auth-client";
 import { useCell } from "@/components/marketing/home/use-grid";
 import { NAV_MENUS, NAV_PRICING } from "./nav-links";
-import { PhoneMenu } from "./phone-menu/phone-menu";
+import { PhoneMenu } from "@/components/marketing/chrome/phone-menu";
 import { buildTrace, findHere } from "./phone-menu/trace";
 import { MenuPanel } from "@/components/marketing/chrome/menu-panel";
 import s from "./landing-nav.module.css";
@@ -62,13 +62,13 @@ function BarsIcon() {
 
 export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
   const [active, setActive] = useState<MenuName | null>(null);
-  const [swap, setSwap] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [solid, setSolid] = useState(false);
   const [hidden, setHidden] = useState(false);
   const { scrollY } = useScroll();
   const { data: session } = authClient.useSession();
   const pathname = usePathname();
+  const calm = useReducedMotion();
   const cell = useCell();
   const opener = useRef<HTMLButtonElement>(null);
   const header = useRef<HTMLElement>(null);
@@ -106,7 +106,6 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
   }, []);
 
   const open = (name: MenuName | null) => {
-    setSwap(active !== null && name !== null);
     setActive(name);
   };
   const close = (focusTrigger = false) => {
@@ -287,23 +286,36 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
             </div>
           </nav>
 
-          {menu && active && (
-            <div
-              ref={panel}
-              id="site-menu-panel"
-              role="region"
-              aria-label={`${active} menu`}
-              data-swap={swap}
-              onKeyDown={onPanelKey}
-              className={`${s.panel} absolute inset-x-0 top-full hidden border-b-2 border-[#eceae3] bg-[#090909] text-[#eceae3] lg:block`}
-            >
-              <MenuPanel menu={menu} onPick={() => open(null)} />
-            </div>
-          )}
+          {/* The panel slides open from under the bar and folds back the same way. Moving between
+              menus keeps it open and only swaps what is inside. */}
+          <AnimatePresence>
+            {menu && active && (
+              <motion.div
+                key="panel"
+                ref={panel}
+                id="site-menu-panel"
+                role="region"
+                aria-label={`${active} menu`}
+                onKeyDown={onPanelKey}
+                initial={calm ? false : { clipPath: "inset(0 0 100% 0)" }}
+                animate={{ clipPath: "inset(0 0 0% 0)" }}
+                exit={calm ? { opacity: 0, transition: { duration: 0 } } : { clipPath: "inset(0 0 100% 0)", transition: { duration: 0.2, ease: [0.4, 0, 1, 1] } }}
+                transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-x-0 top-full hidden bg-[#090909] text-[#eceae3] lg:block"
+              >
+                <motion.div key={active} initial={calm ? false : { opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}>
+                  <MenuPanel name={active} menu={menu} onPick={() => open(null)} />
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </motion.header>
 
-      {mobile && <PhoneMenu currentPath={pathname} signedIn={!!session} onClose={closeMobile} />}
+      {/* The page dims while a menu is open, so the menu and the page are easy to tell apart. */}
+      <div className={`pointer-events-none fixed inset-0 z-40 hidden bg-[#090909]/70 transition-opacity duration-300 motion-reduce:transition-none lg:block ${active ? "opacity-100" : "opacity-0"}`} aria-hidden="true" />
+
+      <AnimatePresence>{mobile && <PhoneMenu key="phone-menu" currentPath={pathname} signedIn={!!session} onClose={closeMobile} />}</AnimatePresence>
     </>
   );
 }

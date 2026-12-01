@@ -12,8 +12,10 @@ import { traceReachY } from "./trace-reach";
 import { FLOATING_TAKE, MENU_TAKES } from "./menu-takes";
 import { MENU_BOLD } from "./menu-bold";
 import { MENU_GALLERY, PhoneSections } from "./menu-gallery";
+import { MENU_GRAND, PhoneCards, PhoneScreen } from "./menu-grand";
 
-const ALL_TAKES = [...MENU_TAKES, ...MENU_BOLD, ...MENU_GALLERY];
+const ALL_TAKES = [...MENU_TAKES, ...MENU_BOLD, ...MENU_GALLERY, ...MENU_GRAND];
+const PHONES = [PhoneSections, PhoneCards, PhoneScreen];
 
 const art = "[image-rendering:pixelated]";
 
@@ -83,6 +85,7 @@ function Logo() {
 
 export function LandingNav({ solidAlways = false, take = 0 }: { solidAlways?: boolean; take?: number }) {
   const Take = ALL_TAKES[take - 1];
+  const Phone = PHONES[take >= 16 ? (take - 16) % 3 : 0];
   const floating = take === FLOATING_TAKE;
   const reduce = useReducedMotion();
   const [active, setActive] = useState<MenuName | null>(null);
@@ -321,7 +324,7 @@ export function LandingNav({ solidAlways = false, take = 0 }: { solidAlways?: bo
               </div>
               <motion.div className="mt-8 grid gap-10" initial="hide" animate="show" variants={{ show: { transition: { staggerChildren: 0.06, delayChildren: 0.2 } } }}>
                 <motion.div variants={{ hide: { opacity: 0, y: 24 }, show: { opacity: 1, y: 0 } }}>
-                  <PhoneSections menus={menus} onPick={() => setMobile(false)} />
+                  <Phone menus={menus} onPick={() => setMobile(false)} />
                 </motion.div>
                 <motion.div variants={{ hide: { opacity: 0, y: 24 }, show: { opacity: 1, y: 0 } }} className="grid gap-3">
                   <Link href="/pricing" onClick={() => setMobile(false)} className="font-pixel text-4xl tracking-[-0.06em]">

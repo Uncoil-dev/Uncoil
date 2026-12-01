@@ -13,8 +13,9 @@ import { FLOATING_TAKE, MENU_TAKES } from "./menu-takes";
 import { MENU_BOLD } from "./menu-bold";
 import { MENU_GALLERY, PhoneSections } from "./menu-gallery";
 import { MENU_GRAND, PhoneCards, PhoneScreen } from "./menu-grand";
+import { MENU_FRESH } from "./menu-fresh";
 
-const ALL_TAKES = [...MENU_TAKES, ...MENU_BOLD, ...MENU_GALLERY, ...MENU_GRAND];
+const ALL_TAKES = [...MENU_TAKES, ...MENU_BOLD, ...MENU_GALLERY, ...MENU_GRAND, ...MENU_FRESH];
 const PHONES = [PhoneSections, PhoneCards, PhoneScreen];
 
 const art = "[image-rendering:pixelated]";
@@ -216,7 +217,7 @@ export function LandingNav({ solidAlways = false, take = 0 }: { solidAlways?: bo
               className={`relative hidden overflow-hidden text-[#eceae3] lg:block ${floating ? "" : "border-b border-white/15 bg-[#090909]"}`}
             >
               {Take ? (
-                <Take key={active} name={active} index={names.indexOf(active)} menu={menu} onPick={() => setActive(null)} tabLeft={lit?.left ?? 0} />
+                <Take key={active} name={active} index={names.indexOf(active)} menu={menu} onPick={() => setActive(null)} tabLeft={lit?.left ?? 0} menus={menus} />
               ) : (
               <>
               <DitherEmber className="!opacity-40" />

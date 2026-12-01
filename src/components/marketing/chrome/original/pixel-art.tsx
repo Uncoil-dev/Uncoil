@@ -18,29 +18,26 @@ export function PixelArt({ paint, label, w = 360, h = 270, className = "block w-
     const ctx = c?.getContext("2d");
     if (!c || !ctx) return;
     const p: Pointer = { x: w / 2, y: h / 2, on: false };
+    // Listen on the window so the art still follows the pointer when links or words sit on top of it.
     const move = (e: PointerEvent) => {
       const r = c.getBoundingClientRect();
+      p.on = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      if (!p.on) return;
       p.x = ((e.clientX - r.left) / r.width) * w;
       p.y = ((e.clientY - r.top) / r.height) * h;
-      p.on = true;
-    };
-    const leave = () => {
-      p.on = false;
     };
     const frame = (ms: number) => {
       ctx.clearRect(0, 0, w, h);
       paint(ctx, ms / 1000, p, w, h);
     };
-    c.addEventListener("pointermove", move);
-    c.addEventListener("pointerleave", leave);
+    window.addEventListener("pointermove", move, { passive: true });
     // Draw once straight away so the piece is never blank, even before it scrolls into view.
     frame(0);
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const stop = still ? () => {} : loopWhileVisible(c, frame);
     return () => {
       stop();
-      c.removeEventListener("pointermove", move);
-      c.removeEventListener("pointerleave", leave);
+      window.removeEventListener("pointermove", move);
     };
   }, [paint, w, h]);
   return <canvas ref={ref} width={w} height={h} role="img" aria-label={label} className={`[image-rendering:pixelated] ${className}`} style={{ aspectRatio: `${w} / ${h}` }} />;
@@ -287,4 +284,123 @@ export const paintBars: Painter = (ctx, t, p, w, h) => {
   ctx.fillRect(Math.round(Math.min(w - 1, sweep)), 0, 1, h);
 };
 
-export const PAINTERS = [paintCity, paintFlow, paintGlobe, paintRidges, paintTunnel, paintVortex, paintWaves, paintGraph, paintBars] as const;
+/** A tight coil of dots on the left that loosens and runs out into one straight lit line on the right. */
+export const paintCoil: Painter = (ctx, t, p, w, h) => {
+  const M = 5200;
+  for (let i = 0; i < M; i++) {
+    const u = i / M;
+    const near = p.on ? Math.max(0, 1 - Math.abs(u * w - p.x) / 90) : 0;
+    const R = h * 0.4 * (1 - u) ** 1.7 + near * 14 * (1 - u);
+    const phase = 150 * u ** 0.55 - t * 1.4;
+    const z = Math.cos(phase);
+    const x = u * w * 0.94 + w * 0.03 + z * R * 0.3;
+    const y = h / 2 + Math.sin(phase) * R;
+    ctx.fillStyle = u > 0.8 ? `rgba(${YELLOW},${0.5 + (u - 0.8) * 2.5})` : `rgba(${CREAM},${0.22 + (z + 1) * 0.39})`;
+    dot(ctx, x, y, z > 0.6 && u < 0.8 ? 2 : 1);
+  }
+  const m = ((t * 0.12) % 1) ** 1.2;
+  const R = h * 0.4 * (1 - m) ** 1.7;
+  const phase = 150 * m ** 0.55 - t * 1.4;
+  ctx.fillStyle = `rgb(${YELLOW})`;
+  ctx.fillRect(Math.round(m * w * 0.94 + w * 0.03 + Math.cos(phase) * R * 0.3) - 3, Math.round(h / 2 + Math.sin(phase) * R) - 3, 7, 7);
+  ctx.fillRect(Math.round(w * 0.97), Math.round(h / 2) - 4, 8, 8);
+};
+
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+/** Soft shapes drifting into each other, drawn only with the coarse dot patterns old screens used for shading. */
+export const paintBlob: Painter = (ctx, t, p, w, h) => {
+  const S = 3;
+  const balls = [
+    [w * (0.5 + Math.sin(t * 0.31) * 0.3), h * (0.5 + Math.cos(t * 0.43) * 0.28), h * 0.42],
+    [w * (0.5 + Math.cos(t * 0.23 + 2) * 0.34), h * (0.5 + Math.sin(t * 0.37 + 1) * 0.3), h * 0.34],
+    [w * (0.5 + Math.sin(t * 0.19 + 4) * 0.22), h * (0.5 + Math.cos(t * 0.29 + 3) * 0.2), h * 0.26],
+  ];
+  if (p.on) balls.push([p.x, p.y, h * 0.24]);
+  for (let y = 0; y < h; y += S)
+    for (let x = 0; x < w; x += S) {
+      let f = 0;
+      for (const [bx, by, r] of balls) f += (r * r) / ((x - bx) ** 2 + (y - by) ** 2 + 1);
+      const level = Math.min(1, f * 0.42);
+      if (level * 16 <= BAYER[((y / S) % 4) * 4 + ((x / S) % 4)] + 0.5) continue;
+      ctx.fillStyle = f > 2.6 ? `rgb(${YELLOW})` : `rgba(${CREAM},${0.35 + level * 0.6})`;
+      ctx.fillRect(x, y, S - 1, S - 1);
+    }
+};
+
+/** A box of dotted lines turning slowly in space, with a smaller lit box held inside it. */
+export const paintCube: Painter = (ctx, t, p, w, h) => {
+  const ry = t * 0.35 + (p.on ? (p.x / w - 0.5) * 1.6 : 0);
+  const rx = 0.5 + Math.sin(t * 0.2) * 0.2 + (p.on ? (p.y / h - 0.5) * 1.2 : 0);
+  const S = Math.min(w, h) * 0.3;
+  const put = (x: number, y: number, z: number, k: number, rgb: string, size = 1) => {
+    const x1 = x * Math.cos(ry) + z * Math.sin(ry);
+    const z1 = -x * Math.sin(ry) + z * Math.cos(ry);
+    const y2 = y * Math.cos(rx) - z1 * Math.sin(rx);
+    const z2 = y * Math.sin(rx) + z1 * Math.cos(rx);
+    const f = 3.4 / (3.4 + z2 * k);
+    ctx.fillStyle = `rgba(${rgb},${Math.max(0.12, 0.62 - z2 * 0.42)})`;
+    dot(ctx, w / 2 + x1 * S * k * f, h / 2 + y2 * S * k * f, size);
+  };
+  const box = (k: number, rgb: string, lines: number, step: number) => {
+    for (let a = 0; a < 3; a++)
+      for (const side of [-1, 1])
+        for (let l = 0; l <= lines; l++) {
+          const c = -1 + (2 * l) / lines;
+          for (let d = -1; d <= 1.0001; d += step) {
+            const q = [
+              [side, c, d],
+              [side, d, c],
+            ];
+            for (const v of q) put(v[a % 3], v[(a + 1) % 3], v[(a + 2) % 3], k, rgb);
+          }
+        }
+  };
+  box(1, CREAM, 6, 0.045);
+  box(0.42, YELLOW, 2, 0.05);
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) for (let k = 0.42; k <= 1; k += 0.03) put(sx, sy, sz, k, CREAM);
+};
+
+/** Wind drawn as thousands of short strokes, all leaning the way the air moves, with one lit gust passing through. */
+export const paintWind: Painter = (ctx, t, p, w, h) => {
+  const G = 9;
+  const gust = ((t * 0.18) % 1.3) * w;
+  for (let gy = 4; gy < h; gy += G)
+    for (let gx = 4; gx < w; gx += G) {
+      let a = Math.sin(gx * 0.011 + t * 0.4) * 1.1 + Math.cos(gy * 0.023 - t * 0.3) * 0.9 + Math.sin((gx + gy) * 0.007 + t * 0.2);
+      if (p.on) {
+        const d = Math.hypot(gx - p.x, gy - p.y);
+        if (d < 90) a += (1 - d / 90) * 2.6;
+      }
+      const strength = (Math.sin(gx * 0.02 - t * 0.5 + gy * 0.013) + 1) / 2;
+      const hot = Math.abs(gx - gust + Math.sin(gy * 0.05) * 30) < 14;
+      ctx.fillStyle = hot ? `rgb(${YELLOW})` : `rgba(${CREAM},${0.14 + strength * 0.6})`;
+      const len = 2 + Math.round(strength * 5);
+      for (let k = 0; k < len; k++) dot(ctx, gx + Math.cos(a) * k, gy + Math.sin(a) * k * 0.7);
+    }
+};
+
+/** Rings of dots spreading out from one point like sonar, with a lit sweep going round. */
+export const paintRings: Painter = (ctx, t, p, w, h) => {
+  const cx = w / 2 + (p.on ? (p.x - w / 2) * 0.2 : 0);
+  const cy = h / 2 + (p.on ? (p.y - h / 2) * 0.2 : 0);
+  const max = Math.hypot(w, h) / 2;
+  const gap = 13;
+  const sweep = t * 0.7;
+  for (let k = 0; k * gap < max + gap; k++) {
+    const r = (k + ((t * 0.35) % 1)) * gap;
+    const n = Math.max(8, Math.floor((r * Math.PI * 2) / 5));
+    const hot = (k - Math.floor(t * 0.35)) % 7 === 0;
+    for (let i = 0; i < n; i++) {
+      const ang = (i / n) * Math.PI * 2 + k * 0.4;
+      const lag = (((sweep - ang) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      const glow = Math.max(0, 1 - lag / 1.1);
+      ctx.fillStyle = hot || glow > 0.85 ? `rgba(${YELLOW},${Math.max(0.25, 1 - r / max)})` : `rgba(${CREAM},${Math.max(0.2, (1 - r / max) * 0.8 + glow * 0.4)})`;
+      dot(ctx, cx + Math.cos(ang) * r, cy + Math.sin(ang) * r * 0.62, glow > 0.5 ? 2 : 1);
+    }
+  }
+  ctx.fillStyle = `rgb(${YELLOW})`;
+  ctx.fillRect(Math.round(cx) - 3, Math.round(cy) - 3, 7, 7);
+};
+
+export const PAINTERS = [paintCity, paintFlow, paintGlobe, paintRidges, paintTunnel, paintVortex, paintWaves, paintGraph, paintBars, paintCoil, paintBlob, paintCube, paintWind, paintRings] as const;

@@ -12,7 +12,7 @@ export type Menu = {
   feature: { title: string; body: string; href: string; label: string };
   links: readonly (readonly [string, string, string])[];
 };
-export type TakeProps = { name: string; index: number; menu: Menu; onPick: () => void; tabLeft: number };
+export type TakeProps = { name: string; index: number; menu: Menu; onPick: () => void; tabLeft: number; menus?: Record<string, Menu> };
 
 const mono = "font-mono text-[10px] uppercase tracking-[0.14em]";
 const art = "[image-rendering:pixelated]";

@@ -15,9 +15,10 @@ import { FooterBlocks, FooterReceipt, FooterSpine, FooterStripes, FooterTicker }
 import { FooterBars, FooterBoard, FooterCity, FooterField, FooterVisit } from "@/components/marketing/chrome/original/footer-new";
 import { FooterCityFlow, FooterCityGlobe, FooterCityLive } from "@/components/marketing/chrome/original/footer-city";
 import { FOOTER_GRAND } from "@/components/marketing/chrome/original/footer-grand";
+import { FOOTER_FRESH } from "@/components/marketing/chrome/original/footer-fresh";
 import { useVariant } from "@/components/marketing/chrome/variant";
 
-const FOOTER_OPTIONS = [FooterTrace, FooterLogoFirst, FooterWaterfall, FooterStatement, FooterRunLog, FooterCurtain, OriginalFooter, FooterTrim, FooterOneLine, FooterLogoLed, FooterSplit, FooterBigFive, FooterStripes, FooterReceipt, FooterTicker, FooterBlocks, FooterSpine, FooterCity, FooterField, FooterVisit, FooterBoard, FooterBars, FooterCityLive, FooterCityFlow, FooterCityGlobe, ...FOOTER_GRAND];
+const FOOTER_OPTIONS = [FooterTrace, FooterLogoFirst, FooterWaterfall, FooterStatement, FooterRunLog, FooterCurtain, OriginalFooter, FooterTrim, FooterOneLine, FooterLogoLed, FooterSplit, FooterBigFive, FooterStripes, FooterReceipt, FooterTicker, FooterBlocks, FooterSpine, FooterCity, FooterField, FooterVisit, FooterBoard, FooterBars, FooterCityLive, FooterCityFlow, FooterCityGlobe, ...FOOTER_GRAND, ...FOOTER_FRESH];
 
 function Footer() {
   const Option = FOOTER_OPTIONS[useVariant("footer") - 1];

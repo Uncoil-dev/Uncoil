@@ -5,14 +5,15 @@ import dynamic from "next/dynamic";
 import { LandingFooter } from "@/components/marketing/landing/landing-footer";
 import { LandingNav } from "@/components/marketing/landing/landing-nav";
 import { usesOverlayNav } from "@/lib/homepage";
-import { FooterMorning } from "@/components/marketing/chrome/footer-morning";
 import { FooterTrace } from "@/components/marketing/chrome/footer-trace";
+import { FooterLogoFirst, FooterRunLog, FooterStatement, FooterWaterfall } from "@/components/marketing/chrome/footer-variants";
+import { useVariant } from "@/components/marketing/chrome/variant";
 
-const CHROME = process.env.NEXT_PUBLIC_CHROME_PREVIEW;
+const FOOTER_OPTIONS = [FooterTrace, FooterLogoFirst, FooterWaterfall, FooterStatement, FooterRunLog];
+
 function Footer() {
-  if (CHROME === "trace") return <FooterTrace />;
-  if (CHROME === "morning") return <FooterMorning />;
-  return <LandingFooter />;
+  const Option = FOOTER_OPTIONS[useVariant("footer") - 1];
+  return Option ? <Option /> : <LandingFooter />;
 }
 
 // The chat widget is closed until clicked, so it does not need to block page load.

@@ -8,7 +8,6 @@ import { NAV_MENUS } from "@/components/marketing/landing/nav-links";
 type MenuName = keyof typeof NAV_MENUS;
 const mono = "font-mono uppercase tracking-[0.14em]";
 const ringDark = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-2px] focus-visible:outline-[#f4d44d]";
-const ringLight = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-2px] focus-visible:outline-[#090909]";
 
 /**
  * Night menu. A line drops from the open tab into the panel and runs down each column; the link
@@ -86,49 +85,6 @@ export function PanelTrace({ name, onPick }: { name: MenuName; onPick: () => voi
             <span className={`${mono} inline-flex shrink-0 items-center gap-2 text-[10px] text-[#f4d44d]`}>
               Open <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" aria-hidden="true" />
             </span>
-          </span>
-        </Link>
-      </div>
-    </div>
-  );
-}
-
-/**
- * Morning menu. The panel drops in cream under the black bar. Each page is a big pixel title with
- * its span under it; the span fills yellow when you point at the page.
- */
-export function PanelMorning({ name, onPick }: { name: MenuName; onPick: () => void }) {
-  const menu = NAV_MENUS[name];
-  return (
-    <div className="bg-[#eceae3] text-[#090909]">
-      <div className="mx-auto grid max-w-[1440px] grid-cols-[minmax(0,1fr)_320px] gap-0 px-8">
-        <ul className="grid grid-cols-3 border-l border-[#090909]/12">
-          {menu.links.map(([title, body, href], j) => (
-            <li key={href} className="border-b border-r border-[#090909]/12 [&:nth-last-child(-n+3)]:border-b-0">
-              <Link href={href} data-menu-item onClick={onPick} className={`group flex h-full flex-col gap-5 px-6 pb-6 pt-7 hover:bg-[#090909]/[0.03] ${ringLight}`}>
-                <span className="relative block h-2" aria-hidden="true">
-                  <span className="absolute inset-x-0 top-1/2 h-px bg-[#090909]/12" />
-                  <span
-                    className="absolute top-0 h-2 bg-[#090909] transition-colors duration-200 group-hover:bg-[#f4d44d] group-hover:outline group-hover:outline-1 group-hover:outline-[#090909]"
-                    style={{ left: `${j * 13}%`, width: `${22 + ((j * 7) % 12)}%` }}
-                  />
-                </span>
-                <span>
-                  <span className="block font-pixel text-[28px] leading-8 tracking-[-0.04em]">{title}</span>
-                  <span className="mt-1 block text-[13.5px] leading-5 text-[#090909]/60">{body}</span>
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-        <Link href={menu.feature.href} onClick={onPick} className={`group my-0 flex flex-col justify-between gap-8 bg-[#090909] p-7 text-[#eceae3] ${ringDark}`}>
-          <span className={`${mono} text-[10px] text-[#f4d44d]`}>Start here</span>
-          <span>
-            <span className="block font-pixel text-[34px] leading-[0.95] tracking-[-0.05em]">{menu.feature.title}</span>
-            <span className="mt-3 block text-sm leading-5 text-[#eceae3]/65">{menu.feature.body}</span>
-          </span>
-          <span className={`${mono} inline-flex items-center gap-2 text-[10px] text-[#f4d44d]`}>
-            {menu.feature.label} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" aria-hidden="true" />
           </span>
         </Link>
       </div>

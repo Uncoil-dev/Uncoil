@@ -15,9 +15,11 @@ import { buildTrace, findHere } from "./phone-menu/trace";
 import { ChromeScene } from "./chrome-scene";
 import { deviceShift, menuCardWidth, waterfallBar } from "./chrome-layout";
 import s from "./landing-nav.module.css";
-import { PanelMorning, PanelTrace } from "@/components/marketing/chrome/menu-panels";
+import { PanelTrace } from "@/components/marketing/chrome/menu-panels";
+import { MenuGrid, MenuIndex, MenuRun, MenuSpans } from "@/components/marketing/chrome/menu-variants";
+import { useVariant } from "@/components/marketing/chrome/variant";
 
-const CHROME = process.env.NEXT_PUBLIC_CHROME_PREVIEW;
+const MENU_OPTIONS = [PanelTrace, MenuSpans, MenuIndex, MenuGrid, MenuRun];
 
 const menus = NAV_MENUS;
 type MenuName = keyof typeof menus;
@@ -84,6 +86,8 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
   const hoverAt = useRef(0);
   const leaveTimer = useRef<number | undefined>(undefined);
   const here = findHere(SECTIONS, pathname);
+  const menuOption = useVariant("menu");
+  const Option = MENU_OPTIONS[menuOption - 1];
 
   useMotionValueEvent(scrollY, "change", (y) => {
     const prev = scrollY.getPrevious() ?? 0;
@@ -308,15 +312,10 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
               aria-label={`${active} menu`}
               data-swap={swap}
               onKeyDown={onPanelKey}
-              className={`${s.panel} absolute inset-x-0 top-full hidden border-b border-[#eceae3]/15 ${CHROME === "morning" ? "bg-[#eceae3]" : "bg-[#090909]"} text-[#eceae3] lg:block`}
+              className={`${s.panel} absolute inset-x-0 top-full hidden border-b border-[#eceae3]/15 bg-[#090909] text-[#eceae3] lg:block`}
             >
-              {CHROME === "trace" ? (
-                <PanelTrace
-                  name={active}
-                  onPick={() => open(null)}
-                />
-              ) : CHROME === "morning" ? (
-                <PanelMorning name={active} onPick={() => open(null)} />
+              {Option ? (
+                <Option name={active} onPick={() => open(null)} />
               ) : (
               <MenuPanel name={active} index={sectionIndex} cell={cell} hereLink={hereInMenu} onPoint={setPoint} onPick={() => open(null)}>
                 <Link

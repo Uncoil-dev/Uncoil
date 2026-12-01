@@ -66,6 +66,7 @@ export function PixelField({
   tone = "cream",
   crumble = false,
   gap = false,
+  crumbleFrom = 0.72,
   className = "",
 }: {
   source: Source;
@@ -74,6 +75,7 @@ export function PixelField({
   tone?: "cream" | "ink";
   crumble?: boolean;
   gap?: boolean;
+  crumbleFrom?: number;
   className?: string;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -130,9 +132,9 @@ export function PixelField({
         d.vy *= 0.78;
         d.x += d.vx;
         d.y += d.vy;
-        if (crumble && !reduce && d.hx > cols * 0.72) {
+        if (crumble && !reduce && d.hx > cols * crumbleFrom) {
           // Pixels past the break drift off and fall, then return to start again.
-          const k = ((t * 0.18 + d.seed) % 1) * ((d.hx - cols * 0.72) / (cols * 0.28));
+          const k = ((t * 0.18 + d.seed) % 1) * ((d.hx - cols * crumbleFrom) / (cols * (1 - crumbleFrom)));
           const ox = k * 18 * (0.5 + d.seed);
           const oy = k * k * rows * 1.4;
           if (k > 0.02 && rand(d.hx * 31 + d.hy) < k * 1.4) {
@@ -210,7 +212,7 @@ export function PixelField({
       canvas.removeEventListener("pointermove", move);
       canvas.removeEventListener("pointerleave", leave);
     };
-  }, [source, cols, tone, crumble, gap]);
+  }, [source, cols, tone, crumble, gap, crumbleFrom]);
 
   return <canvas ref={ref} role="img" aria-label={label} className={`block w-full font-pixel ${className}`} />;
 }

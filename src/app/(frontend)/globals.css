@@ -930,3 +930,4 @@ body:has(.uncoil-cloud-shell) [role="menu"] [class*="border-black"]{border-color
 
 @keyframes chromeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 @keyframes chromeRun { from { transform: scaleX(0); transform-origin: left; } to { transform: scaleX(1); transform-origin: left; } }
+@keyframes chromeScan { from { top: 4%; } to { top: 92%; } }

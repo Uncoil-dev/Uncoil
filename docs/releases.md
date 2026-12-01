@@ -7,6 +7,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Features
+- The phone menu is redrawn to match the desktop menus: each section unfolds its pages, every page has its own pixel icon, and the robot walks the night path above the buttons. Desktop menus now slide open and closed, dim the page behind them, end on a yellow pixel edge and show a picture on the featured card. The footer logo starts from looser dust and forms again each time you scroll back to it.
 - New site footer and desktop menus, drawn in the same pixel world as the homepage. The menus open full width as a sheet of boxes, one per page, above the night path. In the footer the robot walks that path and the Uncoil logo forms from scattered dots. The footer keeps about thirty key links instead of eighty-five.
 - The roadmap page sends feature requests to the public ideas board, where anyone can post or vote, and shows three stages: shipped, in progress and planned.
 - The dashboard sidebar (under Docs and Support) and the end of the changelog page have a Request a feature link to the public ideas board.

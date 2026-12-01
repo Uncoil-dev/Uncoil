@@ -2,20 +2,21 @@
 
 import { useEffect, useRef } from "react";
 
-// The big logo for the footer. It begins as loose dots scattered across the band. The dots turn
-// yellow in a wave, thin lines join them up, and then every dot flies to its place in the logo.
+// The big logo for the footer. It begins as loose dots in uneven drifts and stray specks, with
+// most of them still dark. The dots light up yellow in a wave, thin lines join them up, and then
+// every dot flies to its place in the logo. Scrolling back above it puts the dots back.
 
 const LOGO_SRC = "/logos/uncoil/uncoil-logo-on-dark.svg";
 const YELLOW = "#f4d44d";
 const CREAM = "#eceae3";
 const RATIO = 218 / 845.5;
 /** Extra room above and below the logo for the dots to start in, as a share of the logo's height. */
-const ROOM = 0.22;
+const ROOM = 0.34;
 const TURN = [0.35, 0.85] as const;
 const FLY = [0.95, 1.75] as const;
 const TOTAL = 2.05;
 
-type Bit = { hx: number; hy: number; sx: number; sy: number; delay: number; yellow: boolean; drift: number; ox: number; oy: number; x: number; y: number };
+type Bit = { hx: number; hy: number; sx: number; sy: number; delay: number; yellow: boolean; drift: number; dim: number; ox: number; oy: number; x: number; y: number };
 
 const ease = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2);
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
@@ -83,8 +84,11 @@ export function LogoForm({ className = "", hold }: { className?: string; hold?: 
         const turned = t > TURN[0] + (b.sx / width) * (TURN[1] - TURN[0]);
         const landed = t > FLY[1] + b.delay - 0.2;
         ctx.fillStyle = landed ? (b.yellow ? YELLOW : CREAM) : turned ? YELLOW : CREAM;
+        // Before the wave reaches it, a loose dot is faint and flickers, so the start reads as dust.
+        ctx.globalAlpha = turned ? 1 : b.dim * (0.75 + 0.25 * Math.sin(t * 5 + b.drift * 3));
         ctx.fillRect(Math.round(b.x), Math.round(b.y), size, size);
       }
+      ctx.globalAlpha = 1;
     };
 
     const loop = (now: number) => {
@@ -125,15 +129,29 @@ export function LogoForm({ className = "", hold }: { className?: string; hold?: 
         seed = (seed * 16807) % 2147483647;
         return seed / 2147483647;
       };
+      // The dots start in a handful of uneven drifts of different sizes, with one in six thrown
+      // anywhere, so the start never reads as a filled box.
+      const gauss = () => (rand() + rand() + rand() + rand() - 2) / 2;
+      const drifts = Array.from({ length: 9 }, () => ({ x: rand() * width, y: height * (0.15 + rand() * 0.7), rx: width * (0.04 + rand() * 0.16), ry: height * (0.1 + rand() * 0.32), tilt: (rand() - 0.5) * 0.9 }));
+      const snap = (v: number, max: number) => Math.round(Math.min(max - cell, Math.max(0, v)) / cell) * cell;
       for (let cy = 0; cy < logoH; cy += cell)
         for (let cx = 0; cx < width; cx += cell) {
           const px = Math.min(width - 1, Math.round(cx + cell / 2));
           const py = Math.min(logoH - 1, Math.round(cy + cell / 2));
           const k = (py * width + px) * 4;
           if (data[k + 3] < 110) continue;
-          const sx = Math.round((rand() * (width - cell)) / cell) * cell;
-          const sy = Math.round((rand() * (height - cell)) / cell) * cell;
-          next.push({ hx: cx, hy: cy + pad, sx, sy, delay: rand() * 0.25, yellow: data[k + 2] < 150, drift: rand() * 6.3, ox: 0, oy: 0, x: sx, y: sy });
+          let sx = rand() * width;
+          let sy = rand() * height;
+          if (rand() > 0.16) {
+            const d = drifts[Math.floor(rand() * drifts.length)];
+            const gx = gauss() * d.rx;
+            const gy = gauss() * d.ry;
+            sx = d.x + gx + gy * d.tilt;
+            sy = d.y + gy - gx * d.tilt * 0.4;
+          }
+          sx = snap(sx, width);
+          sy = snap(sy, height);
+          next.push({ hx: cx, hy: cy + pad, sx, sy, delay: rand() * 0.25, yellow: data[k + 2] < 150, drift: rand() * 6.3, dim: rand() < 0.3 ? 0.9 : 0.12 + rand() * 0.3, ox: 0, oy: 0, x: sx, y: sy });
         }
       bits = next;
       // Join about one dot in five to the dot that starts nearest to its right.
@@ -158,14 +176,18 @@ export function LogoForm({ className = "", hold }: { className?: string; hold?: 
     const io = new IntersectionObserver(
       ([entry]) => {
         const was = visible;
-        visible = entry.isIntersecting;
-        // Replay the whole thing every time the logo scrolls back on screen.
+        visible = entry.intersectionRatio >= 0.3;
         if (visible && !was) {
           started = performance.now();
           if (!raf) raf = requestAnimationFrame(loop);
+        } else if (entry.intersectionRatio === 0 && !still && hold === undefined) {
+          // Once the logo is fully off screen the dots go back to loose, so it forms again from
+          // the start the next time it scrolls into view.
+          started = performance.now();
+          draw(started);
         }
       },
-      { threshold: 0.35 },
+      { threshold: [0, 0.3] },
     );
     io.observe(wrap);
     const ro = new ResizeObserver(() => {

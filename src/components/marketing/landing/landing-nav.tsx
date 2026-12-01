@@ -15,6 +15,9 @@ import { buildTrace, findHere } from "./phone-menu/trace";
 import { ChromeScene } from "./chrome-scene";
 import { deviceShift, menuCardWidth, waterfallBar } from "./chrome-layout";
 import s from "./landing-nav.module.css";
+import { PanelMorning, PanelTrace } from "@/components/marketing/chrome/menu-panels";
+
+const CHROME = process.env.NEXT_PUBLIC_CHROME_PREVIEW;
 
 const menus = NAV_MENUS;
 type MenuName = keyof typeof menus;
@@ -305,8 +308,16 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
               aria-label={`${active} menu`}
               data-swap={swap}
               onKeyDown={onPanelKey}
-              className={`${s.panel} absolute inset-x-0 top-full hidden border-b border-[#eceae3]/15 bg-[#090909] text-[#eceae3] lg:block`}
+              className={`${s.panel} absolute inset-x-0 top-full hidden border-b border-[#eceae3]/15 ${CHROME === "morning" ? "bg-[#eceae3]" : "bg-[#090909]"} text-[#eceae3] lg:block`}
             >
+              {CHROME === "trace" ? (
+                <PanelTrace
+                  name={active}
+                  onPick={() => open(null)}
+                />
+              ) : CHROME === "morning" ? (
+                <PanelMorning name={active} onPick={() => open(null)} />
+              ) : (
               <MenuPanel name={active} index={sectionIndex} cell={cell} hereLink={hereInMenu} onPoint={setPoint} onPick={() => open(null)}>
                 <Link
                   href={menu.feature.href}
@@ -328,6 +339,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
                   </span>
                 </Link>
               </MenuPanel>
+              )}
             </div>
           )}
         </div>

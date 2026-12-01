@@ -1,10 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-vi.mock("convex/react", async (orig) => ({ ...(await orig<object>()), useMutation: () => async () => {}, useQuery: () => undefined }));
+const useQuery = vi.hoisted(() => vi.fn(() => undefined));
+vi.mock("convex/react", async (orig) => ({ ...(await orig<object>()), useMutation: () => async () => {}, useQuery }));
 import { copyWithFlag, TracePanel } from "./trace-panel";
 
-const panel = (extra: { hasPrev?: boolean; hasNext?: boolean }) => renderToStaticMarkup(createElement(TracePanel, {
+const panel = (extra: { projectId?: string; hasPrev?: boolean; hasNext?: boolean }) => renderToStaticMarkup(createElement(TracePanel, {
   projectId: "p1", runId: "run_1", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {}, ...extra,
 }));
 
@@ -18,6 +19,18 @@ describe("TracePanel navigation", () => {
 
   it("names the JSON download button", () => {
     expect(panel({})).toContain('aria-label="Download trace as JSON"');
+  });
+
+  it("opens a demo trace without asking the database about share links", () => {
+    // The demo project id is not a database id, so the share-link query rejects it and the page errors.
+    useQuery.mockImplementation(() => { throw new Error("ArgumentValidationError: Value does not match validator"); });
+    try {
+      const html = panel({ projectId: "demo" });
+      expect(html).toContain('aria-label="Download trace as JSON"');
+      expect(html).not.toContain(">Share<");
+    } finally {
+      useQuery.mockImplementation(() => undefined);
+    }
   });
 });
 

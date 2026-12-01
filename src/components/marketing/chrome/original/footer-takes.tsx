@@ -56,7 +56,7 @@ function TraceHead({ path = "sitemap", right }: { path?: string; right?: ReactNo
   );
 }
 
-function Legal() {
+export function Legal() {
   return (
     <div className={`relative z-10 flex flex-col gap-4 border-t border-white/15 py-6 text-white/50 md:flex-row md:items-center md:justify-between ${mono}`}>
       <div className="grid gap-1.5">
@@ -238,14 +238,14 @@ export function FooterSplit() {
   );
 }
 
-const BIG = [
+export const BIG = [
   ["Product", "/product/trace-viewer"],
   ["Docs", "/docs"],
   ["Pricing", "/pricing"],
   ["Blog", "/blog"],
   ["Live demo", appHref("/demo/project")],
 ] as const;
-const SMALL = [
+export const SMALL = [
   ["Integrations", "/integrations"],
   ["Free tools", "/tools"],
   ["Compare", "/compare"],

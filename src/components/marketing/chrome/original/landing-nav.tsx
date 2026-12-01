@@ -10,6 +10,9 @@ import { authClient } from "@/lib/auth-client";
 import { DitherEmber } from "@/components/marketing/landing/dither-ember";
 import { traceReachY } from "./trace-reach";
 import { FLOATING_TAKE, MENU_TAKES } from "./menu-takes";
+import { MENU_BOLD } from "./menu-bold";
+
+const ALL_TAKES = [...MENU_TAKES, ...MENU_BOLD];
 
 const art = "[image-rendering:pixelated]";
 
@@ -78,7 +81,7 @@ function Logo() {
 }
 
 export function LandingNav({ solidAlways = false, take = 0 }: { solidAlways?: boolean; take?: number }) {
-  const Take = MENU_TAKES[take - 1];
+  const Take = ALL_TAKES[take - 1];
   const floating = take === FLOATING_TAKE;
   const reduce = useReducedMotion();
   const [active, setActive] = useState<MenuName | null>(null);

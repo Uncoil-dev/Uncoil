@@ -14,8 +14,12 @@ import { MENU_BOLD } from "./menu-bold";
 import { MENU_GALLERY, PhoneSections } from "./menu-gallery";
 import { MENU_GRAND, PhoneCards, PhoneScreen } from "./menu-grand";
 import { MENU_FRESH } from "./menu-fresh";
+import { MENU_WORLD } from "../world/menu-world";
 
 const ALL_TAKES = [...MENU_TAKES, ...MENU_BOLD, ...MENU_GALLERY, ...MENU_GRAND, ...MENU_FRESH];
+// From here on the takes are built from the homepage's pixel world, and the tabs drop their numbers.
+const WORLD_FROM = ALL_TAKES.length + 1;
+ALL_TAKES.push(...MENU_WORLD);
 const PHONES = [PhoneSections, PhoneCards, PhoneScreen];
 
 const art = "[image-rendering:pixelated]";
@@ -88,6 +92,7 @@ export function LandingNav({ solidAlways = false, take = 0 }: { solidAlways?: bo
   const Take = ALL_TAKES[take - 1];
   const Phone = PHONES[take >= 16 ? (take - 16) % 3 : 0];
   const floating = take === FLOATING_TAKE;
+  const plain = take >= WORLD_FROM;
   const reduce = useReducedMotion();
   const [active, setActive] = useState<MenuName | null>(null);
   const [mobile, setMobile] = useState(false);
@@ -171,13 +176,13 @@ export function LandingNav({ solidAlways = false, take = 0 }: { solidAlways?: bo
                     aria-expanded={active === name}
                     className={`relative flex h-full items-center gap-1.5 px-5 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors ${active === name ? "bg-white/[0.04] text-white" : "text-white/65 hover:text-white"}`}
                   >
-                    <span className="text-[#f4d44d]">0{i + 1}</span> / {name}
+                    {plain ? name : <><span className="text-[#f4d44d]">0{i + 1}</span> / {name}</>}
                   </button>
                 </li>
               ))}
               <li className="relative">
                 <Link href="/pricing" onMouseEnter={(e) => { setActive(null); reachItem(e.currentTarget); }} onFocus={(e) => { setActive(null); reachItem(e.currentTarget); }} className="flex h-full items-center gap-1.5 px-5 font-mono text-[11px] uppercase tracking-[0.14em] text-white/65 hover:text-white">
-                  <span className="text-[#f4d44d]">05</span> / Pricing
+                  {plain ? "Pricing" : <><span className="text-[#f4d44d]">05</span> / Pricing</>}
                 </Link>
               </li>
             </ul>

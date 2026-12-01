@@ -11,8 +11,9 @@ import { DitherEmber } from "@/components/marketing/landing/dither-ember";
 import { traceReachY } from "./trace-reach";
 import { FLOATING_TAKE, MENU_TAKES } from "./menu-takes";
 import { MENU_BOLD } from "./menu-bold";
+import { MENU_GALLERY } from "./menu-gallery";
 
-const ALL_TAKES = [...MENU_TAKES, ...MENU_BOLD];
+const ALL_TAKES = [...MENU_TAKES, ...MENU_BOLD, ...MENU_GALLERY];
 
 const art = "[image-rendering:pixelated]";
 

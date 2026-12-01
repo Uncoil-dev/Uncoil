@@ -70,7 +70,7 @@ function Waterfall({ name, menu, onPick }: TakeProps) {
   );
 }
 
-const ART = ["hero-graph", "span-anatomy", "checkout-gate", "logs-wall", "capture-streams", "map-flat", "uc-support", "uc-research", "uc-automation", "uc-tools", "cost-city", "pricing-stairs", "uc-coding", "uc-mcp", "uc-rag", "uc-multi-agent", "uc-browser", "uc-documents", "globe-orbits", "uc-release", "failure-shatter", "uc-cost-control", "uc-voice", "uc-chatbot"];
+export const ART = ["hero-graph", "span-anatomy", "checkout-gate", "logs-wall", "capture-streams", "map-flat", "uc-support", "uc-research", "uc-automation", "uc-tools", "cost-city", "pricing-stairs", "uc-coding", "uc-mcp", "uc-rag", "uc-multi-agent", "uc-browser", "uc-documents", "globe-orbits", "uc-release", "failure-shatter", "uc-cost-control", "uc-voice", "uc-chatbot"];
 
 /** Gallery: six tall pictures side by side, one per page. The one you point at lights up. */
 function Gallery({ index, menu, onPick }: TakeProps) {

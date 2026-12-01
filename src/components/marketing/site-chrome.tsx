@@ -12,9 +12,10 @@ import { LandingFooter as OriginalFooter } from "@/components/marketing/chrome/o
 import { LandingNav as OriginalNav } from "@/components/marketing/chrome/original/landing-nav";
 import { FooterBigFive, FooterLogoLed, FooterOneLine, FooterSplit, FooterTrim } from "@/components/marketing/chrome/original/footer-takes";
 import { FooterBlocks, FooterReceipt, FooterSpine, FooterStripes, FooterTicker } from "@/components/marketing/chrome/original/footer-bold";
+import { FooterBars, FooterBoard, FooterCity, FooterField, FooterVisit } from "@/components/marketing/chrome/original/footer-new";
 import { useVariant } from "@/components/marketing/chrome/variant";
 
-const FOOTER_OPTIONS = [FooterTrace, FooterLogoFirst, FooterWaterfall, FooterStatement, FooterRunLog, FooterCurtain, OriginalFooter, FooterTrim, FooterOneLine, FooterLogoLed, FooterSplit, FooterBigFive, FooterStripes, FooterReceipt, FooterTicker, FooterBlocks, FooterSpine];
+const FOOTER_OPTIONS = [FooterTrace, FooterLogoFirst, FooterWaterfall, FooterStatement, FooterRunLog, FooterCurtain, OriginalFooter, FooterTrim, FooterOneLine, FooterLogoLed, FooterSplit, FooterBigFive, FooterStripes, FooterReceipt, FooterTicker, FooterBlocks, FooterSpine, FooterCity, FooterField, FooterVisit, FooterBoard, FooterBars];
 
 function Footer() {
   const Option = FOOTER_OPTIONS[useVariant("footer") - 1];

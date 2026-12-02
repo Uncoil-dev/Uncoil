@@ -32,12 +32,15 @@ const CONTACT: Icon = ["............", "............", "############", "##......
 const PRICING: Icon = ["............", "....####....", "..##....##..", ".#...yy...#.", ".#..yyyy..#.", ".#..y.....#.", ".#..yyyy..#.", ".#.....y..#.", ".#..yyyy..#.", "..##.yy.##..", "....####....", "............"];
 
 /** Icons in menu order, one list per menu, so each page keeps its own picture wherever it is listed. */
+const HOME: Icon = ["............", ".....##.....", "....####....", "...######...", "..########..", ".##########.", "..#......#..", "..#..yy..#..", "..#..yy..#..", "..#..yy..#..", "..########..", "............"];
+
 export const MENU_ICONS: Record<string, readonly Icon[]> = {
   Product: [OBSERVE, IMPROVE, RELEASE, OPERATE, TOOLS, DEMO],
   Solutions: [SUPPORT, RESEARCH, AUTOMATION, TOOL_CALL, COMPARE, ALTERNATIVES],
   Developers: [DOCS, TYPESCRIPT, PYTHON, API, INTEGRATIONS, SERVER],
   Company: [BLOG, CHANGELOG, ROADMAP, SECURITY, STATUS, CONTACT],
   Pricing: [PRICING],
+  Home: [HOME],
 };
 
 /** The icon for the page at `index` of the menu called `name`; a spare page falls back to the menu's first icon. */

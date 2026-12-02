@@ -24,15 +24,13 @@ export function PricingPage({ locale = "en", founding = false }: { locale?: Loca
     <div className="overflow-x-clip bg-[#090909]">
       <PricingHero interval={interval} onInterval={setInterval} t={t} founding={founding} />
       <PricingProof />
-      <DitherSeam from="ink" to="cream" />
+      <DitherSeam from="ink" to="cream" shape="hills" />
       <PricingVersus />
-      <DitherSeam from="cream" to="ink" />
+      <DitherSeam from="cream" to="ink" shape="steps" />
       <PricingSetup />
-      <DitherSeam from="ink" to="cream" />
       <PricingExit />
-      <DitherSeam from="cream" to="ink" />
       <PricingDetails t={t} />
-      <DitherSeam from="ink" to="cream" />
+      <DitherSeam from="ink" to="cream" shape="slope" />
       <PricingQuestions t={t} founding={founding} />
       <PricingClosing founding={founding} />
     </div>

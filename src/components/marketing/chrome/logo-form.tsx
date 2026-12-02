@@ -5,7 +5,8 @@ import { useEffect, useRef } from "react";
 // The big logo for the footer. It begins as loose dots in uneven drifts and stray specks, with
 // most of them still dark. One dot turns yellow, then the yellow spreads: each yellow dot draws a
 // thin line out to the nearest dark dots and turns them yellow too, until every dot is lit. Then
-// every dot flies to its place in the logo. Scrolling back above it puts the dots back.
+// every dot flies to its place in the logo. It plays once per page load; after that the logo stays
+// formed, whether the visitor scrolls away and back or clicks it.
 
 const LOGO_SRC = "/logos/uncoil/uncoil-logo-on-dark.svg";
 const YELLOW = "#f4d44d";
@@ -126,6 +127,7 @@ export function LogoForm({ className = "", hold }: { className?: string; hold?: 
     let visible = false;
     let disposed = false;
     let started = 0;
+    let played = false;
     const pointer = { x: -1e4, y: -1e4, on: false };
 
     const draw = (now: number) => {
@@ -271,13 +273,9 @@ export function LogoForm({ className = "", hold }: { className?: string; hold?: 
         const was = visible;
         visible = entry.intersectionRatio >= 0.3;
         if (visible && !was) {
-          started = performance.now();
+          if (!played) started = performance.now();
+          played = true;
           if (!raf) raf = requestAnimationFrame(loop);
-        } else if (entry.intersectionRatio === 0 && !still && hold === undefined) {
-          // Once the logo is fully off screen the dots go back to loose, so it forms again from
-          // the start the next time it scrolls into view.
-          started = performance.now();
-          draw(started);
         }
       },
       { threshold: [0, 0.3] },
@@ -296,12 +294,8 @@ export function LogoForm({ className = "", hold }: { className?: string; hold?: 
     const leave = () => {
       pointer.on = false;
     };
-    const replay = () => {
-      started = performance.now();
-    };
     canvas.addEventListener("pointermove", move);
     canvas.addEventListener("pointerleave", leave);
-    canvas.addEventListener("click", replay);
     return () => {
       disposed = true;
       io.disconnect();
@@ -309,7 +303,6 @@ export function LogoForm({ className = "", hold }: { className?: string; hold?: 
       if (raf) cancelAnimationFrame(raf);
       canvas.removeEventListener("pointermove", move);
       canvas.removeEventListener("pointerleave", leave);
-      canvas.removeEventListener("click", replay);
     };
   }, [hold]);
 

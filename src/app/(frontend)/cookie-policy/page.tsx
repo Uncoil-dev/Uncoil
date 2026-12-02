@@ -6,8 +6,8 @@ export const metadata = pageMetadata({ title: "Cookie policy", description: "How
 
 const sections = [
   { id: "overview", title: "What we store", body: "Uncoil uses a small amount of necessary storage for authentication, security, and core application behavior. We use optional analytics to understand whether onboarding and product workflows are useful." },
-  { id: "choices", title: "Your choices", body: "Analytics is enabled by default, but you can turn it off at any time using the privacy preferences control. Turning analytics off does not affect signup, trace ingestion, dashboards, or support." },
-  { id: "analytics", title: "Analytics providers", body: "When analytics is enabled, Uncoil uses Google Analytics 4, provided by Google LLC, to measure page views and understand site usage. Advertising storage and ad personalization remain disabled. Google Analytics is not loaded when analytics is rejected before page load, and withdrawing consent sends a denied analytics-storage signal." },
+  { id: "choices", title: "Your choices", body: "Analytics stays off until you accept it in the consent banner, and you can turn it off again at any time using the privacy preferences control. Turning analytics off does not affect signup, trace ingestion, dashboards, or support." },
+  { id: "analytics", title: "Analytics providers", body: "When analytics is enabled, Uncoil uses Google Analytics 4, provided by Google LLC and loaded through Google Tag Manager, to measure page views and understand site usage. Google consent mode starts with every storage type denied, so no analytics cookies are set until you accept. Advertising storage and ad personalization always stay denied. Withdrawing consent sends a denied analytics-storage signal straight away." },
   { id: "necessary", title: "Necessary storage", body: "Authentication sessions, security controls, and saved application state may be required for Uncoil to work. These cannot be disabled through the optional consent controls." },
 ] as const;
 

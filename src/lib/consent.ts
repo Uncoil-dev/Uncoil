@@ -1,8 +1,8 @@
 export const CONSENT_VERSION = "2026-09-02";
 export type ConsentState = { version: string; analytics: boolean; marketing: boolean };
 export const CONSENT_KEY = "uncoil.consent";
-// Analytics is enabled by default; marketing remains opt-in. Users can reject analytics from the banner.
-export const defaultConsent: ConsentState = { version: CONSENT_VERSION, analytics: true, marketing: false };
+// Analytics and marketing are opt-in: nothing optional runs until the visitor accepts in the consent banner.
+export const defaultConsent: ConsentState = { version: CONSENT_VERSION, analytics: false, marketing: false };
 
 export const CONSENT_EVENT = "uncoil:consent" as const;
 export type ConsentEvent = CustomEvent<ConsentState>;

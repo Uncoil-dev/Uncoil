@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { NAV_MENUS } from "../landing/nav-links";
-import { FINE_PRINT, FOOTER_GROUPS } from "./links";
+import { FINE_PRINT, FOOTER_GROUPS, GOOGLE_FAVORITES_URL } from "./links";
 import { MenuPanel } from "./menu-panel";
 import { ICON_SIZE, MENU_ICONS, iconFor } from "./page-icons";
 import { PhoneMenu } from "./phone-menu";
@@ -22,6 +22,15 @@ describe("site footer", () => {
   it("keeps the legal pages and the former-name notice", () => {
     for (const [, href] of FINE_PRINT) expect(html).toContain(`href="${href}"`);
     expect(html).toContain("formerly Tracify – not affiliated with Tracify GmbH");
+  });
+
+  it("offers a plain link that adds the site to Google favorites in a new tab", () => {
+    expect(GOOGLE_FAVORITES_URL).toBe("https://www.google.com/preferences/favorites?q=uncoil.dev");
+    const link = html.match(/<a[^>]*href="https:\/\/www\.google\.com\/preferences\/favorites[^"]*"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? "";
+    expect(link).toContain('target="_blank"');
+    expect(link).toContain('rel="noopener noreferrer"');
+    expect(link).toContain("Add Uncoil to your Google favorites");
+    expect(html).not.toContain("<script");
   });
 });
 

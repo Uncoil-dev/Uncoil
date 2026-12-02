@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, ArrowUp } from "lucide-react";
+import { ArrowRight, ArrowUp, ArrowUpRight } from "lucide-react";
 import { appHref } from "@/lib/app-links";
 import { NewsletterCapture } from "@/components/marketing/newsletter-capture";
 import { BODY, H2, LABEL, primary, secondary } from "@/components/marketing/home/ui";
-import { FINE_PRINT, FOOTER_GROUPS } from "./links";
+import { FINE_PRINT, FOOTER_GROUPS, GOOGLE_FAVORITES_URL } from "./links";
 import { LogoForm } from "./logo-form";
 import { TrailScene } from "./trail-scene";
 
@@ -68,6 +68,9 @@ export function SiteFooter() {
               formerly Tracify – not affiliated with Tracify GmbH (
               <a href="https://tracify.ai/" target="_blank" rel="noopener noreferrer" className="underline decoration-[#f4d44d]/60 underline-offset-2 hover:text-[#eceae3]">tracify.ai</a>)
             </span>
+            <a href={GOOGLE_FAVORITES_URL} target="_blank" rel="noopener noreferrer" className="inline-flex w-fit items-center gap-1.5 normal-case tracking-normal underline decoration-[#f4d44d]/60 underline-offset-2 hover:text-[#f4d44d]">
+              Add Uncoil to your Google favorites <ArrowUpRight className="size-3.5" aria-hidden="true" />
+            </a>
           </div>
           <div className="flex flex-wrap gap-5">
             {FINE_PRINT.map(([label, href]) => (

@@ -15,7 +15,7 @@ import { PricingVersus } from "./pricing-versus";
 import { PricingSetup } from "./pricing-setup";
 import { PricingExit } from "./pricing-exit";
 import { PricingDetails } from "./pricing-details";
-import { remainingQuestions } from "./pricing-questions";
+import { PricingQuestions, remainingQuestions } from "./pricing-questions";
 
 const t = getCopy("en").pricing;
 
@@ -57,6 +57,7 @@ describe("pricing page server sections", () => {
     expect(asked).not.toContain("What is a span?");
     expect(asked).toContain("What happens when I reach my limit?");
     expect(asked).toContain(t.foundingFaq[0]);
+    for (const n of [1, 2, 3, 4, 5, 6]) expect(renderToStaticMarkup(createElement(PricingQuestions, { n, t, founding: true }))).toContain("What happens when I reach my limit?");
   });
 
   it("keeps the demo's sign-up buttons for visitors on the demo itself", () => {

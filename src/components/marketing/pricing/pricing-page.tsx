@@ -288,7 +288,7 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
   const [versus, setVersus] = useState(2);
   const [setup, setSetup] = useState(1);
   const [exit, setExit] = useState(2);
-  const [details, setDetails] = useState(4);
+  const [details, setDetails] = useState(5);
   const [unfold, setUnfold] = useState(false);
   const [faq, setFaq] = useState(0);
   useEffect(() => {
@@ -301,7 +301,7 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
       setVersus(Number(q.get("vs")) || 2);
       setSetup(Number(q.get("setup")) || 1);
       setExit(Number(q.get("exit")) || 2);
-      setDetails(Number(q.get("details")) || 4);
+      setDetails(Number(q.get("details")) || 5);
       setUnfold(q.has("open"));
       setFaq(Number(q.get("faq")) || 0);
     }, 0);

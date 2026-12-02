@@ -17,6 +17,7 @@ type Props = {
   carry?: boolean;
   /** Told the index of the stop the robot has reached, or -1 while it walks in from the left. */
   onStop?: (i: number) => void;
+  /** Leave out the dithered soil under the ground line, for a strip that sits right on a ruled box. */
   className?: string;
 };
 

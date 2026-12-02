@@ -1,10 +1,13 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { AnimatePresence, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from "framer-motion";
-import { PostArt } from "@/components/reading/post-art";
+import { useMemo, useState } from "react";
+import { ArrowRight, Search } from "lucide-react";
+import { Eyebrow, Icon } from "@/components/marketing/feature/feature-page";
+import type { IconName } from "@/components/marketing/feature/feature-icons";
+import { BODY, H2, H3, HERO, LABEL, primary, secondary } from "@/components/marketing/home/ui";
+import { Reveal } from "@/components/marketing/landing/reveal";
+import { ShelfScene } from "./shelf-scene";
 
 export type JournalPost = {
   slug: string;
@@ -16,155 +19,134 @@ export type JournalPost = {
   categories: string[];
 };
 
+const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
+const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2";
+const Arrow = () => <ArrowRight className="size-4 shrink-0 transition-transform group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden="true" />;
 const pretty = (value: string) => value.replace(/-/g, " ");
 
-/* ---------- Hero: the newest articles stream in like a live trace ---------- */
+const TOPIC_ICONS: Record<string, IconName> = {
+  "cost-management": "coin",
+  engineering: "wrench",
+  evaluation: "flask",
+  evaluations: "flask",
+  observability: "eye",
+  operations: "gauge",
+  performance: "clock",
+  "platform-comparison": "split",
+  security: "lock",
+};
+/** The pixel icon for a topic; topics without their own get the page icon. */
+export const topicIcon = (name: string): IconName => TOPIC_ICONS[name] ?? "sheet";
 
+/** The top: what this is and what is newest. The shelf holds one book per article and the robot brings in the newest. */
 export function JournalHero({ posts, total }: { posts: JournalPost[]; total: number }) {
-  const reduce = useReducedMotion();
-  const feed = posts.slice(0, 6);
-  const [count, setCount] = useState(reduce ? feed.length : 1);
-  const mx = useMotionValue(0);
-  const my = useMotionValue(0);
-  const sx = useSpring(mx, { stiffness: 40, damping: 20 });
-  const sy = useSpring(my, { stiffness: 40, damping: 20 });
-  const bgX = useTransform(sx, (v) => v * -18);
-  const bgY = useTransform(sy, (v) => v * -12);
-
-  useEffect(() => {
-    if (reduce) return;
-    const id = window.setInterval(() => setCount((c) => (c >= feed.length + 3 ? 1 : c + 1)), 1100);
-    return () => window.clearInterval(id);
-  }, [reduce, feed.length]);
-
-  const shown = feed.slice(0, Math.min(count, feed.length));
+  const newest = posts[0];
   return (
-    <section
-      className="relative isolate overflow-hidden bg-[#090909] text-[#eceae3]"
-      onPointerMove={(e) => {
-        if (reduce) return;
-        const r = e.currentTarget.getBoundingClientRect();
-        mx.set((e.clientX - r.left) / r.width - 0.5);
-        my.set((e.clientY - r.top) / r.height - 0.5);
-      }}
-    >
-      <motion.div className="absolute inset-[-40px] -z-10" style={{ x: bgX, y: bgY }} initial={reduce ? false : { scale: 1.1, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 2, ease: [0.16, 1, 0.3, 1] }}>
-        <Image src="/images/reading/blog.png" alt="" fill priority unoptimized sizes="100vw" className="object-cover opacity-55 [image-rendering:pixelated]" />
-      </motion.div>
-      <div className="absolute inset-0 -z-10 bg-[linear-gradient(to_right,#090909_8%,rgba(9,9,9,0.6)_55%,rgba(9,9,9,0.2)_100%)]" />
-      <div className="mx-auto grid min-h-[min(72svh,640px)] max-w-[1320px] items-center gap-10 px-5 py-12 md:px-8 lg:grid-cols-[1.15fr_0.85fr]">
-        <div>
-          <motion.p initial={reduce ? false : { y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className="inline-flex items-center gap-2 border border-white/20 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-white/70">
-            <span className="bg-[#f4d44d] px-1.5 text-black">{total}</span> field notes on running agents
-          </motion.p>
-          <motion.h1 initial={reduce ? false : { y: 30 }} animate={{ y: 0 }} transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }} className="mt-6 font-pixel text-[clamp(3rem,7vw,6.25rem)] leading-[0.88] tracking-[-0.07em]">
-            Notes from inside the <span className="text-[#f4d44d]">agent loop.</span>
-          </motion.h1>
-          <motion.p initial={reduce ? false : { y: 8 }} animate={{ y: 0 }} transition={{ delay: 0.7 }} className="mt-7 max-w-[540px] text-base leading-7 text-white/70 md:text-lg md:leading-8">
-            Engineering reports on traces, evaluations, production failures and the human decisions around them.
-          </motion.p>
-          <motion.div initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.9 }} className="mt-8 flex flex-wrap gap-3">
-            <a href="#archive" className="inline-flex min-h-12 items-center bg-[#f4d44d] px-6 font-mono text-[11px] uppercase tracking-[0.14em] text-black transition-colors hover:bg-white">Browse all {total} →</a>
-            <Link href="/blog/rss.xml" className="inline-flex min-h-12 items-center border border-white/30 px-6 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors hover:border-[#f4d44d] hover:text-[#f4d44d]">RSS</Link>
-          </motion.div>
-        </div>
-
-        <motion.div initial={reduce ? false : { opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.6, duration: 0.8 }} className="border border-white/20 bg-[#090909]/90 font-mono text-[11px] backdrop-blur-sm">
-          <div className="flex items-center justify-between border-b border-white/15 px-3 py-2 text-[9px] uppercase tracking-[0.14em] text-white/55">
-            <span>journal · latest runs</span>
-            <span className="flex items-center gap-1.5 text-[#f4d44d]"><span className="size-1.5 animate-pulse bg-[#f4d44d]" /> streaming</span>
+    <header className="[overflow:clip] bg-[#090909] text-[#eceae3]">
+      <div className={`${WRAP} pt-10 md:pt-14`}>
+        <p className={`text-[#eceae3]/60 ${LABEL}`}>Blog · {total} articles</p>
+        <div className="mt-4 grid items-end gap-8 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)] lg:gap-16">
+          <h1 className={`${HERO} !text-[clamp(2.8rem,6vw,5.75rem)]`}>Notes from inside the agent loop.</h1>
+          <div>
+            <p className={`text-[#eceae3]/75 ${BODY}`}>How to trace, test and pay for AI agents in production, written while building Uncoil.</p>
+            <div className="mt-7 flex flex-wrap gap-4">
+              <a href="#archive" className={primary("ink")}>
+                Browse all {total} <Arrow />
+              </a>
+              <Link href="/blog/rss.xml" className={secondary("ink")}>
+                RSS feed
+              </Link>
+            </div>
           </div>
-          <ul className="min-h-[300px] px-3 py-2">
-            {shown.map((p, i) => (
-              <motion.li key={p.slug} initial={reduce ? false : { opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }}>
-                <Link href={`/blog/${p.slug}`} className="group grid grid-cols-[46px_1fr] items-baseline gap-3 py-2.5 transition-colors hover:text-[#f4d44d]">
-                  <span className="text-white/40">{(i * 1.37).toFixed(2).padStart(5, "0")}</span>
-                  <span>
-                    <span className="block text-[9px] uppercase tracking-[0.12em] text-white/50">{pretty(p.categories[0] ?? "note")} · {p.minutes} min</span>
-                    <span className="mt-0.5 block text-[13px] leading-5 text-white/90 group-hover:text-[#f4d44d]">{p.title}</span>
-                  </span>
-                </Link>
-              </motion.li>
-            ))}
-          </ul>
-        </motion.div>
+        </div>
       </div>
-    </section>
+      {newest ? (
+        <div className={`${WRAP} mt-10 pb-16 md:mt-14 md:pb-20`}>
+          <div className="border-2 border-[#eceae3]">
+            <ShelfScene minutes={posts.map((p) => p.minutes)} className="h-[212px] overflow-hidden md:h-[300px]" />
+            <p className="border-t-2 border-[#eceae3] px-6 py-3 text-[14px] text-[#eceae3]/70 md:px-8">One book per article, and a taller book is a longer read. The robot is shelving the newest one, in yellow.</p>
+            <Link href={`/blog/${newest.slug}`} className={`group grid gap-x-10 gap-y-4 border-t-2 border-[#eceae3] p-6 transition-colors duration-300 hover:bg-[#eceae3] hover:text-[#090909] md:p-8 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end ${ring} focus-visible:outline-[#f4d44d]`}>
+              <span>
+                <span className={`flex flex-wrap items-center gap-3 ${LABEL}`}>
+                  <span className="bg-[#f4d44d] px-2 py-1 text-[#090909]">Newest</span>
+                  <span className="opacity-70">
+                    {newest.label} · {newest.minutes} min read
+                  </span>
+                </span>
+                <span className={`mt-4 block max-w-4xl ${H3}`}>{newest.title}</span>
+                <span className="mt-3 line-clamp-2 block max-w-3xl text-[15px] leading-6 opacity-75">{newest.excerpt}</span>
+              </span>
+              <span className={`flex items-center gap-2 ${LABEL}`}>
+                Read it <Arrow />
+              </span>
+            </Link>
+          </div>
+        </div>
+      ) : null}
+    </header>
   );
 }
 
-/* ---------- Topics: sticky artwork that changes per chapter ---------- */
-
 export type JournalTopic = { name: string; count: number; posts: JournalPost[] };
 
+/** Which article fits my problem: four topics, and the three newest articles of the one picked. */
 export function TopicStory({ topics }: { topics: JournalTopic[] }) {
   const [active, setActive] = useState(0);
-  const reduce = useReducedMotion();
   const current = topics[active] ?? topics[0];
   if (!current) return null;
 
   return (
-    <section className="bg-[#090909] px-5 mk-section text-[#eceae3] md:px-10">
-      <div className="mx-auto max-w-[1320px]">
-        <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/50">Start with a question / pick a topic</p>
-        <h2 className="mt-4 max-w-3xl font-pixel mk-h2 leading-[0.92] tracking-[-0.07em]">Pick the problem you have today.</h2>
-
-        <div className="mk-gap grid items-start gap-8 lg:grid-cols-[0.75fr_1.25fr]">
-          <div role="tablist" aria-label="Topics" className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:gap-0 lg:overflow-visible lg:border-b lg:border-white/15 lg:pb-0">
-            {topics.map((t, i) => {
-              const on = active === i;
-              return (
-                <button
-                  key={t.name}
-                  type="button"
-                  role="tab"
-                  aria-selected={on}
-                  onClick={() => setActive(i)}
-                  onMouseEnter={() => setActive(i)}
-                  className={`flex shrink-0 items-baseline justify-between gap-4 border px-4 py-3 text-left transition-colors lg:border-x-0 lg:border-b-0 lg:border-t lg:px-3 lg:py-5 ${on ? "border-[#f4d44d] text-[#f4d44d] lg:border-white/15 lg:bg-white/[0.04]" : "border-white/15 hover:text-[#f4d44d]"}`}
-                >
-                  <span className="flex items-baseline gap-4">
-                    <span className={`hidden font-mono text-sm lg:inline ${on ? "text-[#f4d44d]" : "text-white/35"}`}>{String(i + 1).padStart(2, "0")}</span>
-                    <span className="font-pixel text-xl capitalize leading-none tracking-[-0.05em] lg:text-[2rem]">{pretty(t.name)}</span>
+    <section className="bg-[#090909] pb-16 text-[#eceae3] md:pb-24" aria-labelledby="topics">
+      <div className={WRAP}>
+        <Eyebrow on="ink">Start with a problem</Eyebrow>
+        <h2 id="topics" className={`mt-6 max-w-4xl ${H2}`}>
+          Pick the one you have today.
+        </h2>
+        <Reveal className="mt-10">
+          <div role="tablist" aria-label="Topics" className="grid grid-cols-2 border-l-2 border-t-2 border-[#eceae3] lg:grid-cols-4">
+            {topics.map((t, i) => (
+              <button
+                key={t.name}
+                type="button"
+                role="tab"
+                id={`topic-tab-${i}`}
+                aria-selected={active === i}
+                aria-controls="topic-panel"
+                onClick={() => setActive(i)}
+                className={`flex items-center gap-4 border-b-2 border-r-2 border-[#eceae3] p-4 text-left max-sm:flex-col max-sm:items-start transition-colors duration-300 md:p-6 ${active === i ? "bg-[#eceae3] text-[#090909]" : "hover:bg-[#eceae3]/10"} ${ring} focus-visible:outline-[#f4d44d]`}
+              >
+                <Icon name={topicIcon(t.name)} size={48} />
+                <span className="min-w-0">
+                  <span className="block font-pixel text-[1.35rem] capitalize leading-none tracking-[-0.05em] md:text-[1.9rem]">{pretty(t.name)}</span>
+                  <span className={`mt-2 block opacity-60 ${LABEL}`}>{t.count} articles</span>
+                </span>
+              </button>
+            ))}
+          </div>
+          <ul id="topic-panel" role="tabpanel" aria-labelledby={`topic-tab-${active}`} className="grid border-l-2 border-[#eceae3] lg:grid-cols-3">
+            {current.posts.map((p) => (
+              <li key={p.slug} className="border-b-2 border-r-2 border-[#eceae3]">
+                <Link href={`/blog/${p.slug}`} className={`group flex h-full flex-col p-6 transition-colors duration-300 hover:bg-[#eceae3] hover:text-[#090909] md:p-7 lg:min-h-[15rem] ${ring} focus-visible:outline-[#f4d44d]`}>
+                  <span className={`opacity-60 ${LABEL}`}>
+                    {p.label} · {p.minutes} min
                   </span>
-                  <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-white/45">{t.count}</span>
-                </button>
-              );
-            })}
-          </div>
-          <div role="tabpanel" className="min-w-0 border border-white/20">
-            <div className="relative h-36 overflow-hidden border-b border-white/20 md:h-44">
-              <AnimatePresence mode="popLayout">
-                <motion.div key={current.name} className="absolute inset-0" initial={reduce ? false : { opacity: 0, scale: 1.06 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}>
-                  <PostArt seed={current.name} className="size-full" />
-                </motion.div>
-              </AnimatePresence>
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#090909] to-transparent px-5 pb-4 pt-12">
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#f4d44d]">{current.count} articles</p>
-                <p className="mt-1 font-pixel text-4xl capitalize leading-none tracking-[-0.06em]">{pretty(current.name)}</p>
-              </div>
-            </div>
-            <ul className="px-5 py-2">
-              {current.posts.map((p) => (
-                <li key={p.slug}>
-                  <Link href={`/blog/${p.slug}`} className="group flex items-baseline justify-between gap-4 border-b border-white/10 py-3 transition-colors last:border-0 hover:text-[#f4d44d]">
-                    <span className="text-base leading-6 text-white/85 group-hover:text-[#f4d44d]">{p.title}</span>
-                    <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.12em] text-white/45">{p.minutes} min →</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
+                  <span className="mt-4 block text-balance font-pixel text-[1.6rem] leading-[1] tracking-[-0.05em]">{p.title}</span>
+                  <span className={`mt-auto flex items-center gap-2 pt-8 ${LABEL}`}>
+                    Read it <Arrow />
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Reveal>
       </div>
     </section>
   );
 }
 
-/* ---------- Archive: every article is a span, its length is the read time ---------- */
-
 const ARCHIVE_PREVIEW = 15;
 
+/** Every article, newest first. Each one is a span whose length is its reading time. */
 export function TraceArchive({ posts, categories }: { posts: JournalPost[]; categories: string[] }) {
   const [query, setQuery] = useState("");
   const [topic, setTopic] = useState<string | null>(null);
@@ -176,54 +158,67 @@ export function TraceArchive({ posts, categories }: { posts: JournalPost[]; cate
   }, [posts, query, topic]);
   // Show the newest posts first; every link stays in the page for crawlers.
   const collapsed = !showAll && !query.trim() && !topic && shown.length > ARCHIVE_PREVIEW;
+  const chip = (on: boolean) => `min-h-9 border-2 border-[#090909] px-3 transition-colors duration-300 ${on ? "bg-[#090909] text-[#eceae3]" : "hover:bg-[#090909]/10"} ${LABEL} ${ring} focus-visible:outline-[#090909]`;
 
   return (
-    <section id="archive" className="scroll-mt-24 bg-[#eceae3] px-5 mk-section md:px-10">
-      <div className="mx-auto max-w-[1320px]">
-        <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-black/50">The full trace</p>
-        <h2 className="mt-4 max-w-3xl font-pixel mk-h2 leading-[0.92] tracking-[-0.07em]">Every article. Longer bar, longer read.</h2>
+    <section id="archive" className="scroll-mt-20 bg-[#eceae3] pb-16 pt-14 text-[#090909] md:pb-24 md:pt-20" aria-labelledby="archive-title">
+      <div className={WRAP}>
+        <Eyebrow on="cream">The whole shelf</Eyebrow>
+        <h2 id="archive-title" className={`mt-6 max-w-4xl ${H2}`}>
+          Every article. Longer bar, longer read.
+        </h2>
 
-        <div className="mt-8 flex flex-col gap-4 border-y-2 border-black py-4 md:flex-row md:items-center md:justify-between">
+        <div className="mt-10 flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by topic">
-            <button type="button" aria-pressed={topic === null} onClick={() => setTopic(null)} className={`border px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] transition-colors ${topic === null ? "border-black bg-black text-[#eceae3]" : "border-black/30 hover:border-black"}`}>All</button>
+            <button type="button" aria-pressed={topic === null} onClick={() => setTopic(null)} className={chip(topic === null)}>
+              All
+            </button>
             {categories.map((c) => (
-              <button key={c} type="button" aria-pressed={topic === c} onClick={() => setTopic(topic === c ? null : c)} className={`border px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] transition-colors ${topic === c ? "border-black bg-[#f4d44d]" : "border-black/30 hover:border-black"}`}>{pretty(c)}</button>
+              <button key={c} type="button" aria-pressed={topic === c} onClick={() => setTopic(topic === c ? null : c)} className={chip(topic === c)}>
+                {pretty(c)}
+              </button>
             ))}
           </div>
-          <label className="flex min-h-11 items-center gap-3 border border-black bg-white px-3 md:w-72">
-            <span className="sr-only">Search articles</span>
-            <span aria-hidden="true" className="font-mono text-xs text-black/55">/</span>
-            <input value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search articles" placeholder="Search articles" className="min-w-0 flex-1 bg-transparent font-mono text-xs outline-none placeholder:text-black/50" />
-            <span className="font-mono text-[10px] text-black/55">{shown.length}</span>
+          <label className="flex shrink-0 items-center gap-3 border-2 border-[#090909] bg-[#eceae3] px-4 shadow-[6px_6px_0_0_#090909] focus-within:shadow-[6px_6px_0_0_#f4d44d] lg:w-80">
+            <Search className="size-4 shrink-0" aria-hidden="true" />
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search articles" placeholder="Search articles" className="min-h-12 w-full min-w-0 bg-transparent font-mono text-[13px] outline-none placeholder:text-[#090909]/50 [&::-webkit-search-cancel-button]:hidden" />
+            <span className={`text-[#090909]/60 ${LABEL}`}>{shown.length}</span>
           </label>
         </div>
 
         {shown.length ? (
-          <ul>
+          <ul className="mt-10 border-t-2 border-[#090909]">
             {shown.map((p, i) => (
-              <motion.li key={p.slug} initial={{ opacity: 0, y: 12 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.3 }} transition={{ duration: 0.4, delay: Math.min(i, 6) * 0.03 }} className={`border-b border-black/15 ${collapsed && i >= ARCHIVE_PREVIEW ? "hidden" : ""}`}>
-                <Link href={`/blog/${p.slug}`} className="group grid items-center gap-x-6 gap-y-1 py-3 sm:grid-cols-[110px_minmax(0,1fr)_minmax(120px,240px)] sm:px-2">
-                  <time dateTime={p.date} className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/55">{p.label}</time>
-                  <span className="font-pixel text-xl leading-tight tracking-[-0.04em] transition-transform group-hover:translate-x-1 md:text-[1.45rem]">{p.title}</span>
+              <li key={p.slug} className={`border-b-2 border-[#090909] ${collapsed && i >= ARCHIVE_PREVIEW ? "hidden" : ""}`}>
+                <Link href={`/blog/${p.slug}`} className={`group grid items-center gap-x-8 gap-y-2 py-4 transition-[background-color,color,padding] duration-300 hover:bg-[#090909] hover:px-4 hover:text-[#eceae3] sm:grid-cols-[110px_minmax(0,1fr)_minmax(140px,260px)] ${ring} focus-visible:outline-[#090909]`}>
+                  <time dateTime={p.date} className={`opacity-60 ${LABEL}`}>
+                    {p.label}
+                  </time>
+                  <span className="font-pixel text-xl leading-tight tracking-[-0.04em] md:text-[1.45rem]">{p.title}</span>
                   <span className="flex items-center gap-3">
-                    <span className="h-3 flex-1 bg-black/10">
-                      <span className="block h-full bg-[#090909] transition-colors group-hover:bg-[#f4d44d] group-hover:outline group-hover:outline-1 group-hover:outline-black" style={{ width: `${20 + (80 * (p.minutes - shortest)) / Math.max(longest - shortest, 1)}%` }} />
+                    <span className="h-3 flex-1 bg-current/15">
+                      <span className="block h-full bg-current group-hover:bg-[#f4d44d]" style={{ width: `${20 + (80 * (p.minutes - shortest)) / Math.max(longest - shortest, 1)}%` }} />
                     </span>
-                    <span className="w-14 shrink-0 text-right font-mono text-[10px] uppercase tracking-[0.1em] text-black/60">{p.minutes} min</span>
+                    <span className={`w-14 shrink-0 text-right opacity-70 ${LABEL}`}>{p.minutes} min</span>
                   </span>
                 </Link>
-              </motion.li>
+              </li>
             ))}
           </ul>
-        ) : null}
+        ) : (
+          <div className="mt-10 border-2 border-[#090909] bg-[#090909] p-7 text-[#eceae3] shadow-[10px_10px_0_0_#f4d44d] md:p-10">
+            <p className={H3}>Not on the shelf.</p>
+            <p className={`mt-4 max-w-xl text-[#eceae3]/75 ${BODY}`}>Nothing matches that. Try a shorter word or another topic.</p>
+            <button type="button" onClick={() => { setQuery(""); setTopic(null); }} className={`mt-7 ${secondary("ink")}`}>
+              Clear the search
+            </button>
+          </div>
+        )}
         {collapsed ? (
-          <button type="button" onClick={() => setShowAll(true)} className="mt-6 inline-flex min-h-12 items-center gap-3 border-2 border-black px-6 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors hover:bg-[#f4d44d]">
-            Show all {shown.length} articles ↓
+          <button type="button" onClick={() => setShowAll(true)} className={`mt-8 ${secondary("cream")}`}>
+            Show all {shown.length} articles
           </button>
         ) : null}
-        {shown.length ? null : (
-          <p className="py-16 font-mono text-xs uppercase tracking-[0.14em] text-black/60">Nothing matches that. Try another topic.</p>
-        )}
       </div>
     </section>
   );

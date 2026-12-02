@@ -24,7 +24,7 @@ const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2";
 const Arrow = () => <ArrowRight className="size-4 transition-transform group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden="true" />;
 
-function Eyebrow({ children, on }: { children: string; on: "ink" | "cream" }) {
+export function Eyebrow({ children, on }: { children: string; on: "ink" | "cream" }) {
   return (
     <p className={`flex items-center gap-3 ${LABEL}`}>
       <span className={`size-2 ${on === "ink" ? "bg-[#f4d44d]" : "bg-[#090909]"}`} aria-hidden="true" />
@@ -33,7 +33,7 @@ function Eyebrow({ children, on }: { children: string; on: "ink" | "cream" }) {
   );
 }
 
-function Icon({ name, size = 60 }: { name: IconName; size?: number }) {
+export function Icon({ name, size = 60 }: { name: IconName; size?: number }) {
   const { cream, yellow } = spritePaths(ICONS[name]);
   return (
     <svg viewBox="0 0 12 12" width={size} height={size} shapeRendering="crispEdges" className="shrink-0" aria-hidden="true">
@@ -127,8 +127,10 @@ function Story({ c }: { c: FeatureCopy }) {
   );
 }
 
-/** What the feature is made of: four things, each with its own icon. One box at a time is lit. */
-function Inside({ c }: { c: FeatureCopy }) {
+export type InsideItem = readonly [icon: IconName, title: string, body: string];
+
+/** Four things, each with its own icon. One box at a time is lit. */
+export function Inside({ eyebrow = "What's inside", heading, items }: { eyebrow?: string; heading: string; items: readonly InsideItem[] }) {
   const calm = useCalm();
   const [lit, setLit] = useState(0);
   const [held, setHeld] = useState(false);
@@ -140,10 +142,10 @@ function Inside({ c }: { c: FeatureCopy }) {
   return (
     <section className="bg-[#090909] pb-16 pt-16 text-[#eceae3] md:pb-20 md:pt-24" aria-labelledby="inside">
       <div className={WRAP}>
-        <Eyebrow on="ink">What&apos;s inside</Eyebrow>
-        <h2 id="inside" className={`mt-6 max-w-4xl ${H2}`}>{c.inside}</h2>
+        <Eyebrow on="ink">{eyebrow}</Eyebrow>
+        <h2 id="inside" className={`mt-6 max-w-4xl ${H2}`}>{heading}</h2>
         <ul className="mt-10 grid border-l-2 border-t-2 border-[#eceae3] sm:grid-cols-2 lg:grid-cols-4" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}>
-          {c.items.map(([icon, title, body], i) => {
+          {items.map(([icon, title, body], i) => {
             const on = !held && i === lit;
             return (
               <li key={title} className={`group flex flex-col sm:min-h-[19rem] border-b-2 border-r-2 border-[#eceae3] p-6 transition-colors duration-500 hover:bg-[#eceae3] hover:text-[#090909] md:p-7 ${on ? "bg-[#eceae3] text-[#090909]" : ""}`}>
@@ -162,8 +164,8 @@ function Inside({ c }: { c: FeatureCopy }) {
 const INSTALL = { ts: "npm install @uncoil.dev/sdk", py: "pip install uncoil-sdk" } as const;
 const LANGS = { ts: "TypeScript", py: "Python" } as const;
 
-/** How much work it is to turn on: the code for this feature, ready to copy. */
-function TurnOn({ slug }: { slug: ProductFeatureSlug }) {
+/** How much work it is to turn on: the code for this page's topic, ready to copy. */
+export function TurnOn({ slug }: { slug: string }) {
   const snippet = snippets[slug];
   const [lang, setLang] = useState<"ts" | "py">("ts");
   const { done, manual, copy, closeManual } = useCopy();
@@ -206,28 +208,30 @@ function TurnOn({ slug }: { slug: ProductFeatureSlug }) {
   );
 }
 
-/** The last word: start free, or walk on to a neighbouring feature. */
-function Closing({ next }: { next: readonly ProductFeatureSlug[] }) {
+export type NextLink = { href: string; title: string; sub: string };
+
+/** The last word: start free, or walk on to a neighbouring page. */
+export function Closing({ line = "Start free.", label, next }: { line?: string; label: string; next: readonly NextLink[] }) {
   return (
     <section className="bg-[#eceae3] pt-6 text-[#090909] md:pt-10" aria-label="Start free">
       <div className={`${WRAP} grid gap-14 lg:grid-cols-2 lg:gap-20`}>
         <div>
-          <p className={`${HERO} !text-[clamp(3rem,7vw,6.5rem)]`}>Start free.</p>
+          <p className={`${HERO} !text-[clamp(3rem,7vw,6.5rem)]`}>{line}</p>
           <p className={`mt-4 max-w-md text-[#090909]/70 ${BODY}`}>10,000 spans a month, no card. Your first run shows up minutes after you add the SDK.</p>
           <div className="mt-8 flex flex-wrap gap-4">
             <Link href={appHref("/sign-up")} className={primary("cream")}>Start free <Arrow /></Link>
             <Link href="/pricing" className={secondary("cream")}>See pricing</Link>
           </div>
         </div>
-        <nav aria-label="More of the product" className="lg:pt-3">
+        <nav aria-label={label} className="lg:pt-3">
           <p className={`text-[#090909]/60 ${LABEL}`}>Keep walking</p>
           <ul className="mt-5 border-t-2 border-[#090909]">
-            {next.map((slug) => (
-              <li key={slug} className="border-b-2 border-[#090909]">
-                <Link href={`/product/${slug}`} className={`group flex items-center justify-between gap-6 px-1 py-5 transition-colors hover:bg-[#090909] hover:px-5 hover:text-[#eceae3] ${ring} focus-visible:outline-[#090909]`}>
+            {next.map(({ href, title, sub }) => (
+              <li key={href} className="border-b-2 border-[#090909]">
+                <Link href={href} className={`group flex items-center justify-between gap-6 px-1 py-5 transition-colors hover:bg-[#090909] hover:px-5 hover:text-[#eceae3] ${ring} focus-visible:outline-[#090909]`}>
                   <span>
-                    <span className="block font-pixel text-[1.9rem] leading-none tracking-[-0.05em]">{FEATURES[slug].name}</span>
-                    <span className="mt-2 block text-[15px] opacity-70">{FEATURES[slug].headline}</span>
+                    <span className="block font-pixel text-[1.9rem] leading-none tracking-[-0.05em]">{title}</span>
+                    <span className="mt-2 block text-[15px] opacity-70">{sub}</span>
                   </span>
                   <Arrow />
                 </Link>
@@ -257,11 +261,11 @@ export function FeaturePage({ slug, faq, related }: FeaturePageProps) {
       </div>
       <DitherSeam from="ink" to="cream" />
       <Story c={c} />
-      <Inside c={c} />
+      <Inside heading={c.inside} items={c.items} />
       <TurnOn slug={slug} />
       <DitherSeam from="ink" to="cream" shape="slope" />
       <AskTheRobot items={faq.map((f) => [f.q, f.a] as const)} heading="Ask the robot." />
-      <Closing next={related} />
+      <Closing label="More of the product" next={related.map((s) => ({ href: `/product/${s}`, title: FEATURES[s].name, sub: FEATURES[s].headline }))} />
     </div>
   );
 }

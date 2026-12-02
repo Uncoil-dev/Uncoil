@@ -11,7 +11,7 @@ import { metadata as cliLoginMetadata } from "./(frontend)/cli/login/layout";
 import { generateMetadata as caseMetadata, generateStaticParams as caseParams } from "./(frontend)/use-cases/[slug]/page";
 import { generateMetadata as shareMetadata } from "./(frontend)/share/[token]/page";
 
-vi.mock("@/components/marketing/pages/use-case-page", () => ({ UseCasePage: () => null }));
+vi.mock("@/components/marketing/use-case/use-case-page", () => ({ UseCasePage: () => null }));
 
 const BASE = "https://www.uncoil.dev";
 

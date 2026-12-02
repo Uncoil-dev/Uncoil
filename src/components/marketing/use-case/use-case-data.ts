@@ -1,46 +1,50 @@
-"use client";
+import type { IconName } from "@/components/marketing/feature/feature-icons";
+import type { ProductFeatureSlug } from "@/lib/product-features";
+import type { UseCaseSlug } from "@/lib/use-cases";
 
-import { appHref } from "@/lib/app-links";
-import { docsHrefForUseCase } from "@/lib/use-case-docs";
-import { ArtBand, CapabilityGrid, EndCta, PageHero, SignalTicker, StickyStory, type CapsVariant, type HeroVariant, type StoryLook } from "./page-kit";
-import { CodeSection, snippets } from "./code-section";
-import { ChainStage, type ChainRow, type Meter } from "./stages";
+export type RunRow = { label: string; note: string; flag?: boolean };
 
-export type UseCaseData = {
-  title: string;
-  statement: string;
-  description: string;
-  failure: string;
-  signals: readonly string[];
-  scene: readonly string[];
-};
-
-type Cfg = {
+export type UseCaseCopy = {
   lead: string;
-  hero: string;
-  band: string;
-  eyebrow: string;
-  facts: readonly (readonly [string, string])[];
-  kicker: string;
-  story: string;
+  /** One icon per step of the run, drawn over the path at the top of the page. */
+  icons: readonly [IconName, IconName, IconName, IconName, IconName];
+  /** An icon and a line for each of the four things recorded, in the order `signals` lists them in `@/lib/use-cases`. */
+  signals: readonly (readonly [IconName, string])[];
+  /** The three parts of the product this kind of agent leans on, and why. */
+  tools: readonly (readonly [ProductFeatureSlug, string])[];
+  /** Three neighbouring use cases to read next. */
+  next: readonly UseCaseSlug[];
+  /** Headline of the section on what gets recorded. */
+  records: string;
+  /** The word on the step that went wrong. */
   flagTag: string;
-  rows: readonly ChainRow[];
+  /** The closing line. */
+  closing: string;
+  /** One run of this agent: five steps, one of them the failure. */
+  rows: readonly RunRow[];
+  /** What Uncoil shows at each of those steps. */
   steps: readonly string[];
-  meter?: Meter;
-  cta: string;
 };
 
-const config: Record<string, Cfg> = {
+export const USE_CASES: Record<UseCaseSlug, UseCaseCopy> = {
   research: {
+    icons: ["bubble", "timeline", "sheet", "error", "flag"],
+    signals: [
+      ["search", "Every search and page the agent opened, with what came back and how long it took."],
+      ["sheet", "Which claims in the answer have a source step behind them, and which have none."],
+      ["clock", "How long the model spent on each step, so a slow answer has a slow step."],
+      ["link", "When one model hands work to another, both sides sit in the same run."],
+    ],
+    tools: [
+      ["trace-viewer", "Open the run and read the path from question to source."],
+      ["evaluation-engine", "Score answers for claims with nothing behind them."],
+      ["failures", "Group the runs that got held, by what was missing."],
+    ],
+    next: ["rag", "documents", "sql"],
     lead: "Research agents write fluent answers whether or not the evidence is there. Trace every search, source and claim so an unsupported statement is a flagged step, not a surprise.",
-    hero: "/images/pages/research-hero.png",
-    band: "/images/landing/uc-research.png",
-    eyebrow: "Use case / Research agents",
-    facts: [["Sources", "Per claim"], ["Citations", "Checked"], ["Gaps", "Flagged"]],
-    kicker: "Evidence trail",
-    story: "Every claim needs a route back.",
+    records: "Four things on every claim.",
     flagTag: "gap",
-    cta: "Trace a research run.",
+    closing: "Trace a research run.",
     rows: [
       { label: "Question received", note: "“Compare vendor refund policies for 2026.”" },
       { label: "Search plan built", note: "Four queries across docs and the open web." },
@@ -57,15 +61,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   support: {
+    icons: ["bubble", "dataset", "check", "lock", "link"],
+    signals: [
+      ["lock", "See which actions each role can invoke."],
+      ["clock", "Identify answers built on stale policy context."],
+      ["link", "Connect the handoff to the decision that caused it."],
+      ["gauge", "Score whether the final answer solved the customer’s need."],
+    ],
+    tools: [
+      ["trace-viewer", "Open the ticket’s run and see every decision in order."],
+      ["tool-calls", "See which action was tried, with what, and who stopped it."],
+      ["evaluation-engine", "Score whether the reply solved what the customer asked."],
+    ],
+    next: ["chatbot", "voice", "copilot"],
     lead: "A support agent gives one answer and hides a dozen decisions. See the account data it had, the policy it checked, the tool it was blocked from and why it escalated.",
-    hero: "/images/pages/support-hero.png",
-    band: "/images/landing/uc-support.png",
-    eyebrow: "Use case / Support agents",
-    facts: [["Handoffs", "Explained"], ["Policy checks", "Recorded"], ["Context", "Attached"]],
-    kicker: "Decision record",
-    story: "The decision behind every escalation.",
+    records: "Four things on every ticket.",
     flagTag: "blocked",
-    cta: "Trace the next escalation.",
+    closing: "Trace the next escalation.",
     rows: [
       { label: "Ticket classified", note: "Billing · refund request · priority normal." },
       { label: "Account loaded", note: "Plan, last invoice and open tickets." },
@@ -82,16 +94,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   automation: {
+    icons: ["plug", "timeline", "clock", "fallback", "check"],
+    signals: [
+      ["retry", "Each retry is tied to the attempt it repeats, so you can count what ran twice."],
+      ["check", "The key or check that stopped a repeat is on the step where it happened."],
+      ["clock", "Time spent waiting in a queue, separate from time spent working."],
+      ["fallback", "What ran in place of the failed step, and whether it finished the job."],
+    ],
+    tools: [
+      ["tool-calls", "Every external call with what was sent and what came back."],
+      ["failures", "The step that timed out, and everything it set off."],
+      ["runtime-control", "Stop a run that keeps retrying before it does more damage."],
+    ],
+    next: ["tool-calling", "mcp", "cost-control"],
     lead: "Automations fail in the middle, retry, and sometimes do the same thing twice. Follow the whole chain, including retries, queues and fallbacks, to see what really ran.",
-    hero: "/images/pages/automation-hero.png",
-    band: "/images/landing/uc-automation.png",
-    eyebrow: "Use case / Automation agents",
-    facts: [["Retries", "Lineage"], ["Side effects", "Tracked"], ["Fallbacks", "Visible"]],
-    kicker: "Execution chain",
-    story: "Debug the chain, not the final error.",
+    records: "Four things on every job.",
     flagTag: "retry",
-    cta: "Trace an automation.",
-    meter: { label: "Duplicate side effects", to: 1, decimals: 0 },
+    closing: "Trace an automation.",
     rows: [
       { label: "Trigger accepted", note: "Webhook from the billing system." },
       { label: "Plan compiled", note: "Eight steps, two external calls." },
@@ -108,16 +127,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   "tool-calling": {
+    icons: ["bubble", "wrench", "error", "retry", "check"],
+    signals: [
+      ["payload", "The exact arguments the model wrote, before anything cleaned them up."],
+      ["plug", "What the tool sent back, or the error it gave instead."],
+      ["retry", "How many times the same tool was called in a row within one run."],
+      ["coin", "Tokens and price for every call, so a loop has a cost on it."],
+    ],
+    tools: [
+      ["tool-calls", "Each call with its arguments, result, time and cost."],
+      ["failures", "Rejected calls grouped by tool and by reason."],
+      ["cost-dashboard", "What the repeated calls added to the bill."],
+    ],
+    next: ["mcp", "automation", "multi-agent"],
     lead: "Models pick tools, invent arguments and loop. Record every call with its payload, result and cost so a rejected schema or a runaway loop stands out immediately.",
-    hero: "/images/pages/tool-loop-hero.png",
-    band: "/images/landing/uc-tools.png",
-    eyebrow: "Use case / Tool-calling agents",
-    facts: [["Arguments", "Recorded"], ["Loops", "Detected"], ["Cost", "Per call"]],
-    kicker: "Payload inspector",
-    story: "What the model asked the world to do.",
+    records: "Four things on every call.",
     flagTag: "rejected",
-    cta: "Trace a tool call.",
-    meter: { label: "Cost of the loop", to: 1.42, prefix: "$", decimals: 2 },
+    closing: "Trace a tool call.",
     rows: [
       { label: "Intent parsed", note: "“Refund the last order.”" },
       { label: "Tool selected", note: "issue_refund, chosen from nine tools." },
@@ -134,15 +160,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   coding: {
+    icons: ["bubble", "search", "code", "error", "retry"],
+    signals: [
+      ["retry", "Each round of edit, test and try again is its own group of steps."],
+      ["sheet", "Which files the agent read and which it changed, in order."],
+      ["check", "The result of every test run, tied to the patch that was tested."],
+      ["coin", "What the whole fix cost in tokens, including the tries that failed."],
+    ],
+    tools: [
+      ["trace-viewer", "Read the task as a timeline of edits and test runs."],
+      ["failures", "Find the patch that broke the test."],
+      ["cost-dashboard", "See what each fix cost, retries included."],
+    ],
+    next: ["tool-calling", "release", "multi-agent"],
     lead: "Coding agents edit files, run tests and try again. Trace every edit and every test run so a broken patch points back to the step that caused it.",
-    hero: "/images/pages/coding-hero.png",
-    band: "/images/landing/uc-coding.png",
-    eyebrow: "Use case / Coding agents",
-    facts: [["Edits", "Recorded"], ["Test runs", "Linked"], ["Retries", "Counted"]],
-    kicker: "Edit and test loop",
-    story: "The step where the patch went wrong.",
+    records: "Four things on every fix.",
     flagTag: "failed",
-    cta: "Trace a coding agent.",
+    closing: "Trace a coding agent.",
     rows: [
       { label: "Task received", note: "“Fix the date bug in the invoice export.”" },
       { label: "Repo searched", note: "Six files read, two edited." },
@@ -159,15 +193,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   rag: {
+    icons: ["bubble", "dataset", "sheet", "tokens", "eye"],
+    signals: [
+      ["dataset", "The chunks handed to the model for this answer, as text you can read."],
+      ["bars", "The order the chunks came back in and the score each one got."],
+      ["tokens", "How much of the prompt was retrieved text, in tokens."],
+      ["check", "Whether the answer is backed by a chunk it was given, as a score on the run."],
+    ],
+    tools: [
+      ["trace-viewer", "See the query, the chunks and the answer in one run."],
+      ["llm-calls", "Read the full prompt the model saw, chunks included."],
+      ["evaluation-engine", "Score answers for whether the chunks back them up."],
+    ],
+    next: ["research", "chatbot", "documents"],
     lead: "A RAG app can sound sure while using the wrong document. Trace the query, the chunks and the answer together, and a bad source is a visible step.",
-    hero: "/images/pages/rag-hero.png",
-    band: "/images/landing/uc-rag.png",
-    eyebrow: "Use case / RAG apps",
-    facts: [["Chunks", "Per answer"], ["Ranking", "Visible"], ["Grounding", "Checked"]],
-    kicker: "Retrieval record",
-    story: "Which chunk the answer came from.",
+    records: "Four things on every answer.",
     flagTag: "off-topic",
-    cta: "Trace a RAG run.",
+    closing: "Trace a RAG run.",
     rows: [
       { label: "Question embedded", note: "“What is the refund window for annual plans?”" },
       { label: "Top 8 chunks fetched", note: "Scores from 0.82 down to 0.61." },
@@ -184,15 +226,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   voice: {
+    icons: ["mic", "tokens", "chip", "clock", "bubble"],
+    signals: [
+      ["clock", "The time from the caller finishing to the reply starting, for every turn."],
+      ["gauge", "How long the model took to start writing, apart from the rest of the turn."],
+      ["bell", "Turns where the caller spoke over the agent, marked on the call."],
+      ["plug", "Time spent waiting on a lookup or an action in the middle of a turn."],
+    ],
+    tools: [
+      ["trace-viewer", "Read a call turn by turn, with every step timed."],
+      ["llm-calls", "See which model calls start slowly."],
+      ["tool-calls", "Find the lookup that kept the caller waiting."],
+    ],
+    next: ["support", "chatbot", "tool-calling"],
     lead: "Voice agents live or die by delay. Time each turn through speech recognition, the model and speech output, and the slow step is obvious.",
-    hero: "/images/pages/voice-hero.png",
-    band: "/images/landing/uc-voice.png",
-    eyebrow: "Use case / Voice agents",
-    facts: [["Turns", "Timed"], ["First token", "Measured"], ["Tool waits", "Visible"]],
-    kicker: "Turn timeline",
-    story: "Where the pause came from.",
+    records: "Four things on every turn.",
     flagTag: "slow",
-    cta: "Trace a voice call.",
+    closing: "Trace a voice call.",
     rows: [
       { label: "Caller speaks", note: "Audio received, 3.2 seconds long." },
       { label: "Transcript ready", note: "Speech recognition took 410 ms." },
@@ -209,15 +259,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   browser: {
+    icons: ["eye", "search", "cursor", "retry", "gate"],
+    signals: [
+      ["eye", "Every page the agent opened and every action it took there, in order."],
+      ["cursor", "What the agent tried to click or fill in, and whether it worked."],
+      ["retry", "The same action tried again, counted per page."],
+      ["clock", "How long the agent spent on each page before it moved on."],
+    ],
+    tools: [
+      ["trace-viewer", "Replay the run as a list of pages and actions."],
+      ["failures", "Find the click that missed, and how many runs it hit."],
+      ["runtime-control", "Stop a run that repeats the same action."],
+    ],
+    next: ["automation", "tool-calling", "cost-control"],
     lead: "Browser agents click, type and wait on pages that change. Record each action so a missed click or a stuck loop is easy to find.",
-    hero: "/images/pages/browser-hero.png",
-    band: "/images/landing/uc-browser.png",
-    eyebrow: "Use case / Browser agents",
-    facts: [["Actions", "Recorded"], ["Retries", "Counted"], ["Time on page", "Measured"]],
-    kicker: "Action log",
-    story: "What the agent did on the page.",
+    records: "Four things on every page.",
     flagTag: "missed",
-    cta: "Trace a browser run.",
+    closing: "Trace a browser run.",
     rows: [
       { label: "Page opened", note: "Booking page loaded in 1.2 seconds." },
       { label: "Form located", note: "Date and party size found." },
@@ -234,15 +292,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   "multi-agent": {
+    icons: ["chip", "split", "check", "link", "clock"],
+    signals: [
+      ["link", "Every time one agent passes work to another, with what was passed."],
+      ["chip", "Which agent did which step, shown on the step."],
+      ["retry", "Two agents sending the same work back and forth, counted."],
+      ["coin", "Tokens and price added up per agent, not only per run."],
+    ],
+    tools: [
+      ["trace-viewer", "See every agent in one run, as a timeline or a graph."],
+      ["failures", "Find the handoff that never arrived."],
+      ["cost-dashboard", "See which agent spends the most."],
+    ],
+    next: ["tool-calling", "mcp", "coding"],
     lead: "When several agents share a job, failures hide between them. Keep every agent in one trace and each handoff becomes a step you can inspect.",
-    hero: "/images/pages/multi-agent-hero.png",
-    band: "/images/landing/uc-multi-agent.png",
-    eyebrow: "Use case / Multi-agent systems",
-    facts: [["Handoffs", "Traced"], ["Agents", "One trace"], ["Loops", "Detected"]],
-    kicker: "Handoff map",
-    story: "Where the work stopped moving.",
+    records: "Four things on every handoff.",
     flagTag: "dropped",
-    cta: "Trace a multi-agent run.",
+    closing: "Trace a multi-agent run.",
     rows: [
       { label: "Planner starts", note: "Goal split into three tasks." },
       { label: "Work split", note: "Three workers start in parallel." },
@@ -259,16 +325,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   chatbot: {
+    icons: ["bubble", "dataset", "tokens", "error", "flag"],
+    signals: [
+      ["bubble", "The messages and context each reply was given, exactly as the model saw them."],
+      ["clock", "How long the customer waited for each reply."],
+      ["fallback", "Replies where the bot gave up and sent its stock answer, counted."],
+      ["coin", "What one whole conversation cost, turn by turn."],
+    ],
+    tools: [
+      ["trace-viewer", "Open a conversation and read it turn by turn."],
+      ["llm-calls", "See what was in the prompt, and what got cut from it."],
+      ["evaluation-engine", "Score replies for staying on topic."],
+    ],
+    next: ["support", "rag", "voice"],
     lead: "A chatbot answers one message at a time, but the problem is often ten messages back. Trace every turn with the history it was given, and a drifting reply is a step you can open.",
-    hero: "/images/pages/chatbot-hero.png",
-    band: "/images/landing/uc-chatbot.png",
-    eyebrow: "Use case / Chatbots",
-    facts: [["Turns", "Traced"], ["History", "Visible"], ["Fallbacks", "Counted"]],
-    kicker: "Conversation record",
-    story: "The turn where it lost the thread.",
+    records: "Four things on every reply.",
     flagTag: "drift",
-    cta: "Trace a conversation.",
-    meter: { label: "Cost of the conversation", to: 0.06, prefix: "$", decimals: 2 },
+    closing: "Trace a conversation.",
     rows: [
       { label: "Message received", note: "“Can I change the address on my order?”" },
       { label: "History loaded", note: "Eleven earlier messages, 3,100 tokens." },
@@ -285,15 +358,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   sales: {
+    icons: ["eye", "dataset", "mail", "retry", "check"],
+    signals: [
+      ["dataset", "The record the agent read before writing, so a wrong fact has a source."],
+      ["mail", "Each draft with the prompt that produced it."],
+      ["gate", "Whether a message was sent, held or handed to a person, and why."],
+      ["coin", "What it cost to research and write to one lead."],
+    ],
+    tools: [
+      ["trace-viewer", "Open any message and see the lead and record behind it."],
+      ["tool-calls", "See every send, with what was sent and to whom."],
+      ["runtime-control", "Hold a run before it sends something it should not."],
+    ],
+    next: ["support", "copilot", "automation"],
     lead: "An outreach agent writes in your name. Trace which lead it picked, which record it read and what it drafted, so a wrong name or a repeat send never goes out unseen.",
-    hero: "/images/pages/sales-hero.png",
-    band: "/images/landing/uc-sales.png",
-    eyebrow: "Use case / Sales and outreach agents",
-    facts: [["Leads", "Traced"], ["Drafts", "Recorded"], ["Repeat sends", "Caught"]],
-    kicker: "Outreach log",
-    story: "Every message, with the lead behind it.",
+    records: "Four things on every message.",
     flagTag: "duplicate",
-    cta: "Trace an outreach run.",
+    closing: "Trace an outreach run.",
     rows: [
       { label: "Lead picked", note: "Priya N., head of ops, from the new signups list." },
       { label: "Record loaded", note: "Company, role and last contact date." },
@@ -310,15 +391,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   sql: {
+    icons: ["bubble", "table", "code", "dataset", "sheet"],
+    signals: [
+      ["code", "The SQL exactly as it ran, on the step that ran it."],
+      ["table", "How many rows came back, next to the question that was asked."],
+      ["clock", "How long the database took to answer."],
+      ["retry", "How many times the agent rewrote the query before it worked."],
+    ],
+    tools: [
+      ["tool-calls", "Each query with its SQL, row count and time."],
+      ["trace-viewer", "Follow a number back to the query behind it."],
+      ["evaluation-engine", "Check answers against questions you already know the answer to."],
+    ],
+    next: ["research", "copilot", "rag"],
     lead: "A data agent turns a question into SQL and then sounds sure about the result. Trace the schema it read, the query it wrote and the rows it got back, and a wrong join is easy to spot.",
-    hero: "/images/pages/sql-hero.png",
-    band: "/images/landing/uc-sql.png",
-    eyebrow: "Use case / Data and SQL agents",
-    facts: [["Queries", "Recorded"], ["Rows", "Counted"], ["Retries", "Visible"]],
-    kicker: "Query record",
-    story: "The query behind the number.",
+    records: "Four things on every query.",
     flagTag: "doubled",
-    cta: "Trace a data agent.",
+    closing: "Trace a data agent.",
     rows: [
       { label: "Question received", note: "“What was revenue by region last quarter?”" },
       { label: "Schema read", note: "Four tables, nine columns used." },
@@ -335,15 +424,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   documents: {
+    icons: ["sheet", "split", "tokens", "coin", "eye"],
+    signals: [
+      ["sheet", "Which pages the agent read, and which were hard to read."],
+      ["tokens", "Each value it pulled out, with the text it was taken from."],
+      ["gauge", "How sure the model was about each field, when you record it."],
+      ["eye", "Fields a person checked, and what they changed."],
+    ],
+    tools: [
+      ["trace-viewer", "Open a file’s run and go from field back to page."],
+      ["evaluation-engine", "Score extracted fields against files you have already checked."],
+      ["failures", "See which kinds of file go wrong most."],
+    ],
+    next: ["rag", "research", "automation"],
     lead: "Extraction agents read invoices, contracts and forms, and one wrong field can slip through. Trace page to field so every value can be checked against where it came from.",
-    hero: "/images/pages/documents-hero.png",
-    band: "/images/landing/uc-documents.png",
-    eyebrow: "Use case / Document processing agents",
-    facts: [["Pages", "Traced"], ["Fields", "Linked"], ["Reviews", "Recorded"]],
-    kicker: "Extraction record",
-    story: "Each field, with its page.",
+    records: "Four things on every file.",
     flagTag: "misread",
-    cta: "Trace document extraction.",
+    closing: "Trace document extraction.",
     rows: [
       { label: "File received", note: "A 6 page supplier invoice, PDF." },
       { label: "Pages split", note: "Page 3 is a scan with low contrast." },
@@ -360,16 +457,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   "cost-control": {
+    icons: ["flag", "coin", "retry", "ceiling", "gate"],
+    signals: [
+      ["coin", "The price of every run, so you can sort by it."],
+      ["tokens", "Tokens in and out for each step, beside the call that used them."],
+      ["retry", "The same call repeated in one run, counted and priced."],
+      ["ceiling", "A spending ceiling for a run or a day, and the moment it was hit."],
+    ],
+    tools: [
+      ["cost-dashboard", "Spend by day, run, model and tool."],
+      ["runtime-control", "Set a ceiling that stops a run when it is reached."],
+      ["llm-calls", "Find the prompt that grew too big."],
+    ],
+    next: ["release", "tool-calling", "automation"],
     lead: "Agent bills grow from loops and oversized prompts, not from one big call. See cost for every run and every step, and the expensive one stands out.",
-    hero: "/images/pages/cost-control-hero.png",
-    band: "/images/landing/uc-cost-control.png",
-    eyebrow: "Use case / Agent cost control",
-    facts: [["Cost", "Per step"], ["Loops", "Detected"], ["Limits", "Enforced"]],
-    kicker: "Spend breakdown",
-    story: "Where the budget went.",
+    records: "Four things on every run.",
     flagTag: "runaway",
-    cta: "See what your agents cost.",
-    meter: { label: "Cost of the loop", to: 8.4, prefix: "$", decimals: 2 },
+    closing: "See what your agents cost.",
     rows: [
       { label: "Run starts", note: "Support agent, production, release 2.14." },
       { label: "Step costs add up", note: "Each model call is priced as it finishes." },
@@ -386,15 +490,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   release: {
+    icons: ["flag", "split", "bars", "error", "fallback"],
+    signals: [
+      ["flag", "A release label on every run, set once where your agent starts."],
+      ["error", "How often each release fails, side by side."],
+      ["coin", "What a run costs on the old release and on the new one."],
+      ["clock", "How long a run takes on each release."],
+    ],
+    tools: [
+      ["lifecycle", "Take a change from first trace to release with the same checks."],
+      ["evaluation-engine", "Run the new version on the cases the old one passed."],
+      ["failures", "See what the new release breaks that the old one did not."],
+    ],
+    next: ["cost-control", "coding", "chatbot"],
     lead: "A prompt or model change can feel better and still do worse. Tag every run with its release and compare the old and the new on real traffic.",
-    hero: "/images/pages/release-hero.png",
-    band: "/images/landing/uc-release.png",
-    eyebrow: "Use case / Release testing for agents",
-    facts: [["Releases", "Tagged"], ["Runs", "Compared"], ["Rollbacks", "Informed"]],
-    kicker: "Release comparison",
-    story: "The old version next to the new one.",
+    records: "Four things on every release.",
     flagTag: "worse",
-    cta: "Compare two releases.",
+    closing: "Compare two releases.",
     rows: [
       { label: "Release tagged", note: "Release 2.15 changes the system prompt." },
       { label: "Traffic splits", note: "Ten percent of runs use 2.15." },
@@ -411,15 +523,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   copilot: {
+    icons: ["bubble", "wrench", "eye", "lock", "check"],
+    signals: [
+      ["wrench", "Which company tools the assistant used for each request."],
+      ["lock", "Each access check with its result, on the step that asked."],
+      ["payload", "What the assistant sent to each tool, as written."],
+      ["bars", "How much each team uses the assistant, and what it costs."],
+    ],
+    tools: [
+      ["tool-calls", "Every tool the assistant reached for, with what it sent."],
+      ["trace-viewer", "Open one request and see what it touched."],
+      ["reports", "A printable page on usage and cost."],
+    ],
+    next: ["support", "sql", "mcp"],
     lead: "Internal assistants reach into documents, tickets and databases. Trace which tool each request used and what access it had, so a problem is a step you can read.",
-    hero: "/images/pages/copilot-hero.png",
-    band: "/images/landing/uc-copilot.png",
-    eyebrow: "Use case / Internal copilots",
-    facts: [["Tools", "Per request"], ["Access", "Checked"], ["Teams", "Compared"]],
-    kicker: "Access record",
-    story: "What the assistant touched.",
+    records: "Four things on every request.",
     flagTag: "blocked",
-    cta: "Trace an internal copilot.",
+    closing: "Trace an internal copilot.",
     rows: [
       { label: "Question asked", note: "“Summarise the Q3 hiring plan.”" },
       { label: "Tools chosen", note: "Search documents, read page." },
@@ -436,15 +556,23 @@ const config: Record<string, Cfg> = {
     ],
   },
   mcp: {
+    icons: ["tokens", "wrench", "plug", "clock", "fallback"],
+    signals: [
+      ["plug", "Which server and which tool handled each call."],
+      ["payload", "The arguments as the model wrote them."],
+      ["clock", "How long each server took to answer, call by call."],
+      ["error", "Failed and timed-out calls, with the server that caused them."],
+    ],
+    tools: [
+      ["tool-calls", "Every MCP call with its arguments, result and time."],
+      ["failures", "Timeouts and errors grouped by server."],
+      ["trace-viewer", "See where a slow call sits in the run."],
+    ],
+    next: ["tool-calling", "multi-agent", "automation"],
     lead: "MCP lets an agent reach many tools. Trace each server call with its arguments, result and timing so one slow or failing server does not hide.",
-    hero: "/images/pages/mcp-hero.png",
-    band: "/images/landing/uc-mcp.png",
-    eyebrow: "Use case / MCP servers",
-    facts: [["Servers", "Per call"], ["Arguments", "Recorded"], ["Latency", "Measured"]],
-    kicker: "Tool call record",
-    story: "Which server was slow.",
+    records: "Four things on every server call.",
     flagTag: "timed out",
-    cta: "Trace MCP tool calls.",
+    closing: "Trace MCP tool calls.",
     rows: [
       { label: "Tools listed", note: "Seven tools across three servers." },
       { label: "Tool chosen", note: "search_tickets from the support server." },
@@ -461,69 +589,3 @@ const config: Record<string, Cfg> = {
     ],
   },
 };
-
-
-
-const all: [string, string][] = [
-  ["Research agents", "/use-cases/research"],
-  ["Support agents", "/use-cases/support"],
-  ["Automation agents", "/use-cases/automation"],
-  ["Tool-calling agents", "/use-cases/tool-calling"],
-  ["Coding agents", "/use-cases/coding"],
-  ["RAG apps", "/use-cases/rag"],
-  ["Voice agents", "/use-cases/voice"],
-  ["Browser agents", "/use-cases/browser"],
-  ["Multi-agent systems", "/use-cases/multi-agent"],
-  ["MCP servers", "/use-cases/mcp"],
-  ["Chatbots", "/use-cases/chatbot"],
-  ["Sales agents", "/use-cases/sales"],
-  ["Data and SQL agents", "/use-cases/sql"],
-  ["Document agents", "/use-cases/documents"],
-  ["Cost control", "/use-cases/cost-control"],
-  ["Release testing", "/use-cases/release"],
-  ["Internal copilots", "/use-cases/copilot"],
-];
-
-const looks: Record<string, { hero: HeroVariant; story: StoryLook; caps: CapsVariant; order: readonly ("story" | "code" | "band" | "caps")[]; band?: { flip?: boolean; dark?: boolean } }> = {
-  research: { hero: "paper", story: { side: "right" }, caps: "sticky", order: ["story", "code", "band", "caps"] },
-  support: { hero: "left", story: { side: "stack", tone: "yellow" }, caps: "rows", order: ["band", "story", "caps", "code"], band: { dark: true } },
-  automation: { hero: "full", story: { side: "left" }, caps: "cards", order: ["story", "caps", "band", "code"], band: { flip: true } },
-  coding: { hero: "split", story: { side: "left" }, caps: "rows", order: ["story", "code", "band", "caps"], band: { dark: true } },
-  rag: { hero: "paper", story: { side: "stack", tone: "yellow" }, caps: "cards", order: ["band", "story", "caps", "code"], band: { flip: true } },
-  voice: { hero: "split", story: { side: "right" }, caps: "sticky", order: ["story", "caps", "code", "band"], band: { dark: true } },
-  browser: { hero: "left", story: { side: "stack" }, caps: "rows", order: ["code", "story", "band", "caps"], band: { flip: true } },
-  "multi-agent": { hero: "split", story: { side: "right" }, caps: "cards", order: ["story", "caps", "band", "code"], band: { dark: true, flip: true } },
-  mcp: { hero: "paper", story: { side: "left" }, caps: "sticky", order: ["band", "story", "code", "caps"], band: { flip: true } },
-  chatbot: { hero: "left", story: { side: "right" }, caps: "rows", order: ["story", "caps", "band", "code"], band: { dark: true } },
-  sales: { hero: "paper", story: { side: "stack" }, caps: "cards", order: ["band", "story", "code", "caps"], band: { flip: true } },
-  sql: { hero: "full", story: { side: "left", tone: "yellow" }, caps: "sticky", order: ["code", "story", "caps", "band"], band: { dark: true, flip: true } },
-  documents: { hero: "split", story: { side: "stack", tone: "yellow" }, caps: "rows", order: ["story", "band", "caps", "code"] },
-  "cost-control": { hero: "left", story: { side: "left" }, caps: "cards", order: ["band", "caps", "story", "code"], band: { dark: true } },
-  release: { hero: "full", story: { side: "right" }, caps: "sticky", order: ["story", "code", "band", "caps"], band: { flip: true } },
-  copilot: { hero: "paper", story: { side: "stack" }, caps: "rows", order: ["code", "caps", "story", "band"], band: { dark: true, flip: true } },
-  "tool-calling": { hero: "split", story: { side: "stack" }, caps: "sticky", order: ["code", "story", "band", "caps"], band: { dark: true, flip: true } },
-};
-
-export function UseCasePage({ slug, page }: { slug: string; page: UseCaseData }) {
-  const c = config[slug];
-  const look = looks[slug];
-  const signals = page.signals.map((s) => {
-    const [title, ...rest] = s.split(" — ");
-    return { title, body: rest.join(" — ") || "Recorded on every run, so it can be searched, compared and alerted on." };
-  });
-  const steps = page.scene.map((t, i) => ({ title: t, body: c.steps[i] }));
-  const blocks = {
-    story: <StickyStory key="story" kicker={c.kicker} heading={c.story} steps={steps} look={look.story} stage={(s) => <ChainStage {...s} rows={c.rows} title={page.title} flagTag={c.flagTag} meter={c.meter} />} />,
-    code: <CodeSection key="code" snippet={snippets[slug]} />,
-    band: <ArtBand key="band" img={c.band} label="The failure to catch" statement={page.failure} aside={page.description} {...look.band} />,
-    caps: <CapabilityGrid key="caps" heading="What Uncoil watches." items={signals} variant={look.caps} />,
-  };
-  return (
-    <>
-      <PageHero eyebrow={c.eyebrow} title={page.statement} lead={c.lead} img={c.hero} facts={c.facts} primary={["Start tracing free", appHref("/sign-up")]} secondary={["Read the docs", docsHrefForUseCase(slug)]} variant={look.hero} />
-      <SignalTicker items={page.signals.map((s) => s.split(" — ")[0])} />
-      {look.order.map((k) => blocks[k])}
-      <EndCta heading={c.cta} links={all.filter(([, h]) => !h.endsWith(slug))} />
-    </>
-  );
-}

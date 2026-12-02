@@ -1,7 +1,13 @@
 # uncoil — Agent Observability Platform
 
 <!-- BEGIN:nextjs-agent-rules -->
-This is NOT the Next.js you know. This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read `node_modules/next/dist/docs/` before writing any Next.js code.
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
 <!-- END:nextjs-agent-rules -->
 
 <!-- convex-ai-start -->
@@ -82,7 +88,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 ### Marketing (public)
 `/` — Homepage, told as one example run the visitor picks in the hero (`src/components/marketing/home/`, cases in `cases.ts`): Hero → Works with → Where it broke → Logs and trace view → Dawn → Fix → What you get → Setup → Price strip → FAQ → Note from the builder → Closing. Night until the dawn strip, morning after it; a companion robot walks the margin. The previous landing page (`src/components/marketing/landing/`) stays at the unlisted, noindex `/classic`; switching `/` back to it is the import in `src/app/(frontend)/page.tsx` plus `HOME_DESIGN` in `src/lib/homepage.ts` (a test keeps them in step).
 `/pricing` — Free/Pro/Team/Enterprise
-`/product/[feature]` — Feature pages with demos, setup code and FAQs (trace-viewer, cost-dashboard, tool-calls, llm-calls, failures, runtime-control, evaluation-engine)
+`/product/[feature]` — Feature pages (`src/components/marketing/feature/`, copy in `feature-data.tsx`), one layout for all nine: top with that feature's pixel scene → live demo → one bad run → what's inside → code → questions → start free (trace-viewer, cost-dashboard, tool-calls, llm-calls, failures, reports, runtime-control, evaluation-engine, lifecycle)
 `/use-cases/[slug]` — Use case pages (research, support, automation, tool-calling)
 `/blog`, `/blog/[slug]`, `/blog/rss.xml` — Repository-backed Markdoc blog
 `/changelog` — Product updates

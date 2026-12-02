@@ -2,15 +2,16 @@ import type { Metadata } from "next";
 import { articleJsonLd, breadcrumbJsonLd, docMetadata, jsonLdString, pageMetadata } from "@/lib/seo";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowRight, ChevronLeft } from "lucide-react";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { DocsActions } from "@/components/docs/docs-actions";
 import { DocsSidebar } from "@/components/docs/docs-sidebar";
-import { PostArt } from "@/components/reading/post-art";
 import { ReadPlayhead } from "@/components/reading/read-playhead";
 import { LegalToc } from "@/components/reading/legal-toc";
-import { NewsletterPanel } from "@/components/marketing/newsletter-panel";
+import { BODY, LABEL } from "@/components/marketing/home/ui";
 import { MarkdocDoc } from "@/components/docs/markdoc-doc";
 import { getAdjacentDocs, getDocBySegments, getDocs, getDocMarkdown } from "@/lib/markdoc-docs";
+
+const TURN = "transition-colors duration-300 hover:bg-[#090909] hover:text-[#eceae3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]";
 
 export function generateStaticParams() {
   return getDocs().map((doc) => ({ slug: [doc.slug] }));
@@ -30,46 +31,58 @@ export default async function DocsArticlePage({ params }: { params: Promise<{ sl
   const markdown = getDocMarkdown(doc.slug) ?? "";
   const { previous, next } = getAdjacentDocs(docs, doc.slug);
 
+  const toc = doc.headings.filter((h) => h.level === 2).map((h) => ({ id: h.id, title: h.title }));
+
   const structuredData = [
     breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Docs", path: "/docs" }, { name: doc.title, path: `/docs/${doc.slug}` }]),
     articleJsonLd({ headline: doc.title, description: doc.description, path: `/docs/${doc.slug}` }),
   ];
 
   return (
-    <div className="bg-[#eceae3] text-black">
+    <div className="bg-[#eceae3] text-[#090909]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(structuredData) }} />
-      <ReadPlayhead sections={doc.headings.filter((h) => h.level === 2).map((h) => ({ id: h.id, title: h.title }))} />
-      <header className="relative isolate overflow-hidden bg-[#090909] text-[#eceae3]">
-        <PostArt seed={doc.slug} className="absolute inset-0 -z-10 size-full opacity-55" />
-        <div className="absolute inset-0 -z-10 bg-[linear-gradient(to_right,#090909_35%,rgba(9,9,9,0.5)_100%)]" />
-        <div className="mx-auto flex min-h-[48svh] max-w-[1440px] flex-col justify-end px-5 pb-12 pt-20 md:px-10 md:pb-16">
-          <Link href="/docs" className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[.16em] text-[#f4d44d] transition-colors hover:text-white">
-            <ChevronLeft className="size-3" />All documentation
-          </Link>
-          <p className="mt-8 font-mono text-[10px] uppercase tracking-[.16em] text-white/55">{doc.section} / guide {String((docs.filter((d) => !d.noindex).indexOf(doc) + 1) || docs.indexOf(doc) + 1).padStart(2, "0")}</p>
-          <h1 className="mt-4 max-w-4xl text-balance font-pixel text-[clamp(2.8rem,7vw,6.2rem)] leading-[.88] tracking-[-.065em]">{doc.title}</h1>
-          <p className="mt-5 max-w-2xl text-base leading-7 text-white/70 md:text-lg">{doc.description}</p>
-          <div className="mt-6 text-white xl:hidden"><DocsActions markdown={markdown} installUrl="/docs/mcp-server" /></div>
+      <ReadPlayhead sections={toc} />
+      <header className="bg-[#090909] text-[#eceae3]">
+        <div className="mx-auto w-full max-w-[1440px] px-5 pb-10 pt-16 md:px-10 md:pb-14 md:pt-20">
+          <p className={`flex flex-wrap items-center gap-3 text-[#eceae3]/60 ${LABEL}`}>
+            <Link href="/docs" className="inline-flex items-center gap-2 transition-colors hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d]">
+              <ArrowLeft className="size-3.5" aria-hidden="true" /> Docs
+            </Link>
+            <span aria-hidden="true">/</span>
+            <span>{doc.section}</span>
+          </p>
+          <h1 className="mt-6 max-w-5xl text-balance font-pixel normal-case text-[clamp(2.2rem,4.4vw,4rem)] leading-[0.94] tracking-[-0.06em]">{doc.title}</h1>
+          <p className={`mt-5 max-w-3xl text-[#eceae3]/75 ${BODY}`}>{doc.description}</p>
         </div>
       </header>
-      <div className="mx-auto grid max-w-[1440px] lg:grid-cols-[250px_minmax(0,1fr)_220px]">
+      <div className="mx-auto grid max-w-[1440px] lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_260px]">
         <DocsSidebar docs={navigationDocs} activeSlug={doc.slug} />
-        <main className="min-w-0 px-5 py-10 md:px-10 lg:px-14 lg:py-14">
+        <main className="min-w-0 px-5 py-10 md:px-10 lg:border-l-2 lg:border-[#090909] lg:px-14 lg:py-14">
+          <div className="mb-10 xl:hidden"><DocsActions markdown={markdown} installUrl="/docs/mcp-server" /></div>
           <article><MarkdocDoc content={doc.content} /></article>
-          <div className="mt-16 grid max-w-3xl gap-4 sm:grid-cols-2">
-            {previous ? <Link href={`/docs/${previous.slug}`} className="group flex items-center gap-3 border border-black p-5 transition-colors hover:bg-[#f4d44d]"><ChevronLeft className="size-5 transition-transform group-hover:-translate-x-1" /><span><span className="font-mono text-[10px] uppercase tracking-[.14em] text-black/55">Previous</span><span className="mt-2 block font-pixel text-2xl tracking-[-.05em]">{previous.title}</span></span></Link> : <span />}
-            {next ? <Link href={`/docs/${next.slug}`} className="group flex items-center justify-between gap-3 border border-black bg-[#090909] p-5 text-right text-[#eceae3] transition-colors hover:bg-[#f4d44d] hover:text-black"><span><span className="font-mono text-[10px] uppercase tracking-[.14em] opacity-60">Next</span><span className="mt-2 block font-pixel text-2xl tracking-[-.05em]">{next.title}</span></span><ArrowRight className="size-5 transition-transform group-hover:translate-x-1" /></Link> : null}
-          </div>
-          <div className="max-w-3xl"><NewsletterPanel source="docs" heading="New guides in your inbox." /></div>
+          <nav aria-label="Previous and next guide" className="mt-16 grid max-w-[760px] border-l-2 border-t-2 border-[#090909] sm:grid-cols-2">
+            {previous ? (
+              <Link href={`/docs/${previous.slug}`} className={`group flex flex-col border-b-2 border-r-2 border-[#090909] p-6 ${TURN}`}>
+                <span className={`flex items-center gap-2 opacity-60 ${LABEL}`}><ArrowLeft className="size-3.5 transition-transform group-hover:-translate-x-1 motion-reduce:transition-none" aria-hidden="true" /> Previous</span>
+                <span className="mt-4 block font-pixel text-[1.6rem] leading-none tracking-[-0.05em]">{previous.title}</span>
+              </Link>
+            ) : <span className="border-b-2 border-r-2 border-[#090909] max-sm:hidden" />}
+            {next ? (
+              <Link href={`/docs/${next.slug}`} className={`group flex flex-col border-b-2 border-r-2 border-[#090909] p-6 sm:items-end sm:text-right ${TURN}`}>
+                <span className={`flex items-center gap-2 opacity-60 ${LABEL}`}>Next <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden="true" /></span>
+                <span className="mt-4 block font-pixel text-[1.6rem] leading-none tracking-[-0.05em]">{next.title}</span>
+              </Link>
+            ) : null}
+          </nav>
         </main>
-        <aside className="hidden border-l border-black/15 p-5 xl:block">
-          <div className="sticky top-24">
-            {doc.headings.filter((h) => h.level === 2).length > 1 ? <div className="mb-10 max-h-[45vh] overflow-y-auto"><LegalToc items={doc.headings.filter((h) => h.level === 2).map((h) => ({ id: h.id, title: h.title }))} /></div> : null}
-            <p className="font-mono text-[10px] uppercase tracking-[.16em] text-black/55">Page actions</p>
+        <aside className="hidden border-l-2 border-[#090909] px-6 py-10 xl:block">
+          <div className="sticky top-28">
+            {toc.length > 1 ? <div className="mb-10 max-h-[45vh] overflow-y-auto"><LegalToc items={toc} /></div> : null}
+            <p className={`text-[#090909]/60 ${LABEL}`}>This page</p>
             <div className="mt-4"><DocsActions markdown={markdown} installUrl="/docs/mcp-server" /></div>
-            <p className="mt-10 font-mono text-[10px] uppercase tracking-[.16em] text-black/55">Agent access</p>
-            <p className="mt-3 text-sm leading-6 text-black/65">Install the read-only docs MCP server for full documentation retrieval.</p>
-            <Link href="/docs/mcp-server" className="mt-4 inline-flex font-mono text-[10px] uppercase tracking-[.14em] underline decoration-[#f4d44d] decoration-2 underline-offset-4 hover:bg-[#f4d44d]">MCP setup →</Link>
+            <p className={`mt-10 text-[#090909]/60 ${LABEL}`}>For your coding agent</p>
+            <p className="mt-3 text-sm leading-6 text-[#090909]/70">Claude Code, Cursor and Codex can read every guide through the docs MCP server.</p>
+            <Link href="/docs/mcp-server" className={`mt-4 inline-flex underline decoration-[#f4d44d] decoration-2 underline-offset-4 hover:bg-[#f4d44d] ${LABEL}`}>Set it up</Link>
           </div>
         </aside>
       </div>

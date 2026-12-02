@@ -15,15 +15,14 @@ export default function CookiePolicyPage() {
   return (
     <LegalDocument
       current="/cookie-policy"
-      eyebrow="Cookie policy"
       title="Small storage. Your call."
       description="What Uncoil keeps in your browser, and what you can switch off."
       updated={formatLegalDate(LEGAL_UPDATED["/cookie-policy"])}
       summary="We keep only what login and security need. Analytics is optional and you can turn it off whenever you like without losing anything."
       highlights={[
-        { label: "Necessary", title: "Login and security.", body: "A small amount of storage keeps you signed in and the app working." },
-        { label: "Optional", title: "Analytics you can turn off.", body: "Google Analytics 4 measures page views, and only while analytics is enabled." },
-        { label: "Never", title: "No ad tracking.", body: "Advertising storage and ad personalization stay disabled." },
+        { icon: "lock", label: "Necessary", title: "Login and security.", body: "A small amount of storage keeps you signed in and the app working." },
+        { icon: "bars", label: "Optional", title: "Analytics you can turn off.", body: "Google Analytics 4 measures page views, and only while analytics is enabled." },
+        { icon: "eye", label: "Never", title: "No ad tracking.", body: "Advertising storage and ad personalization stay disabled." },
       ]}
       sections={sections}
       contact={{ label: "More detail", title: "Read how we handle data overall.", href: "/privacy", action: "Privacy policy" }}

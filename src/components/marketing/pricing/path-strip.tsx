@@ -17,6 +17,8 @@ type Props = {
   carry?: boolean;
   /** Told the index of the stop the robot has reached, or -1 while it walks in from the left. */
   onStop?: (i: number) => void;
+  /** Leave out the dithered soil under the ground line, for a strip that sits right on a ruled box. */
+  plain?: boolean;
   className?: string;
 };
 
@@ -26,7 +28,7 @@ const SPEED = 0.35; // share of the width per second
  * A thin strip of ground on the page grid. The robot walks in from the left, stops at each stop
  * (the stone there turns solid), then walks off the right edge and starts again.
  */
-export function PathStrip({ stops, wait = 1.6, morning = false, carry = false, onStop, className = "" }: Props) {
+export function PathStrip({ stops, wait = 1.6, morning = false, carry = false, onStop, plain = false, className = "" }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const calm = useCalm();
   const report = useRef(onStop);
@@ -77,7 +79,7 @@ export function PathStrip({ stops, wait = 1.6, morning = false, carry = false, o
       const gy = px.h - 3;
       px.clear(INK);
       px.rect(0, gy, px.w, 1, CREAM);
-      px.dither(0, gy + 1, px.w, 2, 0.15, CREAM);
+      if (!plain) px.dither(0, gy + 1, px.w, 2, 0.15, CREAM);
       stops.forEach((s, i) => {
         const cx = Math.round(s * px.w);
         const solid = i <= reached;

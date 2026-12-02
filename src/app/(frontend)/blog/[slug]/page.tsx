@@ -1,12 +1,12 @@
-import { ArticleCta } from "@/components/blog/article-cta";
+import { ArrowLeft } from "lucide-react";
+import { Closing } from "@/components/marketing/feature/feature-page";
+import { BODY, LABEL } from "@/components/marketing/home/ui";
 import { LegalToc } from "@/components/reading/legal-toc";
 import { AuthorBio } from "@/components/blog/author-bio";
 import { MarkdocRichText } from "@/components/blog/markdoc-rich-text";
 import { BlogTableOfContents } from "@/components/blog/blog-table-of-contents";
 import { ReadPlayhead } from "@/components/reading/read-playhead";
-import { PostArt } from "@/components/reading/post-art";
 import { RelatedPosts } from "@/components/blog/related-posts";
-import { NewsletterPanel } from "@/components/marketing/newsletter-panel";
 import { ShareButtons } from "@/components/blog/share-buttons";
 import { getReadingTime } from "@/components/blog/reading-time";
 import {
@@ -30,6 +30,8 @@ export const revalidate = 60;
 const comparePageFor = (slug: string) => comparisons.find((c) => c.post === slug)?.slug;
 const canonicalPath = (slug: string) => { const compare = comparePageFor(slug); return compare ? `/compare/${compare}` : `/blog/${slug}`; };
 export const dynamicParams = false;
+
+const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 
 export async function generateStaticParams() {
   const posts = await getPublishedPosts();
@@ -146,104 +148,79 @@ export default async function BlogPostPage({
   const articleClassName = isMonitoringPost ? "blog-post--monitoring" : undefined;
 
   return (
-    <div className="min-h-screen bg-[#eceae3] text-black">
+    <div className="min-h-screen overflow-x-clip bg-[#eceae3] text-[#090909]">
       <ReadPlayhead sections={tocItems} />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd(post)).replace(/</g, "\\u003c") }}
       />
       <article className={articleClassName}>
-        <header className="relative isolate overflow-hidden bg-[#090909] text-[#eceae3]">
-          <PostArt seed={post.slug} className="absolute inset-0 -z-10 size-full opacity-60" />
-          <div className="absolute inset-0 -z-10 bg-[linear-gradient(to_right,#090909_28%,rgba(9,9,9,0.55)_70%,rgba(9,9,9,0.15)_100%),linear-gradient(to_top,#090909_0%,transparent_35%)]" />
-          <div className="mx-auto flex min-h-[72svh] max-w-[1240px] flex-col justify-end px-5 pb-14 pt-24 sm:px-8 md:pb-20">
-            <Link href="/blog" className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[#f4d44d] transition-colors hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d]">
-              ← All articles
+        <header className="bg-[#090909] text-[#eceae3]">
+          <div className={`${WRAP} pb-12 pt-16 md:pb-16 md:pt-20`}>
+            <Link href="/blog" className={`inline-flex items-center gap-2 text-[#eceae3]/70 transition-colors hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d] ${LABEL}`}>
+              <ArrowLeft className="size-3.5" aria-hidden="true" /> All articles
             </Link>
-            <div className="mt-8 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] uppercase tracking-[0.12em] text-white/60">
+            <h1 className="blog-post__title mt-8 max-w-5xl text-balance font-pixel normal-case text-[clamp(2.2rem,4.4vw,4rem)] leading-[0.94] tracking-[-0.06em]">{post.title}</h1>
+            <p className={`mt-6 max-w-3xl text-pretty text-[#eceae3]/75 ${BODY}`}>{post.excerpt}</p>
+            <div className={`mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 text-[#eceae3]/60 ${LABEL}`}>
+              {categories[0] ? <span className="bg-[#f4d44d] px-2 py-1 text-[#090909]">{categories[0].replace(/-/g, " ")}</span> : null}
               <time dateTime={getPostDate(post)}>{formatDate(getPostDate(post))}</time>
-              <span aria-hidden="true">/</span>
               <span>{post.author}</span>
-              <span aria-hidden="true">/</span>
               <span>{getReadingTime(post.plainText)} min read</span>
             </div>
-            <h1 className="blog-post__title mt-6 max-w-4xl text-balance font-pixel text-[clamp(2.8rem,7.5vw,6.8rem)] leading-[0.88] tracking-[-0.065em]">{post.title}</h1>
-            <p className="mt-7 max-w-2xl text-pretty text-base leading-7 text-white/70 md:text-lg md:leading-8">{post.excerpt}</p>
-
-            {categories.length ? (
-              <div className="mt-8 flex flex-wrap gap-2">
-                {categories.map((category) => (
-                  <span key={category} className="border border-[#f4d44d] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-[#f4d44d]">{category}</span>
-                ))}
-              </div>
-            ) : null}
           </div>
         </header>
 
-        <div className="mx-auto max-w-[1240px] border-x border-black">
-          {heroUrl ? (
-            <div className="relative min-h-[320px] overflow-hidden border-b border-black bg-black md:min-h-[520px]">
-              <Image
-                src={heroUrl}
-                alt={post.heroImage?.alt || post.title}
-                fill
-                sizes="(min-width: 1240px) 1240px, 100vw"
-                className="object-cover"
-              />
-            </div>
-          ) : null}
-
-          <div className="blog-post__body mx-auto grid max-w-[1100px] gap-10 px-6 py-12 md:px-10 md:py-16 lg:grid-cols-[210px_minmax(0,1fr)] lg:gap-14">
-            <aside className="hidden lg:block">
-              <div className="sticky top-24">
-                {tocItems.length > 2 ? <LegalToc items={tocItems} /> : null}
-                <div className="mt-8 border-t border-black/20 pt-6">
-                  <ShareButtons title={post.title} />
-                </div>
+        <div className={`${WRAP} blog-post__body grid gap-10 py-12 md:py-16 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-16 xl:grid-cols-[220px_minmax(0,820px)]`}>
+          <aside className="hidden lg:block">
+            <div className="sticky top-28">
+              {tocItems.length > 2 ? <LegalToc items={tocItems} /> : null}
+              <div className="mt-8 border-t-2 border-[#090909] pt-6">
+                <ShareButtons title={post.title} />
               </div>
-            </aside>
-            <div className="min-w-0">
-              <div className="lg:hidden"><BlogTableOfContents headings={post.headings} /></div>
-              <MarkdocRichText content={post.content} />
-
-              <ArticleCta />
-
-              <NewsletterPanel source="blog" />
-
-              <div className="mt-12 flex flex-col gap-6 border-t border-black/20 pt-8">
-                <div className="lg:hidden"><ShareButtons title={post.title} /></div>
-                <AuthorBio author={post.author} />
-              </div>
-
-              {!isMonitoringPost ? <RelatedPosts posts={post.relatedPosts} currentSlug={post.slug} categories={post.categories} /> : null}
-
-              {tags.length ? (
-                <div className="mt-12 border-t border-black/20 pt-8">
-                  <div className="flex flex-wrap gap-2">
-                    {tags.map((tag) => (
-                      <span key={tag} className="border border-black/20 px-2 py-1 font-mono text-[11px] text-black/60">#{tag}</span>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              {isMonitoringPost ? <RelatedPosts posts={post.relatedPosts} currentSlug={post.slug} categories={post.categories} heading="Recommended posts" /> : null}
             </div>
+          </aside>
+          <div className="min-w-0">
+            {heroUrl ? (
+              <div className="relative mb-12 aspect-[16/9] overflow-hidden border-2 border-[#090909] bg-[#090909]">
+                <Image src={heroUrl} alt={post.heroImage?.alt || post.title} fill sizes="(min-width: 1280px) 820px, 100vw" className="object-cover" />
+              </div>
+            ) : null}
+            <div className="lg:hidden"><BlogTableOfContents headings={post.headings} /></div>
+            <MarkdocRichText content={post.content} />
+
+            {tags.length ? (
+              <ul className={`mt-14 flex flex-wrap gap-x-5 gap-y-2 border-t-2 border-[#090909] pt-6 text-[#090909]/60 ${LABEL}`} aria-label="Tags">
+                {tags.map((tag) => (
+                  <li key={tag}>#{tag}</li>
+                ))}
+              </ul>
+            ) : null}
+
+            <div className="mt-10 flex flex-col gap-6">
+              <AuthorBio author={post.author} />
+              <div className="lg:hidden"><ShareButtons title={post.title} /></div>
+            </div>
+
+            <RelatedPosts posts={post.relatedPosts} currentSlug={post.slug} categories={post.categories} heading={isMonitoringPost ? "Recommended posts" : "Related posts"} />
           </div>
         </div>
-
-        {next && next.slug !== post.slug ? (
-          <Link href={`/blog/${next.slug}`} className="group relative isolate block overflow-hidden bg-[#090909] text-[#eceae3]">
-            <PostArt seed={next.slug!} className="absolute inset-0 -z-10 size-full opacity-50 transition duration-700 group-hover:scale-105 group-hover:opacity-80" />
-            <div className="absolute inset-0 -z-10 bg-[linear-gradient(to_right,#090909_30%,transparent)]" />
-            <div className="mx-auto max-w-[1240px] px-5 py-20 sm:px-8 md:py-28">
-              <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#f4d44d]">Next in the loop</p>
-              <p className="mt-5 max-w-3xl text-balance font-pixel text-[clamp(2.2rem,5vw,4.6rem)] leading-[0.92] tracking-[-0.06em]">{next.title}</p>
-              <span className="mt-8 inline-block bg-[#f4d44d] px-5 py-3 font-mono text-[11px] uppercase tracking-[0.14em] text-black transition-colors group-hover:bg-white">Keep reading →</span>
-            </div>
-          </Link>
-        ) : null}
       </article>
+
+      <div className={WRAP} aria-hidden="true">
+        <div className="h-0.5 bg-[#090909]" />
+      </div>
+      <div className="pt-10 md:pt-14">
+        <Closing
+          line="Now watch your own."
+          label="Where to go next"
+          next={[
+            ...(next && next.slug !== post.slug ? [{ href: `/blog/${next.slug}`, title: "Next article", sub: next.title }] : []),
+            { href: "/docs/quickstart", title: "Quickstart", sub: "Install the SDK and send a first run." },
+            { href: "/blog", title: "All articles", sub: "Back to the whole shelf." },
+          ]}
+        />
+      </div>
     </div>
   );
 }

@@ -18,27 +18,14 @@ export function ShareLinks({ title, url }: { title: string; url: string }) {
   const twitterUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(title)}&url=${encodeURIComponent(url)}`;
   const linkedinUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(url)}`;
 
+  const link = "inline-flex min-h-9 items-center border-2 border-[#090909] px-3 font-mono text-[10px] uppercase tracking-[0.16em] transition-colors duration-300 hover:bg-[#090909] hover:text-[#eceae3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]";
   return (
-    <div className="flex items-center gap-3">
-      <span className="font-mono text-[11px] uppercase tracking-widest text-[#666666]">
-        Share
-      </span>
-      <a
-        href={twitterUrl}
-        target="_blank"
-        aria-label="Share on X (opens in a new tab)"
-        rel="noopener noreferrer"
-        className="font-mono text-[13px] text-[#666666] hover:text-white transition-colors border border-[#2A2A2A] px-3 py-1.5"
-      >
+    <div className="flex flex-wrap items-center gap-3">
+      <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#090909]/60">Share</span>
+      <a href={twitterUrl} target="_blank" aria-label="Share on X (opens in a new tab)" rel="noopener noreferrer" className={link}>
         X
       </a>
-      <a
-        href={linkedinUrl}
-        target="_blank"
-        aria-label="Share on LinkedIn (opens in a new tab)"
-        rel="noopener noreferrer"
-        className="font-mono text-[13px] text-[#666666] hover:text-white transition-colors border border-[#2A2A2A] px-3 py-1.5"
-      >
+      <a href={linkedinUrl} target="_blank" aria-label="Share on LinkedIn (opens in a new tab)" rel="noopener noreferrer" className={link}>
         LinkedIn
       </a>
     </div>

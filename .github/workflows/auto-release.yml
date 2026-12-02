@@ -1,0 +1,49 @@
+name: Auto release
+
+# Once a day, publish a GitHub Release when main has changes since the newest
+# vX.Y.Z tag. The version follows the squash-merged PR titles: a "!" type or a
+# BREAKING CHANGE footer bumps major, feat bumps minor, fix/perf/security/revert
+# bump patch. Days with only chores, tests or docs make no release.
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Pick the next version
+        id: version
+        run: |
+          picked=$(node scripts/ci/release-version.mjs)
+          read -r previous next <<< "$picked" || true
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+          if [ -z "$next" ]; then echo "No release due." >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Publish the release
+        if: ${{ steps.version.outputs.next != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+          VERSION: ${{ steps.version.outputs.next }}
+        run: |
+          gh release create "v${VERSION}" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
+            --title "v${VERSION}" --generate-notes --notes-start-tag "$PREVIOUS" --latest
+          echo "Published v${VERSION}." >> "$GITHUB_STEP_SUMMARY"

@@ -7,7 +7,7 @@ import { useMutation, useQuery } from "convex/react";
 import { ArrowRight } from "lucide-react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-import { canApproveTerminalLogin } from "@/lib/cli-login";
+import { canApproveTerminalLogin } from "@/lib/cli-login-selection";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 

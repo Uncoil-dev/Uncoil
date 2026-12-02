@@ -18,7 +18,8 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-const { hashDeviceCode, newDeviceCode, isDeviceCode, canApproveTerminalLogin, requestIp, requestOrigin } = await import("./cli-login.ts");
+const { hashDeviceCode, newDeviceCode, isDeviceCode, requestIp, requestOrigin } = await import("./cli-login.ts");
+const { canApproveTerminalLogin } = await import("./cli-login-selection.ts");
 
 function fakeRequest(headers: Record<string, string>, nextUrl = { host: "app.example.com", protocol: "https:" }) {
   const lower = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));

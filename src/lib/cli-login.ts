@@ -16,6 +16,11 @@ export function isDeviceCode(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 }
 
+/** A terminal login must name its destination; replacing a key already in use needs a separate confirmation. */
+export function canApproveTerminalLogin(choice: string | null, needsReplace: boolean, replaceOk: boolean) {
+  return Boolean(choice) && (!needsReplace || replaceOk);
+}
+
 export function requestIp(request: NextRequest) {
   return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
 }

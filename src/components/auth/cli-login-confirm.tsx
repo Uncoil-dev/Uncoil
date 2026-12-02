@@ -7,6 +7,7 @@ import { useMutation, useQuery } from "convex/react";
 import { ArrowRight } from "lucide-react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
+import { canApproveTerminalLogin } from "@/lib/cli-login";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 
@@ -50,7 +51,7 @@ export function CliLoginConfirm() {
   const defaultName = request && request.state === "pending" ? request.newProjectName ?? "My first project" : "My first project";
 
   async function confirm() {
-    if (!selected || (needsReplace && !replaceOk)) return;
+    if (!canApproveTerminalLogin(selected, needsReplace, replaceOk)) return;
     setPhase("working");
     setMessage("");
     try {
@@ -121,7 +122,7 @@ export function CliLoginConfirm() {
           ) : null}
           {selected === null ? <p className="mt-3 text-sm leading-6 text-black/60">Choose a project or create a new one to continue.</p> : null}
         </fieldset>
-        <button disabled={phase === "working" || !selected || (needsReplace && !replaceOk)} onClick={() => void confirm()} className="active-press mt-6 flex h-12 w-full items-center justify-between bg-black px-4 font-mono text-[10px] uppercase tracking-[0.13em] text-white hover:bg-[#f4d44d] hover:text-black disabled:opacity-50">
+        <button disabled={phase === "working" || !canApproveTerminalLogin(selected, needsReplace, replaceOk)} onClick={() => void confirm()} className="active-press mt-6 flex h-12 w-full items-center justify-between bg-black px-4 font-mono text-[10px] uppercase tracking-[0.13em] text-white hover:bg-[#f4d44d] hover:text-black disabled:opacity-50">
           <span>{phase === "working" ? "Connecting…" : "Connect my terminal"}</span><ArrowRight className="size-4" />
         </button>
         <button onClick={() => void refuse()} className="mt-3 min-h-11 font-mono text-[10px] uppercase tracking-[0.13em] text-black/60 hover:text-black">Cancel</button>

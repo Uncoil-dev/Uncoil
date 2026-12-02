@@ -29,3 +29,11 @@ export function pricingFaqEntries(copy: FaqCopy, founding: boolean) {
 export function pricingFaqItems(copy: FaqCopy, founding: boolean) {
   return pricingFaqEntries(copy, founding).map(([q, a]) => ({ q, a }));
 }
+
+/** Questions the pricing page answers in its own sections (spans, setup, leaving), so its FAQ leaves them out. */
+const ANSWERED_ON_PAGE = new Set(["What is a span?", "What can I send traces from?", "Can I change or cancel later?", "How many spans will I use?", "How many people can join a project?"]);
+
+/** The questions the pricing page's FAQ shows, the same list its structured data describes. */
+export function pricingPageFaqEntries(copy: FaqCopy, founding: boolean) {
+  return pricingFaqEntries(copy, founding).filter(([q]) => !ANSWERED_ON_PAGE.has(q));
+}

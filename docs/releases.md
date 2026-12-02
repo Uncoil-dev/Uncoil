@@ -7,6 +7,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Features
+- The pricing page is redrawn in the homepage's pixel world. Plans sit at the top with Free in a wide card below, the live sample dashboard opens right in the page, a bar chart shows what the same traffic costs on other tools, setup is three timed steps, a section shows every way to leave, and "How far does a plan go?" lets you pick an agent and watch its run count up in spans. Questions are answered by the robot, and the page ends on a short note on why the price is flat.
 - Site analytics is now opt-in: Google Analytics sets no cookies until you press Accept analytics in the cookie banner, and rejecting or changing your choice takes effect straight away. The privacy and cookie policies say so.
 - The phone menu is redrawn to match the desktop menus: each section unfolds its pages, every page has its own pixel icon, and the robot walks the night path above the buttons. Desktop menus now slide open and closed, dim the page behind them, end on a yellow line and show a picture on the featured card. The footer logo starts from looser dust and forms again each time you scroll back to it.
 - New site footer and desktop menus, drawn in the same pixel world as the homepage. The menus open full width as a sheet of boxes, one per page, above the night path. In the footer the robot walks that path and the Uncoil logo forms from scattered dots. The footer keeps about thirty key links instead of eighty-five.
@@ -19,7 +20,6 @@ Every pull request description has a Changelog section: one ticked category and 
 - The homepage sections now lead somewhere: each name in the "works with" strip opens its setup page, the four "what you get" cards open their feature or docs page, and the story, fix and setup sections end on a link to read more.
 - Alerts can be sent to a Discord channel. Paste a Discord webhook link under Settings, Integrations; each message names the project, the rule that fired, the failing step and links to the run. A failed run posts once, however many error steps it has.
 - New How we work page at /how-we-work: public pricing, the MIT license, where data is stored, export and deletion, support by email, and what Uncoil does not do. Each line links to the page that shows it.
-- The pricing page now shows three example monthly bills and a table of retention, daily and monthly limits per plan, plus what happens when a limit is hit.
 - Both SDK clients read `UNCOIL_API_KEY` (and other `UNCOIL_*` values) from `.env.local` and `.env` in the working folder when it is not set in the environment. Real environment values always win.
 - Failed runs have a Copy fix prompt button in the run header. It copies a ready-to-paste prompt for a coding agent with the first failing step, its error and input, with secrets redacted.
 - Steps sent with `UNCOIL_CAPTURE_CONTENT=false` show "Content not recorded" on the run page instead of an empty input and output.

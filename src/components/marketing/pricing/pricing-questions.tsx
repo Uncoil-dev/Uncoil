@@ -1,0 +1,116 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { robotInFront } from "@/components/marketing/home/hero-art";
+import { CREAM } from "@/components/marketing/home/pixels";
+import { useCalm } from "@/components/marketing/home/use-calm";
+import { useGridCanvas } from "@/components/marketing/home/use-grid";
+import { getCopy } from "@/lib/i18n";
+import { pricingPageFaqEntries } from "@/lib/pricing-faq";
+import { BODY, H2, LABEL } from "@/components/marketing/home/ui";
+
+type PricingCopy = ReturnType<typeof getCopy>["pricing"];
+type Entry = readonly [string, string];
+
+const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
+const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-[#090909]";
+
+/** The questions left for the FAQ once the page above has done its work. */
+export function remainingQuestions(t: PricingCopy, founding: boolean): Entry[] {
+  return pricingPageFaqEntries(t, founding);
+}
+
+/** The three a buyer asks first; they lead every look. */
+const FIRST = ["What happens when I reach my limit?", "Is there a trial for Pro and Team?", "Do I pay per seat or per project?"];
+const ordered = (list: Entry[]) => [...list].sort((a, b) => rank(a[0]) - rank(b[0]));
+const rank = (q: string) => (FIRST.includes(q) ? FIRST.indexOf(q) : FIRST.length);
+
+function Eyebrow({ children }: { children: string }) {
+  return (
+    <p className={`flex items-center gap-3 ${LABEL}`}>
+      <span className="size-2 bg-[#090909]" aria-hidden="true" />
+      {children}
+    </p>
+  );
+}
+
+/** Reveals `text` a few characters at a time, starting over whenever it changes. */
+function useTyped(text: string) {
+  const calm = useCalm();
+  const [n, setN] = useState(text.length);
+  useEffect(() => {
+    if (calm) return;
+    let i = 0;
+    const id = window.setInterval(() => {
+      i += 3;
+      setN(Math.min(i, text.length));
+      if (i >= text.length) window.clearInterval(id);
+    }, 16);
+    return () => window.clearInterval(id);
+  }, [text, calm]);
+  const shown = calm ? text.length : n;
+  return { typed: text.slice(0, shown), done: shown >= text.length };
+}
+
+/** The robot on cream, swaying while it waits and bobbing fast while it types. */
+function TalkingRobot({ busy }: { busy: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const calm = useCalm();
+  const busyRef = useRef(busy);
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+  useGridCanvas(
+    ref,
+    ({ px, seconds }) => {
+      px.clear(CREAM);
+      const fast = busyRef.current;
+      robotInFront(px, Math.round(px.w / 2), px.h - 1, calm ? 0 : Math.floor(seconds * (fast ? 10 : 2)) % 2, fast, false, { swap: true });
+    },
+    { still: calm, redraw: String(busy) },
+  );
+  return (
+    <div className="h-[120px] w-[96px] shrink-0" aria-hidden="true">
+      <canvas ref={ref} className="block [image-rendering:pixelated]" />
+    </div>
+  );
+}
+
+function AskTheRobot({ items }: { items: Entry[] }) {
+  const [at, setAt] = useState(0);
+  const [q, a] = items[at];
+  const { typed, done } = useTyped(a);
+  return (
+    <section className="bg-[#eceae3] py-16 text-[#090909] md:py-24" aria-labelledby="faq-robot">
+      <div className={WRAP}>
+        <Eyebrow>Questions</Eyebrow>
+        <h2 id="faq-robot" className={`mt-6 max-w-4xl ${H2}`}>Ask before you pay.</h2>
+        <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-14">
+          <div className="flex flex-wrap content-start gap-2" aria-label="Questions">
+            {items.map(([question], i) => (
+              <button key={question} type="button" aria-pressed={i === at} onClick={() => setAt(i)} className={`min-h-11 border-2 border-[#090909] px-4 py-2 text-left text-[15px] transition-colors ${i === at ? "bg-[#090909] text-[#eceae3]" : "hover:bg-[#090909]/10"} ${ring}`}>
+                {question}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-end lg:sticky lg:top-24 lg:self-start">
+            <TalkingRobot busy={!done} />
+            <div className="relative w-full min-h-[14rem] flex-1 bg-[#090909] sm:mb-6 p-6 text-[#eceae3] shadow-[8px_8px_0_0_#f4d44d] md:p-8" aria-live="polite">
+              <span className="absolute -top-3 left-6 size-3 bg-[#090909] sm:-left-3 sm:bottom-6 sm:top-auto" aria-hidden="true" />
+              <p className={`text-[#f4d44d] ${LABEL}`}>{q}</p>
+              <p className={`mt-4 ${BODY}`}>
+                {typed}
+                {!done && <span className="ml-0.5 inline-block h-5 w-2 translate-y-1 bg-[#eceae3]" aria-hidden="true" />}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** The pricing page's FAQ: pick a question and the robot answers it. */
+export function PricingQuestions({ t, founding }: { t: PricingCopy; founding: boolean }) {
+  return <AskTheRobot items={ordered(remainingQuestions(t, founding))} />;
+}

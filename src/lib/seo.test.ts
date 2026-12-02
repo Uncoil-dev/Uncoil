@@ -119,7 +119,7 @@ test("security page has the anchors how-we-work links to", async () => {
 test("footer and pricing page link to how-we-work", async () => {
   const { readFileSync } = await import("node:fs");
   assert.match(readFileSync("src/components/marketing/chrome/links.ts", "utf8"), /"\/how-we-work"/);
-  assert.match(readFileSync("src/components/marketing/pricing/pricing-page.tsx", "utf8"), /href="\/how-we-work"/);
+  assert.match(readFileSync("src/components/marketing/pricing/pricing-closing.tsx", "utf8"), /href="\/how-we-work"/);
 });
 
 test("blank share-card params fall back to the defaults instead of an empty card", () => {

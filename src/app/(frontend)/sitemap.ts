@@ -1,11 +1,10 @@
 import { getPostDate, getPublishedPosts } from "@/lib/markdoc-blog";
 import { getPublicDocs } from "@/lib/markdoc-docs";
-import { comparisons, integrationPages } from "@/lib/seo-pages";
+import { comparisons, integrationPages, isIndexedIntegration } from "@/lib/seo-pages";
 import { answers } from "@/lib/answers";
 import { productFeatureSlugs } from "@/lib/product-features";
 import { tools } from "@/lib/tools/registry";
 import { LEGAL_UPDATED } from "@/lib/legal-dates";
-import { useCases } from "@/lib/use-cases";
 import type { MetadataRoute } from "next";
 import { isInternalPost } from "@/lib/internal-posts";
 
@@ -75,12 +74,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...answers.map((a) => ({ url: `${baseUrl}/answers/${a.slug}`, lastModified: docLastModified(a.updated), changeFrequency: "monthly" as const, priority: 0.7 })),
     ...documentation.map((doc) => ({ url: `${baseUrl}/docs/${doc.slug}`, lastModified: docLastModified(doc.lastUpdated), changeFrequency: "monthly" as const, priority: 0.7 })),
     ...productFeatureSlugs.map((slug) => ({ url: `${baseUrl}/product/${slug}`, lastModified: SITE_REVIEWED, changeFrequency: "monthly" as const, priority: 0.8 })),
-    ...Object.keys(useCases).map((slug) => ({ url: `${baseUrl}/use-cases/${slug}`, lastModified: SITE_REVIEWED, changeFrequency: "monthly" as const, priority: 0.7 })),
     { url: `${baseUrl}/best-llm-observability-tools`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.8 },
     { url: `${baseUrl}/compare`, lastModified: newestCompareDate, changeFrequency: "monthly", priority: 0.8 },
     { url: `${baseUrl}/switch`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.8 },
     ...comparisons.map((c) => ({ url: `${baseUrl}/compare/${c.slug}`, lastModified: new Date(`${c.lastChecked}T00:00:00.000Z`), changeFrequency: "monthly" as const, priority: 0.8 })),
-    ...integrationPages.map((p) => ({ url: `${baseUrl}/integrations/${p.slug}`, lastModified: SITE_REVIEWED, changeFrequency: "monthly" as const, priority: 0.7 })),
+    ...integrationPages.filter(isIndexedIntegration).map((p) => ({ url: `${baseUrl}/integrations/${p.slug}`, lastModified: SITE_REVIEWED, changeFrequency: "monthly" as const, priority: 0.7 })),
     ...blogPosts,
   ];
 }

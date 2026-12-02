@@ -80,9 +80,13 @@ describe("sitemap crawlability", () => {
     expect(entries.every((e) => e.url.startsWith(`${BASE}/`) || e.url === BASE)).toBe(true);
   });
 
-  it("lists every use-case page from the shared use-case map", async () => {
+  it("leaves the template use-case pages out and marks them noindex, follow", async () => {
     const pages = (await sitemap()).map((e) => e.url).filter((url) => url.startsWith(`${BASE}/use-cases/`));
-    expect(pages).toEqual(Object.keys(useCases).map((slug) => `${BASE}/use-cases/${slug}`));
+    expect(pages).toEqual([]);
+    for (const slug of Object.keys(useCases)) {
+      const meta = await caseMetadata({ params: Promise.resolve({ slug }) });
+      expect(meta.robots, slug).toEqual({ index: false, follow: true });
+    }
   });
 });
 

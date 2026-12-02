@@ -8,7 +8,10 @@ import { getUseCase, useCases } from "@/lib/use-cases";
 const guideTwins: Partial<Record<string, string>> = { voice: "Uncoil for voice agents", browser: "Uncoil for browser agents", mcp: "Uncoil for MCP servers", "multi-agent": "Uncoil for multi-agent systems", "tool-calling": "Uncoil for tool-calling agents" };
 
 export function generateStaticParams() { return Object.keys(useCases).map((slug) => ({ slug })); }
-export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> { const { slug } = await params; const page = getUseCase(slug); return page ? pageMetadata({ title: guideTwins[slug] ?? `${page.title} observability`, description: page.description, path: `/use-cases/${slug}` }) : {}; }
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> { const { slug } = await params; const page = getUseCase(slug); if (!page) return {};
+  // Use case pages are short product summaries built from one template, so they stay out of search while the long guides carry each topic.
+  return { ...pageMetadata({ title: guideTwins[slug] ?? `${page.title} observability`, description: page.description, path: `/use-cases/${slug}` }), robots: { index: false, follow: true } };
+}
 
 export default async function UseCasePage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;

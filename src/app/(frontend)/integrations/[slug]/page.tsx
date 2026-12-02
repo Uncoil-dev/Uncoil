@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { pageMetadata, breadcrumbJsonLd, faqJsonLd, jsonLdString, productJsonLd } from "@/lib/seo";
-import { integrationPages } from "@/lib/seo-pages";
+import { integrationPages, isIndexedIntegration } from "@/lib/seo-pages";
 import { IntegrationWire } from "@/components/marketing/company/integration-wire";
 import { ClosingBand, CreamBand, DarkBand, Eyebrow, HeaderAction, SectionTitle } from "@/components/marketing/company/blocks";
 import { FaqList } from "@/components/marketing/company/faq-list";
@@ -20,7 +20,9 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const p = integrationPages.find((item) => item.slug === slug);
-  return p ? pageMetadata({ title: p.title, description: p.description, path: `/integrations/${p.slug}` }) : {};
+  if (!p) return {};
+  const metadata = pageMetadata({ title: p.title, description: p.description, path: `/integrations/${p.slug}` });
+  return isIndexedIntegration(p) ? metadata : { ...metadata, robots: { index: false, follow: true } };
 }
 
 export default async function IntegrationPage({ params }: { params: Promise<{ slug: string }> }) {

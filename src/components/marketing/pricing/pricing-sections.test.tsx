@@ -11,6 +11,7 @@ import { PricingTop } from "./pricing-tops";
 import { PricingVariant } from "./pricing-pages";
 import { PricingClose, PricingFaq, PricingLimits } from "./pricing-sections";
 import { DemoCta } from "@/components/dashboard/demo-cta";
+import { PricingVersus } from "./pricing-versus";
 
 const t = getCopy("en").pricing;
 
@@ -19,6 +20,13 @@ describe("pricing page server sections", () => {
     const html = renderToStaticMarkup(createElement(PricingPage));
     expect(html).toMatch(/<iframe[^>]+src="\/demo\/project\/tracing"/);
     expect(html.indexOf("<iframe")).toBeGreaterThan(html.indexOf('id="plans"'));
+  });
+
+  it("compares every look's bills for the same small-team traffic, marking unknown overage with a plus", () => {
+    for (const n of [1, 2, 3]) {
+      const html = renderToStaticMarkup(createElement(PricingVersus, { n }));
+      for (const bill of ["$19", "$35", "$117+", "$79+"]) expect(html).toContain(bill);
+    }
   });
 
   it("keeps the demo's sign-up buttons for visitors on the demo itself", () => {

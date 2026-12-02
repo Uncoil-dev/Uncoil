@@ -7,6 +7,7 @@ import { getCopy } from "@/lib/i18n";
 import { exampleBills, limitRows } from "@/lib/pricing-examples";
 import { formatPrice } from "@/lib/pricing-plans";
 import { PricingPage } from "./pricing-page";
+import { PricingTop } from "./pricing-tops";
 import { PricingClose, PricingFaq, PricingLimits } from "./pricing-sections";
 
 const t = getCopy("en").pricing;
@@ -53,5 +54,15 @@ describe("pricing page server sections", () => {
     expect(compare("Spans per month")).toEqual(rows.map((r) => r.included.toLocaleString("en-US")));
     expect(compare("Spans per day")).toEqual(rows.map((r) => (r.daily === null ? "No daily cap" : r.daily.toLocaleString("en-US"))));
     expect(compare("Retention")).toEqual(rows.map((r) => `${r.retentionDays} days`));
+  });
+
+  it("names every plan's price and a way in on each take of the page opening", () => {
+    for (const variant of [1, 2, 3, 4, 5]) {
+      const html = renderToStaticMarkup(createElement(PricingTop, { variant, interval: "annual", onInterval: () => {}, t, founding: true }));
+      for (const price of ["$0", "$15", "$31"]) expect(html, `take ${variant}`).toContain(price);
+      expect(html, `take ${variant}`).toContain("/sign-up");
+      expect(html, `take ${variant}`).toContain('href="/contact"');
+      expect(html, `take ${variant}`).toContain("Founding members");
+    }
   });
 });

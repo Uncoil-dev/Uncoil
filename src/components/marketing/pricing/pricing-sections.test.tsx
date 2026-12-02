@@ -10,10 +10,21 @@ import { PricingPage } from "./pricing-page";
 import { PricingTop } from "./pricing-tops";
 import { PricingVariant } from "./pricing-pages";
 import { PricingClose, PricingFaq, PricingLimits } from "./pricing-sections";
+import { DemoCta } from "@/components/dashboard/demo-cta";
 
 const t = getCopy("en").pricing;
 
 describe("pricing page server sections", () => {
+  it("shows the live demo dashboard right after the plans", () => {
+    const html = renderToStaticMarkup(createElement(PricingPage));
+    expect(html).toMatch(/<iframe[^>]+src="\/demo\/project\/tracing"/);
+    expect(html.indexOf("<iframe")).toBeGreaterThan(html.indexOf('id="plans"'));
+  });
+
+  it("keeps the demo's sign-up buttons for visitors on the demo itself", () => {
+    expect(renderToStaticMarkup(createElement(DemoCta, null, "Start Pro"))).toBe("Start Pro");
+  });
+
   it("opens the calculator on the exact default estimate of 8,000 runs", () => {
     const html = renderToStaticMarkup(createElement(PricingPage));
     expect(html).toMatch(/<output for="runs-per-month"[^>]*>8,000<\/output>/);

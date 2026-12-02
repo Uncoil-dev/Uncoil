@@ -279,14 +279,14 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
   const [variant, setVariant] = useState(0);
   const [hero, setHero] = useState(6);
   const [second, setSecond] = useState(0);
-  const [proof, setProof] = useState(0);
+  const [proof, setProof] = useState(4);
   useEffect(() => {
     const id = window.setTimeout(() => {
       const q = new URLSearchParams(window.location.search);
       setVariant(Number(q.get("v")) || 0);
       setHero(Number(q.get("top")) || 6);
       setSecond(Number(q.get("s2")) || 0);
-      setProof(Number(q.get("proof")) || 0);
+      setProof(Number(q.get("proof")) || 4);
     }, 0);
     return () => window.clearTimeout(id);
   }, []);

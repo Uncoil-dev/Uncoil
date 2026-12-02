@@ -26,8 +26,10 @@ export function ConsentBanner() {
   useEffect(() => {
     // Consent is browser-owned state; initialize it after hydration to avoid a server/client mismatch.
     // eslint-disable-next-line react-hooks/set-state-in-effect
+    // A page shown inside another page (the demo on /pricing) leaves the asking to the outer page,
+    // so it stays on the necessary-only default.
     setConsent(readConsent());
-    setVisible(!hasCurrentConsent());
+    setVisible(!hasCurrentConsent() && window.self === window.top);
   }, []);
   useEffect(() => { const reopen = () => { setConsent(readConsent()); setOpen(true); setVisible(true); }; window.addEventListener("uncoil:open-consent", reopen); return () => window.removeEventListener("uncoil:open-consent", reopen); }, []);
   // The authenticated dashboard and public Sandbox are reference-captured

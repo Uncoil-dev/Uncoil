@@ -27,9 +27,9 @@ export default function CloudConnectingPage() {
 
   return (
     <CloudFrame>
-      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#f4d44d]">Regional cloud</p>
+      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#090909]/60">Regional cloud</p>
       <h1 className="mt-4 font-pixel text-[clamp(2.6rem,5.4vw,4.8rem)] leading-[0.9] tracking-[-0.07em]">
-        Connecting to <span className="text-[#f4d44d]">{region.name}</span>
+        Connecting to {region.name}
       </h1>
       <div className="mt-10 lg:mt-14">
         <Cabinet label="Uncoil cloud · cabinet 01" status={region.hostname}>

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { getPublicDocs } from "./markdoc-docs";
 import { integrationGuides, KEY_STEP } from "./integration-guides";
 import { plans } from "./pricing-plans";
-import { comparisons, formatLastChecked, integrationPages, switchFaq, uncoilPlans } from "./seo-pages";
+import { comparisons, formatLastChecked, integrationPages, isIndexedIntegration, switchFaq, uncoilPlans } from "./seo-pages";
 
 test("every comparison has a valid lastChecked date", () => {
   for (const c of comparisons) {
@@ -45,11 +45,11 @@ test("integration page slugs are unique across hand-written pages and setup guid
   for (const guide of integrationGuides) expect(slugs, guide.slug).toContain(guide.slug);
 });
 
-test("llms.txt links every integration page once", () => {
+test("llms.txt links each indexed integration page once and leaves out the noindexed ones", () => {
   const llms = readFileSync(new URL("../../public/llms.txt", import.meta.url), "utf8");
   for (const page of integrationPages) {
     const link = `(https://www.uncoil.dev/integrations/${page.slug})`;
-    expect(llms.split(link).length - 1, page.slug).toBe(1);
+    expect(llms.split(link).length - 1, page.slug).toBe(isIndexedIntegration(page) ? 1 : 0);
   }
 });
 

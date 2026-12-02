@@ -279,7 +279,7 @@ const sliderOf = (runs: number) => (Math.log(runs / MIN_RUNS) / Math.log(MAX_RUN
 const MARKS = plans.map((plan) => sliderOf(plan.spanLimit / STEPS) / 100);
 
 /** The night path with a flag at every plan's limit; the robot walks to wherever the slider is. */
-function PathScene({ at }: { at: number }) {
+function PathScene({ at, morning = false }: { at: number; morning?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const calm = useCalm();
   const pos = useRef<number | null>(null);
@@ -303,11 +303,12 @@ function PathScene({ at }: { at: number }) {
       groundArt(s, [], (wx) => (wx < rx + 4 ? YELLOW : undefined));
       flags.forEach((x) => flag(px, x, groundY - 3, rx > x - 6 ? 1 : 0));
       robotInFront(px, rx, groundY - 3, exact !== goal ? Math.floor(seconds * 8) : 0, false, false, { solid: true });
+      if (morning) px.swap();
     },
     { still: false },
   );
   return (
-    <div className="h-[168px] overflow-hidden bg-[#090909] md:h-[216px]" aria-hidden="true">
+    <div className={`h-[168px] overflow-hidden md:h-[216px] ${morning ? "bg-[#eceae3]" : "bg-[#090909]"}`} aria-hidden="true">
       <canvas ref={ref} className="block [image-rendering:pixelated]" />
     </div>
   );
@@ -681,6 +682,57 @@ function Close({ t }: { t: T }) {
 /** The night ends here: the path turns to morning and the rest of the page is cream. */
 function Dawn() {
   return <TrailScene morning loop className="h-[120px] md:h-[150px]" />;
+}
+
+/** How much will you use: drag your runs a month, the robot walks the morning path to the plan that fits. */
+function Estimator({ interval, t }: { interval: BillingInterval; t: T }) {
+  const [v, setV] = useState(Math.round(sliderOf(8000)));
+  const runs = runsAt(v);
+  const match = planForSpans(runs * STEPS);
+  return (
+    <section className="[overflow:clip] bg-[#eceae3] text-[#090909]" aria-labelledby="estimate">
+      <div className={`${WRAP} grid gap-10 pt-16 md:pt-24 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:items-end`}>
+        <div>
+          <Head id="estimate" on="cream" eyebrow="Which plan fits?" title="Drag to your runs a month." body={`A run is one job your agent does. We count about ${STEPS} steps per run.`} />
+          <p className="mt-8 flex flex-wrap items-baseline gap-x-4">
+            <output htmlFor="est-runs" className="font-pixel text-[clamp(3.5rem,6vw,5.5rem)] leading-none tracking-[-0.06em]">{num(runs)}</output>
+            <span className={`opacity-60 ${LABEL}`}>runs a month · {num(runs * STEPS)} spans</span>
+          </p>
+        </div>
+        <div className="border-2 border-[#090909] bg-[#090909] p-6 text-[#eceae3] shadow-[8px_8px_0_0_#f4d44d]" aria-live="polite">
+          <p className={`flex items-center justify-between ${LABEL}`}><span>That fits</span><span className="bg-[#f4d44d] px-2 py-1 text-[#090909]">{match ? match.name : t.enterprise.name}</span></p>
+          <p className="mt-4 flex items-end gap-2">
+            <span className="font-pixel text-[clamp(4rem,6vw,5.5rem)] leading-[0.8] tracking-[-0.08em]">{match ? price(match, interval) : t.enterprise.price}</span>
+            {match && <span className={`pb-1 opacity-60 ${LABEL}`}>{t.perMonth}</span>}
+          </p>
+          <p className="mt-4 text-[14px] leading-5 text-[#eceae3]/75">{match ? `Up to ${match.spans} spans a month, ${match.retention} of history.` : t.enterprise.line}</p>
+          <Link href={match ? planHref(match, interval) : "/contact"} className={`mt-6 w-full ${primary("ink")}`}>{match ? action(match, t) : t.enterprise.cta} <Arrow /></Link>
+        </div>
+      </div>
+      <div className="relative mt-10">
+        <div className="relative h-[58px]">
+          {plans.map((plan, i) => (
+            <span key={plan.id} className={`absolute -translate-x-1/2 whitespace-nowrap text-center ${LABEL}`} style={{ left: `${(0.03 + MARKS[i] * 0.94) * 100}%` }}>
+              <span className="block font-pixel text-[1.6rem] normal-case leading-none tracking-[-0.05em]">{plan.name}</span>
+              <span className="mt-1 block opacity-60">up to {plan.spans}</span>
+            </span>
+          ))}
+        </div>
+        <PathScene at={0.03 + (v / 100) * 0.94} morning />
+        <label htmlFor="est-runs" className="sr-only">Runs per month</label>
+        <input id="est-runs" type="range" min={0} max={100} value={v} onChange={(e) => setV(Number(e.target.value))} aria-valuetext={`${num(runs)} runs a month`} className="pricing-range absolute inset-x-[3%] bottom-2 w-[94%]" />
+      </div>
+    </section>
+  );
+}
+
+/** Second-section candidates under the pricing opening, chosen with `n` from 1 to 5. */
+export function PricingSecond({ n, interval, t }: { n: number; interval: BillingInterval; t: T }) {
+  if (n === 1) return <Estimator interval={interval} t={t} />;
+  if (n === 2) return <SpanRun t={t} on="cream" />;
+  if (n === 3) return <Bills on="cream" />;
+  if (n === 4) return <LimitMeter on="cream" />;
+  return <Included on="cream" />;
 }
 
 // ── The five pages ─────────────────────────────────────────────────────────────────────────

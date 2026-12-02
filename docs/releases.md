@@ -2,7 +2,7 @@
 
 This is the canonical release record. The public `/changelog` page and GitHub Releases use it as their source.
 
-GitHub Releases are published automatically once a day by the Auto release workflow when main has changes since the newest `vX.Y.Z` tag. The version comes from the squash-merged PR titles: a `!` type (for example `feat!:`) or a `BREAKING CHANGE:` footer bumps major, `feat` bumps minor, and `fix`, `perf`, `security` or `revert` bump patch. Other types alone make no release.
+GitHub Releases are published automatically twice a day (06:00 and 18:00 UTC) by the Auto release workflow when main has changes since the newest `vX.Y.Z` tag. The version comes from the squash-merged PR titles: a `!` type (for example `feat!:`) or a `BREAKING CHANGE:` footer bumps major, `feat` bumps minor, and `fix`, `perf`, `security` or `revert` bump patch. Other types alone make no release. Minor and patch releases publish straight away; a major release is saved as a draft and publishes only when the workflow is run by hand with `approve_major`.
 
 Every pull request description has a Changelog section: one ticked category and one user-facing line. To draft release notes from merged pull requests, run `gh pr list --state merged --search "merged:>=YYYY-MM-DD" --json number,body | node scripts/changelog-from-prs.mjs` and review the output before adding it to the release entry.
 

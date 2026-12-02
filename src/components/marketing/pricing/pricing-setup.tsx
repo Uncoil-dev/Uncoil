@@ -6,6 +6,7 @@ import { ManualCopy, useCopy } from "@/components/marketing/home/copy-prompt";
 import { AGENTS, BY_HAND, promptFor, type Agent } from "@/components/marketing/home/prompt";
 import { LANG_LABEL, STACKS, langsOf, type Lang } from "@/components/marketing/home/stacks";
 import { BODY, H2, LABEL } from "@/components/marketing/home/ui";
+import { PathStrip } from "./path-strip";
 
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d]";
@@ -61,6 +62,7 @@ function Tabs<T extends string>({ items, at, onPick, label, name = (v: T) => v }
 
 function ThreeSteps() {
   const [lang, setLang] = useState<"ts" | "py">("ts");
+  const [on, setOn] = useState(2);
   const m = BY_HAND.find((b) => b.id === lang)!;
   const steps = [
     { at: "0:00", title: "Install", body: <CodeBox id="shell" text={m.shell} label="Copy install commands" shell />, note: m.note },
@@ -79,12 +81,13 @@ function ThreeSteps() {
             <Tabs items={["ts", "py"] as const} at={lang} onPick={setLang} label="Language" name={(v) => LANG_LABEL[v]} />
           </div>
         </div>
-        <ol className="mt-10 grid border-l-2 border-t-2 border-[#eceae3] lg:grid-cols-3">
+        <PathStrip stops={[1 / 6, 1 / 2, 5 / 6]} wait={2.2} onStop={setOn} className="mt-10 h-[84px] max-lg:hidden" />
+        <ol className="grid border-l-2 border-t-2 border-[#eceae3] max-lg:mt-10 lg:grid-cols-3">
           {steps.map((s, i) => (
-            <li key={s.title} className="flex min-w-0 flex-col border-b-2 border-r-2 border-[#eceae3]">
+            <li key={s.title} className={`flex min-w-0 flex-col border-b-2 border-r-2 border-[#eceae3] transition-colors duration-300 ${i === on ? "lg:bg-[#eceae3]/[0.06]" : ""}`}>
               <p className="flex items-baseline justify-between gap-4 border-b-2 border-[#eceae3] p-5">
                 <span className="font-pixel text-[2rem] leading-none tracking-[-0.05em]">{s.title}</span>
-                <span className={`${i === 2 ? "bg-[#f4d44d] px-2 py-1 text-[#090909]" : "text-[#eceae3]/60"} ${LABEL}`}>{s.at}</span>
+                <span className={`px-2 py-1 transition-colors duration-300 ${i === on ? "bg-[#f4d44d] text-[#090909]" : "text-[#eceae3]/60"} ${LABEL}`}>{s.at}</span>
               </p>
               <div className="flex-1">{s.body}</div>
               <p className="border-t border-[#eceae3]/20 px-5 py-3 text-[13px] text-[#eceae3]/60">{s.note}</p>

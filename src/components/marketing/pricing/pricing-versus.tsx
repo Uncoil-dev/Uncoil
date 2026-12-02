@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useInView } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 import { appHref } from "@/lib/app-links";
 import { allBills, defaultBill, spansFor, VENDOR_PRICES_AS_OF, type BillInput, type BillRow } from "@/lib/tools/observability-bill";
@@ -109,20 +110,22 @@ function Bars() {
   const s = SIZES[at];
   const bills = allBills(input(s.runs, s.members));
   const top = Math.max(...bills.map((b) => b.amount ?? 0), 1);
+  const list = useRef<HTMLUListElement>(null);
+  const seen = useInView(list, { once: true, amount: 0.4 });
   return (
     <section className="bg-[#eceae3] py-16 text-[#090909] md:py-24" aria-labelledby="vs-bars">
       <div className={WRAP}>
         <Head id="vs-bars" title="What the same traffic costs elsewhere." line="Flat price on Uncoil. No per-seat charge, no bill for going over." />
         <div className="mt-10"><SizePicker at={at} onPick={setAt} /></div>
-        <ul className="mt-10 grid gap-5">
-          {bills.map((b) => {
+        <ul ref={list} className="mt-10 grid gap-5">
+          {bills.map((b, i) => {
             const us = b.tool === "Uncoil";
             const w = `${Math.max(2, ((b.amount ?? 0) / top) * 100)}%`;
             return (
               <li key={b.tool} className="grid items-center gap-x-6 gap-y-2 md:grid-cols-[160px_minmax(0,1fr)_120px]">
                 <p className={us ? "font-pixel text-[2rem] leading-none tracking-[-0.05em]" : `${LABEL}`}>{b.tool} <span className="block font-mono text-[10px] uppercase tracking-[0.16em] opacity-60">{b.plan}</span></p>
                 <div className="h-12 border-2 border-[#090909]">
-                  <div className={`h-full transition-[width] duration-500 ease-out motion-reduce:transition-none ${us ? "bg-[#f4d44d]" : b.kind === "from" ? "bg-[repeating-linear-gradient(90deg,#090909_0_12px,transparent_12px_16px)]" : "bg-[#090909]"}`} style={{ width: w }} />
+                  <div className={`h-full transition-[width] duration-700 ease-out motion-reduce:transition-none ${us ? "bg-[#f4d44d]" : b.kind === "from" ? "bg-[repeating-linear-gradient(90deg,#090909_0_12px,transparent_12px_16px)]" : "bg-[#090909]"}`} style={{ width: seen ? w : "0%", transitionDelay: seen ? `${i * 140}ms` : "0ms" }} />
                 </div>
                 <p className={`font-pixel leading-none tracking-[-0.06em] md:text-right ${us ? "text-[3rem]" : "text-[2.25rem]"}`}>{billLabel(b)}</p>
               </li>

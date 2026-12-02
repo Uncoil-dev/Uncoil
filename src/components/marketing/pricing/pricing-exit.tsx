@@ -1,5 +1,9 @@
+"use client";
+
 import Link from "next/link";
+import { useState } from "react";
 import { ArrowRight } from "lucide-react";
+import { PathStrip } from "./path-strip";
 import { BODY, H2, LABEL } from "@/components/marketing/home/ui";
 
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
@@ -64,8 +68,9 @@ function FourWays() {
 // ── 2 · If we vanish tomorrow ──────────────────────────────────────────────────────────────
 
 function IfWeVanish() {
+  const [at, setAt] = useState(EXITS.length - 1);
   return (
-    <section className="bg-[#eceae3] py-16 text-[#090909] md:py-24" aria-labelledby="exit-vanish">
+    <section className="bg-[#eceae3] pt-16 text-[#090909] md:pt-24" aria-labelledby="exit-vanish">
       <div className={`${WRAP} grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:gap-16`}>
         <div>
           <Eyebrow>No lock-in</Eyebrow>
@@ -73,9 +78,9 @@ function IfWeVanish() {
           <p className={`mt-6 max-w-md opacity-75 ${BODY}`}>A fair question to ask a small company. So here is the honest answer.</p>
         </div>
         <ul className="border-t-2 border-[#090909]">
-          {EXITS.map((e) => (
+          {EXITS.map((e, i) => (
             <li key={e.title} className="grid gap-x-6 gap-y-2 border-b-2 border-[#090909] py-6 sm:grid-cols-[2rem_minmax(0,1fr)]">
-              <span className="mt-1 flex size-7 items-center justify-center bg-[#090909] text-[#f4d44d]" aria-hidden="true">✓</span>
+              <span className={`mt-1 flex size-7 items-center justify-center transition-colors duration-300 ${i <= at ? "bg-[#090909] text-[#f4d44d]" : "border-2 border-[#090909] text-transparent"}`} aria-hidden="true">✓</span>
               <div>
                 <p className="font-pixel text-[1.75rem] leading-none tracking-[-0.05em]">{e.title}</p>
                 <p className="mt-2 text-[15px] leading-6 opacity-80">{e.body}</p>
@@ -84,6 +89,7 @@ function IfWeVanish() {
           ))}
         </ul>
       </div>
+      <PathStrip morning carry stops={[0.2, 0.4, 0.6, 0.8]} wait={1.1} onStop={setAt} className="mt-8 h-[132px]" />
     </section>
   );
 }

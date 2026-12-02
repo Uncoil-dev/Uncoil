@@ -12,7 +12,7 @@ test("unknown URLs get the branded 404 page", async ({ request }) => {
   const response = await request.get("/no-such-page-here");
   expect(response.status()).toBe(404);
   const html = await response.text();
-  expect(html).toContain("This trace stops here.");
+  expect(html).toContain("This run stops here.");
   expect(html).toContain("Back home");
 });
 

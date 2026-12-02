@@ -18,7 +18,10 @@ for (const dir of ["onboarding", "dashboard", "(auth)", "cloud", "forgot-passwor
 test("the root not-found page is noindex and links public visitors to docs and blog", () => {
   const page = read(`${app}/not-found.tsx`);
   assert.match(page, /\.\.\.noIndex\b/);
-  for (const href of ["/", "/docs", "/blog"]) assert.ok(page.includes(`href="${href}"`), href);
+  // The page's links are the "ways on" listed in its component.
+  const ways = read("src/components/marketing/status/status-page.tsx");
+  assert.match(page, /NotFoundPage/);
+  for (const href of ["/", "/docs", "/blog"]) assert.ok(ways.includes(`href: "${href}"`), href);
 });
 
 // Unreleased homepage previews are internal: they live under /admin and check admin access.

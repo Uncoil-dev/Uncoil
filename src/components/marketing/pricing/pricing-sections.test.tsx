@@ -11,6 +11,7 @@ import { DemoCta } from "@/components/dashboard/demo-cta";
 import { PricingVersus } from "./pricing-versus";
 import { PricingSetup } from "./pricing-setup";
 import { PricingExit } from "./pricing-exit";
+import { PricingData } from "./pricing-data";
 import { PricingDetails } from "./pricing-details";
 import { PricingQuestions, remainingQuestions } from "./pricing-questions";
 
@@ -45,6 +46,13 @@ describe("pricing page server sections", () => {
     const html = renderToStaticMarkup(createElement(PricingExit));
     expect(html).toContain("MIT license");
     expect(html).toContain("Cancel anytime");
+  });
+
+  it("names the US queue hop and where traces are stored", () => {
+    const html = renderToStaticMarkup(createElement(PricingData));
+    expect(html).toContain("United States");
+    expect(html).toContain("Frankfurt, Germany");
+    expect(html).toContain('href="/security#data"');
   });
 
   it("keeps every comparison row, folded shut unless asked", () => {

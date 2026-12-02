@@ -76,12 +76,10 @@ test("llms.txt lists every /product/<feature> page", async () => {
   }
 });
 
-test("llms.txt links every use case page and only real ones", async () => {
-  const { useCases } = await import("../src/lib/use-cases.ts");
+test("llms.txt leaves out the noindexed use case pages", async () => {
   const source = await readFile(LLMS_PATH, "utf8");
   const linked = [...source.matchAll(/\]\(https:\/\/www\.uncoil\.dev\/use-cases\/([^)#?]+)\)/g)].map((match) => match[1]);
-  for (const slug of linked) assert.ok(slug in useCases, `llms.txt links a missing use case: /use-cases/${slug}`);
-  for (const slug of Object.keys(useCases)) assert.ok(linked.includes(slug), `llms.txt should list /use-cases/${slug}`);
+  assert.deepEqual(linked, [], "use case pages are noindex, so llms.txt should not list them");
 });
 
 test("llms.txt only describes integration statuses the integrations page shows", async () => {

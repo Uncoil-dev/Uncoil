@@ -12,7 +12,6 @@ import type { IconName } from "@/components/marketing/feature/feature-icons";
 import { Closing, Eyebrow, Icon, Inside, TurnOn } from "@/components/marketing/feature/feature-page";
 import { BODY, H2, H3, HERO, LABEL, primary, secondary } from "@/components/marketing/home/ui";
 import { useCalm } from "@/components/marketing/home/use-calm";
-import { DitherSeam } from "@/components/marketing/pricing/dither-seam";
 import { PathStrip } from "@/components/marketing/pricing/path-strip";
 import { USE_CASES, type UseCaseCopy } from "./use-case-data";
 import { UseCaseScene } from "./use-case-scene";
@@ -28,7 +27,7 @@ const hotStep = (c: UseCaseCopy) => c.rows.findIndex((r) => r.flag);
 function Top({ slug, page, c }: { slug: UseCaseSlug; page: Page; c: UseCaseCopy }) {
   const hot = hotStep(c);
   return (
-    <header className="[overflow:clip] bg-[#090909] text-[#eceae3]">
+    <header className="[overflow:clip] bg-[#090909] pb-14 text-[#eceae3] md:pb-20">
       <div className={`${WRAP} pt-10 md:pt-14`}>
         <p className={`text-[#eceae3]/60 ${LABEL}`}>Use case · {page.title}</p>
         <div className="mt-4 grid items-end gap-8 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)] lg:gap-16">
@@ -45,9 +44,18 @@ function Top({ slug, page, c }: { slug: UseCaseSlug; page: Page; c: UseCaseCopy 
       <div className={`${WRAP} mt-10 md:mt-14`}>
         <div className="border-2 border-[#eceae3]">
           <UseCaseScene icons={c.icons} hot={hot} className="h-[212px] overflow-hidden md:h-[324px]" />
-          <p className="border-t-2 border-[#eceae3] px-5 py-3 text-[14px] text-[#eceae3]/70">
+          <p className="border-t-2 border-[#eceae3] px-5 py-3 text-[14px] text-[#eceae3]/70 md:hidden">
             One run, five steps. The yellow one is where it goes wrong: {c.rows[hot].label.toLowerCase()}.
           </p>
+          {/* One name under each stone, so every picture above it says what it is. */}
+          <ol className="grid-cols-5 border-t-2 border-[#eceae3] max-md:hidden md:grid">
+            {c.rows.map((r, i) => (
+              <li key={r.label} className={`px-3 py-4 text-center ${i > 0 ? "border-l-2 border-[#eceae3]" : ""} ${i === hot ? "bg-[#f4d44d] text-[#090909]" : ""}`}>
+                <span className={`block opacity-60 ${LABEL}`}>{i === hot ? `Step ${i + 1} · ${c.flagTag}` : `Step ${i + 1}`}</span>
+                <span className="mt-2 block font-pixel text-[1.35rem] leading-none tracking-[-0.05em]">{r.label}</span>
+              </li>
+            ))}
+          </ol>
         </div>
       </div>
     </header>
@@ -69,7 +77,7 @@ function Run({ page, c }: { page: Page; c: UseCaseCopy }) {
   const shown = calm && !pinned ? hot : at;
   const row = c.rows[shown];
   return (
-    <section className="bg-[#eceae3] pb-16 pt-8 text-[#090909] md:pb-24 md:pt-12" aria-labelledby="run">
+    <section className="bg-[#eceae3] py-16 text-[#090909] md:py-24" aria-labelledby="run">
       <div className={WRAP}>
         <Eyebrow on="cream">What goes wrong</Eyebrow>
         <h2 id="run" className={`mt-6 max-w-5xl ${H2}`}>{page.failure}</h2>
@@ -133,7 +141,7 @@ const FEATURE_ICON: Record<ProductFeatureSlug, IconName> = {
 function Tools({ c }: { c: UseCaseCopy }) {
   const [at, setAt] = useState(-1);
   return (
-    <section className="bg-[#eceae3] pb-16 pt-8 text-[#090909] md:pb-24 md:pt-12" aria-labelledby="tools">
+    <section className="bg-[#eceae3] py-16 text-[#090909] md:py-24" aria-labelledby="tools">
       <div className={WRAP}>
         <Eyebrow on="cream">Where you&apos;d look</Eyebrow>
         <h2 id="tools" className={`mt-6 max-w-4xl ${H2}`}>Three screens do most of the work.</h2>
@@ -168,12 +176,11 @@ export function UseCasePage({ slug }: { slug: UseCaseSlug }) {
   return (
     <div className="overflow-x-clip bg-[#090909]">
       <Top slug={slug} page={page} c={c} />
-      <DitherSeam from="ink" to="cream" />
       <Run page={page} c={c} />
-      <DitherSeam from="cream" to="ink" />
-      <Inside eyebrow="What gets recorded" heading={c.records} items={c.signals.map(([icon, body], i) => [icon, page.signals[i].split(" — ")[0], body] as const)} />
+      <div className="pt-8 md:pt-12">
+        <Inside eyebrow="What gets recorded" heading={c.records} items={c.signals.map(([icon, body], i) => [icon, page.signals[i].split(" — ")[0], body] as const)} />
+      </div>
       <TurnOn slug={slug} />
-      <DitherSeam from="ink" to="cream" />
       <Tools c={c} />
       <Closing line={c.closing} label="More use cases" next={c.next.map((s) => ({ href: `/use-cases/${s}`, title: useCases[s].title, sub: useCases[s].statement }))} />
     </div>

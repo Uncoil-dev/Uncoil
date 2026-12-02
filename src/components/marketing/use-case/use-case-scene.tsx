@@ -52,7 +52,6 @@ export function UseCaseScene({ icons, hot, className = "" }: { icons: readonly I
       px.clear(INK);
       for (let k = 0; k < Math.round(px.w / 8); k++) px.set(Math.floor(hash(k, 11) * px.w), Math.floor(hash(k, 29) * (gy - 8)), CREAM);
       px.rect(0, gy, px.w, 1, CREAM);
-      px.dither(0, gy + 1, px.w, px.h - gy - 1, 0.12, CREAM);
       for (let i = 0; i < n; i++) {
         const cx = stoneX(i);
         const on = i < lit && rx >= cx - 1;

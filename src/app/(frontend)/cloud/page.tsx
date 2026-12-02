@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-
-import { BrandLogo } from "@/components/brand-logo";
-import { RegionOptions } from "@/components/cloud/region-options";
+import { RegionPage } from "@/components/cloud/region-pages";
 import { getAvailableRegions } from "@/lib/regions";
 
 export const metadata: Metadata = {
@@ -14,31 +11,14 @@ export const metadata: Metadata = {
 
 const AUTH_ENTRY_PATHS = ["/sign-in", "/sign-up"];
 
-export default async function CloudRegionPage({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
+export default async function CloudRegionPage({ searchParams }: { searchParams: Promise<{ next?: string | string[]; v?: string | string[] }> }) {
   // "Sign in" on the marketing site must land on sign-in and "Sign up" on sign-up; anything else keeps the Sandbox/Build step.
-  const requested = (await searchParams).next;
+  const params = await searchParams;
+  const requested = params.next;
   const requestedPath = typeof requested === "string" ? requested.split("?")[0] : "";
   const next = AUTH_ENTRY_PATHS.includes(requestedPath) ? requestedPath : "/cloud/mode";
   const regions = getAvailableRegions();
-  return (
-    <main className="min-h-svh bg-[#090909] text-[#eceae3] selection:bg-[#f4d44d] selection:text-black">
-      <header className="flex h-16 items-center justify-between border-b border-[#eceae3]/15 px-5 md:px-8">
-        <Link href={process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev"} aria-label="Uncoil home" className="inline-flex min-h-11 items-center">
-          <BrandLogo />
-        </Link>
-        <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#eceae3]/60"><span className="max-sm:hidden">Step </span>1 of 2</span>
-      </header>
-      <div className="mx-auto grid max-w-6xl gap-x-16 gap-y-10 px-5 pb-12 pt-10 sm:px-8 md:px-12 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:min-h-[calc(100svh-4rem)] lg:items-center lg:py-12">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#f4d44d]">Regional cloud</p>
-          <h1 className="mt-4 font-pixel text-[clamp(2.6rem,5vw,4.5rem)] leading-[0.9] tracking-[-0.07em]">Pick where your traces live.</h1>
-          <p className="mt-6 max-w-sm text-base leading-7 text-[#eceae3]/75">Your account and its traces live in the region you pick. Next you choose Sandbox or Build.</p>
-          <p id="region-note" className="mt-6 max-w-sm font-mono text-[11px] uppercase leading-5 tracking-[0.1em] text-[#eceae3]/55">
-            Regions are isolated. Picking another region does not move an existing account or its data.
-          </p>
-        </div>
-        <RegionOptions regions={regions} next={next} intent="build" />
-      </div>
-    </main>
-  );
+  // `v` previews the layouts under review; without it the page shows the first.
+  const version = typeof params.v === "string" ? params.v : "1";
+  return <RegionPage regions={regions} next={next} intent="build" version={version} />;
 }

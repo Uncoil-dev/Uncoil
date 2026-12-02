@@ -9,7 +9,7 @@ export type UncoilRegion = {
   hostname: string;
   location: string;
   infrastructure: string;
-  /** Where the region's servers are, in degrees, for the region map. */
+  /** Where the region's servers are, in degrees. */
   lat: number;
   lon: number;
   /**

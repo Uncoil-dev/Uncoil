@@ -82,11 +82,14 @@ export function LiveUnitFace({ region, status }: { region: RegionOption; status:
 }
 
 /** A blank panel over a bay whose region is not open yet. */
-export function ReservedBay({ name }: { name: string }) {
+export function ReservedBay({ name, place }: { name: string; place: string }) {
   return (
     <div className="relative flex min-h-16 items-center justify-between gap-4 bg-[#1b1b1a] bg-[repeating-linear-gradient(90deg,transparent_0_10px,#ffffff08_10px_12px)] px-7 py-4 sm:px-9">
       <Screws tone="bg-[#eceae3]/20" />
-      <span className="bg-[#eceae3]/10 px-3 py-1 font-pixel text-xl leading-none tracking-[-0.04em] text-[#eceae3]/55 sm:text-2xl">{name}</span>
+      <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span className="bg-[#eceae3]/10 px-3 py-1 font-pixel text-xl leading-none tracking-[-0.04em] text-[#eceae3]/55 sm:text-2xl">{name}</span>
+        <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#eceae3]/40">{place}</span>
+      </span>
       <span className="text-right font-mono text-[10px] uppercase tracking-[0.18em] text-[#eceae3]/40"><span className="max-sm:hidden">Bay reserved · </span>Coming soon</span>
     </div>
   );
@@ -125,7 +128,7 @@ export function RegionPage({ regions, next, intent, look = "night" }: Props) {
               </span>
             </button>
           ))}
-          {soon.map((name) => <ReservedBay key={name} name={name} />)}
+          {soon.map((bay) => <ReservedBay key={bay.name} name={bay.name} place={bay.place} />)}
         </Cabinet>
         <p id="region-note" className="mx-auto mt-8 max-w-5xl py-2 font-mono text-[11px] uppercase leading-5 tracking-[0.1em] text-[#eceae3]/60 [[data-look=day]_&]:text-[#090909]/60 [[data-look=plan]_&]:text-[#090909]/60">
           Regions are isolated. Picking another region does not move an existing account or its data.

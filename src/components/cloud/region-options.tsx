@@ -4,11 +4,18 @@ import { useState } from "react";
 
 export type RegionOption = { id: string; name: string; shortName: string; hostname: string; location: string };
 
-/** Regions shown greyed out until they open. A name drops off this list once that region is offered. */
-const COMING_SOON = ["United States", "Asia", "Japan", "HIPAA"];
+/**
+ * Regions shown greyed out until they open, each with where it will run, as Europe runs in
+ * Ireland. A region drops off this list once it is offered.
+ */
+const COMING_SOON = [
+  { name: "United States", place: "Virginia" },
+  { name: "Asia", place: "Japan" },
+  { name: "HIPAA", place: "United States" },
+];
 
 export function comingSoon(regions: readonly RegionOption[]) {
-  return COMING_SOON.filter((name) => !regions.some((region) => region.name === name));
+  return COMING_SOON.filter((soon) => !regions.some((region) => region.name === soon.name));
 }
 
 /** Picking a region: shows the picked state, then hands over to the connecting screen. */

@@ -49,7 +49,7 @@ const stem = (px: Px, x: number, from: number, to: number) => {
 /** Trace viewer: every step adds its bar to a waterfall; the run's own bar grows with the walk. */
 function trace({ px, i, n, cx, gap, top, bottom, robot }: Mark) {
   top -= 1;
-  const lens = [0, 1.4, 0.8, 1.7, 1.1, 0.9, 0.6];
+  const lens = [0, 0.7, 0.9, 0.6, 2.2, 0.5, 0.4];
   const y = top + i * Math.max(2, Math.floor((bottom - top + 1) / n));
   if (i === 0) px.rect(cx - 5, y, Math.max(11, robot - cx + 10), 2, CREAM);
   else px.rect(cx - 5, y, Math.min(Math.round(lens[i] * gap), px.w - cx), 2, i === HOT ? YELLOW : CREAM);
@@ -96,7 +96,7 @@ function tools({ px, i, cx, top, bottom }: Mark) {
 
 /** LLM calls: every call writes its tokens as short lines; one call writes far too many. */
 function models({ px, i, cx, top, bottom, newest, seconds }: Mark) {
-  const lines = [2, 3, 2, 4, 9, 3, 2][i];
+  const lines = [2, 3, 2, 3, 9, 3, 2][i];
   const shown = newest ? Math.min(lines, 1 + Math.floor((seconds * 9) % (lines + 6))) : lines;
   for (let k = 0; k < Math.min(shown, Math.floor((bottom - top) / 2)); k++) {
     const y = bottom - 1 - k * 2;

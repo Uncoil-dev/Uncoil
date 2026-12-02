@@ -61,10 +61,26 @@ function Top({ c }: { c: FeatureCopy }) {
         </div>
       </div>
       <div className={`${WRAP} mt-10 md:mt-14`}>
-        <div className="border-2 border-[#eceae3]">
+        <figure className="border-2 border-[#eceae3]">
+          <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-1 border-b-2 border-[#eceae3] px-5 py-3">
+            <p className={LABEL}>One run of a support agent</p>
+            <p className="text-[14px] text-[#eceae3]/70">{c.run.key}</p>
+          </div>
           <FeatureScene kind={c.scene} className="h-[200px] overflow-hidden md:h-[276px]" />
-          <p className="border-t-2 border-[#eceae3] px-5 py-3 text-[14px] text-[#eceae3]/70">{c.sceneLine}</p>
-        </div>
+          <ol className="grid grid-cols-7 border-t-2 border-[#eceae3]" aria-label="The steps of the run">
+            {c.run.steps.map((step, i) => (
+              <li key={i} className={`px-1 py-3 text-center ${LABEL} max-md:text-[8px] max-md:tracking-normal ${i === c.run.hot?.[0] ? "bg-[#f4d44d] text-[#090909]" : "text-[#eceae3]/70"}`}>
+                {step}
+              </li>
+            ))}
+          </ol>
+          {c.run.hot && (
+            <figcaption className="flex items-center gap-3 border-t-2 border-[#eceae3] px-5 py-3 text-[15px]">
+              <span className="size-2.5 shrink-0 bg-[#f4d44d]" aria-hidden="true" />
+              {c.run.hot[1]}
+            </figcaption>
+          )}
+        </figure>
       </div>
     </header>
   );

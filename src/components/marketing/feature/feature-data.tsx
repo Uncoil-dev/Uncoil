@@ -14,8 +14,8 @@ export type FeatureCopy = {
   headline: string;
   lead: string;
   scene: SceneKind;
-  /** One line under the scene saying what the visitor is looking at. */
-  sceneLine: string;
+  /** How to read the scene: what a mark stands for, the name of each of its seven steps, and the one step it points at with what happened there. */
+  run: { key: string; steps: readonly string[]; hot?: readonly [index: number, note: string] };
   /** The demo screens that show this feature, the first one open. */
   demo: readonly DemoTab[];
   demoNote: string;
@@ -47,7 +47,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     headline: "Every step of one run.",
     lead: "Open any run and see what your agent actually did: each model call, tool call and retry in order, with its time, cost and what went in and out.",
     scene: "trace",
-    sceneLine: "One run. Each step it takes adds a bar. The yellow one is where it went wrong.",
+    run: { key: "Each bar is how long a step took.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer is the slow step. It took longer than all the others together."] },
     demo: [TRACES, OVERVIEW],
     demoNote: "The real trace viewer on a sample support agent. Click any run to open it.",
     story: "From a wrong answer to the step that caused it.",
@@ -71,7 +71,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     headline: "Know where the money went.",
     lead: "Spend by day, run, model and tool, with retries and fallbacks counted on their own. Find the call that doubled the bill and open the run behind it.",
     scene: "cost",
-    sceneLine: "One run. Each step stacks up what it cost. One step costs more than all the others.",
+    run: { key: "Each column is what a step cost.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer cost more than twice any other step."] },
     demo: [COSTS, TRACES],
     demoNote: "The real cost page on a sample support agent, down to the run behind each number.",
     story: "From a bigger bill to the reason.",
@@ -95,7 +95,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     headline: "Every action, inspectable.",
     lead: "See which tool the agent picked, what it sent, what came back and how long it took. Tell a bad decision from a broken integration in one look.",
     scene: "tools",
-    sceneLine: "One run. Every other step reaches for a tool. One call comes back broken.",
+    run: { key: "Each socket is a tool the agent called.", steps: ["Plan", "Look up order", "Decide", "Issue refund", "Decide", "Send email", "Reply"], hot: [3, "Issue refund was rejected: the agent sent bad arguments."] },
     demo: [TRACES, OVERVIEW],
     demoNote: "Open a run in the sample project and click any tool step to see what it sent and got back.",
     story: "Was it the agent or the tool?",
@@ -119,7 +119,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     headline: "Model behavior you can measure.",
     lead: "Every model call with its model, prompt, tokens, speed, time to first token and cost. Compare calls inside the real run, not only the final answer.",
     scene: "models",
-    sceneLine: "One run. Every model call writes its tokens. One call writes far too many.",
+    run: { key: "Each stack is the tokens a model call wrote.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer wrote three times the tokens of any other call."] },
     demo: [TRACES, COSTS],
     demoNote: "Open a run in the sample project and click a model step for its prompt, tokens and cost.",
     story: "Judge the call, not just the answer.",
@@ -143,7 +143,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     headline: "Find the first crack.",
     lead: "Errors, retry storms, slow runs and fallbacks, tied to the run behind them. Get the alert, open the run and land on the step where it first went wrong.",
     scene: "failures",
-    sceneLine: "One run. It goes fine until one step. That step is flagged and the run stops there.",
+    run: { key: "The run stops at the step that broke.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer failed with a timeout. The last two steps never ran."] },
     demo: [ALERTS, TRACES],
     demoNote: "The real alerts page on a sample support agent. Every alert opens the runs behind it.",
     story: "Failures start earlier than they show.",
@@ -167,7 +167,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     headline: "The whole project, on one page.",
     lead: "A clean, print-ready summary of runs, spend, failures, models and tools for any project. Built from the same data your engineers look at, so the numbers match.",
     scene: "reports",
-    sceneLine: "One run. Every step leaves a page. Together they are the report.",
+    run: { key: "Each page is one part of the report.", steps: ["Runs", "Spend", "Failures", "Models", "Tools", "Alerts", "Print"] },
     demo: [OVERVIEW, COSTS],
     demoNote: "The numbers a report is built from, live on a sample support agent.",
     story: "A review packet that builds itself.",
@@ -191,7 +191,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     headline: "Limits you chose on purpose.",
     lead: "Set cost ceilings per run and per day, a time budget, an ordered list of fallback models and a retry rule. Watch what the limits would do first, then switch them on.",
     scene: "control",
-    sceneLine: "One run under a ceiling. The step that would break it is stopped at the line.",
+    run: { key: "Each column is what a step cost. The dashed line is your limit.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer hit the $0.25 limit and was stopped there."] },
     demo: [COSTS, TRACES],
     demoNote: "The spend your limits would watch, live on a sample support agent.",
     story: "Watch the limit before it bites.",
@@ -215,7 +215,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     headline: "Quality you can repeat.",
     lead: "Build test sets from real runs, score them with code checks or a model as judge, and score live traffic the same way. Know a change is better before it ships.",
     scene: "evaluation",
-    sceneLine: "One run. Every step is checked. One of them fails the check.",
+    run: { key: "Each board is one check on a step.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer failed the check: the answer was not in the docs."] },
     demo: [["Evaluators", "/demo/project/evaluators"], ["Datasets", "/demo/project/datasets"], ["Scores", "/demo/project/scores"]],
     demoNote: "Evaluators, test sets and scores on a sample support agent.",
     story: "Test it, then watch it live.",
@@ -239,7 +239,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     headline: "From a bad run to a better release.",
     lead: "Runs, test sets, prompts, experiments and release checks live in one place, so what production shows you feeds straight into the next change.",
     scene: "lifecycle",
-    sceneLine: "One loop. What the last step learns goes back to the first.",
+    run: { key: "Each box hands on to the next, and the last goes back to the first.", steps: ["Run", "Flag it", "Test set", "Fix", "Score", "Release", "Watch"] },
     demo: [OVERVIEW, TRACES, ["Datasets", "/demo/project/datasets"], ["Experiments", "/demo/project/experiments"]],
     demoNote: "Runs, test sets and experiments side by side on a sample support agent.",
     story: "One bad run, all the way round.",

@@ -19,9 +19,9 @@ describe("feature pages", () => {
     expect(new Set(all.map((c) => c.scene)).size).toBe(all.length);
   });
 
-  it("walks the sections in the order a buyer asks: what, the real screen, a bad run, what is inside, the code, questions, start", () => {
+  it("walks the sections in the order a buyer asks: what, the labelled run, the real screen, a bad run, what is inside, the code, questions, start", () => {
     const html = render("cost-dashboard");
-    const marks = ["Know where the money went.", "<iframe", "From a bigger bill to the reason.", "A rising bill, turned into a short list.", "Put a price on every call.", "Ask the robot.", "Keep walking"];
+    const marks = ["Know where the money went.", "Write answer cost more than twice any other step.", "<iframe", "From a bigger bill to the reason.", "A rising bill, turned into a short list.", "Put a price on every call.", "Ask the robot.", "Keep walking"];
     const at = marks.map((m) => html.indexOf(m));
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);

@@ -21,9 +21,10 @@ function stamp(px: Px, name: IconName, x: number, y: number, s: number, c: numbe
 /**
  * One run of one kind of agent on the page grid. The robot walks the run a stone at a time and
  * every stone it reaches hangs that step's icon in the sky above it. The step that went wrong is
- * the one yellow icon, and the robot looks up at it.
+ * the one yellow icon, and the robot looks up at it. With `laying` the robot is building the path
+ * instead: it carries each stone in over its head and sets it down, and nothing is marked as wrong.
  */
-export function UseCaseScene({ icons, hot, className = "" }: { icons: readonly IconName[]; hot: number; className?: string }) {
+export function UseCaseScene({ icons, hot, laying = false, className = "" }: { icons: readonly IconName[]; hot: number; laying?: boolean; className?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const calm = useCalm();
   const x = useRef<number | null>(null);
@@ -67,7 +68,7 @@ export function UseCaseScene({ icons, hot, className = "" }: { icons: readonly I
         stamp(px, icons[i], cx - 6 * s, iconY, s, i === hot ? YELLOW : CREAM);
       }
       const atHot = !moving && lit - 1 === hot;
-      if (rx > -6) robotInFront(px, rx, gy - 3, moving ? Math.floor(seconds * 8) : 0, atHot, true, { solid: true });
+      if (rx > -6) robotInFront(px, rx, gy - 3, moving ? Math.floor(seconds * 8) : 0, atHot && !laying, true, { solid: true, plank: laying && moving && lit > 0 });
     },
     { still: calm, redraw: icons.join() },
   );

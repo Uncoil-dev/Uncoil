@@ -58,6 +58,13 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Questions answered](https://www.uncoil.dev/answers): Short answers on tracing and catching agent failures.
 - [Free and open-source AI agent monitoring](https://www.uncoil.dev/answers/free-open-source-ai-agent-monitoring): Free plan limits, the MIT license and where self-hosting is documented.
 - [Getting alerted when an agent spends too much](https://www.uncoil.dev/answers/alert-when-ai-agent-spends-too-much): Create a Cost alert rule with a dollar limit, a window and email, Slack or webhook.
+- [Prompt tracing for debugging AI workflows](https://www.uncoil.dev/answers/prompt-tracing-for-ai-workflows): Each prompt, model call, tool call and error in one trace.
+- [Agent observability without per-seat pricing](https://www.uncoil.dev/answers/ai-agent-observability-without-per-seat-pricing): One flat price per plan, not per person.
+- [Tracing LLM calls without a proxy](https://www.uncoil.dev/answers/trace-llm-calls-without-a-proxy): SDKs wrap your client, so calls go straight to the provider.
+- [Seeing what a coding agent did](https://www.uncoil.dev/answers/see-what-your-coding-agent-did): A Codex or OpenCode plugin that traces each turn.
+- [Keeping AI agent traces in the EU](https://www.uncoil.dev/answers/keep-ai-agent-traces-in-the-eu): Where data is stored, and the one part outside the EU.
+- [Tracing a multi-agent system and its handoffs](https://www.uncoil.dev/answers/trace-a-multi-agent-system): One root run with a span per agent, handoffs included.
+- [How long agent traces are kept](https://www.uncoil.dev/answers/how-long-are-ai-agent-traces-kept): Days of trace history per plan; older traces are deleted daily.
 - [About Uncoil](https://www.uncoil.dev/about): What Uncoil is, and where to find its code and SDKs.
 - Integration setup pages with common errors and fixes: [LangGraph](https://www.uncoil.dev/integrations/langgraph), [OpenAI Agents SDK](https://www.uncoil.dev/integrations/openai-agents-sdk), [CrewAI](https://www.uncoil.dev/integrations/crewai), [Pydantic AI](https://www.uncoil.dev/integrations/pydantic-ai), [Vercel AI SDK](https://www.uncoil.dev/integrations/vercel-ai-sdk), [AutoGen](https://www.uncoil.dev/integrations/autogen).
 - [Full text for AI](https://www.uncoil.dev/llms-full.txt): Docs, answers, comparisons and integrations as one plain-text file.

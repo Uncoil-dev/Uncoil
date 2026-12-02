@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
+import { answers } from "./answers";
 import { getPublicDocs } from "./markdoc-docs";
 import { integrationGuides, KEY_STEP } from "./integration-guides";
 import { plans } from "./pricing-plans";
@@ -58,6 +59,14 @@ test("llms.txt links every comparison page once", () => {
   for (const c of comparisons) {
     const link = `(https://www.uncoil.dev/compare/${c.slug})`;
     expect(llms.split(link).length - 1, c.slug).toBe(1);
+  }
+});
+
+test("llms.txt links every answer page once", () => {
+  const llms = readFileSync(new URL("../../public/llms.txt", import.meta.url), "utf8");
+  for (const answer of answers) {
+    const link = `(https://www.uncoil.dev/answers/${answer.slug})`;
+    expect(llms.split(link).length - 1, answer.slug).toBe(1);
   }
 });
 

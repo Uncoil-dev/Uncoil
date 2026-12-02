@@ -138,7 +138,7 @@ function Inside({ c }: { c: FeatureCopy }) {
     return () => window.clearInterval(id);
   }, [calm, held]);
   return (
-    <section className="bg-[#090909] pb-16 pt-8 text-[#eceae3] md:pb-20 md:pt-12" aria-labelledby="inside">
+    <section className="bg-[#090909] pb-16 pt-16 text-[#eceae3] md:pb-20 md:pt-24" aria-labelledby="inside">
       <div className={WRAP}>
         <Eyebrow on="ink">What&apos;s inside</Eyebrow>
         <h2 id="inside" className={`mt-6 max-w-4xl ${H2}`}>{c.inside}</h2>
@@ -257,10 +257,9 @@ export function FeaturePage({ slug, faq, related }: FeaturePageProps) {
       </div>
       <DitherSeam from="ink" to="cream" />
       <Story c={c} />
-      <DitherSeam from="cream" to="ink" />
       <Inside c={c} />
       <TurnOn slug={slug} />
-      <DitherSeam from="ink" to="cream" />
+      <DitherSeam from="ink" to="cream" shape="slope" />
       <AskTheRobot items={faq.map((f) => [f.q, f.a] as const)} heading="Ask the robot." />
       <Closing next={related} />
     </div>

@@ -184,7 +184,7 @@ export function NotFoundPage() {
           </>
         }
       />
-      <DitherSeam from="ink" to="cream" />
+      <DitherSeam from="ink" to="cream" shape="steps" />
       <WayOn
         heading="Where were you headed?"
         lede="Most people who land here were looking for one of these."
@@ -230,7 +230,7 @@ export function ErrorPage({ reference, onRetry }: { reference?: string; onRetry:
           </>
         }
       />
-      <DitherSeam from="ink" to="cream" />
+      <DitherSeam from="ink" to="cream" shape="slope" />
       <WayOn
         heading="Three ways on."
         lede="Nothing you did caused this. Pick whichever gets you moving."

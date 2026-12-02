@@ -43,7 +43,7 @@ const outline = (px: Px, x: number, y: number, w: number, h: number, c: number) 
   px.rect(x + w - 1, y, 1, h, c);
 };
 const stem = (px: Px, x: number, from: number, to: number) => {
-  for (let y = from; y < to; y += 2) px.set(x, y, CREAM);
+  px.rect(x, from, 1, Math.max(0, to - from), CREAM);
 };
 
 /** Trace viewer: every step adds its bar to a waterfall; the run's own bar grows with the walk. */
@@ -69,8 +69,7 @@ function cost({ px, i, cx, top, ground, newest }: Mark) {
   const h = base(ground, newest) - y;
   if (h <= 0) return;
   if (i === HOT) px.rect(cx - 5, y, 11, h, YELLOW);
-  else px.dither(cx - 5, y, 11, h, 0.5, CREAM);
-  px.rect(cx - 5, y, 11, 1, i === HOT ? YELLOW : CREAM);
+  else px.rect(cx - 5, y, 11, h, CREAM);
 }
 
 /** Tool calls: every other step plugs into a tool above it; one of them comes back broken. */
@@ -142,8 +141,7 @@ function control({ px, i, cx, top, ground, newest }: Mark) {
   const ceiling = top + Math.round(room * CEILING);
   const y = Math.max(ceiling + 1, ground - Math.max(3, Math.round(SPEND[i] * room)));
   if (base(ground, newest) > y) {
-    px.dither(cx - 5, y, 11, base(ground, newest) - y, 0.5, CREAM);
-    px.rect(cx - 5, y, 11, 1, CREAM);
+    px.rect(cx - 5, y, 11, base(ground, newest) - y, CREAM);
   }
   if (i === HOT) px.rect(cx - 6, ceiling - 1, 13, 3, YELLOW);
 }
@@ -163,10 +161,10 @@ function lifecycle({ px, i, n, cx, gap, top, bottom, seconds }: Mark) {
   const y = bottom - 6;
   outline(px, cx - 4, y, 9, 9, CREAM);
   px.rect(cx - 2, y + 2, 5, 5, CREAM);
-  if (i > 0) for (let x = cx - gap + 6; x < cx - 5; x += 2) px.set(x, y + 4, CREAM);
+  if (i > 0) px.rect(cx - gap + 5, y + 4, gap - 9, 1, CREAM);
   if (i < n - 1) return;
   const x0 = cx - (n - 1) * gap;
-  for (let x = x0; x <= cx; x += 2) px.set(x, top + 2, CREAM);
+  px.rect(x0, top + 2, cx - x0 + 1, 1, CREAM);
   stem(px, cx, top + 2, y - 1);
   stem(px, x0, top + 2, y - 1);
   const at = cx - Math.round(((seconds * 0.4) % 1) * (cx - x0));
@@ -210,12 +208,11 @@ export function FeatureScene({ kind, className = "" }: { kind: SceneKind; classN
       // A thin scatter of stars, never where the marks are drawn densest.
       for (let k = 0; k < Math.round(px.w / 9); k++) px.set(Math.floor(hash(k, 11) * px.w), Math.floor(hash(k, 29) * (gy - 8)), CREAM);
       px.rect(0, gy, px.w, 1, CREAM);
-      px.dither(0, gy + 1, px.w, px.h - gy - 1, 0.12, CREAM);
       const top = 2;
       const bottom = gy - 21;
       if (kind === "control") {
         const ceiling = top + Math.round((gy - 3 - top) * CEILING);
-        for (let cx = 0; cx < px.w; cx += 4) px.rect(cx, ceiling, 2, 1, CREAM);
+        for (let cx = 0; cx < px.w; cx += 9) px.rect(cx, ceiling, 6, 1, CREAM);
       }
       for (let i = 0; i < STONES; i++) {
         const cx = stoneX(i);

@@ -176,8 +176,7 @@ describe("sitemap docs entries", () => {
     const origin = "https://www.uncoil.dev";
     const expected = [
       ...productFeatureSlugs.map((s) => `/product/${s}`),
-      ...Object.keys(useCases).map((s) => `/use-cases/${s}`),
-      ...integrationPages.map((p) => `/integrations/${p.slug}`),
+      ...integrationPages.filter((p) => p.troubleshooting?.length).map((p) => `/integrations/${p.slug}`),
       ...answers.map((a) => `/answers/${a.slug}`),
       ...comparisons.map((c) => `/compare/${c.slug}`),
       "/blog/live-post",
@@ -186,7 +185,10 @@ describe("sitemap docs entries", () => {
     ];
     for (const path of expected) expect(urls.has(origin + path), path).toBe(true);
 
-    for (const path of ["/glossary", "/classic", "/alternative", "/library", "/refer", "/blog/draft-post", "/blog/how-to-write-uncoil-blog-posts"]) {
+    // Setup pages without their own error fixes are thin templates, so they stay out of search until they get them.
+    const thinIntegrations = integrationPages.filter((p) => !p.troubleshooting?.length).map((p) => `/integrations/${p.slug}`);
+    expect(thinIntegrations.length).toBeGreaterThan(0);
+    for (const path of [...thinIntegrations, ...Object.keys(useCases).map((s) => `/use-cases/${s}`), "/glossary", "/classic", "/alternative", "/library", "/refer", "/blog/draft-post", "/blog/how-to-write-uncoil-blog-posts"]) {
       expect(urls.has(origin + path), path).toBe(false);
     }
   });

@@ -939,6 +939,11 @@ except MaxTurnsExceeded:
 
 export const integrationPages: readonly IntegrationPage[] = [...coreIntegrationPages, ...integrationGuides];
 
+/** Setup pages earn a place in search once they carry their own error fixes; the rest are near-identical templates. */
+export function isIndexedIntegration(page: IntegrationPage): boolean {
+  return (page.troubleshooting?.length ?? 0) > 0;
+}
+
 /** Formats an ISO `YYYY-MM-DD` date as "November 2026". */
 export function formatLastChecked(iso: string): string {
   const [y, m] = iso.split("-").map(Number);

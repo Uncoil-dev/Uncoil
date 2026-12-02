@@ -13,6 +13,7 @@ import { PricingClose, PricingFaq, PricingLimits } from "./pricing-sections";
 import { DemoCta } from "@/components/dashboard/demo-cta";
 import { PricingVersus } from "./pricing-versus";
 import { PricingSetup } from "./pricing-setup";
+import { PricingExit } from "./pricing-exit";
 
 const t = getCopy("en").pricing;
 
@@ -34,6 +35,11 @@ describe("pricing page server sections", () => {
     expect(renderToStaticMarkup(createElement(PricingSetup, { n: 1 }))).toContain("npm install @uncoil.dev/sdk");
     expect(renderToStaticMarkup(createElement(PricingSetup, { n: 2 }))).toContain("init();");
     expect(renderToStaticMarkup(createElement(PricingSetup, { n: 3 }))).toContain("Set up Uncoil tracing in this project (Claude Code).");
+  });
+
+  it("links every no-lock-in look to the self-hosting guide", () => {
+    for (const n of [1, 2, 3]) expect(renderToStaticMarkup(createElement(PricingExit, { n }))).toMatch(/MIT license|>MIT</);
+    expect(renderToStaticMarkup(createElement(PricingExit, { n: 1 }))).toContain('href="/docs/self-hosting"');
   });
 
   it("keeps the demo's sign-up buttons for visitors on the demo itself", () => {

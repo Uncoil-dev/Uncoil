@@ -15,6 +15,7 @@ import { PricingHero } from "./pricing-heros";
 import { PricingProof } from "./pricing-proof";
 import { PricingVersus } from "./pricing-versus";
 import { PricingSetup } from "./pricing-setup";
+import { PricingExit } from "./pricing-exit";
 
 type PricingCopy = ReturnType<typeof getCopy>["pricing"];
 
@@ -283,7 +284,8 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
   const [second, setSecond] = useState(0);
   const [proof, setProof] = useState(4);
   const [versus, setVersus] = useState(2);
-  const [setup, setSetup] = useState(0);
+  const [setup, setSetup] = useState(1);
+  const [exit, setExit] = useState(0);
   useEffect(() => {
     const id = window.setTimeout(() => {
       const q = new URLSearchParams(window.location.search);
@@ -292,7 +294,8 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
       setSecond(Number(q.get("s2")) || 0);
       setProof(Number(q.get("proof")) || 4);
       setVersus(Number(q.get("vs")) || 2);
-      setSetup(Number(q.get("setup")) || 0);
+      setSetup(Number(q.get("setup")) || 1);
+      setExit(Number(q.get("exit")) || 0);
     }, 0);
     return () => window.clearTimeout(id);
   }, []);
@@ -305,6 +308,7 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
       {proof > 0 && <PricingProof n={proof} />}
       {versus > 0 && <PricingVersus n={versus} />}
       {setup > 0 && <PricingSetup n={setup} />}
+      {exit > 0 && <PricingExit n={exit} />}
 
       <Suspense>
         <Calculator value={estimate ?? { runs: 8000, steps: 8 }} onChange={setEstimate} interval={interval} locale={locale} t={t} />

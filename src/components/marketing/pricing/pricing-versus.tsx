@@ -122,12 +122,12 @@ function Bars() {
             const us = b.tool === "Uncoil";
             const w = `${Math.max(2, ((b.amount ?? 0) / top) * 100)}%`;
             return (
-              <li key={b.tool} className="grid items-center gap-x-6 gap-y-2 md:grid-cols-[160px_minmax(0,1fr)_120px]">
+              <li key={b.tool} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 md:grid-cols-[160px_minmax(0,1fr)_120px]">
                 <p className={us ? "font-pixel text-[2rem] leading-none tracking-[-0.05em]" : `${LABEL}`}>{b.tool} <span className="block font-mono text-[10px] uppercase tracking-[0.16em] opacity-60">{b.plan}</span></p>
-                <div className="h-12 border-2 border-[#090909]">
+                <div className="col-span-2 h-12 border-2 border-[#090909] max-md:order-last md:col-span-1">
                   <div className={`h-full transition-[width] duration-700 ease-out motion-reduce:transition-none ${us ? "bg-[#f4d44d]" : b.kind === "from" ? "bg-[repeating-linear-gradient(90deg,#090909_0_12px,transparent_12px_16px)]" : "bg-[#090909]"}`} style={{ width: seen ? w : "0%", transitionDelay: seen ? `${i * 140}ms` : "0ms" }} />
                 </div>
-                <p className={`font-pixel leading-none tracking-[-0.06em] md:text-right ${us ? "text-[3rem]" : "text-[2.25rem]"}`}>{billLabel(b)}</p>
+                <p className={`text-right font-pixel leading-none tracking-[-0.06em] ${us ? "text-[3rem]" : "text-[2.25rem]"}`}>{billLabel(b)}</p>
               </li>
             );
           })}

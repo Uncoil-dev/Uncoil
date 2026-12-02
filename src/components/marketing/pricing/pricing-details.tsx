@@ -166,7 +166,7 @@ function SpanThenFold({ t, open }: { t: PricingCopy; open?: boolean }) {
           </div>
         </div>
         <div className="mt-10 border-t-2 border-[#eceae3]">
-          <Fold open={open} summary={<span className="font-pixel text-[clamp(1.5rem,2.4vw,2rem)] leading-none tracking-[-0.05em]">Compare every plan <span className={`ml-3 align-middle text-[#eceae3]/55 ${LABEL}`}>{count(t.compareGroups)} rows</span></span>}>
+          <Fold open={open} summary={<span className="font-pixel text-[clamp(1.5rem,2.4vw,2rem)] leading-none tracking-[-0.05em]">Compare every plan <span className={`ml-3 whitespace-nowrap align-middle text-[#eceae3]/55 ${LABEL}`}>{count(t.compareGroups)} rows</span></span>}>
             <Table groups={t.compareGroups} sticky />
           </Fold>
         </div>
@@ -189,7 +189,7 @@ function WatchARun({ t, open }: { t: PricingCopy; open?: boolean }) {
           So Free&apos;s {plans[0].spanLimit.toLocaleString("en-US")} spans cover about {runs.toLocaleString("en-US")} runs like this a month, and Pro&apos;s {plans[1].spans} about {Math.floor(plans[1].spanLimit / RUN_STEPS.length).toLocaleString("en-US")}.
         </p>
         <div className="mt-12 border-t-2 border-[#eceae3]">
-          <Fold open={open} summary={<span className="font-pixel text-[clamp(1.5rem,2.4vw,2rem)] leading-none tracking-[-0.05em]">Compare every plan <span className={`ml-3 align-middle text-[#eceae3]/55 ${LABEL}`}>{count(t.compareGroups)} rows</span></span>}>
+          <Fold open={open} summary={<span className="font-pixel text-[clamp(1.5rem,2.4vw,2rem)] leading-none tracking-[-0.05em]">Compare every plan <span className={`ml-3 whitespace-nowrap align-middle text-[#eceae3]/55 ${LABEL}`}>{count(t.compareGroups)} rows</span></span>}>
             <Table groups={t.compareGroups} sticky />
           </Fold>
         </div>
@@ -206,7 +206,7 @@ function SceneThenFold({ id, title, scene, t, open }: { id: string; title: strin
         <h2 id={id} className={`mt-6 max-w-4xl ${H2}`}>{title}</h2>
         <div className="mt-12">{scene}</div>
         <div className="mt-14 border-t-2 border-[#eceae3]">
-          <Fold open={open} summary={<span className="font-pixel text-[clamp(1.5rem,2.4vw,2rem)] leading-none tracking-[-0.05em]">Compare every plan <span className={`ml-3 align-middle text-[#eceae3]/55 ${LABEL}`}>{count(t.compareGroups)} rows</span></span>}>
+          <Fold open={open} summary={<span className="font-pixel text-[clamp(1.5rem,2.4vw,2rem)] leading-none tracking-[-0.05em]">Compare every plan <span className={`ml-3 whitespace-nowrap align-middle text-[#eceae3]/55 ${LABEL}`}>{count(t.compareGroups)} rows</span></span>}>
             <Table groups={t.compareGroups} sticky />
           </Fold>
         </div>

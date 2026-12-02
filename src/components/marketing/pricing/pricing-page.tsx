@@ -13,6 +13,7 @@ import { PricingExit } from "./pricing-exit";
 import { PricingDetails } from "./pricing-details";
 import { PricingQuestions } from "./pricing-questions";
 import { PricingClosing } from "./pricing-closing";
+import { DitherSeam } from "./dither-seam";
 
 /**
  * The /pricing page, top to bottom: plans, the live demo, the bill elsewhere, setup, leaving, what a span is,
@@ -57,10 +58,15 @@ export function PricingPage({ locale = "en", founding = false }: { locale?: Loca
       {hero > 0 ? <PricingHero n={hero} interval={interval} onInterval={setInterval} t={t} founding={founding} /> : <PricingTop interval={interval} onInterval={setInterval} t={t} founding={founding} />}
       {second > 0 && <PricingSecond n={second} interval={interval} t={t} />}
       {proof > 0 && <PricingProof n={proof} />}
+      <DitherSeam from="ink" to="cream" />
       {versus > 0 && <PricingVersus n={versus} />}
+      <DitherSeam from="cream" to="ink" />
       {setup > 0 && <PricingSetup n={setup} />}
+      <DitherSeam from="ink" to="cream" />
       {exit > 0 && <PricingExit n={exit} />}
+      <DitherSeam from="cream" to="ink" />
       {details > 0 && <PricingDetails n={details} t={t} open={unfold} />}
+      <DitherSeam from="ink" to="cream" />
       {faq > 0 && <PricingQuestions n={faq} t={t} founding={founding} />}
       {closing > 0 && <PricingClosing n={closing} founding={founding} />}
 

@@ -196,10 +196,10 @@ function AskTheRobot({ items }: { items: Entry[] }) {
               </button>
             ))}
           </div>
-          <div className="flex items-end gap-4 lg:sticky lg:top-24 lg:self-start">
+          <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-end lg:sticky lg:top-24 lg:self-start">
             <TalkingRobot busy={!done} />
-            <div className="relative mb-6 min-h-[14rem] flex-1 bg-[#090909] p-6 text-[#eceae3] shadow-[8px_8px_0_0_#f4d44d] md:p-8" aria-live="polite">
-              <span className="absolute -left-3 bottom-6 size-3 bg-[#090909]" aria-hidden="true" />
+            <div className="relative w-full min-h-[14rem] flex-1 bg-[#090909] sm:mb-6 p-6 text-[#eceae3] shadow-[8px_8px_0_0_#f4d44d] md:p-8" aria-live="polite">
+              <span className="absolute -top-3 left-6 size-3 bg-[#090909] sm:-left-3 sm:bottom-6 sm:top-auto" aria-hidden="true" />
               <p className={`text-[#f4d44d] ${LABEL}`}>{q}</p>
               <p className={`mt-4 ${BODY}`}>
                 {typed}

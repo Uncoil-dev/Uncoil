@@ -1,0 +1,23 @@
+/* Motion for the region step. Everything settles to a still, readable state with reduced motion. */
+
+.led {
+  animation: led 1.6s steps(1, end) infinite;
+}
+@keyframes led {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+/* A level meter: each bar rises and falls on its own beat, like traffic on a live server. */
+.meter {
+  transform-origin: bottom;
+  animation: meter 1.1s steps(4, end) infinite alternate;
+}
+@keyframes meter {
+  from { transform: scaleY(0.25); }
+  to { transform: scaleY(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .led, .meter { animation: none; }
+}

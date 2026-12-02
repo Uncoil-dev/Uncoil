@@ -6,20 +6,25 @@ import type { ReactNode } from "react";
 import { BrandLogo } from "@/components/brand-logo";
 import { comingSoon, useChoose, type RegionOption } from "./region-options";
 import styles from "./region-pages.module.css";
-import { ServerRoom } from "./server-room";
+import { ROOM, ServerRoom, type RoomLook } from "./server-room";
 
-type Props = { regions: RegionOption[]; next: string; intent: "explore" | "build" };
+type Props = { regions: RegionOption[]; next: string; intent: "explore" | "build"; look?: RoomLook };
 
 const HOME = process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev";
 
-/** The dark page with the server room behind it, shared by the region step and the connecting screen. */
-export function CloudFrame({ step, children }: { step?: string; children: ReactNode }) {
+/** The page with the server room behind it, shared by the region step and the connecting screen. */
+export function CloudFrame({ step, look = "night", children }: { step?: string; look?: RoomLook; children: ReactNode }) {
+  const light = ROOM[look].ink === "ink";
   return (
-    <main className="relative isolate flex min-h-svh flex-col bg-[#090909] text-[#eceae3] selection:bg-[#f4d44d] selection:text-black">
-      <ServerRoom />
-      <header className="flex h-16 items-center justify-between border-b border-[#eceae3]/15 px-5 md:px-8">
-        <Link href={HOME} aria-label="Uncoil home" className="inline-flex min-h-11 items-center"><BrandLogo /></Link>
-        {step ? <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#eceae3]/60">{step}</span> : null}
+    <main
+      data-look={look}
+      className={`relative isolate flex min-h-svh flex-col ${ROOM[look].page} ${light ? "text-[#090909] selection:bg-[#090909] selection:text-[#f4d44d]" : "text-[#eceae3] selection:bg-[#f4d44d] selection:text-black"}`}
+      style={{ ["--cabinet-shadow" as string]: ROOM[look].shadow }}
+    >
+      <ServerRoom look={look} />
+      <header className={`flex h-16 items-center justify-between border-b px-5 md:px-8 ${light ? "border-[#090909]/15" : "border-[#eceae3]/15"}`}>
+        <Link href={HOME} aria-label="Uncoil home" className="inline-flex min-h-11 items-center"><BrandLogo tone={light ? "light" : "dark"} /></Link>
+        {step ? <span className="font-mono text-[11px] uppercase tracking-[0.16em] opacity-60">{step}</span> : null}
       </header>
       <div className="mx-auto w-full max-w-6xl flex-1 px-5 pb-14 pt-10 sm:px-8 md:px-12 lg:pt-16">{children}</div>
     </main>
@@ -45,7 +50,7 @@ function Rail() {
 /** The server cabinet: a header strip, the rails, and the units between them. */
 export function Cabinet({ label, status, children }: { label: string; status: string; children: ReactNode }) {
   return (
-    <div className="mx-auto max-w-5xl border-2 border-[#eceae3]/40 bg-[#111] shadow-[10px_10px_0_0_#f4d44d]">
+    <div className="mx-auto max-w-5xl border-2 border-[#eceae3]/40 bg-[#111] shadow-[10px_10px_0_0_var(--cabinet-shadow,#f4d44d)]">
       <div className="flex items-center justify-between gap-4 border-b-2 border-[#eceae3]/20 px-5 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-[#eceae3]/55">
         <span>{label}</span>
         <span className="flex items-center gap-2"><span className={`size-2 bg-[#f4d44d] ${styles.led}`} />{status}</span>
@@ -91,15 +96,15 @@ export function ReservedBay({ name }: { name: string }) {
  * The region step: one server cabinet. Each open region is a live unit you pick; regions still to
  * come are blanked-off bays.
  */
-export function RegionPage({ regions, next, intent }: Props) {
+export function RegionPage({ regions, next, intent, look = "night" }: Props) {
   const { pending, choose } = useChoose(next, intent);
   const soon = comingSoon(regions);
   return (
-    <CloudFrame step="Step 1 of 2">
-      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#f4d44d]">Regional cloud</p>
+    <CloudFrame step="Step 1 of 2" look={look}>
+      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#f4d44d] [[data-look=day]_&]:text-[#090909]/60 [[data-look=floor]_&]:text-[#090909]/60 [[data-look=plan]_&]:text-[#090909]/60">Regional cloud</p>
       <div className="mt-4 flex flex-wrap items-end justify-between gap-x-12 gap-y-4">
         <h1 className="font-pixel text-[clamp(2.6rem,5.4vw,4.8rem)] leading-[0.9] tracking-[-0.07em]">Pick where your traces live.</h1>
-        <p className="max-w-sm text-base leading-7 text-[#eceae3]/70">Your account and its traces live in the region you pick. Next you choose Sandbox or Build.</p>
+        <p className="max-w-sm text-base leading-7 opacity-70">Your account and its traces live in the region you pick. Next you choose Sandbox or Build.</p>
       </div>
       <div className="mt-10 lg:mt-14">
         <Cabinet label="Uncoil cloud · cabinet 01" status={`${regions.length} of ${regions.length + soon.length} bays online`}>
@@ -122,7 +127,7 @@ export function RegionPage({ regions, next, intent }: Props) {
           ))}
           {soon.map((name) => <ReservedBay key={name} name={name} />)}
         </Cabinet>
-        <p id="region-note" className="mx-auto mt-8 max-w-5xl bg-[#090909]/85 py-2 font-mono text-[11px] uppercase leading-5 tracking-[0.1em] text-[#eceae3]/50">
+        <p id="region-note" className="mx-auto mt-8 max-w-5xl py-2 font-mono text-[11px] uppercase leading-5 tracking-[0.1em] text-[#eceae3]/60 [[data-look=day]_&]:text-[#090909]/60 [[data-look=plan]_&]:text-[#090909]/60">
           Regions are isolated. Picking another region does not move an existing account or its data.
         </p>
       </div>

@@ -19,6 +19,7 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { hashDeviceCode, newDeviceCode, isDeviceCode, requestIp, requestOrigin } = await import("./cli-login.ts");
+const { canApproveTerminalLogin } = await import("./cli-login-selection.ts");
 
 function fakeRequest(headers: Record<string, string>, nextUrl = { host: "app.example.com", protocol: "https:" }) {
   const lower = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
@@ -45,6 +46,18 @@ test("isDeviceCode rejects non-strings, empty, wrong length and bad characters",
   assert.equal(isDeviceCode("a".repeat(44)), false);
   assert.equal(isDeviceCode("a".repeat(42) + "+"), false);
   assert.equal(isDeviceCode("a".repeat(42) + "\n"), false);
+});
+
+test("terminal login requires an explicit destination", () => {
+  assert.equal(canApproveTerminalLogin(null, false, false), false);
+  assert.equal(canApproveTerminalLogin("", false, false), false);
+  assert.equal(canApproveTerminalLogin("project-id", false, false), true);
+  assert.equal(canApproveTerminalLogin("new", false, false), true);
+});
+
+test("terminal login requires confirmation before replacing an active key", () => {
+  assert.equal(canApproveTerminalLogin("project-id", true, false), false);
+  assert.equal(canApproveTerminalLogin("project-id", true, true), true);
 });
 
 test("hashDeviceCode is deterministic hex sha256 and differs from the input", () => {

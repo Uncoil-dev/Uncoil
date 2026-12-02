@@ -7,10 +7,24 @@ import { useMutation, useQuery } from "convex/react";
 import { ArrowRight } from "lucide-react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
+import { canApproveTerminalLogin } from "@/lib/cli-login-selection";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 
 const NEW_PROJECT = "new";
+
+function approvalErrorMessage(error: unknown) {
+  const text = error instanceof Error ? error.message.toLowerCase() : "";
+  if (text.includes("expired")) return "This code has expired. Run the command in your terminal again.";
+  if (text.includes("already used")) return "This code was already used. Run the command in your terminal again for a fresh code.";
+  if (text.includes("replace_confirm_required")) return "This project needs confirmation before its API key can be replaced. Select it again and confirm the replacement.";
+  if (text.includes("not authenticated")) return "Your sign-in session expired. Sign in again, then reopen the terminal link.";
+  if (text.includes("access denied") || text.includes("admin access required")) {
+    return "Your account cannot manage this project. Choose a project you administer, or create a new one.";
+  }
+  if (text.includes("too many")) return "Too many connection attempts. Wait a few minutes, then run the login command again.";
+  return "We could not connect this terminal. Check your connection and project access, then try again with a fresh code.";
+}
 
 /** The browser half of `npx @uncoil.dev/sdk login`: confirm the code, pick a project, send the key to the terminal. */
 export function CliLoginConfirm() {
@@ -31,12 +45,13 @@ export function CliLoginConfirm() {
 
   const here = `/cli/login?code=${encodeURIComponent(code)}`;
   const list = projects ?? [];
-  const selected = choice ?? (list.length > 0 ? String(list[0]._id) : NEW_PROJECT);
+  const selected = choice;
   const selectedProject = list.find((project) => String(project._id) === selected);
   const needsReplace = Boolean(selectedProject?.apiKeyLastUsedAt);
   const defaultName = request && request.state === "pending" ? request.newProjectName ?? "My first project" : "My first project";
 
   async function confirm() {
+    if (!canApproveTerminalLogin(selected, needsReplace, replaceOk)) return;
     setPhase("working");
     setMessage("");
     try {
@@ -48,8 +63,7 @@ export function CliLoginConfirm() {
       setPhase("approved");
     } catch (error) {
       setPhase("idle");
-      const text = error instanceof Error ? error.message : "";
-      setMessage(text.includes("expired") ? "This code has expired. Run the command in your terminal again." : text.includes("already used") ? "This code was already used." : "That did not work. Try again, or run the command again.");
+      setMessage(approvalErrorMessage(error));
     }
   }
 
@@ -99,15 +113,16 @@ export function CliLoginConfirm() {
           {selected === NEW_PROJECT ? (
             <input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={80} placeholder={defaultName} aria-label="New project name" className="mt-3 h-12 w-full border border-black/30 bg-white px-3 text-sm" />
           ) : null}
-          {selected !== NEW_PROJECT ? <p className="mt-3 text-sm leading-6 text-black/60">This makes a new key for <strong>{selectedProject?.name}</strong>. The old key stops working.</p> : null}
+          {selected !== null && selected !== NEW_PROJECT ? <p className="mt-3 text-sm leading-6 text-black/60">This makes a new key for <strong>{selectedProject?.name}</strong>. The old key stops working.</p> : null}
           {needsReplace ? (
             <label className="mt-3 flex items-start gap-3 border border-black/25 bg-[#fff4b5] p-3 text-sm leading-6">
               <input type="checkbox" checked={replaceOk} onChange={(event) => setReplaceOk(event.target.checked)} className="mt-1" />
               <span>This project is already sending data. Anything using the old key will stop until it gets the new one.</span>
             </label>
           ) : null}
+          {selected === null ? <p className="mt-3 text-sm leading-6 text-black/60">Choose a project or create a new one to continue.</p> : null}
         </fieldset>
-        <button disabled={phase === "working" || (needsReplace && !replaceOk)} onClick={() => void confirm()} className="active-press mt-6 flex h-12 w-full items-center justify-between bg-black px-4 font-mono text-[10px] uppercase tracking-[0.13em] text-white hover:bg-[#f4d44d] hover:text-black disabled:opacity-50">
+        <button disabled={phase === "working" || !canApproveTerminalLogin(selected, needsReplace, replaceOk)} onClick={() => void confirm()} className="active-press mt-6 flex h-12 w-full items-center justify-between bg-black px-4 font-mono text-[10px] uppercase tracking-[0.13em] text-white hover:bg-[#f4d44d] hover:text-black disabled:opacity-50">
           <span>{phase === "working" ? "Connecting…" : "Connect my terminal"}</span><ArrowRight className="size-4" />
         </button>
         <button onClick={() => void refuse()} className="mt-3 min-h-11 font-mono text-[10px] uppercase tracking-[0.13em] text-black/60 hover:text-black">Cancel</button>

@@ -25,9 +25,9 @@ export function ConsentBanner() {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     // Consent is browser-owned state; initialize it after hydration to avoid a server/client mismatch.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     // A page shown inside another page (the demo on /pricing) leaves the asking to the outer page,
     // so it stays on the necessary-only default.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setConsent(readConsent());
     setVisible(!hasCurrentConsent() && window.self === window.top);
   }, []);

@@ -11,6 +11,7 @@ import { formatPrice, monthlyPrice, planForSpans, plans, type Plan } from "@/lib
 import { getCopy, type Locale } from "@/lib/i18n";
 import { PricingTop } from "./pricing-tops";
 import { PricingVariant } from "./pricing-pages";
+import { PricingHero } from "./pricing-heros";
 
 type PricingCopy = ReturnType<typeof getCopy>["pricing"];
 
@@ -275,15 +276,20 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
   const recommended = estimate ? planForSpans(estimateSpans(estimate))?.id ?? null : null;
   // Design takes under review: /pricing?v=1 to ?v=5 show a whole page each.
   const [variant, setVariant] = useState(0);
+  const [hero, setHero] = useState(0);
   useEffect(() => {
-    const id = window.setTimeout(() => setVariant(Number(new URLSearchParams(window.location.search).get("v")) || 0), 0);
+    const id = window.setTimeout(() => {
+      const q = new URLSearchParams(window.location.search);
+      setVariant(Number(q.get("v")) || 0);
+      setHero(Number(q.get("top")) || 0);
+    }, 0);
     return () => window.clearTimeout(id);
   }, []);
   if (variant > 0) return <PricingVariant variant={variant} interval={interval} onInterval={setInterval} t={t} founding={founding} />;
 
   return (
     <div className="overflow-x-clip bg-[#090909]">
-      <PricingTop interval={interval} onInterval={setInterval} t={t} founding={founding} recommended={recommended} />
+      {hero > 0 ? <PricingHero n={hero} interval={interval} onInterval={setInterval} t={t} founding={founding} /> : <PricingTop interval={interval} onInterval={setInterval} t={t} founding={founding} recommended={recommended} />}
 
       <Suspense>
         <Calculator value={estimate ?? { runs: 8000, steps: 8 }} onChange={setEstimate} interval={interval} locale={locale} t={t} />

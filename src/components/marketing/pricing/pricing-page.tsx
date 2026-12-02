@@ -12,6 +12,7 @@ import { getCopy, type Locale } from "@/lib/i18n";
 import { PricingTop } from "./pricing-tops";
 import { PricingSecond, PricingVariant } from "./pricing-pages";
 import { PricingHero } from "./pricing-heros";
+import { PricingProof } from "./pricing-proof";
 
 type PricingCopy = ReturnType<typeof getCopy>["pricing"];
 
@@ -278,12 +279,14 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
   const [variant, setVariant] = useState(0);
   const [hero, setHero] = useState(6);
   const [second, setSecond] = useState(0);
+  const [proof, setProof] = useState(0);
   useEffect(() => {
     const id = window.setTimeout(() => {
       const q = new URLSearchParams(window.location.search);
       setVariant(Number(q.get("v")) || 0);
       setHero(Number(q.get("top")) || 6);
       setSecond(Number(q.get("s2")) || 0);
+      setProof(Number(q.get("proof")) || 0);
     }, 0);
     return () => window.clearTimeout(id);
   }, []);
@@ -293,6 +296,7 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
     <div className="overflow-x-clip bg-[#090909]">
       {hero > 0 ? <PricingHero n={hero} interval={interval} onInterval={setInterval} t={t} founding={founding} /> : <PricingTop interval={interval} onInterval={setInterval} t={t} founding={founding} recommended={recommended} />}
       {second > 0 && <PricingSecond n={second} interval={interval} t={t} />}
+      {proof > 0 && <PricingProof n={proof} />}
 
       <Suspense>
         <Calculator value={estimate ?? { runs: 8000, steps: 8 }} onChange={setEstimate} interval={interval} locale={locale} t={t} />

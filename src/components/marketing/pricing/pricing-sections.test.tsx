@@ -46,7 +46,7 @@ describe("pricing page server sections", () => {
   it("keeps every comparison row in each details look, folded shut unless asked", () => {
     for (const n of [1, 2, 3]) {
       const html = renderToStaticMarkup(createElement(PricingDetails, { n, t }));
-      for (const group of t.compareGroups) for (const [name] of group.rows) expect(html).toContain(name.replace("&", "&amp;"));
+      for (const group of t.compareGroups) for (const [name] of group.rows) expect(html).toContain(name.replaceAll("&", "&amp;"));
       expect(html).not.toContain("<details open");
     }
   });

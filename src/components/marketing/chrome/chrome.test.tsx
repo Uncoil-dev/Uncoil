@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { NAV_MENUS } from "../landing/nav-links";
 import { FINE_PRINT, FOOTER_GROUPS, GOOGLE_FAVORITES_URL } from "./links";
 import { MenuPanel } from "./menu-panel";
+import { spreadFrom } from "./logo-form";
 import { ICON_SIZE, MENU_ICONS, iconFor } from "./page-icons";
 import { PhoneMenu } from "./phone-menu";
 import { SiteFooter } from "./site-footer";
@@ -31,6 +32,35 @@ describe("site footer", () => {
     expect(link).toContain('rel="noopener noreferrer"');
     expect(link).toContain("Add Uncoil to your Google favorites");
     expect(html).not.toContain("<script");
+  });
+});
+
+describe("footer logo yellow spread", () => {
+  // A loose cluster of dots plus one stray speck far away from the rest.
+  let seed = 3;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const points = [...Array.from({ length: 400 }, () => ({ x: rand() * 300, y: rand() * 120 })), { x: 900, y: 60 }];
+  const { gen, parent, generations } = spreadFrom(points, 0, 30);
+  const count = (g: number) => gen.filter((v) => v === g).length;
+
+  it("starts with one yellow dot that catches one more, then grows", () => {
+    expect([count(0), count(1)]).toEqual([1, 1]);
+    expect(count(2)).toBe(4);
+    expect(count(3)).toBeGreaterThan(count(2));
+  });
+
+  it("reaches every dot, the stray one too, always from a dot that turned earlier", () => {
+    expect(gen.every((v) => v >= 0)).toBe(true);
+    expect(gen.every((v) => v <= generations)).toBe(true);
+    gen.forEach((g, i) => {
+      if (i === 0) return expect(parent[i]).toBe(-1);
+      expect(gen[parent[i]]).toBeLessThan(g);
+    });
+  });
+
+  it("draws short lines to close dots", () => {
+    const long = points.filter((p, i) => i > 0 && Math.hypot(p.x - points[parent[i]].x, p.y - points[parent[i]].y) > 30);
+    expect(long).toEqual([{ x: 900, y: 60 }]);
   });
 });
 

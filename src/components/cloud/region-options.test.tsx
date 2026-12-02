@@ -2,22 +2,22 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { getAvailableRegions } from "@/lib/regions";
-import { RegionOptions } from "./region-options";
+import { RegionPage } from "./region-pages";
 
-const render = (regions = getAvailableRegions()) => renderToStaticMarkup(createElement(RegionOptions, { regions, next: "/cloud/mode", intent: "build" }));
+const render = (regions = getAvailableRegions()) => renderToStaticMarkup(createElement(RegionPage, { regions, next: "/cloud/mode", intent: "build" }));
 
 describe("the region picker", () => {
-  it("offers only open regions as buttons and lists the rest as coming soon", () => {
+  it("offers only open regions as buttons and shows the rest as coming soon", () => {
     const html = render();
     const buttons = html.match(/<button[\s\S]*?<\/button>/g) ?? [];
     expect(buttons).toHaveLength(getAvailableRegions().length);
     expect(buttons[0]).toContain("Europe");
     expect(buttons[0]).not.toMatch(/\sdisabled(=|>|\s)/);
     for (const name of ["United States", "Asia", "Japan", "HIPAA"]) {
-      const row = html.match(new RegExp(`<li[^>]*>(?:(?!</li>)[\\s\\S])*${name}[\\s\\S]*?</li>`))?.[0] ?? "";
-      expect(row, name).toContain("Coming soon");
-      expect(row, name).not.toContain("<button");
+      expect(buttons.join(""), name).not.toContain(name);
+      expect(html, name).toContain(name);
     }
+    expect(html.match(/Coming soon/g)).toHaveLength(4);
     expect(html).not.toContain("<canvas");
   });
 

@@ -1,15 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { BrandLogo } from "@/components/brand-logo";
-import { RegionScene } from "@/components/cloud/region-scene";
-import { RAISE, WALK } from "@/components/cloud/region-scene-beats";
+import { Cabinet, CloudFrame, LiveUnitFace } from "@/components/cloud/region-pages";
 import { UNCOIL_REGIONS, parseUncoilRegion } from "@/lib/regions";
 
-// The hand-off starts once the robot has reached the region and its flag is up.
+// Long enough to read which region was picked before the browser moves to it.
 const HANDOFF_MS = 1500;
-const PACE = ((WALK + RAISE) * 1000) / (HANDOFF_MS - 100);
 
 export default function CloudConnectingPage() {
   const params = useSearchParams();
@@ -18,7 +15,6 @@ export default function CloudConnectingPage() {
   const intent = params.get("intent") || "build";
   const region = UNCOIL_REGIONS[regionId];
   const [step, setStep] = useState(0);
-  const sceneRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const target = `/api/region/select?region=${encodeURIComponent(regionId)}&next=${encodeURIComponent(next)}&intent=${encodeURIComponent(intent)}`;
@@ -30,27 +26,26 @@ export default function CloudConnectingPage() {
   const steps = [`Picked ${region.name}`, "Opening the region", "Taking you in"];
 
   return (
-    <main className="flex min-h-svh flex-col bg-[#090909] text-[#eceae3]">
-      <header className="flex h-16 items-center border-b border-[#eceae3]/15 px-5 md:px-8">
-        <BrandLogo />
-      </header>
-      <section ref={sceneRef} className="relative isolate flex-1 overflow-hidden">
-        <RegionScene count={1} reserve={150} sceneRef={sceneRef} pace={PACE} />
-        <div data-clear className="relative w-fit max-w-[44rem] px-5 pt-12 sm:px-10 lg:pt-20 xl:px-14">
-          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/60">{region.location} · {region.hostname}</p>
-          <p className="mt-4 font-pixel text-[clamp(2.4rem,6vw,5rem)] leading-[0.9] tracking-[-0.06em]">
-            Connecting to <span className="text-[#f4d44d]">{region.name}</span>
-          </p>
-        </div>
-        <ol role="status" aria-live="polite" className="absolute inset-x-0 bottom-0 flex h-[126px] flex-wrap items-start gap-x-10 gap-y-3 px-5 pt-2 font-mono text-[11px] uppercase tracking-[0.14em] sm:px-10 xl:px-14">
-          {steps.map((label, i) => (
-            <li key={label} className={`flex items-center gap-3 transition-opacity duration-300 ${i <= step ? "opacity-100" : "opacity-30"}`}>
-              <span aria-hidden="true" className={`size-2.5 shrink-0 ${i <= step ? "bg-[#f4d44d]" : "bg-[#eceae3]/40"}`} />
-              {label}
-            </li>
-          ))}
-        </ol>
-      </section>
-    </main>
+    <CloudFrame>
+      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#f4d44d]">Regional cloud</p>
+      <h1 className="mt-4 font-pixel text-[clamp(2.6rem,5.4vw,4.8rem)] leading-[0.9] tracking-[-0.07em]">
+        Connecting to <span className="text-[#f4d44d]">{region.name}</span>
+      </h1>
+      <div className="mt-10 lg:mt-14">
+        <Cabinet label="Uncoil cloud · cabinet 01" status={region.hostname}>
+          <div className="relative grid min-h-40 gap-6 bg-[#eceae3] p-5 pl-7 text-[#090909] sm:grid-cols-[minmax(0,1fr)_auto] sm:p-6 sm:pl-9">
+            <LiveUnitFace region={region} status={`Online · ${region.location}`} />
+            <ol role="status" aria-live="polite" className="grid content-center gap-3 font-mono text-[11px] uppercase tracking-[0.16em]">
+              {steps.map((label, i) => (
+                <li key={label} className={`flex items-center gap-3 transition-opacity duration-300 ${i <= step ? "opacity-100" : "opacity-30"}`}>
+                  <span aria-hidden="true" className={`size-2.5 shrink-0 ${i <= step ? "bg-[#090909]" : "border border-[#090909]"}`} />
+                  {label}
+                </li>
+              ))}
+            </ol>
+          </div>
+        </Cabinet>
+      </div>
+    </CloudFrame>
   );
 }

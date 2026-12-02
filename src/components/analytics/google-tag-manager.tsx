@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { CONSENT_EVENT, type ConsentEvent } from "@/lib/consent";
 import { googleConsentBootstrap } from "@/lib/google-consent";
 
-const containerId = process.env.NEXT_PUBLIC_GOOGLE_TAG_MANAGER_ID || "GTM-TQS6MZ2P";
+const containerId = process.env.NEXT_PUBLIC_GOOGLE_TAG_MANAGER_ID || "GTM-ML988J2S";
 
 /**
  * Loads the Uncoil GTM container. GA4 is configured inside GTM so the site

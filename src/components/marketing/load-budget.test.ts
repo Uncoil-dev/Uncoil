@@ -13,6 +13,12 @@ describe("page load budget", () => {
     expect(source).toContain('strategy="lazyOnload"');
   });
 
+  it("defaults to the Uncoil tag manager container, never the retired one", () => {
+    const source = readFileSync(new URL("../analytics/google-tag-manager.tsx", import.meta.url), "utf8");
+    expect(source).toContain('"GTM-ML988J2S"');
+    expect(source).not.toContain("GTM-TQS6MZ2P");
+  });
+
   it("imports the smooth scroll library lazily", () => {
     const source = readFileSync(new URL("./landing/smooth-scroll.tsx", import.meta.url), "utf8");
     expect(source).not.toMatch(/^import .* from "lenis"/m);

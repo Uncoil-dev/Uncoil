@@ -82,11 +82,8 @@ function Headline({ t, children }: { t: T; children?: ReactNode }) {
   return (
     <div>
       <p className={`text-[#eceae3]/60 ${LABEL}`}>{t.eyebrow}</p>
-      <h1 className={`mt-4 ${HERO} !text-[clamp(2.8rem,6vw,5.75rem)]`}>
-        Free to start.
-        <br />
-        <span className="text-[#eceae3]/45">$19 when it&apos;s real.</span>
-      </h1>
+      <h1 className={`mt-4 ${HERO} !text-[clamp(2.8rem,6vw,5.75rem)]`}>Start free.<br />Pay as you grow.</h1>
+      <p className={`mt-4 max-w-xl text-[#eceae3]/70 ${BODY}`}>Every plan records every step your agent takes.</p>
       {children}
     </div>
   );

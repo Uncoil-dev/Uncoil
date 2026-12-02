@@ -8,6 +8,7 @@ import { exampleBills, limitRows } from "@/lib/pricing-examples";
 import { formatPrice } from "@/lib/pricing-plans";
 import { PricingPage } from "./pricing-page";
 import { PricingTop } from "./pricing-tops";
+import { PricingVariant } from "./pricing-pages";
 import { PricingClose, PricingFaq, PricingLimits } from "./pricing-sections";
 
 const t = getCopy("en").pricing;
@@ -63,5 +64,14 @@ describe("pricing page server sections", () => {
     expect(html).toContain('href="/contact"');
     expect(html).toContain("Founding members");
     expect(renderToStaticMarkup(createElement(PricingTop, { interval: "monthly", onInterval: () => {}, t, founding: false }))).not.toContain("Founding members");
+  });
+
+  it("builds every whole-page take with each plan's way in and every question", () => {
+    for (const variant of [1, 2, 3, 4, 5]) {
+      const html = renderToStaticMarkup(createElement(PricingVariant, { variant, interval: "monthly", onInterval: () => {}, t, founding: false }));
+      expect(html, `take ${variant}`).toContain("/sign-up");
+      expect(html, `take ${variant}`).toContain('href="/contact"');
+      for (const [question] of t.faqs) expect(html, `take ${variant}`).toContain(question);
+    }
   });
 });

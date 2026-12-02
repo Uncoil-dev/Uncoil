@@ -10,6 +10,7 @@ import { pricingCheckoutHref, type BillingInterval } from "@/lib/billing-links";
 import { formatPrice, monthlyPrice, planForSpans, plans, type Plan } from "@/lib/pricing-plans";
 import { getCopy, type Locale } from "@/lib/i18n";
 import { PricingTop } from "./pricing-tops";
+import { PricingVariant } from "./pricing-pages";
 
 type PricingCopy = ReturnType<typeof getCopy>["pricing"];
 
@@ -272,6 +273,13 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
   const [interval, setInterval] = useState<BillingInterval>("monthly");
   const [estimate, setEstimate] = useState<EstimateState | null>(null);
   const recommended = estimate ? planForSpans(estimateSpans(estimate))?.id ?? null : null;
+  // Design takes under review: /pricing?v=1 to ?v=5 show a whole page each.
+  const [variant, setVariant] = useState(0);
+  useEffect(() => {
+    const id = window.setTimeout(() => setVariant(Number(new URLSearchParams(window.location.search).get("v")) || 0), 0);
+    return () => window.clearTimeout(id);
+  }, []);
+  if (variant > 0) return <PricingVariant variant={variant} interval={interval} onInterval={setInterval} t={t} founding={founding} />;
 
   return (
     <div className="overflow-x-clip bg-[#090909]">

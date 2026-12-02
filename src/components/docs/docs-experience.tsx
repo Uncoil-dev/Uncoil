@@ -80,7 +80,7 @@ export function DocsJourney() {
         <h2 id="path" className={`mt-6 max-w-4xl ${H2}`}>
           Four steps, in this order.
         </h2>
-        <PathStrip stops={[1 / 8, 3 / 8, 5 / 8, 7 / 8]} wait={2.6} onStop={setAt} plain className="mt-8 h-[84px] max-lg:hidden" />
+        <PathStrip stops={[1 / 8, 3 / 8, 5 / 8, 7 / 8]} wait={2.6} onStop={setAt} className="mt-8 h-[84px] max-lg:hidden" />
         <Reveal>
           <ol className="grid border-l-2 border-t-2 border-[#eceae3] max-lg:mt-8 sm:grid-cols-2 lg:grid-cols-4">
             {STEPS.map((s, i) => (

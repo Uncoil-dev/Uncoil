@@ -10,7 +10,7 @@ export type Stop = { icon: IconName; label: string; title: string; body: string 
 
 /**
  * A row of named boxes. With `caption` set the robot walks above them from one to the next and
- * the box it stands over is lit, and the caption under the row says so in plain words; without
+ * the box it stands over is lit, and the caption under the row says so in words; without
  * it the row is still and a box lights when pointed at.
  */
 export function Stops({ on, items, caption, carry = false }: { on: "ink" | "cream"; items: readonly Stop[]; caption?: string; carry?: boolean }) {
@@ -20,7 +20,7 @@ export function Stops({ on, items, caption, carry = false }: { on: "ink" | "crea
   const hover = on === "ink" ? "hover:bg-[#eceae3] hover:text-[#090909]" : "hover:bg-[#090909] hover:text-[#eceae3]";
   return (
     <>
-      {caption ? <PathStrip morning={on === "cream"} carry={carry} plain stops={items.map((_, i) => (i + 0.5) / n)} wait={3} onStop={setAt} className="h-[84px] overflow-hidden max-lg:hidden" /> : null}
+      {caption ? <PathStrip morning={on === "cream"} carry={carry} stops={items.map((_, i) => (i + 0.5) / n)} wait={3} onStop={setAt} className="h-[84px] overflow-hidden max-lg:hidden" /> : null}
       <ol className={`grid border-l-2 border-t-2 lg:grid-cols-3 ${line}`}>
         {items.map((item, i) => (
           <li key={item.title} className={`border-b-2 border-r-2 p-6 transition-colors duration-500 md:p-8 ${line} ${caption ? (i === at ? lit : "") : hover}`}>

@@ -1,13 +1,21 @@
 name: Auto release
 
-# Once a day, publish a GitHub Release when main has changes since the newest
+# Twice a day, publish a GitHub Release when main has changes since the newest
 # vX.Y.Z tag. The version follows the squash-merged PR titles: a "!" type or a
 # BREAKING CHANGE footer bumps major, feat bumps minor, fix/perf/security/revert
-# bump patch. Days with only chores, tests or docs make no release.
+# bump patch. Runs with only chores, tests or docs make no release.
+#
+# Minor and patch releases publish straight away. A major release is only saved
+# as a draft; it publishes when this workflow is run by hand with approve_major.
 on:
   schedule:
-    - cron: "0 6 * * *"
+    - cron: "0 6,18 * * *"
   workflow_dispatch:
+    inputs:
+      approve_major:
+        description: "Publish a pending major (x.0.0) release"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,8 +42,11 @@ jobs:
         run: |
           picked=$(node scripts/ci/release-version.mjs)
           read -r previous next <<< "$picked" || true
+          major=false
+          if [ -n "$next" ] && [ "${next%%.*}" != "$(echo "${previous#v}" | cut -d. -f1)" ]; then major=true; fi
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
           echo "next=$next" >> "$GITHUB_OUTPUT"
+          echo "major=$major" >> "$GITHUB_OUTPUT"
           if [ -z "$next" ]; then echo "No release due." >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Publish the release
         if: ${{ steps.version.outputs.next != '' }}
@@ -43,7 +54,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREVIOUS: ${{ steps.version.outputs.previous }}
           VERSION: ${{ steps.version.outputs.next }}
+          MAJOR: ${{ steps.version.outputs.major }}
+          APPROVED: ${{ inputs.approve_major == true }}
         run: |
-          gh release create "v${VERSION}" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
-            --title "v${VERSION}" --generate-notes --notes-start-tag "$PREVIOUS" --latest
+          draft=$(gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [ "$MAJOR" = "true" ] && [ "$APPROVED" != "true" ]; then
+            if [ -z "$draft" ]; then
+              gh release create "v${VERSION}" --repo "$GITHUB_REPOSITORY" --draft --target "$(git rev-parse HEAD)" \
+                --title "v${VERSION}" --generate-notes --notes-start-tag "$PREVIOUS"
+            fi
+            echo "Major release v${VERSION} is waiting as a draft for approval." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$draft" = "true" ]; then
+            gh release edit "v${VERSION}" --repo "$GITHUB_REPOSITORY" --draft=false --latest --target "$(git rev-parse HEAD)"
+          else
+            gh release create "v${VERSION}" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
+              --title "v${VERSION}" --generate-notes --notes-start-tag "$PREVIOUS" --latest
+          fi
           echo "Published v${VERSION}." >> "$GITHUB_STEP_SUMMARY"

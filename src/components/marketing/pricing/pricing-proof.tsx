@@ -19,30 +19,34 @@ function Eyebrow({ children }: { children: string }) {
   );
 }
 
-const DEMO_TABS = [
+export type DemoTab = readonly [name: string, path: string];
+
+const DEMO_TABS: readonly DemoTab[] = [
   ["Traces", "/demo/project/tracing"],
   ["Costs", "/demo/project/costs"],
   ["Overview", "/demo/project"],
-] as const;
+];
+
+type DemoProps = { tabs?: readonly DemoTab[]; eyebrow?: string; heading?: string; note?: string };
 
 /** The real dashboard on the sample project, framed in a browser window the visitor can click around. */
-function LiveDemo() {
+export function LiveDemo({ tabs = DEMO_TABS, eyebrow = "See it work", heading = "Click around the real thing.", note = "This is the actual dashboard on a sample support agent. Nothing to sign up for." }: DemoProps) {
   const [tab, setTab] = useState(0);
-  const src = appHref(DEMO_TABS[tab][1]);
+  const src = appHref(tabs[tab][1]);
   return (
     <section className="bg-[#090909] py-16 text-[#eceae3] md:py-24" aria-labelledby="live-demo">
       <div className={WRAP}>
         <div className="flex flex-wrap items-end justify-between gap-8">
           <div className="max-w-3xl">
-            <Eyebrow>See it work</Eyebrow>
-            <h2 id="live-demo" className={`mt-6 ${H2}`}>Click around the real thing.</h2>
+            <Eyebrow>{eyebrow}</Eyebrow>
+            <h2 id="live-demo" className={`mt-6 ${H2}`}>{heading}</h2>
           </div>
-          <p className={`max-w-sm text-[#eceae3]/70 ${BODY}`}>This is the actual dashboard on a sample support agent. Nothing to sign up for.</p>
+          <p className={`max-w-sm text-[#eceae3]/70 ${BODY}`}>{note}</p>
         </div>
         <div className="mt-10 border-2 border-[#eceae3] shadow-[10px_10px_0_0_#f4d44d]">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#eceae3] px-3 py-2">
             <div role="tablist" aria-label="Demo page" className="flex">
-              {DEMO_TABS.map(([name], i) => (
+              {tabs.map(([name], i) => (
                 <button key={name} type="button" role="tab" aria-selected={i === tab} onClick={() => setTab(i)} className={`min-h-10 px-4 ${i === tab ? "bg-[#eceae3] text-[#090909]" : "hover:bg-[#eceae3]/10"} ${LABEL} ${ring}`}>
                   {name}
                 </button>

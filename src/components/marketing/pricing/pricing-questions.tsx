@@ -76,7 +76,8 @@ function TalkingRobot({ busy }: { busy: boolean }) {
   );
 }
 
-function AskTheRobot({ items }: { items: Entry[] }) {
+/** A FAQ as a conversation: pick a question and the robot types the answer. */
+export function AskTheRobot({ items, heading = "Ask before you pay." }: { items: readonly Entry[]; heading?: string }) {
   const [at, setAt] = useState(0);
   const [q, a] = items[at];
   const { typed, done } = useTyped(a);
@@ -84,7 +85,7 @@ function AskTheRobot({ items }: { items: Entry[] }) {
     <section className="bg-[#eceae3] py-16 text-[#090909] md:py-24" aria-labelledby="faq-robot">
       <div className={WRAP}>
         <Eyebrow>Questions</Eyebrow>
-        <h2 id="faq-robot" className={`mt-6 max-w-4xl ${H2}`}>Ask before you pay.</h2>
+        <h2 id="faq-robot" className={`mt-6 max-w-4xl ${H2}`}>{heading}</h2>
         <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-14">
           <div className="flex flex-wrap content-start gap-2" aria-label="Questions">
             {items.map(([question], i) => (

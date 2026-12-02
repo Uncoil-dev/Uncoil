@@ -9,6 +9,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Features
+- The region picker is a plain list instead of a world map: Europe to pick, with United States, Asia, Japan and HIPAA shown greyed out as coming soon.
 - The privacy policy, terms of service and cookie policy are redrawn in the homepage's pixel world, with the wording unchanged. Each opens on a row of the three documents with the one being read marked, then the short version in three named points, the full text beside a contents list that follows the reader, and the other documents to read next. On the privacy policy the robot carries one span through the three places data goes.
 - The blog and docs pages are redrawn in the homepage's pixel world. The blog opens on a bookshelf with one book per article and the newest in yellow, then four topics to start from and the whole list to search. Articles and guides get a calmer top and a cleaner reading column. The docs front page shows a first trace in the terminal, the four steps after it and every guide by group.
 - The changelog page is redrawn in the homepage's pixel world. The robot lays a stone for each of the last six changes with the newest in yellow, four boxes count the changes per product area, and the whole log can be searched or narrowed to features, fixes or SDK changes. It ends on three ways to keep up: the feed, the roadmap and the ideas board.

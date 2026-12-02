@@ -17,6 +17,7 @@ import { PricingVersus } from "./pricing-versus";
 import { PricingSetup } from "./pricing-setup";
 import { PricingExit } from "./pricing-exit";
 import { PricingDetails } from "./pricing-details";
+import { PricingQuestions } from "./pricing-questions";
 
 type PricingCopy = ReturnType<typeof getCopy>["pricing"];
 
@@ -287,8 +288,9 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
   const [versus, setVersus] = useState(2);
   const [setup, setSetup] = useState(1);
   const [exit, setExit] = useState(2);
-  const [details, setDetails] = useState(0);
+  const [details, setDetails] = useState(4);
   const [unfold, setUnfold] = useState(false);
+  const [faq, setFaq] = useState(0);
   useEffect(() => {
     const id = window.setTimeout(() => {
       const q = new URLSearchParams(window.location.search);
@@ -299,8 +301,9 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
       setVersus(Number(q.get("vs")) || 2);
       setSetup(Number(q.get("setup")) || 1);
       setExit(Number(q.get("exit")) || 2);
-      setDetails(Number(q.get("details")) || 0);
+      setDetails(Number(q.get("details")) || 4);
       setUnfold(q.has("open"));
+      setFaq(Number(q.get("faq")) || 0);
     }, 0);
     return () => window.clearTimeout(id);
   }, []);
@@ -315,6 +318,7 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
       {setup > 0 && <PricingSetup n={setup} />}
       {exit > 0 && <PricingExit n={exit} />}
       {details > 0 && <PricingDetails n={details} t={t} open={unfold} />}
+      {faq > 0 && <PricingQuestions n={faq} t={t} founding={founding} />}
 
       <Suspense>
         <Calculator value={estimate ?? { runs: 8000, steps: 8 }} onChange={setEstimate} interval={interval} locale={locale} t={t} />

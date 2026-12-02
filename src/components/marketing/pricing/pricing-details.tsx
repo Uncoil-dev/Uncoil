@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { plans } from "@/lib/pricing-plans";
 import { getCopy } from "@/lib/i18n";
 import { BODY, H2, LABEL } from "@/components/marketing/home/ui";
+import { RUN_STEPS, SpanWalk } from "./span-walk";
 
 type PricingCopy = ReturnType<typeof getCopy>["pricing"];
 type Group = PricingCopy["compareGroups"][number];
@@ -173,9 +174,32 @@ function SpanThenFold({ t, open }: { t: PricingCopy; open?: boolean }) {
   );
 }
 
-const LOOKS = [OneFold, FoldPerQuestion, SpanThenFold];
+// ── 4 · Watch a run add up ─────────────────────────────────────────────────────────────────
 
-/** Candidates for the pricing page's full comparison, chosen with `n` from 1 to 3; `open` unfolds it. */
+function WatchARun({ t, open }: { t: PricingCopy; open?: boolean }) {
+  const runs = Math.floor(plans[0].spanLimit / RUN_STEPS.length);
+  return (
+    <section className="bg-[#090909] py-16 text-[#eceae3] md:py-24" aria-labelledby="details-walk">
+      <div className={WRAP}>
+        <Eyebrow>Every detail</Eyebrow>
+        <h2 id="details-walk" className={`mt-6 max-w-4xl ${H2}`}>What you pay for, exactly.</h2>
+        <div className="mt-12"><SpanWalk /></div>
+        <p className={`mt-8 max-w-3xl text-[#eceae3]/80 ${BODY}`}>
+          So Free&apos;s {plans[0].spanLimit.toLocaleString("en-US")} spans cover about {runs.toLocaleString("en-US")} runs like this a month, and Pro&apos;s {plans[1].spans} about {Math.floor(plans[1].spanLimit / RUN_STEPS.length).toLocaleString("en-US")}.
+        </p>
+        <div className="mt-12 border-t-2 border-[#eceae3]">
+          <Fold open={open} summary={<span className="font-pixel text-[clamp(1.5rem,2.4vw,2rem)] leading-none tracking-[-0.05em]">Compare every plan <span className={`ml-3 align-middle text-[#eceae3]/55 ${LABEL}`}>{count(t.compareGroups)} rows</span></span>}>
+            <Table groups={t.compareGroups} sticky />
+          </Fold>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const LOOKS = [OneFold, FoldPerQuestion, SpanThenFold, WatchARun];
+
+/** Candidates for the pricing page's full comparison, chosen with `n` from 1 to 4; `open` unfolds it. */
 export function PricingDetails({ n, t, open }: { n: number; t: PricingCopy; open?: boolean }) {
   const Look = LOOKS[n - 1] ?? OneFold;
   return <Look t={t} open={open} />;

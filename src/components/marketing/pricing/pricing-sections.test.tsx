@@ -15,6 +15,7 @@ import { PricingVersus } from "./pricing-versus";
 import { PricingSetup } from "./pricing-setup";
 import { PricingExit } from "./pricing-exit";
 import { PricingDetails } from "./pricing-details";
+import { remainingQuestions } from "./pricing-questions";
 
 const t = getCopy("en").pricing;
 
@@ -44,11 +45,18 @@ describe("pricing page server sections", () => {
   });
 
   it("keeps every comparison row in each details look, folded shut unless asked", () => {
-    for (const n of [1, 2, 3]) {
+    for (const n of [1, 2, 3, 4]) {
       const html = renderToStaticMarkup(createElement(PricingDetails, { n, t }));
       for (const group of t.compareGroups) for (const [name] of group.rows) expect(html).toContain(name.replaceAll("&", "&amp;"));
       expect(html).not.toContain("<details open");
     }
+  });
+
+  it("leaves out of the FAQ the questions the sections above already answer", () => {
+    const asked = remainingQuestions(t, true).map(([q]) => q);
+    expect(asked).not.toContain("What is a span?");
+    expect(asked).toContain("What happens when I reach my limit?");
+    expect(asked).toContain(t.foundingFaq[0]);
   });
 
   it("keeps the demo's sign-up buttons for visitors on the demo itself", () => {

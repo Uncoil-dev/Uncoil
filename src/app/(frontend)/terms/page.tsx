@@ -16,15 +16,14 @@ export default function TermsPage() {
   return (
     <LegalDocument
       current="/terms"
-      eyebrow="Terms of service"
       title="The rules of the relationship."
       description="The ground rules for using Uncoil, written to be read."
       updated={formatLegalDate(LEGAL_UPDATED["/terms"])}
       summary="Use Uncoil to observe your agents, stay within your plan and the law, and know the service is provided as it is."
       highlights={[
-        { label: "Use", title: "Observe your agents.", body: "Use Uncoil within your plan and the law." },
-        { label: "No reverse engineering", title: "Keep the notices.", body: "Do not reverse engineer the service or remove proprietary notices." },
-        { label: "As is", title: "Provided as it is.", body: "No implied warranties, with liability limited as the law permits." },
+        { icon: "check", label: "Use", title: "Observe your agents.", body: "Use Uncoil within your plan and the law." },
+        { icon: "wrench", label: "No reverse engineering", title: "Keep the notices.", body: "Do not reverse engineer the service or remove proprietary notices." },
+        { icon: "sheet", label: "As is", title: "Provided as it is.", body: "No implied warranties, with liability limited as the law permits." },
       ]}
       sections={clauses}
     />

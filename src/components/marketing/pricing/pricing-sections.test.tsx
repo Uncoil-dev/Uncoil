@@ -14,6 +14,7 @@ import { DemoCta } from "@/components/dashboard/demo-cta";
 import { PricingVersus } from "./pricing-versus";
 import { PricingSetup } from "./pricing-setup";
 import { PricingExit } from "./pricing-exit";
+import { PricingDetails } from "./pricing-details";
 
 const t = getCopy("en").pricing;
 
@@ -40,6 +41,14 @@ describe("pricing page server sections", () => {
   it("links every no-lock-in look to the self-hosting guide", () => {
     for (const n of [1, 2, 3]) expect(renderToStaticMarkup(createElement(PricingExit, { n }))).toMatch(/MIT license|>MIT</);
     expect(renderToStaticMarkup(createElement(PricingExit, { n: 1 }))).toContain('href="/docs/self-hosting"');
+  });
+
+  it("keeps every comparison row in each details look, folded shut unless asked", () => {
+    for (const n of [1, 2, 3]) {
+      const html = renderToStaticMarkup(createElement(PricingDetails, { n, t }));
+      for (const group of t.compareGroups) for (const [name] of group.rows) expect(html).toContain(name.replace("&", "&amp;"));
+      expect(html).not.toContain("<details open");
+    }
   });
 
   it("keeps the demo's sign-up buttons for visitors on the demo itself", () => {

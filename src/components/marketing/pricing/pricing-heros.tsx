@@ -31,6 +31,7 @@ const Arrow = () => <ArrowRight className="size-4 transition-transform group-hov
 const ICONS: Record<string, readonly string[]> = {
   free: ["............", "............", "............", "............", "....yyyy....", "...yyyyyy...", "...yyyyyy...", "....yyyy....", "............", ".##########.", "############", "............"],
   pro: ["..#.........", "..#yyyyyy...", "..#yyyyyyy..", "..#yyyyyy...", "..#yyyyy....", "..#.........", "..#.........", "..#.........", "..#.........", "..#.........", ".#####......", "............"],
+  enterprise: ["............", ".....yy.....", "....####....", "...######...", "..########..", "..#..##..#..", "..#..##..#..", "..########..", "..#..##..#..", "..#..##..#..", "############", "............"],
   team: ["............", "....yyyy....", "....yyyy....", "............", "..########..", "..########..", "............", "############", "############", "............", "............", "............"],
 };
 
@@ -58,7 +59,7 @@ function Toggle({ interval, onInterval, t }: Pick<HeroProps, "interval" | "onInt
 }
 
 /** The quiet facts under every opening: no card, never billed extra, the founding deal, Enterprise. */
-function Fine({ t, founding, className = "" }: { t: T; founding: boolean; className?: string }) {
+function Fine({ t, founding, className = "", enterprise = true }: { t: T; founding: boolean; className?: string; enterprise?: boolean }) {
   return (
     <div className={`flex flex-wrap items-center gap-x-8 gap-y-3 text-[14px] text-[#eceae3]/70 ${className}`}>
       <span>No card for Free · never billed extra</span>
@@ -68,9 +69,11 @@ function Fine({ t, founding, className = "" }: { t: T; founding: boolean; classN
           Founding members: 40% off for life, first 20 teams
         </span>
       )}
-      <Link href="/contact" className={`group ml-auto inline-flex items-center gap-2 text-[#eceae3] underline-offset-4 hover:underline ${ring}`}>
-        {t.enterprise.name}? {t.enterprise.cta} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" aria-hidden="true" />
-      </Link>
+      {enterprise && (
+        <Link href="/contact" className={`group ml-auto inline-flex items-center gap-2 text-[#eceae3] underline-offset-4 hover:underline ${ring}`}>
+          {t.enterprise.name}? {t.enterprise.cta} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+        </Link>
+      )}
     </div>
   );
 }
@@ -398,7 +401,81 @@ function NightSky({ interval, onInterval, t, founding }: HeroProps) {
   );
 }
 
-export const HEROES = [Signposts, RobotPicks, Receipt, GiantPrice, NightSky];
+// ── 6 · Bento ──────────────────────────────────────────────────────────────────────────────
+
+/** Enterprise as a full card beside the paid plans: no number, a conversation. */
+function EnterpriseBox({ t }: { t: T }) {
+  return (
+    <div className="flex h-full flex-col p-6 md:p-7">
+      <div className="flex items-center gap-4">
+        <Icon id="enterprise" />
+        <div>
+          <h2 className="font-pixel text-[2.25rem] leading-none tracking-[-0.05em]">{t.enterprise.name}</h2>
+          <p className="mt-1 text-[14px] opacity-75">{t.enterprise.line}</p>
+        </div>
+      </div>
+      <p className="mt-6 font-pixel text-[clamp(3.25rem,5vw,4.5rem)] leading-[0.8] tracking-[-0.07em]">{t.enterprise.price}</p>
+      <p className={`mt-3 opacity-60 ${LABEL}`}>{t.enterprise.spans}</p>
+      <ul className="mt-6 grid gap-1.5 text-[14px] leading-5">
+        {t.enterprise.features.slice(0, 3).map((f) => (
+          <li key={f} className="flex gap-2.5"><span className="mt-[7px] size-1.5 shrink-0 bg-current opacity-50" aria-hidden="true" />{f}</li>
+        ))}
+      </ul>
+      <Link href="/contact" className={`mt-auto w-full ${secondary("ink")}`} style={{ marginTop: "2rem" }}>
+        {t.enterprise.cta} <Arrow />
+      </Link>
+    </div>
+  );
+}
+
+/**
+ * Pro, Team and Enterprise as three cards, with Free as one wide card under all three. The
+ * robot walks the night path inside Free: that is where everyone starts.
+ */
+function Bento({ interval, onInterval, t, founding }: HeroProps) {
+  const free = plans.find((p) => p.id === "free")!;
+  return (
+    <section id="plans" className="[overflow:clip] bg-[#090909] text-[#eceae3]">
+      <div className={`${WRAP} pb-12 pt-10 md:pt-14`}>
+        <div className="flex flex-wrap items-end justify-between gap-8">
+          <Headline t={t} />
+          <Toggle interval={interval} onInterval={onInterval} t={t} />
+        </div>
+        <ul className="mt-10 grid border-l-2 border-t-2 border-[#eceae3] md:grid-cols-3">
+          {plans.filter((p) => p.id !== "free").map((plan) => (
+            <li key={plan.id} className="border-b-2 border-r-2 border-[#eceae3]"><PlanBox plan={plan} interval={interval} t={t} lit={plan.id === "pro"} /></li>
+          ))}
+          <li className="border-b-2 border-r-2 border-[#eceae3]"><EnterpriseBox t={t} /></li>
+          <li className="border-b-2 border-r-2 border-[#eceae3] md:col-span-3">
+            <div className="grid items-center gap-6 p-6 md:grid-cols-[minmax(0,1.1fr)_auto_minmax(0,1.2fr)_auto] md:gap-10 md:p-7">
+              <div className="flex items-center gap-4">
+                <Icon id="free" />
+                <div>
+                  <h2 className="font-pixel text-[2.25rem] leading-none tracking-[-0.05em]">{free.name}</h2>
+                  <p className="mt-1 text-[14px] opacity-75">{t.plans.free.line} No card needed.</p>
+                </div>
+              </div>
+              <p className="flex items-end gap-2">
+                <span className="font-pixel text-[clamp(4.25rem,6.5vw,6rem)] leading-[0.8] tracking-[-0.08em]">$0</span>
+                <span className={`pb-1 opacity-60 ${LABEL}`}>{t.perMonth}</span>
+              </p>
+              <ul className="grid gap-1.5 text-[14px] leading-5 sm:grid-cols-2">
+                {[`${free.spans} spans a month`, `${free.retention} of history`, ...t.plans.free.features.slice(0, 2)].map((f) => (
+                  <li key={f} className="flex gap-2.5"><span className="mt-[7px] size-1.5 shrink-0 bg-current opacity-50" aria-hidden="true" />{f}</li>
+                ))}
+              </ul>
+              <Link href={href(free, interval)} className={secondary("ink")}>{t.startFree} <Arrow /></Link>
+            </div>
+            <TrailScene loop flagAt={0.94} className="h-[84px] md:h-[104px]" />
+          </li>
+        </ul>
+        <Fine t={t} founding={founding} enterprise={false} className="mt-6" />
+      </div>
+    </section>
+  );
+}
+
+export const HEROES = [Signposts, RobotPicks, Receipt, GiantPrice, NightSky, Bento];
 
 /** One of the five openings for /pricing, chosen with `n` from 1 to 5. */
 export function PricingHero({ n, ...props }: HeroProps & { n: number }) {

@@ -20,9 +20,14 @@ function Note({ on }: { on: "ink" | "cream" }) {
         <p>So it&apos;s flat. ${PRO.monthly} a month, no seats, no meter running in the background, and never a bill for going over. If your case doesn&apos;t fit a plan, write to me and we&apos;ll sort it out.</p>
       </div>
       <p className="mt-5 font-pixel text-4xl tracking-[-0.06em]">Kristoffer</p>
-      <a href={`mailto:${MAIL}`} className={`mt-3 inline-flex min-h-11 items-center border-b ${on === "ink" ? "border-[#eceae3]" : "border-[#090909]"} hover:bg-[#f4d44d] hover:text-[#090909] ${LABEL}`}>
-        {MAIL}
-      </a>
+      <div className="mt-3 flex flex-wrap gap-x-8">
+        <a href={`mailto:${MAIL}`} className={`inline-flex min-h-11 items-center border-b ${on === "ink" ? "border-[#eceae3]" : "border-[#090909]"} hover:bg-[#f4d44d] hover:text-[#090909] ${LABEL}`}>
+          {MAIL}
+        </a>
+        <Link href="/how-we-work" className={`inline-flex min-h-11 items-center border-b ${on === "ink" ? "border-[#eceae3]" : "border-[#090909]"} hover:bg-[#f4d44d] hover:text-[#090909] ${LABEL}`}>
+          How we work
+        </Link>
+      </div>
     </div>
   );
 }
@@ -43,8 +48,6 @@ function Cta({ on, founding }: { on: "ink" | "cream"; founding: boolean }) {
   );
 }
 
-// ── 1 · Morning, flag at the end of the path ───────────────────────────────────────────────
-
 function Morning({ founding }: { founding: boolean }) {
   return (
     <section className="bg-[#eceae3] pt-16 text-[#090909] md:pt-24" aria-labelledby="closing-note">
@@ -57,24 +60,7 @@ function Morning({ founding }: { founding: boolean }) {
   );
 }
 
-// ── 2 · Night, the robot walks on ──────────────────────────────────────────────────────────
-
-function Night({ founding }: { founding: boolean }) {
-  return (
-    <section className="bg-[#090909] pt-16 text-[#eceae3] md:pt-24" aria-labelledby="closing-note">
-      <div className={WRAP}>
-        <Cta on="ink" founding={founding} />
-        <div className="mt-16 border-t-2 border-[#eceae3] pt-10"><Note on="ink" /></div>
-      </div>
-      <TrailScene loop stars={70} relief={0.6} className="mt-14 h-[180px] md:h-[220px]" />
-    </section>
-  );
-}
-
-const LOOKS = [Morning, Night];
-
-/** Candidates for the pricing page's last section, chosen with `n` from 1 to 2. */
-export function PricingClosing({ n, founding }: { n: number; founding: boolean }) {
-  const Look = LOOKS[n - 1] ?? Morning;
-  return <Look founding={founding} />;
+/** The pricing page's last section: the builder's note and one last call to start. */
+export function PricingClosing({ founding }: { founding: boolean }) {
+  return <Morning founding={founding} />;
 }

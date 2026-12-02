@@ -11,7 +11,6 @@ import { Closing, Eyebrow, Icon } from "@/components/marketing/feature/feature-p
 import { BODY, H2, H3, HERO, LABEL, primary, secondary } from "@/components/marketing/home/ui";
 import { Reveal } from "@/components/marketing/landing/reveal";
 import { useCalm } from "@/components/marketing/home/use-calm";
-import { DitherSeam } from "@/components/marketing/pricing/dither-seam";
 import { PathStrip } from "@/components/marketing/pricing/path-strip";
 import { UseCaseScene } from "@/components/marketing/use-case/use-case-scene";
 import { KINDS, busiestAreas, matches, newestPerArea, shipped, type Chapter, type Entry, type Filter } from "./changelog-data";
@@ -76,9 +75,21 @@ function Top({ chapters }: { chapters: readonly Chapter[] }) {
       <div className={`${WRAP} mt-10 md:mt-14`}>
         <div className="border-2 border-[#eceae3]">
           <UseCaseScene laying icons={newest.map((e) => e.icon)} hot={newest.length - 1} className="h-[212px] overflow-hidden md:h-[324px]" />
-          <p className="border-t-2 border-[#eceae3] px-5 py-3 text-[14px] text-[#eceae3]/70">
-            One stone for each part of Uncoil that changed lately. The yellow one is the newest: <Prose text={newest[newest.length - 1]?.lead ?? ""} />
-          </p>
+          {/* One label under each stone: which part of Uncoil it is, and what changed there. */}
+          <ol className="grid border-t-2 border-[#eceae3]" style={{ gridTemplateColumns: `repeat(${newest.length}, minmax(0, 1fr))` }}>
+            {newest.map((e, i) => {
+              const last = i === newest.length - 1;
+              return (
+                <li key={e.id} className={`px-1 py-3 text-center md:px-4 md:py-4 ${i > 0 ? "border-l-2 border-[#eceae3]" : ""} ${last ? "bg-[#f4d44d] text-[#090909]" : ""}`}>
+                  <p className={`[overflow-wrap:anywhere] ${LABEL} max-md:text-[8px] max-md:tracking-[0.04em]`}>{e.area}</p>
+                  <p className={`mt-2 line-clamp-3 text-[13px] leading-5 max-lg:hidden ${last ? "" : "text-[#eceae3]/70"}`}>
+                    <Prose text={e.lead} />
+                  </p>
+                </li>
+              );
+            })}
+          </ol>
+          <p className="border-t-2 border-[#eceae3] px-5 py-3 text-[14px] text-[#eceae3]/70">The six parts of Uncoil that changed most recently, oldest to newest. The yellow one is the latest change.</p>
         </div>
       </div>
     </header>
@@ -346,7 +357,7 @@ export function ChangelogPage({ chapters }: { chapters: readonly Chapter[] }) {
       <Areas chapters={chapters} onPick={pick} />
       <Log chapters={chapters} filter={filter} setFilter={setFilter} />
       <KeepUp />
-      <DitherSeam from="ink" to="cream" />
+      <div className="h-10 bg-[#eceae3] md:h-14" aria-hidden="true" />
       <Closing
         line="Ship with eyes open."
         label="More to read"

@@ -9,7 +9,7 @@ import { useCalm } from "@/components/marketing/home/use-calm";
 import { useGridCanvas } from "@/components/marketing/home/use-grid";
 import { Plus } from "lucide-react";
 import { getCopy } from "@/lib/i18n";
-import { pricingFaqEntries } from "@/lib/pricing-faq";
+import { pricingPageFaqEntries } from "@/lib/pricing-faq";
 import { BODY, H2, LABEL } from "@/components/marketing/home/ui";
 
 type PricingCopy = ReturnType<typeof getCopy>["pricing"];
@@ -18,12 +18,9 @@ type Entry = readonly [string, string];
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-[#090909]";
 
-/** Questions the sections above already answer: spans, setup, leaving, and the old calculator. */
-const ANSWERED_ABOVE = new Set(["What is a span?", "What can I send traces from?", "Can I change or cancel later?", "How many spans will I use?", "How many people can join a project?"]);
-
 /** The questions left for the FAQ once the page above has done its work. */
 export function remainingQuestions(t: PricingCopy, founding: boolean): Entry[] {
-  return pricingFaqEntries(t, founding).filter(([q]) => !ANSWERED_ABOVE.has(q));
+  return pricingPageFaqEntries(t, founding);
 }
 
 /** The three a buyer asks first; they lead every look. */

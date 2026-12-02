@@ -20,6 +20,13 @@ import { PricingQuestions, remainingQuestions } from "./pricing-questions";
 const t = getCopy("en").pricing;
 
 describe("pricing page server sections", () => {
+  it("ends the page on the builder's note and a free start, without the old calculator", () => {
+    const html = renderToStaticMarkup(createElement(PricingPage));
+    expect(html).not.toContain('for="runs-per-month"');
+    expect(html.indexOf("Why it costs what it costs")).toBeGreaterThan(html.indexOf("Ask before you pay."));
+    expect(html).toContain("hello@uncoil.dev");
+  });
+
   it("shows the live demo dashboard right after the plans", () => {
     const html = renderToStaticMarkup(createElement(PricingPage));
     expect(html).toMatch(/<iframe[^>]+src="\/demo\/project\/tracing"/);
@@ -62,12 +69,6 @@ describe("pricing page server sections", () => {
 
   it("keeps the demo's sign-up buttons for visitors on the demo itself", () => {
     expect(renderToStaticMarkup(createElement(DemoCta, null, "Start Pro"))).toBe("Start Pro");
-  });
-
-  it("opens the calculator on the exact default estimate of 8,000 runs", () => {
-    const html = renderToStaticMarkup(createElement(PricingPage));
-    expect(html).toMatch(/<output for="runs-per-month"[^>]*>8,000<\/output>/);
-    expect(html).toContain("64k");
   });
 
   it("renders every FAQ question, adding the founding question only when the offer runs", () => {

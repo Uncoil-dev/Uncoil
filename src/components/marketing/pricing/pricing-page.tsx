@@ -11,6 +11,7 @@ import { pricingCheckoutHref, type BillingInterval } from "@/lib/billing-links";
 import { formatPrice, monthlyPrice, planForSpans, plans, type Plan } from "@/lib/pricing-plans";
 import { trialLine } from "@/lib/checkout-trial";
 import { getCopy, type Locale } from "@/lib/i18n";
+import { PricingTop } from "./pricing-tops";
 
 type PricingCopy = ReturnType<typeof getCopy>["pricing"];
 
@@ -370,9 +371,15 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
   const [estimate, setEstimate] = useState<EstimateState | null>(null);
   const recommended = estimate ? planForSpans(estimateSpans(estimate))?.id ?? null : null;
   const contact = "/contact";
+  const [variant, setVariant] = useState(0);
+  useEffect(() => {
+    const id = window.setTimeout(() => setVariant(Number(new URLSearchParams(window.location.search).get("v")) || 0), 0);
+    return () => window.clearTimeout(id);
+  }, []);
 
   return (
     <div className="overflow-x-clip bg-[#090909]">
+      {variant > 0 ? <PricingTop variant={variant} interval={interval} onInterval={setInterval} t={t} founding={founding} /> : <>
       <PageHeader eyebrow={t.eyebrow} title={t.title} lede={t.lede} image="/images/landing/pricing-stairs.png">
         <BillingToggle interval={interval} onChange={setInterval} dark t={t} />
       </PageHeader>
@@ -408,6 +415,8 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
           <p className="mt-6 font-mono text-[10px] uppercase tracking-[0.12em] text-black/55">{t.noCard}</p>
         </div>
       </section>
+
+      </>}
 
       <Suspense>
         <Calculator value={estimate ?? { runs: 8000, steps: 8 }} onChange={setEstimate} interval={interval} locale={locale} t={t} />

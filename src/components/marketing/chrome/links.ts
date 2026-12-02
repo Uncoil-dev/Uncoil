@@ -18,3 +18,7 @@ export const FINE_PRINT = [
   ["Cookies", "/cookie-policy"],
   ["Status", "/status"],
 ] as const;
+
+// Google's own deeplink for adding a site to a reader's Google favorites. A plain link, so the
+// footer loads no Google script.
+export const GOOGLE_FAVORITES_URL = "https://www.google.com/preferences/favorites?q=uncoil.dev";

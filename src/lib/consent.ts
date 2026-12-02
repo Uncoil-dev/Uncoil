@@ -1,12 +1,8 @@
 export const CONSENT_VERSION = "2026-09-02";
 export type ConsentState = { version: string; analytics: boolean; marketing: boolean };
 export const CONSENT_KEY = "uncoil.consent";
-// Analytics is enabled by default; marketing remains opt-in. Users can reject analytics from the banner.
-export const defaultConsent: ConsentState = { version: CONSENT_VERSION, analytics: true, marketing: false };
-
-// A page shown inside another page (the demo inside /pricing) shows no banner of its own, so it never
-// gets an answer; it stays necessary-only until the visitor chooses on the site itself.
-const framedConsent: ConsentState = { ...defaultConsent, analytics: false };
+// Analytics and marketing are opt-in: nothing optional runs until the visitor accepts in the consent banner.
+export const defaultConsent: ConsentState = { version: CONSENT_VERSION, analytics: false, marketing: false };
 
 export const CONSENT_EVENT = "uncoil:consent" as const;
 export type ConsentEvent = CustomEvent<ConsentState>;
@@ -25,7 +21,7 @@ export function readConsent(): ConsentState {
   if (typeof window === "undefined") return defaultConsent;
   try {
     const parsed = JSON.parse(window.localStorage.getItem(CONSENT_KEY) || "null") as Partial<ConsentState> | null;
-    if (!parsed || parsed.version !== CONSENT_VERSION) return window.self === window.top ? defaultConsent : framedConsent;
+    if (!parsed || parsed.version !== CONSENT_VERSION) return defaultConsent;
     return { version: CONSENT_VERSION, analytics: parsed.analytics === true, marketing: parsed.marketing === true };
   } catch { return defaultConsent; }
 }

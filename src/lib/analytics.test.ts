@@ -31,16 +31,16 @@ test("does nothing when window is unavailable", () => {
   expect(calls).toEqual([]);
 });
 
-test("captures with default consent when nothing is stored", () => {
+test("skips capture when the visitor has not chosen yet", () => {
   const calls = stubCapture();
   installWindow(null);
   captureAnalytics("page_view", { path: "/pricing" });
-  expect(calls).toEqual([["page_view", { path: "/pricing" }]]);
+  expect(calls).toEqual([]);
 });
 
 test("passes event name through and leaves properties undefined when omitted", () => {
   const calls = stubCapture();
-  installWindow(null);
+  installWindow(JSON.stringify({ version: CONSENT_VERSION, analytics: true, marketing: false }));
   captureAnalytics("cta_click");
   expect(calls.length).toBe(1);
   expect(calls[0][0]).toBe("cta_click");
@@ -61,9 +61,9 @@ test("captures when analytics consent is granted", () => {
   expect(calls.length).toBe(1);
 });
 
-test("malformed stored consent falls back to the default", () => {
+test("malformed stored consent falls back to the opt-in default", () => {
   const calls = stubCapture();
   installWindow("not-json");
   captureAnalytics("page_view");
-  expect(calls.length).toBe(1);
+  expect(calls.length).toBe(0);
 });

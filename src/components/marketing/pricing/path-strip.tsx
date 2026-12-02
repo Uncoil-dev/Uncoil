@@ -77,7 +77,6 @@ export function PathStrip({ stops, wait = 1.6, morning = false, carry = false, o
       const gy = px.h - 3;
       px.clear(INK);
       px.rect(0, gy, px.w, 1, CREAM);
-      px.dither(0, gy + 1, px.w, 2, 0.15, CREAM);
       stops.forEach((s, i) => {
         const cx = Math.round(s * px.w);
         const solid = i <= reached;

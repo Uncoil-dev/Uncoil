@@ -5,89 +5,13 @@ import Link from "next/link";
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import { AnimatePresence, motion, useInView, useReducedMotion } from "framer-motion";
-import { PageHeader } from "@/components/marketing/page-header";
 import { Reveal } from "@/components/marketing/landing/reveal";
 import { pricingCheckoutHref, type BillingInterval } from "@/lib/billing-links";
 import { formatPrice, monthlyPrice, planForSpans, plans, type Plan } from "@/lib/pricing-plans";
-import { trialLine } from "@/lib/checkout-trial";
 import { getCopy, type Locale } from "@/lib/i18n";
 import { PricingTop } from "./pricing-tops";
 
 type PricingCopy = ReturnType<typeof getCopy>["pricing"];
-
-const CELLS = 24;
-
-/** Pixel meter: how much of the biggest plan's monthly span budget this plan covers (log scale). */
-function CapacityMeter({ limit, dark }: { limit: number; dark?: boolean }) {
-  const filled = Math.round((Math.log10(limit / 5_000) / Math.log10(2_000_000 / 5_000)) * CELLS);
-  return (
-    <div className="mt-6 flex gap-[2px]" aria-hidden="true">
-      {Array.from({ length: CELLS }, (_, i) => (
-        <span key={i} className={`h-3 flex-1 ${i < filled ? (dark ? "bg-[#f4d44d]" : "bg-black") : dark ? "bg-white/15" : "bg-black/15"}`} />
-      ))}
-    </div>
-  );
-}
-
-function BillingToggle({ interval, onChange, dark, t }: { interval: BillingInterval; onChange: (v: BillingInterval) => void; dark?: boolean; t: PricingCopy }) {
-  return (
-    <div className={`relative flex w-fit border-2 p-1 font-mono text-[10px] uppercase tracking-[0.12em] ${dark ? "border-white/40 text-white" : "border-black"}`}>
-      {(["monthly", "annual"] as const).map((value) => {
-        const on = value === interval;
-        return (
-          <button key={value} type="button" aria-pressed={on} onClick={() => onChange(value)} className={`relative z-10 min-h-11 px-5 ${on ? (dark ? "text-black" : "text-[#f4d44d]") : ""}`}>
-            {on && <motion.span layoutId={`billing-pill-${dark ? "d" : "l"}`} className={`absolute inset-0 -z-10 ${dark ? "bg-[#f4d44d]" : "bg-black"}`} transition={{ type: "spring", stiffness: 400, damping: 34 }} />}
-            {value === "monthly" ? t.monthly : t.annual}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function PlanCard({ plan, interval, featured, recommended, t }: { plan: Plan; interval: BillingInterval; featured: boolean; recommended: boolean; t: PricingCopy }) {
-  const reduce = useReducedMotion();
-  const label = formatPrice(monthlyPrice(plan, interval));
-  const muted = featured ? "text-white/55" : "text-black/55";
-  return (
-    <div className={`relative flex flex-col p-6 transition-colors ${featured ? "bg-black text-[#eceae3]" : "bg-[#eceae3] hover:bg-[#f4d44d]"} ${recommended ? "outline outline-4 -outline-offset-4 outline-[#f4d44d]" : ""}`}>
-      <div className="flex items-center justify-between">
-        <h3 className="font-pixel text-4xl tracking-[-0.06em]">{plan.name}</h3>
-        {featured && <span className="bg-[#f4d44d] px-2 py-1 font-mono text-[9px] uppercase tracking-[0.12em] text-black">{t.popular}</span>}
-      </div>
-      <p className={`mt-2 text-sm ${featured ? "text-white/65" : "text-black/65"}`}>{t.plans[plan.id].line}</p>
-      <div className="mt-5 flex h-20 items-end gap-2 overflow-hidden">
-        <AnimatePresence mode="popLayout" initial={false}>
-          <motion.span key={label} initial={reduce ? false : { y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -40, opacity: 0 }} className={`font-pixel text-7xl leading-none tracking-[-0.07em] ${featured ? "text-[#f4d44d]" : ""}`}>
-            {label}
-          </motion.span>
-        </AnimatePresence>
-        <span className={`pb-2 font-mono text-[10px] uppercase ${muted}`}>{t.perMonth}</span>
-      </div>
-      <p className={`mt-1 h-4 font-mono text-[9px] uppercase ${muted}`}>{interval === "annual" && plan.monthly ? t.perYearSave(formatPrice(monthlyPrice(plan, interval) * 12), formatPrice(plan.monthly * 12 - monthlyPrice(plan, interval) * 12)) : ""}</p>
-      <CapacityMeter limit={plan.spanLimit} dark={featured} />
-      <p className={`mt-2 font-mono text-[10px] uppercase tracking-[0.1em] ${muted}`}>{plan.spans} {t.spansPerMonth}</p>
-      <ul className="mt-5 grid gap-2 text-sm">
-        {[`${t.retentionCells[plan.id === "free" ? 0 : plan.id === "pro" ? 1 : 2]} ${t.retention}`, `${t.members(plan.members)} · ${t.projects(plan.projects)}`, ...t.plans[plan.id].features].map((f) => (
-          <li key={f} className="flex gap-2.5">
-            <span className={`mt-1.5 size-1.5 shrink-0 ${featured ? "bg-[#f4d44d]" : "bg-black"}`} />
-            {f}
-          </li>
-        ))}
-      </ul>
-      {recommended && <p className={`mt-6 font-mono text-[9px] uppercase tracking-[0.14em] ${featured ? "text-[#f4d44d]" : "text-black"}`}>◼ {t.fits}</p>}
-      {plan.id !== "free" && <p className={`mt-6 font-mono text-[10px] uppercase tracking-[0.1em] ${featured ? "text-[#f4d44d]" : "text-black"}`}>{trialLine()}</p>}
-      <Link
-        href={plan.id === "free" ? appHref("/sign-up") : appHref(pricingCheckoutHref(plan.id, interval))}
-        className={`mt-auto flex min-h-12 items-center justify-between px-4 font-mono text-[10px] uppercase tracking-[0.13em] ${featured ? "bg-[#f4d44d] text-black hover:bg-white" : "border-2 border-black hover:bg-black hover:text-white"}`}
-        style={{ marginTop: "1.75rem" }}
-      >
-        {plan.id === "free" ? t.startFree : t.getPlan(plan.name)}
-        <ArrowRight className="size-4" aria-hidden="true" />
-      </Link>
-    </div>
-  );
-}
 
 function format(n: number) {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace(/\.0$/, "")}m`;
@@ -339,28 +263,6 @@ function Compare({ interval, recommended, t }: { interval: BillingInterval; reco
   );
 }
 
-const foundingCopy: Record<Locale, { tag: string; line: string; cta: string }> = {
-  en: { tag: "Founding members", line: "The first 20 paying teams get 40% off, for as long as they stay.", cta: "Claim it on Pro or Team" },
-  de: { tag: "Gründungsmitglieder", line: "Die ersten 20 zahlenden Teams erhalten 40 % Rabatt, solange sie dabei bleiben.", cta: "Mit Pro oder Team sichern" },
-  no: { tag: "Grunnleggende medlemmer", line: "De første 20 betalende teamene får 40 % avslag så lenge de er med.", cta: "Ta det med Pro eller Team" },
-};
-
-/** Yellow strip above the plans while the founding-member coupon is live. */
-function FoundingStrip({ locale }: { locale: Locale }) {
-  const c = foundingCopy[locale] ?? foundingCopy.en;
-  return (
-    <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-2 border-black bg-[#f4d44d] px-5 py-4">
-      <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-black">
-        <span className="bg-black px-2 py-1 font-mono text-[9px] uppercase tracking-[0.14em] text-[#f4d44d]">{c.tag}</span>
-        {c.line}
-      </p>
-      <Link href="#plans" className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.13em] text-black underline underline-offset-4">
-        {c.cta} <ArrowRight className="size-3.5" aria-hidden="true" />
-      </Link>
-    </div>
-  );
-}
-
 /**
  * Interactive part of /pricing. Below-the-fold sections sit in their own Suspense boundaries so React hydrates them
  * in separate, interruptible chunks after the header and plans, and `children` carries the server-rendered static sections.
@@ -370,53 +272,10 @@ export function PricingPage({ locale = "en", founding = false, children }: { loc
   const [interval, setInterval] = useState<BillingInterval>("monthly");
   const [estimate, setEstimate] = useState<EstimateState | null>(null);
   const recommended = estimate ? planForSpans(estimateSpans(estimate))?.id ?? null : null;
-  const contact = "/contact";
-  const [variant, setVariant] = useState(0);
-  useEffect(() => {
-    const id = window.setTimeout(() => setVariant(Number(new URLSearchParams(window.location.search).get("v")) || 0), 0);
-    return () => window.clearTimeout(id);
-  }, []);
 
   return (
     <div className="overflow-x-clip bg-[#090909]">
-      {variant > 0 ? <PricingTop variant={variant} interval={interval} onInterval={setInterval} t={t} founding={founding} /> : <>
-      <PageHeader eyebrow={t.eyebrow} title={t.title} lede={t.lede} image="/images/landing/pricing-stairs.png">
-        <BillingToggle interval={interval} onChange={setInterval} dark t={t} />
-      </PageHeader>
-
-      <section id="plans" className="bg-[#eceae3] px-5 py-10 text-black md:px-10 md:py-14">
-        <div className="mx-auto max-w-[1320px]">
-          {founding && <FoundingStrip locale={locale} />}
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/55">{interval === "annual" ? t.annualOn : t.annualOff}</p>
-            <BillingToggle interval={interval} onChange={setInterval} t={t} />
-          </div>
-          <div className="grid gap-[2px] border-2 border-black bg-black md:grid-cols-2 lg:grid-cols-4">
-            {plans.map((plan) => (
-              <PlanCard key={plan.id} plan={plan} interval={interval} featured={plan.id === "pro"} recommended={recommended === plan.id} t={t} />
-            ))}
-            <div className="flex flex-col bg-[#eceae3] p-6 transition-colors hover:bg-[#f4d44d]">
-              <h3 className="font-pixel text-4xl tracking-[-0.06em]">{t.enterprise.name}</h3>
-              <p className="mt-2 text-sm text-black/65">{t.enterprise.line}</p>
-              <div className="mt-5 flex h-20 items-end"><span className="font-pixel text-6xl leading-none tracking-[-0.07em]">{t.enterprise.price}</span></div>
-              <p className="mt-1 h-4" />
-              <div className="mt-6 flex gap-[2px]" aria-hidden="true">{Array.from({ length: CELLS }, (_, i) => <span key={i} className="h-3 flex-1 bg-black" />)}</div>
-              <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.1em] text-black/55">{t.enterprise.spans}</p>
-              <ul className="mt-5 grid gap-2 text-sm">
-                {t.enterprise.features.map((f) => (
-                  <li key={f} className="flex gap-2.5"><span className="mt-1.5 size-1.5 shrink-0 bg-black" />{f}</li>
-                ))}
-              </ul>
-              <Link href={contact} className="mt-auto flex min-h-12 items-center justify-between border-2 border-black px-4 font-mono text-[10px] uppercase tracking-[0.13em] hover:bg-black hover:text-white" style={{ marginTop: "1.75rem" }}>
-                {t.enterprise.cta} <ArrowRight className="size-4" aria-hidden="true" />
-              </Link>
-            </div>
-          </div>
-          <p className="mt-6 font-mono text-[10px] uppercase tracking-[0.12em] text-black/55">{t.noCard}</p>
-        </div>
-      </section>
-
-      </>}
+      <PricingTop interval={interval} onInterval={setInterval} t={t} founding={founding} recommended={recommended} />
 
       <Suspense>
         <Calculator value={estimate ?? { runs: 8000, steps: 8 }} onChange={setEstimate} interval={interval} locale={locale} t={t} />

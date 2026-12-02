@@ -56,13 +56,12 @@ describe("pricing page server sections", () => {
     expect(compare("Retention")).toEqual(rows.map((r) => `${r.retentionDays} days`));
   });
 
-  it("names every plan's price and a way in on each take of the page opening", () => {
-    for (const variant of [1, 2, 3, 4, 5]) {
-      const html = renderToStaticMarkup(createElement(PricingTop, { variant, interval: "annual", onInterval: () => {}, t, founding: true }));
-      for (const price of ["$0", "$15", "$31"]) expect(html, `take ${variant}`).toContain(price);
-      expect(html, `take ${variant}`).toContain("/sign-up");
-      expect(html, `take ${variant}`).toContain('href="/contact"');
-      expect(html, `take ${variant}`).toContain("Founding members");
-    }
+  it("opens with every plan's price and a way in, and the founding line only while the offer runs", () => {
+    const html = renderToStaticMarkup(createElement(PricingTop, { interval: "annual", onInterval: () => {}, t, founding: true }));
+    for (const price of ["$0", "$15", "$31"]) expect(html).toContain(price);
+    expect(html).toContain("/sign-up");
+    expect(html).toContain('href="/contact"');
+    expect(html).toContain("Founding members");
+    expect(renderToStaticMarkup(createElement(PricingTop, { interval: "monthly", onInterval: () => {}, t, founding: false }))).not.toContain("Founding members");
   });
 });

@@ -31,6 +31,12 @@ describe("pricing page server sections", () => {
     expect(html.indexOf("<iframe")).toBeGreaterThan(html.indexOf('id="plans"'));
   });
 
+  it("lets phone swipes over the demo scroll the page until the visitor taps into it", () => {
+    const html = renderToStaticMarkup(createElement(PricingPage));
+    expect(html).toMatch(/<iframe[^>]+class="[^"]*pointer-events-none md:pointer-events-auto/);
+    expect(html).toMatch(/<button[^>]+class="[^"]*md:hidden[^"]*"[^>]*><span[^>]*>Tap to try the demo/);
+  });
+
   it("compares bills for the same small-team traffic, marking unknown overage with a plus", () => {
     const html = renderToStaticMarkup(createElement(PricingVersus));
     for (const bill of ["$19", "$35", "$117+", "$79+"]) expect(html).toContain(bill);

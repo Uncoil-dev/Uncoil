@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { useMutation } from "convex/react";
 import { api } from "convex/_generated/api";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { captureAnalytics } from "@/lib/analytics";
@@ -130,8 +131,12 @@ export function ProjectStep() {
 
   if (!session) {
     return (
-      <div className="border border-black/15 bg-[#f3f2ed] px-4 py-3 font-mono text-[13px] text-black/55">
-        Sign in to create a project.
+      <div className="border border-black/15 bg-white px-5 py-5">
+        <p className="font-mono text-[13px] text-black/75">Sign in to create a project.</p>
+        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2">
+          <Link href={`/sign-in?redirect_url=${encodeURIComponent("/onboarding/project")}`} className="inline-flex min-h-11 items-center bg-[#090909] px-5 font-mono text-[11px] uppercase tracking-[0.12em] text-white transition-colors hover:bg-[#f4d44d] hover:text-black">Sign in</Link>
+          <Link href={`/sign-up?redirect_url=${encodeURIComponent("/onboarding/project")}`} className="inline-flex min-h-11 items-center font-mono text-[11px] uppercase tracking-[0.12em] text-black underline underline-offset-4 hover:no-underline">Create a free account</Link>
+        </div>
       </div>
     );
   }

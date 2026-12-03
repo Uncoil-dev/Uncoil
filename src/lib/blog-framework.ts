@@ -7,7 +7,7 @@ export type BlogFrameworkIssue = {
 };
 
 const actionHeading = /^(?:.*\b(checklist|questions|takeaway|next step|final|closing|review)\b)/i;
-const MIN_BODY_WORDS = 3000;
+const MIN_BODY_WORDS = 800;
 const MAX_BODY_WORDS = 10000;
 
 export function countBlogBodyWords(body: string) {

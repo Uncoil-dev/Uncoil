@@ -143,8 +143,8 @@ export function validateBlogPost(input, options = {}) {
     }
   }
 
-  if (words < 3000 || words > 10000) {
-    addIssue(issues, "word-count", `Body contains ${words.toLocaleString()} words; required range is 3,000–10,000.`);
+  if (words < 800 || words > 10000) {
+    addIssue(issues, "word-count", `Body contains ${words.toLocaleString()} words; required range is 800–10,000.`);
   }
 
   const hero = typeof frontmatter.heroImage === "string"

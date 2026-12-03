@@ -19,7 +19,7 @@ export default function DemoProjectLayout({ children }: { children: React.ReactN
           <Link href="/sign-up" className="flex items-center gap-2 border border-[#f4d44d] bg-[#090909] px-3 py-2 !text-[#f4d44d] hover:!bg-[#f4d44d] hover:!text-[#090909]">
             <span className="size-1.5 animate-pulse bg-[#5BE3A0]" aria-hidden="true" />Sample data · Start your own free →
           </Link>
-          <Link href={pricingCheckoutHref("pro", "monthly")} className="flex items-center gap-2 border border-[#f4d44d] bg-[#f4d44d] px-3 py-2 !text-[#090909] hover:!bg-white">
+          <Link href={pricingCheckoutHref("pro", "monthly")} className="flex items-center gap-2 border border-[#eceae3]/20 bg-[#090909] px-3 py-2 !text-[#eceae3] hover:!border-[#f4d44d] hover:!text-[#f4d44d]">
             Start Pro · $19 →
           </Link>
         </div>

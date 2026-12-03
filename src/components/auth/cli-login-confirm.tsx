@@ -3,28 +3,15 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { ArrowRight } from "lucide-react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-import { canApproveTerminalLogin } from "@/lib/cli-login-selection";
+import { approvalErrorMessage, canApproveTerminalLogin } from "@/lib/cli-login-selection";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 
 const NEW_PROJECT = "new";
-
-function approvalErrorMessage(error: unknown) {
-  const text = error instanceof Error ? error.message.toLowerCase() : "";
-  if (text.includes("expired")) return "This code has expired. Run the command in your terminal again.";
-  if (text.includes("already used")) return "This code was already used. Run the command in your terminal again for a fresh code.";
-  if (text.includes("replace_confirm_required")) return "This project needs confirmation before its API key can be replaced. Select it again and confirm the replacement.";
-  if (text.includes("not authenticated")) return "Your sign-in session expired. Sign in again, then reopen the terminal link.";
-  if (text.includes("access denied") || text.includes("admin access required")) {
-    return "Your account cannot manage this project. Choose a project you administer, or create a new one.";
-  }
-  if (text.includes("too many")) return "Too many connection attempts. Wait a few minutes, then run the login command again.";
-  return "We could not connect this terminal. Check your connection and project access, then try again with a fresh code.";
-}
 
 /** The browser half of `npx @uncoil.dev/sdk login`: confirm the code, pick a project, send the key to the terminal. */
 export function CliLoginConfirm() {
@@ -33,7 +20,7 @@ export function CliLoginConfirm() {
   const signedIn = auth.status === "authenticated";
   const request = useQuery(api.deviceLogins.lookup, signedIn && code ? { userCode: code } : "skip");
   const projects = useQuery(api.projects.getProjectsByUserOrOrg, signedIn ? {} : "skip");
-  const approve = useMutation(api.deviceLogins.approve);
+  const approve = useAction(api.deviceLogins.approve);
   const deny = useMutation(api.deviceLogins.deny);
 
   const [choice, setChoice] = useState<string | null>(null);

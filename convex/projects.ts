@@ -20,6 +20,11 @@ function apiKeyPrefix() {
   return `uncoil_sk_live_${deploymentRegion()}_`;
 }
 
+/** A fresh plaintext API key. Exported so terminal sign-in can make the key in an action, where encrypting it is allowed. */
+export function newPlaintextApiKey() {
+  return `${apiKeyPrefix()}${randomHex(16)}`;
+}
+
 function getHmacSecret() {
   const secret = (process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET);
   if (!secret) {
@@ -370,6 +375,7 @@ export async function insertProjectWithKey(
   identity: KeyIdentity,
   name: string,
   onboardingStep?: "api-key",
+  presetApiKey?: string,
 ) {
   // A confirmed email comes before the first key, so throwaway sign-ups cannot send data.
   if (identity.email) {
@@ -391,7 +397,7 @@ export async function insertProjectWithKey(
   const clerkOrgId = getOrgId(identity);
   const slug = `${projectSlugBase(name)}-${randomHex(3)}`;
   const prefix = apiKeyPrefix();
-  const plaintextApiKey = `${prefix}${randomHex(16)}`;
+  const plaintextApiKey = presetApiKey ?? `${prefix}${randomHex(16)}`;
   const apiKeyHash = await hmacSha256(plaintextApiKey);
   const now = Date.now();
 
@@ -424,9 +430,10 @@ export async function rotateProjectKey(
   project: Doc<"projects">,
   identity: KeyIdentity,
   summary = "Project API key rotated",
+  presetApiKey?: string,
 ) {
   const prefix = apiKeyPrefix();
-  const plaintextApiKey = `${prefix}${randomHex(16)}`;
+  const plaintextApiKey = presetApiKey ?? `${prefix}${randomHex(16)}`;
   const apiKeyHash = await hmacSha256(plaintextApiKey);
   const now = Date.now();
 

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
 import { api } from "convex/_generated/api";
-import { Button } from "@/components/ui/button";
+import { Button, card, eyebrow } from "@/components/dashboard/settings-kit";
 import { SampleProjectCard } from "@/components/dashboard/sample-project-card";
 import { setOneTimeApiKey } from "@/lib/onboarding-client-state";
 
@@ -46,29 +46,29 @@ export function NoProjectStart() {
   }
 
   return (
-    <main className="mx-auto flex min-h-[70svh] w-full max-w-3xl flex-col justify-center px-4 py-12" data-testid="no-project-start">
-      <div className="border border-black bg-[#090909] p-8 text-[#eceae3] md:p-12">
-        <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#f4d44d]">Welcome to Uncoil</p>
-        <h1 className="mt-3 font-mono text-3xl normal-case tracking-normal md:text-4xl">See what your AI agent really did.</h1>
-        <p className="mt-4 max-w-xl font-sans text-sm leading-6 text-[#eceae3]/70">
-          Start with a project. It takes one click, and you can rename it any time.
+    <main className="mx-auto flex min-h-[70svh] w-full max-w-3xl flex-col justify-center px-4 py-10" data-testid="no-project-start">
+      <div className={`${card} p-6 md:p-10`}>
+        <p className={`${eyebrow} !text-[#F4D44D]`}>Welcome to Uncoil</p>
+        <h1 className="mt-3 font-pixel text-3xl normal-case tracking-[-0.04em] text-[#E6E9EE] md:text-4xl">See what your AI agent really did.</h1>
+        <p className="mt-4 max-w-xl font-sans text-[13px] leading-6 text-[#8B93A1]">
+          Create a project to get an API key. Next you copy the key, add two lines of code, and your first run appears here.
         </p>
-        <div className="mt-8 flex flex-wrap items-center gap-4">
-          <Button type="button" onClick={create} disabled={busy} className="h-12 bg-[#f4d44d] px-6 uppercase text-[#090909] hover:bg-[#fff4b5]">
+        <div className="mt-7 flex flex-wrap items-center gap-4">
+          <Button tone="primary" onClick={create} disabled={busy} className="h-11 px-6 text-[11px]">
             {busy ? "Creating..." : "Create my project →"}
           </Button>
-          <Link href="/onboarding/project" className="font-mono text-[11px] text-[#eceae3]/60 underline-offset-4 hover:text-[#eceae3] hover:underline">
+          <Link href="/onboarding/project" className="font-mono text-[11px] text-[#8B93A1] underline-offset-4 hover:text-[#E6E9EE] hover:underline">
             I want to pick a name
           </Link>
         </div>
-        {error ? <p role="alert" className="mt-4 text-sm text-[#ff8a8a]">{error}</p> : null}
+        {error ? <p role="alert" className="mt-4 text-[13px] text-[#FF8A8A]">{error}</p> : null}
       </div>
-      <ol className="mt-4 grid gap-px border border-black/15 bg-black/15 md:grid-cols-3">
+      <ol className="mt-4 grid gap-px border border-[#262C35] bg-[#262C35] md:grid-cols-3">
         {STEPS.map(([n, title, body]) => (
-          <li key={n} className="bg-white p-5">
-            <span className="font-mono text-[11px] text-black/50">{n}</span>
-            <p className="mt-2 font-mono text-sm text-black">{title}</p>
-            <p className="mt-1 font-sans text-xs leading-5 text-black/60">{body}</p>
+          <li key={n} className="bg-[#0E1115] p-5">
+            <span className="font-mono text-[11px] text-[#F4D44D]">{n}</span>
+            <p className="mt-2 font-mono text-[13px] text-[#E6E9EE]">{title}</p>
+            <p className="mt-1 font-sans text-xs leading-5 text-[#8B93A1]">{body}</p>
           </li>
         ))}
       </ol>

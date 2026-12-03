@@ -3,6 +3,7 @@ import { Activity, BellRing, DatabaseZap, RadioTower } from "lucide-react";
 import { getStatusRegionSummary } from "@/lib/regions";
 import { RegionalStatusBoard } from "@/components/status/regional-status-board";
 import { PageHeader } from "@/components/marketing/page-header";
+import { RegionTowerScene } from "@/components/marketing/reference/scenes";
 import { Reveal } from "@/components/marketing/landing/reveal";
 import { ClosingBand, CreamBand, Eyebrow, HeaderAction, SectionTitle , StatStrip } from "@/components/marketing/company/blocks";
 
@@ -30,6 +31,7 @@ export default function StatusPage() {
         title="Status, earned by evidence."
         lede="A direct view of the surfaces needed to ingest, inspect and act on agent telemetry. Automated uptime history is not public yet, so support stays the honest source of truth."
         image="/images/company/status-pulse.png"
+        scene={<RegionTowerScene />}
       >
         <HeaderAction href="mailto:hello@uncoil.dev?subject=Service%20incident">Report an incident</HeaderAction>
         <HeaderAction href="/security" kind="secondary">How we handle incidents</HeaderAction>

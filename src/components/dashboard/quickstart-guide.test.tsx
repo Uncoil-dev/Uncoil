@@ -64,3 +64,16 @@ describe("quickstart copy", () => {
     expect(html).not.toContain("Copied");
   });
 });
+
+describe("quickstart progress counter", () => {
+  it("shows one sub-step label instead of a second step counter when embedded in onboarding", () => {
+    runIds.current = [];
+    const standalone = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
+    const embedded = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1", embedded: true }));
+    expect(standalone).toContain("Setup · step 1 of 4");
+    expect(standalone).toContain(">01<");
+    expect(embedded).not.toContain("Setup · step");
+    expect(embedded).not.toContain(">01<");
+    expect(embedded).toContain("Part 1 of 4 · ");
+  });
+});

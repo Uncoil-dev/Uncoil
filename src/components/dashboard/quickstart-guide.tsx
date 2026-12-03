@@ -139,7 +139,7 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
     <div className={embedded ? "w-full" : "mx-auto w-full max-w-[920px] px-4 pb-24 pt-8 lg:px-6"}>
       {/* Progress */}
       <div className={`mb-3 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.18em] ${embedded ? "text-[#090909]/70" : "text-[#8a8a84]"}`}>
-        <span>Setup · step {Math.min(step + 1, steps.length)} of {steps.length}</span>
+        <span>{embedded ? `Part ${Math.min(step + 1, steps.length)} of ${steps.length} · ${info.label}` : `Setup · step ${Math.min(step + 1, steps.length)} of ${steps.length}`}</span>
         <span>{arrived ? "Connected" : "About 2 minutes"}</span>
       </div>
       <ol className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${steps.length}, 1fr)` }} aria-label="Setup progress">
@@ -162,8 +162,8 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
         ) : null}
         <motion.div key={`${current}-${mode}`} initial={reduce ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28 }} className="relative flex min-h-[520px] flex-col p-6 md:p-10">
           <div className="flex-1">
-            <span className="font-pixel text-[72px] leading-none tracking-[-0.06em] text-[#f4d44d]">{String(step + 1).padStart(2, "0")}</span>
-            <h2 className="mt-4 font-pixel text-[clamp(2rem,4vw,3.25rem)] leading-[0.95] tracking-[-0.06em] text-[#f4f3ee]">{info.title}</h2>
+            {embedded ? null : <span className="block font-pixel text-[72px] leading-none tracking-[-0.06em] text-[#f4d44d]">{String(step + 1).padStart(2, "0")}</span>}
+            <h2 className={`${embedded ? "" : "mt-4 "}font-pixel text-[clamp(2rem,4vw,3.25rem)] leading-[0.95] tracking-[-0.06em] text-[#f4f3ee]`}>{info.title}</h2>
             <p className="mt-4 max-w-[52ch] font-sans text-[15px] leading-relaxed text-[#9b9b95]">{current === "key" && !apiKey ? NO_KEY_HINT : info.hint}</p>
 
             <div className="mt-8">

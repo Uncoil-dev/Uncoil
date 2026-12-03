@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ReceiptScene } from "./checkout-shell";
 
 describe("ReceiptScene", () => {
-  it("prints the plan name, its lines and the total, and names every part in text", () => {
+  it("prints the plan name, its lines and the total, and labels the figure", () => {
     const html = renderToStaticMarkup(
       <ReceiptScene label="Your order · Pro" heading="Pro" rows={[{ text: "500k spans / month" }, { text: "Make your login", state: "next" }]} totalLabel="Per month" total="$19" caption="Receipt preview for the Pro plan." />,
     );
@@ -12,6 +12,6 @@ describe("ReceiptScene", () => {
     expect(html).toContain("$19");
     expect(html).toContain("Per month");
     expect(html).toContain("Next");
-    expect(html).toContain("Cream paper: your receipt");
+    expect(html).toContain('aria-label="Receipt preview for the Pro plan."');
   });
 });

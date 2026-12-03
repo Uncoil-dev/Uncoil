@@ -33,7 +33,7 @@ export function TrustRow() {
 
 export type ReceiptRow = { text: string; state?: "done" | "next" | "later" };
 
-/** Labelled pixel scene for the dark column: a paper receipt coming out of a printer slot. Each part is named in text. */
+/** Receipt scene for the dark column: a paper receipt coming out of a printer slot, listing the order. */
 export function ReceiptScene({ label, heading, rows, totalLabel, total, caption }: { label: string; heading: string; rows: ReceiptRow[]; totalLabel: string; total: string; caption: string }) {
   return (
     <figure className="w-full max-w-sm" aria-label={caption}>
@@ -57,7 +57,6 @@ export function ReceiptScene({ label, heading, rows, totalLabel, total, caption 
           </div>
         </div>
       </div>
-      <figcaption className="mt-4 font-mono text-[10px] uppercase leading-4 tracking-[0.12em] text-white/60">Black bar: the printer slot. Cream paper: your receipt.</figcaption>
     </figure>
   );
 }

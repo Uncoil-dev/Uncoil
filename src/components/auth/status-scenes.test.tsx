@@ -19,19 +19,28 @@ describe("status scene beats", () => {
   it("opens the lock only on the reset page, and holds the finished state under reduced motion", () => {
     expect(recoveryBeat(4, false, true).open).toBe(true);
     expect(recoveryBeat(4, false, false).open).toBe(false);
-    expect(recoveryBeat(0, true, true)).toEqual({ key: 0.88, open: true });
+    expect(recoveryBeat(0, true, true)).toEqual({ key: 0.88, open: true, mail: 1 });
     expect(recoveryBeat(0, true, false).open).toBe(false);
   });
 
-  it("seats the invited person once the envelope has arrived, and loops", () => {
-    expect(inviteBeat(1, false).seated).toBe(false);
-    expect(inviteBeat(4, false)).toEqual({ envelope: 1, seated: true });
+  it("sends the invited person from the door once the envelope has arrived, seats them, and loops", () => {
+    expect(inviteBeat(1, false)).toMatchObject({ walker: 0, seated: false });
+    expect(inviteBeat(3.5, false).walker).toBeGreaterThan(0);
+    expect(inviteBeat(3.5, false).seated).toBe(false);
+    expect(inviteBeat(5.5, false)).toMatchObject({ envelope: 1, walker: 1, seated: true });
     expect(inviteBeat(7.5, false).seated).toBe(false);
-    expect(inviteBeat(0, true)).toEqual({ envelope: 1, seated: true });
+    expect(inviteBeat(0, true)).toEqual({ envelope: 1, walker: 0.5, seated: false });
+  });
+
+  it("flies the reset email into the inbox before the key leaves it, on the request page only", () => {
+    expect(recoveryBeat(0.9, false, false).mail).toBeLessThan(1);
+    expect(recoveryBeat(1, false, false).key).toBe(0);
+    expect(recoveryBeat(0.5, false, true)).toMatchObject({ mail: 1 });
+    expect(recoveryBeat(0.5, false, true).key).toBeGreaterThan(0);
   });
 
   it("keeps the link broken at every moment", () => {
     for (const t of [0, 1.3, 2.9, 5]) expect(linkErrorBeat(t, false).gap).toBeGreaterThanOrEqual(3);
-    expect(linkErrorBeat(0, true)).toEqual({ gap: 4, spark: true });
+    expect(linkErrorBeat(0, true)).toEqual({ gap: 4, walk: 0 });
   });
 });

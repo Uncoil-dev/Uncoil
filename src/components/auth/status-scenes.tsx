@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { CREAM, INK, YELLOW, type Px } from "@/components/marketing/home/pixels";
+import { CREAM, INK, LEGS, ROBOT_TOP, YELLOW, type Px } from "@/components/marketing/home/pixels";
 import { useCalm } from "@/components/marketing/home/use-calm";
 import { useGridCanvas, type Frame } from "@/components/marketing/home/use-grid";
 
@@ -42,26 +42,27 @@ export const LINK_ERROR_CAPTIONS: Caption = {
   right: ["Your account", "Untouched"],
 };
 
-/** The key's position along the line (0 to 1) and whether the lock is open. */
+/** The key's position along the line (0 to 1), whether the lock is open, and how far the reset email has flown into the inbox (request page only). */
 export function recoveryBeat(seconds: number, still: boolean, unlocks: boolean) {
-  if (still) return { key: unlocks ? 0.88 : 0.5, open: unlocks };
+  if (still) return { key: unlocks ? 0.88 : 0.5, open: unlocks, mail: 1 };
   const t = seconds % LOOP;
-  const key = ease(clamp(t / 2.8)) * 0.88;
-  return { key, open: unlocks && t >= 3.2 && t < 6.4 };
+  const mail = unlocks ? 1 : ease(clamp(t / 1.8));
+  const key = ease(clamp((t - (unlocks ? 0 : 2)) / 2.8)) * 0.88;
+  return { key, open: unlocks && t >= 3.2 && t < 6.4, mail };
 }
 
-/** The envelope's position (0 to 1) and whether the empty seat has been taken. */
+/** The envelope's position (0 to 1), how far the invited person has walked from the door to the empty seat (0 to 1), and whether the seat is taken. */
 export function inviteBeat(seconds: number, still: boolean) {
-  if (still) return { envelope: 1, seated: true };
+  if (still) return { envelope: 1, walker: 0.5, seated: false };
   const t = seconds % LOOP;
-  return { envelope: ease(clamp(t / 2.6)), seated: t >= 3 && t < 6.4 };
+  return { envelope: ease(clamp(t / 2.2)), walker: clamp((t - 2.4) / 2.6), seated: t >= 5 && t < 6.6 };
 }
 
-/** How far apart the two link halves sit, and whether the spark in the gap is lit. */
+/** How far apart the two link halves sit, and which walking pose the repair robot is in. */
 export function linkErrorBeat(seconds: number, still: boolean) {
-  if (still) return { gap: 4, spark: true };
+  if (still) return { gap: 4, walk: 0 };
   const wave = Math.sin(seconds * 1.6);
-  return { gap: 4 + Math.round(wave), spark: Math.sin(seconds * 6) > 0.2 };
+  return { gap: 4 + Math.round(wave), walk: Math.floor(seconds * 4) % 4 };
 }
 
 function frame(px: Px, x0: number, y0: number, x1: number, y1: number, color: number) {
@@ -72,21 +73,12 @@ function frame(px: Px, x0: number, y0: number, x1: number, y1: number, color: nu
   px.rect(x1 - 1, y0, 1, y1 - y0, color);
 }
 
-function stars(px: Px, seconds: number, still: boolean) {
-  px.clear(INK);
-  for (let i = 0; i < 24; i++) {
-    const sx = (i * 47 + 11) % px.w;
-    const sy = (i * 31 + 5) % Math.max(1, Math.round(px.h * 0.45));
-    if (still || Math.sin(seconds * 1.1 + i * 2) > -0.2) px.set(sx, sy, i % 6 === 0 ? YELLOW : CREAM);
-  }
-}
-
 function dotted(px: Px, x0: number, x1: number, y: number) {
   for (let x = x0; x < x1; x += 3) px.set(x, y, CREAM);
 }
 
 const KEY = [".YYY......", "Y...Y.....", "Y...YYYYYY", "Y...Y..Y.Y", ".YYY......"];
-const ENVELOPE = ["CC........CC", "CCC......CCC", "C.C......C.C", "C..C....C..C", "C...CCCC...C", "C..........C", "CCCCCCCCCCCC"];
+const ENVELOPE = ["CCCCCCCCCCCC", "CC........CC", "C.C......C.C", "C..C....C..C", "C...C..C...C", "C....CC....C", "C..........C", "CCCCCCCCCCCC"];
 
 function SceneFigure({ draw, still, captions }: { draw: (f: Frame) => void; still: boolean; captions: Caption }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -127,7 +119,7 @@ export function RecoveryScene({ stage }: { stage: "request" | "reset" }) {
       captions={RECOVERY_CAPTIONS[stage]}
       draw={({ px, seconds }) => {
         const { w: W, h: H } = px;
-        stars(px, seconds, still);
+        px.clear(INK);
         const beat = recoveryBeat(seconds, still, unlocks);
         const ly = Math.round(H * 0.5);
         const [bx0, bx1] = [Math.round(W * 0.7), Math.round(W * 0.9)];
@@ -148,8 +140,13 @@ export function RecoveryScene({ stage }: { stage: "request" | "reset" }) {
         const x1 = bx0 - 3;
         dotted(px, x0, x1, ly + 5);
         px.sprite(KEY, Math.round(x0 + (x1 - x0 - 10) * (beat.key / 0.88)), ly + 3, { Y: YELLOW });
-        // The inbox: a small envelope outline the key leaves from.
-        frame(px, Math.round(W * 0.03), ly, Math.round(W * 0.1), ly + 10, CREAM);
+        // The inbox: a small tray. On the request page the reset email flies into it before the key sets off.
+        const [ix, iy] = [Math.round(W * 0.03), ly];
+        frame(px, ix, iy, ix + 9, iy + 10, CREAM);
+        if (!unlocks) {
+          // It lands on the path just right of the inbox and stays there while the key goes by.
+          px.sprite(ENVELOPE, Math.round(ix + 13 + 40 * (1 - beat.mail)), Math.round(iy - 7 - 12 * (1 - beat.mail)), { C: CREAM });
+        }
       }}
     />
   );
@@ -164,7 +161,7 @@ export function InviteScene() {
       captions={INVITE_CAPTIONS}
       draw={({ px, seconds }) => {
         const { w: W, h: H } = px;
-        stars(px, seconds, still);
+        px.clear(INK);
         const beat = inviteBeat(seconds, still);
         const ty = Math.round(H * 0.58);
         const [tx0, tx1] = [Math.round(W * 0.58), Math.round(W * 0.96)];
@@ -189,8 +186,20 @@ export function InviteScene() {
         const [ex0, ex1] = [Math.round(W * 0.04), tx0 - 16];
         dotted(px, ex0, ex1 + 12, ey + 4);
         const ex = Math.round(ex0 + (ex1 - ex0) * beat.envelope);
-        px.sprite(ENVELOPE, ex, ey - 3, { C: CREAM });
-        px.rect(ex + 5, ey, 2, 2, YELLOW);
+        if (beat.walker === 0) px.sprite(ENVELOPE, ex, ey - 3, { C: CREAM });
+        // The door at the far end opens once the invitation lands; the invited person walks from it to the empty seat.
+        const floor = ty + 11;
+        const dx = Math.round(W * 0.04);
+        frame(px, dx, floor - 19, dx + 12, floor, CREAM);
+        if (beat.walker === 0) px.rect(dx + 1, floor - 18, 10, 18, CREAM);
+        else for (let j = 0; j < 18; j++) px.rect(dx + 1, floor - 18 + j, 4 - Math.floor(j / 6), 1, CREAM);
+        if (beat.walker > 0 && !beat.seated) {
+          const wx = Math.round(dx + 14 + (tx0 + 3 + 3 * Math.floor((tx1 - tx0 - 4) / 4) - dx - 14) * beat.walker);
+          px.rect(wx + 1, floor - 14, 4, 4, CREAM);
+          px.rect(wx, floor - 9, 6, 6, CREAM);
+          px.rect(wx + (Math.floor(seconds * 5) % 2), floor - 3, 2, 3, CREAM);
+          px.rect(wx + 3 - (Math.floor(seconds * 5) % 2), floor - 3, 2, 3, CREAM);
+        }
       }}
     />
   );
@@ -205,7 +214,7 @@ export function LinkErrorScene() {
       captions={LINK_ERROR_CAPTIONS}
       draw={({ px, seconds }) => {
         const { w: W, h: H } = px;
-        stars(px, seconds, still);
+        px.clear(INK);
         const beat = linkErrorBeat(seconds, still);
         const cy = Math.round(H * 0.45);
         const mid = Math.round(W / 2);
@@ -224,14 +233,11 @@ export function LinkErrorScene() {
         // The rest of the chain on each side.
         for (let x = mid - 20 - half; x > 0; x -= 4) px.rect(x - 2, cy, 2, 1, CREAM);
         for (let x = mid + 20 + half; x < W; x += 4) px.rect(x, cy, 2, 1, CREAM);
-        // The spark in the gap.
-        if (beat.spark) {
-          px.rect(mid - 1, cy - 1, 2, 2, YELLOW);
-          px.set(mid - 3, cy - 4, YELLOW);
-          px.set(mid + 3, cy + 4, YELLOW);
-          px.set(mid + 3, cy - 4, YELLOW);
-          px.set(mid - 3, cy + 4, YELLOW);
-        }
+        // A repair robot below the gap walks in, reaches up and tries the two halves together again.
+        const rx = mid - 5 + Math.round(Math.sin(seconds * 1.6 + 1) * 6);
+        const ry = cy + 10;
+        px.sprite(ROBOT_TOP, rx, ry, { C: CREAM, K: INK, Y: YELLOW });
+        px.sprite(LEGS[beat.walk], rx, ry + ROBOT_TOP.length, { C: CREAM });
       }}
     />
   );

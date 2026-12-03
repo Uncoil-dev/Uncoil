@@ -912,3 +912,14 @@ body:has(.uncoil-cloud-shell) [role="menu"] [class*="border-black"]{border-color
   from { transform: translateY(-40px); clip-path: inset(0 0 100% 0); }
   to { transform: none; clip-path: inset(0); }
 }
+@keyframes receipt-line {
+  from { opacity: 0; transform: translateX(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes receipt-stamp {
+  0% { opacity: 0; transform: rotate(-9deg) scale(1.7); }
+  60% { opacity: 1; transform: rotate(-9deg) scale(0.94); }
+  100% { opacity: 1; transform: rotate(-9deg) scale(1); }
+}
+
+@keyframes cursor-blink { 50% { opacity: 0; } }

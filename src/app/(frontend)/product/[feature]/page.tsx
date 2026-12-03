@@ -133,8 +133,18 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ feature: string }> }): Promise<Metadata> {
   const { feature } = await params;
   const page = isProductFeatureSlug(feature) ? productFeatures[feature as Feature] : undefined;
-  const seoTitles: Partial<Record<string, string>> = { "trace-viewer": "AI agent trace viewer: spans, tool calls and cost" };
-  return page ? pageMetadata({ title: seoTitles[feature] ?? page.title, description: page.description, path: `/product/${feature}` }) : { title: "Product" };
+  const seoTitles: Record<Feature, string> = {
+    "trace-viewer": "AI agent trace viewer: spans, tool calls and cost",
+    "cost-dashboard": "LLM cost tracking for AI agents, per run and model",
+    "tool-calls": "Tool call tracing: arguments, results and errors",
+    "llm-calls": "LLM call tracing: tokens, latency and cost per call",
+    failures: "AI agent failure analysis: errors, retries, fallbacks",
+    reports: "AI agent usage reports: runs, spend and failures",
+    "runtime-control": "Runtime control for AI agents: cost caps and fallbacks",
+    "evaluation-engine": "AI agent evaluation: datasets, evaluators and gates",
+    lifecycle: "AI engineering lifecycle: from trace to release",
+  };
+  return page ? pageMetadata({ title: seoTitles[feature as Feature], description: page.description, path: `/product/${feature}` }) : { title: "Product" };
 }
 
 function ProductBreadcrumb({ title, slug }: { title: string; slug: string }) {

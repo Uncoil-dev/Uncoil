@@ -20,7 +20,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const c = comparisons.find((item) => item.slug === slug);
   if (!c) return {};
   return pageMetadata({
-    title: `Uncoil vs ${c.name}: AI agent observability compared`,
+    title: `${c.name} alternative: Uncoil vs ${c.name}`,
     description: `Uncoil vs ${c.name}: how they differ on tracing, cost tracking, evaluation and hosting, and when each is the better choice.`,
     path: `/compare/${c.slug}`,
   });

@@ -7,7 +7,7 @@ import { isInternalPost } from "@/lib/internal-posts";
 import { getCategoryOptions, getPostDate, getPublishedPosts } from "@/lib/markdoc-blog";
 
 export const revalidate = 60;
-export const metadata = withBlogFeed(pageMetadata({ title: "AI agent observability blog", description: "Guides on AI agent observability, tracing, evaluation, cost control and debugging in production, plus honest Uncoil vs alternatives comparisons.", path: "/blog" }));
+export const metadata = withBlogFeed(pageMetadata({ title: "Blog: tracing, evals and cost for AI agents", description: "Guides on AI agent observability, tracing, evaluation, cost control and debugging in production, plus honest Uncoil vs alternatives comparisons.", path: "/blog" }));
 
 function formatDate(date: string) {
   return new Date(date).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });

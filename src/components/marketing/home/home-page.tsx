@@ -49,6 +49,8 @@ function Hero() {
   if (v === "1") return <HeroPath />;
   if (v === "2") return <HeroTrace />;
   if (v === "3") return <HeroPoster />;
+  if (v === "4") return <HeroWorld tidy={1} />;
+  if (v === "5") return <HeroWorld tidy={2} />;
   return <HeroWorld />;
 }
 

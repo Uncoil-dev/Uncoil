@@ -23,6 +23,10 @@ import { CasePicker } from "./case-picker";
 /** The callout's box in CSS px, on the scene's grid; `b` is its border, one cell wide. */
 const HIDDEN = { x: -9999, y: 0, w: 0, h: 0, b: 0 };
 
+/** A thinner night sky for the tidy hero, with and without the sun. */
+const QUIET_NIGHT = { ...NIGHT, stars: 28 };
+const QUIET_NIGHT_NO_SUN = { ...NIGHT, stars: 28, sun: -1 };
+
 function layout(w: number, h: number) {
   // On phones the copy fills the top of the screen, so the ground sits low and the scene
   // still lands inside the first screen.
@@ -81,7 +85,12 @@ function callout(c: Case, p: HeroPhase): [string, string] {
   }[p] as [string, string];
 }
 
-export function HeroWorld() {
+/**
+ * `tidy` trims the hero to one story: 1 drops the tag, the long copy, the second button and the
+ * two bars under the scene, and thins the sky; 2 also takes the sun out, so the only yellow left
+ * is the cause the scan finds.
+ */
+export function HeroWorld({ tidy = 0 }: { tidy?: 0 | 1 | 2 } = {}) {
   const reduce = useCalm();
   const story = useCase();
   const picks = usePicks();
@@ -150,11 +159,11 @@ export function HeroWorld() {
       // No star ever sits behind a word, and the far ridge never climbs into the copy: if it
       // would, the hills are drawn a little lower.
       const words = toBuffer(copy.current, scale, 6);
-      landscapeUnder(s, sunX, px.w < 200 ? 0.8 : 0.6, words, NIGHT, sunSpot.r);
+      landscapeUnder(s, sunX, px.w < 200 ? 0.8 : 0.6, words, tidy === 2 ? QUIET_NIGHT_NO_SUN : tidy ? QUIET_NIGHT : NIGHT, sunSpot.r);
       // Every row a line of copy occupies is clear of stars from the left edge to the end of the
       // copy, so no lone pair floats in the margin beside the headline on a wide screen.
       clearStars(px, toBuffer(copy.current, scale, 10).map((b) => ({ ...b, x: 0, w: b.x + b.w })));
-      pines(s, [[stones[2] - 20, gap1 + 4], [goal - 10, goal + 30]], 1);
+      if (!tidy) pines(s, [[stones[2] - 20, gap1 + 4], [goal - 10, goal + 30]], 1);
 
       const passed = st.phase === "cross" || st.phase === "goal";
       const tracing = st.phase === "trace" || st.phase === "mark" || st.phase === "repair";
@@ -280,13 +289,31 @@ export function HeroWorld() {
       </AnimatePresence>
 
       <div className="relative mx-auto w-full max-w-[1360px] px-5 pt-5 sm:pt-[clamp(1.5rem,5.5svh,4.5rem)] md:px-10">
+        {!tidy && (
+          <>
         <p data-clear className="inline-flex max-w-full items-start gap-2 border border-[#eceae3]/40 bg-[#090909] px-3 py-1.5 font-mono text-[10px] uppercase leading-4 tracking-[0.14em] text-[#eceae3] sm:tracking-[0.16em]">
           <span className="mt-[5px] size-1.5 shrink-0 animate-pulse bg-[#f4d44d]" />
           <span>Agent observability for Claude Code, Cursor and Codex builds</span>
         </p>
+          </>
+        )}
         <h1 id="pw-hero-title" className={`mt-5 sm:mt-6 ${HERO}`}>
           <span data-clear className="inline-block max-w-[11ch]">See the step that broke.</span>
         </h1>
+        {tidy ? (
+          <>
+            <p data-clear className="mt-5 max-w-[30rem] text-base leading-7 text-[#eceae3]/85 md:mt-6 md:text-lg md:leading-8">
+              Uncoil records every step your AI agent takes and shows you the one that caused the failure.
+            </p>
+            <div data-clear className="mt-7 grid w-full gap-3 sm:flex sm:w-fit sm:items-center sm:gap-5 md:mt-8">
+              <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("ink")}`}>
+                Start free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+              </Link>
+              <CopyPromptButton label="Or copy the setup prompt" className="inline-flex min-h-11 items-center gap-2 px-1 font-mono text-[11px] uppercase tracking-[0.14em] text-[#eceae3]/75 underline decoration-[#eceae3]/30 underline-offset-4 transition-colors hover:text-[#eceae3] focus-visible:outline-2 focus-visible:outline-[#eceae3]" />
+            </div>
+          </>
+        ) : (
+          <>
         <p data-clear className="mt-4 max-w-[34rem] text-[15px] leading-6 text-[#eceae3]/85 sm:mt-5 sm:text-base sm:leading-7 md:mt-6 md:text-lg md:leading-8">
           Your agent takes dozens of steps every run. Uncoil records each one, so when a run fails you can walk it back to the step that caused it, see what it cost, fix it and run again.
         </p>
@@ -296,10 +323,13 @@ export function HeroWorld() {
           </Link>
           <CopyPromptButton wide className={secondary("ink")} />
         </div>
+          </>
+        )}
         {/* Keeps the pixel ground clear of the copy on phones. */}
         <div className="h-[clamp(6rem,calc(30svh-3rem),13rem)] sm:h-[28svh] md:hidden" aria-hidden="true" />
       </div>
 
+      {!tidy && (
       <div className="relative mt-auto border-t-2 border-[#eceae3] bg-[#090909] font-mono text-[10px] uppercase tracking-[0.14em]">
         <div className="border-b border-[#eceae3]/25">
           <CasePicker />
@@ -328,6 +358,7 @@ export function HeroWorld() {
           </span>
         </div>
       </div>
+      )}
     </section>
   );
 }

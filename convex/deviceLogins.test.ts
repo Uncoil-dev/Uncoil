@@ -43,7 +43,7 @@ test("a new project is created on approval and the key is readable only by the t
 test("signed-out callers cannot approve or look up codes", async () => {
   const t = convexTest(schema, modules);
   const { userCode } = await begin(t);
-  await expect(t.mutation(api.deviceLogins.approve, { userCode })).rejects.toThrow("Not authenticated");
+  await expect(t.mutation(api.deviceLogins.approve, { userCode })).rejects.toMatchObject({ data: { code: "not_authenticated" } });
   await expect(t.query(api.deviceLogins.lookup, { userCode })).resolves.toBeNull();
 });
 
@@ -53,7 +53,7 @@ test("someone else's project cannot be chosen", async () => {
   const other = t.withIdentity({ subject: "other", tokenIdentifier: "t|other" });
   const { projectId } = await owner.mutation(api.projects.createProject, { name: "Mine" });
   const { userCode } = await begin(t);
-  await expect(other.mutation(api.deviceLogins.approve, { userCode, projectId })).rejects.toThrow("Project not found or access denied");
+  await expect(other.mutation(api.deviceLogins.approve, { userCode, projectId })).rejects.toMatchObject({ data: { code: "project_not_found" } });
 });
 
 test("replacing a key that is in use needs confirmation", async () => {
@@ -62,9 +62,22 @@ test("replacing a key that is in use needs confirmation", async () => {
   const { projectId } = await owner.mutation(api.projects.createProject, { name: "Live" });
   await t.run((ctx) => ctx.db.patch(projectId, { apiKeyLastUsedAt: Date.now() }));
   const { userCode } = await begin(t);
-  await expect(owner.mutation(api.deviceLogins.approve, { userCode, projectId })).rejects.toThrow("REPLACE_CONFIRM_REQUIRED");
+  await expect(owner.mutation(api.deviceLogins.approve, { userCode, projectId })).rejects.toMatchObject({ data: { code: "replace_confirm_required" } });
   await owner.mutation(api.deviceLogins.approve, { userCode, projectId, confirmReplace: true });
   await expect(t.mutation(api.deviceLogins.poll, { deviceCodeHash: hash })).resolves.toMatchObject({ status: "approved", projectId: String(projectId) });
+});
+
+test("a failed connection says why and leaves the code usable", async () => {
+  const t = convexTest(schema, modules);
+  const owner = t.withIdentity({ subject: "owner", tokenIdentifier: "t|owner" });
+  const { projectId } = await owner.mutation(api.projects.createProject, { name: "One" });
+  await owner.mutation(api.projects.createProject, { name: "Two" });
+  const { userCode } = await begin(t);
+  await expect(owner.mutation(api.deviceLogins.approve, { userCode, newProjectName: "Three" })).rejects.toMatchObject({ data: { code: "project_limit" } });
+
+  delete process.env.UNCOIL_API_KEY_HASH_SECRET;
+  await expect(owner.mutation(api.deviceLogins.approve, { userCode, projectId })).rejects.toMatchObject({ data: { code: "connect_failed", ref: expect.stringMatching(/^replace_key:/) } });
+  await expect(owner.query(api.deviceLogins.lookup, { userCode })).resolves.toMatchObject({ state: "pending" });
 });
 
 test("cancelled, used and expired codes are refused", async () => {
@@ -73,11 +86,11 @@ test("cancelled, used and expired codes are refused", async () => {
   const first = await begin(t);
   await user.mutation(api.deviceLogins.deny, { userCode: first.userCode });
   await expect(t.mutation(api.deviceLogins.poll, { deviceCodeHash: hash })).resolves.toEqual({ status: "denied" });
-  await expect(user.mutation(api.deviceLogins.approve, { userCode: first.userCode })).rejects.toThrow("already used");
+  await expect(user.mutation(api.deviceLogins.approve, { userCode: first.userCode })).rejects.toMatchObject({ data: { code: "code_used" } });
 
   const second = await begin(t, undefined, "b".repeat(64));
   await t.run(async (ctx) => { const row = await ctx.db.query("deviceLogins").withIndex("by_userCode", (q) => q.eq("userCode", second.userCode)).first(); await ctx.db.patch(row!._id, { expiresAt: Date.now() - 1 }); });
-  await expect(user.mutation(api.deviceLogins.approve, { userCode: second.userCode })).rejects.toThrow("expired");
+  await expect(user.mutation(api.deviceLogins.approve, { userCode: second.userCode })).rejects.toMatchObject({ data: { code: "code_expired" } });
   await expect(t.mutation(api.deviceLogins.poll, { deviceCodeHash: "b".repeat(64) })).resolves.toEqual({ status: "expired" });
 });
 

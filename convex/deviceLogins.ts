@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { canAccessProject, canAdminProject, insertProjectWithKey, rotateProjectKey } from "./projects";
 
@@ -129,28 +129,33 @@ export const approve = mutation({
   },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("Not authenticated");
+    if (!identity) fail("not_authenticated", "Your sign-in has run out. Sign in again, then reopen the link from your terminal.");
     const userCode = normalizeUserCode(args.userCode);
     const row = userCode ? await ctx.db.query("deviceLogins").withIndex("by_userCode", (q) => q.eq("userCode", userCode)).order("desc").first() : null;
-    if (!row || row.expiresAt <= Date.now()) throw new Error("This code has expired. Run the command again.");
-    if (row.status !== "pending") throw new Error("This code was already used.");
+    if (!row || row.expiresAt <= Date.now()) fail("code_expired", "This code has expired. Run the login command in your terminal again.");
+    if (row.status !== "pending") fail("code_used", "This code was already used. Run the login command in your terminal again for a fresh code.");
 
     let result: { projectId: string; plaintextApiKey: string; name: string };
     if (args.projectId) {
       const project = await ctx.db.get(args.projectId);
-      if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
-      if (!canAdminProject(project, identity)) throw new Error("Admin access required");
+      if (!project || !canAccessProject(project, identity)) fail("project_not_found", "We could not find that project on your account. Choose another one, or create a new project.");
+      if (!canAdminProject(project, identity)) fail("not_project_admin", "Only a project admin can make a new key for this project. Choose a project you run, or create a new one.");
       if (project.apiKeyStatus === "active" && project.apiKeyLastUsedAt && !args.confirmReplace) {
-        throw new Error("REPLACE_CONFIRM_REQUIRED");
+        fail("replace_confirm_required", "This project is already sending data. Tick the box to confirm the old key may stop, then try again.");
       }
-      const rotated = await rotateProjectKey(ctx, project, identity, "Project API key replaced by terminal sign-in");
-      result = { projectId: String(project._id), plaintextApiKey: rotated.plaintextApiKey, name: project.name };
+      result = await withCause(row._id, "replace_key", async () => {
+        const rotated = await rotateProjectKey(ctx, project, identity, "Project API key replaced by terminal sign-in");
+        return { projectId: String(project._id), plaintextApiKey: rotated.plaintextApiKey, name: project.name };
+      });
     } else {
       const name = (args.newProjectName ?? row.newProjectName ?? "").trim().slice(0, MAX_PROJECT_NAME) || "My first project";
-      const created = await insertProjectWithKey(ctx, identity, name);
-      result = { projectId: String(created.projectId), plaintextApiKey: created.plaintextApiKey, name };
+      result = await withCause(row._id, "create_project", async () => {
+        const created = await insertProjectWithKey(ctx, identity, name);
+        return { projectId: String(created.projectId), plaintextApiKey: created.plaintextApiKey, name };
+      });
     }
 
+    const encryptedKey = await withCause(row._id, "encrypt_key", () => encryptFor(row.publicKey, result.plaintextApiKey));
     await ctx.db.patch(row._id, {
       status: "approved",
       // Give the terminal time to collect the key even if the person confirmed at the last minute.
@@ -158,11 +163,31 @@ export const approve = mutation({
       approvedBy: identity.subject,
       projectId: result.projectId as typeof row.projectId,
       projectName: result.name,
-      encryptedKey: await encryptFor(row.publicKey, result.plaintextApiKey),
+      encryptedKey,
     });
     return { projectId: result.projectId, projectName: result.name };
   },
 });
+
+/** Errors the browser can show as they are. Plain `Error` text is hidden in production, so every expected failure carries a code. */
+function fail(code: string, message: string): never {
+  throw new ConvexError({ code, message });
+}
+
+/**
+ * Runs one step of the approval. An expected failure (such as the Free project limit) passes through unchanged;
+ * anything else is logged with its real cause and the request id, and the person gets a short reference to quote.
+ */
+async function withCause<T>(requestId: string, step: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof ConvexError) throw error;
+    const ref = `${step}:${requestId.slice(-6)}`;
+    console.error("Terminal sign-in failed", { step, requestId, error: error instanceof Error ? error.message : String(error) });
+    throw new ConvexError({ code: "connect_failed", ref, message: `Something went wrong on our side while connecting (reference ${ref}). Nothing was changed. Try again, or send us the reference.` });
+  }
+}
 
 export const deny = mutation({
   args: { userCode: v.string() },

@@ -19,7 +19,8 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { hashDeviceCode, newDeviceCode, isDeviceCode, requestIp, requestOrigin } = await import("./cli-login.ts");
-const { canApproveTerminalLogin } = await import("./cli-login-selection.ts");
+const { canApproveTerminalLogin, terminalLoginErrorMessage } = await import("./cli-login-selection.ts");
+const { ConvexError } = await import("convex/values");
 
 function fakeRequest(headers: Record<string, string>, nextUrl = { host: "app.example.com", protocol: "https:" }) {
   const lower = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
@@ -58,6 +59,13 @@ test("terminal login requires an explicit destination", () => {
 test("terminal login requires confirmation before replacing an active key", () => {
   assert.equal(canApproveTerminalLogin("project-id", true, false), false);
   assert.equal(canApproveTerminalLogin("project-id", true, true), true);
+});
+
+test("terminal login failures show the backend's own reason, never a bare error", () => {
+  const limit = new ConvexError({ code: "project_limit", message: "Free accounts can have up to 2 projects." });
+  assert.equal(terminalLoginErrorMessage(limit), "Free accounts can have up to 2 projects.");
+  assert.match(terminalLoginErrorMessage(new TypeError("Failed to fetch")), /lost the connection/);
+  assert.match(terminalLoginErrorMessage(new Error("[Request ID: 1] Server Error")), /server did not say why/);
 });
 
 test("hashDeviceCode is deterministic hex sha256 and differs from the input", () => {

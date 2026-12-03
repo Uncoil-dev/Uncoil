@@ -93,6 +93,18 @@ describe("login flow", () => {
     expect(lines[0]).toContain("Code: BCDF-GHJK");
     expect(opened).toHaveLength(1);
   });
+  it("keeps waiting through a server hiccup instead of calling the code expired", async () => {
+    server("approved");
+    const real = globalThis.fetch;
+    let failed = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/poll") && !failed) { failed = true; return Response.json({ error: "busy" }, { status: 503 }); }
+      return real(url, init);
+    }));
+    const { result } = await run(tmp());
+    expect(failed).toBe(true);
+    expect(result.ok).toBe(true);
+  });
   it("prints the next step after connecting", async () => {
     server("approved");
     const { lines } = await run(tmp());

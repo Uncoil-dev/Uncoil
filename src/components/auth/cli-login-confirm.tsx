@@ -7,24 +7,11 @@ import { useMutation, useQuery } from "convex/react";
 import { ArrowRight } from "lucide-react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-import { canApproveTerminalLogin } from "@/lib/cli-login-selection";
+import { canApproveTerminalLogin, terminalLoginErrorMessage } from "@/lib/cli-login-selection";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 
 const NEW_PROJECT = "new";
-
-function approvalErrorMessage(error: unknown) {
-  const text = error instanceof Error ? error.message.toLowerCase() : "";
-  if (text.includes("expired")) return "This code has expired. Run the command in your terminal again.";
-  if (text.includes("already used")) return "This code was already used. Run the command in your terminal again for a fresh code.";
-  if (text.includes("replace_confirm_required")) return "This project needs confirmation before its API key can be replaced. Select it again and confirm the replacement.";
-  if (text.includes("not authenticated")) return "Your sign-in session expired. Sign in again, then reopen the terminal link.";
-  if (text.includes("access denied") || text.includes("admin access required")) {
-    return "Your account cannot manage this project. Choose a project you administer, or create a new one.";
-  }
-  if (text.includes("too many")) return "Too many connection attempts. Wait a few minutes, then run the login command again.";
-  return "We could not connect this terminal. Check your connection and project access, then try again with a fresh code.";
-}
 
 /** The browser half of `npx @uncoil.dev/sdk login`: confirm the code, pick a project, send the key to the terminal. */
 export function CliLoginConfirm() {
@@ -63,7 +50,7 @@ export function CliLoginConfirm() {
       setPhase("approved");
     } catch (error) {
       setPhase("idle");
-      setMessage(approvalErrorMessage(error));
+      setMessage(terminalLoginErrorMessage(error));
     }
   }
 
@@ -126,7 +113,7 @@ export function CliLoginConfirm() {
           <span>{phase === "working" ? "Connecting…" : "Connect my terminal"}</span><ArrowRight className="size-4" />
         </button>
         <button onClick={() => void refuse()} className="mt-3 min-h-11 font-mono text-[10px] uppercase tracking-[0.13em] text-black/60 hover:text-black">Cancel</button>
-        {message ? <Notice>{message}</Notice> : null}
+        {message ? <p role="alert" className="mt-6 border border-black bg-[#fff4b5] p-4 text-sm leading-6 text-black">{message}</p> : null}
       </>
     );
   }

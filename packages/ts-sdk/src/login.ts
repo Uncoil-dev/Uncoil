@@ -151,7 +151,9 @@ export async function runLogin(options: LoginOptions = {}): Promise<LoginResult>
     const status = polled.data?.status;
     if (status === "pending") continue;
     if (status === "denied") return { ok: false, message: "Sign-in was cancelled in the browser." };
-    if (status === "expired" || polled.status >= 400) return { ok: false, message: "The sign-in code expired. Run the command again." };
+    if (status === "expired") return { ok: false, message: "The sign-in code expired. Run the command again." };
+    if (polled.status >= 500) { waitMs = Math.min(polled.retryAfterMs ?? interval, 15_000); continue; }
+    if (polled.status >= 400) return { ok: false, message: `Uncoil stopped the sign-in (${polled.status}): ${polled.data?.error || "no reason given"}. Run the command again.` };
     if (status === "approved") {
       let apiKey: string;
       try { apiKey = decryptKey(privateKey, polled.data.encryptedKey); } catch {

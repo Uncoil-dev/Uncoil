@@ -1,6 +1,7 @@
 import { faqJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
 import { ArrowRight } from "lucide-react";
 import { PageHeader } from "@/components/marketing/page-header";
+import { VaultScene } from "@/components/marketing/reference/scenes";
 import { Reveal } from "@/components/marketing/landing/reveal";
 import { ClosingBand, DarkBand, CreamBand, Eyebrow, HeaderAction, SectionTitle , StatStrip } from "@/components/marketing/company/blocks";
 import { ControlExplorer } from "@/components/marketing/company/control-explorer";
@@ -45,6 +46,7 @@ export default function SecurityPage() {
         title="Trust is a system of controls."
         lede="How agent telemetry is isolated, encrypted, governed and investigated, with the limits stated as plainly as the strengths."
         image="/images/company/security-boundaries.png"
+        scene={<VaultScene />}
       >
         <HeaderAction href="mailto:security@uncoil.dev?subject=Uncoil%20Security%20inquiry">Email security</HeaderAction>
         <HeaderAction href="/status" kind="secondary">See live status</HeaderAction>

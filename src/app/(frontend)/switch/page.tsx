@@ -3,6 +3,7 @@ import { appHref } from "@/lib/app-links";
 import { pageMetadata, breadcrumbJsonLd, faqJsonLd, jsonLdString } from "@/lib/seo";
 import { comparisons, switchFaq as faq } from "@/lib/seo-pages";
 import { PageHeader } from "@/components/marketing/page-header";
+import { CartScene } from "@/components/marketing/growth/scenes";
 import { ClosingBand, CreamBand, DarkBand, Eyebrow, HeaderAction, SectionTitle } from "@/components/marketing/company/blocks";
 import { FaqList } from "@/components/marketing/company/faq-list";
 
@@ -23,7 +24,7 @@ export default function SwitchPage() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} />
-      <PageHeader eyebrow="Switch" title="Switch to Uncoil." lede="Already tracing your agents somewhere else? Move in an afternoon. Run both tools side by side, then turn the old one off.">
+      <PageHeader eyebrow="Switch" title="Switch to Uncoil." lede="Already tracing your agents somewhere else? Move in an afternoon. Run both tools side by side, then turn the old one off." scene={<CartScene />}>
         <HeaderAction href={appHref("/sign-up")}>Start free</HeaderAction>
         <HeaderAction href="/tools/ai-observability-cost-calculator" kind="secondary">Compare your bill</HeaderAction>
       </PageHeader>

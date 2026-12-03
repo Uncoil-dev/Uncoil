@@ -19,9 +19,7 @@ describe("company page scenes", () => {
   });
 
   it("renders the scene beside the text only when one is given", () => {
-    const props = { eyebrow: "E", title: "T" };
-    expect(render(createElement(PageHeader, props))).not.toContain("data-page-scene");
-    const withScene = render(createElement(PageHeader, { ...props, scene: createElement(MailboxScene) }));
-    expect(withScene).toContain("data-page-scene");
+    expect(render(<PageHeader eyebrow="E" title="T" />)).not.toContain("data-page-scene");
+    expect(render(<PageHeader eyebrow="E" title="T" scene={<MailboxScene />} />)).toContain("data-page-scene");
   });
 });

@@ -4,6 +4,7 @@ const state = vi.hoisted(() => ({
   project: null as unknown,
   quota: { allowed: true, remaining: 5, retryAfterSeconds: 42 },
   afterResponse: [] as Array<() => unknown>,
+  noEvaluators: new Map<string, true>(),
 }));
 
 // Outside a Next.js request there is no response to run after, so queue the work and run it by hand.
@@ -27,6 +28,7 @@ vi.mock("@/lib/plan-limits-server", () => ({ planLimitResponse: vi.fn(async () =
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: vi.fn(async () => state.quota) }));
 vi.mock("@/lib/ingest-cache", () => ({
   apiKeyProjectCache: new Map(),
+  noEvaluatorsCache: state.noEvaluators,
   cachedProjectForKey: vi.fn(async () => state.project),
 }));
 vi.mock("@/lib/span-pipeline", () => ({ persistSpan: vi.fn() }));
@@ -46,6 +48,7 @@ describe("POST /api/ingest rejections", () => {
     state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now() };
     state.quota = { allowed: true, remaining: 5, retryAfterSeconds: 42 };
     state.afterResponse = [];
+    state.noEvaluators.clear();
     vi.mocked(inngest.send).mockReset();
   });
 
@@ -125,5 +128,22 @@ describe("POST /api/ingest rejections", () => {
 
     for (const task of state.afterResponse) void task();
     expect(inngest.send).toHaveBeenCalledWith(expect.objectContaining({ name: "uncoil/span.received" }));
+  });
+
+  it("skips the background job for a project known to have no evaluators, unless the span is an error", async () => {
+    state.noEvaluators.set("p1", true);
+    await call(JSON.stringify(span));
+    await Promise.all(state.afterResponse.map((task) => task()));
+    expect(inngest.send).not.toHaveBeenCalled();
+
+    await call(JSON.stringify({ ...span, spanId: "s2", spanType: "error" }));
+    await Promise.all(state.afterResponse.map((task) => task()));
+    expect(inngest.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("queues the background job while it is not yet known whether the project has evaluators", async () => {
+    await call(JSON.stringify(span));
+    await Promise.all(state.afterResponse.map((task) => task()));
+    expect(inngest.send).toHaveBeenCalledTimes(1);
   });
 });

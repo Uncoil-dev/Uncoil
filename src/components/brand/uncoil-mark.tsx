@@ -33,6 +33,17 @@ function buildPath(dissolve: boolean) {
   return d;
 }
 
+/** The dithered mark as [x, y] pixel cells on its 50x38 grid, for canvas drawings of the logo. */
+export function dissolveCells() {
+  const cells: [number, number][] = [];
+  for (const { y: y0, w } of BARS) {
+    const x0 = 50 - w;
+    for (let y = y0; y < y0 + 10; y++)
+      for (let x = x0; x < 50; x++) if (BAYER[y % 4][x % 4] / 16 < ((x - x0 + 0.5) / w) * 1.9 - 0.15) cells.push([x, y]);
+  }
+  return cells;
+}
+
 const DISSOLVE_PATH = buildPath(true);
 const SOLID_PATH = buildPath(false);
 

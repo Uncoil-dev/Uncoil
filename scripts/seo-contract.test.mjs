@@ -216,7 +216,19 @@ test("only the home page and the complete guide target the AI agent observabilit
 });
 
 test("comparison pages are titled for the 'alternative' searches people make", () => {
-  assert.match(read(`${app}/compare/[slug]/page.tsx`), /title: `\$\{c\.name\} alternative: Uncoil vs \$\{c\.name\}`/);
+  const page = read(`${app}/compare/[slug]/page.tsx`);
+  assert.match(page, /title: `\$\{c\.name\} alternative: Uncoil vs \$\{c\.name\}`/);
+  assert.match(page, /description: `Looking for a \$\{c\.name\} alternative\?/);
+  assert.match(page, /eyebrow=\{`\$\{c\.name\} alternative`\}/);
+});
+
+// "langfuse alternative free" and "langsmith alternative free" are the common follow-up searches.
+test("the Langfuse and LangSmith comparisons answer the free-alternative searches", () => {
+  const source = read("src/lib/seo-pages.ts");
+  const block = (slug) => source.slice(source.indexOf(`slug: "${slug}"`), source.indexOf("asOf:", source.indexOf(`slug: "${slug}"`)));
+  assert.match(block("langfuse"), /q: "Is there a free Langfuse alternative\?"/);
+  assert.match(block("langsmith"), /q: "Is there a free LangSmith alternative\?"/);
+  assert.match(block("langsmith"), /q: "Can I trace LangGraph without LangSmith\?"/);
 });
 
 test("every product page has a search title that says what it does, not a bare feature name", async () => {

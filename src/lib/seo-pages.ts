@@ -79,6 +79,7 @@ export const comparisons: readonly Comparison[] = [
     faq: [
       { q: "Is Langfuse only for self-hosting?", a: "No. Langfuse also runs a hosted cloud with separate US, EU, Japan and HIPAA regions, and the open-source edition can be self-hosted. The two are the same product, so the choice is about who operates it." },
       { q: "Is Uncoil an alternative to Langfuse?", a: "Yes. Both trace LLM applications and agents and track cost and quality. Langfuse is open source; Uncoil is a managed platform with an EU region, alerts and evaluation built in." },
+      { q: "Is there a free Langfuse alternative?", a: `Uncoil's Free plan covers ${free.spans} spans a month with ${free.retention} of history, with no card and no servers to run. Langfuse's own Hobby plan is also free (50k units a month), and its open-source edition is free to self-host if you run the infrastructure.` },
       { q: "Can I use OpenTelemetry with Uncoil instead of a proprietary SDK?", a: "Yes. Uncoil accepts spans over OTLP HTTP, so any OpenTelemetry-instrumented library can send traces. The TypeScript and Python SDKs are optional." },
       { q: "Who owns Langfuse now?", a: "Langfuse's site says it has joined ClickHouse, and its footer is marked ClickHouse, Inc. The product and the self-hosted edition are still published. We have not read the announcement, so check Langfuse's own blog for what it means for roadmap and pricing." },
       { q: "Which is cheaper, Langfuse or Uncoil?", a: `It depends on your volume and what you count. Langfuse bills in units from $29 a month (Core, 100k units, then $8 per extra 100k). Uncoil bills flat from $${pro.monthly} a month for ${pro.spans} spans. A unit and a span are not the same thing, so run your real traffic through both before you decide.` },
@@ -129,6 +130,8 @@ export const comparisons: readonly Comparison[] = [
     faq: [
       { q: "Do I need LangChain to use Uncoil?", a: "No. Uncoil works with any code that emits OpenTelemetry spans, and wraps for OpenAI, Anthropic and LangGraph are in the docs." },
       { q: "Is Uncoil a LangSmith alternative?", a: "Yes, for teams who want framework-neutral tracing, cost tracking and evaluation in one managed product." },
+      { q: "Is there a free LangSmith alternative?", a: `Uncoil's Free plan covers ${free.spans} spans a month with ${free.retention} of history and no card. LangSmith's Developer plan is also free for one seat and up to 5k base traces a month; more seats need Plus at $39 per seat.` },
+      { q: "Can I trace LangGraph without LangSmith?", a: "Yes. Uncoil's LangGraph handler is a standard LangChain callback, so it needs no LangSmith account or key. Unset LANGSMITH_TRACING if you only want traces in Uncoil." },
       { q: "How long does LangSmith keep traces?", a: "LangSmith's pricing FAQ says base traces are kept for 14 days and extended traces for 180 days. Upgrading a trace to extended costs extra. Uncoil keeps 7 days on Free, 30 on Pro and 90 on Team." },
       { q: "Does LangSmith charge per seat?", a: `Yes. Plus is $39 per seat per month. Uncoil Pro is a flat $${pro.monthly} a month for up to ${pro.members} members, and Team is a flat $${team.monthly} a month for up to ${team.members}.` },
     ],

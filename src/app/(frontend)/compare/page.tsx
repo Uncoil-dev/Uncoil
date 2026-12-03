@@ -3,6 +3,7 @@ import Link from "next/link";
 import { pageMetadata, breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
 import { comparisons } from "@/lib/seo-pages";
 import { PageHeader } from "@/components/marketing/page-header";
+import { TracksScene } from "@/components/marketing/directory/scenes";
 import { ClosingBand, CreamBand, Eyebrow, HeaderAction, SectionTitle } from "@/components/marketing/company/blocks";
 
 export const metadata = pageMetadata({
@@ -24,7 +25,7 @@ export default function ComparePage() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} />
-      <PageHeader eyebrow="Compare / alternatives" title="Uncoil vs the rest." lede="Plain comparisons with the other tools teams look at, including the cases where they are the better pick.">
+      <PageHeader eyebrow="Compare / alternatives" title="Uncoil vs the rest." lede="Plain comparisons with the other tools teams look at, including the cases where they are the better pick." scene={<TracksScene />}>
         <HeaderAction href={appHref("/demo/project")}>See Uncoil live</HeaderAction>
         <HeaderAction href="/pricing" kind="secondary">Pricing</HeaderAction>
         <HeaderAction href="/tools/ai-observability-cost-calculator" kind="secondary">Compare your bill</HeaderAction>

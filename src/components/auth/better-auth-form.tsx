@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { ArrowRight, Eye, EyeOff } from "lucide-react";
-import { authClient } from "@/lib/auth-client";
+import { authClient, preloadBotCheck } from "@/lib/auth-client";
 import { parseEntryIntent, safeRelativePath } from "@/lib/navigation-context";
 
 export function BetterAuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
@@ -23,6 +23,7 @@ export function BetterAuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
   // Already signed in (the login cookie lasts 30 days): skip the form and go straight in.
   const { data: session } = authClient.useSession();
   const alreadySignedIn = Boolean(session?.user);
+  useEffect(() => preloadBotCheck(), []);
   useEffect(() => {
     if (!alreadySignedIn) return;
     const target = new URL(callbackPath, window.location.origin);

@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 import { SiteFooter } from "@/components/marketing/chrome/site-footer";
 import { LandingNav } from "@/components/marketing/landing/landing-nav";
+import { isAuthRoute } from "@/lib/auth-routes";
 import { usesOverlayNav } from "@/lib/homepage";
 
 // The chat widget is closed until clicked, so it does not need to block page load.
@@ -16,7 +17,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   const isOnboarding = pathname.startsWith("/onboarding");
   const isCloudDirectory = pathname.startsWith("/cloud");
   const isCheckout = pathname.startsWith("/pricing/checkout") || pathname.startsWith("/health-report/r/");
-  const isAuth = ["/sign-in", "/sign-up", "/forgot-password", "/reset-password", "/accept-invitation", "/auth/error", "/share", "/cli/login"].some((route) => pathname.startsWith(route));
+  const isAuth = isAuthRoute(pathname);
 
   if (isDashboard || isPlayground || isOnboarding || isCheckout || isAuth || isCloudDirectory) return <>{children}</>;
 

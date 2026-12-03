@@ -12,6 +12,7 @@ import { Fix } from "./fix";
 import { FounderNote } from "./founder";
 import { HeroWorld } from "./hero";
 import { HeroPath, HeroPoster, HeroTrace } from "./hero-options";
+import { HeroBigRobot, HeroLens, HeroUncoil } from "./hero-ideas";
 import { Inventory } from "./inventory";
 import { Price } from "./price";
 import { Product } from "./product";
@@ -51,6 +52,9 @@ function Hero() {
   if (v === "3") return <HeroPoster />;
   if (v === "4") return <HeroWorld tidy={1} />;
   if (v === "5") return <HeroWorld tidy={2} />;
+  if (v === "6") return <HeroUncoil />;
+  if (v === "7") return <HeroBigRobot />;
+  if (v === "8") return <HeroLens />;
   return <HeroWorld />;
 }
 

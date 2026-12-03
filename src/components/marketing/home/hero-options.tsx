@@ -20,7 +20,7 @@ import { BEATS, HERO_BEAT_LOOP, beatAt, stepTone, type Beat } from "./hero-clock
 // that cause alone.
 
 /** The beat and the seconds into the loop, driven by one clock; reduced motion holds the last beat. */
-function useBeat() {
+export function useBeat() {
   const calm = useCalm();
   const [state, setState] = useState<{ beat: Beat; t: number }>({ beat: 0, t: 0 });
   useEffect(() => {
@@ -38,9 +38,9 @@ function useBeat() {
   return calm ? { beat: 3 as Beat, t: BEATS[3] + 1, calm } : { ...state, calm };
 }
 
-const SUB = "Uncoil records every step your AI agent takes. When a run fails, it shows you the step that caused it, what it cost, and how to fix it.";
+export const SUB = "Uncoil records every step your AI agent takes. When a run fails, it shows you the step that caused it, what it cost, and how to fix it.";
 
-function Actions({ center = false }: { center?: boolean }) {
+export function Actions({ center = false }: { center?: boolean }) {
   return (
     <div className={`mt-8 flex flex-col gap-4 sm:flex-row sm:items-center ${center ? "sm:justify-center" : ""}`}>
       <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("ink")}`}>
@@ -51,7 +51,7 @@ function Actions({ center = false }: { center?: boolean }) {
   );
 }
 
-const TITLE = "font-pixel normal-case leading-[0.88] tracking-[-0.07em]";
+export const TITLE = "font-pixel normal-case leading-[0.88] tracking-[-0.07em]";
 
 /** A pixel sprite as an SVG, one sprite pixel per `cell` CSS px. */
 function Sprite({ rows, cell, colors }: { rows: readonly string[]; cell: number; colors: Record<string, string> }) {
@@ -69,7 +69,7 @@ function Sprite({ rows, cell, colors }: { rows: readonly string[]; cell: number;
 
 const ROBOT_COLORS = { C: "#eceae3", K: "#090909", Y: "#f4d44d" };
 
-function Robot({ cell, frame = 0, alert = false }: { cell: number; frame?: number; alert?: boolean }) {
+export function Robot({ cell, frame = 0, alert = false }: { cell: number; frame?: number; alert?: boolean }) {
   return (
     <div className="relative" aria-hidden="true">
       {alert && <span className="absolute -top-[2.1em] left-1/2 grid size-[1.6em] -translate-x-1/2 place-items-center bg-[#eceae3] font-mono text-[13px] font-bold text-black">!</span>}

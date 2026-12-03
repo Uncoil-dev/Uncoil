@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { MotionConfig } from "framer-motion";
 import { SmoothScroll } from "@/components/marketing/landing/smooth-scroll";
 import { AfterSignup, ForMe } from "./after";
@@ -11,6 +11,7 @@ import { Faq } from "./faq";
 import { Fix } from "./fix";
 import { FounderNote } from "./founder";
 import { HeroWorld } from "./hero";
+import { HeroPath, HeroPoster, HeroTrace } from "./hero-options";
 import { Inventory } from "./inventory";
 import { Price } from "./price";
 import { Product } from "./product";
@@ -38,6 +39,19 @@ function CaseAnnouncer() {
  * is the one character in every scene: it stands on the cause, by the trace, carries the plank
  * across the dawn and crosses the closing bridge.
  */
+/** The hero under comparison: ?hero=1|2|3 picks a take, anything else keeps the current one. */
+function Hero() {
+  const v = useSyncExternalStore(
+    () => () => {},
+    () => new URLSearchParams(window.location.search).get("hero") ?? "",
+    () => "",
+  );
+  if (v === "1") return <HeroPath />;
+  if (v === "2") return <HeroTrace />;
+  if (v === "3") return <HeroPoster />;
+  return <HeroWorld />;
+}
+
 export function HomePage() {
   useEffect(() => syncCaseFromUrl(), []);
   return (
@@ -45,7 +59,7 @@ export function HomePage() {
       <div className="overflow-x-clip bg-[#eceae3]">
         <SmoothScroll />
         <CaseAnnouncer />
-        <HeroWorld />
+        <Hero />
         <Tools />
         <Where />
         <Product />

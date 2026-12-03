@@ -224,6 +224,8 @@ test("every product page has a search title that says what it does, not a bare f
   const source = read(`${app}/product/[feature]/page.tsx`);
   const block = source.match(/const seoTitles[^=]*=\s*\{([\s\S]*?)\};/)[1];
   for (const slug of productFeatureSlugs) assert.match(block, new RegExp(`"?${slug}"?:\\s*"[^"]{25,60}"`), slug);
+});
+
 // A link to a draft post hits a redirect at best, so app code links only to published posts.
 test("app links to blog posts point at published posts", () => {
   const stale = [];

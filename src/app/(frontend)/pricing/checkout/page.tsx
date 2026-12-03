@@ -7,7 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { api } from "convex/_generated/api";
 import { checkoutPageHref, initialCheckoutProjectId, type BillingInterval, type PaidPlan } from "@/lib/billing-links";
-import { CheckoutShell, TrustRow } from "@/components/checkout/checkout-shell";
+import { CheckoutShell, ReceiptScene, TrustRow } from "@/components/checkout/checkout-shell";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { projectCreateError } from "@/lib/project-errors";
 import { formatPrice, monthlyPrice, planById } from "@/lib/pricing-plans";
@@ -100,27 +100,14 @@ function PricingCheckout() {
   const buttonClass = "group mt-6 flex min-h-16 w-full items-center justify-between bg-[#f4d44d] px-5 font-mono text-xs uppercase tracking-[0.14em] text-black outline outline-2 outline-black hover:bg-black hover:text-[#f4d44d] disabled:opacity-50";
 
   const aside = (
-    <>
-      <div>
-        <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#f4d44d]">Your plan</p>
-        <h1 className="mt-5 font-pixel text-[clamp(4rem,9vw,7.5rem)] leading-[0.85] tracking-[-0.08em]">{planInfo.name}</h1>
-        <p className="mt-4 max-w-xs text-sm leading-6 text-white/70">{planInfo.line}</p>
-      </div>
-      <div className="mt-12">
-        <div className="flex items-end gap-3">
-          <span className="font-pixel text-6xl leading-none tracking-[-0.07em] text-[#f4d44d]">{formatPrice(price)}</span>
-          <span className="pb-1 font-mono text-[10px] uppercase text-white/55">/ month</span>
-        </div>
-        <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.1em] text-white/55">
-          {interval === "annual" ? `Billed annually · ${formatPrice(price * 12)} a year` : "Billed monthly"}
-        </p>
-        <ul className="mt-8 grid gap-2.5 border-t border-white/20 pt-6 text-sm">
-          {[`${planInfo.spans} spans / month`, `${planInfo.retention} retention`, `${planInfo.members} members · ${planInfo.projects} projects`, ...planInfo.features].map((feature) => (
-            <li key={feature} className="flex gap-2.5"><span className="mt-1.5 size-1.5 shrink-0 bg-[#f4d44d]" />{feature}</li>
-          ))}
-        </ul>
-      </div>
-    </>
+    <ReceiptScene
+      label={`Your order · ${planInfo.name}`}
+      heading={planInfo.name}
+      rows={[{ text: `${planInfo.spans} spans / month` }, { text: `${planInfo.retention} retention` }, { text: `${planInfo.members} members · ${planInfo.projects} projects` }, ...planInfo.features.slice(0, 2).map((text) => ({ text }))]}
+      totalLabel={interval === "annual" ? "Per year" : "Per month"}
+      total={formatPrice(interval === "annual" ? price * 12 : price)}
+      caption={`Receipt preview for the ${planInfo.name} plan, ${interval}.`}
+    />
   );
 
   return (

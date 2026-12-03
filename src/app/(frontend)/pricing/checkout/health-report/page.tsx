@@ -4,7 +4,7 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
-import { CheckoutShell } from "@/components/checkout/checkout-shell";
+import { CheckoutShell, ReceiptScene } from "@/components/checkout/checkout-shell";
 
 /** After paying for the health report: upload the runs, get the report link. No login. */
 function Upload() {
@@ -36,18 +36,14 @@ function Upload() {
   }
 
   const aside = (
-    <>
-      <div>
-        <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#f4d44d]">Payment received</p>
-        <h1 className="mt-5 font-pixel text-[clamp(3.5rem,8vw,6.5rem)] leading-[0.85] tracking-[-0.08em]">Thank you.</h1>
-        <p className="mt-4 max-w-xs text-sm leading-6 text-white/70">One step left. Send your runs and your report opens in seconds.</p>
-      </div>
-      <ol className="mt-12 grid gap-3 border-t border-white/20 pt-6 font-mono text-[10px] uppercase leading-5 tracking-[0.1em] text-white/70">
-        <li>1. Add your file below.</li>
-        <li>2. We add up cost, errors and speed.</li>
-        <li>3. Your private report link opens.</li>
-      </ol>
-    </>
+    <ReceiptScene
+      label="Stripe · payment received"
+      heading="Thank you."
+      rows={[{ text: "Payment received", state: "done" }, { text: "Add your file", state: "next" }, { text: "We add up cost, errors, speed", state: "later" }, { text: "Your private report opens", state: "later" }]}
+      totalLabel="Status"
+      total="Paid"
+      caption="Receipt showing your payment is received and three report steps remain."
+    />
   );
 
   return (

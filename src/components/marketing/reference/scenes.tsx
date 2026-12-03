@@ -12,10 +12,12 @@ function Label({ children, yellow, wrap, className = "" }: { children: ReactNode
 const MOTION = `@media (prefers-reduced-motion: no-preference){
 .rf-pulse{animation:rf-pulse 2.4s steps(1,end) infinite}
 .rf-plug{animation:rf-plug 4s ease-out infinite}
+.rf-spin{animation:rf-spin 14s linear infinite;transform-origin:50px 50px}
 .rf-bob{animation:rf-bob 2.4s steps(2,end) infinite}
 }
 @keyframes rf-pulse{0%,50%{opacity:1}51%,100%{opacity:.25}}
 @keyframes rf-plug{0%{transform:translateX(-55%)}35%,100%{transform:translateX(0)}}
+@keyframes rf-spin{to{transform:rotate(360deg)}}
 @keyframes rf-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}`;
 
 function Stage({ label, children }: { label: string; children: ReactNode }) {
@@ -27,20 +29,30 @@ function Stage({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** Security: a vault door of four nested rings, each labelled with a claim from the page; encryption is the focal centre. */
+/** Security: a vault door (frame, hinges, round door, bolts, spoked wheel); each label points at one part and names a claim from the page. */
 export function VaultScene() {
-  const rings = ["Isolation", "EU region", "Key hashing", "Encryption"];
+  const bolts = [30, 90, 150, 210, 270, 330].map((d) => [50 + 38 * Math.cos((d * Math.PI) / 180), 50 + 38 * Math.sin((d * Math.PI) / 180)]);
+  const labels = [["Isolation", 100, 8], ["EU region", 76.5, 20], ["Encryption", 70, 50], ["Key hashing", 83, 69]] as const;
   return (
-    <Stage label="A vault door with four rings: project isolation, EU region, hashed keys and encryption at the centre">
+    <Stage label="A vault door with hinges, bolts and a spoked wheel. Labels: project isolation on the frame, EU region on the door, encryption on the wheel and hashed keys on the bolts">
       <div className="absolute left-[5%] top-1/2 aspect-square h-[74%] -translate-y-1/2 sm:h-[80%]">
-        {rings.map((name, i) => (
+        <svg aria-hidden="true" viewBox="0 0 100 100" shapeRendering="crispEdges" className="absolute inset-0 size-full overflow-visible">
+          <rect x="2" y="2" width="96" height="96" fill="#eceae3" fillOpacity="0.08" stroke="#eceae3" strokeWidth="2.5" />
+          <rect x="-1" y="14" width="5" height="14" fill="#eceae3" /><rect x="-1" y="72" width="5" height="14" fill="#eceae3" />
+          <circle cx="50" cy="50" r="40" fill="#090909" stroke="#eceae3" strokeWidth="2.5" />
+          {bolts.map(([x, y]) => <rect key={`${x}${y}`} x={x - 2.5} y={y - 2.5} width="5" height="5" fill="#eceae3" />)}
+          <g className="rf-spin">
+            <circle cx="50" cy="50" r="17" fill="none" stroke="#f4d44d" strokeWidth="3" />
+            {[0, 45, 90, 135].map((d) => <line key={d} x1="50" y1="24" x2="50" y2="76" stroke="#f4d44d" strokeWidth="3" transform={`rotate(${d} 50 50)`} />)}
+            <circle cx="50" cy="50" r="5" fill="#f4d44d" />
+          </g>
+        </svg>
+        {labels.map(([name, x, y]) => (
           <div key={name}>
-            <span className={`absolute border-[3px] sm:border-4 ${i === 3 ? "border-[#f4d44d] bg-[#f4d44d]" : "border-[#eceae3] bg-[#eceae3]/[0.07]"}`} style={{ inset: `${i * 11}%` }} aria-hidden="true" />
-            <span className="absolute h-px bg-[#eceae3]/50" style={{ top: `${i * 11 + 5}%`, left: `${100 - i * 11 - 5}%`, right: "-20px" }} aria-hidden="true" />
-            <span className="absolute -translate-y-1/2" style={{ top: `${i * 11 + 5}%`, left: "calc(100% + 26px)" }}><Label yellow={i === 3}>{name}</Label></span>
+            <span className="absolute h-px bg-[#eceae3]/60" style={{ top: `${y}%`, left: `${x}%`, right: "-20px" }} aria-hidden="true" />
+            <span className="absolute -translate-y-1/2" style={{ top: `${y}%`, left: "calc(100% + 26px)" }}><Label yellow={name === "Encryption"}>{name}</Label></span>
           </div>
         ))}
-        <span className="absolute inset-[36%] flex items-center justify-center" aria-hidden="true"><span className="block h-[14%] w-full bg-[#090909]" /><span className="absolute block h-full w-[14%] bg-[#090909]" /></span>
       </div>
     </Stage>
   );
@@ -80,18 +92,19 @@ export function PlugBoardScene() {
   const sockets = ["OpenTelemetry (OTLP)", "LangChain", "OpenAI SDK", "Anthropic SDK", "Slack", "CrewAI"];
   return (
     <Stage label="A plug board with six sockets: OpenTelemetry, LangChain, OpenAI SDK, Anthropic SDK, Slack and CrewAI, with one plug in OpenTelemetry">
-      <div className="absolute inset-x-[6%] top-1/2 grid -translate-y-1/2 grid-cols-3 gap-x-3 gap-y-5 border-[3px] border-[#eceae3]/40 bg-[#eceae3]/[0.06] p-3 sm:gap-y-8 sm:border-4 sm:p-5">
+      <div className="absolute inset-x-[8%] top-1/2 grid -translate-y-1/2 grid-cols-3 gap-x-3 gap-y-5 sm:gap-y-8">
         {sockets.map((name, i) => (
-          <div key={name} className="relative flex flex-col items-center gap-2">
+          <div key={name} className="relative flex flex-col items-center gap-2 [&>span:first-child]:mx-auto">
             <span className="relative flex h-10 w-full max-w-[120px] items-center justify-center gap-3 bg-[#eceae3] sm:h-16" aria-hidden="true">
               <span className="block h-4 w-1.5 bg-[#090909] sm:h-7 sm:w-2" /><span className="block h-4 w-1.5 bg-[#090909] sm:h-7 sm:w-2" />
-              {i === 0 && (
-                <span className="rf-plug absolute inset-0 flex items-center justify-center gap-3 bg-[#f4d44d]">
-                  <span className="block h-4 w-1.5 bg-[#090909] sm:h-7 sm:w-2" /><span className="block h-4 w-1.5 bg-[#090909] sm:h-7 sm:w-2" />
-                </span>
-              )}
             </span>
-            <Label yellow={i === 0} wrap className="text-center">{name}</Label>
+            {i === 0 && (
+              <span className="rf-plug absolute -top-1.5 left-0 flex h-[calc(2.5rem+12px)] w-[58%] max-w-[70px] items-center justify-end bg-[#f4d44d] pr-1 sm:h-[calc(4rem+12px)] sm:max-w-[84px]" aria-hidden="true">
+                <span className="absolute right-full top-1/2 block h-1.5 w-[400px] -translate-y-1/2 bg-[#f4d44d]" />
+                <span className="block h-4 w-1.5 bg-[#090909] sm:h-7 sm:w-2" />
+              </span>
+            )}
+            <Label yellow={i === 0} wrap className="w-full text-center">{name}</Label>
           </div>
         ))}
       </div>

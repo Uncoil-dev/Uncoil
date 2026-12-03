@@ -11,8 +11,9 @@ const LOOP = 6;
 const clamp = (p: number) => Math.min(1, Math.max(0, p));
 const ease = (p: number) => clamp(p) ** 2 * (3 - 2 * clamp(p));
 const ROBOT = [...ROBOT_TOP, ...LEGS[0]];
-const PERSON = [".CCC.", ".CCC.", "CCCCC", ".CCC.", ".C.C.", ".C.C."];
-const PERSON_STEP = [".CCC.", ".CCC.", "CCCCC", ".CCC.", "..CC.", ".C..C"];
+// A square head over wider shoulders and a body, so it reads as a person.
+const PERSON = [".CCC.", ".CCC.", ".CCC.", "CCCCC", "CCCCC", ".C.C."];
+const PERSON_STEP = [".CCC.", ".CCC.", ".CCC.", "CCCCC", "CCCCC", "..CC."];
 const SLIDERS = ["Retention", "Redaction", "Alerts"];
 
 export const sceneLabels: Record<PageSceneKind, { left: string; right: string; aria: string }> = {
@@ -31,7 +32,9 @@ function outline(px: Px, x: number, y: number, w: number, h: number, color = CRE
 function bubble(px: Px, x: number, y: number, w: number, h: number, fill?: number) {
   outline(px, x, y, w, h);
   if (fill !== undefined) px.rect(x + 1, y + 1, w - 2, h - 2, fill);
-  px.rect(x + 2, y + h, 2, 1, CREAM);
+  // The tail: a short step below the bottom-left corner.
+  px.rect(x + 1, y + h, 2, 1, CREAM);
+  px.rect(x + 1, y + h + 1, 1, 1, CREAM);
 }
 
 /**
@@ -65,46 +68,45 @@ export function PageScene({ kind, className = "", height = 80 }: { kind: PageSce
         const x1 = W - 3;
         const handles = [0.62, 0.3, 0.78];
         SLIDERS.forEach((_, i) => {
-          const y = Math.round((12 + i * 26) / scale);
+          const y = Math.round((height * [0.18, 0.5, 0.82][i]) / scale);
           px.rect(x0, y, x1 - x0, 1, CREAM);
           const nudge = i === 0 && !still ? Math.sin(clamp(t / 4) * Math.PI) * 0.18 : 0;
           const hx = Math.round(x0 + (x1 - x0 - 3) * (handles[i] + nudge));
-          px.rect(hx, y - 2, 3, 5, i === 0 ? YELLOW : CREAM);
+          px.rect(hx, y - 1, 3, 3, i === 0 ? YELLOW : CREAM);
         });
       } else if (kind === "team") {
         // Three teammates stand in a row; the newest one (yellow) walks in and joins them.
         const gap = 9;
         const x0 = Math.round(W * 0.06);
         const base = H - 2;
-        for (let i = 0; i < 3; i++) px.sprite(PERSON, x0 + i * gap, base - 6, { C: CREAM });
+        for (let i = 0; i < 3; i++) px.sprite(PERSON, x0 + i * gap, base - 5, { C: CREAM });
         const slot = x0 + 3 * gap;
         const p = still ? 1 : ease(t / 3.5);
         const x = Math.round(W - 6 + (slot - (W - 6)) * p);
         const stepping = !still && p > 0 && p < 1 && Math.floor(t * 5) % 2 === 0;
-        px.sprite(stepping ? PERSON_STEP : PERSON, x, base - 6, { C: YELLOW });
+        px.sprite(stepping ? PERSON_STEP : PERSON, x, base - 5, { C: CREAM });
         px.rect(slot + gap + 2, base + 1, W - slot - gap - 2, 1, CREAM);
       } else if (kind === "org") {
-        // A building with a door; a yellow project box slides along the ground and in.
-        const bw = Math.round(W * 0.42);
-        const bx = Math.round(W * 0.08);
-        const top = 2;
+        // A building (roof, windows, door) with two members beside it; a yellow project box slides in at the door.
+        const bw = 15;
+        const bx = 2;
         const base = H - 2;
-        outline(px, bx, top + 3, bw, base - top - 3);
-        px.rect(bx - 1, top + 2, bw + 2, 1, CREAM);
-        px.rect(bx + 2, top, bw - 4, 2, CREAM);
-        for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) px.rect(bx + 3 + c * Math.round((bw - 6) / 3), top + 6 + r * 5, 3, 3, CREAM);
-        px.rect(bx + Math.round(bw / 2) - 1, base - 3, 3, 3, CREAM);
-        const gx = bx + bw + 2;
-        px.rect(gx, base, W - gx, 1, CREAM);
-        const p = still ? 0.35 : ease(t / 4);
-        const boxX = Math.round(W - 6 - (W - 6 - gx - 1) * p * 0.9);
-        px.rect(boxX, base - 4, 4, 4, YELLOW);
-        px.sprite(PERSON, Math.round(W * 0.88) - 2, base - 6, { C: CREAM });
+        const doorX = bx + Math.floor(bw / 2) - 1;
+        const p = still ? 0.25 : ease(t / 4);
+        px.rect(Math.round(bx + bw + 4 - (bw + 4 - 4) * p), base - 3, 3, 3, YELLOW);
+        px.rect(bx + 2, 0, bw - 4, 1, CREAM);
+        px.rect(bx, 1, bw, 2, CREAM);
+        outline(px, bx + 1, 3, bw - 2, base - 3);
+        px.rect(bx + 3, 5, 2, 2, CREAM);
+        px.rect(bx + bw - 5, 5, 2, 2, CREAM);
+        outline(px, doorX - 1, base - 5, 5, 5);
+        px.rect(bx + bw + 3, base, W - bx - bw - 5, 1, CREAM);
+        for (let i = 0; i < 2; i++) px.sprite(PERSON, bx + bw + 8 + i * 7, base - 6, { C: CREAM });
       } else {
         // Three conversation bubbles and an arrow towards the transcript; the middle bubble pulses yellow.
         const bw = Math.round(W * 0.5);
         const x = Math.round(W * 0.06);
-        const rows = [[x + 4, 0], [x, 5], [x + 4, 10]] as const;
+        const rows = [[x + 4, 0], [x, 7], [x + 4, 14]] as const;
         rows.forEach(([bx, by], i) => {
           const pulse = i === 1 && (still || Math.floor(t * 0.7) % 2 === 0);
           bubble(px, bx, by, bw - 4, 4, pulse ? YELLOW : undefined);
@@ -129,7 +131,7 @@ export function PageScene({ kind, className = "", height = 80 }: { kind: PageSce
         {kind === "settings" ? (
           <ul className="absolute inset-y-0 left-0 m-0 list-none p-0 font-mono text-[11px] leading-none text-[#E6E9EE]/65" aria-hidden="true">
             {SLIDERS.map((name, i) => (
-              <li key={name} className="absolute" style={{ top: 12 + i * 26 - 6 }}>{name}</li>
+              <li key={name} className="absolute" style={{ top: height * [0.18, 0.5, 0.82][i] - 6 }}>{name}</li>
             ))}
           </ul>
         ) : null}

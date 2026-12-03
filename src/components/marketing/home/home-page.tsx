@@ -13,6 +13,7 @@ import { FounderNote } from "./founder";
 import { HeroWorld } from "./hero";
 import { HeroAwwwards } from "./hero-awwwards";
 import { HeroAlive } from "./hero-alive";
+import { HeroMark, HeroOrbit, HeroPulse, HeroTerminal } from "./hero-explore";
 import { HeroPath, HeroPoster, HeroTrace } from "./hero-options";
 import { HeroBigRobot, HeroLens, HeroRoad, HeroUncoil } from "./hero-ideas";
 import { Inventory } from "./inventory";
@@ -60,6 +61,10 @@ function Hero() {
   if (v === "9") return <HeroRoad />;
   if (v === "10") return <HeroAwwwards />;
   if (v === "11") return <HeroAlive />;
+  if (v === "12") return <HeroMark />;
+  if (v === "13") return <HeroTerminal />;
+  if (v === "14") return <HeroPulse />;
+  if (v === "15") return <HeroOrbit />;
   return <HeroWorld />;
 }
 

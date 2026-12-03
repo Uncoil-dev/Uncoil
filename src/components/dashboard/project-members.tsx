@@ -1,5 +1,6 @@
 "use client";
 
+import { PageScene } from "@/components/dashboard/page-scenes";
 import { useCallback, useEffect, useState } from "react";
 import { Copy, Mail, Shield, Trash2, UserPlus, X } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
@@ -19,7 +20,7 @@ const selectClass = "h-9 border border-[#262C35] bg-[#0B0D10] px-2 font-mono tex
 const danger = "!border-[#FF6B6B]/40 !text-[#FF6B6B] hover:!border-[#FF6B6B]";
 const dividedCard = `${card} divide-y divide-[#262C35]`;
 
-export function ProjectMembers({ readOnly = false }: { readOnly?: boolean }) {
+export function ProjectMembers({ readOnly = false, decor = true }: { readOnly?: boolean; decor?: boolean }) {
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: organization, isPending: organizationPending, refetch } = authClient.useActiveOrganization();
   const [inviteEmail, setInviteEmail] = useState("");
@@ -87,7 +88,8 @@ export function ProjectMembers({ readOnly = false }: { readOnly?: boolean }) {
   if (!organization) return <PersonalMember name={session?.user.name || "You"} email={session?.user.email || ""} />;
 
   return <div className="space-y-6">
-    <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="relative flex flex-wrap items-end justify-between gap-4">
+      {decor ? <PageScene kind="team" height={40} className="pointer-events-none absolute left-[44%] top-0 hidden min-[1400px]:block" /> : null}
       <div><h3 className="font-mono text-[14px] uppercase tracking-widest text-[#E6E9EE]">{organization.name} members</h3><p className="mt-1 text-[11px] text-[#8B93A1]">Manage who has access to this workspace.</p></div>
       {canManage ? <div className="flex flex-wrap gap-2">
         <input value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@example.com" type="email" aria-label="Teammate email" className={`${field} h-9 !w-52 !py-0 text-[10px]`} />

@@ -8,6 +8,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button as KitButton, card, label } from "./settings-kit";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AlertCircle, ArrowRight, Send, Save } from "lucide-react";
+import { PageScene } from "@/components/dashboard/page-scenes";
 import { captureAnalytics } from "@/lib/analytics";
 import { DEFAULT_REDACTION_RULES } from "@/lib/redaction";
 import { effectiveRetentionDays, planRetentionDays } from "@/lib/retention";
@@ -184,7 +185,8 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
     : `Your plan keeps data for ${planRetentionDays(project?.planTier)} days at most. Older data is removed every day.`;
 
   return (
-    <div className="max-w-3xl space-y-6 text-[#E6E9EE]">
+    <div className="relative max-w-3xl space-y-6 text-[#E6E9EE]">
+      <PageScene kind="settings" className="absolute left-full top-0 ml-6 hidden min-[1360px]:block" />
       <section aria-labelledby="settings-general" className={`${card} space-y-5 p-5`}>
         <SectionHeading id="settings-general" title="General settings">Basic project identification and identity.</SectionHeading>
         <div className="grid gap-4">

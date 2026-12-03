@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
 import { api } from "convex/_generated/api";
 import { Button, card, eyebrow } from "@/components/dashboard/settings-kit";
+import { PageScene } from "@/components/dashboard/page-scenes";
 import { SampleProjectCard } from "@/components/dashboard/sample-project-card";
 import { setOneTimeApiKey } from "@/lib/onboarding-client-state";
 
@@ -47,7 +48,8 @@ export function NoProjectStart() {
 
   return (
     <main className="mx-auto flex min-h-[70svh] w-full max-w-3xl flex-col justify-center px-4 py-10" data-testid="no-project-start">
-      <div className={`${card} p-6 md:p-10`}>
+      <div className={`${card} relative p-6 md:p-10`}>
+        <PageScene kind="start" className="absolute bottom-6 right-10 hidden xl:block" />
         <p className={`${eyebrow} !text-[#F4D44D]`}>Welcome to Uncoil</p>
         <h1 className="mt-3 font-pixel text-3xl normal-case tracking-[-0.04em] text-[#E6E9EE] md:text-4xl">See what your AI agent really did.</h1>
         <p className="mt-4 max-w-xl font-sans text-[13px] leading-6 text-[#8B93A1]">

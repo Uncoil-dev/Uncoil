@@ -309,3 +309,15 @@ export const caseById = (id: string | null | undefined) => CASES.find((c) => c.i
 export const isCaseId = (id: string | null | undefined): id is CaseId => CASES.some((c) => c.id === id);
 /** "04": a step number the way the page's boards print it. */
 export const two = (n: number) => String(n).padStart(2, "0");
+
+export type SparkTag = { text: string; color: string };
+
+/**
+ * The tags the hero's sparks carry: two ordinary steps, the failed step in red, the cause in
+ * yellow, and one more ordinary step. Named by step, never numbered.
+ */
+export function sparkTags(c: Case): SparkTag[] {
+  const cause = c.steps[(c.cause === 6 ? 4 : c.cause) - 1];
+  const plain = (i: number) => ({ text: `${c.steps[i].name} · ${c.steps[i].note}`, color: "#eceae3" });
+  return [plain(1), plain(2), { text: `${c.steps[5].name} · ${c.failShort}`, color: "#ff4d3d" }, { text: `cause found · ${cause.name}`, color: "#f4d44d" }, plain(0)];
+}

@@ -134,6 +134,20 @@ describe("login flow", () => {
     await run(tmp(), { sleep: async (ms: number) => { waits.push(ms); } });
     expect(waits).toEqual([2000, 10_000]);
   });
+  it("rides out a brief server error and reports a lasting one instead of calling the code expired", async () => {
+    const replies = [503, 200, ...Array(5).fill(500)];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/api/cli/login/start")) return Response.json({ deviceCode: "d".repeat(43), userCode: "BCDF-GHJK", verificationUrl: "https://eu.cloud.uncoil.dev/cli/login?code=BCDF-GHJK", expiresAt: Date.now() + 600_000, interval: 2 });
+      const code = replies.shift() ?? 500;
+      return code === 200 ? Response.json({ status: "pending" }) : Response.json({ error: "Uncoil could not check the sign-in right now." }, { status: code });
+    }));
+    const dir = tmp();
+    const { result } = await run(dir);
+    expect(result.ok).toBe(false);
+    expect(result.message).toBe("Uncoil had a problem on its side (HTTP 500: Uncoil could not check the sign-in right now.). Nothing was saved. Run the command again in a few minutes; if it keeps failing, contact support with this message.");
+    expect(replies).toHaveLength(0);
+    expect(fs.existsSync(path.join(dir, ".env.local"))).toBe(false);
+  });
   it("prints JSON events with --json", async () => {
     server("approved");
     const { lines } = await run(tmp(), { json: true });

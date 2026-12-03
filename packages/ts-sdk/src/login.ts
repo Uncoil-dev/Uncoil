@@ -36,6 +36,8 @@ export interface LoginResult {
 const KEY_NAME = "UNCOIL_API_KEY";
 const PROJECT_ID_NAME = "UNCOIL_PROJECT_ID";
 const REGION_NAME = "UNCOIL_REGION";
+/** Server errors in a row before the terminal stops waiting and reports the problem. */
+const MAX_SERVER_ERRORS = 5;
 
 /** Sets or replaces variables in an env file's text and keeps every other line, and the file's line endings, as they were. */
 export function upsertEnv(content: string, vars: Record<string, string | undefined>) {
@@ -142,16 +144,24 @@ export async function runLogin(options: LoginOptions = {}): Promise<LoginResult>
   if (options.browser !== false) (options.open ?? openBrowser)(verificationUrl);
 
   let waitMs = interval;
+  let serverErrors = 0;
   while (now() < expiresAt + 120_000) {
     await sleep(waitMs);
     let polled;
     try { polled = await post(`${host}/api/cli/login/poll`, { deviceCode }); } catch { continue; }
     if (polled.status === 429) { waitMs = Math.min(polled.retryAfterMs ?? waitMs * 2, 15_000); continue; }
     waitMs = interval;
+    if (polled.status >= 500) {
+      // A short server outage should not end the sign-in, but a lasting one should say so instead of waiting silently.
+      if (++serverErrors < MAX_SERVER_ERRORS) continue;
+      return { ok: false, message: `Uncoil had a problem on its side (HTTP ${polled.status}${polled.data?.error ? `: ${polled.data.error}` : ""}). Nothing was saved. Run the command again in a few minutes; if it keeps failing, contact support with this message.` };
+    }
+    serverErrors = 0;
     const status = polled.data?.status;
     if (status === "pending") continue;
     if (status === "denied") return { ok: false, message: "Sign-in was cancelled in the browser." };
-    if (status === "expired" || polled.status >= 400) return { ok: false, message: "The sign-in code expired. Run the command again." };
+    if (status === "expired") return { ok: false, message: "The sign-in code expired. Run the command again." };
+    if (polled.status >= 400) return { ok: false, message: `Uncoil refused the sign-in check (HTTP ${polled.status}${polled.data?.error ? `: ${polled.data.error}` : ""}). Nothing was saved. Run the command again.` };
     if (status === "approved") {
       let apiKey: string;
       try { apiKey = decryptKey(privateKey, polled.data.encryptedKey); } catch {

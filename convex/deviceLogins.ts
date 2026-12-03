@@ -1,6 +1,7 @@
-import { v } from "convex/values";
-import { internalMutation, mutation, query } from "./_generated/server";
-import { canAccessProject, canAdminProject, insertProjectWithKey, rotateProjectKey } from "./projects";
+import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
+import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { canAccessProject, canAdminProject, insertProjectWithKey, newPlaintextApiKey, rotateProjectKey } from "./projects";
 
 /** How long a terminal sign-in request stays valid. */
 export const DEVICE_LOGIN_TTL_MS = 10 * 60 * 1000;
@@ -118,37 +119,56 @@ export const lookup = query({
   },
 });
 
-/** The signed-in person confirms: pick a project (its key is replaced) or make a new one. */
-export const approve = mutation({
-  args: {
-    userCode: v.string(),
-    projectId: v.optional(v.id("projects")),
-    newProjectName: v.optional(v.string()),
-    /** Required when the chosen project already has a key that has sent data, since replacing it stops that app. */
-    confirmReplace: v.optional(v.boolean()),
-  },
+/** Error the page can show as is: `code` says what failed, `message` says what to do. */
+function approvalError(code: string, message: string) {
+  return new ConvexError({ code, message });
+}
+
+const approveArgs = {
+  userCode: v.string(),
+  projectId: v.optional(v.id("projects")),
+  newProjectName: v.optional(v.string()),
+  /** Required when the chosen project already has a key that has sent data, since replacing it stops that app. */
+  confirmReplace: v.optional(v.boolean()),
+};
+
+/** The terminal's public key for a code that can still be approved. */
+export const publicKeyFor = internalQuery({
+  args: { userCode: v.string() },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("Not authenticated");
     const userCode = normalizeUserCode(args.userCode);
     const row = userCode ? await ctx.db.query("deviceLogins").withIndex("by_userCode", (q) => q.eq("userCode", userCode)).order("desc").first() : null;
-    if (!row || row.expiresAt <= Date.now()) throw new Error("This code has expired. Run the command again.");
-    if (row.status !== "pending") throw new Error("This code was already used.");
+    if (!row || row.expiresAt <= Date.now()) throw approvalError("code_expired", "This code has expired. Run the login command in your terminal again.");
+    if (row.status !== "pending") throw approvalError("code_used", "This code was already used. Run the login command in your terminal again for a fresh code.");
+    return row.publicKey;
+  },
+});
 
-    let result: { projectId: string; plaintextApiKey: string; name: string };
+/** Saves the choice: replaces the project's key or makes a new project, and stores the key encrypted for the terminal. */
+export const completeApproval = internalMutation({
+  args: { ...approveArgs, plaintextApiKey: v.string(), encryptedKey: v.string() },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw approvalError("not_authenticated", "Your sign-in expired. Sign in again, then reopen the link from your terminal.");
+    const userCode = normalizeUserCode(args.userCode);
+    const row = userCode ? await ctx.db.query("deviceLogins").withIndex("by_userCode", (q) => q.eq("userCode", userCode)).order("desc").first() : null;
+    if (!row || row.expiresAt <= Date.now()) throw approvalError("code_expired", "This code has expired. Run the login command in your terminal again.");
+    if (row.status !== "pending") throw approvalError("code_used", "This code was already used. Run the login command in your terminal again for a fresh code.");
+
+    let result: { projectId: string; name: string };
     if (args.projectId) {
       const project = await ctx.db.get(args.projectId);
-      if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
-      if (!canAdminProject(project, identity)) throw new Error("Admin access required");
+      if (!project || !canAccessProject(project, identity)) throw approvalError("project_not_found", "We could not find that project on your account. Pick another one or create a new one.");
+      if (!canAdminProject(project, identity)) throw approvalError("not_project_admin", "Only a project admin can make a new key for this project. Pick a project you manage or create a new one.");
       if (project.apiKeyStatus === "active" && project.apiKeyLastUsedAt && !args.confirmReplace) {
-        throw new Error("REPLACE_CONFIRM_REQUIRED");
+        throw approvalError("replace_confirm_required", "This project is already sending data. Tick the box to confirm replacing its key.");
       }
-      const rotated = await rotateProjectKey(ctx, project, identity, "Project API key replaced by terminal sign-in");
-      result = { projectId: String(project._id), plaintextApiKey: rotated.plaintextApiKey, name: project.name };
+      await rotateProjectKey(ctx, project, identity, "Project API key replaced by terminal sign-in", args.plaintextApiKey);
+      result = { projectId: String(project._id), name: project.name };
     } else {
       const name = (args.newProjectName ?? row.newProjectName ?? "").trim().slice(0, MAX_PROJECT_NAME) || "My first project";
-      const created = await insertProjectWithKey(ctx, identity, name);
-      result = { projectId: String(created.projectId), plaintextApiKey: created.plaintextApiKey, name };
+      const created = await insertProjectWithKey(ctx, identity, name, undefined, args.plaintextApiKey);
+      result = { projectId: String(created.projectId), name };
     }
 
     await ctx.db.patch(row._id, {
@@ -158,9 +178,33 @@ export const approve = mutation({
       approvedBy: identity.subject,
       projectId: result.projectId as typeof row.projectId,
       projectName: result.name,
-      encryptedKey: await encryptFor(row.publicKey, result.plaintextApiKey),
+      encryptedKey: args.encryptedKey,
     });
     return { projectId: result.projectId, projectName: result.name };
+  },
+});
+
+/**
+ * The signed-in person confirms: pick a project (its key is replaced) or make a new one.
+ * This is an action because encrypting for the terminal needs secure randomness, which mutations do not allow.
+ * The key is made and encrypted first, then one mutation saves everything, so a failure changes nothing.
+ */
+export const approve = action({
+  args: approveArgs,
+  handler: async (ctx, args): Promise<{ projectId: string; projectName: string }> => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw approvalError("not_authenticated", "Your sign-in expired. Sign in again, then reopen the link from your terminal.");
+    try {
+      const publicKey = await ctx.runQuery(internal.deviceLogins.publicKeyFor, { userCode: args.userCode });
+      const plaintextApiKey = newPlaintextApiKey();
+      const encryptedKey = await encryptFor(publicKey, plaintextApiKey);
+      return await ctx.runMutation(internal.deviceLogins.completeApproval, { ...args, plaintextApiKey, encryptedKey });
+    } catch (error) {
+      if (error instanceof ConvexError) throw error;
+      // Logged with the real cause; the page gets a plain message and a code to quote.
+      console.error("Terminal sign-in approval failed", error);
+      throw approvalError("server_error", "Something went wrong on our side and no key was made. Run the login command again; if it keeps failing, contact support and quote this code.");
+    }
   },
 });
 

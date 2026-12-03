@@ -54,33 +54,35 @@ export function FirstRunPanel({
 }) {
   if (run) {
     return (
-      <div className="border border-black bg-[#f4d44d] p-5 text-black" role="status" aria-live="polite">
-        <div className="flex items-center gap-4">
-          <span style={{ backgroundColor: "#050505", color: "#f4d44d" }} className="grid size-11 shrink-0 place-items-center font-mono text-2xl leading-none" aria-hidden="true">✓</span>
-          <div className="min-w-0">
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-black/70">Found in {clock(elapsed)}</p>
-            <p className="font-pixel text-[clamp(1.6rem,4vw,2.25rem)] leading-none tracking-[-0.05em]">{run.status === "failed" ? "Your agent failed. See where." : "First run received."}</p>
-          </div>
-        </div>
-        <dl className="mt-5 grid grid-cols-3 gap-px border border-[#050505] bg-[#050505]">
-          {firstRunStats(run).map(([label, value]) => (
-            <div key={label} className="min-w-0 bg-[#090909] px-3 py-2.5">
-              <dt style={{ color: "rgba(236,234,227,.55)" }} className="font-mono text-[9px] uppercase tracking-[0.14em]">{label}</dt>
-              <dd style={{ color: "#f4d44d" }} className="mt-1 truncate font-mono text-[12px]">{value}</dd>
+      <div className="grid gap-6 border border-[#1F242C] bg-[#0E1115] p-5 text-[#E6E9EE] lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" role="status" aria-live="polite">
+        <div>
+          <div className="flex items-center gap-4">
+            <span className="grid size-11 shrink-0 place-items-center bg-[#f4d44d] font-mono text-2xl leading-none text-[#090909]" aria-hidden="true">✓</span>
+            <div className="min-w-0">
+              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]">Found in {clock(elapsed)}</p>
+              <p className="font-pixel text-[clamp(1.6rem,3vw,2.25rem)] leading-none tracking-[-0.05em]">{run.status === "failed" ? "Your agent failed. See where." : "First run received."}</p>
             </div>
-          ))}
-        </dl>
-        <p className="mt-3 break-all font-mono text-[11px] text-black/65">{run.runId}</p>
-        <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-          <Link href={`/dashboard/${projectId}/runs/${encodeURIComponent(run.runId)}`} style={{ color: "#eceae3" }} className="inline-flex h-12 items-center justify-center border border-[#050505] bg-[#050505] px-6 font-mono text-[12px] uppercase tracking-[0.1em] transition-opacity hover:opacity-80">Open your trace →</Link>
-          <Link href={`/dashboard/${projectId}/tracing`} className="inline-flex h-12 items-center justify-center border border-[#050505] px-6 font-mono text-[12px] uppercase tracking-[0.1em] transition-colors hover:bg-[#fff4b5]">Go to dashboard</Link>
-        </div>
-        <div className="mt-5 flex flex-col gap-3 border-t border-black/25 pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-black">Next: get told when costs spike</p>
-            <p className="mt-1 font-sans text-sm leading-6 text-black/70">{`Cost alerts are part of Pro, with a ${TRIAL_DAYS}-day free trial.`}</p>
           </div>
-          <Link href={`/dashboard/${projectId}/alerts`} className="shrink-0 font-mono text-[12px] uppercase tracking-[0.1em] text-black underline decoration-black/30 underline-offset-4 transition-colors hover:decoration-black">Set a cost alert →</Link>
+          <dl className="mt-5 grid grid-cols-3 gap-px border border-[#1F242C] bg-[#1F242C]">
+            {firstRunStats(run).map(([label, value]) => (
+              <div key={label} className="min-w-0 bg-[#0B0D10] px-3 py-2.5">
+                <dt className="font-mono text-[9px] uppercase tracking-[0.14em] text-[#8B93A1]">{label}</dt>
+                <dd className="mt-1 truncate font-mono text-[12px] text-[#E6E9EE]">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-3 break-all font-mono text-[11px] text-[#6B7380]">{run.runId}</p>
+        </div>
+        <div className="flex flex-col justify-between gap-5">
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <Link href={`/dashboard/${projectId}/runs/${encodeURIComponent(run.runId)}`} className="inline-flex h-11 items-center justify-center bg-[#f4d44d] px-6 font-mono text-[12px] uppercase tracking-[0.1em] !text-[#090909] transition-colors hover:bg-[#fff4b5]">Open your trace</Link>
+            <Link href={`/dashboard/${projectId}/tracing`} className="inline-flex h-11 items-center justify-center border border-[#262C35] px-6 font-mono text-[12px] uppercase tracking-[0.1em] text-[#E6E9EE] transition-colors hover:border-[#f4d44d]">Go to dashboard</Link>
+          </div>
+          <div className="border-t border-[#1F242C] pt-4">
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#E6E9EE]">Next: get told when costs spike</p>
+            <p className="mt-1 font-sans text-[13px] leading-5 text-[#8B93A1]">{`Cost alerts are part of Pro, with a ${TRIAL_DAYS}-day free trial.`}</p>
+            <Link href={`/dashboard/${projectId}/alerts`} className="mt-3 inline-block font-mono text-[12px] uppercase tracking-[0.1em] text-[#E6E9EE] underline decoration-[#6B7380] underline-offset-4 transition-colors hover:decoration-[#f4d44d]">Set a cost alert →</Link>
+          </div>
         </div>
       </div>
     );
@@ -88,21 +90,21 @@ export function FirstRunPanel({
 
   const hint = hintFor(elapsed, probeState);
   return (
-    <div className="border border-black bg-[#090909] px-6 py-5 text-[#eceae3]" role="status" aria-live="polite">
+    <div className="border border-[#1F242C] bg-[#0E1115] px-5 py-4 text-[#E6E9EE]" role="status" aria-live="polite">
       <div className="flex items-center gap-4">
         <span className="relative flex size-3 shrink-0" aria-hidden="true">
           <span className="absolute inset-0 animate-ping bg-[#f4d44d] opacity-60 motion-reduce:animate-none" style={{ animationDuration: "2.4s" }} />
           <span className="relative size-3 bg-[#f4d44d]" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/50">Listening for your first run</p>
+          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]">Listening for your first run</p>
           <p className="mt-1 truncate font-pixel text-2xl tracking-[-0.05em]">{projectName}</p>
         </div>
         <p className="font-mono text-sm tabular-nums text-[#f4d44d]">{clock(elapsed)}</p>
       </div>
-      <p className="mt-4 truncate border-t border-white/10 pt-3 font-mono text-[11px] text-white/45">{keyDisplay}</p>
+      <p className="mt-4 truncate border-t border-[#1F242C] pt-3 font-mono text-[11px] text-[#6B7380]">{keyDisplay}</p>
       {hint ? (
-        <p className="mt-3 font-sans text-sm leading-6 text-[#eceae3]">
+        <p className="mt-3 font-sans text-[13px] leading-5 text-[#B8BEC9]">
           {hint}
           {probeState === "failed" ? <>{" "}<Link href="/docs/troubleshooting" className="underline underline-offset-4">Read the troubleshooting guide</Link>.</> : null}
         </p>

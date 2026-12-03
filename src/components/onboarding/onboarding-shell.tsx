@@ -10,6 +10,7 @@ import { Suspense } from "react";
 import { OnboardingFrame } from "@/components/onboarding/onboarding-frame";
 import { PixelStepper } from "@/components/onboarding/onboarding-stepper";
 import { SetupPage } from "@/components/onboarding/setup-page";
+import { SetupScene, type SetupSceneKind } from "@/components/onboarding/setup-scene";
 
 const stepPresentation = {
   project: { label: "Name your project", note: "One project per agent or product. Every run, tool call and cost lands in it." },
@@ -18,6 +19,8 @@ const stepPresentation = {
   waiting: { label: "Send your first run", note: "Run your agent once. This page lights up the moment Uncoil hears it." },
   success: { label: "You're live", note: "Your first run arrived. Open it and see every step as a map." },
 } satisfies Record<OnboardingStepId, { label: string; note: string }>;
+
+const sceneFor: Record<OnboardingStepId, SetupSceneKind> = { project: "project", "api-key": "key", install: "run", waiting: "run", success: "run" };
 
 export function OnboardingShell({
   currentStep,
@@ -35,6 +38,7 @@ export function OnboardingShell({
         eyebrow={activeIndex >= onboardingSteps.length ? "All steps done" : `Step ${activeIndex + 1} of ${onboardingSteps.length}`}
         title={presentation.label}
         purpose={presentation.note}
+        scene={<SetupScene kind={sceneFor[currentStep]} arrived={currentStep === "success"} />}
         progress={<PixelStepper activeIndex={activeIndex} />}
         actions={<Suspense fallback={null}><OnboardingEscapeLink currentStep={currentStep} /></Suspense>}
       >

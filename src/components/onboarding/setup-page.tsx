@@ -34,6 +34,7 @@ export function SetupPage({
   purpose,
   progress,
   actions,
+  scene,
   children,
 }: {
   eyebrow: string;
@@ -41,11 +42,13 @@ export function SetupPage({
   purpose: string;
   progress: ReactNode;
   actions?: ReactNode;
+  /** A small labelled pixel scene at the header's right edge; hidden on narrow screens. */
+  scene?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <div className="mx-auto w-full max-w-[1400px] px-4 pb-16 pt-6 text-[#E6E9EE] lg:px-6">
-      <header className="border-b border-[#1F242C] pb-5">
+      <header className={`relative border-b border-[#1F242C] pb-5`}>
         <div className="flex items-start justify-between gap-4">
           <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#8B93A1]">{eyebrow}</p>
           {actions}
@@ -53,6 +56,7 @@ export function SetupPage({
         <h1 className="mt-2 font-pixel text-[clamp(1.75rem,3.5vw,2.5rem)] leading-none tracking-[-0.05em]">{title}</h1>
         <p className="mt-3 max-w-2xl font-sans text-[13px] leading-5 text-[#8B93A1]">{purpose}</p>
         <div className="mt-5">{progress}</div>
+        {scene ? <div className="absolute bottom-5 right-0 hidden xl:block">{scene}</div> : null}
       </header>
       <div className="mt-6">{children}</div>
     </div>

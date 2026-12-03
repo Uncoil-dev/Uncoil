@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { onboardingSteps } from "@/components/onboarding/onboarding-progress";
 import { SetupPage, SetupProgress } from "./setup-page";
+import { SetupScene, sceneLabels } from "./setup-scene";
 
 describe("SetupPage", () => {
   it("marks only the current step in the progress list and ticks the earlier ones", () => {
@@ -19,5 +20,12 @@ describe("SetupPage", () => {
     );
     expect(html.indexOf("Send your first run")).toBeLessThan(html.indexOf("progress"));
     expect(html.indexOf("progress")).toBeLessThan(html.indexOf("body"));
+  });
+
+  it("labels each step's header scene and shows the arrived state", () => {
+    expect(renderToStaticMarkup(createElement(SetupScene, { kind: "key" }))).toContain("Your agent");
+    expect(renderToStaticMarkup(createElement(SetupScene, { kind: "project" }))).toContain("my-first-agent");
+    expect(sceneLabels("run", false).right).toBe("Uncoil, listening");
+    expect(renderToStaticMarkup(createElement(SetupScene, { kind: "run", arrived: true }))).toContain("First run received");
   });
 });

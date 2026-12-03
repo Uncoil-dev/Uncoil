@@ -64,15 +64,15 @@ export function PasswordRecoveryForm({ mode }: { mode: "request" | "reset" }) {
       <form onSubmit={submit} className="mt-7 space-y-4">
         {mode === "request" ? <AuthInput label="Email address" type="email" value={email} onChange={setEmail} autoComplete="email" /> : <><AuthInput label="New password" type="password" value={password} onChange={setPassword} autoComplete="new-password" minLength={8} /><AuthInput label="Confirm password" type="password" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" minLength={8} /></>}
         {(error || invalidToken) ? <p role="alert" className="border border-black bg-[#f4d44d] p-3 text-xs leading-5">{error || "This reset link is invalid or has expired."}</p> : null}
-        <button disabled={pending || (mode === "request" ? !email.trim() : password.length < 8 || confirmPassword.length < 8 || !token || invalidToken)} className="active-press flex h-12 w-full items-center justify-between bg-black px-4 font-mono text-[10px] uppercase tracking-[0.13em] text-white transition-colors hover:bg-[#f4d44d] hover:text-black disabled:opacity-50"><span>{pending ? "Working…" : mode === "request" ? "Send reset link" : "Update password"}</span><ArrowRight className="size-4" /></button>
+        <button disabled={pending || (mode === "request" ? !email.trim() : password.length < 8 || confirmPassword.length < 8 || !token || invalidToken)} className="active-press flex h-12 w-full items-center justify-between bg-[#090909] px-4 font-mono text-[10px] uppercase tracking-[0.13em] text-white transition-colors hover:bg-[#f4d44d] hover:text-black disabled:opacity-50"><span>{pending ? "Working…" : mode === "request" ? "Send reset link" : "Update password"}</span><ArrowRight className="size-4" aria-hidden="true" /></button>
       </form>
-      <Link href={`/sign-in?redirect_url=${encodeURIComponent(returnPath)}${intent ? `&intent=${intent}` : ""}`} className="active-press mt-6 inline-flex min-h-11 items-center gap-2 font-mono text-[9px] uppercase tracking-[0.12em] text-black/55 hover:text-black"><ArrowLeft className="size-3.5" /> Back to sign in</Link>
+      <Link href={`/sign-in?redirect_url=${encodeURIComponent(returnPath)}${intent ? `&intent=${intent}` : ""}`} className="active-press mt-6 inline-flex min-h-11 items-center gap-2 font-mono text-[9px] uppercase tracking-[0.12em] text-black/55 hover:text-black"><ArrowLeft className="size-3.5" aria-hidden="true" /> Back to sign in</Link>
     </div>
   );
 }
 
 function Status({ title, body }: { title: string; body: string }) {
-  return <div><div className="mb-6 h-2 w-20 bg-[#f4d44d]" /><h2 className="font-pixel text-4xl tracking-[-0.06em]">{title}</h2><p className="mt-4 text-sm leading-6 text-black/55">{body}</p><Link href="/sign-in" className="active-press mt-7 flex h-12 items-center justify-between bg-black px-4 font-mono text-[10px] uppercase tracking-[0.13em] text-white hover:bg-[#f4d44d] hover:text-black">Return to sign in <ArrowRight className="size-4" /></Link></div>;
+  return <div><div className="mb-6 h-2 w-20 bg-[#f4d44d]" /><h2 className="font-pixel text-4xl tracking-[-0.06em]">{title}</h2><p className="mt-4 text-sm leading-6 text-black/55">{body}</p><Link href="/sign-in" className="active-press mt-7 flex h-12 items-center justify-between bg-[#090909] px-4 font-mono text-[10px] uppercase tracking-[0.13em] text-white hover:bg-[#f4d44d] hover:text-black">Return to sign in <ArrowRight className="size-4" aria-hidden="true" /></Link></div>;
 }
 
 function AuthInput({ label, type, value, onChange, autoComplete, minLength }: { label: string; type: string; value: string; onChange: (value: string) => void; autoComplete: string; minLength?: number }) {

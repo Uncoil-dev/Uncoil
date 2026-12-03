@@ -1,12 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ project: null as unknown, quota: { allowed: true, remaining: 5, retryAfterSeconds: 42 } }));
+const state = vi.hoisted(() => ({
+  project: null as unknown,
+  quota: { allowed: true, remaining: 5, retryAfterSeconds: 42 },
+  afterResponse: [] as Array<() => unknown>,
+}));
+
+// Outside a Next.js request there is no response to run after, so queue the work and run it by hand.
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  after: (task: () => unknown) => { state.afterResponse.push(task); },
+}));
 
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
 vi.mock("@/lib/convex", () => ({
   getConvexClient: () => ({ query: vi.fn(async () => false), mutation: vi.fn() }),
 }));
 vi.mock("@/lib/inngest", () => ({ inngest: { send: vi.fn() } }));
+import { inngest } from "@/lib/inngest";
 vi.mock("@/lib/api-keys", () => ({
   getWrongRegionApiKeyResponse: () => null,
   hashApiKey: (key: string) => `hash:${key}`,
@@ -34,6 +45,8 @@ describe("POST /api/ingest rejections", () => {
   beforeEach(() => {
     state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now() };
     state.quota = { allowed: true, remaining: 5, retryAfterSeconds: 42 };
+    state.afterResponse = [];
+    vi.mocked(inngest.send).mockReset();
   });
 
   it("413 names the size limit and says to send fewer spans", async () => {
@@ -102,5 +115,15 @@ describe("POST /api/ingest rejections", () => {
   it("202 accepts a valid span", async () => {
     const res = await call(JSON.stringify(span));
     expect(res.status).toBe(202);
+  });
+
+  it("202 answers without waiting for the background queue", async () => {
+    vi.mocked(inngest.send).mockReturnValue(new Promise(() => {}) as never);
+    const res = await call(JSON.stringify(span));
+    expect(res.status).toBe(202);
+    expect(inngest.send).not.toHaveBeenCalled();
+
+    for (const task of state.afterResponse) void task();
+    expect(inngest.send).toHaveBeenCalledWith(expect.objectContaining({ name: "uncoil/span.received" }));
   });
 });

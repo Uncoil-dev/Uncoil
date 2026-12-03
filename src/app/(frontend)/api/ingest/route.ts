@@ -1,4 +1,4 @@
-import { type NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
 import { reportHandledError } from "@/lib/crash-report";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -254,12 +254,15 @@ export async function POST(request: NextRequest) {
       console.warn("Prompt trace link rejected:", error);
     }
   }
-  try {
-    // Evaluations and alert thresholds run in the background; storage above no longer depends on the queue.
-    await inngest.send({ name: "uncoil/span.received", data: { ...spanEvent, persisted: true } });
-  } catch (err) {
-    console.warn("Background follow-up for a stored span could not be queued:", err);
-  }
+  // Evaluations and alert thresholds run in the background. The span is already stored, so the SDK
+  // gets its answer now instead of waiting on the queue's round trip.
+  after(async () => {
+    try {
+      await inngest.send({ name: "uncoil/span.received", data: { ...spanEvent, persisted: true } });
+    } catch (err) {
+      console.warn("Background follow-up for a stored span could not be queued:", err);
+    }
+  });
 
   return Response.json(
     { ok: true, spanId: payload.spanId },

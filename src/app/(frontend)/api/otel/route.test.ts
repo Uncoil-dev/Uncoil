@@ -15,7 +15,15 @@ const stubs: Record<string, string> = {
       mutation: async () => null,
     });`,
   "@/lib/inngest": `
-    export const inngest = { send: async (event) => { globalThis.__sent.push(event); } };`,
+    export const inngest = {
+      send: async (event) => {
+        globalThis.__inFlight++;
+        globalThis.__maxInFlight = Math.max(globalThis.__maxInFlight, globalThis.__inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        globalThis.__inFlight--;
+        globalThis.__sent.push(event);
+      },
+    };`,
   "@/lib/redis-cache": `
     export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });`,
   "@/lib/plan-limits-server": `
@@ -36,7 +44,7 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
-const g = globalThis as unknown as { __sent: { name: string; data: Record<string, unknown> }[] };
+const g = globalThis as unknown as { __sent: { name: string; data: Record<string, unknown> }[]; __inFlight: number; __maxInFlight: number };
 const { POST } = await import("./route.ts");
 
 function span(overrides: Record<string, unknown> = {}) {
@@ -62,6 +70,16 @@ async function exportSpans(spans: Record<string, unknown>[]) {
 
 beforeEach(() => {
   g.__sent = [];
+  g.__inFlight = 0;
+  g.__maxInFlight = 0;
+});
+
+test("spans in one export are queued together, not one round trip after another", async () => {
+  const response = await exportSpans([span({ spanId: "a" }), span({ spanId: "b" }), span({ spanId: "c" })]);
+
+  assert.deepEqual(await response.json(), { ok: true, accepted: 3, failed: 0 });
+  assert.equal(g.__maxInFlight, 3);
+  assert.deepEqual(g.__sent.map((event) => event.data.spanId).sort(), ["a", "b", "c"]);
 });
 
 test("a root span without an error is stored as run_end", async () => {

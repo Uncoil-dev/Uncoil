@@ -14,6 +14,7 @@ import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { consumeRateLimit } from "@/lib/redis-cache";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
+const QUEUE_SEND_CONCURRENCY = 25;
 const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
 
 // ─── OTLP protobuf-JSON types ────────────────────────────────────
@@ -397,6 +398,7 @@ export async function POST(request: NextRequest) {
   // Map OTel spans → internal span payloads and enqueue
   const enqueued: string[] = [];
   let failed = 0;
+  const pending: { spanId: string; payload: unknown }[] = [];
 
   for (const resourceSpans of body.resourceSpans) {
     // A span without a model is labelled with the service of the resource that sent it.
@@ -471,15 +473,26 @@ export async function POST(request: NextRequest) {
             : nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
         };
 
-        try {
-          await inngest.send({ name: "uncoil/span.received", data: payload });
-          enqueued.push(otelSpan.spanId);
-        } catch (err) {
-          console.error("Inngest send failed for OTel span:", otelSpan.spanId, err);
-          failed++;
-        }
+        pending.push({ spanId: otelSpan.spanId, payload });
       }
     }
+  }
+
+  // The queue is a network round trip away, so spans are sent a group at a time instead of one
+  // after another; each span still succeeds or fails on its own.
+  for (let start = 0; start < pending.length; start += QUEUE_SEND_CONCURRENCY) {
+    const group = pending.slice(start, start + QUEUE_SEND_CONCURRENCY);
+    const results = await Promise.allSettled(
+      group.map(({ payload }) => inngest.send({ name: "uncoil/span.received", data: payload })),
+    );
+    results.forEach((result, index) => {
+      if (result.status === "fulfilled") {
+        enqueued.push(group[index].spanId);
+      } else {
+        console.error("Inngest send failed for OTel span:", group[index].spanId, result.reason);
+        failed++;
+      }
+    });
   }
 
   return Response.json(

@@ -96,7 +96,6 @@ export function HeroPath() {
       const tt = tRef.current % HERO_BEAT_LOOP;
       const b = calm ? 3 : beatAt(tt);
       const groundY = px.h - 3;
-      const col = (i: number) => Math.round(((i + 0.5) / 6) * px.w);
       px.clear(INK);
       px.rect(0, groundY, px.w, 1, CREAM);
       // Each step is a block as tall as the time it took, so the slow retry stands out.

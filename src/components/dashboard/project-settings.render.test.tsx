@@ -1,0 +1,22 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("convex/react", () => ({
+  useQuery: () => ({ name: "Support agent", planTier: "pro" }),
+  useMutation: () => vi.fn(),
+  useAction: () => vi.fn(),
+}));
+vi.mock("next/link", () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
+}));
+
+import { ProjectSettings } from "./project-settings";
+
+describe("ProjectSettings markup", () => {
+  it("renders every section with the dark dashboard palette only", () => {
+    const html = renderToStaticMarkup(<ProjectSettings projectId="p1" />);
+    expect(html).toContain("Danger zone");
+    expect(html).toContain("Alert thresholds");
+    expect(html).not.toMatch(/bg-white|text-black|border-black|bg-\[#eceae3\]/);
+  });
+});

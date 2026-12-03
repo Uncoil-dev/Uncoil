@@ -4,15 +4,16 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Card } from "@/components/ui/card";
+import { useEffect, useState, type ReactNode } from "react";
+import { Button as KitButton, card, label } from "./settings-kit";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AlertCircle, ArrowRight, Send, Save } from "lucide-react";
+import { PageScene } from "@/components/dashboard/page-scenes";
 import { captureAnalytics } from "@/lib/analytics";
 import { DEFAULT_REDACTION_RULES } from "@/lib/redaction";
 import { effectiveRetentionDays, planRetentionDays } from "@/lib/retention";
+
+const fieldClass = "w-full border border-[#262C35] bg-[#0B0D10] px-3 py-2 font-mono text-[12px] normal-case tracking-normal text-[#E6E9EE] outline-none placeholder:text-[#566070] focus:border-[#F4D44D] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D]";
 
 const isPostHogConfigured = Boolean(
   process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN &&
@@ -68,7 +69,7 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
   /* eslint-enable react-hooks/set-state-in-effect */
 
   if (!projectId) {
-    return <div className="border border-black/15 bg-white p-6"><h2 className="font-mono text-xl text-black">Project Settings</h2><p className="mt-2 max-w-xl font-sans text-sm leading-6 text-black/60">Project settings are shown read-only until a project is selected.</p></div>;
+    return <div className={`${card} p-6`}><h2 className="font-mono text-xl text-[#E6E9EE]">Project Settings</h2><p className="mt-2 max-w-xl font-sans text-sm leading-6 text-[#8B93A1]">Project settings are shown read-only until a project is selected.</p></div>;
   }
 
   async function handleSave() {
@@ -173,70 +174,47 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
   if (project === undefined) {
     return (
       <div className="space-y-6">
-        <Skeleton className="h-40 w-full rounded-none" />
-        <Skeleton className="h-60 w-full rounded-none" />
+        <Skeleton className="h-40 w-full rounded-none bg-[#111418]" />
+        <Skeleton className="h-60 w-full rounded-none bg-[#111418]" />
       </div>
     );
   }
 
+  const retentionHint = planRetentionDays(project?.planTier) === null
+    ? "Your plan sets no limit; older data is removed after this many days."
+    : `Your plan keeps data for ${planRetentionDays(project?.planTier)} days at most. Older data is removed every day.`;
+
   return (
-    <div className="space-y-8 max-w-3xl">
-      {/* General Settings */}
-      <Card className="p-6 rounded-none border-border bg-white shadow-none space-y-6">
-        <div>
-          <h3 className="font-mono text-[14px] text-black uppercase tracking-widest">General Settings</h3>
-          <p className="text-[11px] text-black/55 mt-1">Basic project identification and identity.</p>
-        </div>
-
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">Project Name</label>
-            <Input 
-              value={name} 
-              onChange={(e) => setName(e.target.value)}
-              className="rounded-none border-black/15 bg-white text-black font-mono h-10"
-            />
-          </div>
-          
-          <div className="space-y-2 opacity-50">
-            <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">Project ID</label>
-            <Input 
-              value={projectId} 
-              readOnly
-              className="rounded-none border-black/15 bg-white text-black/55 font-mono h-10 cursor-not-allowed"
-            />
-          </div>
-
+    <div className="relative max-w-3xl space-y-6 text-[#E6E9EE]">
+      <PageScene kind="settings" className="absolute left-full top-0 ml-6 hidden min-[1360px]:block" />
+      <section aria-labelledby="settings-general" className={`${card} space-y-5 p-5`}>
+        <SectionHeading id="settings-general" title="General settings">Basic project identification and identity.</SectionHeading>
+        <div className="grid gap-4">
+          <label className={label}>
+            Project name
+            <input value={name} onChange={(e) => setName(e.target.value)} className={fieldClass} />
+          </label>
+          <label className={label}>
+            Project ID
+            <input value={projectId} readOnly className={`${fieldClass} cursor-not-allowed text-[#6B7380]`} />
+          </label>
           <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2">
-              <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">Client / Workspace Label</label>
-              <Input
-                value={clientName}
-                onChange={(e) => setClientName(e.target.value)}
-                placeholder="Acme Support Agent"
-                className="rounded-none border-black/15 bg-white text-black font-mono h-10"
-              />
-            </div>
-            <div className="space-y-2">
-              <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">Report Notes</label>
-              <Input
-                value={reportNotes}
-                onChange={(e) => setReportNotes(e.target.value)}
-                placeholder="Beta weekly reliability report"
-                className="rounded-none border-black/15 bg-white text-black font-mono h-10"
-              />
-            </div>
+            <label className={label}>
+              Client / workspace label
+              <input value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Acme Support Agent" className={fieldClass} />
+            </label>
+            <label className={label}>
+              Report notes
+              <input value={reportNotes} onChange={(e) => setReportNotes(e.target.value)} placeholder="Beta weekly reliability report" className={fieldClass} />
+            </label>
           </div>
         </div>
-      </Card>
+      </section>
 
-      <Card className="p-6 rounded-none border-border bg-white shadow-none space-y-6">
-        <div>
-          <h3 className="font-mono text-[14px] text-black uppercase tracking-widest">Privacy & Retention</h3>
-          <p className="text-[11px] text-black/55 mt-1">Sensitive payloads are scrubbed before they leave the ingest boundary.</p>
-        </div>
-        <label className="flex items-center gap-3 text-[11px] text-black/70 font-mono uppercase">
-          <input type="checkbox" checked={redactionEnabled} onChange={(e) => setRedactionEnabled(e.target.checked)} className="accent-white" />
+      <section aria-labelledby="settings-privacy" className={`${card} space-y-5 p-5`}>
+        <SectionHeading id="settings-privacy" title="Privacy & retention">Sensitive payloads are scrubbed before they leave the ingest boundary.</SectionHeading>
+        <label className="flex items-center gap-3 font-mono text-[11px] uppercase text-[#E6E9EE]">
+          <input type="checkbox" checked={redactionEnabled} onChange={(e) => setRedactionEnabled(e.target.checked)} className="size-4 accent-[#F4D44D] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#F4D44D]" />
           Redact sensitive values on ingest
         </label>
         <div className="flex flex-wrap gap-2">
@@ -246,141 +224,101 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
               <button
                 type="button"
                 key={rule}
+                aria-pressed={selected}
                 onClick={() => setRedactionRules((current) => selected ? current.filter((item) => item !== rule) : [...current, rule])}
-                className={`border px-3 py-2 font-mono text-[10px] uppercase ${selected ? "border-black text-black" : "border-black/15 text-black/55"}`}
+                className={`border px-3 py-2 font-mono text-[10px] uppercase focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#F4D44D] ${selected ? "border-[#F4D44D] text-[#F4D44D]" : "border-[#262C35] text-[#8B93A1] hover:text-[#E6E9EE]"}`}
               >
                 {rule.replace("_", " ")}
               </button>
             );
           })}
         </div>
-        <div className="max-w-xs space-y-2">
-          <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">Retention (days)</label>
-          <p className="text-[11px] text-black/55">{planRetentionDays(project?.planTier) === null ? "Your plan sets no limit; older data is removed after this many days." : `Your plan keeps data for ${planRetentionDays(project?.planTier)} days at most. Older data is removed every day.`}</p>
-          <Input type="number" min="1" max={planRetentionDays(project?.planTier) ?? 3650} value={retentionDays} onChange={(e) => setRetentionDays(e.target.value)} className="rounded-none border-black/15 bg-white text-black font-mono h-10" />
-        </div>
-      </Card>
+        <label className={`${label} max-w-xs`}>
+          Retention (days)
+          <span className="text-[11px] normal-case tracking-normal text-[#8B93A1]">{retentionHint}</span>
+          <input type="number" min="1" max={planRetentionDays(project?.planTier) ?? 3650} value={retentionDays} onChange={(e) => setRetentionDays(e.target.value)} className={fieldClass} />
+        </label>
+      </section>
 
-      {/* Thresholds & Limits */}
-      <Card className="p-6 rounded-none border-border bg-white shadow-none space-y-6">
-        <div>
-          <h3 className="font-mono text-[14px] text-black uppercase tracking-widest">Alert Thresholds</h3>
-          <p className="text-[11px] text-black/55 mt-1">Set boundaries for your agent&apos;s resource usage.</p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="space-y-2">
-            <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">Cost (USD)</label>
-            <Input 
-              type="number"
-              step="0.01"
-              value={costThreshold} 
-              onChange={(e) => setCostThreshold(e.target.value)}
-              className="rounded-none border-black/15 bg-white text-black font-mono h-10"
-            />
-          </div>
-          <div className="space-y-2">
-            <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">Duration (sec)</label>
-            <Input 
-              type="number"
-              value={maxDuration} 
-              onChange={(e) => setMaxDuration(e.target.value)}
-              className="rounded-none border-black/15 bg-white text-black font-mono h-10"
-            />
-          </div>
-          <div className="space-y-2">
-            <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">Stall (min)</label>
-            <Input 
-              type="number"
-              value={maxStall} 
-              onChange={(e) => setMaxStall(e.target.value)}
-              className="rounded-none border-black/15 bg-white text-black font-mono h-10"
-            />
-          </div>
+      <section aria-labelledby="settings-alerts" className={`${card} space-y-5 p-5`}>
+        <SectionHeading id="settings-alerts" title="Alert thresholds">Set boundaries for your agent&apos;s resource usage.</SectionHeading>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <label className={label}>
+            Cost (USD)
+            <input type="number" step="0.01" value={costThreshold} onChange={(e) => setCostThreshold(e.target.value)} className={fieldClass} />
+          </label>
+          <label className={label}>
+            Duration (sec)
+            <input type="number" value={maxDuration} onChange={(e) => setMaxDuration(e.target.value)} className={fieldClass} />
+          </label>
+          <label className={label}>
+            Stall (min)
+            <input type="number" value={maxStall} onChange={(e) => setMaxStall(e.target.value)} className={fieldClass} />
+          </label>
         </div>
 
-        <div className="space-y-2 pt-4 border-t border-black/15">
-          <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono text-black/55">Slack Webhook URL</label>
-          <Input 
-            value={slackWebhookUrl} 
-            onChange={(e) => setSlackWebhookUrl(e.target.value)}
-            placeholder="https://hooks.slack.com/services/..."
-            className="rounded-none border-black/15 bg-white text-black font-mono h-10"
-          />
-          <p className="text-[9px] text-black/55 font-mono uppercase">Alerts will be sent to this channel when thresholds are exceeded.</p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleSendTestAlert}
-            disabled={testingSlack || !slackWebhookUrl.trim()}
-            className="mt-2 h-8 rounded-none border-black/15 font-mono text-[10px] uppercase"
-          >
+        <div className="space-y-2 border-t border-[#1F242C] pt-5">
+          <label className={label}>
+            Slack webhook URL
+            <input value={slackWebhookUrl} onChange={(e) => setSlackWebhookUrl(e.target.value)} placeholder="https://hooks.slack.com/services/..." className={fieldClass} />
+          </label>
+          <p className="font-mono text-[10px] uppercase text-[#6B7380]">Alerts will be sent to this channel when thresholds are exceeded.</p>
+          <KitButton onClick={handleSendTestAlert} disabled={testingSlack || !slackWebhookUrl.trim()} className="mt-1">
             <Send className="size-3" />
             {testingSlack ? "Sending..." : "Send test alert"}
-          </Button>
+          </KitButton>
         </div>
 
-        <div className="space-y-2 pt-4 border-t border-black/15">
-          <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono text-black/55">Teams Webhook URL</label>
-          <Input
-            value={teamsWebhookUrl}
-            onChange={(e) => setTeamsWebhookUrl(e.target.value)}
-            placeholder="https://*.webhook.office.com/webhookb2/..."
-            className="rounded-none border-black/15 bg-white text-black font-mono h-10"
-          />
-          <p className="text-[9px] text-black/55 font-mono uppercase">Alerts will be sent to this Microsoft Teams channel when thresholds are exceeded.</p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleSendTeamsTestAlert}
-            disabled={testingTeams || !teamsWebhookUrl.trim()}
-            className="mt-2 h-8 rounded-none border-black/15 font-mono text-[10px] uppercase"
-          >
+        <div className="space-y-2 border-t border-[#1F242C] pt-5">
+          <label className={label}>
+            Teams webhook URL
+            <input value={teamsWebhookUrl} onChange={(e) => setTeamsWebhookUrl(e.target.value)} placeholder="https://*.webhook.office.com/webhookb2/..." className={fieldClass} />
+          </label>
+          <p className="font-mono text-[10px] uppercase text-[#6B7380]">Alerts will be sent to this Microsoft Teams channel when thresholds are exceeded.</p>
+          <KitButton onClick={handleSendTeamsTestAlert} disabled={testingTeams || !teamsWebhookUrl.trim()} className="mt-1">
             <Send className="size-3" />
             {testingTeams ? "Sending..." : "Send test alert"}
-          </Button>
+          </KitButton>
         </div>
-      </Card>
+      </section>
 
-      <div className="flex items-center justify-between pt-4">
+      <div className="flex items-center justify-between gap-4">
         {error ? (
-          <div className="flex items-center gap-2 text-red-600 text-[11px] font-mono">
+          <div role="alert" className="flex items-center gap-2 font-mono text-[11px] text-[#FF8A8A]">
             <AlertCircle className="size-3" />
             {error}
           </div>
         ) : notice ? (
-          <div className="text-[11px] font-mono text-black/60">{notice}</div>
-        ) : null}
-        <div />
-        <Button 
-          onClick={handleSave} 
-          disabled={saving}
-          className="rounded-none h-10 px-8 font-mono uppercase text-xs"
-        >
-          {saving ? "Saving..." : <span className="flex items-center gap-2"><Save className="size-4" /> Save Changes</span>}
-        </Button>
+          <div role="status" className="font-mono text-[11px] text-[#8B93A1]">{notice}</div>
+        ) : <div />}
+        <KitButton tone="primary" onClick={handleSave} disabled={saving} className="px-6 py-2.5">
+          {saving ? "Saving..." : <><Save className="size-4" /> Save changes</>}
+        </KitButton>
       </div>
 
-      <div className="pt-12">
-        <div className="border border-red-900/30 bg-red-950/5 p-6 rounded-none space-y-4">
-          <div>
-            <h3 className="font-mono text-[14px] text-red-600 uppercase tracking-widest">Danger Zone</h3>
-            <p className="text-[11px] text-red-500/60 mt-1 uppercase tracking-tighter">Permanently delete this project and all of its data.</p>
-          </div>
-          
-          <Link
-            href={`/dashboard/${projectId}/manage`}
-            className={buttonVariants({
-              variant: "destructive",
-              className: "h-10 px-6 text-xs uppercase",
-            })}
-          >
-            Open Management
-            <ArrowRight className="size-4" />
-          </Link>
+      <section aria-labelledby="settings-danger" className="mt-10 space-y-4 border border-[#5a2a2a] bg-[#0E1115] p-5">
+        <div>
+          <h3 id="settings-danger" className="font-mono text-[13px] uppercase tracking-widest text-[#FF6B6B]">Danger zone</h3>
+          <p className="mt-1 text-[12px] text-[#8B93A1]">Permanently delete this project and all of its data.</p>
         </div>
-      </div>
+        <Link
+          href={`/dashboard/${projectId}/manage`}
+          className="inline-flex items-center gap-2 border border-[#5a2a2a] px-4 py-2.5 font-mono text-[10px] uppercase tracking-widest text-[#FF8A8A] transition-colors hover:border-[#FF8A8A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#FF8A8A]"
+        >
+          Open management
+          <ArrowRight className="size-4" />
+        </Link>
+      </section>
     </div>
+  );
+}
+
+function SectionHeading({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <header>
+      <h3 id={id} className="font-mono text-[13px] uppercase tracking-widest text-[#E6E9EE]">{title}</h3>
+      <p className="mt-1 text-[12px] text-[#8B93A1]">{children}</p>
+    </header>
   );
 }
 

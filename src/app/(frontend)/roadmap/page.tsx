@@ -1,5 +1,6 @@
 import { breadcrumbJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
 import { PageHeader } from "@/components/marketing/page-header";
+import { SteppingStonesScene } from "@/components/marketing/reference/scenes";
 import { ClosingBand, DarkBand, Eyebrow, HeaderAction, SectionTitle , StatStrip } from "@/components/marketing/company/blocks";
 import { RoadmapTrack } from "@/components/marketing/company/roadmap-track";
 import { IDEAS_BOARD_URL } from "@/lib/community";
@@ -21,6 +22,7 @@ export default function RoadmapPage() {
         title="The work, with its uncertainty intact."
         lede="What works now, what is moving, and what still depends on evidence from real agent teams. Direction is public. Dates stay evidence-led."
         image="/images/company/roadmap-steps.png"
+        scene={<SteppingStonesScene />}
       >
         <HeaderAction href="/changelog">See what shipped</HeaderAction>
         <HeaderAction href={IDEAS_BOARD_URL} kind="secondary">Request a feature</HeaderAction>

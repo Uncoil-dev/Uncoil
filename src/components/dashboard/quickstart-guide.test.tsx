@@ -64,3 +64,13 @@ describe("quickstart copy", () => {
     expect(html).not.toContain("Copied");
   });
 });
+
+describe("quickstart progress counter", () => {
+  it("shows one part label above the step instead of a second step counter", () => {
+    runIds.current = [];
+    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
+    expect(html).not.toContain("Setup · step");
+    expect(html).toContain("Part 1 of 4 · ");
+    expect(html).toContain('aria-current="step"');
+  });
+});

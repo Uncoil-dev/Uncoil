@@ -1,5 +1,6 @@
 import { noIndex, pageMetadata } from "@/lib/seo";
 import { PageHeader } from "@/components/marketing/page-header";
+import { ReferScene } from "@/components/marketing/growth/scenes";
 import { CreamBand, Eyebrow, SectionTitle } from "@/components/marketing/company/blocks";
 import { ReferralLinkBuilder } from "@/components/marketing/referral-link-builder";
 
@@ -16,7 +17,7 @@ export const metadata = {
 export default function ReferPage() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
-      <PageHeader eyebrow="Share Uncoil" title="Know someone running agents?" lede="Make a link with your name on it. When someone joins the newsletter or writes to us through it, we can see who sent them." />
+      <PageHeader eyebrow="Share Uncoil" title="Know someone running agents?" lede="Make a link with your name on it. When someone joins the newsletter or writes to us through it, we can see who sent them." scene={<ReferScene />} />
       <CreamBand>
         <Eyebrow dark={false}>Takes ten seconds</Eyebrow>
         <SectionTitle>Make your link.</SectionTitle>

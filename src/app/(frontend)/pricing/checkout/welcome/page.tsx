@@ -6,7 +6,7 @@ import { useMutation } from "convex/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { api } from "convex/_generated/api";
-import { CheckoutShell } from "@/components/checkout/checkout-shell";
+import { CheckoutShell, ReceiptScene } from "@/components/checkout/checkout-shell";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { projectCreateError } from "@/lib/project-errors";
@@ -56,18 +56,15 @@ function Welcome() {
   }
 
   const aside = (
-    <>
-      <div>
-        <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#f4d44d]">Payment received</p>
-        <h1 className="mt-5 font-pixel text-[clamp(3.5rem,8vw,6.5rem)] leading-[0.85] tracking-[-0.08em]">You&apos;re in.</h1>
-        <p className="mt-4 max-w-xs text-sm leading-6 text-white/70">Stripe has your payment. Two quick steps and your plan is on.</p>
-      </div>
-      <ol className="mt-12 grid gap-3 border-t border-white/20 pt-6 font-mono text-[10px] uppercase leading-5 tracking-[0.1em] text-white/70">
-        <li>1. Make your login.</li>
-        <li>2. Name your first project.</li>
-        <li>3. Copy your key and send a trace.</li>
-      </ol>
-    </>
+    <ReceiptScene
+      label="Stripe · payment received"
+      heading="You're in."
+      rows={[{ text: "Payment received", state: "done" }, { text: "Make your login", state: "next" }, { text: "Name your first project", state: "later" }, { text: "Copy your key, send a trace", state: "later" }]}
+      totalLabel="Status"
+      total="Paid"
+      stamp="Paid"
+      caption="Receipt showing your payment is received and three setup steps remain."
+    />
   );
 
   return (

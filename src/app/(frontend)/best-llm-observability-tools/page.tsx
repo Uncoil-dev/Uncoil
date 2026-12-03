@@ -3,6 +3,7 @@ import Link from "next/link";
 import { pageMetadata, breadcrumbJsonLd, faqJsonLd, jsonLdString } from "@/lib/seo";
 import { comparisons, type Faq } from "@/lib/seo-pages";
 import { PageHeader } from "@/components/marketing/page-header";
+import { ShelfScene } from "@/components/marketing/directory/scenes";
 import { ClosingBand, CreamBand, DarkBand, Eyebrow, HeaderAction, SectionTitle } from "@/components/marketing/company/blocks";
 import { FaqList } from "@/components/marketing/company/faq-list";
 
@@ -42,7 +43,7 @@ export default function BestToolsPage() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} />
-      <PageHeader eyebrow="Guide / Choosing a tool" title="Best LLM observability tools." lede="The best tool is the one that matches how you collect traces, what you need to see and where your data has to live. Here is how to choose, and who each option fits.">
+      <PageHeader eyebrow="Guide / Choosing a tool" title="Best LLM observability tools." lede="The best tool is the one that matches how you collect traces, what you need to see and where your data has to live. Here is how to choose, and who each option fits." scene={<ShelfScene />}>
         <HeaderAction href="/compare">Compare Uncoil</HeaderAction>
         <HeaderAction href={appHref("/sign-up")} kind="secondary">Start free</HeaderAction>
       </PageHeader>

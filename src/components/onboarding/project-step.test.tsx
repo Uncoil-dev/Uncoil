@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 // External services and framework pieces only: Convex, the auth client, the Next.js router and image.
+const authState = vi.hoisted(() => ({ signedIn: true }));
 vi.mock("convex/react", () => ({
   useMutation: () => vi.fn(),
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
@@ -10,7 +11,7 @@ vi.mock("convex/react", () => ({
 vi.mock("next/image", () => ({ default: () => null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/lib/auth-client", () => ({
-  authClient: { useSession: () => ({ data: { user: { email: "a@example.com", name: "A" } }, isPending: false }) },
+  authClient: { useSession: () => ({ data: authState.signedIn ? { user: { email: "a@example.com", name: "A" } } : null, isPending: false }) },
 }));
 
 const { ProjectStep } = await import("./project-step");
@@ -39,5 +40,16 @@ describe("ProjectStep", () => {
 
   it("has an alert region on the page, so a failed create is read out", () => {
     expect(renderToStaticMarkup(createElement(ProjectStep))).toMatch(/role="alert"/);
+  });
+
+  it("gives a signed-out visitor a sign-in link that returns to this page, and a way to sign up", () => {
+    authState.signedIn = false;
+    try {
+      const html = renderToStaticMarkup(createElement(ProjectStep));
+      expect(html).toContain('href="/sign-in?redirect_url=%2Fonboarding%2Fproject"');
+      expect(html).toContain("Create a free account");
+    } finally {
+      authState.signedIn = true;
+    }
   });
 });

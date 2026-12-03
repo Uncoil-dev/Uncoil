@@ -5,6 +5,7 @@ import { compactNumber, formatCost, formatDuration, formatTime, relativeTime } f
 import { FilterChips, GroupControls, GroupFooter } from "./group-controls";
 import type { GroupView } from "./group-view";
 import { RunCells } from "./pixel";
+import { SessionEmptyDetail } from "./session-empty-detail";
 import { SessionReader } from "./session-reader";
 import { EmptyState } from "../empty/empty-state";
 import { SampleSessions } from "../empty/samples";
@@ -83,12 +84,7 @@ export function SessionsView({ view }: { view: GroupView }) {
         {selected ? (
           <SessionReader key={selected} view={view} id={selected} />
         ) : (
-          <div className="hidden bg-[#ECEAE3] p-10 text-[#090909] lg:grid lg:place-items-center">
-            <div className="max-w-xs text-center">
-              <p className={`${PAGE_FONT} text-2xl`}>Pick a session</p>
-              <p className="mt-2 leading-5 text-[#55534a]">The whole conversation opens here as a printed transcript, question by answer, in order. Use ↑ and ↓ to move between sessions.</p>
-            </div>
-          </div>
+          <SessionEmptyDetail />
         )}
       </div>
       <GroupFooter view={view} className="border-t border-[#2A2A25] text-[#8f8c7b]" />

@@ -19,7 +19,7 @@ export function OnboardingBackButton({ currentStep }: { currentStep: OnboardingS
     <button
       type="button"
       onClick={() => router.push(backHref)}
-      className="flex items-center gap-1 text-[11px] uppercase tracking-wider text-black/55 transition-colors hover:text-black mb-6"
+      className="flex items-center gap-1 text-[11px] uppercase tracking-wider text-[#8B93A1] transition-colors hover:text-[#E6E9EE] mb-5"
     >
       <ChevronLeft className="size-3" />
       <span>Back</span>

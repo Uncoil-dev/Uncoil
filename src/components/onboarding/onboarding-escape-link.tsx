@@ -100,7 +100,7 @@ export function OnboardingEscapeLink({
       <button
         type="button"
         onClick={onNavigate}
-        className="absolute right-5 top-3 z-10 font-mono text-[11px] uppercase tracking-[0.12em] text-black underline-offset-4 hover:underline sm:right-8 outline-none transition-colors hover:text-black focus-visible:outline focus-visible:outline-1 focus-visible:outline-black/55"
+        className="-mt-2 inline-flex min-h-11 items-center font-mono text-[11px] uppercase tracking-[0.12em] text-[#B8BEC9] underline-offset-4 outline-none transition-colors hover:text-[#E6E9EE] hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f4d44d]"
       >
         {label}
       </button>
@@ -112,14 +112,14 @@ export function OnboardingEscapeLink({
           aria-labelledby="api-key-leave-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4"
         >
-          <div className="w-full max-w-md border border-black/15 bg-white p-5 text-black/70">
+          <div className="w-full max-w-md border border-[#262C35] bg-[#0E1115] p-5 text-[#8B93A1]">
             <h2
               id="api-key-leave-title"
-              className="font-mono text-lg text-black"
+              className="font-mono text-lg text-[#E6E9EE]"
             >
               API key not copied.
             </h2>
-            <p className="mt-3 font-sans text-sm leading-6 text-black">
+            <p className="mt-3 font-sans text-sm leading-6 text-[#E6E9EE]">
               This key is shown once. If you leave now, you will need to rotate
               the key later.
             </p>
@@ -127,14 +127,14 @@ export function OnboardingEscapeLink({
               <button
                 type="button"
                 onClick={() => setIsConfirmingLeave(false)}
-                className="h-9 border border-black/15 bg-[#f3f2ed] px-4 font-mono text-[13px] text-black/70 transition-colors hover:bg-[#f3f2ed] hover:text-black"
+                className="h-9 border border-[#262C35] px-4 font-mono text-[13px] text-[#E6E9EE] transition-colors hover:border-[#f4d44d]"
               >
                 Stay
               </button>
               <button
                 type="button"
                 onClick={leaveOnboarding}
-                className="h-9 border border-black/15 bg-white px-4 font-mono text-[13px] text-[#EF4444] transition-colors hover:bg-[#f3f2ed] hover:text-black"
+                className="h-9 border border-[#262C35] px-4 font-mono text-[13px] text-[#FF8A8A] transition-colors hover:border-[#FF8A8A]"
               >
                 Leave anyway
               </button>

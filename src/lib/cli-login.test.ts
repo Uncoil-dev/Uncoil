@@ -19,7 +19,7 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { hashDeviceCode, newDeviceCode, isDeviceCode, requestIp, requestOrigin } = await import("./cli-login.ts");
-const { approvalErrorMessage, canApproveTerminalLogin } = await import("./cli-login-selection.ts");
+const { approvalErrorMessage, canApproveTerminalLogin, terminalLoginSummary } = await import("./cli-login-selection.ts");
 const { ConvexError } = await import("convex/values");
 
 function fakeRequest(headers: Record<string, string>, nextUrl = { host: "app.example.com", protocol: "https:" }) {
@@ -105,4 +105,16 @@ test("a failed terminal approval says what failed, what to do, and which code to
   assert.equal(approvalErrorMessage(limit), "Free accounts can have up to 3 projects. (code: project_limit)");
   assert.match(approvalErrorMessage(new TypeError("Failed to fetch")), /lost the connection.*\(code: network\)/);
   assert.match(approvalErrorMessage(new Error("[CONVEX A(deviceLogins:approve)] Server Error")), /no key was made.*\(code: unknown\)/);
+});
+
+test("terminalLoginSummary names the project in the button and says what happens to its key", () => {
+  assert.deepEqual(terminalLoginSummary({ kind: "none" }), { button: "Choose a project first", steps: [] });
+  const existing = terminalLoginSummary({ kind: "existing", name: "Support bot", replacesKey: true });
+  assert.equal(existing.button, "Connect to Support bot");
+  assert.ok(existing.steps.includes("The old key stops working."));
+  assert.ok(!terminalLoginSummary({ kind: "existing", name: "Support bot", replacesKey: false }).steps.includes("The old key stops working."));
+  const created = terminalLoginSummary({ kind: "new", name: "Billing agent" });
+  assert.equal(created.button, "Create Billing agent and connect");
+  assert.ok(!created.steps.includes("The old key stops working."));
+  assert.ok(created.steps.at(-1)?.includes("only to your terminal"));
 });

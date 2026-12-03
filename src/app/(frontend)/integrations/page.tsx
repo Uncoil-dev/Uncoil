@@ -2,6 +2,7 @@ import Link from "next/link";
 import { integrationPages } from "@/lib/seo-pages";
 import { pageMetadata } from "@/lib/seo";
 import { PageHeader } from "@/components/marketing/page-header";
+import { PlugBoardScene } from "@/components/marketing/reference/scenes";
 import { Reveal } from "@/components/marketing/landing/reveal";
 import { ClosingBand, DarkBand, CreamBand, Eyebrow, HeaderAction, SectionTitle , StatStrip } from "@/components/marketing/company/blocks";
 import { IntegrationGrid } from "@/components/marketing/company/integration-grid";
@@ -35,6 +36,7 @@ export default function IntegrationsPage() {
         title="Bring your stack. Keep the standard."
         lede="Providers, frameworks, runtimes and alert channels all converge on one OpenTelemetry ingest surface."
         image="/images/company/integrations-hub.png"
+        scene={<PlugBoardScene />}
       >
         <HeaderAction href="/docs/api">Open the ingest reference</HeaderAction>
         <HeaderAction href="/docs" kind="secondary">Read the docs</HeaderAction>

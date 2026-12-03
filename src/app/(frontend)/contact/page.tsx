@@ -2,6 +2,7 @@ import { appHref } from "@/lib/app-links";
 import { jsonLdString, pageBreadcrumbJsonLd, pageMetadata } from "@/lib/seo";
 import { ArrowUpRight, Mail, MessagesSquare, ShieldCheck } from "lucide-react";
 import { LeadForm } from "@/components/marketing/lead-form";
+import { MailboxScene } from "@/components/marketing/company/scenes";
 import { PageHeader } from "@/components/marketing/page-header";
 import { Reveal } from "@/components/marketing/landing/reveal";
 import { ClosingBand, CreamBand, DarkBand, Eyebrow, HeaderAction, SectionTitle , StatStrip } from "@/components/marketing/company/blocks";
@@ -66,6 +67,7 @@ export default function ContactPage() {
         title="Bring the messy agent."
         lede="Start with a free 20-minute fit call. We qualify one real failure and the sanitized evidence needed to investigate it, without turning the call into a free diagnosis."
         image="/images/company/contact-signal.png"
+        scene={<MailboxScene />}
       >
         <HeaderAction href={fitCallHref}>Book a fit call</HeaderAction>
         <HeaderAction href={appHref("/demo/project")} kind="secondary">Inspect the demo first</HeaderAction>

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { captureAnalytics } from "@/lib/analytics";
 
-import { OnboardingHeader } from "@/components/onboarding/onboarding-shell";
+import { SetupPanel } from "@/components/onboarding/setup-page";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
 import { getOneTimeApiKey, SDK_ENV_FILE_NOTE } from "@/lib/onboarding-client-state";
 import { copyText } from "@/lib/clipboard";
@@ -74,34 +74,40 @@ export function ApiKeyStep() {
     URL.revokeObjectURL(url);
   }
 
+  const guidance = (
+    <SetupPanel title="About this key" className="self-start">
+      <p className="font-sans text-[13px] leading-5 text-[#B8BEC9]">
+        It works like a password for your agent, and you only see it once. Copy it now and keep it in your .env file or secrets manager, never in code. {SDK_ENV_FILE_NOTE} {getRegionKeyNote(region)}
+      </p>
+      {apiKey ? <pre className="mt-4 overflow-x-auto border border-[#1F242C] bg-[#0B0D10] p-3 font-mono text-[11px] leading-5 text-[#8B93A1]">{`UNCOIL_API_KEY=${apiKey.slice(0, 18)}...\nUNCOIL_REGION=${region.id}`}</pre> : null}
+    </SetupPanel>
+  );
+  const secondary = "h-11 border border-[#262C35] px-5 font-mono text-[12px] uppercase tracking-[0.1em] text-[#E6E9EE] transition-colors hover:border-[#f4d44d]";
   return (
-    <div>
-      <OnboardingHeader
-        title="Here's your key."
-        description={`It works like a password for your agent, and you only see it once. Copy it now and keep it in your .env file or secrets manager, never in code. ${SDK_ENV_FILE_NOTE} ${getRegionKeyNote(region)}`}
-      />
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div>
       {!initialized ? (
-        <div className="border border-black/15 bg-[#f3f2ed] p-4 text-sm text-black/60">
+        <div className="border border-[#1F242C] bg-[#0E1115] p-4 text-sm text-[#8B93A1]">
           Loading your one-time API key...
         </div>
       ) : apiKey ? (
         <>
-          <div className="relative border border-black bg-[#090909] p-5 font-mono text-sm text-[#eceae3]">
-            <span className="absolute right-3 top-3 font-mono text-[9px] uppercase tracking-[0.14em] text-white/40">shown once</span>
-            <code ref={keyRef} className="mt-3 block break-all">{apiKey}</code>
+          <div className="relative border border-[#262C35] bg-[#0B0D10] p-5 pt-8 font-mono text-sm text-[#E6E9EE]">
+            <span className="absolute right-3 top-3 font-mono text-[9px] uppercase tracking-[0.14em] text-[#f4d44d]">shown once</span>
+            <code ref={keyRef} className="block break-all">{apiKey}</code>
           </div>
           <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
             <button
               type="button"
               onClick={copyKey}
-              className="h-12 border border-black bg-[#f4d44d] px-6 font-mono text-[12px] uppercase tracking-[0.1em] text-black transition-colors hover:bg-black hover:text-[#f4d44d]"
+              className="h-11 bg-[#f4d44d] px-6 font-mono text-[12px] uppercase tracking-[0.1em] text-[#090909] transition-colors hover:bg-[#fff4b5]"
             >
               {copied ? "Copied ✓" : "Copy key"}
             </button>
             <button
               type="button"
               onClick={downloadEnv}
-              className="h-12 border border-black/20 bg-[#f3f2ed] px-5 text-[13px] text-black/70 transition-colors hover:bg-[#f3f2ed] hover:text-black"
+              className={secondary}
             >
               Download .env
             </button>
@@ -112,32 +118,34 @@ export function ApiKeyStep() {
                 if (projectId) void updateProgress({ projectId: projectId as Id<"projects">, step: "install" });
                 router.push("/onboarding/install");
               }}
-              className="h-12 border border-black bg-black px-6 font-mono text-[12px] uppercase tracking-[0.1em] text-white transition-colors hover:bg-[#f4d44d] hover:text-black disabled:cursor-not-allowed disabled:border-black/15 disabled:bg-transparent disabled:text-black/40"
+              className={secondary}
             >
               {!copied && confirmSkip ? "Continue without copying →" : "Continue →"}
             </button>
           </div>
-          {copyBlocked ? <p className="mt-3 font-sans text-sm text-[#92400E]" role="status">Your browser blocked copying. The key is selected: press Ctrl+C (or Cmd+C on a Mac).</p> : null}
-          {confirmSkip && !copied ? <p className="mt-3 font-sans text-sm text-[#92400E]">You only see this key once. Copy it first, or continue and rotate it later from settings.</p> : null}
+          {copyBlocked ? <p className="mt-3 font-sans text-sm text-[#f4d44d]" role="status">Your browser blocked copying. The key is selected: press Ctrl+C (or Cmd+C on a Mac).</p> : null}
+          {confirmSkip && !copied ? <p className="mt-3 font-sans text-sm text-[#f4d44d]">You only see this key once. Copy it first, or continue and rotate it later from settings.</p> : null}
         </>
       ) : (
-        <div className="border border-black/15 bg-[#f3f2ed] p-4">
-          <div className="text-sm text-[#92400E]">
+        <div className="border border-[#1F242C] bg-[#0E1115] p-4">
+          <div className="text-sm text-[#f4d44d]">
             API key is no longer available.
           </div>
-          <p className="mt-3 font-sans text-sm leading-6 text-black/60">
+          <p className="mt-3 font-sans text-sm leading-6 text-[#8B93A1]">
             API keys are shown once. Rotate key from settings or create a new
             project.
           </p>
           <button
             type="button"
             onClick={() => router.push("/onboarding/project")}
-            className="mt-5 h-12 border border-black bg-black px-5 text-[13px] text-white transition-colors hover:bg-[#CCCCCC]"
+            className="mt-5 h-11 bg-[#f4d44d] px-5 font-mono text-[12px] uppercase tracking-[0.1em] text-[#090909] transition-colors hover:bg-[#fff4b5]"
           >
             Back to project creation
           </button>
         </div>
       )}
+      </div>
+      {guidance}
     </div>
   );
 }

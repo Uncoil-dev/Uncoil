@@ -1,5 +1,6 @@
 import { appHref } from "@/lib/app-links";
 import { pageMetadata, breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
+import { AboutScene } from "@/components/marketing/company/scenes";
 import { PageHeader } from "@/components/marketing/page-header";
 import { ClosingBand, CreamBand, Eyebrow, HeaderAction } from "@/components/marketing/company/blocks";
 import { ORG_PROFILES } from "@/lib/about";
@@ -24,7 +25,7 @@ export default function AboutPage() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} />
-      <PageHeader eyebrow="Company / about" title="About Uncoil" lede="Uncoil is an observability and evaluation platform for AI agents, at uncoil.dev.">
+      <PageHeader eyebrow="Company / about" title="About Uncoil" lede="Uncoil is an observability and evaluation platform for AI agents, at uncoil.dev." scene={<AboutScene />}>
         <HeaderAction href="/docs/quickstart">Send your first trace</HeaderAction>
         <HeaderAction href="/contact" kind="secondary">Contact us</HeaderAction>
       </PageHeader>

@@ -19,7 +19,7 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { hashDeviceCode, newDeviceCode, isDeviceCode, requestIp, requestOrigin } = await import("./cli-login.ts");
-const { canApproveTerminalLogin } = await import("./cli-login-selection.ts");
+const { canApproveTerminalLogin, terminalLoginSummary } = await import("./cli-login-selection.ts");
 
 function fakeRequest(headers: Record<string, string>, nextUrl = { host: "app.example.com", protocol: "https:" }) {
   const lower = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
@@ -97,4 +97,16 @@ test("requestOrigin keeps the request protocol for local hosts only", () => {
   assert.equal(requestOrigin(fakeRequest({ host: "[::1]:3000" }, http)), "http://[::1]:3000");
   assert.equal(requestOrigin(fakeRequest({ host: "localhost" }, http)), "http://localhost");
   assert.equal(requestOrigin(fakeRequest({ host: "localhost.evil.example" }, http)), "https://localhost.evil.example");
+});
+
+test("terminalLoginSummary names the project in the button and says what happens to its key", () => {
+  assert.deepEqual(terminalLoginSummary({ kind: "none" }), { button: "Choose a project first", steps: [] });
+  const existing = terminalLoginSummary({ kind: "existing", name: "Support bot", replacesKey: true });
+  assert.equal(existing.button, "Connect to Support bot");
+  assert.ok(existing.steps.includes("The old key stops working."));
+  assert.ok(!terminalLoginSummary({ kind: "existing", name: "Support bot", replacesKey: false }).steps.includes("The old key stops working."));
+  const created = terminalLoginSummary({ kind: "new", name: "Billing agent" });
+  assert.equal(created.button, "Create Billing agent and connect");
+  assert.ok(!created.steps.includes("The old key stops working."));
+  assert.ok(created.steps.at(-1)?.includes("only to your terminal"));
 });

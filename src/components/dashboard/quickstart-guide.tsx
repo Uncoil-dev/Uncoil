@@ -138,7 +138,7 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
   return (
     <div className={embedded ? "w-full" : "mx-auto w-full max-w-[920px] px-4 pb-24 pt-8 lg:px-6"}>
       {/* Progress */}
-      <div className="mb-3 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.18em] text-[#8a8a84]">
+      <div className={`mb-3 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.18em] ${embedded ? "text-[#090909]/70" : "text-[#8a8a84]"}`}>
         <span>Setup · step {Math.min(step + 1, steps.length)} of {steps.length}</span>
         <span>{arrived ? "Connected" : "About 2 minutes"}</span>
       </div>
@@ -146,8 +146,8 @@ export function QuickstartGuide({ projectId, apiKey, embedded = false }: { proje
         {steps.map((id, i) => (
           <li key={id}>
             <button type="button" onClick={() => setStep(i)} aria-label={`Step ${i + 1}: ${STEP_INFO[id].label}`} aria-current={i === step ? "step" : undefined} className="group block w-full text-left">
-              <span className={`block h-1.5 transition-colors ${i < step || arrived ? "bg-[#f4d44d]" : i === step ? "bg-[#f4f3ee]" : "bg-[#2a2a2a]"}`} />
-              <span className={`mt-2 hidden font-mono text-[10px] uppercase tracking-[0.14em] sm:block ${i === step ? "text-[#f4f3ee]" : "text-[#6f6f6a] group-hover:text-[#b4b4ad]"}`}>{STEP_INFO[id].label}</span>
+              <span className={`block h-1.5 transition-colors ${i < step || arrived ? (embedded ? "bg-[#090909]" : "bg-[#f4d44d]") : i === step ? (embedded ? "bg-[#090909]/70" : "bg-[#f4f3ee]") : embedded ? "bg-[#090909]/20" : "bg-[#2a2a2a]"}`} />
+              <span className={`mt-2 hidden font-mono text-[10px] uppercase tracking-[0.14em] sm:block ${i === step ? (embedded ? "text-[#090909]" : "text-[#f4f3ee]") : embedded ? "text-[#090909]/65 group-hover:text-[#090909]" : "text-[#6f6f6a] group-hover:text-[#b4b4ad]"}`}>{STEP_INFO[id].label}</span>
             </button>
           </li>
         ))}

@@ -85,20 +85,20 @@ export function ConnectionCheck({
   }
 
   return (
-    <details className="group border border-white/15 bg-white/[0.04]" open={elapsed >= 60 ? true : undefined}>
-      <summary className="cursor-pointer list-none px-4 py-3 font-mono text-[10px] uppercase tracking-[0.14em] text-white/60 marker:hidden hover:text-[#f4d44d]">+ Not seeing anything? Check the connection</summary>
-      <div className="border-t border-white/10 p-4">
+    <details className="group border border-black/20 bg-white" open={elapsed >= 60 ? true : undefined}>
+      <summary className="cursor-pointer list-none px-4 py-3 font-mono text-[10px] uppercase tracking-[0.14em] text-black/70 marker:hidden hover:text-black">+ Not seeing anything? Check the connection</summary>
+      <div className="border-t border-black/15 p-4">
         <div className="grid gap-3 sm:grid-cols-2">
           <Row label="Project access" state={projectReady} detail={projectReady === "pass" ? "Project is ready" : projectReady === "fail" ? "Project is not available" : "Checking project access"} />
           <Row label="Cloud reachability" state={health === "checking" ? "checking" : health === "healthy" ? "pass" : "fail"} detail={health === "healthy" ? `${region.shortName} health endpoint responded` : health === "checking" ? "Checking dependencies" : "Cloud health check failed"} />
           <Row label="API key region" state={wrongRegion ? "fail" : apiKey ? "pass" : "fail"} detail={wrongRegion ? `Key belongs to ${wrongRegion.shortName}, not ${region.shortName}` : apiKey ? `${region.shortName} key is present` : "Key unavailable in this session"} />
           <Row label="Last request" state={probeState === "accepted" ? "pass" : probeState === "failed" ? "fail" : "checking"} detail={probeState === "accepted" ? "Test span accepted" : probeState === "failed" ? "Test span failed" : "No test span sent yet"} />
         </div>
-        <button type="button" onClick={sendProbe} disabled={probeState === "sending" || Boolean(wrongRegion)} className="mt-5 inline-flex min-h-10 items-center gap-2 border border-[#f4d44d] bg-[#f4d44d] px-4 font-mono text-[10px] uppercase tracking-[0.12em] text-black transition-colors hover:bg-transparent hover:text-[#f4d44d] disabled:cursor-not-allowed disabled:opacity-45">
+        <button type="button" onClick={sendProbe} disabled={probeState === "sending" || Boolean(wrongRegion)} className="mt-5 inline-flex min-h-10 items-center gap-2 border border-[#090909] bg-[#090909] px-4 font-mono text-[10px] uppercase tracking-[0.12em] text-white transition-colors hover:bg-[#f4d44d] hover:text-black disabled:cursor-not-allowed disabled:opacity-45">
           {probeState === "sending" ? <Loader2 className="size-3 animate-spin" /> : <Send className="size-3" />}
           {probeState === "sending" ? "Sending test span" : "Send test span"}
         </button>
-        <div role="status">{message ? <p className={`mt-3 text-sm leading-6 ${probeState === "failed" ? "text-[#eceae3]" : "text-white/60"}`}>{message}</p> : null}</div>
+        <div role="status">{message ? <p className={`mt-3 text-sm leading-6 ${probeState === "failed" ? "text-black" : "text-black/70"}`}>{message}</p> : null}</div>
       </div>
     </details>
   );
@@ -107,11 +107,11 @@ export function ConnectionCheck({
 function Row({ label, state, detail }: { label: string; state: "checking" | "pass" | "fail"; detail: string }) {
   const Icon = state === "checking" ? Loader2 : state === "pass" ? Check : AlertTriangle;
   return (
-    <div className="flex items-start gap-3 border-t border-white/10 pt-3">
-      <Icon className={`mt-0.5 size-3.5 shrink-0 ${state === "checking" ? "animate-spin text-white/45" : state === "pass" ? "text-[#f4d44d]" : "text-[#eceae3]"}`} aria-hidden="true" />
+    <div className="flex items-start gap-3 border-t border-black/15 pt-3">
+      <Icon className={`mt-0.5 size-3.5 shrink-0 ${state === "checking" ? "animate-spin text-black/50" : state === "pass" ? "text-black" : "text-[#92400E]"}`} aria-hidden="true" />
       <div className="min-w-0">
-        <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-white/75">{label}</p>
-        <p className="mt-1 text-sm leading-5 text-white/50">{detail}</p>
+        <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-black/80">{label}</p>
+        <p className="mt-1 text-sm leading-5 text-black/65">{detail}</p>
       </div>
     </div>
   );

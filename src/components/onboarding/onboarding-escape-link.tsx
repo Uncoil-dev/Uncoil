@@ -100,7 +100,7 @@ export function OnboardingEscapeLink({
       <button
         type="button"
         onClick={onNavigate}
-        className="absolute right-5 top-3 z-10 font-mono text-[11px] uppercase tracking-[0.12em] text-black underline-offset-4 hover:underline sm:right-8 outline-none transition-colors hover:text-black focus-visible:outline focus-visible:outline-1 focus-visible:outline-black/55"
+        className="absolute right-5 top-3 z-10 inline-flex min-h-11 items-center font-mono text-[11px] uppercase tracking-[0.12em] text-black underline-offset-4 hover:underline sm:right-8 lg:right-12 lg:top-8 xl:right-16 outline-none transition-colors hover:text-black focus-visible:outline focus-visible:outline-1 focus-visible:outline-black/55"
       >
         {label}
       </button>

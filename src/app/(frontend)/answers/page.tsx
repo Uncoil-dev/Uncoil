@@ -7,7 +7,7 @@ import { ClosingBand, CreamBand, HeaderAction } from "@/components/marketing/com
 import { answers } from "@/lib/answers";
 
 export const metadata = pageMetadata({
-  title: "AI agent observability questions, answered",
+  title: "Questions about tracing AI agents, answered",
   description: "Straight answers to common questions about tracing AI agents, catching failures, OpenTelemetry, cost and tool calls, with links to the docs.",
   path: "/answers",
 });

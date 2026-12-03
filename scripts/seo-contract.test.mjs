@@ -204,3 +204,24 @@ test("pageMetadata always returns og:image and twitter image values", async () =
   assert.equal(meta.twitter.card, "summary_large_image");
   assert.ok(meta.twitter.images.length > 0);
 });
+
+// Google already ranks the complete guide for "AI agent observability". Other pages own their own
+// intent instead of repeating that phrase, so they do not compete with the guide or each other.
+test("only the home page and the complete guide target the AI agent observability head term", () => {
+  for (const file of ["blog/page.tsx", "about/page.tsx", "answers/page.tsx", "compare/[slug]/page.tsx"]) {
+    const titles = [...read(`${app}/${file}`).matchAll(/\btitle:\s*[`"]([^`"]*)[`"]/g)].map((m) => m[1]);
+    assert.ok(titles.length > 0, file);
+    for (const title of titles) assert.doesNotMatch(title, /ai agent observability/i, `${file}: ${title}`);
+  }
+});
+
+test("comparison pages are titled for the 'alternative' searches people make", () => {
+  assert.match(read(`${app}/compare/[slug]/page.tsx`), /title: `\$\{c\.name\} alternative: Uncoil vs \$\{c\.name\}`/);
+});
+
+test("every product page has a search title that says what it does, not a bare feature name", async () => {
+  const { productFeatureSlugs } = await import("../src/lib/product-features.ts");
+  const source = read(`${app}/product/[feature]/page.tsx`);
+  const block = source.match(/const seoTitles[^=]*=\s*\{([\s\S]*?)\};/)[1];
+  for (const slug of productFeatureSlugs) assert.match(block, new RegExp(`"?${slug}"?:\\s*"[^"]{25,60}"`), slug);
+});

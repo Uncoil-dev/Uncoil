@@ -34,18 +34,18 @@ export function TrustRow() {
 export type ReceiptRow = { text: string; state?: "done" | "next" | "later" };
 
 /** Receipt scene for the dark column: a paper receipt coming out of a printer slot, listing the order. */
-export function ReceiptScene({ label, heading, rows, totalLabel, total, caption }: { label: string; heading: string; rows: ReceiptRow[]; totalLabel: string; total: string; caption: string }) {
+export function ReceiptScene({ label, heading, rows, totalLabel, total, caption, stamp }: { label: string; heading: string; rows: ReceiptRow[]; totalLabel: string; total: string; caption: string; stamp?: string }) {
   return (
     <figure className="w-full max-w-sm" aria-label={caption}>
       <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/70">{label}</p>
       <div className="mt-3 h-3 bg-[#eceae3]/25" aria-hidden="true" />
       <div className="mx-3 -mt-1.5 text-black motion-safe:animate-[receipt-print_1.1s_steps(12)_both]">
-        <div className="bg-[#eceae3] px-5 pb-8 pt-6 [clip-path:polygon(0_0,100%_0,100%_calc(100%-8px),94%_100%,88%_calc(100%-8px),82%_100%,76%_calc(100%-8px),70%_100%,64%_calc(100%-8px),58%_100%,52%_calc(100%-8px),46%_100%,40%_calc(100%-8px),34%_100%,28%_calc(100%-8px),22%_100%,16%_calc(100%-8px),10%_100%,4%_calc(100%-8px),0_100%)]">
+        <div className="relative bg-[#eceae3] px-5 pb-8 pt-6 [clip-path:polygon(0_0,100%_0,100%_calc(100%-8px),94%_100%,88%_calc(100%-8px),82%_100%,76%_calc(100%-8px),70%_100%,64%_calc(100%-8px),58%_100%,52%_calc(100%-8px),46%_100%,40%_calc(100%-8px),34%_100%,28%_calc(100%-8px),22%_100%,16%_calc(100%-8px),10%_100%,4%_calc(100%-8px),0_100%)]">
           <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/65">Uncoil · order receipt</p>
           <p className="mt-3 font-pixel text-5xl leading-[0.9] tracking-[-0.07em]">{heading}</p>
           <ul className="mt-6 grid gap-2.5 border-t-2 border-black pt-5 text-sm">
-            {rows.map((row) => (
-              <li key={row.text} className={`flex gap-2.5 ${row.state === "later" ? "text-black/55" : ""}`}>
+            {rows.map((row, i) => (
+              <li key={row.text} style={{ animationDelay: `${0.5 + i * 0.18}s` }} className={`flex gap-2.5 motion-safe:animate-[receipt-line_0.3s_steps(4)_both] ${row.state === "later" ? "text-black/55" : ""}`}>
                 <span className={`mt-1.5 size-2 shrink-0 ${row.state === "later" ? "border border-black/55" : "bg-black"}`} aria-hidden="true" />
                 <span>{row.text}{row.state === "next" ? <span className="ml-2 bg-black px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[#eceae3]">Next</span> : null}</span>
               </li>
@@ -55,6 +55,9 @@ export function ReceiptScene({ label, heading, rows, totalLabel, total, caption 
             <span className="font-mono text-[10px] uppercase tracking-[0.14em]">{totalLabel}</span>
             <span className="font-pixel text-3xl leading-none tracking-[-0.06em]">{total}</span>
           </div>
+          {stamp ? (
+            <span aria-hidden="true" style={{ animationDelay: `${0.9 + rows.length * 0.18}s` }} className="absolute right-5 top-14 inline-block origin-center -rotate-[9deg] border-2 border-black bg-[#f4d44d] px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-[0.2em] motion-safe:animate-[receipt-stamp_0.35s_cubic-bezier(.2,.7,.2,1)_both]">{stamp}</span>
+          ) : null}
         </div>
       </div>
     </figure>

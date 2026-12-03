@@ -62,6 +62,7 @@ function Welcome() {
       rows={[{ text: "Payment received", state: "done" }, { text: "Make your login", state: "next" }, { text: "Name your first project", state: "later" }, { text: "Copy your key, send a trace", state: "later" }]}
       totalLabel="Status"
       total="Paid"
+      stamp="Paid"
       caption="Receipt showing your payment is received and three setup steps remain."
     />
   );

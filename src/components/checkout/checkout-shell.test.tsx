@@ -14,4 +14,10 @@ describe("ReceiptScene", () => {
     expect(html).toContain("Next");
     expect(html).toContain('aria-label="Receipt preview for the Pro plan."');
   });
+
+  it("adds a Paid stamp only when asked, hidden from assistive tech", () => {
+    const props = { label: "l", heading: "h", rows: [{ text: "a" }], totalLabel: "t", total: "$1", caption: "c" };
+    expect(renderToStaticMarkup(<ReceiptScene {...props} />)).not.toContain("receipt-stamp");
+    expect(renderToStaticMarkup(<ReceiptScene {...props} stamp="Paid" />)).toMatch(/aria-hidden="true"[^>]*receipt-stamp/);
+  });
 });

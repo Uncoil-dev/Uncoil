@@ -1,6 +1,7 @@
 import { appHref } from "@/lib/app-links";
 import { breadcrumbJsonLd, jsonLdString, pageMetadata, SITE_URL } from "@/lib/seo";
 import { PageHeader } from "@/components/marketing/page-header";
+import { WorkbenchScene } from "@/components/marketing/directory/scenes";
 import { ClosingBand, CreamBand, Eyebrow, HeaderAction, SectionTitle } from "@/components/marketing/company/blocks";
 import { NewsletterPanel } from "@/components/marketing/newsletter-panel";
 import { ToolBench } from "@/components/marketing/company/tool-bench";
@@ -27,7 +28,7 @@ export default function ToolsIndex() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} />
-      <PageHeader eyebrow="Free tools" title="Tools for people building agents." lede="Debug a log, count tokens, compare prices, check a prompt, fix JSON. No sign-up, and nothing you paste leaves your browser.">
+      <PageHeader eyebrow="Free tools" title="Tools for people building agents." lede="Debug a log, count tokens, compare prices, check a prompt, fix JSON. No sign-up, and nothing you paste leaves your browser." scene={<WorkbenchScene />}>
         <HeaderAction href="#tools">Pick a tool</HeaderAction>
         <HeaderAction href={appHref("/sign-up")} kind="secondary">Track your agent with Uncoil</HeaderAction>
       </PageHeader>

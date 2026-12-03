@@ -26,7 +26,7 @@ const MOTION = `@media (prefers-reduced-motion: no-preference){
 }
 @keyframes gr-grow{0%{transform:scaleY(.3)}60%,100%{transform:scaleY(1)}}
 @keyframes gr-send{0%{left:24%}100%{left:58%}}
-@keyframes gr-cart{0%,10%{left:30%}90%,100%{left:50%}}`;
+@keyframes gr-cart{0%,10%{left:30%}90%,100%{left:52%}}`;
 
 function Stage({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -37,26 +37,29 @@ function Stage({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const SEEDLING = ["..CC.CC..", ".CCCCCCC.", "..CCCCC..", "....C....", "....C....", "....C....", "..CCCCC.."];
+const SPROUT = [".CC.....CC.", "CCCC...CCCC", ".CCCC.CCCC.", "...CCCCC...", ".....C.....", ".....C.....", ".....C.....", "CCCCCCCCCCC"];
 const PERSON = ["..CCCC..", ".CCCCCC.", ".CCCCCC.", "..CCCC..", "CCCCCCCC", "CCCCCCCC", "CCCCCCCC", "CC.CC.CC"];
 const PARCEL = ["CCCCCCC", "CCCYCCC", "CYYYYYC", "CCCYCCC", "CCCCCCC"];
-const CART = ["CCCCCCCCC", "C.......C", ".CCCCCCC.", "..C...C..", "..CC.CC.."];
+const CART = ["CC.........", ".C.........", ".CCCCCCCCC.", ".C.......C.", "..C.....C..", "..CCCCCCC..", "...........", "..CC...CC..", "..CC...CC.."];
 
-/** Startups: a seedling next to three price bars that rise from free to Pro; the Pro bar is the yellow one. */
+/** Startups: a sprout ("Your agent") beside three ascending price bars; Pro and Team carry the startup discount as a yellow lower half. */
 export function SeedlingScene() {
-  const bars = [["h-[34%]", "Team"], ["h-[58%]", "Pro when it's real"]] as const;
+  const bars = [["Free", 0, "h-[16%]", false], ["Pro", 19, "h-[44%]", true], ["Team", 39, "h-[70%]", true]] as const;
   return (
-    <Stage label="A seedling growing into a row of price bars, labelled Free to start, Team and Pro when it is real">
-      <div className="absolute inset-x-[6%] bottom-[16%] top-[8%]">
-        <div className="gr-grow absolute bottom-0 left-0 h-[44%] w-[22%]"><Sprite rows={SEEDLING} className="h-full w-full" /></div>
-        {bars.map(([h, name], i) => (
-          <div key={name} style={{ left: `${40 + i * 25}%`, "--d": `${i * 0.4}s` } as CSSProperties} className={`gr-bar absolute bottom-0 w-[20%] ${h} ${i === 1 ? "bg-[#f4d44d]" : "bg-[#eceae3]"}`} />
+    <Stage label="A sprout labelled Your agent beside three price bars: Free $0, Pro $19 and Team $39, with Pro and Team marked 50% off the first year for startups">
+      <span className="absolute inset-x-[6%] top-[5%]"><Label yellow>Startups: 50% off the first year</Label></span>
+      <div className="absolute inset-x-[6%] bottom-[18%] top-[16%]">
+        <div className="gr-grow absolute bottom-0 left-0 h-[46%] w-[22%]"><Sprite rows={SPROUT} className="h-full w-full" /></div>
+        {bars.map(([name, , h, deal], i) => (
+          <div key={name} style={{ left: `${34 + i * 22}%`, "--d": `${i * 0.4}s` } as CSSProperties} className={`gr-bar absolute bottom-0 w-[17%] ${h} bg-[#eceae3]`}>
+            {deal && <span className="absolute inset-x-0 bottom-0 block h-1/2 bg-[#f4d44d]" />}
+          </div>
         ))}
       </div>
-      <div className="absolute inset-x-[6%] bottom-[16%] h-1 bg-[#eceae3]/40" aria-hidden="true" />
-      <div className="absolute inset-x-[6%] bottom-[5%] h-5">
-        <span className="absolute left-[11%] -translate-x-1/2"><Label>Free to start</Label></span>
-        {bars.map(([, name], i) => <span key={name} className="absolute -translate-x-1/2" style={{ left: `${50 + i * 25}%` }}><Label yellow={i === 1} className="text-center max-sm:w-24 max-sm:whitespace-normal">{name}</Label></span>)}
+      <div className="absolute inset-x-[6%] bottom-[18%] h-1.5 bg-[#eceae3]/40" aria-hidden="true" />
+      <div className="absolute inset-x-[6%] bottom-[6%] h-5">
+        <span className="absolute left-[11%] -translate-x-1/2"><Label>Your agent</Label></span>
+        {bars.map(([name, price], i) => <span key={name} className="absolute -translate-x-1/2" style={{ left: `${42.5 + i * 22}%` }}><Label>{name} ${price}</Label></span>)}
       </div>
     </Stage>
   );

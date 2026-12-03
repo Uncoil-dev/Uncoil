@@ -9,7 +9,7 @@ const render = (C: () => ReactElement) => renderToStaticMarkup(createElement(C))
 describe("growth page scenes", () => {
   it("labels every part of each scene", () => {
     const cases: [() => ReactElement, string[]][] = [
-      [SeedlingScene, ["Free to start", "Team", "Pro when it&#x27;s real"]],
+      [SeedlingScene, ["Your agent", "Free $0", "Pro $19", "Team $39", "50% off the first year"]],
       [ReferScene, [">You<", ">A friend<", "Your link, your name"]],
       [CartScene, [">Old tool<", ">Uncoil<", "turn the old one off"]],
       [ReportCardScene, [">Cost<", ">Failures<", ">Latency<"]],

@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { NAV_MENUS, NAV_PRICING } from "./landing/nav-links";
 import { productFeatureSlugs } from "../../lib/product-features";
 import { useCases } from "../../lib/use-cases";
+import { isAuthRoute } from "../../lib/auth-routes";
 import { comparisons, integrationPages } from "../../lib/seo-pages";
 
 // Hrefs the public chrome links to, checked against the routes the app really serves.
@@ -70,4 +71,11 @@ test("chrome links never use a trailing slash", () => {
     const path = href.split(/[?#]/)[0];
     expect(path === "/" || !path.endsWith("/"), `${file}: ${href} has a trailing slash`).toBe(true);
   }
+});
+
+test("the terminal sign-in and auth callback pages hide the marketing chrome", () => {
+  expect(isAuthRoute("/cli/login")).toBe(true);
+  expect(isAuthRoute("/auth/callback")).toBe(true);
+  expect(isAuthRoute("/sign-in")).toBe(true);
+  expect(isAuthRoute("/pricing")).toBe(false);
 });

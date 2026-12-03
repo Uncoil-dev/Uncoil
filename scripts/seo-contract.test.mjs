@@ -224,4 +224,15 @@ test("every product page has a search title that says what it does, not a bare f
   const source = read(`${app}/product/[feature]/page.tsx`);
   const block = source.match(/const seoTitles[^=]*=\s*\{([\s\S]*?)\};/)[1];
   for (const slug of productFeatureSlugs) assert.match(block, new RegExp(`"?${slug}"?:\\s*"[^"]{25,60}"`), slug);
+// A link to a draft post hits a redirect at best, so app code links only to published posts.
+test("app links to blog posts point at published posts", () => {
+  const stale = [];
+  for (const file of globSync("src/**/*.{ts,tsx}")) {
+    if (/\.test\.tsx?$/.test(file)) continue;
+    for (const [, slug] of read(file).matchAll(/"\/blog\/([a-z0-9-]+)"/g)) {
+      const post = `content/blog/${slug}.mdoc`;
+      if (!existsSync(post) || !/^draft: false$/m.test(read(post))) stale.push(`${file}: ${slug}`);
+    }
+  }
+  assert.deepEqual(stale, []);
 });

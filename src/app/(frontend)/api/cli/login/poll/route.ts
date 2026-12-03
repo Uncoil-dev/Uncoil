@@ -20,6 +20,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 422 });
   }
   if (!isDeviceCode(body.deviceCode)) return NextResponse.json({ status: "expired" }, { headers: { "Cache-Control": "no-store" } });
-  const result = await getConvexClient().mutation(api.deviceLogins.poll, { deviceCodeHash: hashDeviceCode(body.deviceCode) });
-  return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
+  try {
+    const result = await getConvexClient().mutation(api.deviceLogins.poll, { deviceCodeHash: hashDeviceCode(body.deviceCode) });
+    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    // The terminal retries a 503, so a short outage does not end the sign-in; the real cause stays in the server log.
+    console.error("Terminal sign-in poll failed", error);
+    return NextResponse.json({ error: "Uncoil could not check the sign-in right now." }, { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } });
+  }
 }

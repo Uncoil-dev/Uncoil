@@ -28,4 +28,15 @@ describe("CLI login routes", () => {
     expect(await response.json()).toEqual({ error: "Invalid JSON body" });
     expect(mutation).not.toHaveBeenCalled();
   });
+
+  it("poll answers a retryable 503 and logs the cause when the database call fails", async () => {
+    mutation.mockRejectedValueOnce(new Error("backend down"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const response = await call(poll.POST, JSON.stringify({ deviceCode: "d".repeat(43) }));
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("5");
+    expect(await response.json()).toEqual({ error: "Uncoil could not check the sign-in right now." });
+    expect(logged).toHaveBeenCalledWith("Terminal sign-in poll failed", expect.any(Error));
+    logged.mockRestore();
+  });
 });

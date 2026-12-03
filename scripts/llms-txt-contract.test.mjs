@@ -53,7 +53,7 @@ test("llms.txt lists the observe, evaluate, plans and plugin docs", async () => 
   const slugs = [
     "alerts", "costs", "tool-calls", "tags-and-metadata", "redaction", "export",
     "datasets", "prompts", "playground", "release-gates", "annotation-queues", "resilience-testing",
-    "plans-and-limits", "switching", "health-report", "coding-agent-plugins",
+    "plans-and-limits", "switching", "health-report", "coding-agent-plugins", "claude-code-observability",
   ];
   for (const slug of slugs) {
     assert.ok(source.includes(`(${CANONICAL_ORIGIN}/docs/${slug})`), `llms.txt should list /docs/${slug}`);

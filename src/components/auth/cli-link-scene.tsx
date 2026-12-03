@@ -10,15 +10,14 @@ const LOOP = 7;
 
 /** What is lit at a moment in the loop; `still` shows the finished state with the key mid-way. */
 export function linkBeat(seconds: number, still: boolean, picked = true) {
-  if (!picked) return { code: null, key: null, project: false, terminal: false };
-  if (still) return { code: null, key: 0.5, project: true, terminal: true };
+  if (!picked) return { code: null, key: null, project: false };
+  if (still) return { code: 0.5, key: null, project: true };
   const t = seconds % LOOP;
   const ease = (p: number) => p * p * (3 - 2 * p);
   return {
     code: t < 2.4 ? ease(t / 2.4) : null,
     key: t >= 3.2 && t < 5.6 ? ease((t - 3.2) / 2.4) : null,
     project: t >= 2.4,
-    terminal: t >= 5.6,
   };
 }
 
@@ -54,16 +53,16 @@ export function CliLinkScene({ code, projectName }: { code?: string; projectName
       const [tx0, tx1] = [Math.round(W * 0.03), Math.round(W * 0.37)];
       const [px0, px1] = [Math.round(W * 0.63), Math.round(W * 0.97)];
 
-      // The terminal: a window whose title bar turns yellow once the key has arrived.
-      frame(px, tx0, ty0, tx1, ty1, beat.terminal ? YELLOW : CREAM);
-      px.rect(tx0, ty0, tx1 - tx0, 5, beat.terminal ? YELLOW : CREAM);
+      // The terminal stays cream; the chosen project is the one yellow shape.
+      frame(px, tx0, ty0, tx1, ty1, CREAM);
+      px.rect(tx0, ty0, tx1 - tx0, 5, CREAM);
       for (let d = 0; d < 3; d++) px.rect(tx0 + 2 + d * 3, ty0 + 2, 1, 1, INK);
 
       // The project: a box with a few trace bars, lit once it has the code.
       frame(px, px0, ty0, px1, ty1, beat.project ? YELLOW : CREAM);
       const bw = px1 - px0 - 6;
       [[0, 0.7], [0.2, 0.6], [0.45, 0.5]].forEach(([o, l], j) => {
-        px.rect(px0 + 3 + Math.round(bw * o), ty0 + Math.round((ty1 - ty0) * 0.5) + j * 4, Math.round(bw * l), 2, j === 1 ? YELLOW : CREAM);
+        px.rect(px0 + 3 + Math.round(bw * o), ty0 + Math.round((ty1 - ty0) * 0.5) + j * 4, Math.round(bw * l), 2, CREAM);
       });
 
       // The dotted link between them, with the packets on it.
@@ -76,7 +75,7 @@ export function CliLinkScene({ code, projectName }: { code?: string; projectName
         px.set(x + 1, ly, INK);
         px.set(x + 3, ly, INK);
       }
-      if (beat.key !== null) px.sprite(KEY, Math.round(lx1 - 8 - (lx1 - lx0 - 8) * beat.key), ly - 1, { Y: YELLOW });
+      if (beat.key !== null) px.sprite(KEY, Math.round(lx1 - 8 - (lx1 - lx0 - 8) * beat.key), ly - 1, { Y: CREAM });
     },
     { still, redraw: `${picked}` },
   );

@@ -29,7 +29,7 @@ describe("status scene beats", () => {
     expect(inviteBeat(3.5, false).seated).toBe(false);
     expect(inviteBeat(5.5, false)).toMatchObject({ envelope: 1, walker: 1, seated: true });
     expect(inviteBeat(7.5, false).seated).toBe(false);
-    expect(inviteBeat(0, true)).toEqual({ envelope: 1, walker: 1, seated: true });
+    expect(inviteBeat(0, true)).toEqual({ envelope: 1, walker: 0.5, seated: false });
   });
 
   it("flies the reset email into the inbox before the key leaves it, on the request page only", () => {

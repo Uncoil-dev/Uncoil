@@ -53,7 +53,7 @@ export function recoveryBeat(seconds: number, still: boolean, unlocks: boolean) 
 
 /** The envelope's position (0 to 1), how far the invited person has walked from the door to the empty seat (0 to 1), and whether the seat is taken. */
 export function inviteBeat(seconds: number, still: boolean) {
-  if (still) return { envelope: 1, walker: 1, seated: true };
+  if (still) return { envelope: 1, walker: 0.5, seated: false };
   const t = seconds % LOOP;
   return { envelope: ease(clamp(t / 2.2)), walker: clamp((t - 2.4) / 2.6), seated: t >= 5 && t < 6.6 };
 }
@@ -78,7 +78,7 @@ function dotted(px: Px, x0: number, x1: number, y: number) {
 }
 
 const KEY = [".YYY......", "Y...Y.....", "Y...YYYYYY", "Y...Y..Y.Y", ".YYY......"];
-const ENVELOPE = ["CC........CC", "CCC......CCC", "C.C......C.C", "C..C....C..C", "C...CCCC...C", "C..........C", "CCCCCCCCCCCC"];
+const ENVELOPE = ["CCCCCCCCCCCC", "CC........CC", "C.C......C.C", "C..C....C..C", "C...C..C...C", "C....CC....C", "C..........C", "CCCCCCCCCCCC"];
 
 function SceneFigure({ draw, still, captions }: { draw: (f: Frame) => void; still: boolean; captions: Caption }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -144,8 +144,8 @@ export function RecoveryScene({ stage }: { stage: "request" | "reset" }) {
         const [ix, iy] = [Math.round(W * 0.03), ly];
         frame(px, ix, iy, ix + 9, iy + 10, CREAM);
         if (!unlocks) {
-          const ex = Math.round(ix + 40 * (1 - beat.mail)) - 1;
-          px.sprite(ENVELOPE, ex, Math.round(iy - 8 - 14 * (1 - beat.mail)), { C: CREAM });
+          // It lands on the path just right of the inbox and stays there while the key goes by.
+          px.sprite(ENVELOPE, Math.round(ix + 13 + 40 * (1 - beat.mail)), Math.round(iy - 7 - 12 * (1 - beat.mail)), { C: CREAM });
         }
       }}
     />
@@ -190,11 +190,11 @@ export function InviteScene() {
         // The door at the far end opens once the invitation lands; the invited person walks from it to the empty seat.
         const floor = ty + 11;
         const dx = Math.round(W * 0.04);
-        frame(px, dx, floor - 17, dx + 9, floor, CREAM);
-        if (beat.walker === 0 && !still) px.rect(dx + 2, floor - 15, 5, 15, CREAM);
-        else px.rect(dx + 7, floor - 15, 2, 15, CREAM);
+        frame(px, dx, floor - 19, dx + 12, floor, CREAM);
+        if (beat.walker === 0) px.rect(dx + 1, floor - 18, 10, 18, CREAM);
+        else for (let j = 0; j < 18; j++) px.rect(dx + 1, floor - 18 + j, 4 - Math.floor(j / 6), 1, CREAM);
         if (beat.walker > 0 && !beat.seated) {
-          const wx = Math.round(dx + 12 + (tx0 + 3 + 3 * Math.floor((tx1 - tx0 - 4) / 4) - dx - 12) * beat.walker);
+          const wx = Math.round(dx + 14 + (tx0 + 3 + 3 * Math.floor((tx1 - tx0 - 4) / 4) - dx - 14) * beat.walker);
           px.rect(wx + 1, floor - 14, 4, 4, CREAM);
           px.rect(wx, floor - 9, 6, 6, CREAM);
           px.rect(wx + (Math.floor(seconds * 5) % 2), floor - 3, 2, 3, CREAM);

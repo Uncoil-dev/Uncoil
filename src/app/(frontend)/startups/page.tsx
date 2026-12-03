@@ -1,5 +1,6 @@
 import { breadcrumbJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
 import { PageHeader } from "@/components/marketing/page-header";
+import { SeedlingScene } from "@/components/marketing/growth/scenes";
 import { Reveal } from "@/components/marketing/landing/reveal";
 import { ClosingBand, CreamBand, DarkBand, Eyebrow, HeaderAction, SectionTitle } from "@/components/marketing/company/blocks";
 
@@ -44,7 +45,7 @@ export default function StartupsPage() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Startups", path: "/startups" }])) }} />
-      <PageHeader eyebrow="Startups, students, open source" title="Pay less while you build." lede="Uncoil is free for 10,000 spans a month. When you need Pro or Team, these plans keep the price low while your agent is young.">
+      <PageHeader eyebrow="Startups, students, open source" title="Pay less while you build." lede="Uncoil is free for 10,000 spans a month. When you need Pro or Team, these plans keep the price low while your agent is young." scene={<SeedlingScene />}>
         <div className="mt-8 flex flex-wrap gap-3">
           <HeaderAction href={applyHref}>Apply by email</HeaderAction>
           <HeaderAction href="/pricing" kind="secondary">See plans</HeaderAction>

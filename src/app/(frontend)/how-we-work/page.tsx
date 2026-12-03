@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { appHref } from "@/lib/app-links";
 import { pageMetadata, breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
+import { SignpostScene } from "@/components/marketing/company/scenes";
 import { PageHeader } from "@/components/marketing/page-header";
 import { ClosingBand, CreamBand, HeaderAction } from "@/components/marketing/company/blocks";
 import { notDoing, sections, type Statement } from "@/lib/how-we-work";
@@ -41,7 +42,7 @@ export default function HowWeWorkPage() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} />
-      <PageHeader eyebrow="Company / how we work" title="How we work with customers" lede="Terms you can read in a minute. Each line links to the page that shows it.">
+      <PageHeader eyebrow="Company / how we work" title="How we work with customers" lede="Terms you can read in a minute. Each line links to the page that shows it." scene={<SignpostScene />}>
         <HeaderAction href="/pricing">Pricing</HeaderAction>
         <HeaderAction href="/contact" kind="secondary">Contact us</HeaderAction>
       </PageHeader>

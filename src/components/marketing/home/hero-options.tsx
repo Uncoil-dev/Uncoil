@@ -13,20 +13,11 @@ import { primary } from "./ui";
 import { useCalm } from "./use-calm";
 import { two } from "./cases";
 import { useCase } from "./case-state";
+import { BEATS, HERO_BEAT_LOOP, beatAt, stepTone, type Beat } from "./hero-clock";
 
 // Three calmer hero takes, picked with ?hero=1|2|3 while they are compared. Each one shows one
 // run of six steps where step 06 fails and the cause is an earlier step, and keeps yellow for
 // that cause alone.
-
-/** The story's beats: recording, failed, tracing back, cause found (held). */
-type Beat = 0 | 1 | 2 | 3;
-const BEATS = [0, 4.2, 5.6, 7.2] as const;
-const LOOP = 13;
-
-function beatAt(t: number): Beat {
-  const s = t % LOOP;
-  return (BEATS.findLastIndex((b) => s >= b) as Beat) ?? 0;
-}
 
 /** The beat and the seconds into the loop, driven by one clock; reduced motion holds the last beat. */
 function useBeat() {
@@ -87,13 +78,6 @@ function Robot({ cell, frame = 0, alert = false }: { cell: number; frame?: numbe
   );
 }
 
-/** Step label under or beside the art: number, name and the one fact that matters. */
-function stepTone(i: number, cause: number, beat: Beat) {
-  if (i === 5 && beat >= 1) return "failed";
-  if (i === cause - 1 && beat >= 3) return "cause";
-  return "plain";
-}
-
 // ── 1. Path: the pixel path, stripped to one row of six labelled stones ─────────────────────
 
 export function HeroPath() {
@@ -109,7 +93,7 @@ export function HeroPath() {
   useGridCanvas(
     canvasRef,
     ({ px }: Frame) => {
-      const tt = tRef.current % LOOP;
+      const tt = tRef.current % HERO_BEAT_LOOP;
       const b = calm ? 3 : beatAt(tt);
       const groundY = px.h - 3;
       const col = (i: number) => Math.round(((i + 0.5) / 6) * px.w);
@@ -198,7 +182,7 @@ export function HeroTrace() {
   const { beat, t } = useBeat();
   const cell = useCell();
   const cause = story.cause === 6 ? 4 : story.cause;
-  const shown = beat === 0 ? Math.min(6, Math.floor((t % LOOP) / (BEATS[1] / 6)) + 1) : 6;
+  const shown = beat === 0 ? Math.min(6, Math.floor((t % HERO_BEAT_LOOP) / (BEATS[1] / 6)) + 1) : 6;
   const rowH = 56;
   // The trace line runs from row 06 up to the cause row.
   const span = (6 - cause) * rowH;
@@ -274,7 +258,7 @@ export function HeroPoster() {
   const { beat, t } = useBeat();
   const cell = useCell();
   const cause = story.cause === 6 ? 4 : story.cause;
-  const drawn = beat === 0 ? Math.min(1, (t % LOOP) / BEATS[1]) : 1;
+  const drawn = beat === 0 ? Math.min(1, (t % HERO_BEAT_LOOP) / BEATS[1]) : 1;
 
   return (
     <section className="relative flex min-h-[calc(100svh-4rem)] flex-col overflow-hidden bg-[#090909] text-[#eceae3]" aria-labelledby="hero-title">

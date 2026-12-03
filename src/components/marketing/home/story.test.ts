@@ -6,7 +6,7 @@ import { promptLines } from "./story.ts";
 import { RUN_A, RUN_B, PLAN_CALL, modelCalls, tokens, totalCost, type ExampleSpan } from "./run-data.ts";
 import { CASES, topSteps } from "./cases.ts";
 import { logLines } from "./logs.ts";
-import { BREAK_AT, FIXED_AT, HERO_LOOP, breakTarget, focusStep, heroState, scanAt, scanPath, type HeroPhase } from "./hero-clock.ts";
+import { BEATS, BREAK_AT, FIXED_AT, HERO_BEAT_LOOP, HERO_LOOP, beatAt, stepTone, breakTarget, focusStep, heroState, scanAt, scanPath, type HeroPhase } from "./hero-clock.ts";
 import { KIT, SPRITE, spritePaths } from "./kit.ts";
 import { promptFor } from "./prompt.ts";
 import { snapCell, targetCell } from "./grid.ts";
@@ -504,4 +504,15 @@ test("the fit check quotes the real plan prices and retention, and every screen 
   for (const l of FOR_YOU) assert.doesNotMatch(l, /region|residency|\bEU\b|United States/i);
   for (const s of SCREENS) assert.ok(HOME_LINKS.includes(s.href), `${s.id}: ${s.href} is not a checked homepage link`);
   assert.equal(SPEND.filter((v) => v === Math.max(...SPEND)).length, 1, "one day stands out");
+});
+
+test("the calmer hero lights the cause only after the run has failed and been traced back", () => {
+  assert.equal(beatAt(0), 0);
+  assert.equal(beatAt(BEATS[1] + 0.1), 1);
+  assert.equal(beatAt(BEATS[3] + 0.1), 3);
+  assert.equal(beatAt(HERO_BEAT_LOOP + 0.1), 0, "the loop starts over with a fresh run");
+  const tones = (beat: 0 | 1 | 2 | 3) => [0, 1, 2, 3, 4, 5].map((i) => stepTone(i, 4, beat));
+  assert.deepEqual(tones(0), ["plain", "plain", "plain", "plain", "plain", "plain"]);
+  assert.deepEqual(tones(2), ["plain", "plain", "plain", "plain", "plain", "failed"]);
+  assert.deepEqual(tones(3), ["plain", "plain", "plain", "cause", "plain", "failed"], "yellow goes to the cause alone");
 });

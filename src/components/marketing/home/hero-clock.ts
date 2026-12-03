@@ -76,3 +76,27 @@ export function breakTarget(now: number) {
   if (t >= FIXED_AT) return now + (HERO_LOOP - t) + BREAK_AT;
   return -1;
 }
+
+// ── The calmer hero takes' clock ──────────────────────────────────────────────────────────
+
+/** Their beats: 0 recording, 1 failed at 06, 2 tracing back, 3 cause found (held). */
+export type Beat = 0 | 1 | 2 | 3;
+/** Seconds into the loop where each beat starts. */
+export const BEATS = [0, 4.2, 5.6, 7.2] as const;
+export const HERO_BEAT_LOOP = 13;
+
+export function beatAt(t: number): Beat {
+  const s = ((t % HERO_BEAT_LOOP) + HERO_BEAT_LOOP) % HERO_BEAT_LOOP;
+  let beat: Beat = 0;
+  BEATS.forEach((b, i) => {
+    if (s >= b) beat = i as Beat;
+  });
+  return beat;
+}
+
+/** How step `i` (0-based) shows at a beat: 06 has failed once the run fails; the cause lights only once found. */
+export function stepTone(i: number, cause: number, beat: Beat): "plain" | "failed" | "cause" {
+  if (i === 5 && beat >= 1) return "failed";
+  if (i === cause - 1 && beat >= 3) return "cause";
+  return "plain";
+}

@@ -2,11 +2,13 @@
 
 import { appHref } from "@/lib/app-links";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { UncoilMark } from "@/components/brand/uncoil-mark";
+import { UncoilMark, dissolveCells } from "@/components/brand/uncoil-mark";
 import { ArrowUpRight } from "lucide-react";
 import { motion } from "framer-motion";
 import { useCalm } from "./use-calm";
-import { Actions, TITLE } from "./hero-options";
+import { Actions, TITLE, useBeat } from "./hero-options";
+import { useCase } from "./case-state";
+import { BEATS, HERO_BEAT_LOOP, stepTone } from "./hero-clock";
 import { EASE } from "./ui";
 
 // Two heroes that show the real product: the live demo dashboard, framed in a window under
@@ -281,51 +283,152 @@ function TabbedDemo() {
   );
 }
 
+type Spark = { x: number; y: number; i: number };
+
+/** The tag each streak's spark carries in the labelled take: one ordinary step, the failure, the cause. */
+const SPARK_TAGS = [
+  { text: "llm.chat · 820 ms", color: "#eceae3" },
+  { text: "order.lookup · 140 ms", color: "#eceae3" },
+  { text: "refund.issue · 422", color: "#ff4d3d" },
+  { text: "cause found · docs.search", color: "#f4d44d" },
+  { text: "llm.chat · 3,500 tok", color: "#eceae3" },
+] as const;
+
+const MARK_CELLS = dissolveCells();
+
+/** Thin streaks with a spark running up each; returns where each visible spark is this frame. */
+function drawStreaks(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, sparkColor: (i: number) => string = () => "255,244,181") {
+  const sparks: Spark[] = [];
+  const run = Math.min(h * 0.75, 560);
+  for (let i = 0; i < 5; i++) {
+    const x0 = w * 0.5 + i * 70;
+    const y0 = run + i * 26;
+    const x1 = x0 + run * 0.95;
+    const y1 = y0 - run;
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, "rgba(244,212,77,0)");
+    g.addColorStop(0.55, `rgba(244,212,77,${0.18 + (i % 2) * 0.1})`);
+    g.addColorStop(1, "rgba(244,212,77,0)");
+    ctx.strokeStyle = g;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    // The spark: a short bright dash with a soft glow, looping at its own pace.
+    const p = ((t * (0.12 + i * 0.025) + i * 0.37) % 1.4) - 0.2;
+    if (p < 0 || p > 1) continue;
+    const sx = x0 + (x1 - x0) * p;
+    const sy = y0 + (y1 - y0) * p;
+    const c = sparkColor(i);
+    const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, 60);
+    glow.addColorStop(0, `rgba(${c},0.3)`);
+    glow.addColorStop(1, `rgba(${c},0)`);
+    ctx.fillStyle = glow;
+    ctx.fillRect(sx - 60, sy - 60, 120, 120);
+    const tx = x0 + (x1 - x0) * Math.max(0, p - 0.06);
+    const ty = y0 + (y1 - y0) * Math.max(0, p - 0.06);
+    const sg = ctx.createLinearGradient(tx, ty, sx, sy);
+    sg.addColorStop(0, `rgba(${c},0)`);
+    sg.addColorStop(1, `rgba(${c},1)`);
+    ctx.strokeStyle = sg;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(sx, sy);
+    ctx.stroke();
+    sparks.push({ x: sx, y: sy, i });
+  }
+  return sparks;
+}
+
+/** A small run on the right that records, fails, and is traced back to its cause, on a loop. */
+function RunCard() {
+  const story = useCase();
+  const { beat, t } = useBeat();
+  const cause = story.cause === 6 ? 4 : story.cause;
+  const shown = beat === 0 ? Math.min(6, Math.floor((t % HERO_BEAT_LOOP) / (BEATS[1] / 6)) + 1) : 6;
+  const BARS = [[0, 100], [2, 9], [11, 4], [16, 7], [24, 66], [91, 9]] as const;
+  return (
+    <div className="w-[22rem] border-2 border-[#eceae3]/20 bg-[#090909]/90 font-mono text-[11px] backdrop-blur" aria-hidden="true">
+      <div className="flex items-center justify-between border-b-2 border-[#eceae3]/15 px-3 py-2 uppercase tracking-[0.14em] text-[#eceae3]/60">
+        <span>{story.agent}</span>
+        <span className={`flex items-center gap-1.5 ${beat === 0 ? "" : beat === 3 ? "text-[#f4d44d]" : "text-[#ff4d3d]"}`}>
+          <span className={`size-1.5 ${beat === 0 ? "animate-pulse bg-[#eceae3]" : beat === 3 ? "bg-[#f4d44d]" : "bg-[#ff4d3d]"}`} />
+          {beat === 0 ? "Recording" : beat === 3 ? "Cause found" : "Failed"}
+        </span>
+      </div>
+      <ul className="py-1.5">
+        {story.steps.map((s, i) => {
+          const tone = stepTone(i, cause, beat);
+          const [x, bw] = BARS[i];
+          return (
+            <li key={i} className={`grid h-7 grid-cols-[8rem_minmax(0,1fr)] items-center gap-3 px-3 transition-[opacity,background-color] duration-500 ${i < shown ? "opacity-100" : "opacity-0"} ${tone === "cause" ? "bg-[#f4d44d] text-black" : ""}`}>
+              <span className={`truncate ${tone === "failed" ? "text-[#ff4d3d]" : tone === "cause" ? "" : "text-[#eceae3]/75"}`}>{s.name}</span>
+              <span className="relative h-1.5">
+                <span className={`absolute inset-y-0 ${tone === "failed" ? "bg-[#ff4d3d]" : tone === "cause" ? "bg-black" : "bg-[#eceae3]/35"}`} style={{ left: `${x}%`, width: `${bw}%` }} />
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** The right side of the streak hero: 0 plain streaks, 1 labelled sparks, 2 the logo lit by the sparks, 3 a small live run card. */
+function useRightTake() {
+  return useSyncExternalStore(
+    () => () => {},
+    () => Number(new URLSearchParams(window.location.search).get("right") ?? 0),
+    () => 0,
+  );
+}
+
 export function HeroStreak() {
   const calm = useCalm();
+  const right = useRightTake();
   const ref = useRef<HTMLCanvasElement>(null);
   useCanvas(ref, (ctx, w, h, t) => {
     ctx.clearRect(0, 0, w, h);
-    // Thin parallel streaks rising to the right, each with a spark of light running up it.
-    const lines = 5;
-    const run = Math.min(h * 0.75, 560);
-    for (let i = 0; i < lines; i++) {
-      const x0 = w * 0.5 + i * 70;
-      const y0 = run + i * 26;
-      const x1 = x0 + run * 0.95;
-      const y1 = y0 - run;
-      const g = ctx.createLinearGradient(x0, y0, x1, y1);
-      g.addColorStop(0, "rgba(244,212,77,0)");
-      g.addColorStop(0.55, `rgba(244,212,77,${0.18 + (i % 2) * 0.1})`);
-      g.addColorStop(1, "rgba(244,212,77,0)");
-      ctx.strokeStyle = g;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.stroke();
-      // The spark: a short bright dash with a soft glow, looping at its own pace.
-      const p = ((t * (0.12 + i * 0.025) + i * 0.37) % 1.4) - 0.2;
-      if (p < 0 || p > 1) continue;
-      const sx = x0 + (x1 - x0) * p;
-      const sy = y0 + (y1 - y0) * p;
-      const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, 60);
-      glow.addColorStop(0, "rgba(244,212,77,0.35)");
-      glow.addColorStop(1, "rgba(244,212,77,0)");
-      ctx.fillStyle = glow;
-      ctx.fillRect(sx - 60, sy - 60, 120, 120);
-      const tail = 0.06;
-      const tx = x0 + (x1 - x0) * Math.max(0, p - tail);
-      const ty = y0 + (y1 - y0) * Math.max(0, p - tail);
-      const sg = ctx.createLinearGradient(tx, ty, sx, sy);
-      sg.addColorStop(0, "rgba(255,244,181,0)");
-      sg.addColorStop(1, "rgba(255,244,181,1)");
-      ctx.strokeStyle = sg;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(sx, sy);
-      ctx.stroke();
+    const wide = w >= 1024;
+    if (right === 2 && wide) {
+      // The Dissolve mark, faint until a spark passes near and lights the pixels around it.
+      const k = Math.max(6, Math.floor(Math.min(w * 0.3, 460) / 50));
+      const ox = Math.round(w * 0.78 - 25 * k);
+      const oy = Math.round(Math.min(h * 0.32, 300) - 19 * k);
+      const sparks = drawStreaks(ctx, w, h, t);
+      for (const [cx, cy] of MARK_CELLS) {
+        const x = ox + cx * k;
+        const y = oy + cy * k;
+        let lit = 0;
+        for (const s of sparks) lit = Math.max(lit, 1 - Math.hypot(s.x - x, s.y - y) / 220);
+        const a = 0.1 + Math.max(0, lit) * 0.85 + Math.sin(t * 0.7 + cx * 0.15) * 0.03;
+        ctx.fillStyle = lit > 0.55 ? `rgba(255,244,181,${a})` : `rgba(244,212,77,${a})`;
+        ctx.fillRect(x, y, k - 1, k - 1);
+      }
+      return;
+    }
+    const sparks = drawStreaks(ctx, w, h, t, right === 1 ? (i) => (i === 2 ? "255,77,61" : "255,244,181") : undefined);
+    if (right === 1 && wide) {
+      // Each spark carries the name of the step it stands for.
+      ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textBaseline = "middle";
+      for (const s of sparks) {
+        const tag = SPARK_TAGS[s.i];
+        const tw = ctx.measureText(tag.text.toUpperCase()).width;
+        const x = s.x + 16;
+        const y = s.y - 4;
+        ctx.fillStyle = "rgba(9,9,9,0.85)";
+        ctx.fillRect(x - 6, y - 10, tw + 20, 20);
+        ctx.strokeStyle = tag.color;
+        ctx.globalAlpha = 0.55;
+        ctx.strokeRect(x - 6.5, y - 10.5, tw + 21, 21);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = tag.color;
+        ctx.fillRect(x - 1, y - 2, 4, 4);
+        ctx.fillText(tag.text.toUpperCase(), x + 8, y + 1);
+      }
     }
   }, calm);
 
@@ -334,7 +437,7 @@ export function HeroStreak() {
   return (
     <section className="relative isolate overflow-hidden bg-[#090909] text-[#eceae3]" aria-labelledby="hero-title">
       <canvas ref={ref} className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true" />
-      <div className="mx-auto w-full max-w-[1360px] px-5 pt-16 md:px-10 md:pt-24">
+      <div className="relative mx-auto w-full max-w-[1360px] px-5 pt-16 md:px-10 md:pt-24">
         <motion.h1 {...fade(0.05)} id="hero-title" className={`${TITLE} max-w-[12ch] text-[clamp(3rem,7vw,7rem)]`}>
           See the step that broke<span className="text-[#f4d44d]">.</span>
         </motion.h1>
@@ -342,6 +445,11 @@ export function HeroStreak() {
           Uncoil records every step your AI agent takes, then points at the one that caused the failure, what it cost, and how to fix it.
         </motion.p>
         <motion.div {...fade(0.28)}><Actions /></motion.div>
+        {right === 3 && (
+          <motion.div {...fade(0.5)} className="absolute right-10 top-24 hidden lg:block xl:right-24">
+            <RunCard />
+          </motion.div>
+        )}
       </div>
       <motion.div
         initial={calm ? false : { opacity: 0, y: 60 }}

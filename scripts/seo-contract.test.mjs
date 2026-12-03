@@ -238,3 +238,21 @@ test("app links to blog posts point at published posts", () => {
   }
   assert.deepEqual(stale, []);
 });
+
+// People search "<framework> tracing", not "trace <framework>". Each indexed integration page leads
+// with that phrase, and the LangGraph and OpenAI Agents SDK pages answer the follow-up searches
+// ("without LangSmith", turning off OpenAI's own trace export).
+test("indexed integration pages are titled '<framework> tracing' and answer the follow-up searches", () => {
+  const source = read("src/lib/seo-pages.ts");
+  const entry = (slug) => source.slice(source.indexOf(`slug: "${slug}"`), source.indexOf("\n  },\n", source.indexOf(`slug: "${slug}"`)));
+  const expected = { langgraph: "LangGraph", "openai-agents-sdk": "OpenAI Agents SDK", crewai: "CrewAI", "pydantic-ai": "Pydantic AI", "vercel-ai-sdk": "Vercel AI SDK", autogen: "AutoGen" };
+  for (const [slug, name] of Object.entries(expected)) {
+    const title = entry(slug).match(/\btitle: "([^"]+)"/)[1];
+    assert.ok(title.startsWith(`${name} tracing`), `${slug}: ${title}`);
+    assert.ok(title.length <= 60, slug);
+    assert.match(entry(slug).match(/\banswer: "([^"]+)"/)[1], new RegExp(`^For ${name} tracing|^${name} tracing`), slug);
+  }
+  assert.match(entry("langgraph"), /title: "LangGraph tracing without LangSmith"/);
+  assert.match(entry("langgraph"), /q: "Do I need LangSmith to trace LangGraph\?"/);
+  assert.match(entry("openai-agents-sdk"), /set_tracing_disabled\(True\)/);
+});

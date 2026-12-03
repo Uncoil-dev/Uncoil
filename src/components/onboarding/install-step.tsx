@@ -12,7 +12,6 @@ import { ConnectionCheck, type ProbeState } from "@/components/onboarding/connec
 import { FirstRunPanel } from "@/components/onboarding/first-run-panel";
 import { WaitingLinks } from "@/components/onboarding/waiting-links";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
-import { OnboardingHeader } from "@/components/onboarding/onboarding-shell";
 import { clearOneTimeApiKey, getOneTimeApiKey, secondsSinceSignup } from "@/lib/onboarding-client-state";
 import { getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
 import { firstTraceProperties, latestAgentRun } from "@/lib/onboarding-runs";
@@ -106,31 +105,25 @@ export function InstallStep() {
 
   const projectReady = !projectId || onboardingState === null ? "fail" : onboardingState === undefined ? "checking" : "pass";
 
-  return (
-    <div>
-      {arrived ? <OnboardingHeader title="First run in." description="Uncoil heard your agent. Open the trace and see every step." /> : null}
-      {arrived ? <FirstRunPanel
-        projectName={projectName}
-        projectId={projectId}
-        keyDisplay={keyDisplay}
-        elapsed={elapsed}
-        run={realFirstRun}
-        probeState={probeState}
-      /> : null}
-      {arrived ? null : projectId ? <QuickstartGuide projectId={projectId} apiKey={apiKey} embedded /> : null}
-      {!arrived ? (
-        <>
-          <div className="mt-6">
-            <ConnectionCheck apiKey={apiKey} projectReady={projectReady} elapsed={elapsed} probeState={probeState} onProbeState={setProbeState} />
-          </div>
-          {!projectId ? (
-            <div className="mt-5 border border-black/15 bg-[#f3f2ed] p-4 font-sans text-sm leading-6 text-black/60">
-              Project context is no longer available in this browser session. Create a project again to listen for your first run.
-            </div>
-          ) : null}
-          <WaitingLinks elapsed={elapsed} projectId={projectId} />
-        </>
+  const listening = (
+    <>
+      <FirstRunPanel projectName={projectName} projectId={projectId} keyDisplay={keyDisplay} elapsed={elapsed} run={realFirstRun} probeState={probeState} />
+      <ConnectionCheck apiKey={apiKey} projectReady={projectReady} elapsed={elapsed} probeState={probeState} onProbeState={setProbeState} />
+      {!projectId ? (
+        <div className="border border-[#1F242C] bg-[#0E1115] p-4 font-sans text-[13px] leading-5 text-[#8B93A1]">
+          Project context is no longer available in this browser session. Create a project again to listen for your first run.
+        </div>
       ) : null}
-    </div>
+      <WaitingLinks elapsed={elapsed} projectId={projectId} />
+    </>
+  );
+
+  if (arrived) {
+    return <FirstRunPanel projectName={projectName} projectId={projectId} keyDisplay={keyDisplay} elapsed={elapsed} run={realFirstRun} probeState={probeState} />;
+  }
+  return projectId ? (
+    <QuickstartGuide projectId={projectId} apiKey={apiKey} aside={listening} />
+  ) : (
+    <div className="max-w-xl space-y-4">{listening}</div>
   );
 }

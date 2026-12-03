@@ -4,6 +4,7 @@ import { useRef, useEffect, type CSSProperties } from "react";
 import { motion } from "framer-motion";
 import { CREAM, INK, RED, YELLOW } from "./pixels";
 import { robotInFront } from "./hero-art";
+import { hash, noise } from "./math";
 import { board, BOARD } from "./steps-art";
 import { useCell, useGridCanvas, type Frame } from "./use-grid";
 import { two, type Case } from "./cases";
@@ -32,9 +33,9 @@ function status(c: Case, beat: Beat, cause: number) {
   const s = c.steps[cause - 1];
   return [
     `Recording ${c.agent}, step by step`,
-    `Step 06 · ${c.steps[5].name} failed · ${c.failShort}`,
-    `Reading back from step 06`,
-    `The cause · step ${two(cause)} · ${s.name} · ${c.causeShort}`,
+    `${c.steps[5].name} failed · ${c.failShort}`,
+    `Reading the run back`,
+    `The cause · ${s.name} · ${c.causeShort}`,
   ][beat];
 }
 
@@ -293,6 +294,152 @@ export function HeroLens() {
           </svg>
         </div>
         <Status beat={beat} story={story} cause={cause} className="mt-6" />
+      </div>
+    </section>
+  );
+}
+
+// ── 9. Road: one big night scene, the run as a road running to the horizon ─────────────────
+
+export function HeroRoad() {
+  const story = useCase();
+  const { beat, t, calm } = useBeat();
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const tRef = useRef(t);
+  const mouse = useRef(0);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+  useEffect(() => {
+    const move = (e: PointerEvent) => {
+      mouse.current = e.clientX / window.innerWidth - 0.5;
+    };
+    window.addEventListener("pointermove", move);
+    return () => window.removeEventListener("pointermove", move);
+  }, []);
+  // Depth along the road, 0 at the horizon and 1 at the bottom edge: the cause sits far off,
+  // the failure nearer, so the scan runs up the road into the distance.
+  const CAUSE_D = 0.34;
+  const CRACK_D = 0.66;
+
+  useGridCanvas(
+    canvasRef,
+    ({ px, seconds }: Frame) => {
+      const tt = tRef.current % HERO_BEAT_LOOP;
+      const b: Beat = calm ? 3 : beatAt(tt);
+      const { w, h } = px;
+      const hz = Math.round(h * 0.66);
+      const vx = Math.round(w / 2 + mouse.current * -6);
+      const rowOf = (d: number) => Math.round(hz + d * (h - hz));
+      const half = (d: number) => 1 + d * w * 0.42;
+      px.clear(INK);
+
+      // Sky: a few stars that twinkle slowly, none behind the headline band.
+      for (let i = 0; i < 46; i++) {
+        const x = Math.floor(hash(i, 3) * w);
+        const y = Math.floor(hash(i, 7) * hz * 0.9);
+        if (y < h * 0.34 && x > w * 0.2 && x < w * 0.8) continue;
+        if (hash(i + Math.floor(seconds * 0.8), 11) > 0.9) continue;
+        px.set(x, y, CREAM);
+      }
+
+      // A big banded moon sinking behind the horizon, right where the road ends.
+      const mr = Math.round(Math.min(w * 0.11, h * 0.2));
+      const my = hz - Math.round(mr * 0.1);
+      for (let y = -mr; y <= mr; y++) {
+        if (my + y >= hz) break;
+        // Bands cut through its lower half, thicker toward the horizon.
+        if (y > -mr * 0.5 && (y + mr) % (y > -mr * 0.2 ? 3 : 5) === 0) continue;
+        const span = Math.floor(Math.sqrt(mr * mr - y * y));
+        px.rect(vx - span, my + y, span * 2 + 1, 1, CREAM);
+      }
+
+      // Mountains frame the road: low in the middle, rising toward both edges. Two layers,
+      // the nearer one moves more under the pointer.
+      ([[0.5, 21, 3], [1, 5, 8]] as const).forEach(([near, seed, shift]) => {
+        for (let x = 0; x < w; x++) {
+          const wx = x + mouse.current * shift * 4;
+          const edge = Math.min(1, Math.abs(x - vx) / (w * 0.5));
+          const peak = h * (0.05 + 0.13 * near) * Math.pow(edge, 1.3) * (0.5 + 0.8 * noise(wx * 0.035, seed));
+          const top = Math.round(hz - peak);
+          if (top >= hz) continue;
+          px.rect(x, top, 1, hz - top, INK);
+          px.rect(x, top, 1, 2, CREAM);
+        }
+      });
+      px.rect(0, hz, w, 1, CREAM);
+
+      // The ground: a perspective grid that rolls toward you while the run records.
+      const roll = b === 0 ? seconds * 0.9 : 0;
+      for (let k = 0; k < 5; k++) {
+        const z = ((k - (roll % 1) + 5) % 5) + 1;
+        const y = Math.round(hz + (h - hz) * (1.1 / z));
+        if (y > hz + 4 && y < h) px.rect(0, y, w, 1, CREAM);
+      }
+
+      // The road itself: a dark lane over the grid with a bright double edge.
+      for (let y = hz + 1; y < h; y++) {
+        const d = (y - hz) / (h - hz);
+        const hw = half(d);
+        px.rect(vx - hw, y, hw * 2 + 1, 1, INK);
+        px.rect(vx - hw - 2, y, 2, 1, CREAM);
+        px.rect(vx + hw + 1, y, 2, 1, CREAM);
+        if (Math.floor(4 / (d + 0.05) - roll * 6) % 2 === 0) px.rect(vx - Math.round(d * 2), y, Math.max(1, Math.round(d * 4)), 1, CREAM);
+      }
+
+      // The failure: a jagged chasm across the road, with red edges.
+      if (b >= 1) {
+        const y = rowOf(CRACK_D);
+        const hw = half(CRACK_D);
+        for (let x = Math.round(vx - hw - 2); x <= vx + hw + 2; x++) {
+          const top = y - 1 - Math.round(noise(x * 0.3, 2) * 2);
+          const bot = y + 2 + Math.round(noise(x * 0.3, 8) * 3);
+          px.rect(x, top, 1, bot - top, INK);
+          px.set(x, top, RED);
+          px.set(x, bot, RED);
+        }
+      }
+
+      // The scan: a yellow band climbing the road from the crack to the cause.
+      if (b === 2) {
+        const k = Math.min(1, (tt - BEATS[2]) / (BEATS[3] - BEATS[2]));
+        const d = CRACK_D + (CAUSE_D - CRACK_D) * k;
+        const y = rowOf(d);
+        const hw = half(d);
+        px.rect(vx - hw, y, hw * 2 + 1, 1, YELLOW);
+      }
+
+      // The cause: a lantern beside the road that lights once the scan reaches it.
+      const ly = rowOf(CAUSE_D);
+      const lx = Math.round(vx + half(CAUSE_D) + 4);
+      px.rect(lx, ly - 14, 1, 14, CREAM);
+      px.rect(lx - 2, ly - 18, 5, 4, b === 3 ? YELLOW : CREAM);
+      px.rect(lx - 1, ly - 17, 3, 2, b === 3 ? YELLOW : INK);
+      if (b === 3) {
+        px.rect(vx - half(CAUSE_D), ly, half(CAUSE_D) * 2 + 1, 1, YELLOW);
+        for (let r = 0; r < 3; r++) px.set(lx - 4 - r * 2, ly - 16 + r, YELLOW);
+      }
+
+      // The robot walks up the road toward the crack, and stops at its edge.
+      const walk = b === 0 ? Math.min(1, tt / BEATS[1]) : 1;
+      const rd = 0.98 - (0.98 - CRACK_D - 0.06) * walk;
+      robotInFront(px, vx - 2, rowOf(rd), b === 0 ? Math.floor(tt * 8) : 0, b === 1 || b === 2);
+    },
+    { still: calm, redraw: story.id },
+  );
+
+  return (
+    <section className="relative isolate flex min-h-[calc(100svh-4rem)] flex-col overflow-hidden bg-[#090909] text-[#eceae3]" aria-labelledby="hero-title">
+      <div className="absolute inset-0 -z-10" aria-hidden="true">
+        <canvas ref={canvasRef} className="block [image-rendering:pixelated]" />
+      </div>
+      <div className="mx-auto w-full max-w-[1360px] px-5 pt-[clamp(1.5rem,5svh,4rem)] text-center md:px-10">
+        <h1 id="hero-title" className={`${TITLE} mx-auto text-[clamp(3rem,min(8vw,12svh),7.5rem)]`}>See the step that broke.</h1>
+        <p className="mx-auto mt-5 max-w-[30rem] text-base leading-7 text-[#eceae3]/80 md:text-lg md:leading-8">{LINE}</p>
+        <Actions center />
+      </div>
+      <div className="pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-5">
+        <Status beat={beat} story={story} cause={story.cause === 6 ? 4 : story.cause} className="border border-[#eceae3]/30 bg-[#090909] px-3 py-2" />
       </div>
     </section>
   );

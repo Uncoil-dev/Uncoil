@@ -11,7 +11,7 @@ import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/reda
 import { planLimitResponse, recordRateLimitStrike } from "@/lib/plan-limits-server";
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
 import { consumeRateLimit } from "@/lib/redis-cache";
-import { apiKeyProjectCache, cachedProjectForKey } from "@/lib/ingest-cache";
+import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { resolveCostUsd } from "convex/modelPricing";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { validatePayload } from "@/lib/ingest-payload";
@@ -256,7 +256,10 @@ export async function POST(request: NextRequest) {
   }
   // Evaluations and alert thresholds run in the background. The span is already stored, so the SDK
   // gets its answer now instead of waiting on the queue's round trip.
-  after(async () => {
+  // The job only has work when the project has online evaluators or the span is an error (failed-run alert).
+  // Each job is billed as several queue executions, so projects known to have no evaluators skip it.
+  const needsFollowUp = payload.spanType === "error" || !noEvaluatorsCache.get(String(projectDocId));
+  if (needsFollowUp) after(async () => {
     try {
       await inngest.send({ name: "uncoil/span.received", data: { ...spanEvent, persisted: true } });
     } catch (err) {

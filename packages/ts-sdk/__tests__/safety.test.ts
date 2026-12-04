@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { UncoilClient, UncoilError, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
+import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 let sent: any[] = [];
@@ -466,5 +466,47 @@ describe("unserialisable metadata", () => {
     expect(typeof sent[0].metadata.rows).toBe("string");
     expect(sent[0].metadata.small).toBe("ok");
     expect(JSON.stringify(sent[0]).length).toBeLessThan(100_000);
+  });
+});
+
+describe("UNCOIL_DISABLED", () => {
+  afterEach(() => { delete process.env.UNCOIL_DISABLED; });
+
+  const useEverything = async (client: UncoilClient) => {
+    const result = await span("agent", async () => 42, { client });
+    await client.ingest({ spanType: "llm_call", input: "a", output: "b", latencyMs: 1 });
+    client.feedback("trace_1", true);
+    client.score("trace_1", "quality", 0.9);
+    await flush();
+    return result;
+  };
+
+  it("runs the traced function and makes no requests when disabled in the environment", async () => {
+    mockFetch();
+    process.env.UNCOIL_DISABLED = "1";
+    const errors: UncoilError[] = [];
+    expect(await useEverything(new UncoilClient({ apiKey: KEY, projectId: "p", onError: (e) => errors.push(e) }))).toBe(42);
+    expect(sent).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("enabled: false makes no requests and does not warn about a missing key", async () => {
+    mockFetch();
+    delete process.env.UNCOIL_API_KEY;
+    const errors: UncoilError[] = [];
+    expect(await useEverything(new UncoilClient({ enabled: false, onError: (e) => errors.push(e) }))).toBe(42);
+    expect(sent).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("enabled: true beats the environment, and unknown values do not disable", async () => {
+    mockFetch();
+    process.env.UNCOIL_DISABLED = "true";
+    await useEverything(new UncoilClient({ apiKey: KEY, projectId: "p", enabled: true }));
+    expect(sent.length).toBeGreaterThan(0);
+    mockFetch();
+    process.env.UNCOIL_DISABLED = "maybe";
+    await useEverything(new UncoilClient({ apiKey: KEY, projectId: "p" }));
+    expect(sent.length).toBeGreaterThan(0);
   });
 });

@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolveCaptureContent, stripFeedbackContent, stripSpanContent } from "./privacy";
+import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
@@ -36,6 +36,8 @@ export interface UncoilConfig {
   failureLinks?: boolean;
   /** Send prompts, outputs, tool data, error messages and feedback text. Defaults to true unless UNCOIL_CAPTURE_CONTENT is false, 0, no or off. */
   captureContent?: boolean;
+  /** Turn the client into a no-op: nothing is sent, no warnings are printed, your code runs as usual. Defaults to true unless UNCOIL_DISABLED is true, 1, yes or on. */
+  enabled?: boolean;
 }
 
 export interface RedactionOptions {
@@ -425,7 +427,9 @@ export class UncoilClient {
   constructor(config: UncoilConfig = {}) {
     const cwd = workingDirectory();
     if (!config.apiKey && !(readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) && cwd) loadUncoilEnv(cwd);
-    this.apiKey = (config.apiKey || (readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) || '').trim();
+    const enabled = resolveEnabled(config.enabled);
+    // A disabled client behaves like one without a key: every send path already returns early.
+    this.apiKey = enabled ? (config.apiKey || (readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) || '').trim() : '';
     this.onError = config.onError;
     this.captureContent = resolveCaptureContent(config.captureContent);
     if (config.sampleRate !== undefined && !(typeof config.sampleRate === "number" && Number.isFinite(config.sampleRate) && config.sampleRate >= 0 && config.sampleRate <= 1)) {
@@ -434,9 +438,9 @@ export class UncoilClient {
     this.sampleRate = config.sampleRate ?? 1;
     this.keepErrors = config.keepErrors ?? true;
     this.redactor = buildRedactor(config.redact);
-    if (!this.apiKey) {
+    if (enabled && !this.apiKey) {
       this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", "Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard."));
-    } else if (!/^(uncoil|tracify)_sk_live_/.test(this.apiKey)) {
+    } else if (enabled && !/^(uncoil|tracify)_sk_live_/.test(this.apiKey)) {
       const stray = /^(["'`]|Bearer\s)/i.test(this.apiKey) ? " The value starts with a quote or \"Bearer \"; paste only the key itself." : "";
       this.report(new UncoilError("odd_key", "That API key does not look like an Uncoil key (they start with uncoil_sk_live_).", `Copy the key again from the API keys page of your dashboard; make sure no other service's key was pasted by mistake.${stray}`));
     }
@@ -466,7 +470,7 @@ export class UncoilClient {
       throw new UncoilError("bad_host", `The host "${this.host}" is not a valid web address.`, 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use region: "eu" or "us".');
     }
     const { protocol, hostname } = new URL(this.host);
-    if (protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname)) {
+    if (enabled && protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname)) {
       this.report(new UncoilError("insecure_host", `The host "${this.host}" uses http, so your API key is sent unencrypted.`, 'Use an https:// address. Plain http is only safe for local development on localhost.'));
     }
     this.ingestUrl = `${this.host}/api/ingest`;

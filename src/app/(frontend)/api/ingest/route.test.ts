@@ -55,9 +55,11 @@ describe("POST /api/ingest rejections", () => {
   it("413 names the size limit and says to send fewer spans", async () => {
     const res = await call("x".repeat(1024 * 1024 + 1));
     expect(res.status).toBe(413);
-    const { error } = await res.json();
+    const { error, code, maxBytes } = await res.json();
     expect(error).toMatch(/1 MB/);
     expect(error).toMatch(/fewer spans/);
+    expect(code).toBe("payload_too_large");
+    expect(maxBytes).toBe(1024 * 1024);
   });
 
   it("422 says the body must be valid JSON", async () => {

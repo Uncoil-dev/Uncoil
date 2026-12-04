@@ -7,6 +7,7 @@ import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCo
 import { AskAiPanel } from "./ask-ai-panel";
 import { copyText } from "@/lib/clipboard";
 import { escapeSearch } from "./search-escape";
+import { isEmptyToolResult } from "../collapsible-payload.helpers";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
@@ -163,6 +164,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     });
   }, [filtering, rows, tree, bySpanId, stepFilter, stepSearch]);
   const slowest = useMemo(() => slowestStep(spans ?? []), [spans]);
+  const deadEnds = useMemo(() => (spans ?? []).filter((span) => stepKind(span.spanType) === "tool" && !isFailed(span) && !contentNotRecorded(span.metadata) && isEmptyToolResult(span.output)).length, [spans]);
   const counts = useMemo(() => Object.fromEntries(STEP_FILTERS.map((filter) => [filter.id, (spans ?? []).filter((span) => matchesFilter(span, filter.id)).length])) as Record<StepFilter, number>, [spans]);
   // Earliest failing step by start time.
   const firstErrorId = useMemo(() => earliestFailedId(spans ?? []), [spans]);
@@ -244,6 +246,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         <span>{formatCost(cost)}</span>
         <span>{compactNumber(tokens)} tokens</span>
         {spans ? <span>{spans.length} step{spans.length === 1 ? "" : "s"}</span> : null}
+        {deadEnds ? <span title="Tool calls that succeeded but returned nothing">{deadEnds} empty tool result{deadEnds === 1 ? "" : "s"}</span> : null}
         {counts.error ? <button type="button" onClick={jumpToError} className="rounded bg-[#3A1C1F] px-1.5 py-0.5 text-[#FF8A8A] hover:bg-[#4A2226]">{counts.error} error{counts.error === 1 ? "" : "s"} · jump</button> : null}
         {slowest && bySpanId.get(slowest.spanId) ? (
           <button type="button" onClick={() => jumpToStep(slowest.spanId)} title="The longest step on the path that set this trace's duration" className="rounded bg-[#1A1F27] px-1.5 py-0.5 hover:bg-[#232A34]">

@@ -99,3 +99,23 @@ export function pickWinners(rows: GroupRow[]) {
   const best = (score: (row: GroupRow) => number) => eligible.reduce((top, row) => (score(row) < score(top) ? row : top)).key;
   return { cheapest: best((row) => row.avgCostUsd), mostReliable: best((row) => row.failedRuns / row.runs), fastest: best((row) => row.p50DurationMs) };
 }
+
+/** A run as one line of step names in time order; a run of the same step shows once with a count ("search ×3"). */
+export function stepPath(spans: DiffSpan[]): string {
+  const ordered = [...spans].sort((x, y) => x.createdAt.localeCompare(y.createdAt) || x.spanId.localeCompare(y.spanId));
+  const parts: string[] = [];
+  for (let i = 0; i < ordered.length;) {
+    const key = stepKey(ordered[i]!);
+    let count = 0;
+    while (i < ordered.length && stepKey(ordered[i]!) === key) { count++; i++; }
+    const name = stepName(ordered[i - 1]!);
+    parts.push(count > 1 ? `${name} ×${count}` : name);
+  }
+  return parts.join(" > ");
+}
+
+/** 1-based position of the first aligned step that only one run took, or null when both ran the same steps. */
+export function firstDivergence(rows: AlignedRow[]): number | null {
+  const index = rows.findIndex((row) => row.kind === "onlyA" || row.kind === "onlyB");
+  return index === -1 ? null : index + 1;
+}

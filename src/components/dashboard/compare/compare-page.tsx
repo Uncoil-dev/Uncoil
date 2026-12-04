@@ -4,7 +4,7 @@ import { PageTitle } from "@/components/dashboard/page-title";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { alignSteps, bundleErrors, isFailed, MIN_SAMPLE, pickWinners, stepName, stepType, totals, type AlignedRow, type DiffSpan, type GroupRow, type RunTotals } from "@/lib/trace-diff";
+import { alignSteps, bundleErrors, firstDivergence, isFailed, MIN_SAMPLE, pickWinners, stepName, stepPath, stepType, totals, type AlignedRow, type DiffSpan, type GroupRow, type RunTotals } from "@/lib/trace-diff";
 import { RANGES } from "../tracing/time-range-picker";
 import { compactNumber, formatCost, formatDuration, relativeTime } from "../tracing/format";
 
@@ -87,6 +87,7 @@ function RunsCompare({ projectId, range, left, right, set }: { projectId: string
   const a = useSpans(projectId, left), b = useSpans(projectId, right);
   const rows = useMemo(() => a.spans && b.spans ? alignSteps(a.spans, b.spans) : null, [a.spans, b.spans]);
   const bundles = useMemo(() => a.spans && b.spans ? bundleErrors(a.spans, b.spans) : [], [a.spans, b.spans]);
+  const divergence = useMemo(() => rows ? firstDivergence(rows) : null, [rows]);
   const ta = useMemo(() => a.spans ? totals(a.spans) : null, [a.spans]);
   const tb = useMemo(() => b.spans ? totals(b.spans) : null, [b.spans]);
   const [onlyDiff, setOnlyDiff] = useState(false);
@@ -105,6 +106,11 @@ function RunsCompare({ projectId, range, left, right, set }: { projectId: string
       {a.error || b.error ? <p role="alert" className="rounded border border-[#5A2A2E] bg-[#1A0F11] p-3 text-[#FF8A8A]">{a.error || b.error}</p> : null}
       {ta && tb ? <>
         <Totals a={ta} b={tb} />
+        <section aria-label="Tool path" className="rounded-lg border border-[#1F242C] bg-[#0E1115] px-3 py-2 font-mono text-[11px] leading-5 text-[#C9CED6]">
+          <p className="m-0 mb-1 text-[#8B93A1]">{divergence ? `Runs take different steps from step ${divergence}` : "Both runs take the same steps"}</p>
+          <p className="m-0 break-words"><span className="text-[#8B93A1]">A </span>{a.spans ? stepPath(a.spans) : ""}</p>
+          <p className="m-0 break-words"><span className="text-[#8B93A1]">B </span>{b.spans ? stepPath(b.spans) : ""}</p>
+        </section>
         <Bundles bundles={bundles} />
         <section aria-label="Steps side by side" className="min-h-0 flex-1 overflow-hidden rounded-lg border border-[#1F242C] bg-[#0E1115]">
           <div className="flex items-center gap-3 border-b border-[#1F242C] px-3 py-2">

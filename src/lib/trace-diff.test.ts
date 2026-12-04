@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignSteps, bundleErrors, errorSignature, pickWinners, totals, type DiffSpan, type GroupRow } from "./trace-diff";
+import { alignSteps, bundleErrors, errorSignature, firstDivergence, stepPath, pickWinners, totals, type DiffSpan, type GroupRow } from "./trace-diff";
 
 let n = 0;
 const span = (spanType: string, name: string, extra: Partial<DiffSpan> = {}): DiffSpan => ({
@@ -52,5 +52,21 @@ describe("totals and winners", () => {
     const row = (key: string, runs: number, failedRuns: number, avgCostUsd: number): GroupRow => ({ key, runs, failedRuns, avgCostUsd, p50DurationMs: 1, p95DurationMs: 2, avgSteps: 3 });
     expect(pickWinners([row("a", 50, 10, 0.5), row("b", 40, 2, 0.9), row("tiny", 2, 0, 0.01)])).toMatchObject({ cheapest: "a", mostReliable: "b" });
     expect(pickWinners([row("a", 50, 10, 0.5)]).cheapest).toBeNull();
+  });
+});
+
+describe("stepPath and firstDivergence", () => {
+  it("writes a run as one line of step names and collapses repeats", () => {
+    const run = [span("llm", "gpt"), span("tool", "search"), span("tool", "search"), span("tool", "search"), span("llm", "gpt")];
+    expect(stepPath(run)).toBe("gpt > search ×3 > gpt");
+  });
+  it("reports the 1-based step where two runs first take different steps", () => {
+    const left = [span("llm", "gpt"), span("tool", "search"), span("llm", "gpt")];
+    const right = [span("llm", "gpt"), span("tool", "fetch"), span("llm", "gpt")];
+    expect(firstDivergence(alignSteps(left, right))).toBe(2);
+  });
+  it("returns null when every step matches", () => {
+    const rows = alignSteps([span("llm", "gpt")], [span("llm", "gpt")]);
+    expect(firstDivergence(rows)).toBeNull();
   });
 });

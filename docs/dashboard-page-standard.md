@@ -39,7 +39,7 @@ dashboard page. A new or rebuilt page is done only when it meets each section be
 - Order top to bottom: header (title, search, time range, Live, Refresh) → active filter chips and page
   actions → summary stats strip → chart → table → footer (count, rows per page, paging).
 - Numbers, ids, times and costs use the mono font. Times show relative ("5m ago") with the absolute
-  local time on hover. Durations, costs and counts use the shared helpers in `tracing/format.ts`.
+  local time on hover (`fullTimestamp`: ISO UTC plus local). Durations, costs and counts use the shared helpers in `tracing/format.ts`.
 - Density: Geist Sans 13 px for text, mono 11–12 px for numbers and ids, 28–32 px table rows, 28–32 px
   controls, 12–16 px page padding. Prefer type icons in the step colours over text badges.
 - Side panels split into panes that each scroll on their own (`min-h-0` + `overflow-auto` on every pane,

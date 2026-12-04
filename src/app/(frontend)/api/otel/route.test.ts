@@ -128,6 +128,19 @@ test("a span with tokens and a priced model gets a cost from the project's price
   assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
 });
 
+test("provider-reported cost attributes set the span cost and cache token attributes stay in metadata", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const base = [attr("gen_ai.request.model", "gpt-4o"), attr("gen_ai.usage.input_tokens", "1000"), attr("ai.input", "hi")];
+  await exportSpans([
+    span({ spanId: "a", parentSpanId: "root", kind: 3, attributes: [...base, attr("llm.cost.total", "0.25"), attr("gen_ai.usage.cache_read_input_tokens", "800")] }),
+    span({ spanId: "b", parentSpanId: "root", kind: 3, attributes: [...base, attr("gen_ai.usage.cost", "0.5")] }),
+    span({ spanId: "c", parentSpanId: "root", kind: 3, attributes: [...base, attr("llm.usage.total_cost", "0.75")] }),
+  ]);
+
+  assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.25, 0.5, 0.75]);
+  assert.equal((g.__sent[0].data.metadata as Record<string, unknown>)["gen_ai.usage.cache_read_input_tokens"], "800");
+});
+
 test("a JSON body that is not an object gets a 422 instead of a server error", async () => {
   for (const rawBody of ["null", "[]", "42"]) {
     const request = new Request("https://uncoil.test/api/otel", {

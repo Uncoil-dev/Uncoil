@@ -201,6 +201,9 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
         metadata.outputTokens = outputTokens;
         break;
       case "gen_ai.usage.total_cost":
+      case "gen_ai.usage.cost":
+      case "llm.cost.total":
+      case "llm.usage.total_cost":
       case "ai.cost.usd":
         costUsd = Number(val);
         break;

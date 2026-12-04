@@ -1,32 +1,12 @@
-import Link from "next/link";
 import { integrationPages } from "@/lib/seo-pages";
-import { pageMetadata } from "@/lib/seo";
+import { pageMetadata, breadcrumbJsonLd, faqJsonLd, itemListJsonLd, jsonLdString } from "@/lib/seo";
 import { PageHeader } from "@/components/marketing/page-header";
 import { PlugBoardScene } from "@/components/marketing/reference/scenes";
-import { Reveal } from "@/components/marketing/landing/reveal";
-import { ClosingBand, DarkBand, CreamBand, Eyebrow, HeaderAction, SectionTitle , StatStrip } from "@/components/marketing/company/blocks";
-import { IntegrationGrid } from "@/components/marketing/company/integration-grid";
+import { HeaderAction } from "@/components/marketing/company/blocks";
 import { integrations } from "@/lib/integrations-list";
+import { AdapterSection, CodeSection, GuideSection, IntegrationQuestions, integrationFaqs } from "@/components/marketing/integrations/integrations-body";
 
-import { breadcrumbJsonLd, faqJsonLd, itemListJsonLd, jsonLdString } from "@/lib/seo";
-import { CodeTabs } from "@/components/marketing/company/code-tabs";
-import { FrameworkSwitcher } from "@/components/marketing/company/framework-switcher";
 export const metadata = pageMetadata({ title: "AI agent integrations: trace OpenAI, LangChain, OTel", description: "Trace OpenAI, Anthropic, LangChain, LangGraph, CrewAI, LlamaIndex, AutoGen, Vercel AI SDK and OpenTelemetry agents in Uncoil, plus Slack alerts.", path: "/integrations" });
-
-const faqs = [
-  { q: "Which AI agent frameworks does Uncoil work with?", a: "Anything that speaks OpenTelemetry works through the OTLP endpoint. LangChain, CrewAI, LlamaIndex, AutoGen, Mastra, Pydantic AI, Agno and the OpenAI Agents SDK are covered through the Python and TypeScript SDKs or OTel instrumentation." },
-  { q: "Do I need to change my agent code to trace it?", a: "Usually a few lines: install the SDK, set a project key and wrap the client or add the OTel exporter. Provider calls such as OpenAI and Anthropic record model, latency, tokens and cost automatically." },
-  { q: "Can I send traces from an OpenTelemetry setup I already have?", a: "Yes. Point an OTLP HTTP JSON exporter at Uncoil with your project key. See the ingest reference in the docs for the endpoint and headers." },
-  { q: "Does Uncoil send alerts to Slack?", a: "Yes. Project alerts can post failures and threshold breaches to a validated Slack webhook." },
-  { q: "What if my tool is not listed?", a: "If it can export OpenTelemetry spans it already works. Otherwise use the contact page to request an adapter." },
-] as const;
-
-
-const steps = [
-  ["Point", "Set the OTLP endpoint and your project key. Nothing else is required."],
-  ["Run", "Use any OTel-instrumented library, wrap your agent with the TypeScript or Python SDK, or post spans over plain HTTP."],
-  ["Read", "Spans arrive as one trace per run, with cost, tokens and failures attached."],
-] as const;
 
 export default function IntegrationsPage() {
   return (
@@ -41,67 +21,11 @@ export default function IntegrationsPage() {
         <HeaderAction href="/docs/api">Open the ingest reference</HeaderAction>
         <HeaderAction href="/docs" kind="secondary">Read the docs</HeaderAction>
       </PageHeader>
-      <StatStrip stats={[[String(integrations.length),"Adapters"],["OTLP","HTTP JSON ingest"],["2","SDKs: TypeScript, Python"],["~10","Lines to wrap an agent"]]} />
-
-      <CreamBand>
-        <Eyebrow dark={false}>Five-minute setups</Eyebrow>
-        <SectionTitle>Pick your framework.</SectionTitle>
-        <p className="mt-4 max-w-2xl text-sm leading-6 text-black/65">Install, one line of setup, then your first run. Each page has code you can copy.</p>
-        <div className="mt-10"><FrameworkSwitcher /></div>
-      </CreamBand>
-
-      <DarkBand>
-        <Eyebrow>Adapters</Eyebrow>
-        <SectionTitle>Filter by what you run.</SectionTitle>
-        <div className="mt-12"><IntegrationGrid integrations={integrations} /></div>
-        <div className="mt-16"><Eyebrow>Setup guides</Eyebrow></div>
-        <ul className="mt-6 flex flex-wrap gap-3">
-          {integrationPages.map((o) => (
-            <li key={o.slug}><Link href={`/integrations/${o.slug}`} className="inline-block border border-white/30 px-4 py-2 font-mono text-xs uppercase tracking-[0.12em] text-white hover:bg-[#f4d44d] hover:text-black">{o.name}</Link></li>
-          ))}
-        </ul>
-      </DarkBand>
-
-      <CreamBand>
-        <div className="grid gap-12 lg:grid-cols-[1fr_1.1fr] lg:items-center">
-          <div>
-            <Eyebrow dark={false}>Three steps</Eyebrow>
-            <SectionTitle>No proprietary agent.</SectionTitle>
-            <ol className="mt-10 border-t border-black">
-              {steps.map(([title, body], i) => (
-                <Reveal as="li" key={title} delay={i * 0.07} className="grid grid-cols-[64px_1fr] gap-4 border-b border-black py-6">
-                    <span className="font-pixel text-4xl leading-none text-black/25">0{i + 1}</span>
-                    <div>
-                      <h3 className="font-pixel text-2xl leading-none tracking-[-0.05em]">{title}</h3>
-                      <p className="mt-2 text-sm leading-6 text-black/65">{body}</p>
-                    </div>
-                  </Reveal>
-              ))}
-            </ol>
-          </div>
-          <Reveal><CodeTabs /></Reveal>
-        </div>
-      </CreamBand>
-
-      <CreamBand>
-        <Eyebrow dark={false}>Questions</Eyebrow>
-        <SectionTitle>Integration questions, answered.</SectionTitle>
-        <div className="mt-10 max-w-3xl border-t border-black/25">
-          {faqs.map(({ q, a }) => (
-            <details key={q} className="border-b border-black/25 py-4">
-              <summary className="cursor-pointer font-pixel text-2xl tracking-[-0.05em]">{q}</summary>
-              <p className="mt-3 text-sm leading-6 text-black/70">{a}</p>
-            </details>
-          ))}
-        </div>
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString([breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Integrations", path: "/integrations" }]), itemListJsonLd("Uncoil integrations", integrationPages.map((o) => ({ name: o.name, path: `/integrations/${o.slug}` }))), faqJsonLd(faqs.map(({ q, a }) => ({ q, a })))]) }} />
-      </CreamBand>
-
-      <ClosingBand
-        title="Missing your stack?"
-        body="If it speaks OpenTelemetry it already works. If it does not, tell us and we will look."
-        actions={[{ href: "/contact", label: "Request an adapter", primary: true }, { href: "/docs/api", label: "Ingest reference" }]}
-      />
+      <AdapterSection />
+      <GuideSection />
+      <CodeSection />
+      <IntegrationQuestions />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString([breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Integrations", path: "/integrations" }]), itemListJsonLd("Uncoil integrations", integrationPages.map((o) => ({ name: o.name, path: `/integrations/${o.slug}` }))), faqJsonLd(integrationFaqs.map(({ q, a }) => ({ q, a })))]) }} />
     </div>
   );
 }

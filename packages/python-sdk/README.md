@@ -182,6 +182,7 @@ from anthropic import Anthropic
 openai = uncoil.wrap_openai(OpenAI())
 anthropic = uncoil.wrap_anthropic(Anthropic())
 async_openai = uncoil.wrap_openai(AsyncOpenAI())
+# An OpenAI client pointed at Groq, Mistral, Together or OpenRouter is recorded under that provider.
 # Existing create calls keep their provider response types and exceptions.
 reply = openai.responses.create(model=MODEL, input="Hello")
 with anthropic.messages.stream(model=MODEL, max_tokens=100,

@@ -12,7 +12,7 @@ import { buildTrace, findHere } from "@/components/marketing/landing/phone-menu/
 import { SETUP_PROMPT } from "@/components/marketing/landing/setup-prompt";
 import { MenuEdge, PageIcon } from "./page-icon";
 import { TrailScene } from "./trail-scene";
-import { useNavMotion } from "./nav-motion";
+import { PhoneAll, PhoneTabs, usePhoneLayout } from "./phone-menu-options";
 
 const { sections: SECTIONS } = buildTrace();
 const MENUS = Object.entries(NAV_MENUS);
@@ -37,8 +37,8 @@ function Fold({ open }: { open: boolean }) {
 export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: string; signedIn: boolean; onClose: () => void }) {
   const here = findHere(SECTIONS, currentPath);
   const calm = useReducedMotion();
-  const motionSet = useNavMotion();
-  const [open, setOpen] = useState<number | null>(here && here.section < MENUS.length ? here.section : 0);
+  const layout = usePhoneLayout();
+  const [open, setOpen] = useState<number | null>(here && here.section < MENUS.length ? here.section : layout === 1 ? null : 0);
   const [copy, setCopy] = useState<"idle" | "copied" | "blocked">("idle");
   const root = useRef<HTMLDivElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
@@ -98,6 +98,7 @@ export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: str
   }
 
   const onPricing = here?.section === MENUS.length;
+  const tidy = layout === 1;
 
   return (
     <motion.div
@@ -106,10 +107,10 @@ export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: str
       role="dialog"
       aria-modal="true"
       aria-label="Menu"
-      initial={calm ? false : motionSet.enter.initial}
-      animate={motionSet.enter.animate}
-      exit={calm ? { opacity: 0, transition: { duration: 0 } } : motionSet.enter.exit}
-      transition={motionSet.enter.transition}
+      initial={calm ? false : { clipPath: "inset(0 0 100% 0)" }}
+      animate={{ clipPath: "inset(0 0 0% 0)" }}
+      exit={calm ? { opacity: 0, transition: { duration: 0 } } : { clipPath: "inset(0 0 100% 0)", transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } }}
+      transition={{ duration: 0.38, ease: EASE }}
       className="fixed inset-0 z-[80] flex flex-col bg-[#090909] text-[#eceae3]"
     >
       <div className="flex h-16 shrink-0 items-center justify-between pl-5 pr-2">
@@ -122,6 +123,11 @@ export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: str
       </div>
       <MenuEdge className="shrink-0" />
 
+      {layout === 2 ? (
+        <PhoneTabs here={here} onClose={onClose} />
+      ) : layout === 3 ? (
+        <PhoneAll here={here} onClose={onClose} />
+      ) : (
       <nav aria-label="Site" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <ul>
           {MENUS.map(([name, menu], s) => {
@@ -133,10 +139,10 @@ export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: str
                   onClick={() => setOpen(isOpen ? null : s)}
                   aria-expanded={isOpen}
                   aria-controls={`phone-menu-${s}`}
-                  className={`flex h-[68px] w-full items-center justify-between px-5 text-left transition-colors duration-150 motion-reduce:transition-none ${focus} ${isOpen ? "bg-[#eceae3] text-[#090909]" : ""}`}
+                  className={`flex ${tidy ? "h-14" : "h-[68px]"} w-full items-center justify-between px-5 text-left transition-colors duration-150 motion-reduce:transition-none ${focus} ${isOpen ? "bg-[#eceae3] text-[#090909]" : ""}`}
                 >
                   <span className="flex items-baseline gap-3">
-                    <span className="font-pixel text-[2.25rem] leading-none tracking-[-0.06em]">{name}</span>
+                    <span className={`font-pixel ${tidy ? "text-[1.75rem]" : "text-[2.25rem]"} leading-none tracking-[-0.06em]`}>{name}</span>
                     {here?.section === s && <span className="size-2.5 bg-[#f4d44d] outline outline-2 outline-[#090909]" aria-hidden="true" />}
                   </span>
                   <Fold open={isOpen} />
@@ -148,7 +154,7 @@ export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: str
                       initial={calm ? false : { height: 0 }}
                       animate={{ height: "auto" }}
                       exit={calm ? { height: 0, transition: { duration: 0 } } : { height: 0 }}
-                      transition={{ duration: motionSet.fold, ease: EASE }}
+                      transition={{ duration: 0.3, ease: EASE }}
                       className="overflow-hidden"
                     >
                       {menu.links.map(([title, body, href], i) => {
@@ -191,8 +197,9 @@ export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: str
           </li>
         </ul>
       </nav>
+      )}
 
-      <TrailScene loop={motionSet.walk} still={!motionSet.walk} className="h-[72px] shrink-0 [@media(max-height:620px)]:hidden" />
+      {layout === 0 && <TrailScene loop className="h-[72px] shrink-0 [@media(max-height:620px)]:hidden" />}
 
       <div className="grid shrink-0 gap-3 border-t-2 border-[#eceae3] bg-[#090909] p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
         {copy === "blocked" && (

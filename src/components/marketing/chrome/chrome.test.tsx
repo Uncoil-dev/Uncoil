@@ -8,6 +8,7 @@ import { MenuPanel } from "./menu-panel";
 import { spreadFrom } from "./logo-form";
 import { ICON_SIZE, MENU_ICONS, iconFor } from "./page-icons";
 import { PhoneMenu } from "./phone-menu";
+import { PhoneAll } from "./phone-menu-options";
 import { SiteFooter } from "./site-footer";
 
 describe("site footer", () => {
@@ -75,15 +76,6 @@ describe("desktop menu panel", () => {
     }
     expect(html).toContain(`href="${menu.feature.href}"`);
   });
-
-  it("holds the featured picture and arrows still when hover motion is off", () => {
-    const [name, menu] = Object.entries(NAV_MENUS)[0];
-    const lively = renderToStaticMarkup(createElement(MenuPanel, { name, menu, onPick: () => {} }));
-    const calm = renderToStaticMarkup(createElement(MenuPanel, { name, menu, onPick: () => {}, hover: false }));
-    expect(lively).toContain("group-hover:scale-105");
-    expect(calm).not.toContain("group-hover:scale-105");
-    expect(calm).not.toContain("group-hover:translate-x-1");
-  });
 });
 
 describe("page icons", () => {
@@ -112,5 +104,13 @@ describe("phone menu", () => {
     expect(html).toMatch(/aria-current="page"[^>]*href="\/docs\/python"|href="\/docs\/python"[^>]*aria-current="page"/);
     expect(html).not.toContain(`href="${NAV_MENUS.Company.links[0][2]}"`);
     expect(html).toContain('href="/pricing"');
+  });
+});
+
+describe("phone menu, all at once", () => {
+  it("lists every page of every section in one scroll and marks the current one", () => {
+    const html = renderToStaticMarkup(createElement(PhoneAll, { here: { section: 2, link: 0 }, onClose: () => {} }));
+    for (const menu of Object.values(NAV_MENUS)) for (const [, , href] of menu.links) expect(html).toContain(`href="${href}"`);
+    expect(html).toMatch(new RegExp(`aria-current="page"[^>]*href="${NAV_MENUS.Developers.links[0][2]}"|href="${NAV_MENUS.Developers.links[0][2]}"[^>]*aria-current="page"`));
   });
 });

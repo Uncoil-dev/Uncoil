@@ -128,6 +128,18 @@ test("a span with tokens and a priced model gets a cost from the project's price
   assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
 });
 
+test("OpenInference attributes are read as model, tokens, input, output, tool and span type", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "llm", parentSpanId: "root", attributes: [attr("openinference.span.kind", "LLM"), attr("llm.model_name", "gpt-4o"), attr("llm.token_count.prompt", "1000"), attr("llm.token_count.completion", "500"), attr("input.value", "hi"), attr("output.value", "hello")] }),
+    span({ spanId: "tool", parentSpanId: "root", attributes: [attr("openinference.span.kind", "TOOL"), attr("tool.name", "search"), attr("input.value", "q")] }),
+  ]);
+
+  const [llm, tool] = g.__sent.map((event) => event.data);
+  assert.deepEqual([llm.spanType, llm.modelId, llm.costUsd, llm.input, llm.output], ["llm_call", "gpt-4o", 0.0075, "hi", "hello"]);
+  assert.deepEqual([tool.spanType, tool.toolName], ["tool_call", "search"]);
+});
+
 test("a JSON body that is not an object gets a 422 instead of a server error", async () => {
   for (const rawBody of ["null", "[]", "42"]) {
     const request = new Request("https://uncoil.test/api/otel", {

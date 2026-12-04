@@ -47,7 +47,7 @@ export type TraceQuery = Record<string, string>;
 const COLUMN_STORAGE = "uncoil.tracing.columns";
 const ERRORS_STORAGE = "uncoil.tracing.errorGroups";
 /** URL keys that change the view, not the data, so they are not sent to the API. */
-const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView"];
+const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step"];
 const EDGE_SEPARATOR = "\u2192";
 
 function currentUrlQuery(): TraceQuery {
@@ -523,7 +523,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
         {selected ? (
           <TracePanel
             key={selected} projectId={projectId} runId={selected} askQuestion={fix?.runId === selected ? fix.question : undefined}
-            summary={rows.find((row) => row.runId === selected)}
+            summary={rows.find((row) => row.runId === selected)} initialStepId={query.step}
             view={traceView} onView={(view) => update({ view: view === "tree" ? "" : view }, false)}
             onClose={() => update({ trace: "" }, false)}
             onFilter={(key, value) => update({ [key]: encodeValues([value]), trace: "" })}

@@ -216,3 +216,11 @@ export function emptyTracesState({ filtered, range, rangeLabel, custom }: { filt
   if (range === "90d") return { kind: "setup" };
   return { kind: "range", title: `No traces in the ${rangeLabel.toLowerCase()}` };
 }
+
+/** Team link to a run, and to one of its steps: the current address with the trace (and step) query params set. */
+export function traceLinkUrl(href: string, runId: string, stepId?: string | null) {
+  const url = new URL(href);
+  url.searchParams.set("trace", runId);
+  if (stepId) url.searchParams.set("step", stepId); else url.searchParams.delete("step");
+  return url.toString();
+}

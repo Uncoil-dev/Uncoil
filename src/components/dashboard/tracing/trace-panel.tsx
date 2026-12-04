@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
+import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceLinkUrl } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
 import { copyText } from "@/lib/clipboard";
 import { escapeSearch } from "./search-escape";
@@ -226,7 +226,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {projectId === DEMO_PROJECT_ID ? null : (
           <>
             <ScoreRunButton projectId={projectId} traceId={runId} className={toolButton} />
-            <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => { const url = new URL(window.location.href); url.searchParams.set("trace", runId); return url.toString(); }} />
+            <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
           </>
         )}
         <button type="button" onClick={downloadJson} disabled={!spans?.length} aria-label="Download trace as JSON" className={`${toolButton} disabled:opacity-40`}>JSON</button>

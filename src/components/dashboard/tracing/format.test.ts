@@ -18,6 +18,7 @@ import {
   stepRowLabel,
   stepKind,
   toCsv,
+  traceLinkUrl,
   runsToCsv,
   parseRunStatusFilter,
   traceRowLabel,
@@ -268,4 +269,15 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("traceLinkUrl keeps the page address and filters, sets the run and step, and escapes them", () => {
+  const link = traceLinkUrl("https://app.example/dashboard/p1/tracing?range=7d&step=old", "run/1 a&b", "s#1");
+  const url = new URL(link);
+  assert.equal(url.pathname, "/dashboard/p1/tracing");
+  assert.equal(url.searchParams.get("range"), "7d");
+  assert.equal(url.searchParams.get("trace"), "run/1 a&b");
+  assert.equal(url.searchParams.get("step"), "s#1");
+  assert.equal(url.hash, "");
+  assert.equal(new URL(traceLinkUrl(link, "r2")).searchParams.has("step"), false);
 });

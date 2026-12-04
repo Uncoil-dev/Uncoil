@@ -182,3 +182,69 @@ def test_host_without_a_server_name_is_rejected_showing_what_was_typed():
             uncoil.UncoilClient(api_key="uncoil_sk_live_test", host=host)
         assert raised.value.code == "bad_host"
         assert f"The host {host!r} is not a valid web address." in str(raised.value)
+
+
+@pytest.fixture
+def runs_server():
+    """A local stand-in for /api/v1/runs that serves newest-first batches and 401s a wrong key."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    def run(run_id, status="succeeded", error=None):
+        return {"runId": run_id, "name": "support-agent", "status": status, "startedAt": "2026-12-04T10:00:00.000Z",
+                "durationMs": 1234, "spanCount": 5, "totalCostUsd": 0.0123, "totalTokens": 900, "firstError": error}
+
+    batches = [[run("b", "failed", "tool timed out"), run("a")], [run("c"), run("b", "failed", "tool timed out")]]
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            ok = self.path.startswith("/api/v1/runs?") and self.headers.get("Authorization") == "Bearer uncoil_sk_live_good"
+            seen.append(self.path)
+            body = json.dumps({"runs": batches[min(len(seen) - 1, 1)]} if ok else {"error": "Invalid API key."}).encode()
+            self.send_response(200 if ok else 401)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+def test_tail_prints_each_run_once_oldest_first_and_stops_on_interrupt(monkeypatch, capsys, runs_server):
+    import uncoil.tail as tail
+
+    sleeps = []
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(tail.time, "sleep", fake_sleep)
+    assert run_module(monkeypatch, "tail", "--key", "uncoil_sk_live_good", "--host", runs_server) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split()[-1] for line in lines if line.startswith("10:")] == ["a", "b", "c"]
+    assert lines[0] == "10:00:00  ok      support-agent  1.2s  $0.0123  a"
+    assert "          tool timed out" in lines
+    assert sleeps == [3.0, 3.0]
+
+
+def test_tail_json_prints_one_object_per_line(monkeypatch, capsys, runs_server):
+    import json
+    import uncoil.tail as tail
+
+    monkeypatch.setattr(tail.time, "sleep", lambda s: (_ for _ in ()).throw(KeyboardInterrupt))
+    assert run_module(monkeypatch, "tail", "--json", "--key", "uncoil_sk_live_good", "--host", runs_server) == 0
+    assert [json.loads(line)["runId"] for line in capsys.readouterr().out.splitlines()] == ["a", "b"]
+
+
+def test_tail_exits_1_with_the_server_message_when_the_key_is_rejected(monkeypatch, capsys, runs_server):
+    assert run_module(monkeypatch, "tail", "--key", "uncoil_sk_live_bad", "--host", runs_server) == 1
+    assert "Invalid API key." in capsys.readouterr().err

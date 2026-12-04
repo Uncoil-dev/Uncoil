@@ -182,3 +182,51 @@ def test_host_without_a_server_name_is_rejected_showing_what_was_typed():
             uncoil.UncoilClient(api_key="uncoil_sk_live_test", host=host)
         assert raised.value.code == "bad_host"
         assert f"The host {host!r} is not a valid web address." in str(raised.value)
+
+
+@pytest.fixture
+def status_server():
+    """A local stand-in for the runs endpoint: 401 unless the key is right, one run for the good key."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            ok = self.path.startswith("/api/v1/runs") and self.headers.get("Authorization") == "Bearer uncoil_sk_live_abcdef123456"
+            body = json.dumps({"runs": [{}]} if ok else {"error": "Invalid API key."}).encode()
+            self.send_response(200 if ok else 401)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+def test_status_reports_the_masked_key_and_never_prints_the_full_key(monkeypatch, capsys, status_server):
+    monkeypatch.setenv("UNCOIL_PROJECT_ID", "proj_1")
+    assert run_module(monkeypatch, "status", "--key", "uncoil_sk_live_abcdef123456", "--host", status_server) == 0
+    out = capsys.readouterr().out
+    assert "proj_1" in out and "uncoil_sk_live_abcd…" in out and "accepted" in out
+    assert "traces arrived in the last 24 hours" in out
+    assert "abcdef123456" not in out
+
+
+def test_status_json_and_exit_codes_for_rejected_missing_and_unreachable(monkeypatch, capsys, status_server, tmp_path):
+    import json
+    monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
+    monkeypatch.delenv("TRACIFY_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert run_module(monkeypatch, "status", "--json", "--key", "uncoil_sk_live_bad", "--host", status_server) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["reachable"] is True and report["keyAccepted"] is False
+    assert run_module(monkeypatch, "status", "--host", status_server) == 1
+    assert "No API key was found" in capsys.readouterr().out
+    assert run_module(monkeypatch, "status", "--key", "uncoil_sk_live_x", "--host", "http://127.0.0.1:1") == 1
+    assert "Could not reach" in capsys.readouterr().out

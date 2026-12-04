@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
+import { MessageMarkdown } from "./message-markdown";
 import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
 import { copyText } from "@/lib/clipboard";
@@ -425,7 +426,7 @@ function Payload({ title, value, raw, notRecorded }: { title: string; value?: st
           {messages.map((message, index) => (
             <div key={index} className={`rounded-lg border p-3 ${message.role === "assistant" ? "border-[#3A3420] bg-[#16140C]" : "border-[#1F242C] bg-[#111418]"}`}>
               <p className="mb-1 font-mono text-[10px] uppercase tracking-wide text-[#8B93A1]">{message.role}</p>
-              <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>
+              {message.role === "assistant" ? <MessageMarkdown text={message.content} /> : <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>}
             </div>
           ))}
         </div>

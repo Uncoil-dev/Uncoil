@@ -325,7 +325,7 @@ export async function POST(request: Request) {
 }
 ```
 
-`flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`.
+`flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`. In Node.js the SDK also flushes when the process runs out of work to do, so a plain script needs no call at all; pass `flushOnExit: false` to turn that off. A process that calls `process.exit()` skips that step, so call `flush()` first.
 
 Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, set `redact: { pii: false }`.
 

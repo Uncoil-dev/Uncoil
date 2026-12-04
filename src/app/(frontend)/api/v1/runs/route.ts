@@ -1,7 +1,7 @@
 
 import { reportHandledError } from "@/lib/crash-report";
 import { projectForApiKeyRequest } from "@/lib/api-key-auth";
-import { redactString } from "@/lib/redaction";
+import { toRunSummary } from "@/lib/run-summary";
 import { listTraces } from "@/lib/tinybird";
 
 const STATUSES = { any: "all", failed: "error", succeeded: "healthy" } as const;
@@ -42,17 +42,7 @@ export async function GET(request: Request) {
       },
       { extras: ["firstErrorMessage"] },
     );
-    const runs = rows.slice(0, limit).map((row) => ({
-      runId: row.runId,
-      name: row.traceName,
-      status: Number(row.errorCount) > 0 ? "failed" : "succeeded",
-      startedAt: row.startedAt,
-      durationMs: Number(row.durationMs),
-      spanCount: Number(row.spanCount),
-      totalCostUsd: Number(row.totalCostUsd),
-      totalTokens: Number(row.inputTokens) + Number(row.outputTokens),
-      firstError: row.firstErrorMessage ? redactString(String(row.firstErrorMessage), auth.redactionRules?.length ? auth.redactionRules : undefined) : null,
-    }));
+    const runs = rows.slice(0, limit).map((row) => toRunSummary(row, auth.redactionRules));
     return Response.json({ runs });
   } catch (error) {
     await reportHandledError("GET /api/v1/runs", error);

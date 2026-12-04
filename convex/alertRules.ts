@@ -14,6 +14,7 @@ const metricValidator = v.union(
   v.literal("cost_usd"),
   v.literal("slow_p95_seconds"),
   v.literal("minutes_without_runs"),
+  v.literal("max_steps_per_run"),
 );
 
 const SITE = siteBase(process.env.SITE_URL);

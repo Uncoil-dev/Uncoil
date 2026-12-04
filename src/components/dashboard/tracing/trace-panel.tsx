@@ -5,6 +5,7 @@ import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuildin
 import { slowestStep } from "@/lib/trace-critical-path";
 import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
+import { pruneEmpty } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { escapeSearch } from "./search-escape";
 import { ScoreRunButton } from "../scores/score-run-button";
@@ -371,6 +372,7 @@ function toIso(value: string) {
 
 function StepDetail({ span }: { span: Span }) {
   const [raw, setRaw] = useState(false);
+  const [hideEmpty, setHideEmpty] = useState(false);
   const failed = span.spanType === "error" || Boolean(span.errorType);
   const withheld = contentNotRecorded(span.metadata);
   const attributes: Array<[string, string]> = [
@@ -387,6 +389,7 @@ function StepDetail({ span }: { span: Span }) {
         <div role="group" aria-label="Display" className="flex rounded-md border border-[#262C35] p-0.5 text-xs">
           <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)} className={`rounded px-2 py-1 ${!raw ? "bg-[#232A34] text-white" : "text-[#8B93A1]"}`}>Formatted</button>
           <button type="button" aria-pressed={raw} onClick={() => setRaw(true)} className={`rounded px-2 py-1 ${raw ? "bg-[#232A34] text-white" : "text-[#8B93A1]"}`}>Raw</button>
+          <button type="button" aria-pressed={hideEmpty} onClick={() => setHideEmpty((current) => !current)} className={`rounded px-2 py-1 ${hideEmpty ? "bg-[#232A34] text-white" : "text-[#8B93A1]"}`}>Hide empty</button>
         </div>
       </div>
       {failed ? (
@@ -396,22 +399,24 @@ function StepDetail({ span }: { span: Span }) {
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
       ) : null}
-      <Payload title="Input" raw={raw} value={span.input} notRecorded={withheld} />
-      <Payload title="Output" raw={raw} value={span.output} notRecorded={withheld} />
+      <Payload title="Input" raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} />
+      <Payload title="Output" raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />
       <section>
         <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-[#8B93A1]">Attributes</h4>
         <dl className="grid grid-cols-[minmax(0,140px)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
           {attributes.map(([key, value]) => <div key={key} className="contents"><dt className="text-[#8B93A1]">{key}</dt><dd className="truncate font-mono text-xs leading-5">{value}</dd></div>)}
         </dl>
       </section>
-      {span.metadata && span.metadata !== "{}" ? <Payload title="Metadata" raw={raw} value={span.metadata} /> : null}
+      {span.metadata && span.metadata !== "{}" ? <Payload title="Metadata" raw={raw} hideEmpty={hideEmpty} value={span.metadata} /> : null}
     </div>
   );
 }
 
-function Payload({ title, value, raw, notRecorded }: { title: string; value?: string; raw: boolean; notRecorded?: boolean }) {
+function Payload({ title, value, raw, hideEmpty, notRecorded }: { title: string; value?: string; raw: boolean; hideEmpty?: boolean; notRecorded?: boolean }) {
   const [copied, setCopied] = useState(false);
-  const parsed = parsePayload(value);
+  const parsedFull = parsePayload(value);
+  const pruned = hideEmpty && !raw && typeof parsedFull === "object" && parsedFull !== null ? pruneEmpty(parsedFull) : parsedFull;
+  const parsed = pruned === undefined ? {} : pruned;
   const messages = raw ? null : chatMessages(parsed);
   const empty = parsed === "" || parsed === null || (typeof parsed === "object" && parsed !== null && !Object.keys(parsed).length);
   return (

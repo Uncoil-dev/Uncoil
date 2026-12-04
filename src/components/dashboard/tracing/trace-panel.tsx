@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
 import { copyText } from "@/lib/clipboard";
 import { escapeSearch } from "./search-escape";
@@ -131,6 +131,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     spanType: span.spanType, name: spanName(span), createdAt: toIso(span.createdAt), latencyMs: Number(span.latencyMs ?? 0),
     costUsd: Number(span.costUsd ?? 0), modelId: span.modelId, toolName: span.toolName,
   }))), [spans, bySpanId]);
+
+  const drift = useMemo(() => argKeyDrift([...(spans ?? [])].sort((a, b) => toIso(a.createdAt).localeCompare(toIso(b.createdAt)))), [spans]);
 
   const rows = useMemo(() => {
     const out: SpanTreeNode[] = [];
@@ -356,7 +358,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             {side === "ask" ? (
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); requestAnimationFrame(() => document.getElementById(`${view === "tree" ? "step" : view}-${id}`)?.scrollIntoView({ block: "center", inline: "center" })); }} /></div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto p-4">{selected ? <StepDetail span={selected} /> : null}</div>
+              <div className="min-h-0 flex-1 overflow-auto p-4">{selected ? <StepDetail span={selected} drift={drift.get(selected.spanId)} /> : null}</div>
             )}
           </div>
         </div>
@@ -369,7 +371,7 @@ function toIso(value: string) {
   return value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
 }
 
-function StepDetail({ span }: { span: Span }) {
+function StepDetail({ span, drift }: { span: Span; drift?: ArgKeyDrift }) {
   const [raw, setRaw] = useState(false);
   const failed = span.spanType === "error" || Boolean(span.errorType);
   const withheld = contentNotRecorded(span.metadata);
@@ -395,6 +397,13 @@ function StepDetail({ span }: { span: Span }) {
           {span.errorMessage ? <p className="mt-1 text-[#E6C3C3]">{span.errorMessage}</p> : withheld ? <p className="mt-1 text-[#C9A0A0]">Content not recorded</p> : null}
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
+      ) : null}
+      {drift ? (
+        <p role="status" className="rounded-lg border border-[#3A3420] bg-[#16140C] p-3 text-sm text-[#E8D9A0]">
+          Arguments differ from earlier {span.toolName} calls
+          {drift.added.length ? <> · new: <span className="font-mono text-xs">{drift.added.join(", ")}</span></> : null}
+          {drift.missing.length ? <> · missing: <span className="font-mono text-xs">{drift.missing.join(", ")}</span></> : null}
+        </p>
       ) : null}
       <Payload title="Input" raw={raw} value={span.input} notRecorded={withheld} />
       <Payload title="Output" raw={raw} value={span.output} notRecorded={withheld} />

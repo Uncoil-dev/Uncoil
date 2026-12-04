@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  argKeyDrift,
   chatMessages,
   compactNumber,
   contentNotRecorded,
@@ -268,4 +269,24 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("argKeyDrift flags a tool call whose argument keys differ from that tool's earlier calls", () => {
+  const call = (spanId: string, toolName: string, args: unknown) => ({ spanId, toolName, input: JSON.stringify(args) });
+  const drift = argKeyDrift([
+    call("a1", "search", { query: "x", limit: 5 }),
+    call("b1", "fetch", { url: "u" }),
+    call("a2", "search", { query: "y", limit: 5 }),
+    call("a3", "search", { q: "z", limit: 5 }),
+    call("b2", "fetch", { url: "v", retries: 2 }),
+    call("a4", "search", { query: "w", limit: 5 }),
+  ]);
+  assert.deepEqual(drift.get("a3"), { added: ["q"], missing: ["query"] });
+  assert.deepEqual(drift.get("b2"), { added: ["retries"], missing: [] });
+  // Too little history, or the same keys as before, is not drift.
+  assert.equal(drift.has("a1"), false);
+  assert.equal(drift.has("b1"), false);
+  assert.equal(drift.has("a2"), false);
+  assert.equal(drift.has("a4"), false);
+  assert.equal(argKeyDrift([call("x", "t", "not json object")]).size, 0);
 });

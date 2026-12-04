@@ -182,3 +182,10 @@ def test_host_without_a_server_name_is_rejected_showing_what_was_typed():
             uncoil.UncoilClient(api_key="uncoil_sk_live_test", host=host)
         assert raised.value.code == "bad_host"
         assert f"The host {host!r} is not a valid web address." in str(raised.value)
+
+
+def test_login_subcommand_runs_login(monkeypatch):
+    calls = []
+    monkeypatch.setattr("uncoil.login.main", lambda argv: calls.append(argv) or 0)
+    assert run_module(monkeypatch, "login", "--no-browser") == 0
+    assert calls == [["--no-browser"]]

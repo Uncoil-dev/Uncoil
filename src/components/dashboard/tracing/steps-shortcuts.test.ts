@@ -11,6 +11,13 @@ describe("stepsShortcut", () => {
     expect(key("a")).toBeNull();
   });
 
+  it("maps j and k to next and previous", () => {
+    expect(key("j")).toBe("next");
+    expect(key("k")).toBe("previous");
+    expect(key("j", { target: { tagName: "INPUT" } as unknown as EventTarget })).toBeNull();
+    expect(key("k", { ctrlKey: true })).toBeNull();
+  });
+
   it("ignores keys held with Ctrl, Cmd or Alt", () => {
     expect(key("/", { ctrlKey: true })).toBeNull();
     expect(key("Escape", { metaKey: true })).toBeNull();

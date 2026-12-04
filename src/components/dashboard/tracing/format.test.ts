@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   chatMessages,
+  costOutlier,
   compactNumber,
   contentNotRecorded,
   downloadBody,
@@ -268,4 +269,14 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("costOutlier: needs 10 priced peers, flags at 3x the median, never flags cheaper runs", () => {
+  const peers = [...Array(9).fill(1), 4];
+  assert.equal(costOutlier(4, peers), 4);
+  assert.equal(costOutlier(3, peers), 3);
+  assert.equal(costOutlier(2.9, peers), null);
+  assert.equal(costOutlier(0.1, peers), null);
+  assert.equal(costOutlier(4, peers.slice(1)), null);
+  assert.equal(costOutlier(0, peers), null);
 });

@@ -24,7 +24,7 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, type ErrorGroups } from
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
-import { compactNumber, downloadFile, emptyTracesState, formatCost, formatDuration, formatTime, parseTime, previewText, relativeTime, traceRowLabel } from "./format";
+import { compactNumber, costOutlier, downloadFile, emptyTracesState, formatCost, formatDuration, formatTime, parseTime, previewText, relativeTime, traceRowLabel } from "./format";
 import { EmptyNotice } from "../empty/empty-notice";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
 
@@ -367,6 +367,12 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     return { max: costs.length ? costs[costs.length - 1] : 0, median: costs.length ? costs[Math.floor(costs.length / 2)] : 0 };
   }, [rows]);
 
+  const costsByAgent = useMemo(() => {
+    const map = new Map<string, number[]>();
+    for (const row of rows) map.set(row.traceName, [...(map.get(row.traceName) ?? []), Number(row.totalCostUsd) || 0]);
+    return map;
+  }, [rows]);
+
   return (
     <div className="flex min-h-svh flex-col bg-[#0B0D10] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
       <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2">
@@ -496,7 +502,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                         event.preventDefault();
                         update({ trace: row.runId }, false);
                       }}>
-                      {columns.map((id) => <td key={id} className="max-w-[320px] truncate border-b border-[#171B21] px-2.5 py-1.5 align-middle">{cell(id, row, update, clock, feedback, projectId, costScale)}</td>)}
+                      {columns.map((id) => <td key={id} className="max-w-[320px] truncate border-b border-[#171B21] px-2.5 py-1.5 align-middle">{cell(id, row, update, clock, feedback, projectId, costScale, costsByAgent)}</td>)}
                     </tr>
                   ))}
                 </tbody>
@@ -537,7 +543,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   );
 }
 
-function cell(id: string, row: TraceRow, update: (patch: TraceQuery, resetPage?: boolean) => void, clock: number, feedback: FeedbackState, projectId: string, costScale: { max: number; median: number }) {
+function cell(id: string, row: TraceRow, update: (patch: TraceQuery, resetPage?: boolean) => void, clock: number, feedback: FeedbackState, projectId: string, costScale: { max: number; median: number }, costsByAgent: Map<string, number[]>) {
   const link = (key: string, value: string) => value
     ? <button type="button" className="truncate text-[#8AB4FF] hover:underline" onClick={(event) => { event.stopPropagation(); update({ [key]: encodeValues([value]) }); }}>{value}</button>
     : <span className="text-[#4A5260]">—</span>;
@@ -553,10 +559,12 @@ function cell(id: string, row: TraceRow, update: (patch: TraceQuery, resetPage?:
     case "latency": return <span className="font-mono text-xs">{formatDuration(row.durationMs)}</span>;
     case "cost": {
       const value = Number(row.totalCostUsd) || 0;
-      const high = costScale.median > 0 && value >= costScale.median * 3 && value > 0;
+      const high = value > 0 && costScale.median > 0 && value >= costScale.median * 3;
+      const outlier = row.traceName ? costOutlier(value, costsByAgent.get(row.traceName) ?? []) : null;
       return (
         <span className="flex min-w-[96px] flex-col gap-1" title={high ? "Costs 3× or more than the typical run on this page" : undefined}>
           <span className={`font-mono text-xs ${high ? "font-bold text-[#F4D44D]" : ""}`}>{formatCost(value)}{high ? " ▲" : ""}</span>
+          {outlier ? <span className="w-fit rounded bg-[#3A331A] px-1.5 py-0.5 font-mono text-[10px] text-[#F4D44D]" title={`${outlier.toFixed(1)}x the median cost of ${row.traceName} runs on this page`}>{Math.floor(outlier)}x median</span> : null}
           <span aria-hidden="true" className="block h-[3px] w-full bg-[#1A1F27]"><span className={`block h-full ${high ? "bg-[#F4D44D]" : "bg-[#4A5260]"}`} style={{ width: `${costScale.max > 0 ? Math.max(2, Math.round((value / costScale.max) * 100)) : 0}%` }} /></span>
         </span>
       );

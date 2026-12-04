@@ -17,6 +17,22 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+export const OUTLIER_MIN_PEERS = 10;
+export const OUTLIER_FACTOR = 3;
+
+/**
+ * How many times the median a run's cost is among runs of the same agent, or null when it is not an outlier.
+ * Needs at least OUTLIER_MIN_PEERS priced runs (including this one) and a multiple of OUTLIER_FACTOR or more.
+ */
+export function costOutlier(cost: number, peerCosts: number[]): number | null {
+  const peers = peerCosts.filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
+  if (peers.length < OUTLIER_MIN_PEERS || !(cost > 0)) return null;
+  const mid = Math.floor(peers.length / 2);
+  const median = peers.length % 2 ? peers[mid] : (peers[mid - 1] + peers[mid]) / 2;
+  const multiple = cost / median;
+  return multiple >= OUTLIER_FACTOR ? multiple : null;
+}
+
 export function compactNumber(value: number | null | undefined) {
   return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(Number(value ?? 0));
 }

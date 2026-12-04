@@ -75,6 +75,15 @@ describe("desktop menu panel", () => {
     }
     expect(html).toContain(`href="${menu.feature.href}"`);
   });
+
+  it("holds the featured picture and arrows still when hover motion is off", () => {
+    const [name, menu] = Object.entries(NAV_MENUS)[0];
+    const lively = renderToStaticMarkup(createElement(MenuPanel, { name, menu, onPick: () => {} }));
+    const calm = renderToStaticMarkup(createElement(MenuPanel, { name, menu, onPick: () => {}, hover: false }));
+    expect(lively).toContain("group-hover:scale-105");
+    expect(calm).not.toContain("group-hover:scale-105");
+    expect(calm).not.toContain("group-hover:translate-x-1");
+  });
 });
 
 describe("page icons", () => {

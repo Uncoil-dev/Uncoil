@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CODE_TABS, MOVES, WEEK, moveGuides } from "./switch-data";
+import { CODE_TABS, MOVES, WEEK } from "./switch-data";
+import { moveGuides } from "./switch-guides";
 
 describe("switch page data", () => {
   it("keeps every move inside the watched week and ends on turning the old tool off", () => {

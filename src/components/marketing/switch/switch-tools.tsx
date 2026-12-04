@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { BODY, H2, LABEL } from "@/components/marketing/home/ui";
-import type { moveGuides } from "./switch-data";
+import type { moveGuides } from "./switch-guides";
 
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-[#090909]";

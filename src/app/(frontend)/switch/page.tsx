@@ -4,7 +4,7 @@ import { switchFaq as faq } from "@/lib/seo-pages";
 import { PageHeader } from "@/components/marketing/page-header";
 import { CartScene } from "@/components/marketing/growth/scenes";
 import { HeaderAction } from "@/components/marketing/company/blocks";
-import { moveGuides } from "@/components/marketing/switch/switch-data";
+import { moveGuides } from "@/components/marketing/switch/switch-guides";
 import { SwitchTimeline } from "@/components/marketing/switch/switch-timeline";
 import { SwitchCode } from "@/components/marketing/switch/switch-code";
 import { SwitchTools } from "@/components/marketing/switch/switch-tools";

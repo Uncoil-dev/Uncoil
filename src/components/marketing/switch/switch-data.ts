@@ -1,5 +1,3 @@
-import { comparisons } from "@/lib/seo-pages";
-
 /** The four moves, in order, with the day each one happens on the shared week. */
 export const MOVES = [
   { day: 0, title: "Make a project", body: "Create an Uncoil project and copy its API key. It takes about a minute." },
@@ -40,11 +38,3 @@ export const CODE_TABS: readonly CodeTab[] = [
     note: "Run it next to your current tool for a week, then delete the old import.",
   },
 ];
-
-/** The guides for the tools people move from, taken from the comparison data. */
-export function moveGuides() {
-  return (["langfuse", "langsmith", "helicone"] as const)
-    .map((slug) => comparisons.find((c) => c.slug === slug))
-    .filter((c) => c !== undefined)
-    .map((c) => ({ slug: c.slug, name: c.name, steps: c.switching ?? [] }));
-}

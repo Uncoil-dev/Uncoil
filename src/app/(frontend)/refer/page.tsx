@@ -44,7 +44,7 @@ export default function ReferPage() {
           <p className={`mt-6 max-w-xl text-[#eceae3]/75 ${BODY}`}>It is a small thing today: it tells us which people brought someone in.</p>
           <div className="mt-12 grid gap-10 md:grid-cols-2">
             <Panel title="The link does" items={LINK_FACTS.does} tone="yes" />
-            <Panel title="The link doesn't" items={LINK_FACTS.doesnt} tone="no" />
+            <Panel title="The link doesn't" items={LINK_FACTS.doesNot} tone="no" />
           </div>
         </div>
       </section>

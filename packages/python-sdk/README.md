@@ -235,6 +235,16 @@ tools = uncoil.trace_tools({"search_docs": search_docs, "send_email": send_email
 client = uncoil.wrap_openai(OpenAI())   # also wrap_anthropic, langgraph_callback
 ```
 
+For the Google Gen AI SDK (`google-genai`), wrap the client once. `client.models.generate_content` and `generate_content_stream` (and the same calls on `client.aio.models`) are traced with model, input, output, latency, tokens (reasoning tokens count as output), tool calls and errors; everything else on the client is untouched:
+
+```python
+import uncoil
+from google import genai
+
+client = uncoil.wrap_google_genai(genai.Client())   # reads GEMINI_API_KEY
+reply = client.models.generate_content(model="gemini-2.5-flash", contents="Hello")
+```
+
 Copy-paste starters live in [`templates/`](./templates).
 
 ## Sampling, redaction and clearer errors

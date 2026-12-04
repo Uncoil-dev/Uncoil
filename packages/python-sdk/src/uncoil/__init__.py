@@ -1254,6 +1254,7 @@ def tool_call(tool_name: str, input_data: Any, output_data: Any, latency_ms: int
     )
 
 from .integrations import wrap_openai, wrap_anthropic
+from .google_genai import wrap_google_genai
 from .tools import trace_tools
 
 def langgraph_callback(**options: Any) -> Any:

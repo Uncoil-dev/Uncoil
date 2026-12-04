@@ -1260,4 +1260,8 @@ def langgraph_callback(**options: Any) -> Any:
     """Create a LangGraph callback; install uncoil-sdk[langgraph] first."""
     from .langgraph import UncoilCallbackHandler
     return UncoilCallbackHandler(**options)
+def openai_agents_processor(**options: Any) -> Any:
+    """Create an OpenAI Agents SDK tracing processor; install uncoil-sdk[openai-agents] first."""
+    from .openai_agents import UncoilTracingProcessor
+    return UncoilTracingProcessor(**options)
 from .auto import init, uninit

@@ -17,6 +17,8 @@ export interface UncoilConfig {
   sessionId?: string;
   endUserId?: string;
   tags?: string[];
+  /** Metadata added to every span from this client. Metadata set on a span wins over these defaults for the same key. */
+  metadata?: Record<string, unknown>;
   /**
    * Share of runs to record, from 0 (none) to 1 (all, the default). The choice is made per run, so a kept
    * run is always complete and a dropped run leaves nothing behind. Spans that report an error are still
@@ -413,6 +415,7 @@ export class UncoilClient {
   private sessionId?: string;
   private endUserId?: string;
   private tags?: string[];
+  private defaultMetadata?: Record<string, unknown>;
   private sampleRate = 1;
   private keepErrors = true;
   private redactor?: (text: string) => string;
@@ -459,6 +462,7 @@ export class UncoilClient {
     this.sessionId = config.sessionId;
     this.endUserId = config.endUserId;
     this.tags = config.tags;
+    this.defaultMetadata = config.metadata;
     this.failureLinks = config.failureLinks ?? (readEnv('NODE_ENV') !== 'production' && this.environment?.toLowerCase() !== 'production');
     let validHost = false;
     try { validHost = ['http:', 'https:'].includes(new URL(this.host).protocol); } catch { /* handled below */ }
@@ -560,7 +564,7 @@ export class UncoilClient {
       traceName: data.traceName ?? context?.traceName,
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
-      metadata: data.metadata && typeof data.metadata === 'object' ? capMetadata(data.metadata) : {},
+      metadata: capMetadata({ ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}) }),
       input: this.captureContent ? this.clean(data.input) : '',
       output: this.captureContent ? this.clean(data.output) : '',
       errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),

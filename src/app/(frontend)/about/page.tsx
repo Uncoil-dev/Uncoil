@@ -3,19 +3,13 @@ import { AboutScene } from "@/components/marketing/company/scenes";
 import { PageHeader } from "@/components/marketing/page-header";
 import { HeaderAction } from "@/components/marketing/company/blocks";
 import { ORG_PROFILES } from "@/lib/about";
-import { AboutClosing, FindUs, OtherUncoil, WaysIn, WhatItIs } from "@/components/marketing/about/about-sections";
+import { FindUs, WaysIn, WhatItIs } from "@/components/marketing/about/about-sections";
 
 export const metadata = pageMetadata({
   title: "About us",
   description: "Uncoil at uncoil.dev is an observability and evaluation platform for AI agents: traces, tool calls, cost, alerts and release checks. Find our SDKs and docs.",
   path: "/about",
 });
-
-const profiles: Record<(typeof ORG_PROFILES)[number], readonly [string, string]> = {
-  "https://github.com/Uncoil-dev/Uncoil": ["Source code", "GitHub"],
-  "https://www.npmjs.com/package/@uncoil.dev/sdk": ["TypeScript SDK", "npm"],
-  "https://pypi.org/project/uncoil-sdk/": ["Python SDK", "PyPI"],
-};
 
 export default function AboutPage() {
   const schema = [
@@ -31,9 +25,7 @@ export default function AboutPage() {
       </PageHeader>
       <WhatItIs />
       <WaysIn />
-      <OtherUncoil />
-      <FindUs profiles={ORG_PROFILES.map((href) => [...profiles[href], href] as const)} />
-      <AboutClosing />
+      <FindUs profiles={ORG_PROFILES} />
     </div>
   );
 }

@@ -172,11 +172,19 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
         <div className="p-4"><EmptyState eyebrow="Alert rules" title="Hear about a problem before your users do" why="Get an email, Slack message or webhook when failed runs, spend or speed pass a limit. Rules are checked every 5 minutes." sample={<SampleAlertRules />} action={{ label: "Create your first rule", onClick: () => setCreating(true) }} /></div>
       ) : (
         <>
-          <div className={`flex items-center gap-3 border-b border-[#1F242C] px-4 py-3 ${firing.length ? "bg-gradient-to-r from-[#2a1214] to-[#0B0D10]" : ""}`} role="status">
-            <span className={`font-mono text-3xl font-bold ${firing.length ? "text-[#FF6B6B]" : "text-[#5BE3A0]"}`}>{firing.length || "✓"}</span>
-            <div>
-              <b className="text-[15px]">{firing.length ? (firing.length === 1 ? "rule needs you" : "rules need you") : "All clear"}</b>
-              <div className="text-[11px] text-[#8B93A1]">{firing.length ? `${firing.map((r) => r.name).join(" and ")} ${firing.length === 1 ? "is" : "are"} over the limit.` : "Every active rule is under its limit."} Checked every 5 minutes.</div>
+          <div className={`border-b border-[#1F242C] px-4 py-4 ${firing.length ? "bg-gradient-to-r from-[#2a1214] to-[#0B0D10]" : ""}`} role="status">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+              <span className={`font-mono text-4xl font-bold leading-none ${firing.length ? "text-[#FF6B6B]" : "text-[#5BE3A0]"}`}>{firing.length || "✓"}</span>
+              <div className="min-w-0 flex-1">
+                <b className="text-base">{firing.length ? (firing.length === 1 ? "rule needs you" : "rules need you") : "All clear"}</b>
+                <div className="text-[12px] text-[#8B93A1]">{firing.length ? `${firing.map((r) => r.name).join(" and ")} ${firing.length === 1 ? "is" : "are"} over the limit.` : "Every active rule is under its limit."} Checked every 5 minutes.</div>
+              </div>
+              <div className="w-full sm:w-56" aria-hidden="true">
+                <div className="flex h-1.5 w-full gap-px bg-[#1F242C]">
+                  {(["firing", "ok", "paused"] as const).map((key) => counts[key] ? <i key={key} className="block h-full" style={{ flex: counts[key], background: COLORS[key] }} /> : null)}
+                </div>
+                <div className="mt-1.5 flex justify-between font-mono text-[10px] uppercase tracking-[0.1em] text-[#6B7380]"><span>{counts.firing} firing</span><span>{counts.ok} ok</span><span>{counts.paused} paused</span></div>
+              </div>
             </div>
           </div>
           <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_280px]">
@@ -187,12 +195,12 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
                     const config = METRICS[rule.metric];
                     const color = COLORS[rule.status];
                     return (
-                      <article key={rule._id} className={`border border-[#1F242C] bg-[#0E1115] p-3 ${rule.status === "firing" ? "shadow-[inset_2px_0_0_#FF6B6B]" : ""} ${rule.status === "paused" ? "opacity-60" : ""}`}>
+                      <article key={rule._id} className={`border border-[#1F242C] bg-[#0E1115] p-3 ${rule.status === "firing" ? "border-t-2 border-t-[#FF6B6B]" : ""} ${rule.status === "paused" ? "opacity-60" : ""}`}>
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0"><b className="block truncate">{rule.name}</b><span className="text-[11px] text-[#8B93A1]">{rule.environment ?? "all environments"}</span></div>
-                          <span className="border px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-[0.1em]" style={{ color, borderColor: color }}>{rule.status.toUpperCase()}</span>
+                          <span className="flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-[0.12em]" style={{ color }}><i className="block size-1.5" style={{ background: color }} />{rule.status.toUpperCase()}</span>
                         </div>
-                        <div className="mb-1 mt-1.5 flex items-baseline gap-2.5"><span className="font-mono text-xl font-bold" style={{ color: rule.status === "paused" ? "#6B7380" : color }}>{config.format(rule.value)}</span><span className="font-mono text-[11px] text-[#6B7380]">limit {config.condition(rule.threshold, rule.windowMinutes).replace("> ", "")}</span></div>
+                        <div className="mb-2 mt-3 flex items-baseline gap-2.5"><span className="font-mono text-3xl font-bold leading-none" style={{ color: rule.status === "paused" ? "#6B7380" : color }}>{config.format(rule.value)}</span><span className="font-mono text-[11px] text-[#6B7380]">limit {config.condition(rule.threshold, rule.windowMinutes).replace("> ", "")}</span></div>
                         <AlertChart series={rule.series} threshold={rule.threshold} color={rule.status === "paused" ? "#3A4250" : color} label={`${rule.name}, last 24 hours`} />
                         <TagEditor name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next })} />
                         {rule.hasSlack || rule.webhookHost ? (
@@ -231,8 +239,8 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
                 </table></div>
               )}
             </div>
-            <aside className="border-t border-[#1F242C] p-4 lg:border-l lg:border-t-0" aria-label="Alert history">
-              <div className="mb-2 text-[11px] tracking-[0.08em] text-[#6B7380]">RECENT · SEE HISTORY TAB FOR ALL</div>
+            <aside className="border-t border-[#1F242C] bg-[#0D1014] p-4 lg:border-l lg:border-t-0" aria-label="Alert history">
+              <div className="mb-2 font-mono text-[10px] tracking-[0.14em] text-[#6B7380]">RECENT · SEE HISTORY TAB FOR ALL</div>
               {data.history.length === 0 ? <p className="text-[12px] text-[#6B7380]">Nothing has fired yet.</p> : data.history.slice(0, 12).map((item) => (
                 <div key={item._id} className="grid grid-cols-[8px_1fr_auto] items-start gap-2.5 border-t border-[#1F242C] py-2 text-[12px]">
                   <i className="mt-1.5 block size-1.5" style={{ background: item.state === "resolved" ? "#5BE3A0" : item.state === "muted" ? "#6B7380" : "#FF6B6B" }} />
@@ -240,7 +248,7 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
                   <span className="font-mono text-[11px] text-[#6B7380]" title={new Date(item.triggeredAt).toLocaleString()}>{relativeTime(item.triggeredAt, data.now)}</span>
                 </div>
               ))}
-              <div className="mt-5 text-[11px] tracking-[0.08em] text-[#6B7380]">COMING SOON</div>
+              <div className="mt-5 font-mono text-[10px] tracking-[0.14em] text-[#6B7380]">COMING SOON</div>
               <p className="mt-1 text-[12px] text-[#8B93A1]">Quality-score rules.</p>
             </aside>
           </div>

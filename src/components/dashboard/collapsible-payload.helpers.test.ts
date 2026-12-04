@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   PAYLOAD_COLLAPSE_THRESHOLD,
   PAYLOAD_PREVIEW_CHARS,
+  extractPayloadImages,
   isLargePayload,
   payloadPreview,
   payloadSizeLabel,
@@ -28,5 +29,19 @@ describe("collapsible payload helpers", () => {
     expect(payloadSizeLabel("abc")).toBe("3 B");
     expect(payloadSizeLabel("é".repeat(600))).toBe("1.2 KB");
     expect(payloadSizeLabel("x".repeat(1_258_291))).toBe("1.2 MB");
+  });
+
+  it("finds raster data URIs and https image links, and ignores svg and other mimes", () => {
+    const text = JSON.stringify({
+      a: "data:image/png;base64,iVBORw0KGgo=",
+      b: "data:image/svg+xml;base64,PHN2Zz4=",
+      c: "see https://cdn.example.com/p/cat.JPG?w=2 and http://x.test/a.png and https://x.test/doc.pdf",
+      d: "data:image/png;base64,iVBORw0KGgo=",
+    });
+    expect(extractPayloadImages(text)).toEqual([
+      "data:image/png;base64,iVBORw0KGgo=",
+      "https://cdn.example.com/p/cat.JPG?w=2",
+    ]);
+    expect(extractPayloadImages(Array(9).fill("https://x.test/a.png ").join(" ") + "https://x.test/b.png", 1)).toEqual(["https://x.test/a.png"]);
   });
 });

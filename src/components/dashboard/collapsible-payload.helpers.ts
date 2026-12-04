@@ -22,3 +22,27 @@ export function payloadSizeLabel(text: string): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/** Most image previews shown under one payload. */
+export const PAYLOAD_IMAGE_LIMIT = 4;
+/** Longest image source accepted; larger data URIs are skipped to keep the page light. */
+const PAYLOAD_IMAGE_SRC_MAX_CHARS = 2_000_000;
+
+const DATA_IMAGE = /data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/_-]+={0,2}/g;
+const HTTPS_IMAGE = /https:\/\/[^\s"'<>\\)]+?\.(?:png|jpe?g|webp|gif)(?:\?[^\s"'<>\\)]*)?(?=$|[\s"'<>\\)])/gi;
+
+/**
+ * Image sources found in a payload's text: base64 data URIs and https image
+ * links of safe raster types. SVG and other types are ignored because they can
+ * carry script. Results are unique, in order of appearance, and capped.
+ */
+export function extractPayloadImages(text: string, limit: number = PAYLOAD_IMAGE_LIMIT): string[] {
+  const found: { at: number; src: string }[] = [];
+  for (const re of [DATA_IMAGE, HTTPS_IMAGE]) {
+    for (const match of text.matchAll(re)) {
+      if (match[0].length <= PAYLOAD_IMAGE_SRC_MAX_CHARS) found.push({ at: match.index ?? 0, src: match[0] });
+    }
+  }
+  found.sort((a, b) => a.at - b.at);
+  return [...new Set(found.map((f) => f.src))].slice(0, limit);
+}

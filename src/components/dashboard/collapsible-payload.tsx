@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { isLargePayload, payloadPreview, payloadSizeLabel } from "./collapsible-payload.helpers";
+import { useMemo, useState } from "react";
+import { extractPayloadImages, isLargePayload, payloadPreview, payloadSizeLabel } from "./collapsible-payload.helpers";
 
 const PRE_CLASS =
   "p-3 bg-[#050505] border border-black text-[11px] font-mono overflow-auto max-h-[300px] text-[#f4d44d]";
@@ -13,9 +13,28 @@ const PRE_CLASS =
 export function CollapsiblePayload({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false);
   const large = isLargePayload(text);
+  const images = useMemo(() => extractPayloadImages(text), [text]);
+  const previews =
+    images.length > 0 ? (
+      <ul className="flex flex-wrap gap-2" aria-label="Images in this payload">
+        {images.map((src, index) => (
+          <li key={src.slice(0, 80) + index} className="border border-black/15 bg-white p-1">
+            {/* Sources are arbitrary user data, so they load directly. */}
+            <img src={src} alt={`Payload image ${index + 1}`} loading="lazy" referrerPolicy="no-referrer" className="block max-h-40 max-w-full object-contain" />
+          </li>
+        ))}
+      </ul>
+    ) : null;
 
   if (!large) {
-    return <pre className={PRE_CLASS}>{text}</pre>;
+    return previews ? (
+      <div className="space-y-2">
+        <pre className={PRE_CLASS}>{text}</pre>
+        {previews}
+      </div>
+    ) : (
+      <pre className={PRE_CLASS}>{text}</pre>
+    );
   }
 
   return (
@@ -34,6 +53,7 @@ export function CollapsiblePayload({ text }: { text: string }) {
           {expanded ? "Show less" : "Show all"}
         </button>
       </div>
+      {previews}
     </div>
   );
 }

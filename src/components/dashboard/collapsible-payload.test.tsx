@@ -18,4 +18,12 @@ describe("CollapsiblePayload", () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("Preview of 29.3 KB");
   });
+
+  it("shows previews for embedded images and none for svg", () => {
+    const text = JSON.stringify({ img: "data:image/png;base64,iVBORw0KGgo=", bad: "data:image/svg+xml;base64,PHN2Zz4=" });
+    const html = renderToStaticMarkup(<CollapsiblePayload text={text} />);
+    expect(html.match(/<img /g)).toHaveLength(1);
+    expect(html).toContain('src="data:image/png;base64,iVBORw0KGgo="');
+    expect(renderToStaticMarkup(<CollapsiblePayload text="hello" />)).not.toContain("<img");
+  });
 });

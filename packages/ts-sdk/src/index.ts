@@ -3,6 +3,9 @@ import { resolveCaptureContent, stripFeedbackContent, stripSpanContent } from ".
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
+import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
+
+export { StepLimitError };
 
 export interface UncoilConfig {
   apiKey?: string;
@@ -194,7 +197,7 @@ export interface OrchestrateOptions<T> {
  * The current run and step for this async call chain. AsyncLocalStorage keeps concurrent runs apart, so steps
  * from two agents running at once never land in each other's trace.
  */
-const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient }>();
+const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit }>();
 
 export function currentRunId() {
   return stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
@@ -931,6 +934,8 @@ export interface StepOptions {
   runId?: string;
   /** Send this step as the run's end (run_end or error), which marks the run completed or failed. */
   root?: boolean;
+  /** With `root`: stop the run once it starts more than this many steps (nested steps count). */
+  maxSteps?: number;
 }
 
 let defaultClientInstance: UncoilClient | undefined;
@@ -952,6 +957,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const inheritedRun = options.runId || parent?.runId || currentRunId();
   const runId = inheritedRun === "unknown" ? createId() : inheritedRun;
   const started = Date.now();
+  const stepLimit = options.root ? createStepLimit(options.maxSteps) : parent?.runId === runId ? parent.stepLimit : undefined;
   const finish = (error?: unknown) => {
     const failed = error !== undefined;
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
@@ -977,7 +983,19 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       } : {}),
     });
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client }, async () => {
+  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit }, async () => {
+    if (!options.root) {
+      try { countStep(stepLimit); } catch (limitError) {
+        // Record why the run stopped before the error unwinds, so the trace shows the cause.
+        client.ingest({
+          spanId: createId(), runId, parentSpanId: parent?.spanId, spanType: 'error', toolName: 'loop_aborted',
+          output: (limitError as Error).message, latencyMs: 0, costUsd: 0, createdAt: new Date().toISOString(),
+          metadata: { reason: 'loop_aborted', maxSteps: stepLimit?.max, attemptedStep: name },
+          errorType: 'StepLimitError', errorMessage: (limitError as Error).message,
+        });
+        throw limitError;
+      }
+    }
     try {
       const result = await fn(step);
       if (step.output === undefined) step.setOutput(result);
@@ -1014,11 +1032,11 @@ export function observe<A extends any[], R>(fn: (...args: A) => R | Promise<R>, 
  */
 export function traceAgent<T extends (...args: any[]) => Promise<any>>(
   func: T,
-  config: UncoilConfig & { name?: string } = {}
+  config: UncoilConfig & { name?: string; maxSteps?: number } = {}
 ): T {
   const client = new UncoilClient(config);
   const name = config.name || func.name || 'agent';
-  return ((...args: any[]) => span(name, () => func(...args), { type: 'agent', client, runId: createId(), root: true })) as T;
+  return ((...args: any[]) => span(name, () => func(...args), { type: 'agent', client, runId: createId(), root: true, maxSteps: config.maxSteps })) as T;
 }
 
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */

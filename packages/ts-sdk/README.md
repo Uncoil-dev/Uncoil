@@ -117,6 +117,22 @@ message. Concurrent runs stay in separate traces (Node's AsyncLocalStorage). Inp
 secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
 avoid sending anything else you would not want stored.
 
+### Stop runaway loops
+
+Pass `maxSteps` to `traceAgent` to cap how many steps one run may start (nested steps count). When the
+next step would go over, the SDK records a `loop_aborted` step with the reason, then throws a
+`StepLimitError` that fails the run, so the trace shows why it stopped. It is off unless you set it.
+
+```ts
+import { span, traceAgent, StepLimitError } from "@uncoil.dev/sdk";
+
+const agent = traceAgent(async () => {
+  while (true) await span("think", () => callModel());
+}, { maxSteps: 50 });
+
+try { await agent(); } catch (error) { if (!(error instanceof StepLimitError)) throw error; }
+```
+
 ## Features
 
 - **traceAgent Wrapper:** Automatically captures run lifecycle and errors.

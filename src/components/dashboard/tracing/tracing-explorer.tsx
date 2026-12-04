@@ -379,7 +379,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           <label htmlFor="trace-search" className="sr-only">Search traces</label>
           <SearchBox id="trace-search" inputRef={searchRef} value={searchDraft} onChange={(value) => { setSearchDraft(value); setSearchError(""); }}
             onApply={(patch) => update(patch)} facets={facets} query={query} error={searchError}
-            placeholder="Search text, or filter: model:gpt-5  status:error  latency:>2s" />
+            placeholder="Search text, errors or stack traces, or filter: model:gpt-5  status:error  latency:>2s" />
           {query.q ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => { setSearchDraft(""); update({ q: "" }); }}>Clear</button> : <kbd className="hidden rounded border border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] sm:block" aria-hidden="true">/</kbd>}
         </form>
         <TimeRangePicker range={query.range ?? "90d"} from={query.from ? Number(query.from) : undefined} to={query.to ? Number(query.to) : undefined} now={now}

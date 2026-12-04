@@ -17,6 +17,14 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+/** Share of a run's cost spent in one step, e.g. "62%"; "<1%" for tiny shares, empty when there is nothing to compare. */
+export function costShareLabel(stepCostUsd: number, runCostUsd: number) {
+  const step = Number(stepCostUsd), run = Number(runCostUsd);
+  if (!(step > 0) || !(run > 0)) return "";
+  const pct = Math.min(100, (step / run) * 100);
+  return pct < 1 ? "<1%" : `${Math.round(pct)}%`;
+}
+
 export function compactNumber(value: number | null | undefined) {
   return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(Number(value ?? 0));
 }

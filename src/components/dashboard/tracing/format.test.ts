@@ -11,6 +11,7 @@ import {
   formatCost,
   formatDuration,
   formatTime,
+  fullTimestamp,
   parsePayload,
   parseTime,
   previewText,
@@ -131,6 +132,21 @@ test("relativeTime: buckets by elapsed time", () => {
   assert.equal(relativeTime("2024-01-02 09:00:00", now), "3h ago");
   assert.doesNotMatch(relativeTime("2023-12-01 09:00:00", now), /ago|just now/);
   assert.equal(relativeTime("garbage", now), "garbage");
+});
+
+test("fullTimestamp: ISO in UTC plus the viewer's local time, for pasting into incident notes", () => {
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = "Asia/Tokyo";
+    const out = fullTimestamp("2026-12-04 10:00:00");
+    assert.ok(out.startsWith("2026-12-04T10:00:00Z ("), out);
+    assert.match(out, /Dec 4, 2026.*7:00:00/);
+    assert.equal(fullTimestamp(Date.UTC(2026, 11, 4, 10)), out);
+    assert.equal(fullTimestamp("garbage"), "garbage");
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });
 
 test("stepRowLabel: names the step, its type, its status and when it ran for screen readers", () => {

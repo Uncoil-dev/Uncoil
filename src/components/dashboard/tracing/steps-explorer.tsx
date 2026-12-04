@@ -12,7 +12,7 @@ import {
   downloadFile,
   formatCost,
   formatDuration,
-  formatTime,
+  fullTimestamp,
   relativeTime,
   stepRowLabel,
   toCsv,
@@ -674,7 +674,7 @@ export function StepsExplorer({
                             </button>
                           ) : c.key === "startedAt" ? (
                             <time
-                              title={formatTime(r.createdAt)}
+                              title={fullTimestamp(r.createdAt)}
                               className="font-mono text-xs"
                             >
                               {relativeTime(r.createdAt, clock)}

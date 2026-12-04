@@ -36,6 +36,14 @@ export function formatTime(value: string) {
   return new Date(parsed).toLocaleString([], { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+/** Hover text for relative times: the exact UTC instant in ISO form, then the viewer's local time. Invalid input is returned unchanged. */
+export function fullTimestamp(value: string | number) {
+  const parsed = typeof value === "number" ? value : parseTime(value);
+  if (!Number.isFinite(parsed)) return String(value);
+  const iso = new Date(parsed).toISOString().replace(/\.\d{3}Z$/, "Z");
+  return `${iso} (${new Date(parsed).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" })})`;
+}
+
 export function parseTime(value: string) {
   return Date.parse(value.includes("T") ? value : `${value.replace(" ", "T")}Z`);
 }

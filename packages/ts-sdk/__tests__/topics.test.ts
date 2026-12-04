@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCommand } from "../src/cli";
 import { fetchTopics, formatTopics } from "../src/topics";
+import { formatStatus, runStatus } from "../src/status";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -35,5 +36,35 @@ describe("topics command", () => {
     expect(text).toContain("refund order");
     expect(text).toContain("25% errors, e.g. r0, r1");
     expect(text).toContain("newest traces");
+  });
+});
+
+describe("status command", () => {
+  it("is picked from the first argument", () => {
+    expect(parseCommand(["status"])).toEqual({ command: "status", args: [] });
+  });
+
+  it("reports the masked key, host and accepted key without printing the full key", async () => {
+    const key = "uncoil_sk_live_us_abcdef123456";
+    const seen: string[] = [];
+    const report = await runStatus({
+      apiKey: key,
+      env: { UNCOIL_PROJECT_ID: "proj_1" },
+      fetch: (async (url: string) => { seen.push(url); return new Response(JSON.stringify({ runs: [{}] })); }) as unknown as typeof fetch,
+    });
+    expect(report).toMatchObject({ ok: true, projectId: "proj_1", region: "us", keyAccepted: true, runsLast24h: 1 });
+    expect(seen[0]).toContain("/api/v1/runs");
+    const text = formatStatus(report);
+    expect(text).toContain("uncoil_sk_live_us_abcd…");
+    expect(text).not.toContain("abcdef123456");
+  });
+
+  it("says when the key is rejected, missing or the host is unreachable", async () => {
+    const rejected = await runStatus({ apiKey: "uncoil_sk_live_x", env: {}, fetch: (async () => new Response("{}", { status: 401 })) as unknown as typeof fetch });
+    expect(rejected).toMatchObject({ ok: false, reachable: true, keyAccepted: false });
+    const missing = await runStatus({ env: {}, fetch: (async () => new Response("{}")) as unknown as typeof fetch });
+    expect(missing).toMatchObject({ ok: false, reachable: true, keyPrefix: null });
+    const down = await runStatus({ apiKey: "uncoil_sk_live_x", env: {}, fetch: (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof fetch });
+    expect(down).toMatchObject({ ok: false, reachable: false });
   });
 });

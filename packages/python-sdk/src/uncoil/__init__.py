@@ -19,6 +19,7 @@ import inspect
 from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from .release import resolve_release
+from .step_limit import StepLimitError, open_limit, close_limit, count_step
 from .version import __version__
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -991,14 +992,28 @@ _FAILED_STEP = "_uncoil_failed_step"
 
 @contextlib.contextmanager
 def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Dict[str, Any]] = None,
-         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, **fields: Any) -> Iterator[Any]:
+         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, max_steps: Optional[int] = None, **fields: Any) -> Iterator[Any]:
     """
     Record one step of the agent. Steps opened inside it become its children, so the trace shows which step
     called which. `type` is what the step is: "agent", "llm", "tool", "retrieval" or "span".
 
         with uncoil.span("search-docs", type="tool", input=query) as step:
             step.set_output(search(query))
+
+    With `root`, `max_steps` caps how many steps the run may start (nested steps count).
     """
+    if not root:
+        try:
+            count_step()
+        except StepLimitError as limit_error:
+            # Record why the run stopped before the error unwinds, so the trace shows the cause.
+            _client(client).ingest(
+                spanId=str(uuid.uuid4()), spanType="error", toolName="loop_aborted", output=str(limit_error),
+                latencyMs=0, costUsd=0, createdAt=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                metadata={"reason": "loop_aborted", "maxSteps": limit_error.max_steps, "attemptedStep": name},
+                errorType="StepLimitError", errorMessage=str(limit_error),
+            )
+            raise
     current = Span(name, type, input, metadata)
     if fields: current.set(**fields)
     if not run_id and current_run_id() == "unknown":
@@ -1007,6 +1022,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     client_token = _current_client.set(_client(client))
     trace_token = _current_trace.set(name if root else _current_trace.get())
     span_token = _current_span.set(current.id)
+    limit_token = open_limit(max_steps) if root else None
     started = time.time()
     error: Optional[BaseException] = None
     try:
@@ -1043,6 +1059,8 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         try:
             _client(client).ingest(**payload)
         finally:
+            if limit_token is not None:
+                close_limit(limit_token)
             if run_token is not None:
                 _current_run.reset(run_token)
             _current_client.reset(client_token)
@@ -1125,7 +1143,7 @@ def _normalize_tags(tags: Any) -> List[str]:
     raise UncoilError("bad_tags", f"tags must be a list of strings, but got {tags!r}.", 'Use tags=["prod", "support-bot"].')
 
 
-def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None) -> Callable[[_F], _F]:
+def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None, max_steps: Optional[int] = None) -> Callable[[_F], _F]:
     """
     Decorator to wrap an agent's main entry point. Each call is one trace: a new run id, and a root step that
     every step recorded inside it hangs from. The root is sent as run_end (or error) when the call returns.
@@ -1151,7 +1169,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 run_id = str(uuid.uuid4())
                 _last_run.set(run_id)
                 items: List[Any] = []
-                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
+                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps) as step:
                     async for item in func(*args, **kwargs):
                         items.append(item)
                         yield item
@@ -1165,7 +1183,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 _last_run.set(run_id)
                 fields_token = _trace_fields.set(trace_fields)
                 try:
-                    with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
+                    with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps) as step:
                         result = await func(*args, **kwargs)
                         step.set_output(result)
                         return result
@@ -1181,7 +1199,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             _last_run.set(run_id)
             fields_token = _trace_fields.set(trace_fields)
             try:
-                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
+                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps) as step:
                     result = func(*args, **kwargs)
                     step.set_output(result)
                     return result

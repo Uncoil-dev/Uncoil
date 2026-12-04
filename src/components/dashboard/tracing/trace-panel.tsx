@@ -6,6 +6,7 @@ import { slowestStep } from "@/lib/trace-critical-path";
 import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
 import { copyText } from "@/lib/clipboard";
+import { withAncestors } from "@/lib/trace-flow";
 import { escapeSearch } from "./search-escape";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
@@ -69,6 +70,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const [attempt, setAttempt] = useState(0);
   const [stepFilter, setStepFilter] = useState<StepFilter>("all");
   const [stepSearch, setStepSearch] = useState("");
+  const [matchesOnly, setMatchesOnly] = useState(true);
   const [side, setSide] = useState<"step" | "ask">(askQuestion ? "ask" : "step");
 
   useEffect(() => {
@@ -154,14 +156,17 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       all.push(node);
       for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
     }
-    return all.filter((node) => {
+    const isMatch = (node: SpanTreeNode) => {
       const span = bySpanId.get(node.id);
       if (!span || !matchesFilter(span, stepFilter)) return false;
       if (!needle) return true;
       return [node.name, span.spanType, span.toolName, span.modelId, span.input, span.output, span.errorMessage]
         .some((value) => typeof value === "string" && value.toLowerCase().includes(needle));
-    });
-  }, [filtering, rows, tree, bySpanId, stepFilter, stepSearch]);
+    };
+    if (matchesOnly) return all.filter(isMatch);
+    const keep = withAncestors(all, isMatch);
+    return all.filter((node) => keep.has(node.id));
+  }, [filtering, rows, tree, bySpanId, stepFilter, stepSearch, matchesOnly]);
   const slowest = useMemo(() => slowestStep(spans ?? []), [spans]);
   const counts = useMemo(() => Object.fromEntries(STEP_FILTERS.map((filter) => [filter.id, (spans ?? []).filter((span) => matchesFilter(span, filter.id)).length])) as Record<StepFilter, number>, [spans]);
   // Earliest failing step by start time.
@@ -289,6 +294,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               <label htmlFor="step-search" className="sr-only">Search steps</label>
               <input id="step-search" value={stepSearch} onChange={(event) => setStepSearch(event.target.value)} onKeyDown={(event) => escapeSearch(event, () => setStepSearch(""))} placeholder="Search steps"
                 className="h-7 min-w-[90px] flex-1 rounded-md border border-[#262C35] bg-[#111418] px-2 text-xs outline-none placeholder:text-[#6B7380] focus:border-[#4A5260]" />
+              {filtering && (
+                <button type="button" aria-pressed={matchesOnly} onClick={() => setMatchesOnly((value) => !value)} title="Off keeps the parents of matching steps"
+                  className={`h-7 rounded-md border border-[#262C35] px-2 text-xs ${matchesOnly ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>Matches only</button>
+              )}
               <div role="group" aria-label="Step type" className="flex rounded-md border border-[#262C35] p-0.5 text-xs">
                 {STEP_FILTERS.map((filter) => (
                   <button key={filter.id} type="button" aria-pressed={stepFilter === filter.id} onClick={() => setStepFilter(filter.id)}

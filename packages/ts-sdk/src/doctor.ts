@@ -5,7 +5,7 @@ import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
 export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
 
 export interface DoctorCheck {
-  id: "runtime" | "sdk" | "libraries" | "key" | "region" | "network" | "project" | "trace";
+  id: "runtime" | "sdk" | "libraries" | "key" | "region" | "network" | "project" | "recent" | "trace";
   title: string;
   status: DoctorStatus;
   message: string;
@@ -76,6 +76,19 @@ function errorText(error: unknown) {
   return err?.cause?.code || err?.cause?.message || err?.message || String(error);
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SILENT_HINT = "Likely causes: the agent code never calls the SDK (or exits before it flushes), the app runs with a different UNCOIL_API_KEY than this one, the key points at another region or host, tracing is switched off in this environment, or the library you call is not one the SDK instruments.";
+
+/** Warns when the key has never been used, or not within the last 24 hours. Runs before the test trace so the doctor's own trace cannot hide a silent app. */
+function recentUse(lastUsedAt: number | null | undefined, now = Date.now()): DoctorCheck | undefined {
+  if (lastUsedAt === undefined) return undefined; // older servers do not report it
+  if (lastUsedAt === null) return { id: "recent", title: "Recent traces", status: "warn", message: "No trace has arrived with this key yet.", hint: SILENT_HINT };
+  const age = now - lastUsedAt;
+  if (age <= DAY_MS) return { id: "recent", title: "Recent traces", status: "ok", message: "A trace arrived with this key in the last 24 hours." };
+  const days = Math.floor(age / DAY_MS);
+  return { id: "recent", title: "Recent traces", status: "warn", message: `No trace has arrived with this key for ${days} day${days === 1 ? "" : "s"}.`, hint: SILENT_HINT };
+}
+
 /** Runs every setup check in order and never throws. */
 export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
@@ -143,7 +156,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   const expectedProject = (options.projectId || (process.env.UNCOIL_PROJECT_ID ?? process.env.TRACIFY_PROJECT_ID) || "").trim();
   try {
     const response = await fetch(`${host}/api/sdk/whoami`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(timeoutMs) });
-    const data = response.ok ? await response.json() as { projectId?: string; projectName?: string } : null;
+    const data = response.ok ? await response.json() as { projectId?: string; projectName?: string; lastUsedAt?: number | null } : null;
     if (data?.projectId) {
       if (expectedProject && expectedProject !== data.projectId) {
         add({ id: "project", title: "Project", status: "fail", message: `UNCOIL_PROJECT_ID points at a different project than this key ("${data.projectName ?? data.projectId}").`, hint: "Run `npx @uncoil.dev/sdk login` in this folder again so the key and project are saved together." });
@@ -151,6 +164,8 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
       }
       projectId = data.projectId;
       add({ id: "project", title: "Project", status: "ok", message: `Traces will land in: ${data.projectName ?? data.projectId}` });
+      const recent = recentUse(data.lastUsedAt);
+      if (recent) add(recent);
     }
   } catch { /* the trace check below reports connection problems */ }
 

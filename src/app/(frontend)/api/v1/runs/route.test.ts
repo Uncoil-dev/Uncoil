@@ -60,6 +60,21 @@ describe("GET /api/v1/runs", () => {
     expect(filters.facets).toEqual({ traceName: ["support-agent"] });
   });
 
+  it("pages with before and returns nextBefore only when more rows exist", async () => {
+    const at = (iso: string, runId: string) => ({ ...row, runId, startedAt: iso });
+    listTraces.mockResolvedValue({
+      rows: [at("2026-01-01T00:00:03.000Z", "newer"), at("2026-01-01T00:00:02.000Z", "a"), at("2026-01-01T00:00:01.000Z", "b"), at("2026-01-01T00:00:00.000Z", "c")],
+      total: 4, page: 0, pageSize: 10,
+    });
+    const first = await (await get("?limit=2&before=2026-01-01T00:00:03.000Z")).json();
+    expect(first.runs.map((r: { runId: string }) => r.runId)).toEqual(["a", "b"]);
+    expect(first.nextBefore).toBe("2026-01-01T00:00:01.000Z");
+    expect(listTraces.mock.calls[0][1].toMs).toBe(Date.parse("2026-01-01T00:00:03.000Z"));
+    const last = await (await get("?limit=3&before=2026-01-01T00:00:03.000Z")).json();
+    expect(last.nextBefore).toBeNull();
+    expect((await get("?before=yesterday")).status).toBe(400);
+  });
+
   it("only reads the project that owns the key", async () => {
     await get();
     expect(listTraces.mock.calls[0][0]).toBe("proj_A");

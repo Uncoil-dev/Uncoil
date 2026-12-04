@@ -23,11 +23,13 @@ export async function GET(request: Request) {
   const limit = intParam(search.get("limit"), 10, 1, 20);
   const sinceMinutes = intParam(search.get("sinceMinutes"), 1440, 1, 10080);
   const agentName = search.get("agentName")?.trim().slice(0, 200);
-  if (!(status in STATUSES) || limit === null || sinceMinutes === null) {
-    return Response.json({ error: "Invalid query. status: any|failed|succeeded, limit: 1-20, sinceMinutes: 1-10080." }, { status: 400 });
+  const beforeParam = search.get("before");
+  const beforeMs = beforeParam === null ? Date.now() : Date.parse(beforeParam);
+  if (!(status in STATUSES) || limit === null || sinceMinutes === null || Number.isNaN(beforeMs)) {
+    return Response.json({ error: "Invalid query. status: any|failed|succeeded, limit: 1-20, sinceMinutes: 1-10080, before: ISO timestamp from nextBefore." }, { status: 400 });
   }
 
-  const toMs = Date.now();
+  const toMs = beforeMs;
   try {
     const { rows } = await listTraces(
       auth.projectId,
@@ -38,11 +40,13 @@ export async function GET(request: Request) {
         facets: agentName ? { traceName: [agentName] } : undefined,
         sort: "startedAt",
         direction: "desc",
-        pageSize: Math.max(limit, 10),
+        pageSize: Math.max(limit + 1, 10),
       },
       { extras: ["firstErrorMessage"] },
     );
-    const runs = rows.slice(0, limit).map((row) => ({
+    // Rows share the cursor's second, so drop any at or after it before counting.
+    const older = beforeParam === null ? rows : rows.filter((row) => Date.parse(String(row.startedAt)) < beforeMs);
+    const runs = older.slice(0, limit).map((row) => ({
       runId: row.runId,
       name: row.traceName,
       status: Number(row.errorCount) > 0 ? "failed" : "succeeded",
@@ -53,7 +57,8 @@ export async function GET(request: Request) {
       totalTokens: Number(row.inputTokens) + Number(row.outputTokens),
       firstError: row.firstErrorMessage ? redactString(String(row.firstErrorMessage), auth.redactionRules?.length ? auth.redactionRules : undefined) : null,
     }));
-    return Response.json({ runs });
+    const nextBefore = older.length > limit ? runs[runs.length - 1].startedAt : null;
+    return Response.json({ runs, nextBefore });
   } catch (error) {
     await reportHandledError("GET /api/v1/runs", error);
     return Response.json({ error: "Run data is temporarily unavailable. Try again in a moment." }, { status: 503 });

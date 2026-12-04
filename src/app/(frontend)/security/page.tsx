@@ -80,8 +80,7 @@ export default function SecurityPage() {
         </div>
         <ol className="mk-gap grid gap-0 border-y-2 border-black md:grid-cols-4">
           {path.map(([title, body], i) => (
-            <Reveal key={title} delay={i * 0.1}>
-              <li className={`relative flex h-full min-h-[300px] flex-col justify-between p-6 md:border-r-2 md:border-black md:last:border-r-0 ${i === 2 ? "bg-[#f4d44d]" : i === 3 ? "bg-black text-[#eceae3]" : ""}`}>
+            <Reveal as="li" key={title} delay={i * 0.1} className={`relative flex h-full min-h-[300px] flex-col justify-between p-6 md:border-r-2 md:border-black md:last:border-r-0 ${i === 2 ? "bg-[#f4d44d]" : i === 3 ? "bg-black text-[#eceae3]" : ""}`}>
                 <div className="flex items-start justify-between">
                   <span className="font-pixel text-6xl leading-none">0{i + 1}</span>
                   {i < 3 && <ArrowRight className="hidden size-6 md:block" aria-hidden="true" />}
@@ -90,8 +89,7 @@ export default function SecurityPage() {
                   <h3 className="font-pixel text-3xl leading-none tracking-[-0.05em]">{title}</h3>
                   <p className={`mt-3 text-sm leading-6 ${i === 3 ? "text-white/65" : "text-black/70"}`}>{body}</p>
                 </div>
-              </li>
-            </Reveal>
+              </Reveal>
           ))}
         </ol>
       </CreamBand>

@@ -69,15 +69,13 @@ export default function IntegrationsPage() {
             <SectionTitle>No proprietary agent.</SectionTitle>
             <ol className="mt-10 border-t border-black">
               {steps.map(([title, body], i) => (
-                <Reveal key={title} delay={i * 0.07}>
-                  <li className="grid grid-cols-[64px_1fr] gap-4 border-b border-black py-6">
+                <Reveal as="li" key={title} delay={i * 0.07} className="grid grid-cols-[64px_1fr] gap-4 border-b border-black py-6">
                     <span className="font-pixel text-4xl leading-none text-black/25">0{i + 1}</span>
                     <div>
                       <h3 className="font-pixel text-2xl leading-none tracking-[-0.05em]">{title}</h3>
                       <p className="mt-2 text-sm leading-6 text-black/65">{body}</p>
                     </div>
-                  </li>
-                </Reveal>
+                  </Reveal>
               ))}
             </ol>
           </div>

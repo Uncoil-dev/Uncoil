@@ -76,13 +76,11 @@ export default function StatusPage() {
           <SectionTitle>See a problem before the board does?</SectionTitle>
           <ol className="mk-gap grid gap-4 md:grid-cols-3">
             {protocol.map(([title, body], i) => (
-              <Reveal key={title} delay={i * 0.08}>
-                <li className="h-full min-h-[240px] border border-white/15 bg-[#111] p-7">
+              <Reveal as="li" key={title} delay={i * 0.08} className="h-full min-h-[240px] border border-white/15 bg-[#111] p-7">
                   <span className="font-pixel text-6xl leading-none text-[#f4d44d]">0{i + 1}</span>
                   <h3 className="mt-10 font-pixel text-3xl leading-none tracking-[-0.05em]">{title}</h3>
                   <p className="mt-3 text-sm leading-6 text-white/60">{body}</p>
-                </li>
-              </Reveal>
+                </Reveal>
             ))}
           </ol>
         </div>

@@ -141,15 +141,13 @@ export default function ContactPage() {
           </div>
           <ol className="border-t border-black">
             {bring.map(([title, body], i) => (
-              <Reveal key={title} delay={i * 0.06}>
-                <li className="grid grid-cols-[72px_1fr] gap-4 border-b border-black py-8">
+              <Reveal as="li" key={title} delay={i * 0.06} className="grid grid-cols-[72px_1fr] gap-4 border-b border-black py-8">
                   <span className="font-pixel text-5xl leading-none text-black/25">0{i + 1}</span>
                   <div>
                     <h3 className="font-pixel text-3xl leading-none tracking-[-0.05em]">{title}</h3>
                     <p className="mt-3 max-w-md text-sm leading-6 text-black/65">{body}</p>
                   </div>
-                </li>
-              </Reveal>
+                </Reveal>
             ))}
           </ol>
         </div>

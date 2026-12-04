@@ -513,13 +513,13 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             <span>{loading ? "Loading…" : `${compactNumber(total)} traces`}</span>
             <div className="flex items-center gap-3">
               <label className="flex items-center gap-2">Rows
-                <select value={pageSize} onChange={(event) => update({ pageSize: event.target.value })} className="h-7 rounded-md border border-[#262C35] bg-[#111418] px-2 text-[#E6E9EE]">
+                <select value={pageSize} onChange={(event) => update({ pageSize: event.target.value })} className="h-7 max-sm:h-11 rounded-md border border-[#262C35] bg-[#111418] px-2 text-[#E6E9EE]">
                   {PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
                 </select>
               </label>
               <span>Page {page + 1} of {pageCount}</span>
-              <button type="button" aria-label="Previous page" disabled={page === 0} onClick={() => update({ page: String(page - 1) }, false)} className="h-7 w-7 rounded-md border border-[#262C35] disabled:opacity-40">‹</button>
-              <button type="button" aria-label="Next page" disabled={page + 1 >= pageCount} onClick={() => update({ page: String(page + 1) }, false)} className="h-7 w-7 rounded-md border border-[#262C35] disabled:opacity-40">›</button>
+              <button type="button" aria-label="Previous page" disabled={page === 0} onClick={() => update({ page: String(page - 1) }, false)} className="h-7 w-7 rounded-md border border-[#262C35] disabled:opacity-40 max-sm:h-11 max-sm:w-11">‹</button>
+              <button type="button" aria-label="Next page" disabled={page + 1 >= pageCount} onClick={() => update({ page: String(page + 1) }, false)} className="h-7 w-7 rounded-md border border-[#262C35] disabled:opacity-40 max-sm:h-11 max-sm:w-11">›</button>
             </div>
           </footer>}
         </section>

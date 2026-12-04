@@ -68,7 +68,7 @@ export function CodeTabs() {
           </button>
         ))}
       </div>
-      <div className="flex items-center justify-between border-b border-white/10 px-4 py-2 font-mono text-[9px] uppercase tracking-[0.14em] text-white/40">
+      <div className="flex items-center justify-between border-b border-white/10 px-4 py-2 font-mono text-[9px] uppercase tracking-[0.14em] text-white/65">
         <span>{tab.file}</span>
         <CopyButton text={tab.code} className="text-[#f4d44d] hover:text-white" />
       </div>

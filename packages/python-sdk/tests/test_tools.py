@@ -156,3 +156,27 @@ async def test_async_tool_cut_off_by_a_timeout_is_recorded_as_an_error():
     assert len(spans) == 1
     assert spans[0]["toolName"] == "slow"
     assert spans[0]["errorType"] == "CancelledError"
+
+
+def test_mcp_error_result_is_recorded_as_failed_and_returned_unchanged():
+    recorder = Recorder()
+    result = {"isError": True, "content": [{"type": "text", "text": "rate limited"}]}
+
+    class Result:
+        isError = True
+        content = [type("Part", (), {"text": "object failure"})()]
+
+    async def search():
+        return result
+
+    tools = trace_tools(
+        {"search": search, "obj": lambda: Result(), "ok": lambda: {"isError": False, "content": []}},
+        client=recorder,
+    )
+    assert asyncio.run(tools["search"]()) is result
+    tools["obj"]()
+    tools["ok"]()
+    spans = tool_spans(recorder)
+    assert spans[0]["errorType"] == "Exception" and spans[0]["errorMessage"] == "rate limited"
+    assert spans[1]["errorMessage"] == "object failure"
+    assert "errorType" not in spans[2]

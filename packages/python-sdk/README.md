@@ -232,7 +232,7 @@ Calls made through a client you also wrapped with `wrap_openai` are recorded onc
 ```python
 import uncoil
 
-tools = uncoil.trace_tools({"search_docs": search_docs, "send_email": send_email})  # plain or async functions
+tools = uncoil.trace_tools({"search_docs": search_docs, "send_email": send_email})  # plain or async functions; MCP error results are recorded as failures
 client = uncoil.wrap_openai(OpenAI())   # also wrap_anthropic, langgraph_callback
 ```
 

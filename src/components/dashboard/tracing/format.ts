@@ -198,6 +198,35 @@ export function stepKind(type: string) {
   return TYPE_ALIASES[lower] ?? lower;
 }
 
+export type ProblemReason = "error" | "empty-output" | "invalid-json";
+
+type ProblemInput = { spanId: string; spanType: string; createdAt: string; errorType?: string; output?: string; metadata?: string };
+
+function problemReason(span: ProblemInput): ProblemReason | null {
+  if (span.spanType === "error" || span.errorType) return "error";
+  const kind = stepKind(span.spanType);
+  if (kind !== "tool" && kind !== "retrieval") return null;
+  if (contentNotRecorded(span.metadata)) return null;
+  const output = (span.output ?? "").trim();
+  if (output === "" || output === "null" || output === "{}" || output === "[]") return "empty-output";
+  if (output.startsWith("{") || output.startsWith("[")) {
+    try { JSON.parse(output); } catch { return "invalid-json"; }
+  }
+  return null;
+}
+
+/** Earliest step that raised an error or returned an empty or malformed result, for runs that went wrong without a crash. */
+export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reason: ProblemReason } | null {
+  let best: { spanId: string; reason: ProblemReason; at: number } | null = null;
+  for (const span of spans) {
+    const reason = problemReason(span);
+    if (!reason) continue;
+    const at = parseTime(span.createdAt);
+    if (!best || at < best.at) best = { spanId: span.spanId, reason, at };
+  }
+  return best ? { spanId: best.spanId, reason: best.reason } : null;
+}
+
 /** Accessible name for a trace row: its name (or short run id), whether it failed, and when it started. */
 export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string }) {
   return `${row.traceName || row.runId.slice(0, 12)}, ${Number(row.errorCount) > 0 ? "failed" : "succeeded"}, ${formatTime(row.startedAt)}`;

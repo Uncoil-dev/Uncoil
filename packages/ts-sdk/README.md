@@ -302,6 +302,8 @@ npx @uncoil.dev/sdk init
 
 Looks at the `package.json` in the current folder and prints one line: the language, the framework (Next.js, Vite or plain Node), the package manager, the model libraries it found (OpenAI, Anthropic, Vercel AI SDK, LangChain) and the file where tracing should start, e.g. `Found: TypeScript · Next.js · pnpm · OpenAI · tracing goes in src/instrumentation.ts (new file)`. It does not change any file. Add `--json` for machine-readable output.
 
+Add `--write` to set the project up in one step, with no prompts: it appends an empty `UNCOIL_API_KEY=` line to `.env.local` (adding the file to `.gitignore` in a git repo) only when that file has no such line, and creates a small `uncoil.ts` (or `uncoil.js`) next to the startup file only when it does not exist. An existing key or file is never overwritten or printed. It then prints the next commands for your package manager: install the SDK, `npx @uncoil.dev/sdk login`, `npx @uncoil.dev/sdk doctor`. Running it again changes nothing.
+
 ### Topics
 
 `npx @uncoil.dev/sdk topics` lists what your traces are about: topic names, counts, error rates and sample trace ids. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`. The same data is available read-only over HTTP: `GET /api/sdk/topics` with `Authorization: Bearer <api key>` returns `{ total, sampled, topics }` and accepts the same filter query parameters as the trace list.

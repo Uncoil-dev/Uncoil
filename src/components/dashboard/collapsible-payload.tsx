@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Image from "next/image";
 import { extractPayloadImages, isLargePayload, payloadPreview, payloadSizeLabel } from "./collapsible-payload.helpers";
 
 const PRE_CLASS =
@@ -20,7 +21,7 @@ export function CollapsiblePayload({ text }: { text: string }) {
         {images.map((src, index) => (
           <li key={src.slice(0, 80) + index} className="border border-black/15 bg-white p-1">
             {/* Sources are arbitrary user data, so they load directly. */}
-            <img src={src} alt={`Payload image ${index + 1}`} loading="lazy" referrerPolicy="no-referrer" className="block max-h-40 max-w-full object-contain" />
+            <Image src={src} alt={`Payload image ${index + 1}`} width={320} height={160} unoptimized loading="lazy" referrerPolicy="no-referrer" className="block h-auto max-h-40 w-auto max-w-full object-contain" />
           </li>
         ))}
       </ul>

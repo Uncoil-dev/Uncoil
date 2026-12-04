@@ -565,6 +565,16 @@ export async function listTraces(projectId: string, filters: TraceListFilters, o
   return { rows: await withExtraColumns(projectId, filters, rows, options), total: Number(totals[0]?.total ?? 0), page, pageSize, sampled: filters.topicSampled === true };
 }
 
+/** One run's trace row, scoped to the project; null when the project has no spans for that run id. */
+export async function getRunSummary(projectId: string, runId: string, options: ListOptions = {}) {
+  const rows = await tinybirdRows<TraceListRow>(
+    `SELECT ${TRACE_AGGREGATE} FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}' GROUP BY runId LIMIT 1`,
+  );
+  if (!rows.length) return null;
+  const range = { fromMs: 0, toMs: Date.now() + 86_400_000 };
+  return (await withExtraColumns(projectId, { ...range }, rows, options))[0] ?? null;
+}
+
 async function withExtraColumns(projectId: string, filters: TraceListFilters, rows: TraceListRow[], options: ListOptions) {
   const extras = (options.extras ?? []).filter((id) => id in EXTRA_COLUMNS);
   const keys = [...new Set((options.meta ?? []).map(metadataKey).filter((key): key is string => key !== null))].slice(0, MAX_META_COLUMNS);

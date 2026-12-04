@@ -16,7 +16,7 @@ function mockFetch(ingestStatus = 200, reach: "ok" | "down" = "ok") {
   }));
 }
 const status = (report: Awaited<ReturnType<typeof runDoctor>>, id: string) => report.checks.find((c) => c.id === id)?.status;
-afterEach(() => { vi.unstubAllGlobals(); delete process.env.UNCOIL_API_KEY; delete process.env.UNCOIL_REGION; delete process.env.UNCOIL_HOST; });
+afterEach(() => { vi.unstubAllGlobals(); delete process.env.UNCOIL_API_KEY; delete process.env.UNCOIL_REGION; delete process.env.UNCOIL_HOST; for (const name of Object.keys(process.env)) if (name.startsWith("OTEL_EXPORTER_OTLP_")) delete process.env[name]; });
 
 describe("setup checker", () => {
   it("passes and sends one tagged test trace", async () => {
@@ -98,6 +98,24 @@ describe("setup checker", () => {
     expect(region?.message).toContain('"europe"');
     expect(region?.hint).toContain("eu or us");
     expect(report.ok).toBe(true);
+  });
+  it("warns about OpenTelemetry exporter settings Uncoil cannot accept, with the exact fix", async () => {
+    mockFetch();
+    expect(status(await runDoctor({ apiKey: KEY }), "otlp")).toBeUndefined();
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf";
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "https://collector.example.com";
+    const report = await runDoctor({ apiKey: KEY });
+    const check = report.checks.find((c) => c.id === "otlp");
+    expect(check?.status).toBe("warn");
+    expect(check?.message).toContain("OTEL_EXPORTER_OTLP_PROTOCOL=http/json");
+    expect(check?.message).toContain("OTEL_EXPORTER_OTLP_ENDPOINT=https://eu.cloud.uncoil.dev/api/otel");
+    expect(report.ok).toBe(true);
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = "http/json";
+    process.env.OTEL_EXPORTER_OTLP_HEADERS = "authorization=Bearer%20" + KEY;
+    expect(status(await runDoctor({ apiKey: KEY }), "otlp")).toBeUndefined();
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "https://eu.cloud.uncoil.dev/api/otel";
+    process.env.OTEL_EXPORTER_OTLP_HEADERS = "";
+    expect(status(await runDoctor({ apiKey: KEY }), "otlp")).toBeUndefined();
   });
   it("reports an unreachable host and skips the trace", async () => {
     mockFetch(200, "down");

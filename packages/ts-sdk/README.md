@@ -244,6 +244,10 @@ const uncoil = new UncoilClient({
 });
 ```
 
+### See why traces are missing
+
+Set `UNCOIL_DEBUG=1` (or pass `debug: true`) to print one `Uncoil debug:` line for each span that is sent, dropped by sampling or a full queue, and each HTTP status the ingest endpoint returns. Span content is never printed. `debug: false` overrides the variable.
+
 ### Keep message content out
 
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status and the error type are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.

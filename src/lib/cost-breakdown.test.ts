@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changePercent, costPerThousandTokens, cumulative, formatCostUsd, stackSeries } from "./cost-breakdown";
+import { changePercent, costPerSuccessfulTrace, costPerThousandTokens, cumulative, formatCostUsd, stackSeries } from "./cost-breakdown";
 
 describe("formatCostUsd", () => {
   it("uses the precision of the rounded value at tier boundaries", () => {
@@ -71,5 +71,11 @@ describe("cost breakdown helpers", () => {
   it("prices a thousand tokens", () => {
     expect(costPerThousandTokens(0.5, 250_000)).toBeCloseTo(0.002);
     expect(costPerThousandTokens(1, 0)).toBeNull();
+  });
+
+  it("divides spend by traces that did not error", () => {
+    expect(costPerSuccessfulTrace(9, 10, 1)).toBeCloseTo(1);
+    expect(costPerSuccessfulTrace(5, 4, 4)).toBeNull();
+    expect(costPerSuccessfulTrace(5, 0, 0)).toBeNull();
   });
 });

@@ -7,7 +7,7 @@ import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
 import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
 import { StartedAt } from "./started-at";
-import { changePercent, formatCostUsd, costPerThousandTokens, cumulative, stackSeries, type StackedSeries } from "@/lib/cost-breakdown";
+import { changePercent, formatCostUsd, costPerSuccessfulTrace, costPerThousandTokens, cumulative, stackSeries, type StackedSeries } from "@/lib/cost-breakdown";
 import type { CostBreakdown, CostDimension, CostGroup } from "@/lib/tinybird";
 import { SampleCosts } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -230,6 +230,8 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
                 {[
                   ["Traces", compactNumber(totals.traces)],
                   ["Average per trace", totals.traces ? money(totals.costUsd / totals.traces) : "–"],
+                  ["Per successful trace", (() => { const rate = costPerSuccessfulTrace(totals.costUsd, totals.traces, totals.erroredTraces); return rate === null ? "–" : money(rate); })()],
+                  ["Traces with errors", compactNumber(totals.erroredTraces)],
                   ["Median / 95th trace", `${money(totals.p50TraceCostUsd)} / ${money(totals.p95TraceCostUsd)}`],
                   ["Per 1K tokens", (() => { const rate = costPerThousandTokens(totals.costUsd, totals.inputTokens + totals.outputTokens); return rate === null ? "–" : money(rate); })()],
                   ["Input tokens", compactNumber(totals.inputTokens)],

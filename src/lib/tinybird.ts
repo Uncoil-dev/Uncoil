@@ -1144,7 +1144,7 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
   const dimensions = Object.entries(COST_DIMENSIONS) as Array<[CostDimension, string]>;
 
   const [totals, perTrace, previous, series, groups, top] = await Promise.all([
-    tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, sum(inputTokens) AS totalInput, sum(outputTokens) AS totalOutput, uniqExact(runId) AS traces, count() AS steps,
+    tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, sum(inputTokens) AS totalInput, sum(outputTokens) AS totalOutput, uniqExact(runId) AS traces, uniqExactIf(runId, ${IS_ERROR}) AS erroredTraces, count() AS steps,
       countIf(modelId != '') AS modelCalls, countIf(modelId != '' AND costUsd = 0 AND inputTokens + outputTokens > 0) AS unpricedCalls FROM spans WHERE ${scope}`),
     tinybirdRows<Record<string, number>>(`SELECT quantileExact(0.5)(cost) AS p50, quantileExact(0.95)(cost) AS p95, max(cost) AS maxCost FROM (SELECT runId, sum(costUsd) AS cost FROM spans WHERE ${scope} GROUP BY runId)`),
     tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, uniqExact(runId) AS traces FROM spans WHERE ${before}`),
@@ -1164,7 +1164,7 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
   return {
     range: { from: filters.fromMs, to: filters.toMs },
     totals: {
-      costUsd: num(total.totalCost), inputTokens: num(total.totalInput), outputTokens: num(total.totalOutput), traces: num(total.traces), steps: num(total.steps),
+      costUsd: num(total.totalCost), inputTokens: num(total.totalInput), outputTokens: num(total.totalOutput), traces: num(total.traces), erroredTraces: num(total.erroredTraces), steps: num(total.steps),
       modelCalls: num(total.modelCalls), unpricedCalls: num(total.unpricedCalls),
       p50TraceCostUsd: num(perTrace[0]?.p50), p95TraceCostUsd: num(perTrace[0]?.p95), maxTraceCostUsd: num(perTrace[0]?.maxCost),
     },

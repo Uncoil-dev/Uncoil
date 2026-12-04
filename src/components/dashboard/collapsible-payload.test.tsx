@@ -1,3 +1,5 @@
+// @vitest-environment node
+// next/image expects a browser document under the default edge-runtime environment; server rendering here runs in plain Node.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { CollapsiblePayload } from "./collapsible-payload";

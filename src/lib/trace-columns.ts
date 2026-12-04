@@ -64,4 +64,9 @@ export function orderColumns(ids: string[]) {
 }
 export const extraIdsFor = (ids: string[]) => COLUMN_DEFS.filter((column) => column.extra && ids.includes(column.id)).map((column) => column.id);
 export const metaKeysFor = (ids: string[]) => ids.filter(isMetaColumn).map((id) => id.slice(META_PREFIX.length));
+/**
+ * The "shown/total" count on the Columns button: every built-in column plus the metadata columns already chosen.
+ * Other metadata keys are only known once the panel loads them, so they stay out and opening the panel never changes it.
+ */
+export const columnCount = (ids: string[]) => ({ shown: ids.length, total: COLUMN_DEFS.length + metaKeysFor(ids).length });
 

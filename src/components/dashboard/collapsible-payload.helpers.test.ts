@@ -3,6 +3,7 @@ import {
   PAYLOAD_COLLAPSE_THRESHOLD,
   PAYLOAD_PREVIEW_CHARS,
   isLargePayload,
+  isValidJson,
   payloadPreview,
   payloadSizeLabel,
 } from "./collapsible-payload.helpers";
@@ -28,5 +29,11 @@ describe("collapsible payload helpers", () => {
     expect(payloadSizeLabel("abc")).toBe("3 B");
     expect(payloadSizeLabel("é".repeat(600))).toBe("1.2 KB");
     expect(payloadSizeLabel("x".repeat(1_258_291))).toBe("1.2 MB");
+  });
+
+  it("flags truncated JSON arguments as invalid", () => {
+    expect(isValidJson('{"city":"Oslo","units":"c"}')).toBe(true);
+    expect(isValidJson('{"city":"Oslo","un')).toBe(false);
+    expect(isValidJson("")).toBe(false);
   });
 });

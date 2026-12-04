@@ -1,10 +1,13 @@
-import Link from "next/link";
 import { appHref } from "@/lib/app-links";
 import { pageMetadata, breadcrumbJsonLd, faqJsonLd, jsonLdString } from "@/lib/seo";
-import { comparisons, switchFaq as faq } from "@/lib/seo-pages";
+import { switchFaq as faq } from "@/lib/seo-pages";
 import { PageHeader } from "@/components/marketing/page-header";
 import { CartScene } from "@/components/marketing/growth/scenes";
-import { ClosingBand, CreamBand, DarkBand, Eyebrow, HeaderAction, SectionTitle } from "@/components/marketing/company/blocks";
+import { HeaderAction } from "@/components/marketing/company/blocks";
+import { moveGuides } from "@/components/marketing/switch/switch-data";
+import { SwitchTimeline } from "@/components/marketing/switch/switch-timeline";
+import { SwitchCode } from "@/components/marketing/switch/switch-code";
+import { SwitchTools } from "@/components/marketing/switch/switch-tools";
 import { FaqList } from "@/components/marketing/company/faq-list";
 
 export const metadata = pageMetadata({
@@ -13,14 +16,11 @@ export const metadata = pageMetadata({
   path: "/switch",
 });
 
-const moving = ["langfuse", "langsmith", "helicone"] as const;
-
 export default function SwitchPage() {
   const schema = [
     breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Switch to Uncoil", path: "/switch" }]),
     faqJsonLd(faq),
   ];
-  const guides = moving.map((slug) => comparisons.find((c) => c.slug === slug)).filter((c) => c !== undefined);
   return (
     <div className="overflow-x-clip bg-[#090909]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} />
@@ -29,47 +29,16 @@ export default function SwitchPage() {
         <HeaderAction href="/tools/ai-observability-cost-calculator" kind="secondary">Compare your bill</HeaderAction>
       </PageHeader>
 
-      <CreamBand>
-        <Eyebrow dark={false}>The plan</Eyebrow>
-        <SectionTitle>Four steps, any tool.</SectionTitle>
-        <ol className="mt-10 grid gap-px border border-black bg-black md:grid-cols-2">
-          {[
-            "Create an Uncoil project and copy its API key. It takes about a minute.",
-            "Add the Uncoil SDK, or point your OpenTelemetry exporter at Uncoil. Leave your old tool on.",
-            "Run your agent. Check that every run shows its model calls, tool calls, cost and errors.",
-            "After a week of matching results, remove the old tool.",
-          ].map((t, i) => (
-            <li key={t} className="bg-[#eceae3] p-6 text-sm leading-6 text-black/80">
-              <span className="mb-3 block font-pixel text-2xl tracking-[-0.05em]">{i + 1}</span>
-              {t}
-            </li>
-          ))}
-        </ol>
-      </CreamBand>
-
-      <DarkBand>
-        <Eyebrow>Coming from</Eyebrow>
-        <SectionTitle>Pick your current tool.</SectionTitle>
-        <div className="mt-10 grid gap-px border border-white/20 bg-white/20 md:grid-cols-3">
-          {guides.map((c) => (
-            <section key={c.slug} id={c.slug} className="scroll-mt-24 bg-[#090909] p-6">
-              <h3 className="font-pixel text-2xl tracking-[-0.05em] text-[#f4d44d]">{c.name}</h3>
-              <ol className="mt-5 list-decimal space-y-3 pl-5 text-sm leading-6 text-white/80">
-                {c.switching?.map((s) => <li key={s}>{s}</li>)}
-              </ol>
-              <Link href={`/compare/${c.slug}`} className="mt-6 inline-block border border-[#f4d44d] px-3 py-1.5 font-mono text-xs uppercase tracking-[0.12em] text-[#f4d44d] hover:bg-[#f4d44d] hover:text-black">Uncoil vs {c.name}</Link>
-            </section>
-          ))}
+      <SwitchTimeline />
+      <SwitchCode />
+      <SwitchTools guides={moveGuides()} />
+      <section className="bg-[#090909] py-16 text-[#eceae3] md:py-24" aria-labelledby="sw-faq">
+        <div className="mx-auto w-full max-w-[1360px] px-5 md:px-10">
+          <p className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.16em]"><span className="size-2 bg-[#f4d44d]" aria-hidden="true" />Before you move</p>
+          <h2 id="sw-faq" className="mt-6 max-w-3xl font-pixel text-[clamp(2.6rem,5.8vw,5.75rem)] normal-case leading-[0.9] tracking-[-0.07em] text-balance">Questions people ask first.</h2>
+          <div className="mt-12"><FaqList items={faq} dark /></div>
         </div>
-        <p className="mt-8 max-w-3xl text-sm leading-6 text-white/60">Using something else, or plain OpenTelemetry? Uncoil takes standard OTLP spans over HTTP, so most setups only change the endpoint and the key. See the <Link href="/integrations/opentelemetry" className="underline decoration-[#f4d44d] underline-offset-4">OpenTelemetry guide</Link> or the <Link href="/docs/quickstart" className="underline decoration-[#f4d44d] underline-offset-4">quickstart</Link>.</p>
-      </DarkBand>
-
-      <CreamBand>
-        <Eyebrow dark={false}>Questions</Eyebrow>
-        <SectionTitle>Before you move.</SectionTitle>
-        <div className="mt-10"><FaqList items={faq} /></div>
-      </CreamBand>
-      <ClosingBand title="Try it next to your current tool." body="Free to start. First trace in minutes." actions={[{ href: appHref("/sign-up"), label: "Start free", primary: true }, { href: "/tools/ai-observability-cost-calculator", label: "Compare your bill" }]} />
+      </section>
     </div>
   );
 }

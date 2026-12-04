@@ -10,7 +10,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { stepLabel } from "./agent-map";
 import { PAGE_SIZES, listPaging } from "./format";
-import { traceCsv } from "@/lib/trace-csv";
+import { traceCsv, traceJson } from "@/lib/trace-csv";
 import { EXCLUDE_PREFIX, parseSearch } from "@/lib/trace-search";
 import { LoadError } from "./load-error";
 import { SearchBox } from "./search-box";
@@ -326,8 +326,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     try { window.localStorage.setItem(ERRORS_STORAGE, next ? "open" : "closed"); } catch {}
   }
 
-  function exportCsv() {
-    downloadFile(`traces-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.csv`, traceCsv(columns, rows.map((row) => { const value = feedback.value(row.runId); return { ...row, feedback: value === undefined ? undefined : value ? "up" : "down" }; })), "text/csv;charset=utf-8");
+  function exportRows(format: "csv" | "json") {
+    const exported = rows.map((row) => { const value = feedback.value(row.runId); return { ...row, feedback: value === undefined ? undefined : value ? "up" : "down" }; });
+    const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
+    if (format === "csv") downloadFile(`traces-${stamp}.csv`, traceCsv(columns, exported), "text/csv;charset=utf-8");
+    else downloadFile(`traces-${stamp}.json`, traceJson(columns, exported), "application/json;charset=utf-8");
   }
 
   function sortBy(sort: string) {
@@ -435,7 +438,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             {activeFilters.length ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => update(Object.fromEntries(activeFilters.map((f) => [f.key, ""])))}>Clear all</button> : null}
             {/* The right-hand controls belong to the list. In Chart they stay in place, hidden and unfocusable, so the row does not reflow. */}
             <div className={chartMode ? "invisible contents" : "contents"}>
-            <button type="button" onClick={exportCsv} disabled={!rows.length || loading} className="ml-auto h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces on this page as CSV">Export CSV</button>
+            <button type="button" onClick={() => exportRows("csv")} disabled={!rows.length || loading} className="ml-auto h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces on this page as CSV">Export CSV</button>
+            <button type="button" onClick={() => exportRows("json")} disabled={!rows.length || loading} className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-40" title="Download the traces on this page as JSON">Export JSON</button>
             <SavedViews projectId={projectId} target="traces" query={query} columns={columns} onApply={applyView} />
             <ColumnsMenu projectId={projectId} rangeParams={rangeParams} columns={columns} onToggle={toggleColumn}
               onReset={() => { setColumns(DEFAULT_COLUMNS); update({ columns: JSON.stringify(DEFAULT_COLUMNS) }, false); try { window.localStorage.removeItem(COLUMN_STORAGE); } catch {} }} />

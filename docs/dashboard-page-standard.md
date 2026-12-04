@@ -124,7 +124,7 @@ Never add a view that is disabled until some filter is chosen, and never show ex
   bars, rates and latency are lines. Show empty buckets as gaps and keep the filtered stats strip above.
 - Hover shows a crosshair or bar highlight and one tooltip listing every series; click zooms the page range to that
   bucket and stays in Chart. A “View as table” disclosure lists the same numbers, and the Traces column must sum to the
-  stats strip total. Chart hides list-only controls (Export CSV, Columns, error groups, rows, footer).
+  stats strip total. Chart hides list-only controls (Export CSV, Export JSON, Columns, error groups, rows, footer).
 - Hover state belongs to the time axis it was read from (start, bucket size, point count). A zoom can shrink a chart
   under a still-hovered pointer, so an index from another axis must never be used (this once crashed the page).
   Live refreshes keep the axis, so hovering survives them. Click zooms from the pointer position, not from hover state.

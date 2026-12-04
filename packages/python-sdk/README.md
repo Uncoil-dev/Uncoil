@@ -10,7 +10,7 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
-Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic` and `langgraph`), or install `openai` and the others yourself.
+Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph` and `llamaindex`), or install `openai` and the others yourself.
 
 ## Quickstart
 
@@ -172,6 +172,9 @@ with anthropic.messages.stream(model=MODEL, max_tokens=100,
 
 # Add a callback to a compiled LangGraph invocation.
 graph.invoke(inputs, config={"callbacks": [uncoil.langgraph_callback()]})
+
+# Trace LlamaIndex queries, retrievals, LLM calls and tools (pip install 'uncoil-sdk[llamaindex]').
+uncoil.llamaindex_instrument()
 ```
 
 Wrap sync or async clients once. Supported: OpenAI chat completions and Responses `create` APIs,
@@ -181,7 +184,7 @@ resources and unsupported convenience methods are passed through without instrum
 
 Calls inside `trace_agent`/`span` inherit their run/parent and custom client. Standalone calls receive
 an independent completed root. LangGraph callbacks preserve graph/node/tool/retriever/model parent IDs and
-concurrent runs, and record retriever calls as retrieval steps with the query and returned documents. A LangGraph `interrupt()` ends the run as paused (`metadata.interrupted`), not failed. Avoid using both framework model callbacks and a provider wrapper for the same call.
+concurrent runs, and record retriever calls as retrieval steps with the query and returned documents. A LangGraph `interrupt()` ends the run as paused (`metadata.interrupted`), not failed. `llamaindex_instrument()` registers span and event handlers on LlamaIndex's instrumentation dispatcher once per process: each query, retrieval, LLM call and tool call becomes a step linked to its parent, with the model name and token usage when the provider returns them. Avoid using both framework model callbacks and a provider wrapper for the same call.
 Provider packages remain optional; newer framework extras may require a newer Python than the core SDK.
 
 Options: `client=custom_client`, `name="my-agent"`, `capture_input=False`, `capture_output=False`.

@@ -1240,4 +1240,8 @@ def langgraph_callback(**options: Any) -> Any:
     """Create a LangGraph callback; install uncoil-sdk[langgraph] first."""
     from .langgraph import UncoilCallbackHandler
     return UncoilCallbackHandler(**options)
+def llamaindex_instrument(**options: Any) -> Any:
+    """Trace LlamaIndex queries, retrievals, LLM and tool calls; install uncoil-sdk[llamaindex] first."""
+    from .llamaindex import instrument
+    return instrument(**options)
 from .auto import init, uninit

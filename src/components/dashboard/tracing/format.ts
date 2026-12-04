@@ -216,3 +216,11 @@ export function emptyTracesState({ filtered, range, rangeLabel, custom }: { filt
   if (range === "90d") return { kind: "setup" };
   return { kind: "range", title: `No traces in the ${rangeLabel.toLowerCase()}` };
 }
+
+/** Rough token cost of the tool definitions sent with a step (JSON length / 4, an approximation); null when the input carries no tools. */
+export function toolSchemaTokens(raw: string | null | undefined): { count: number; tokens: number } | null {
+  const parsed = parsePayload(raw);
+  const tools = typeof parsed === "object" && parsed !== null ? (parsed as { tools?: unknown }).tools : undefined;
+  if (!Array.isArray(tools) || !tools.length) return null;
+  return { count: tools.length, tokens: Math.ceil(JSON.stringify(tools).length / 4) };
+}

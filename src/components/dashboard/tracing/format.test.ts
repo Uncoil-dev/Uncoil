@@ -18,6 +18,7 @@ import {
   stepRowLabel,
   stepKind,
   toCsv,
+  toolSchemaTokens,
   runsToCsv,
   parseRunStatusFilter,
   traceRowLabel,
@@ -268,4 +269,14 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("toolSchemaTokens estimates tokens spent on tool definitions in a span input", () => {
+  const tools = [{ name: "search", description: "Search the web", parameters: { type: "object" } }];
+  const result = toolSchemaTokens(JSON.stringify({ messages: [], tools }));
+  assert.deepEqual(result, { count: 1, tokens: Math.ceil(JSON.stringify(tools).length / 4) });
+  assert.equal(toolSchemaTokens(JSON.stringify({ messages: [] })), null);
+  assert.equal(toolSchemaTokens(JSON.stringify({ tools: [] })), null);
+  assert.equal(toolSchemaTokens("not json"), null);
+  assert.equal(toolSchemaTokens(undefined), null);
 });

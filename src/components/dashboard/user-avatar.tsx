@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import { cn } from "@/lib/utils";
 
 /** Whether to draw the picture: it exists and is not the address that already failed to load. */
@@ -29,7 +30,7 @@ export function UserAvatar({
   const box = { width: size, height: size };
   if (shouldShowPicture(image, failedImage)) {
     return (
-      <img src={image} alt={alt} {...box} referrerPolicy="no-referrer" onError={() => setFailedImage(image)} className={cn("block shrink-0 object-cover", className)} />
+      <Image src={image} alt={alt} {...box} unoptimized referrerPolicy="no-referrer" onError={() => setFailedImage(image)} className={cn("block shrink-0 object-cover", className)} />
     );
   }
   return (

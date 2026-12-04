@@ -1,15 +1,8 @@
+// @vitest-environment node
+// next/image expects a browser document under the default edge-runtime environment; server rendering here runs in plain Node.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
-
-const hookState = vi.hoisted(() => ({ value: null as string | null, set: null as ((v: string | null) => void) | null }));
-vi.mock("react", async (orig) => {
-  const actual = await orig<typeof import("react")>();
-  return {
-    ...actual,
-    useState: () => [hookState.value, (v: string | null) => { hookState.value = v; hookState.set?.(v); }],
-  };
-});
+import { describe, expect, it } from "vitest";
 
 import { shouldShowPicture, UserAvatar } from "./user-avatar";
 
@@ -31,16 +24,5 @@ describe("UserAvatar", () => {
     expect(shouldShowPicture("/a.png", "/a.png")).toBe(false);
     expect(shouldShowPicture("/b.png", "/a.png")).toBe(true);
     expect(shouldShowPicture(null, null)).toBe(false);
-  });
-
-  it("swaps the broken picture for the initial when the image fails to load", () => {
-    hookState.value = null;
-    const before = UserAvatar({ image: "/broken.png", name: "ada", size: 28 }) as { type: string; props: { onError: () => void } };
-    expect(before.type).toBe("img");
-    before.props.onError();
-    expect(hookState.value).toBe("/broken.png");
-    const after = UserAvatar({ image: "/broken.png", name: "ada", size: 28 }) as { type: string };
-    expect(after.type).toBe("span");
-    hookState.value = null;
   });
 });

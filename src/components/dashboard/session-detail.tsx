@@ -5,6 +5,7 @@ import { useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { formatCurrency, formatRelativeTime } from "@/lib/utils";
+import { sessionTurnCosts } from "@/lib/cost-breakdown";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export function SessionDetail({ projectId, sessionId }: { projectId: string; sessionId: string }) {
@@ -14,6 +15,9 @@ export function SessionDetail({ projectId, sessionId }: { projectId: string; ses
 
   if (session === undefined || runs === undefined) return <Skeleton className="h-64 rounded-none" />;
   if (!session) return <div className="border border-border p-8 font-mono text-sm text-black/55">Session not found or unavailable.</div>;
+
+  const turns = sessionTurnCosts(runs);
+  const maxCost = Math.max(...turns.map((turn) => turn.costUsd), 0);
 
   return (
     <div className="space-y-8">
@@ -31,6 +35,25 @@ export function SessionDetail({ projectId, sessionId }: { projectId: string; ses
           {session.tags.map((tag) => <span key={tag}>#{tag}</span>)}
         </div>
       </section>
+      {turns.length > 0 && (
+        <section>
+          <h2 className="mb-4 font-mono text-xs uppercase tracking-widest text-black/55">Cost per turn</h2>
+          <table className="w-full border border-border font-mono text-xs">
+            <thead><tr className="border-b border-border text-left uppercase tracking-widest text-black/55"><th className="p-3 font-normal">Turn</th><th className="p-3 font-normal">Run</th><th className="w-1/3 p-3 font-normal"><span className="sr-only">Share</span></th><th className="p-3 text-right font-normal">Cost</th><th className="p-3 text-right font-normal">Total</th></tr></thead>
+            <tbody>
+              {turns.map((turn) => (
+                <tr key={turn.runId} className="border-b border-border last:border-0">
+                  <td className="p-3 text-black">{turn.turn}</td>
+                  <td className="max-w-0 truncate p-3 text-black/70">{turn.runId}</td>
+                  <td className="p-3"><div className="h-2 bg-muted/30"><div className="h-2 bg-black" style={{ width: `${maxCost > 0 ? (turn.costUsd / maxCost) * 100 : 0}%` }} /></div></td>
+                  <td className="p-3 text-right text-black">{formatCurrency(turn.costUsd)}</td>
+                  <td className="p-3 text-right text-black/55">{formatCurrency(turn.cumulativeUsd)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
       <section>
         <h2 className="mb-4 font-mono text-xs uppercase tracking-widest text-black/55">Runs in session</h2>
         <div className="border border-border">

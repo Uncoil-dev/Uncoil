@@ -70,3 +70,21 @@ export function formatCostUsd(value: number) {
 export function costPerThousandTokens(costUsd: number, tokens: number) {
   return tokens > 0 ? (costUsd / tokens) * 1000 : null;
 }
+
+export type TurnCostInput = { runId: string; startedAt: string; totalCostUsd: number };
+export type TurnCost = { turn: number; runId: string; costUsd: number; cumulativeUsd: number; share: number };
+
+/** A session's runs in the order they started, numbered from 1, with each run's cost, the running total and its share of the session. */
+export function sessionTurnCosts(runs: TurnCostInput[]): TurnCost[] {
+  const costOf = (run: TurnCostInput) => (Number.isFinite(run.totalCostUsd) && run.totalCostUsd > 0 ? run.totalCostUsd : 0);
+  const ordered = runs
+    .map((run, position) => ({ run, position, at: Date.parse(run.startedAt) }))
+    .sort((a, b) => (Number.isNaN(a.at) ? Infinity : a.at) - (Number.isNaN(b.at) ? Infinity : b.at) || a.position - b.position);
+  const total = ordered.reduce((sum, { run }) => sum + costOf(run), 0);
+  let running = 0;
+  return ordered.map(({ run }, index) => {
+    const costUsd = costOf(run);
+    running += costUsd;
+    return { turn: index + 1, runId: run.runId, costUsd, cumulativeUsd: running, share: total > 0 ? costUsd / total : 0 };
+  });
+}

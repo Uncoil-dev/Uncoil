@@ -116,6 +116,18 @@ function spanTypeFromKind(kind: number): string {
   }
 }
 
+// Resource attributes kept on every span of the resource so they can be queried in span metadata.
+const RESOURCE_METADATA_KEYS = ["telemetry.sdk.name", "telemetry.sdk.language", "host.name", "service.namespace", "gen_ai.system"];
+const MAX_RESOURCE_METADATA_VALUE_LENGTH = 256;
+
+function addResourceMetadata(metadata: Record<string, unknown>, resourceAttrs: OtlpKeyValue[] | undefined) {
+  for (const key of RESOURCE_METADATA_KEYS) {
+    if (key in metadata) continue; // the span's own attribute wins
+    const value = getAttr(resourceAttrs, key);
+    if (value) metadata[key] = value.slice(0, MAX_RESOURCE_METADATA_VALUE_LENGTH);
+  }
+}
+
 function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   input?: string;
   output?: string;
@@ -180,6 +192,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
       // GenAI semantic conventions (OpenLLMetry, etc.)
       case "gen_ai.system":
         systemId = val;
+        metadata[attr.key] = val;
         break;
       case "gen_ai.response.model":
         responseModelId = val;
@@ -408,6 +421,7 @@ export async function POST(request: NextRequest) {
         const attrs = mapSpanAttributes(otelSpan.attributes);
         // Run status is read from spanType alone, so a failed span (status code 2) is sent
         // as "error" and its original type is kept in metadata.
+        addResourceMetadata(attrs.metadata, resourceSpans.resource?.attributes);
         const mappedSpanType = attrs.spanType ?? spanTypeFromKind(otelSpan.kind);
         const isErrorSpan = otelSpan.status?.code === 2;
         if (isErrorSpan && mappedSpanType !== "error") attrs.metadata.otelSpanType = mappedSpanType;

@@ -18,4 +18,10 @@ describe("CollapsiblePayload", () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("Preview of 29.3 KB");
   });
+
+  it("labels payloads the SDK cut", () => {
+    const html = renderToStaticMarkup(<CollapsiblePayload text={'{"a": "xx… [truncated 1234 chars]'} />);
+    expect(html).toContain("Truncated by SDK");
+    expect(html).toContain("1,234 chars cut");
+  });
 });

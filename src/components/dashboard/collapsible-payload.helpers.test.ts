@@ -3,6 +3,7 @@ import {
   PAYLOAD_COLLAPSE_THRESHOLD,
   PAYLOAD_PREVIEW_CHARS,
   isLargePayload,
+  truncatedChars,
   payloadPreview,
   payloadSizeLabel,
 } from "./collapsible-payload.helpers";
@@ -28,5 +29,11 @@ describe("collapsible payload helpers", () => {
     expect(payloadSizeLabel("abc")).toBe("3 B");
     expect(payloadSizeLabel("é".repeat(600))).toBe("1.2 KB");
     expect(payloadSizeLabel("x".repeat(1_258_291))).toBe("1.2 MB");
+  });
+
+  it("reads the cut size from the SDK truncation marker", () => {
+    expect(truncatedChars(`${"x".repeat(10_000)}… [truncated 2500 chars]`)).toBe(2500);
+    expect(truncatedChars("plain text")).toBeNull();
+    expect(truncatedChars("… [truncated 5 chars] and more")).toBeNull();
   });
 });

@@ -134,6 +134,13 @@ export function parsePayload(raw: string | null | undefined): unknown {
   }
 }
 
+/** True when text looks like a JSON object or array but does not parse, e.g. truncated tool-call arguments. */
+export function isMalformedJson(raw: string | null | undefined): boolean {
+  const text = raw?.trim() ?? "";
+  if (!text.startsWith("{") && !text.startsWith("[")) return false;
+  try { JSON.parse(text); return false; } catch { return true; }
+}
+
 function tryJson(value: string): unknown {
   try { return JSON.parse(value); } catch { return value; }
 }

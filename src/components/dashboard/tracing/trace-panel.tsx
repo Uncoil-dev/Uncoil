@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
+import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, isMalformedJson, parsePayload } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
 import { copyText } from "@/lib/clipboard";
 import { escapeSearch } from "./search-escape";
@@ -396,7 +396,7 @@ function StepDetail({ span }: { span: Span }) {
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
       ) : null}
-      <Payload title="Input" raw={raw} value={span.input} notRecorded={withheld} />
+      <Payload title="Input" raw={raw} value={span.input} notRecorded={withheld} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
       <Payload title="Output" raw={raw} value={span.output} notRecorded={withheld} />
       <section>
         <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-[#8B93A1]">Attributes</h4>
@@ -409,7 +409,7 @@ function StepDetail({ span }: { span: Span }) {
   );
 }
 
-function Payload({ title, value, raw, notRecorded }: { title: string; value?: string; raw: boolean; notRecorded?: boolean }) {
+function Payload({ title, value, raw, notRecorded, malformed }: { title: string; value?: string; raw: boolean; notRecorded?: boolean; malformed?: boolean }) {
   const [copied, setCopied] = useState(false);
   const parsed = parsePayload(value);
   const messages = raw ? null : chatMessages(parsed);
@@ -418,6 +418,7 @@ function Payload({ title, value, raw, notRecorded }: { title: string; value?: st
     <section>
       <div className="mb-2 flex items-center justify-between gap-2">
         <h4 className="text-xs font-medium uppercase tracking-wide text-[#8B93A1]">{title}</h4>
+        {malformed ? <span role="status" className="rounded border border-[#5A2A2A] px-1.5 py-0.5 text-[10px] text-[#FF8A8A]">Invalid JSON</span> : null}
         {!empty ? <button type="button" onClick={() => void copyWithFlag(typeof parsed === "string" ? parsed : JSON.stringify(parsed, null, 2), setCopied)} className="text-xs text-[#8B93A1] hover:text-white" aria-label={`Copy ${title.toLowerCase()}`}>{copied ? "Copied" : "Copy"}</button> : null}
       </div>
       {empty ? <p className="text-sm text-[#4A5260]">{notRecorded ? "Content not recorded" : "Nothing recorded"}</p> : messages ? (

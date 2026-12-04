@@ -188,6 +188,15 @@ export function chatMessages(value: unknown): ChatMessage[] | null {
   return messages;
 }
 
+/** How many leading messages of `current` repeat `previous` exactly; always leaves at least one message to show, and 0 for fewer than two. */
+export function unchangedPrefix(previous: ChatMessage[] | null, current: ChatMessage[]): number {
+  if (!previous) return 0;
+  const limit = Math.min(previous.length, current.length - 1);
+  let count = 0;
+  while (count < limit && previous[count].role === current[count].role && previous[count].content === current[count].content) count++;
+  return count >= 2 ? count : 0;
+}
+
 /** SDK and OpenTelemetry names for the same kinds of step, mapped to the names the views colour and filter by. */
 export const TYPE_ALIASES: Record<string, string> = {
   llm_call: "llm", generation: "llm", chat: "llm", tool_call: "tool", function: "tool", run_end: "agent", decision: "agent", chain: "agent",

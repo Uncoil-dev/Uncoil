@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
+import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
 import { copyText } from "@/lib/clipboard";
 import { escapeSearch } from "./search-escape";
@@ -66,6 +66,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const [selectedId, setSelectedId] = useState<string | null>(initialStepId ?? null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [copied, setCopied] = useState(false);
+  const [jsonCopied, setJsonCopied] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [stepFilter, setStepFilter] = useState<StepFilter>("all");
   const [stepSearch, setStepSearch] = useState("");
@@ -204,8 +205,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   }
 
   function downloadJson() {
-    const body = JSON.stringify({ runId, summary: summary ?? null, spans: (spans ?? []).map((span) => ({ ...span, input: parsePayload(span.input), output: parsePayload(span.output), metadata: parsePayload(span.metadata) })) }, null, 2);
-    downloadFile(`trace-${runId.replace(/[^\w.-]+/g, "_").slice(0, 80)}.json`, body, "application/json");
+    downloadFile(`trace-${runId.replace(/[^\w.-]+/g, "_").slice(0, 80)}.json`, traceJson(runId, summary, spans ?? []), "application/json");
   }
 
   function toggle(id: string) {
@@ -230,6 +230,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           </>
         )}
         <button type="button" onClick={downloadJson} disabled={!spans?.length} aria-label="Download trace as JSON" className={`${toolButton} disabled:opacity-40`}>JSON</button>
+        <button type="button" onClick={() => void copyWithFlag(traceJson(runId, summary, spans ?? []), setJsonCopied)} disabled={!spans?.length} aria-label="Copy trace as JSON" className={`${toolButton} disabled:opacity-40`}>{jsonCopied ? "Copied" : "Copy JSON"}</button>
         <button type="button" aria-label="Previous trace" onClick={() => onStep(-1)} disabled={!hasPrev} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↑</button>
         <button type="button" aria-label="Next trace" onClick={() => onStep(1)} disabled={!hasNext} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↓</button>
         <button type="button" aria-label="Close trace" onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded-md border border-[#262C35] hover:border-[#4A5260]">

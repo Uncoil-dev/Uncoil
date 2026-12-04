@@ -438,3 +438,39 @@ def test_negative_token_and_timing_counts_are_dropped_before_sending():
     assert "inputTokens" not in a and "outputTokens" not in a and "ttftMs" not in a
     assert a["retryCount"] == 2 and a["latencyMs"] == 10
     assert [e.code for e in seen] == ["bad_number"]
+
+
+class Wire:
+    """Real client with only the network call replaced, so nothing can leave the process."""
+    def __init__(self, monkeypatch):
+        self.sent = []
+        monkeypatch.setattr("uncoil._requests_fallback.post", lambda url, **kw: self.sent.append(url))
+
+
+@pytest.mark.parametrize("env,option,disabled", [("1", None, True), ("TRUE", None, True), (None, False, True), ("1", True, False), ("maybe", None, False)])
+def test_disabled_switch_sends_nothing_but_still_runs_the_code(monkeypatch, env, option, disabled):
+    wire = Wire(monkeypatch)
+    monkeypatch.delenv("UNCOIL_DISABLED", raising=False)
+    if env is not None:
+        monkeypatch.setenv("UNCOIL_DISABLED", env)
+    errors = []
+    client = UncoilClient(api_key=KEY, project_id="p", on_error=errors.append, **({} if option is None else {"enabled": option}))
+    client._http = None
+    with uncoil.span("agent", client=client):
+        result = 42
+    client.feedback("trace_1", True)
+    client.score("trace_1", "quality", 0.9)
+    assert client.flush(30)
+    assert result == 42
+    assert (wire.sent == []) is disabled
+    assert errors == []
+
+
+def test_disabled_client_without_a_key_does_not_warn(monkeypatch):
+    wire = Wire(monkeypatch)
+    monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
+    errors = []
+    client = UncoilClient(enabled=False, on_error=errors.append)
+    with uncoil.span("agent", client=client):
+        pass
+    assert wire.sent == [] and errors == []

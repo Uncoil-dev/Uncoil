@@ -85,6 +85,8 @@ export OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20uncoil_sk_live_...
 export OTEL_EXPORTER_OTLP_PROTOCOL=http/json
 ```
 
+Gzip-compressed bodies (`OTEL_EXPORTER_OTLP_COMPRESSION=gzip`) are accepted; the 4 MB size limit applies after decompression. Other encodings are rejected with 415.
+
 Run it once. Your first trace shows up in the dashboard in seconds. Full guide: [docs/quickstart](https://www.uncoil.dev/docs/quickstart).
 
 ### Claude Code plugin

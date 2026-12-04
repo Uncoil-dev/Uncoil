@@ -10,7 +10,7 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
-Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic` and `langgraph`), or install `openai` and the others yourself.
+Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph` and `claude-agent`), or install `openai` and the others yourself.
 
 ## Quickstart
 
@@ -173,6 +173,17 @@ with anthropic.messages.stream(model=MODEL, max_tokens=100,
 # Add a callback to a compiled LangGraph invocation.
 graph.invoke(inputs, config={"callbacks": [uncoil.langgraph_callback()]})
 ```
+
+Claude Agent SDK (`pip install 'uncoil-sdk[claude-agent]'`): pass the tracer's hooks in the options and wrap the message stream.
+
+```python
+tracer = uncoil.claude_agent_tracer(name="my-agent")
+options = ClaudeAgentOptions(hooks=tracer.hooks())
+async for message in tracer.watch(query(prompt="Hello", options=options), prompt="Hello"):
+    ...
+```
+
+Tool hooks record each tool call; each assistant turn is a model call with its token usage; the final result carries the run's cost and turn count. A stopped stream marks open steps cancelled.
 
 Wrap sync or async clients once. Supported: OpenAI chat completions and Responses `create` APIs,
 including streams; OpenAI `embeddings.create` as a retrieval step (token usage and the number of vectors, not the vectors); Anthropic messages `create`/`stream` and beta equivalents, including sync/async

@@ -24,7 +24,7 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, type ErrorGroups } from
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
-import { compactNumber, downloadFile, emptyTracesState, formatCost, formatDuration, formatTime, parseTime, previewText, relativeTime, traceRowLabel } from "./format";
+import { compactNumber, downloadFile, emptyTracesState, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, traceRowLabel } from "./format";
 import { EmptyNotice } from "../empty/empty-notice";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
 
@@ -542,7 +542,7 @@ function cell(id: string, row: TraceRow, update: (patch: TraceQuery, resetPage?:
     ? <button type="button" className="truncate text-[#8AB4FF] hover:underline" onClick={(event) => { event.stopPropagation(); update({ [key]: encodeValues([value]) }); }}>{value}</button>
     : <span className="text-[#4A5260]">—</span>;
   switch (id) {
-    case "startedAt": return <time dateTime={new Date(parseTime(row.startedAt)).toISOString()} title={formatTime(row.startedAt)} className="font-mono text-xs text-[#C9CED6]">{relativeTime(row.startedAt, clock)}</time>;
+    case "startedAt": return <time dateTime={new Date(parseTime(row.startedAt)).toISOString()} title={fullTimestamp(row.startedAt)} className="font-mono text-xs text-[#C9CED6]">{relativeTime(row.startedAt, clock)}</time>;
     case "status": return Number(row.errorCount) > 0
       ? <span className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{Number(row.errorCount)} error{Number(row.errorCount) === 1 ? "" : "s"}</span>
       : <span className="rounded bg-[#15301F] px-2 py-0.5 font-mono text-xs text-[#5BE3A0]">ok</span>;

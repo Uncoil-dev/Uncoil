@@ -231,6 +231,16 @@ If no API key is set, the client prints one warning and records nothing; decorat
 
 Spans that report an error are kept even when their run was not sampled (`keep_errors=False` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, pass `redact={"pii": False}`.
 
+## Turn tracing off
+
+Set `UNCOIL_DISABLED=1` (also `true`, `yes` or `on`, any case) in staging, unit tests or CI to make the client a no-op. Your code still runs, but nothing is sent to Uncoil and no warnings are printed, even without an API key. Any other value, or no value, leaves tracing on.
+
+```python
+client = uncoil.UncoilClient(enabled=False)
+```
+
+An explicit option wins over the environment variable, so `enabled=True` turns tracing on even when `UNCOIL_DISABLED` is set. The variable is read when the client is created.
+
 ## Keep message content out
 
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status and the error type are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.

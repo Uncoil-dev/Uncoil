@@ -65,6 +65,7 @@ scratch/uncoil-regional/
 **/__pycache__/
 **/*.pyc
 packages/python-sdk/dist/
+packages/ts-sdk/dist/
 packages/python-sdk/src/*.egg-info/
 packages/python-sdk/src/*/egg-info/
 

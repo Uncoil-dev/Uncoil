@@ -1054,6 +1054,7 @@ export const decision = (data: Omit<SpanData, 'spanType'>) =>
 export { wrapOpenAI, wrapAnthropic, type IntegrationOptions } from "./integrations/providers";
 export { wrapGoogleGenAI } from "./integrations/google-genai";
 export { UncoilLangGraphHandler } from "./integrations/langgraph";
+export { UncoilMastraExporter } from "./integrations/mastra";
 export { uncoilMiddleware } from "./integrations/vercel-ai";
 export { traceTools } from "./integrations/tools";
 export { init, uninit } from "./integrations/auto";

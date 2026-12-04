@@ -185,6 +185,21 @@ for await (const event of stream) { /* existing handling */ }
 await graph.invoke(input, { callbacks: [new UncoilLangGraphHandler()] });
 ```
 
+For Mastra, add the exporter to the observability config. Agent runs, workflow steps, model calls and tool calls
+arrive as one trace; Mastra's internal chunk and processor spans are folded into their parent.
+
+```ts
+import { Mastra } from "@mastra/core";
+import { Observability } from "@mastra/observability";
+import { UncoilMastraExporter } from "@uncoil.dev/sdk";
+
+export const mastra = new Mastra({
+  observability: new Observability({
+    configs: { default: { serviceName: "my-app", exporters: [new UncoilMastraExporter()] } },
+  }),
+});
+```
+
 Use `UNCOIL_API_KEY` and the existing region/host configuration. Pass `{ client }` for a custom
 `UncoilClient`. Calls inside `traceAgent`/`span` inherit the current run and parent; standalone provider
 calls get a completed root, so unrelated requests never share an `unknown` run. LangGraph callbacks

@@ -52,7 +52,7 @@ export const switchFaq = [
   { q: "Does Uncoil sit in my request path?", a: "No. Uncoil receives traces after the work is done, so it cannot slow or break a model call." },
 ];
 
-const uncoilRows = {
+export const uncoilRows = {
   tracing: "Traces for agent runs, model calls and tool calls, ingested over OpenTelemetry (OTLP) or the TypeScript and Python SDKs",
   cost: "Cost, tokens and latency per run, with alerts",
   eval: "Evaluation datasets, scores and release gates in the same product",

@@ -120,6 +120,15 @@ describe("POST /api/ingest rejections", () => {
     expect(res.status).toBe(202);
   });
 
+  it("202 reports the rate-limit headroom as numbers", async () => {
+    state.quota = { allowed: true, remaining: 57, retryAfterSeconds: 33 };
+    const res = await call(JSON.stringify(span));
+    expect(res.status).toBe(202);
+    expect(Number(res.headers.get("X-RateLimit-Limit"))).toBeGreaterThan(57);
+    expect(res.headers.get("X-RateLimit-Remaining")).toBe("57");
+    expect(res.headers.get("X-RateLimit-Reset")).toBe("33");
+  });
+
   it("202 answers without waiting for the background queue", async () => {
     vi.mocked(inngest.send).mockReturnValue(new Promise(() => {}) as never);
     const res = await call(JSON.stringify(span));

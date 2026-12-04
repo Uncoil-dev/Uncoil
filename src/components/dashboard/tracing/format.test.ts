@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   chatMessages,
+  firstSuspectStep,
   compactNumber,
   contentNotRecorded,
   downloadBody,
@@ -268,4 +269,11 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("firstSuspectStep flags the earliest quiet-failure tool step", () => {
+  const step = (spanId: string, createdAt: string, extra: object = {}) => ({ spanId, spanType: "tool", createdAt, output: "ok", ...extra });
+  assert.equal(firstSuspectStep([step("a", "2026-01-01T00:00:02Z", { output: "" }), step("b", "2026-01-01T00:00:01Z", { output: "{\"a\":" })])?.spanId, "b");
+  assert.equal(firstSuspectStep([step("a", "2026-01-01T00:00:01Z", { output: "" , metadata: "{\"contentRecorded\":false}" })]), null);
+  assert.equal(firstSuspectStep([step("a", "2026-01-01T00:00:01Z", { output: "", errorType: "Timeout" }), step("b", "2026-01-01T00:00:02Z", { spanType: "llm", output: "" }), step("c", "2026-01-01T00:00:03Z", { output: "{\"a\":1}" })]), null);
 });

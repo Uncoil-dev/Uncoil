@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
+import { chatMessages, compactNumber, contentNotRecorded, downloadFile, firstSuspectStep, suspectReason, formatCost, formatDuration, formatTime, parsePayload } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
 import { copyText } from "@/lib/clipboard";
 import { escapeSearch } from "./search-escape";
@@ -167,6 +167,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   // Earliest failing step by start time.
   const firstErrorId = useMemo(() => earliestFailedId(spans ?? []), [spans]);
   const firstError = firstErrorId ? bySpanId.get(firstErrorId) : undefined;
+  // A run with no reported error can still go wrong quietly; point at the first tool step with an empty or malformed result.
+  const suspect = useMemo(() => (firstErrorId ? null : firstSuspectStep(spans ?? [])), [firstErrorId, spans]);
 
   // When a trace opens on its failing step, bring that step into view once (not on every live update).
   const scrolledToFailure = useRef(false);
@@ -262,6 +264,15 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           {firstError.errorType ? <span className="font-mono text-[#FF8A8A]">{firstError.errorType}</span> : null}
           {firstError.errorMessage ? <span className="min-w-0 flex-1 truncate text-[#E6C3C3]" title={firstError.errorMessage}>{firstError.errorMessage}</span> : <span className="flex-1" />}
           <button type="button" onClick={jumpToError} disabled={selectedId === firstErrorId} className="h-6 rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719] disabled:opacity-50">{selectedId === firstErrorId ? "Showing" : "Show failing step"}</button>
+        </div>
+      ) : null}
+
+      {suspect ? (
+        <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#4A4220] bg-[#1A1710] px-3 py-2 text-xs">
+          <span className="rounded bg-[#2E2A14] px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide text-[#F4D44D]">First suspect step</span>
+          <span className="font-medium text-[#E6E9EE]">{spanName(suspect)}</span>
+          <span className="min-w-0 flex-1 text-[#C9C08A]">{suspectReason(suspect)}</span>
+          <button type="button" onClick={() => jumpToStep(suspect.spanId)} disabled={selectedId === suspect.spanId} className="h-6 rounded-md border border-[#4A4220] px-2 text-[#F4D44D] hover:bg-[#262210] disabled:opacity-50">{selectedId === suspect.spanId ? "Showing" : "Show step"}</button>
         </div>
       ) : null}
 

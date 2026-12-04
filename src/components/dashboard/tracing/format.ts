@@ -216,3 +216,18 @@ export function emptyTracesState({ filtered, range, rangeLabel, custom }: { filt
   if (range === "90d") return { kind: "setup" };
   return { kind: "range", title: `No traces in the ${rangeLabel.toLowerCase()}` };
 }
+
+/** Why a step that reported no error still looks wrong, or null when it looks fine. */
+export function suspectReason(span: { spanType: string; errorType?: string; output?: string; metadata?: string }): "empty output" | "invalid JSON output" | null {
+  const kind = stepKind(span.spanType);
+  if ((kind !== "tool" && kind !== "retrieval") || span.errorType || span.spanType === "error" || contentNotRecorded(span.metadata)) return null;
+  const output = (span.output ?? "").trim();
+  if (!output) return "empty output";
+  if (!/^[[{]/.test(output)) return null;
+  try { JSON.parse(output); return null; } catch { return "invalid JSON output"; }
+}
+
+/** The earliest tool step whose output looks broken without an error being reported. */
+export function firstSuspectStep<T extends { spanId: string; spanType: string; createdAt: string; errorType?: string; output?: string; metadata?: string }>(spans: T[]): T | null {
+  return spans.filter((span) => suspectReason(span)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))[0] ?? null;
+}

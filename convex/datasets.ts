@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 
 const MAX_ITEMS_SHOWN = 500;
 const MAX_TEXT = 20_000;
@@ -16,9 +17,7 @@ function canAccess(project: Doc<"projects">, identity: { subject: string; tokenI
 function canAccessDataset(dataset: Doc<"datasets">, identity: { subject: string }) {
   return dataset.access !== "restricted" || dataset.createdBy === identity.subject || Boolean(dataset.allowedUserIds?.includes(identity.subject));
 }
-// Convex's generated context types are shared with the legacy dataset functions.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function requireDatasetItem(ctx: any, projectId: any, itemId: any) {
+async function requireDatasetItem(ctx: QueryCtx | MutationCtx, projectId: Id<"projects">, itemId: Id<"datasetItems">) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Unauthorized");
   const project = await ctx.db.get(projectId);

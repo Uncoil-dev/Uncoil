@@ -326,6 +326,23 @@ def test_templates_are_valid_python():
         py_compile.compile(str(file), doraise=True)
 
 
+def test_templates_import_only_names_the_package_exports():
+    import ast
+    import pathlib
+    import uncoil
+    folder = pathlib.Path(__file__).resolve().parent.parent / "templates"
+    problems = []
+    for file in sorted(folder.glob("*.py")):
+        tree = ast.parse(file.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] == "uncoil":
+                problems += [f"{file.name}: from {node.module} import {a.name}" for a in node.names if not hasattr(uncoil, a.name)]
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "uncoil":
+                if not hasattr(uncoil, node.attr):
+                    problems.append(f"{file.name}: uncoil.{node.attr}")
+    assert not problems, problems
+
+
 def test_templates_are_listed_in_the_readme():
     import pathlib
     folder = pathlib.Path(__file__).resolve().parent.parent / "templates"

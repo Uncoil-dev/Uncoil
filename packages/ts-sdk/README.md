@@ -260,7 +260,19 @@ const uncoil = new UncoilClient({
 });
 ```
 
-### Keep message content out
+### Turn tracing off
+
+Set `UNCOIL_DISABLED=1` (also `true`, `yes` or `on`, any case) in staging, unit tests or CI to make the client a no-op. Your code still runs, but nothing is sent to Uncoil and no warnings are printed, even without an API key. Any other value, or no value, leaves tracing on.
+
+```ts
+import { UncoilClient } from "@uncoil.dev/sdk";
+
+const client = new UncoilClient({ enabled: false });
+```
+
+An explicit option wins over the environment variable, so `enabled: true` turns tracing on even when `UNCOIL_DISABLED` is set. The variable is read when the client is created.
+
+## Keep message content out
 
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status and the error type are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
@@ -331,4 +343,4 @@ Not seeing traces? One command checks your key, region and network, then sends a
 npx @uncoil.dev/sdk doctor
 ```
 
-It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. You can also call `runDoctor()` from code. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. When the key's project is known, the report links straight to the test trace in your dashboard (`traceUrl` in `--json` output).
+It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. You can also call `runDoctor()` from code. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. When the key's project is known, the report links straight to the test trace in your dashboard (`traceUrl` in `--json` output). The text report ends with a link to the troubleshooting guide for traces that do not appear.

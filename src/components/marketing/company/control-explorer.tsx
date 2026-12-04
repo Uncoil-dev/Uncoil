@@ -28,18 +28,18 @@ export function ControlExplorer({ controls }: { controls: readonly Control[] }) 
               aria-selected={on}
               aria-controls="control-panel"
               onClick={() => setActive(i)}
-              className={`flex min-w-[200px] items-center gap-4 border px-4 py-4 text-left font-mono text-[11px] uppercase tracking-[0.12em] transition-colors lg:min-w-0 ${
-                on ? "border-[#f4d44d] bg-[#f4d44d] text-black" : "border-white/15 bg-[#111] text-white/75 hover:border-white/40"
+              className={`flex min-w-[200px] items-center gap-4 border-2 border-[#eceae3] px-4 py-4 text-left font-mono text-[11px] uppercase tracking-[0.12em] transition-colors lg:min-w-0 ${
+                on ? "bg-[#f4d44d] text-black" : "text-[#eceae3] hover:bg-[#eceae3] hover:text-black"
               }`}
             >
-              <span className={`font-pixel text-2xl leading-none ${on ? "text-black" : "text-[#f4d44d]"}`}>0{i + 1}</span>
+              <span className={`font-pixel text-2xl leading-none ${"text-current"}`}>0{i + 1}</span>
               <TabIcon className="size-4 shrink-0" aria-hidden="true" />
               {c.title}
             </button>
           );
         })}
       </div>
-      <div role="tabpanel" id="control-panel" aria-labelledby={`control-tab-${active}`} className="relative min-h-[420px] overflow-hidden border border-white/15 bg-[#111] p-7 md:p-10">
+      <div role="tabpanel" id="control-panel" aria-labelledby={`control-tab-${active}`} className="relative min-h-[420px] overflow-hidden border-2 border-[#eceae3] bg-[#090909] p-7 shadow-[8px_8px_0_0_#eceae3] md:p-10">
         <AnimatePresence mode="wait">
           <motion.div
             key={current.title}
@@ -51,7 +51,7 @@ export function ControlExplorer({ controls }: { controls: readonly Control[] }) 
             <Icon className="size-10 text-[#f4d44d]" strokeWidth={1.2} aria-hidden="true" />
             <h3 className="mt-8 font-pixel text-5xl leading-none tracking-[-0.06em] md:text-6xl">{current.title}</h3>
             <p className="mt-5 max-w-2xl text-lg leading-8 text-white/80">{current.summary}</p>
-            <ul className="mt-8 divide-y divide-white/15 border-y border-white/15">
+            <ul className="mt-8 divide-y-2 divide-[#eceae3]/25 border-y-2 border-[#eceae3]/25">
               {current.items.map((item) => (
                 <li key={item} className="flex gap-4 py-4 text-sm leading-6 text-white/65">
                   <span className="mt-2 size-2 shrink-0 bg-[#f4d44d]" aria-hidden="true" />

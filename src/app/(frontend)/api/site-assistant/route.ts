@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ASSISTANT_SYSTEM_PROMPT, fallbackAssistantAnswer, getAssistantContext, redactAssistantText, type AssistantCitation } from "@/lib/site-assistant";
+import { ASSISTANT_SYSTEM_PROMPT, fallbackAssistantAnswer, getAssistantContext, type AssistantCitation } from "@/lib/site-assistant";
 import { completeWithFallback } from "@/lib/llm-chain";
 import { consumeRateLimit } from "@/lib/redis-cache";
 
@@ -13,17 +13,6 @@ function configuredLimit(name: string, fallback: number, minimum: number, maximu
 
 function allowedCitation(href: string) {
   return href.startsWith("/") && !href.startsWith("//") && !href.includes("javascript:");
-}
-
-async function traceAssistant(payload: Record<string, unknown>) {
-  const endpoint = (process.env.UNCOIL_INTERNAL_INGEST_URL ?? process.env.TRACIFY_INTERNAL_INGEST_URL);
-  const apiKey = (process.env.UNCOIL_INTERNAL_API_KEY ?? process.env.TRACIFY_INTERNAL_API_KEY);
-  if (!endpoint || !apiKey) return;
-  try {
-    await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ ...payload, input: redactAssistantText(String(payload.input ?? "")), output: redactAssistantText(String(payload.output ?? "")), spanType: "llm", createdAt: new Date().toISOString() }), signal: AbortSignal.timeout(1500) });
-  } catch {
-    // Observability must never make the public assistant unavailable.
-  }
 }
 
 export async function POST(request: NextRequest) {
@@ -54,13 +43,11 @@ export async function POST(request: NextRequest) {
 
   const context = getAssistantContext(message);
   const fallback = fallbackAssistantAnswer(message);
-  const startedAt = performance.now();
   let answer = fallback.answer;
   let citations: AssistantCitation[] = fallback.citations;
   const openaiKey = (process.env.UNCOIL_ASSISTANT_OPENAI_API_KEY ?? process.env.TRACIFY_ASSISTANT_OPENAI_API_KEY) || process.env.OPENAI_API_KEY || "";
   // Low reasoning still spends tokens thinking, so the cap needs headroom or the answer comes back empty.
   const maxCompletionTokens = configuredLimit("UNCOIL_ASSISTANT_MAX_COMPLETION_TOKENS", 800, 200, 1500);
-  let provider = "fallback";
 
   if (openaiKey) {
     const result = await completeWithFallback(
@@ -71,7 +58,6 @@ export async function POST(request: NextRequest) {
     );
     if (result.text) {
       answer = result.text;
-      provider = result.provider ?? provider;
       citations = fallback.offTopic ? [] : context.map((entry) => ({ title: entry.title, href: entry.href }));
     } else if (result.failures.some((failure) => failure === "rate" || failure === "quota")) {
       answer = "I'm a bit busy right now. Give me a minute and ask again, or the docs will have it in the meantime.";
@@ -81,6 +67,5 @@ export async function POST(request: NextRequest) {
 
   const safeCitations = citations.filter((citation) => allowedCitation(citation.href)).slice(0, 4);
   const conversationId = typeof body?.conversationId === "string" && body.conversationId.length < 100 ? body.conversationId : crypto.randomUUID();
-  void traceAssistant({ input: message, output: answer, pagePath: typeof body?.pagePath === "string" ? body.pagePath : "/", conversationId, latencyMs: Math.round(performance.now() - startedAt), provider });
   return NextResponse.json({ answer, citations: safeCitations, conversationId });
 }

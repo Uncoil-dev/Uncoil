@@ -228,9 +228,21 @@ const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMid
 const tools = traceTools({ searchDocs, sendEmail });   // any functions or { execute } tool objects
 ```
 
-`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic` and `new UncoilLangGraphHandler` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
+`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic`, `wrapGoogleGenAI` and `new UncoilLangGraphHandler` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
 
-OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before. Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/ts-sdk/templates).
+OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before.
+
+For the Google Gen AI SDK (`@google/genai`), wrap the client once. `models.generateContent` and `models.generateContentStream` are then traced with model, input, output, latency, tokens (reasoning tokens count as output), tool calls and errors, and everything else on the client is untouched. `init()` does not patch it, so there is no double recording:
+
+```ts
+import { GoogleGenAI } from "@google/genai";
+import { wrapGoogleGenAI } from "@uncoil.dev/sdk";
+
+const ai = wrapGoogleGenAI(new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }));
+const reply = await ai.models.generateContent({ model: "gemini-2.5-flash", contents: "Hello" });
+```
+
+Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/ts-sdk/templates).
 
 ## Sampling, redaction and clearer errors
 

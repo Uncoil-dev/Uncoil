@@ -124,6 +124,12 @@ export function contentNotRecorded(metadata: string | object | null | undefined)
   return typeof parsed === "object" && parsed !== null && (parsed as { contentRecorded?: unknown }).contentRecorded === false;
 }
 
+/** Characters the SDK cut from a payload (it appends "… [truncated N chars]"), or null when the payload is complete. */
+export function truncatedChars(raw: string | null | undefined): number | null {
+  const match = raw ? /… \[truncated (\d+) chars\]\s*$/.exec(raw) : null;
+  return match ? Number(match[1]) : null;
+}
+
 export function parsePayload(raw: string | null | undefined): unknown {
   if (raw === null || raw === undefined || raw.trim() === "") return "";
   try {

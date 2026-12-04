@@ -16,6 +16,7 @@ import {
   previewText,
   relativeTime,
   stepRowLabel,
+  truncatedChars,
   stepKind,
   toCsv,
   runsToCsv,
@@ -268,4 +269,11 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("truncatedChars reads the omitted character count from the SDK truncation suffix", () => {
+  assert.equal(truncatedChars(`{"text":"abc… [truncated 1234 chars]`), 1234);
+  assert.equal(truncatedChars("abc… [truncated 5 chars]\n"), 5);
+  assert.equal(truncatedChars('{"note":"[truncated 9 chars] in the middle"}'), null);
+  assert.equal(truncatedChars(undefined), null);
 });

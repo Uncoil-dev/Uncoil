@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
+import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, truncatedChars } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
 import { copyText } from "@/lib/clipboard";
 import { escapeSearch } from "./search-escape";
@@ -413,11 +413,15 @@ function Payload({ title, value, raw, notRecorded }: { title: string; value?: st
   const [copied, setCopied] = useState(false);
   const parsed = parsePayload(value);
   const messages = raw ? null : chatMessages(parsed);
+  const cut = truncatedChars(value);
   const empty = parsed === "" || parsed === null || (typeof parsed === "object" && parsed !== null && !Object.keys(parsed).length);
   return (
     <section>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h4 className="text-xs font-medium uppercase tracking-wide text-[#8B93A1]">{title}</h4>
+        <h4 className="text-xs font-medium uppercase tracking-wide text-[#8B93A1]">
+          {title}
+          {cut !== null ? <span title="The SDK shortened this payload before sending it; the full text was not stored." className="ml-2 rounded border border-[#3A3420] px-1.5 py-0.5 font-mono text-[10px] normal-case tracking-normal text-[#F4D44D]">Truncated by SDK ({cut.toLocaleString("en-US")} chars cut)</span> : null}
+        </h4>
         {!empty ? <button type="button" onClick={() => void copyWithFlag(typeof parsed === "string" ? parsed : JSON.stringify(parsed, null, 2), setCopied)} className="text-xs text-[#8B93A1] hover:text-white" aria-label={`Copy ${title.toLowerCase()}`}>{copied ? "Copied" : "Copy"}</button> : null}
       </div>
       {empty ? <p className="text-sm text-[#4A5260]">{notRecorded ? "Content not recorded" : "Nothing recorded"}</p> : messages ? (

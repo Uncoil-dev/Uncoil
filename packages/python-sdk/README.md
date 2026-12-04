@@ -108,6 +108,25 @@ message. Concurrent runs (threads or asyncio tasks) stay in separate traces. Inp
 secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
 avoid sending anything else you would not want stored.
 
+### Stop runaway loops
+
+Pass `max_steps` to `trace_agent` to cap how many steps one run may start (nested steps count). When the next
+step would go over, the SDK records a `loop_aborted` step with the reason, then raises `uncoil.StepLimitError`,
+which fails the run so the trace shows why it stopped. It is off unless you set it.
+
+```python
+@uncoil.trace_agent(max_steps=50)
+def agent():
+    while True:
+        with uncoil.span("think"):
+            call_model()
+
+try:
+    agent()
+except uncoil.StepLimitError:
+    pass
+```
+
 ## Features
 
 - **@trace_agent Decorator:** Automatically captures run lifecycle and errors.

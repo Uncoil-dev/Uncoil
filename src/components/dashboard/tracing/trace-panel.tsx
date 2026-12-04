@@ -6,6 +6,7 @@ import { slowestStep } from "@/lib/trace-critical-path";
 import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
 import { copyText } from "@/lib/clipboard";
+import { spansToJsonl } from "@/lib/trace-jsonl";
 import { escapeSearch } from "./search-escape";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
@@ -208,6 +209,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     downloadFile(`trace-${runId.replace(/[^\w.-]+/g, "_").slice(0, 80)}.json`, body, "application/json");
   }
 
+  function downloadJsonl() {
+    downloadFile(`trace-${runId.replace(/[^\w.-]+/g, "_").slice(0, 80)}.jsonl`, spansToJsonl(runId, spans ?? []), "application/x-ndjson");
+  }
+
   function toggle(id: string) {
     setCollapsed((current) => {
       const next = new Set(current);
@@ -230,6 +235,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           </>
         )}
         <button type="button" onClick={downloadJson} disabled={!spans?.length} aria-label="Download trace as JSON" className={`${toolButton} disabled:opacity-40`}>JSON</button>
+        <button type="button" onClick={downloadJsonl} disabled={!spans?.length} aria-label="Download trace as JSON Lines" className={`${toolButton} disabled:opacity-40`}>JSONL</button>
         <button type="button" aria-label="Previous trace" onClick={() => onStep(-1)} disabled={!hasPrev} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↑</button>
         <button type="button" aria-label="Next trace" onClick={() => onStep(1)} disabled={!hasNext} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↓</button>
         <button type="button" aria-label="Close trace" onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded-md border border-[#262C35] hover:border-[#4A5260]">

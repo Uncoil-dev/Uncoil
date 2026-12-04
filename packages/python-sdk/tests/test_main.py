@@ -182,3 +182,30 @@ def test_host_without_a_server_name_is_rejected_showing_what_was_typed():
             uncoil.UncoilClient(api_key="uncoil_sk_live_test", host=host)
         assert raised.value.code == "bad_host"
         assert f"The host {host!r} is not a valid web address." in str(raised.value)
+
+
+def test_open_builds_run_runs_list_and_root_addresses():
+    from uncoil.open_command import dashboard_url
+
+    env = {"UNCOIL_PROJECT_ID": "p 1", "UNCOIL_HOST": "https://example.test/"}
+    assert dashboard_url(run_id="r/1", env=env) == "https://example.test/dashboard/p%201/runs/r%2F1"
+    assert dashboard_url(env=env) == "https://example.test/dashboard/p%201/runs"
+    assert dashboard_url(region="us", env={}) == "https://us.cloud.uncoil.dev/dashboard"
+
+
+def test_open_prints_without_launching_and_launches_otherwise(monkeypatch, capsys):
+    import uncoil.open_command as open_module
+
+    opened = []
+    monkeypatch.setattr(open_module.webbrowser, "open", lambda url: opened.append(url))
+    monkeypatch.setenv("UNCOIL_PROJECT_ID", "p1")
+    monkeypatch.delenv("UNCOIL_HOST", raising=False)
+    monkeypatch.delenv("TRACIFY_HOST", raising=False)
+    monkeypatch.delenv("UNCOIL_REGION", raising=False)
+    monkeypatch.delenv("TRACIFY_REGION", raising=False)
+    monkeypatch.chdir("/")
+    assert run_module(monkeypatch, "open", "--print") == 0
+    assert capsys.readouterr().out.strip() == "https://eu.cloud.uncoil.dev/dashboard/p1/runs"
+    assert opened == []
+    assert run_module(monkeypatch, "open", "r1") == 0
+    assert opened == ["https://eu.cloud.uncoil.dev/dashboard/p1/runs/r1"]

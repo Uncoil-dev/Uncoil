@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
+import { agentPrefixedName, chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
 import { copyText } from "@/lib/clipboard";
 import { escapeSearch } from "./search-escape";
@@ -46,7 +46,7 @@ function earliestFailedId(list: Span[]) {
 }
 
 function spanName(span: Span) {
-  return span.toolName || span.modelId || span.traceName || span.spanType || "span";
+  return agentPrefixedName(span.toolName || span.modelId || span.traceName || span.spanType || "span", span.spanType, span.metadata);
 }
 
 /** Copies text and flags success for a moment; a blocked clipboard leaves the flag untouched. */

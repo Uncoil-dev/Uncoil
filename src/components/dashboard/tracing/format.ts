@@ -9,6 +9,19 @@ export function formatDuration(ms: number | null | undefined) {
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
+/** Output tokens per second, or null when either input is missing or not positive. */
+export function tokensPerSecond(outputTokens: number | null | undefined, durationMs: number | null | undefined): number | null {
+  const tokens = Number(outputTokens ?? 0);
+  const ms = Number(durationMs ?? 0);
+  if (!Number.isFinite(tokens) || !Number.isFinite(ms) || tokens <= 0 || ms <= 0) return null;
+  return tokens / (ms / 1000);
+}
+
+export function formatTokensPerSecond(rate: number | null): string {
+  if (rate === null) return "";
+  return `${rate >= 100 ? Math.round(rate) : rate.toFixed(1)} tok/s`;
+}
+
 export function formatCost(usd: number | null | undefined) {
   const value = Number(usd ?? 0);
   if (!value) return "$0";

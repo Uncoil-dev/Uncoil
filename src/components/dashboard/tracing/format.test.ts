@@ -5,6 +5,8 @@ import {
   chatMessages,
   compactNumber,
   contentNotRecorded,
+  formatTokensPerSecond,
+  tokensPerSecond,
   downloadBody,
   emptyTracesState,
   listPaging,
@@ -268,4 +270,14 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("tokensPerSecond handles zero duration and missing tokens", () => {
+  assert.equal(tokensPerSecond(100, 2000), 50);
+  assert.equal(tokensPerSecond(100, 0), null);
+  assert.equal(tokensPerSecond(undefined, 500), null);
+  assert.equal(tokensPerSecond(0, 500), null);
+  assert.equal(formatTokensPerSecond(50), "50.0 tok/s");
+  assert.equal(formatTokensPerSecond(250.4), "250 tok/s");
+  assert.equal(formatTokensPerSecond(null), "");
 });

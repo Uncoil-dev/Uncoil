@@ -19,15 +19,17 @@ type Props = {
   flagAt?: number;
   stars?: number;
   relief?: number;
+  /** Draw once and hold: no walking robot, no twinkling sky. */
+  still?: boolean;
 };
 
 /**
  * A strip of the homepage's world on the same pixel grid: night sky, two ridges, pines and the
  * stepping-stone path. The robot walks the path and the stones it has crossed turn yellow.
  */
-export function TrailScene({ className = "", target, loop = false, morning = false, robot = true, flagAt, stars = 60, relief = 0.55 }: Props) {
+export function TrailScene({ className = "", target, loop = false, morning = false, robot = true, flagAt, stars = 60, relief = 0.55, still = false }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const calm = useCalm();
+  const calm = useCalm() || still;
   const pos = useRef<number | null>(null);
   const last = useRef(0);
 

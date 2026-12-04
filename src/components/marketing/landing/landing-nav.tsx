@@ -13,6 +13,7 @@ import { NAV_MENUS, NAV_PRICING } from "./nav-links";
 import { PhoneMenu } from "@/components/marketing/chrome/phone-menu";
 import { buildTrace, findHere } from "./phone-menu/trace";
 import { MenuPanel } from "@/components/marketing/chrome/menu-panel";
+import { useNavMotion } from "@/components/marketing/chrome/nav-motion";
 import s from "./landing-nav.module.css";
 
 const menus = NAV_MENUS;
@@ -69,6 +70,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
   const { data: session } = authClient.useSession();
   const pathname = usePathname();
   const calm = useReducedMotion();
+  const motionSet = useNavMotion();
   const cell = useCell();
   const opener = useRef<HTMLButtonElement>(null);
   const header = useRef<HTMLElement>(null);
@@ -297,14 +299,14 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
                 role="region"
                 aria-label={`${active} menu`}
                 onKeyDown={onPanelKey}
-                initial={calm ? false : { clipPath: "inset(0 0 100% 0)" }}
-                animate={{ clipPath: "inset(0 0 0% 0)" }}
-                exit={calm ? { opacity: 0, transition: { duration: 0 } } : { clipPath: "inset(0 0 100% 0)", transition: { duration: 0.2, ease: [0.4, 0, 1, 1] } }}
-                transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+                initial={calm ? false : motionSet.enter.initial}
+                animate={motionSet.enter.animate}
+                exit={calm ? { opacity: 0, transition: { duration: 0 } } : motionSet.enter.exit}
+                transition={motionSet.enter.transition}
                 className="absolute inset-x-0 top-full hidden bg-[#090909] text-[#eceae3] lg:block"
               >
-                <motion.div key={active} initial={calm ? false : { opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}>
-                  <MenuPanel name={active} menu={menu} onPick={() => open(null)} />
+                <motion.div key={active} initial={calm || !motionSet.swap ? false : { opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}>
+                  <MenuPanel name={active} menu={menu} onPick={() => open(null)} walk={motionSet.walk} hover={motionSet.hover} />
                 </motion.div>
               </motion.div>
             )}
@@ -313,7 +315,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
       </motion.header>
 
       {/* The page dims while a menu is open, so the menu and the page are easy to tell apart. */}
-      <div className={`pointer-events-none fixed inset-0 z-40 hidden bg-[#090909]/70 transition-opacity duration-300 motion-reduce:transition-none lg:block ${active ? "opacity-100" : "opacity-0"}`} aria-hidden="true" />
+      <div className={`pointer-events-none fixed inset-0 z-40 hidden bg-[#090909]/70 transition-opacity motion-reduce:transition-none lg:block ${active ? "opacity-100" : "opacity-0"}`} style={{ transitionDuration: `${motionSet.dim}ms` }} aria-hidden="true" />
 
       <AnimatePresence>{mobile && <PhoneMenu key="phone-menu" currentPath={pathname} signedIn={!!session} onClose={closeMobile} />}</AnimatePresence>
     </>

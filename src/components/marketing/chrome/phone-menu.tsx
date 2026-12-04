@@ -12,6 +12,7 @@ import { buildTrace, findHere } from "@/components/marketing/landing/phone-menu/
 import { SETUP_PROMPT } from "@/components/marketing/landing/setup-prompt";
 import { MenuEdge, PageIcon } from "./page-icon";
 import { TrailScene } from "./trail-scene";
+import { useNavMotion } from "./nav-motion";
 
 const { sections: SECTIONS } = buildTrace();
 const MENUS = Object.entries(NAV_MENUS);
@@ -36,6 +37,7 @@ function Fold({ open }: { open: boolean }) {
 export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: string; signedIn: boolean; onClose: () => void }) {
   const here = findHere(SECTIONS, currentPath);
   const calm = useReducedMotion();
+  const motionSet = useNavMotion();
   const [open, setOpen] = useState<number | null>(here && here.section < MENUS.length ? here.section : 0);
   const [copy, setCopy] = useState<"idle" | "copied" | "blocked">("idle");
   const root = useRef<HTMLDivElement>(null);
@@ -104,10 +106,10 @@ export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: str
       role="dialog"
       aria-modal="true"
       aria-label="Menu"
-      initial={calm ? false : { clipPath: "inset(0 0 100% 0)" }}
-      animate={{ clipPath: "inset(0 0 0% 0)" }}
-      exit={calm ? { opacity: 0, transition: { duration: 0 } } : { clipPath: "inset(0 0 100% 0)", transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } }}
-      transition={{ duration: 0.38, ease: EASE }}
+      initial={calm ? false : motionSet.enter.initial}
+      animate={motionSet.enter.animate}
+      exit={calm ? { opacity: 0, transition: { duration: 0 } } : motionSet.enter.exit}
+      transition={motionSet.enter.transition}
       className="fixed inset-0 z-[80] flex flex-col bg-[#090909] text-[#eceae3]"
     >
       <div className="flex h-16 shrink-0 items-center justify-between pl-5 pr-2">
@@ -146,7 +148,7 @@ export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: str
                       initial={calm ? false : { height: 0 }}
                       animate={{ height: "auto" }}
                       exit={calm ? { height: 0, transition: { duration: 0 } } : { height: 0 }}
-                      transition={{ duration: 0.3, ease: EASE }}
+                      transition={{ duration: motionSet.fold, ease: EASE }}
                       className="overflow-hidden"
                     >
                       {menu.links.map(([title, body, href], i) => {
@@ -190,7 +192,7 @@ export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: str
         </ul>
       </nav>
 
-      <TrailScene loop className="h-[72px] shrink-0 [@media(max-height:620px)]:hidden" />
+      <TrailScene loop={motionSet.walk} still={!motionSet.walk} className="h-[72px] shrink-0 [@media(max-height:620px)]:hidden" />
 
       <div className="grid shrink-0 gap-3 border-t-2 border-[#eceae3] bg-[#090909] p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
         {copy === "blocked" && (

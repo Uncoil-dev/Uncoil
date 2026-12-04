@@ -8,7 +8,6 @@ import { MenuPanel } from "./menu-panel";
 import { spreadFrom } from "./logo-form";
 import { ICON_SIZE, MENU_ICONS, iconFor } from "./page-icons";
 import { PhoneMenu } from "./phone-menu";
-import { PhoneAll } from "./phone-menu-options";
 import { SiteFooter } from "./site-footer";
 
 describe("site footer", () => {
@@ -103,14 +102,12 @@ describe("phone menu", () => {
     for (const [, , href] of NAV_MENUS.Developers.links) expect(html).toContain(`href="${href}"`);
     expect(html).toMatch(/aria-current="page"[^>]*href="\/docs\/python"|href="\/docs\/python"[^>]*aria-current="page"/);
     expect(html).not.toContain(`href="${NAV_MENUS.Company.links[0][2]}"`);
-    expect(html).toContain('href="/pricing"');
   });
-});
 
-describe("phone menu, all at once", () => {
-  it("lists every page of every section in one scroll and marks the current one", () => {
-    const html = renderToStaticMarkup(createElement(PhoneAll, { here: { section: 2, link: 0 }, onClose: () => {} }));
-    for (const menu of Object.values(NAV_MENUS)) for (const [, , href] of menu.links) expect(html).toContain(`href="${href}"`);
-    expect(html).toMatch(new RegExp(`aria-current="page"[^>]*href="${NAV_MENUS.Developers.links[0][2]}"|href="${NAV_MENUS.Developers.links[0][2]}"[^>]*aria-current="page"`));
+  it("starts on the list of sections and Pricing away from any section page", () => {
+    const html = renderToStaticMarkup(createElement(PhoneMenu, { currentPath: "/", signedIn: false, onClose: () => {} }));
+    for (const name of Object.keys(NAV_MENUS)) expect(html).toContain(`>${name}</span>`);
+    expect(html).toContain('href="/pricing"');
+    expect(html).not.toContain(`href="${NAV_MENUS.Product.links[0][2]}"`);
   });
 });

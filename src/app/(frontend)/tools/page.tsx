@@ -2,9 +2,9 @@ import { appHref } from "@/lib/app-links";
 import { breadcrumbJsonLd, jsonLdString, pageMetadata, SITE_URL } from "@/lib/seo";
 import { PageHeader } from "@/components/marketing/page-header";
 import { WorkbenchScene } from "@/components/marketing/directory/scenes";
-import { ClosingBand, CreamBand, Eyebrow, HeaderAction, SectionTitle } from "@/components/marketing/company/blocks";
+import { HeaderAction } from "@/components/marketing/company/blocks";
 import { NewsletterPanel } from "@/components/marketing/newsletter-panel";
-import { ToolBench } from "@/components/marketing/company/tool-bench";
+import { CheckVersusTrack, PasteSafety, ToolFinder } from "@/components/marketing/tools/tools-hub";
 import { toolPath, tools } from "@/lib/tools/registry";
 
 const path = "/tools";
@@ -32,17 +32,12 @@ export default function ToolsIndex() {
         <HeaderAction href="#tools">Pick a tool</HeaderAction>
         <HeaderAction href={appHref("/sign-up")} kind="secondary">Track your agent with Uncoil</HeaderAction>
       </PageHeader>
-      <CreamBand id="tools">
-        <Eyebrow dark={false}>{tools.length} free tools / no sign-up</Eyebrow>
-        <SectionTitle>Pick up a tool.</SectionTitle>
-        <div className="mt-8"><ToolBench /></div>
-        <div className="mx-auto max-w-[1320px]"><NewsletterPanel source="tools-index" heading="Get new tools and cost guides when they land." /></div>
-      </CreamBand>
-      <ClosingBand
-        title="Checking once is good. Tracking always is better."
-        body="Uncoil records every run, so cost, speed and failures are always one click away."
-        actions={[{ href: appHref("/sign-up"), label: "Track this automatically with Uncoil", primary: true }, { href: "/docs/quickstart", label: "Read the quickstart" }]}
-      />
+      <ToolFinder />
+      <PasteSafety />
+      <CheckVersusTrack />
+      <div className="bg-[#090909] px-5 pb-16 text-[#eceae3] md:px-10">
+        <div className="mx-auto max-w-[1280px]"><NewsletterPanel source="tools-index" heading="Get new tools and cost guides when they land." /></div>
+      </div>
     </div>
   );
 }

@@ -544,8 +544,13 @@ export async function POST(request: NextRequest) {
     });
   }
 
+  // OTLP exporters read partialSuccess to log spans the server did not take.
+  const partialSuccess = failed > 0
+    ? { rejectedSpans: failed, errorMessage: `${failed} span${failed === 1 ? "" : "s"} could not be queued. Retry them later.` }
+    : undefined;
+
   return Response.json(
-    { ok: true, accepted: enqueued.length, failed },
+    { ok: true, accepted: enqueued.length, failed, ...(partialSuccess ? { partialSuccess } : {}) },
     { status: 202, headers: { "X-RateLimit-Remaining": String(quota.remaining) } },
   );
 }

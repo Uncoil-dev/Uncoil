@@ -18,16 +18,15 @@ function canAccessDataset(dataset: Doc<"datasets">, identity: Identity) {
   return dataset.access !== "restricted" || dataset.createdBy === identity.subject || Boolean(dataset.allowedUserIds?.includes(identity.subject));
 }
 
-// Convex's generated context is intentionally generic here because this helper is shared by a query and mutation.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function readSuiteGate(ctx: any, projectId: Id<"projects">, suiteId: Id<"evaluationSuites">, jobId: Id<"evaluationJobs">) {
+// Read-only, so both a query and a mutation context satisfy it.
+async function readSuiteGate(ctx: QueryCtx, projectId: Id<"projects">, suiteId: Id<"evaluationSuites">, jobId: Id<"evaluationJobs">) {
   const suite = await ctx.db.get(suiteId);
   const job = await ctx.db.get(jobId);
   if (!suite || suite.projectId !== projectId || !job || job.projectId !== projectId || job.suiteId !== suiteId) throw new Error("Regression suite or job not found");
-  const results = await ctx.db.query("evaluationResults").withIndex("by_jobId", (q: unknown) => (q as { eq: (field: string, value: unknown) => unknown }).eq("jobId", jobId)).collect();
-  const completed = results.filter((result: { status: string }) => result.status !== "skipped");
-  const passed = completed.filter((result: { status: string }) => result.status === "passed").length;
-  const numeric = completed.map((result: { value: unknown }) => typeof result.value === "number" ? result.value : null).filter((value: number | null): value is number => value !== null);
+  const results = await ctx.db.query("evaluationResults").withIndex("by_jobId", (q) => q.eq("jobId", jobId)).collect();
+  const completed = results.filter((result) => result.status !== "skipped");
+  const passed = completed.filter((result) => result.status === "passed").length;
+  const numeric = completed.map((result) => typeof result.value === "number" ? result.value : null).filter((value: number | null): value is number => value !== null);
   const passRate = completed.length ? passed / completed.length : 0;
   const averageScore = numeric.length ? numeric.reduce((sum: number, value: number) => sum + value, 0) / numeric.length : null;
   const regressionRate = completed.length ? (completed.length - passed) / completed.length : 1;

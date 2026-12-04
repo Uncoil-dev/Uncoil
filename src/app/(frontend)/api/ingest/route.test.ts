@@ -118,6 +118,7 @@ describe("POST /api/ingest rejections", () => {
   it("202 accepts a valid span", async () => {
     const res = await call(JSON.stringify(span));
     expect(res.status).toBe(202);
+    expect(res.headers.get("X-Request-Id")).toBeTruthy();
   });
 
   it("202 answers without waiting for the background queue", async () => {
@@ -145,5 +146,17 @@ describe("POST /api/ingest rejections", () => {
     await call(JSON.stringify(span));
     await Promise.all(state.afterResponse.map((task) => task()));
     expect(inngest.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends X-Request-Id on errors and echoes a sane incoming id", async () => {
+    const generated = await call(JSON.stringify(span), {});
+    expect(generated.status).toBe(401);
+    expect(generated.headers.get("X-Request-Id")).toMatch(/^[0-9a-f-]{36}$/);
+
+    const echoed = await call(JSON.stringify(span), { authorization: `Bearer ${KEY}`, "x-request-id": "req_abc-123" });
+    expect(echoed.headers.get("X-Request-Id")).toBe("req_abc-123");
+
+    const junk = await call(JSON.stringify(span), { authorization: `Bearer ${KEY}`, "x-request-id": "<script>bad id</script>" });
+    expect(junk.headers.get("X-Request-Id")).toMatch(/^[0-9a-f-]{36}$/);
   });
 });

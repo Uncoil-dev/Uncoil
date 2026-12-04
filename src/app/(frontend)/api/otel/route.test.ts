@@ -155,17 +155,90 @@ test("gen_ai.response.model names the model when no request model is sent, and t
   assert.deepEqual(g.__sent.slice(0, 2).map((event) => event.data.modelId), ["gpt-4o-2024-08-06", "gpt-4o"]);
 });
 
-test("a protobuf body is answered with 415 and the JSON protocol hint", async () => {
-  const request = new Request("https://uncoil.test/api/otel", {
-    method: "POST",
-    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/x-protobuf" },
-    body: new Uint8Array([0x0a, 0x02, 0x08, 0x01]),
-  });
-  const response = await POST(request as never);
+// A minimal protobuf encoder, written from the OTLP .proto field numbers, builds real wire bytes.
+const pbVarint = (n: bigint | number) => {
+  let v = BigInt.asUintN(64, BigInt(n));
+  const out: number[] = [];
+  while (v > BigInt(0x7f)) { out.push(Number(v & BigInt(0x7f)) | 0x80); v >>= BigInt(7); }
+  out.push(Number(v));
+  return out;
+};
+const pbLen = (field: number, bytes: number[] | Uint8Array) => [...pbVarint((field << 3) | 2), ...pbVarint(bytes.length), ...bytes];
+const pbStr = (field: number, value: string) => pbLen(field, new TextEncoder().encode(value));
+const pbInt = (field: number, value: bigint | number) => [...pbVarint(field << 3), ...pbVarint(value)];
+const pbFixed64 = (field: number, value: bigint) => {
+  const bytes = new Uint8Array(8);
+  new DataView(bytes.buffer).setBigUint64(0, value, true);
+  return [...pbVarint((field << 3) | 1), ...bytes];
+};
+const pbDouble = (field: number, value: number) => {
+  const bytes = new Uint8Array(8);
+  new DataView(bytes.buffer).setFloat64(0, value, true);
+  return [...pbVarint((field << 3) | 1), ...bytes];
+};
+const pbAttr = (key: string, anyValue: number[]) => pbLen(9, [...pbStr(1, key), ...pbLen(2, anyValue)]);
+const hexBytes = (h: string) => h.match(/../g)!.map((b) => parseInt(b, 16));
 
-  assert.equal(response.status, 415);
-  const body = (await response.json()) as { error: string };
-  assert.match(body.error, /OTEL_EXPORTER_OTLP_PROTOCOL=http\/json/);
+function protobufRequest(body: number[], headers: Record<string, string> = {}) {
+  return new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/x-protobuf", ...headers },
+    body: new Uint8Array(body),
+  });
+}
+
+test("a protobuf export is decoded to the same spans the JSON path produces and answered in protobuf", async () => {
+  const traceId = "0102030405060708090a0b0c0d0e0f10";
+  const child = [
+    ...pbLen(1, hexBytes(traceId)), ...pbLen(2, hexBytes("1111111111111111")), ...pbLen(4, hexBytes("2222222222222222")),
+    ...pbStr(5, "chat"), ...pbInt(6, 3),
+    ...pbFixed64(7, BigInt(1700000000000000000)), ...pbFixed64(8, BigInt(1700000001000000000)),
+    ...pbAttr("gen_ai.request.model", pbStr(1, "gpt-4o")),
+    ...pbAttr("gen_ai.usage.input_tokens", pbInt(3, 1000)),
+    ...pbAttr("ai.input", pbStr(1, "hi")),
+    ...pbAttr("uncoil.stream.chunk", pbInt(2, 1)),
+    ...pbAttr("score", pbDouble(4, 0.5)),
+    ...pbAttr("tags", pbLen(5, pbLen(1, pbStr(1, "a")))),
+    ...pbLen(11, [...pbFixed64(1, BigInt(1700000000500000000)), ...pbStr(2, "gen_ai.choice")]),
+  ];
+  const root = [
+    ...pbLen(1, hexBytes(traceId)), ...pbLen(2, hexBytes("2222222222222222")), ...pbLen(4, []),
+    ...pbStr(5, "agent"), ...pbInt(6, 1),
+    ...pbFixed64(7, BigInt(1700000000000000000)), ...pbFixed64(8, BigInt(1700000001000000000)),
+    ...pbLen(15, [...pbStr(2, "boom"), ...pbInt(3, 2)]),
+    ...pbInt(99, 7), // unknown field is skipped
+  ];
+  const resource = pbLen(1, [...pbLen(1, [...pbStr(1, "service.name"), ...pbLen(2, pbStr(1, "my-agent"))])]);
+  const body = pbLen(1, [...resource, ...pbLen(2, [...pbLen(1, pbStr(1, "scope")), ...pbLen(2, child), ...pbLen(2, root)])]);
+
+  const response = await POST(protobufRequest(body) as never);
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "application/x-protobuf");
+  assert.equal((await response.arrayBuffer()).byteLength, 0);
+  const [sentChild, sentRoot] = g.__sent.map((event) => event.data);
+  assert.equal(sentChild.spanId, "1111111111111111");
+  assert.equal(sentChild.runId, `otel_${traceId}`);
+  assert.equal(sentChild.parentSpanId, "2222222222222222");
+  assert.equal(sentChild.spanType, "llm_call");
+  assert.equal(sentChild.modelId, "gpt-4o");
+  assert.equal(sentChild.inputTokens, 1000);
+  assert.equal(sentChild.costUsd, 0.0025);
+  assert.equal(sentChild.latencyMs, 1000);
+  assert.equal(sentChild.isStreamChunk, true);
+  assert.equal((sentChild.metadata as Record<string, unknown>).score, "0.5");
+  assert.equal((sentChild.metadata as Record<string, unknown>).tags, '[{"stringValue":"a"}]');
+  assert.equal(sentRoot.spanType, "error");
+  assert.equal(sentRoot.parentSpanId, "");
+  assert.equal(sentRoot.errorMessage, "boom");
+});
+
+test("a truncated protobuf body gets a 422 and queues nothing", async () => {
+  const body = pbLen(1, pbLen(2, pbLen(2, [...pbStr(5, "agent")]))).slice(0, -3);
+  const response = await POST(protobufRequest(body) as never);
+
+  assert.equal(response.status, 422);
+  assert.match((await response.json()).error, /protobuf/);
   assert.equal(g.__sent.length, 0);
 });
 

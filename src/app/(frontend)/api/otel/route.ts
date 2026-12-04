@@ -12,6 +12,7 @@ import { apiKeyProjectCache, cachedProjectForKey } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { consumeRateLimit } from "@/lib/redis-cache";
+import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
 const QUEUE_SEND_CONCURRENCY = 25;
@@ -311,22 +312,25 @@ export async function POST(request: NextRequest) {
   if (wrongRegion) return wrongRegion;
 
   const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
-  if (contentType.includes("protobuf")) {
-    return Response.json(
-      { error: "Protobuf bodies are not supported. Set OTEL_EXPORTER_OTLP_PROTOCOL=http/json and send OTLP JSON." },
-      { status: 415 },
-    );
-  }
+  const isProtobuf = contentType.includes("protobuf");
 
   let body: OtlpTracesExportRequest;
   try {
-    const rawBody = await request.text();
-    if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
-      return Response.json({ error: "Payload too large" }, { status: 413 });
+    if (isProtobuf) {
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      if (bytes.byteLength > MAX_BODY_BYTES) {
+        return Response.json({ error: "Payload too large" }, { status: 413 });
+      }
+      body = decodeTracesRequest(bytes) as unknown as OtlpTracesExportRequest;
+    } else {
+      const rawBody = await request.text();
+      if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
+        return Response.json({ error: "Payload too large" }, { status: 413 });
+      }
+      body = JSON.parse(rawBody);
     }
-    body = JSON.parse(rawBody);
   } catch {
-    return Response.json({ error: "Invalid JSON body" }, { status: 422 });
+    return Response.json({ error: isProtobuf ? "Invalid protobuf body" : "Invalid JSON body" }, { status: 422 });
   }
 
   if (!body || typeof body !== "object" || !Array.isArray(body.resourceSpans)) {
@@ -495,6 +499,12 @@ export async function POST(request: NextRequest) {
     });
   }
 
+  if (isProtobuf) {
+    return new Response(encodeTracesResponse(failed) as BodyInit, {
+      status: 200,
+      headers: { "content-type": "application/x-protobuf", "X-RateLimit-Remaining": String(quota.remaining) },
+    });
+  }
   return Response.json(
     { ok: true, accepted: enqueued.length, failed },
     { status: 202, headers: { "X-RateLimit-Remaining": String(quota.remaining) } },

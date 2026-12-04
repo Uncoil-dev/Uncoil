@@ -85,6 +85,8 @@ export OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20uncoil_sk_live_...
 export OTEL_EXPORTER_OTLP_PROTOCOL=http/json
 ```
 
+The endpoint also accepts `http/protobuf` (uncompressed), the default for Python exporters, so `OTEL_EXPORTER_OTLP_PROTOCOL` can stay unset there.
+
 Run it once. Your first trace shows up in the dashboard in seconds. Full guide: [docs/quickstart](https://www.uncoil.dev/docs/quickstart).
 
 ### Claude Code plugin

@@ -141,7 +141,7 @@ test("a JSON body that is not an object gets a 422 instead of a server error", a
   }
 });
 
-test("gen_ai.response.model names the model when no request model is sent, and the request model still wins", async () => {
+test("gen_ai.response.model names the model when no request model is sent, and the request model is the fallback", async () => {
   const input = { key: "ai.input", value: { stringValue: "hi" } };
   const system = { key: "gen_ai.system", value: { stringValue: "openai" } };
   const request = { key: "gen_ai.request.model", value: { stringValue: "gpt-4o" } };
@@ -152,7 +152,32 @@ test("gen_ai.response.model names the model when no request model is sent, and t
     span({ spanId: "root" }),
   ]);
 
-  assert.deepEqual(g.__sent.slice(0, 2).map((event) => event.data.modelId), ["gpt-4o-2024-08-06", "gpt-4o"]);
+  assert.deepEqual(g.__sent.slice(0, 2).map((event) => event.data.modelId), ["gpt-4o-2024-08-06", "gpt-4o-2024-08-06"]);
+});
+
+test("GenAI message events fill the input and output when no prompt attributes exist", async () => {
+  const str = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  const events = [
+    { name: "gen_ai.system.message", attributes: [str("content", "Be brief.")] },
+    { name: "gen_ai.user.message", attributes: [str("content", "Hello")] },
+    { name: "gen_ai.choice", attributes: [str("message", JSON.stringify({ role: "assistant", content: "Hi there" }))] },
+  ];
+  await exportSpans([
+    span({ spanId: "ev", parentSpanId: "root", kind: 3, events }),
+    span({ spanId: "single", parentSpanId: "root", kind: 3, events: [events[1], events[2]] }),
+    span({ spanId: "attr", parentSpanId: "root", kind: 3, attributes: [str("ai.input", "from attribute")], events }),
+    span({ spanId: "root" }),
+  ]);
+
+  const byId = (id: string) => g.__sent.find((event) => event.data.spanId === id)!.data;
+  assert.deepEqual(JSON.parse(byId("ev").input as string), [
+    { role: "system", content: "Be brief." },
+    { role: "user", content: "Hello" },
+  ]);
+  assert.equal(byId("ev").output, "Hi there");
+  assert.equal(byId("single").input, "Hello");
+  assert.equal(byId("attr").input, "from attribute");
+  assert.equal(byId("attr").output, "Hi there");
 });
 
 test("a protobuf body is answered with 415 and the JSON protocol hint", async () => {

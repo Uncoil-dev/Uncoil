@@ -6,6 +6,7 @@ import {
   compactNumber,
   contentNotRecorded,
   downloadBody,
+  traceJson,
   emptyTracesState,
   listPaging,
   formatCost,
@@ -284,4 +285,18 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("traceJson: run summary plus spans ordered by start time with payloads parsed", () => {
+  const spans = [
+    { spanId: "b", createdAt: "2026-01-01T00:00:02.000Z", input: '{"q":1}', output: "plain", metadata: "" },
+    { spanId: "a", createdAt: "2026-01-01T00:00:01.000Z", input: undefined, output: '"{\\"ok\\":true}"', metadata: undefined },
+  ];
+  const parsed = JSON.parse(traceJson("run_1", undefined, spans));
+  assert.equal(parsed.runId, "run_1");
+  assert.equal(parsed.summary, null);
+  assert.deepEqual(parsed.spans.map((span: { spanId: string }) => span.spanId), ["a", "b"]);
+  assert.deepEqual(parsed.spans[0].output, { ok: true });
+  assert.deepEqual(parsed.spans[1].input, { q: 1 });
+  assert.equal(spans[0].spanId, "b");
 });

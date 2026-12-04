@@ -1240,4 +1240,8 @@ def langgraph_callback(**options: Any) -> Any:
     """Create a LangGraph callback; install uncoil-sdk[langgraph] first."""
     from .langgraph import UncoilCallbackHandler
     return UncoilCallbackHandler(**options)
+def smolagents_callback(**options: Any) -> Any:
+    """Create a smolagents step callback; install uncoil-sdk[smolagents] first."""
+    from .smolagents import UncoilStepCallback
+    return UncoilStepCallback(**options)
 from .auto import init, uninit

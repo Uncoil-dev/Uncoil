@@ -107,10 +107,10 @@ class Observation:
             self.finish(error=RuntimeError(message or (event["message"] if isinstance(event.get("message"), str) else None) or "Provider stream failed"))
         return text
 
-    def finish(self, output=None, error=None, cancelled=False):
+    def finish(self, output=None, error=None, cancelled=False, ended_at=None):
         if self.ended: return
         self.ended = True
-        self.data["latencyMs"] = int((time.time() - self.started) * 1000)
+        self.data["latencyMs"] = int(((ended_at or time.time()) - self.started) * 1000)
         streamed = [dict(message=dict(role="assistant", content=self.text or None, tool_calls=[self.tool_calls[key] for key in sorted(self.tool_calls)]))] if self.tool_calls else self.text
         self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else self.calls if self.calls is not None else streamed
         self.data["metadata"]["cancelled"] = cancelled

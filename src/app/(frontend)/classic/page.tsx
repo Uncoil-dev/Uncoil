@@ -12,9 +12,9 @@ export const metadata: Metadata = {
 export default function ClassicHome() {
   return (
     <div className="min-h-screen bg-[#090909]">
-      <main id="main-content">
+      <div>
         <LandingPage />
-      </main>
+      </div>
     </div>
   );
 }

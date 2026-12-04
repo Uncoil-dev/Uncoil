@@ -51,7 +51,7 @@ export function LegalDocument({
   contact?: { label: string; title: string; href: string; action: string };
 }) {
   return (
-    <main className="overflow-x-clip bg-[#eceae3] text-[#090909]">
+    <div className="overflow-x-clip bg-[#eceae3] text-[#090909]">
       <ReadPlayhead sections={sections} />
       <header className="bg-[#090909] text-[#eceae3]">
         <div className={`${WRAP} pb-14 pt-16 md:pb-20 md:pt-20`}>
@@ -172,6 +172,6 @@ export function LegalDocument({
           </ul>
         </nav>
       </div>
-    </main>
+    </div>
   );
 }

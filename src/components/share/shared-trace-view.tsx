@@ -69,7 +69,7 @@ export function SharedTraceView({ run, spans, unavailable }: { run: SharedRun; s
   }
 
   return (
-    <main className="min-h-screen bg-[#eceae3] text-[#090909]">
+    <div className="min-h-screen bg-[#eceae3] text-[#090909]">
       <header className="border-b border-black/15 bg-white">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-4">
           <Link href={process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev"} className="font-pixel text-xl tracking-[-0.06em]">uncoil</Link>
@@ -140,7 +140,7 @@ export function SharedTraceView({ run, spans, unavailable }: { run: SharedRun; s
         </section>
         <p className="text-center font-mono text-[10px] text-black/45">Shared with a private link. The owner can turn it off at any time.</p>
       </div>
-    </main>
+    </div>
   );
 }
 

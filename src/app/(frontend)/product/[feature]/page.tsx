@@ -181,11 +181,11 @@ export default async function ProductFeaturePage({ params }: { params: Promise<{
   if (!isProductFeatureSlug(feature)) notFound();
   const page = productFeatures[feature];
   return (
-    <main>
+    <div>
       <ProductBreadcrumb title={page.title} slug={feature} />
       <ProductSchema title={page.title} description={page.description} slug={feature} />
       <ProductFaqSchema faq={page.faq} />
       <FeaturePage slug={feature} faq={page.faq} related={page.related} />
-    </main>
+    </div>
   );
 }

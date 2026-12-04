@@ -16,8 +16,8 @@ export const metadata: Metadata = {
 
 export default function Home() {
   return (
-    <main id="main-content" className="min-h-screen bg-[#090909]">
+    <div className="min-h-screen bg-[#090909]">
       <HomePage />
-    </main>
+    </div>
   );
 }

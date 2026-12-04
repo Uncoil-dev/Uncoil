@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  argKeyDrift,
   chatMessages,
   compactNumber,
   contentNotRecorded,
@@ -268,4 +269,28 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("argKeyDrift flags a tool call whose argument keys differ from earlier calls of that tool", () => {
+  const call = (spanId: string, createdAt: string, args: object, toolName = "search") =>
+    ({ spanId, spanType: "tool", toolName, createdAt, input: JSON.stringify(args) });
+  const drift = argKeyDrift([
+    call("c", "2026-01-01T00:00:03Z", { q: "x", query: "y" }),
+    call("a", "2026-01-01T00:00:01Z", { q: "x", limit: 5 }),
+    call("b", "2026-01-01T00:00:02Z", { q: "y", limit: 5 }),
+    call("other", "2026-01-01T00:00:04Z", { path: "/" }, "read"),
+  ]);
+  assert.deepEqual(drift.get("c"), { added: ["query"], missing: ["limit"] });
+  assert.equal(drift.has("a"), false);
+  assert.equal(drift.has("b"), false);
+  assert.equal(drift.has("other"), false);
+});
+
+test("argKeyDrift ignores the first two calls and non-object arguments", () => {
+  const spans = [
+    { spanId: "a", spanType: "tool", toolName: "t", createdAt: "2026-01-01T00:00:01Z", input: '{"a":1}' },
+    { spanId: "b", spanType: "tool", toolName: "t", createdAt: "2026-01-01T00:00:02Z", input: '{"b":1}' },
+    { spanId: "c", spanType: "tool", toolName: "t", createdAt: "2026-01-01T00:00:03Z", input: "plain text" },
+  ];
+  assert.equal(argKeyDrift(spans).size, 0);
 });

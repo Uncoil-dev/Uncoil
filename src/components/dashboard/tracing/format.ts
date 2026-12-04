@@ -216,3 +216,39 @@ export function emptyTracesState({ filtered, range, rangeLabel, custom }: { filt
   if (range === "90d") return { kind: "setup" };
   return { kind: "range", title: `No traces in the ${rangeLabel.toLowerCase()}` };
 }
+
+type ToolCallLike = { spanId: string; spanType: string; toolName?: string; createdAt: string; input?: string };
+export type ArgKeyDrift = { added: string[]; missing: string[] };
+
+const DRIFT_WINDOW = 20;
+const DRIFT_MIN_HISTORY = 2;
+
+function argKeys(input: string | undefined): string[] | null {
+  const parsed = parsePayload(input);
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? Object.keys(parsed) : null;
+}
+
+/**
+ * Finds tool calls whose argument keys differ from the previous calls of the same tool in one trace.
+ * Each call is compared with up to the 20 calls before it: `added` keys appeared in none of them,
+ * `missing` keys were present in all of them. Needs at least two earlier calls with object arguments.
+ */
+export function argKeyDrift(spans: ToolCallLike[]): Map<string, ArgKeyDrift> {
+  const drift = new Map<string, ArgKeyDrift>();
+  const history = new Map<string, string[][]>();
+  const calls = spans.filter((span) => span.spanType === "tool" && span.toolName)
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  for (const span of calls) {
+    const keys = argKeys(span.input);
+    if (!keys) continue;
+    const prior = history.get(span.toolName!) ?? [];
+    if (prior.length >= DRIFT_MIN_HISTORY) {
+      const seen = new Set(prior.flat());
+      const added = keys.filter((key) => !seen.has(key)).sort();
+      const missing = [...seen].filter((key) => !keys.includes(key) && prior.every((earlier) => earlier.includes(key))).sort();
+      if (added.length || missing.length) drift.set(span.spanId, { added, missing });
+    }
+    history.set(span.toolName!, [...prior, keys].slice(-DRIFT_WINDOW));
+  }
+  return drift;
+}

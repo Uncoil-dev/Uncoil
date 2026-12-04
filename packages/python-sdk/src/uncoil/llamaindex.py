@@ -87,6 +87,9 @@ def instrument(**options):
     """Register Uncoil on LlamaIndex's root dispatcher. Returns the span handler."""
     spans = UncoilSpanHandler(**options)
     dispatcher = get_dispatcher()
+    # Calling instrument() again replaces the earlier handlers instead of recording every step twice.
+    dispatcher.span_handlers[:] = [h for h in dispatcher.span_handlers if not isinstance(h, UncoilSpanHandler)]
+    dispatcher.event_handlers[:] = [h for h in dispatcher.event_handlers if not isinstance(h, UncoilEventHandler)]
     dispatcher.add_span_handler(spans)
     dispatcher.add_event_handler(UncoilEventHandler(spans=spans))
     return spans

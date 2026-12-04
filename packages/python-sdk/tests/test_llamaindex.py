@@ -59,3 +59,9 @@ def test_calls_inside_trace_agent_join_that_run(recorder):
     llm, = [s for s in recorder.sent if s["spanType"] == "llm_call"]
     root, = [s for s in recorder.sent if s["spanType"] == "run_end"]
     assert llm["runId"] == root["runId"] and llm["parentSpanId"] == root["spanId"]
+
+
+def test_instrumenting_twice_records_each_step_once(recorder):
+    uncoil.llamaindex_instrument(client=recorder)
+    UsageLLM().complete("q")
+    assert len(recorder.sent) == 1

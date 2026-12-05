@@ -35,6 +35,9 @@ importers:
       '@redis/time-series':
         specifier: ^6.4.0
         version: 6.4.0(@redis/client@6.4.0(@opentelemetry/api@1.9.1))
+      '@uncoil.dev/sdk':
+        specifier: ^0.6.0
+        version: 0.6.0
       '@xyflow/react':
         specifier: ^13.0.2
         version: 13.0.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(immer@11.1.18)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
@@ -2225,6 +2228,9 @@ packages:
 
   '@ungap/structured-clone@1.4.0':
     resolution: {integrity: sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ==}
+
+  '@uncoil.dev/sdk@0.6.0':
+    resolution: {integrity: sha512-WLGlVO/IDGew1X8oqpj8qjQmCG3lNr1lm9k2//kpi1Z5YwppKDSLajTdxlN+5tSaB9WFHxGY1yJj4F1eEIPI2w==}
 
   '@unrs/resolver-binding-android-arm-eabi@1.12.2':
     resolution: {integrity: sha512-g5T90pqg1bo/7mytQx6F4iBNC0Wsh9cu+z9veDbFjc7HjpesJFWD7QMS0NGStXM075+7dJPPVvBbpZlnrdpi/w==}
@@ -7098,6 +7104,8 @@ snapshots:
       eslint-visitor-keys: 5.0.1
 
   '@ungap/structured-clone@1.4.0': {}
+
+  '@uncoil.dev/sdk@0.6.0': {}
 
   '@unrs/resolver-binding-android-arm-eabi@1.12.2':
     optional: true

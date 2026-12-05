@@ -5,7 +5,8 @@ import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, firstProblemSpan, type ProblemReason, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, agentPrefixedName, costShareLabel } from "./format";
+
+import { chatMessages, firstProblemSpan, type ProblemReason, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, agentPrefixedName, costShareLabel, unchangedPrefix } from "./format";
 import { MessageMarkdown } from "./message-markdown";
 import { detectRetries } from "@/lib/trace-retries";
 import { modelWhatIf } from "@/lib/trace-model-what-if";
@@ -182,6 +183,13 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     const keep = withAncestors(all, isMatch);
     return all.filter((node) => keep.has(node.id));
   }, [filtering, rows, tree, bySpanId, stepFilter, stepSearch, matchesOnly]);
+  const selected = selectedId ? bySpanId.get(selectedId) : undefined;
+  const previousLlmInput = useMemo(() => {
+    if (!selected) return undefined;
+    const llm = (spans ?? []).filter((span) => stepKind(span.spanType) === "llm" && span.input).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const at = llm.findIndex((span) => span.spanId === selected.spanId);
+    return stepKind(selected.spanType) === "llm" && at > 0 ? llm[at - 1].input : undefined;
+  }, [spans, selected]);
   const retries = useMemo(() => detectRetries((spans ?? []).map((span) => ({
     spanId: span.spanId, parentSpanId: span.parentSpanId, spanType: span.spanType, createdAt: toIso(span.createdAt),
     name: spanName(span), input: span.input, errorType: span.errorType,
@@ -208,7 +216,6 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   }, [spans, firstErrorId, selectedId, view]);
 
   const totalMs = Math.max(1, ...tree.roots.map((root) => root.subtreeWallClockDurationMs));
-  const selected = selectedId ? bySpanId.get(selectedId) : undefined;
   const name = summary?.traceName || spans?.find((span) => span.traceName)?.traceName || "Trace";
   const tokens = summary ? Number(summary.inputTokens) + Number(summary.outputTokens) : (spans ?? []).reduce((sum, span) => sum + Number(span.inputTokens ?? 0) + Number(span.outputTokens ?? 0), 0);
   const cost = summary?.totalCostUsd ?? (spans ?? []).reduce((sum, span) => sum + Number(span.costUsd ?? 0), 0);
@@ -422,7 +429,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             {side === "ask" ? (
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); requestAnimationFrame(() => document.getElementById(`${view === "tree" ? "step" : view}-${id}`)?.scrollIntoView({ block: "center", inline: "center" })); }} /></div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto p-4">{selected ? <StepDetail span={selected} /> : null}</div>
+              <div className="min-h-0 flex-1 overflow-auto p-4">{selected ? <StepDetail span={selected} previousInput={previousLlmInput} /> : null}</div>
             )}
           </div>
         </div>
@@ -435,7 +442,7 @@ function toIso(value: string) {
   return value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
 }
 
-function StepDetail({ span }: { span: Span }) {
+function StepDetail({ span, previousInput }: { span: Span; previousInput?: string }) {
   const [raw, setRaw] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = span.spanType === "error" || Boolean(span.errorType);
@@ -471,7 +478,7 @@ function StepDetail({ span }: { span: Span }) {
       {finish?.cutOff ? (
         <div role="status" className="rounded-lg border border-[#5A4A1E] bg-[#1E1A12] p-3 text-sm text-[#E6D5A3]">Cut off by the token limit ({finish.reason}). The reply may be incomplete.</div>
       ) : null}
-      <Payload title="Input" raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
+      <Payload title="Input" raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} previousValue={previousInput} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
       <Payload title="Output" raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />
       <section>
         <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-[#8B93A1]">Attributes</h4>
@@ -484,12 +491,14 @@ function StepDetail({ span }: { span: Span }) {
   );
 }
 
-function Payload({ title, value, raw, hideEmpty, notRecorded, malformed }: { title: string; value?: string; raw: boolean; hideEmpty?: boolean; notRecorded?: boolean; malformed?: boolean }) {
+function Payload({ title, value, raw, hideEmpty, notRecorded, previousValue, malformed }: { title: string; value?: string; raw: boolean; hideEmpty?: boolean; notRecorded?: boolean; previousValue?: string; malformed?: boolean }) {
   const [copied, setCopied] = useState(false);
+  const [unfolded, setUnfolded] = useState(false);
   const parsedFull = parsePayload(value);
   const pruned = hideEmpty && !raw && typeof parsedFull === "object" && parsedFull !== null ? pruneEmpty(parsedFull) : parsedFull;
   const parsed = pruned === undefined ? {} : pruned;
   const messages = raw ? null : chatMessages(parsed);
+  const folded = messages && previousValue && !unfolded ? unchangedPrefix(chatMessages(parsePayload(previousValue)), messages) : 0;
   const empty = parsed === "" || parsed === null || (typeof parsed === "object" && parsed !== null && !Object.keys(parsed).length);
   return (
     <section>
@@ -500,12 +509,13 @@ function Payload({ title, value, raw, hideEmpty, notRecorded, malformed }: { tit
       </div>
       {empty ? <p className="text-sm text-[#4A5260]">{notRecorded ? "Content not recorded" : "Nothing recorded"}</p> : messages ? (
         <div className="flex flex-col gap-2">
-          {messages.map((message, index) => (
+          {folded ? <button type="button" onClick={() => setUnfolded(true)} className="rounded-lg border border-dashed border-[#1F242C] p-2 text-left text-xs text-[#8B93A1] hover:text-white">{folded} earlier messages unchanged from the previous model call. Show</button> : null}
+          {messages.slice(folded).map((message, i) => { const index = i + folded; return (
             <div key={index} className={`rounded-lg border p-3 ${message.role === "assistant" ? "border-[#3A3420] bg-[#16140C]" : "border-[#1F242C] bg-[#111418]"}`}>
               <p className="mb-1 font-mono text-[10px] uppercase tracking-wide text-[#8B93A1]">{message.role}</p>
               {message.role === "assistant" ? <MessageMarkdown text={message.content} /> : <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>}
             </div>
-          ))}
+          ); })}
         </div>
       ) : (
         <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-lg border border-[#1F242C] bg-[#111418] p-3 font-mono text-xs leading-5 text-[#C9CED6]">

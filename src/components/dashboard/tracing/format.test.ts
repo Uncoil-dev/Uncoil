@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   chatMessages,
   compactNumber,
+  costShareLabel,
   contentNotRecorded,
   agentPrefixedName,
   downloadBody,
@@ -301,6 +302,14 @@ test("agentPrefixedName: prefixes non-agent steps with the agent that ran them",
   assert.equal(agentPrefixedName("search", "tool", '{"agent_name":"  "}'), "search");
   assert.equal(agentPrefixedName("researcher", "agent", '{"agent_name":"researcher"}'), "researcher");
   assert.equal(agentPrefixedName("researcher / search", "tool", '{"agent_name":"researcher"}'), "researcher / search");
+});
+
+test("costShareLabel shows a step's share of run cost and stays empty without costs", () => {
+  assert.equal(costShareLabel(0.62, 1), "62%");
+  assert.equal(costShareLabel(0.001, 1), "<1%");
+  assert.equal(costShareLabel(2, 1), "100%");
+  assert.equal(costShareLabel(0, 1), "");
+  assert.equal(costShareLabel(0.5, 0), "");
 });
 
 test("isMalformedJson flags truncated JSON arguments only", () => {

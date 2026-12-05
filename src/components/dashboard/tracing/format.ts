@@ -325,6 +325,28 @@ export function emptyTracesState({ filtered, range, rangeLabel, custom }: { filt
   return { kind: "range", title: `No traces in the ${rangeLabel.toLowerCase()}` };
 }
 
+const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/i;
+const CARD = /\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b/g;
+
+function luhnValid(digits: string): boolean {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9; }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+
+/** Conservative check for personal data in a payload: email addresses and 16-digit card numbers that pass the Luhn check. */
+export function detectPersonalData(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const found: string[] = [];
+  if (EMAIL.test(raw)) found.push("email");
+  if ((raw.match(CARD) ?? []).some((match) => luhnValid(match.replace(/\D/g, "")))) found.push("card number");
+  return found;
+}
+
 /** Why a model call stopped, from SDK metadata (`finishReason`) or the OTel attribute `gen_ai.response.finish_reasons`; cutOff is true when the reply hit the token limit. */
 export function finishReason(metadata: string | object | null | undefined): { reason: string; cutOff: boolean } | null {
   const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;

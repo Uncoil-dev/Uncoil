@@ -32,6 +32,7 @@ import {
   runsToCsv,
   parseRunStatusFilter,
   traceRowLabel,
+  detectPersonalData,
 } from "./format.ts";
 
 test("formatDuration: zero, negative and invalid values collapse to 0 ms", () => {
@@ -294,6 +295,15 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("detectPersonalData flags emails and Luhn-valid card numbers only", () => {
+  assert.deepEqual(detectPersonalData('{"to":"jo@example.com"}'), ["email"]);
+  assert.deepEqual(detectPersonalData("card 4242 4242 4242 4242"), ["card number"]);
+  assert.deepEqual(detectPersonalData("order 1234 5678 9012 3456, run 20240101123456"), []);
+  assert.deepEqual(detectPersonalData("[REDACTED_EMAIL] and [REDACTED_CARD]"), []);
+  assert.deepEqual(detectPersonalData(""), []);
+  assert.deepEqual(detectPersonalData(undefined), []);
 });
 
 test("unchangedPrefix: counts repeated leading messages and keeps one visible", () => {

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { budgetLevel, buildWeeklySummary, describeBudget, periodBounds, projectSpend, summaryLines } from "./spendMetrics";
+import { budgetLevel, buildWeeklySummary, describeBudget, periodBounds, projectSpend, renderSummaryEmail, summaryLines } from "./spendMetrics";
 
 test("period bounds: week starts Monday, month on the 1st (UTC)", () => {
   const wed = Date.UTC(2026, 9, 14, 12);
@@ -38,4 +38,17 @@ test("budget limits with cents keep two decimals in alert and summary text", () 
   const { lines } = summaryLines("Demo", summary, [{ name: "Prod", spent: 4.5, limitUsd: 12.5, period: "week" }, { name: "Cap", spent: 1, limitUsd: 100, period: "month" }]);
   expect(lines).toContain('Budget "Prod": $4.50 of $12.50 this week');
   expect(lines).toContain('Budget "Cap": $1.00 of $100 this month');
+});
+
+test("weekly summary lists the five costliest runs of the week with links", () => {
+  const now = Date.UTC(2026, 9, 19, 8);
+  const at = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  const runs: Parameters<typeof buildWeeklySummary>[0] = [1, 2, 3, 4, 5, 6].map((n) => ({ runId: `run ${n}`, status: "completed" as const, totalCostUsd: n, startedAt: at(1), primaryModel: "a" }));
+  runs.push({ runId: "old", status: "failed" as const, totalCostUsd: 99, startedAt: at(9), primaryModel: "a" });
+  runs.push({ runId: "free", status: "completed" as const, totalCostUsd: 0, startedAt: at(1), primaryModel: "a" });
+  const s = buildWeeklySummary(runs, now);
+  expect(s.topRuns.map((r) => r.runId)).toEqual(["run 6", "run 5", "run 4", "run 3", "run 2"]);
+  const email = renderSummaryEmail("Demo", s, [], "https://x.test/dashboard/p1");
+  expect(email.text).toContain("https://x.test/dashboard/p1/runs/run%206");
+  expect(email.html).toContain('href="https://x.test/dashboard/p1/runs/run%206"');
 });

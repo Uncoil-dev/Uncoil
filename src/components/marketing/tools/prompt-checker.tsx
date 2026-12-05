@@ -4,7 +4,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { analyzePrompt } from "@/lib/tools/prompt-checker";
 import { callCost, getModel, models, money } from "@/lib/tools/models";
 import { countFor, heuristicTokens } from "@/lib/tools/tokens";
-import { Badge, buttonClass, Caption, CopyButton, ghostClass, Metric, MetricGrid, NumberField, SelectModel, TableFrame, td, TextArea, th } from "./ui";
+import { Bench, emptyClass, Badge, buttonClass, Caption, CopyButton, ghostClass, Metric, MetricGrid, NumberField, SelectModel, TableFrame, td, TextArea, th } from "./dark-ui";
 import { useTokenizer } from "./use-tokenizer";
 import { samplePrompt } from "./samples";
 
@@ -36,6 +36,7 @@ export function PromptChecker() {
   }), [deferred, tokenizer, analysis.tokens, ratio, reply]);
 
   return (
+    <Bench>
     <div className="space-y-10">
       <div className="grid gap-8 lg:grid-cols-2">
         <div className="space-y-4">
@@ -60,7 +61,7 @@ export function PromptChecker() {
       </div>
 
       {empty ? (
-        <p className="border border-dashed border-black/40 p-6 text-sm leading-6 text-black/65">Paste a prompt, or try the example, to see how many tokens it uses, a shorter version, and what each call costs.</p>
+        <p className={emptyClass}>Paste a prompt, or try the example, to see how many tokens it uses, a shorter version, and what each call costs.</p>
       ) : (
         <>
           <MetricGrid label="Prompt size and cost">
@@ -74,16 +75,16 @@ export function PromptChecker() {
             <Caption>What was changed and what to look at</Caption>
             <ul className="mt-4 space-y-3">
               {analysis.suggestions.length === 0 ? (
-                <li className="border border-black bg-white p-4 text-sm leading-6 md:p-5">Nothing obvious to cut. This prompt is already tight. The biggest remaining saving is usually fewer calls, a cache-friendly prompt start, or a cheaper model for easy steps.</li>
+                <li className="border-2 border-[#eceae3] p-4 text-sm leading-6 md:p-5">Nothing obvious to cut. This prompt is already tight. The biggest remaining saving is usually fewer calls, a cache-friendly prompt start, or a cheaper model for easy steps.</li>
               ) : null}
               {[...applied, ...advice].map((s) => (
-                <li key={s.id} className="border border-black bg-white p-4 md:p-5">
+                <li key={s.id} className="border-2 border-[#eceae3] p-4 md:p-5">
                   <div className="flex flex-wrap items-center gap-3">
                     <Badge tone={s.applied ? "ok" : "tip"}>{s.applied ? "Applied" : "Your call"}</Badge>
                     <p className="font-medium">{s.title}</p>
-                    {s.applied && s.savedTokens > 0 ? <span className="ml-auto font-mono text-xs text-black/60">−{s.savedTokens.toLocaleString("en-US")} tokens</span> : null}
+                    {s.applied && s.savedTokens > 0 ? <span className="ml-auto font-mono text-xs text-[#eceae3]/65">−{s.savedTokens.toLocaleString("en-US")} tokens</span> : null}
                   </div>
-                  <p className="mt-2 text-sm leading-6 text-black/70">{s.detail}</p>
+                  <p className="mt-2 text-sm leading-6 text-[#eceae3]/75">{s.detail}</p>
                 </li>
               ))}
             </ul>
@@ -112,5 +113,6 @@ export function PromptChecker() {
         </>
       )}
     </div>
+    </Bench>
   );
 }

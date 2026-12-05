@@ -50,11 +50,11 @@ OTEL_EXPORTER_OTLP_PROTOCOL=http/json`,
 ] as const;
 
 /** Four ways in, one snippet at a time, each copyable. */
-export function CodeTabs() {
+export function CodeTabs({ on = "cream" }: { on?: "ink" | "cream" }) {
   const [active, setActive] = useState<(typeof tabs)[number]["id"]>("ts");
   const tab = tabs.find((t) => t.id === active)!;
   return (
-    <div className="border border-black bg-[#090909] text-[#eceae3] shadow-[8px_8px_0_#f4d44d]">
+    <div className={`${on === "ink" ? "border-2 border-[#eceae3]" : "border border-black"} bg-[#090909] text-[#eceae3] shadow-[8px_8px_0_#f4d44d]`}>
       <div role="tablist" aria-label="Integration method" className="flex flex-wrap border-b border-white/15">
         {tabs.map((t) => (
           <button

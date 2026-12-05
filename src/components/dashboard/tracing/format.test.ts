@@ -21,6 +21,7 @@ import {
   stepRowLabel,
   stepKind,
   toCsv,
+  traceLinkUrl,
   runsToCsv,
   parseRunStatusFilter,
   traceRowLabel,
@@ -303,6 +304,17 @@ test("firstProblemSpan: finds the earliest step with an error or an error-shaped
   assert.equal(firstProblemSpan([span("t", "2026-01-01 10:00:00", { output: "plain text" })]), null);
   assert.equal(firstProblemSpan([span("l", "2026-01-01 10:00:00", { spanType: "llm", output: "" })]), null);
   assert.equal(firstProblemSpan([span("w", "2026-01-01 10:00:00", { output: "", metadata: '{"contentRecorded":false}' })]), null);
+});
+
+test("traceLinkUrl keeps the page address and filters, sets the run and step, and escapes them", () => {
+  const link = traceLinkUrl("https://app.example/dashboard/p1/tracing?range=7d&step=old", "run/1 a&b", "s#1");
+  const url = new URL(link);
+  assert.equal(url.pathname, "/dashboard/p1/tracing");
+  assert.equal(url.searchParams.get("range"), "7d");
+  assert.equal(url.searchParams.get("trace"), "run/1 a&b");
+  assert.equal(url.searchParams.get("step"), "s#1");
+  assert.equal(url.hash, "");
+  assert.equal(new URL(traceLinkUrl(link, "r2")).searchParams.has("step"), false);
 });
 
 test("traceJson: run summary plus spans ordered by start time with payloads parsed", () => {

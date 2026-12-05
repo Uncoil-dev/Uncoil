@@ -11,6 +11,7 @@ import {
   listPaging,
   formatCost,
   formatDuration,
+  formatErrorRate,
   formatTime,
   fullTimestamp,
   parsePayload,
@@ -286,6 +287,15 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("error rate is a share of calls and never exceeds 100%", () => {
+  assert.equal(formatErrorRate(0, 0), "—");
+  assert.equal(formatErrorRate(0, 40), "0%");
+  assert.equal(formatErrorRate(1, 4000), "<0.1%");
+  assert.equal(formatErrorRate(3, 40), "7.5%");
+  assert.equal(formatErrorRate(13, 40), "33%");
+  assert.equal(formatErrorRate(9, 4), "100%");
 });
 
 test("traceLinkUrl keeps the page address and filters, sets the run and step, and escapes them", () => {

@@ -12,6 +12,7 @@ import {
   downloadFile,
   formatCost,
   formatDuration,
+  formatErrorRate,
   fullTimestamp,
   relativeTime,
   stepRowLabel,
@@ -70,6 +71,7 @@ const GROUP_COLUMNS = [
   { key: "type", label: "Type" },
   { key: "calls", label: "Calls" },
   { key: "errors", label: "Errors" },
+  { key: "errorRate", label: "Error rate" },
   { key: "latency", label: "Latency p50" },
   { key: "p95", label: "Latency p95" },
   { key: "cost", label: "Total cost" },
@@ -315,6 +317,8 @@ export function StepsExplorer({
         return Number(row.inputTokens) + Number(row.outputTokens);
       case "errors":
         return grouped ? row.errors : row.errorType;
+      case "errorRate":
+        return formatErrorRate(row.errors, row.calls);
       case "calls":
         return row.calls;
       default:

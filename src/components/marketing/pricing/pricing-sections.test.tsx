@@ -31,10 +31,11 @@ describe("pricing page server sections", () => {
     expect(html.indexOf("<iframe")).toBeGreaterThan(html.indexOf('id="plans"'));
   });
 
-  it("on touch screens shows the demo view-only, with a tap that opens it full screen", () => {
+  it("keeps the demo locked so scrolling over it moves the page, until the visitor unlocks it in place", () => {
     const html = renderToStaticMarkup(createElement(PricingPage));
-    expect(html).toMatch(/<iframe[^>]+class="[^"]*pointer-coarse:pointer-events-none/);
-    expect(html).toMatch(/<a href="\/demo\/project\/tracing"[^>]+class="[^"]*hidden[^"]*pointer-coarse:flex[^"]*"[^>]*><span[^>]*>Tap to open the live demo/);
+    expect(html).toMatch(/<iframe[^>]+class="[^"]* pointer-events-none/);
+    expect(html).toMatch(/<button[^>]+class="[^"]*absolute inset-0[^"]*"[^>]*><span[^>]*>Unlock the live demo/);
+    expect(html).not.toContain("Tap to open the live demo");
   });
 
   it("compares bills for the same small-team traffic, marking unknown overage with a plus", () => {

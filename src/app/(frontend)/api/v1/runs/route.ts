@@ -1,3 +1,4 @@
+import { privateJson } from "@/lib/private-json";
 
 import { reportHandledError } from "@/lib/crash-report";
 import { projectForApiKeyRequest } from "@/lib/api-key-auth";
@@ -34,7 +35,7 @@ export async function GET(request: Request) {
   const minDurationMs = numberParam(search.get("minDurationMs"));
   const model = search.get("model")?.trim().slice(0, 200);
   if (!(status in STATUSES) || limit === null || sinceMinutes === null || minCostUsd === null || minDurationMs === null) {
-    return Response.json(
+    return privateJson(
       { error: "Invalid query. status: any|failed|succeeded, limit: 1-20, sinceMinutes: 1-10080, minCostUsd: number >= 0, minDurationMs: number >= 0, model: text." },
       { status: 400 },
     );
@@ -58,9 +59,9 @@ export async function GET(request: Request) {
       { extras: ["firstErrorMessage"] },
     );
     const runs = rows.slice(0, limit).map((row) => toRunSummary(row, auth.redactionRules));
-    return Response.json({ runs });
+    return privateJson({ runs });
   } catch (error) {
     await reportHandledError("GET /api/v1/runs", error);
-    return Response.json({ error: "Run data is temporarily unavailable. Try again in a moment." }, { status: 503 });
+    return privateJson({ error: "Run data is temporarily unavailable. Try again in a moment." }, { status: 503 });
   }
 }

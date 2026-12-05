@@ -7,6 +7,7 @@ import {
   compactNumber,
   contentNotRecorded,
   downloadBody,
+  isMalformedJson,
   traceJson,
   emptyTracesState,
   listPaging,
@@ -297,6 +298,15 @@ test("unchangedPrefix: counts repeated leading messages and keeps one visible", 
   assert.equal(unchangedPrefix(m("a", "b", "c"), m("a", "x", "c", "d")), 0);
   assert.equal(unchangedPrefix(m("a"), m("a", "b")), 0);
   assert.equal(unchangedPrefix(null, m("a", "b", "c")), 0);
+});
+
+test("isMalformedJson flags truncated JSON arguments only", () => {
+  assert.equal(isMalformedJson('{"city": "Par'), true);
+  assert.equal(isMalformedJson('[1, 2,'), true);
+  assert.equal(isMalformedJson('{"city": "Paris"}'), false);
+  assert.equal(isMalformedJson("plain text"), false);
+  assert.equal(isMalformedJson(""), false);
+  assert.equal(isMalformedJson(undefined), false);
 });
 
 test("error rate is a share of calls and never exceeds 100%", () => {

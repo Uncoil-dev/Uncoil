@@ -11,7 +11,7 @@ from .doctor import REGION_HOSTS, _key_region
 
 def _get(url: str, key: str, timeout: float):
     """Returns (status, body text); raises on network trouble. Uses httpx or requests, whichever is installed."""
-    headers = {"Authorization": f"Bearer {key}"}
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
     try:
         import httpx
         response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=False)

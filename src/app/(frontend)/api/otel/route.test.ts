@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import test, { beforeEach } from "node:test";
+import { gzipSync } from "node:zlib";
 
 // The route imports path-aliased modules that plain Node cannot resolve. A resolve hook
 // stubs the external services (Convex, Inngest, Redis) and maps the other "@/" imports
@@ -140,6 +141,18 @@ test("a span with tokens and a priced model gets a cost from the project's price
   assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
 });
 
+test("OpenInference attributes are read as model, tokens, input, output, tool and span type", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "llm", parentSpanId: "root", attributes: [attr("openinference.span.kind", "LLM"), attr("llm.model_name", "gpt-4o"), attr("llm.token_count.prompt", "1000"), attr("llm.token_count.completion", "500"), attr("input.value", "hi"), attr("output.value", "hello")] }),
+    span({ spanId: "tool", parentSpanId: "root", attributes: [attr("openinference.span.kind", "TOOL"), attr("tool.name", "search"), attr("input.value", "q")] }),
+  ]);
+
+  const [llm, tool] = g.__sent.map((event) => event.data);
+  assert.deepEqual([llm.spanType, llm.modelId, llm.costUsd, llm.input, llm.output], ["llm_call", "gpt-4o", 0.0075, "hi", "hello"]);
+  assert.deepEqual([tool.spanType, tool.toolName], ["tool_call", "search"]);
+});
+
 test("provider-reported cost attributes set the span cost and cache token attributes stay in metadata", async () => {
   const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
   const base = [attr("gen_ai.request.model", "gpt-4o"), attr("gen_ai.usage.input_tokens", "1000"), attr("ai.input", "hi")];
@@ -274,4 +287,45 @@ test("a span without a model falls back to the service name of its own resource"
   await POST(request as never);
 
   assert.deepEqual(g.__sent.map((event) => event.data.modelId), ["planner", "retriever"]);
+});
+
+function gzipRequest(payload: Buffer | string, headers: Record<string, string> = {}) {
+  return new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json", "content-encoding": "gzip", ...headers },
+    body: gzipSync(payload),
+  });
+}
+
+test("a gzip-encoded OTLP JSON body is decompressed and ingested", async () => {
+  const body = JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [span({ spanId: "gz" })] }] }] });
+  const response = await POST(gzipRequest(body) as never);
+
+  assert.equal(response.status, 202);
+  assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["gz"]);
+});
+
+test("a gzip body that expands past the size cap is rejected with 413", async () => {
+  const bomb = JSON.stringify({ resourceSpans: [], pad: "a".repeat(5 * 1024 * 1024) });
+  const compressed = gzipSync(bomb);
+  assert.ok(compressed.byteLength < 1024 * 1024);
+  const response = await POST(gzipRequest(bomb) as never);
+
+  assert.equal(response.status, 413);
+  assert.equal(g.__sent.length, 0);
+});
+
+test("an unsupported content encoding is answered with 415", async () => {
+  const response = await POST(gzipRequest("{}", { "content-encoding": "br" }) as never);
+
+  assert.equal(response.status, 415);
+});
+
+test("a body that is not valid gzip is answered with 422", async () => {
+  const request = new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json", "content-encoding": "gzip" },
+    body: "not gzip",
+  });
+  assert.equal((await POST(request as never)).status, 422);
 });

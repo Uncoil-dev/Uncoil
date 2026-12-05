@@ -12,6 +12,7 @@ import {
   withCacheReason,
 } from "@/lib/redis-cache";
 import { analyticsBackend, getSpansForRun, type SpanRow } from "@/lib/tinybird";
+import { normalizeSpan } from "./normalize-span";
 
 type SpansCachePayload = {
   spans: SpanRow[];
@@ -28,26 +29,6 @@ type SpansCachePayload = {
 const RUNNING_SPANS_FRESH_MS = 30 * 1000;
 const TERMINAL_SPANS_FRESH_MS = 24 * 60 * 60 * 1000;
 const REDIS_STALE_TTL_SECONDS = 24 * 60 * 60;
-
-function normalizeSpan(span: SpanRow) {
-  return {
-    ...span,
-    attachments: span.attachments ?? "[]",
-    inputTokens: span.inputTokens ?? 0,
-    outputTokens: span.outputTokens ?? 0,
-    ttftMs: span.ttftMs ?? 0,
-    retryCount: span.retryCount ?? 0,
-    errorType: span.errorType ?? "",
-    errorMessage: span.errorMessage ?? "",
-    isStreamChunk: span.isStreamChunk ?? false,
-    streamSequence: span.streamSequence ?? 0,
-    streamFinal: span.streamFinal ?? true,
-    payloadFormat: span.payloadFormat ?? "json",
-    stackTrace: span.stackTrace ?? "",
-    timedOut: span.timedOut ?? false,
-    timeoutMs: span.timeoutMs ?? 0,
-  };
-}
 
 async function readSpans(
   req: NextRequest,

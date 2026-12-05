@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { privateJson } from "@/lib/private-json";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { parseTraceFilters } from "@/lib/trace-filters";
 import {
@@ -19,7 +20,7 @@ export async function GET(
       ...parsed,
       sort: validStepSort(request.nextUrl.searchParams.get("sort")),
     });
-    return NextResponse.json(
+    return privateJson(
       await traceSteps(
         projectId,
         filters,
@@ -29,7 +30,7 @@ export async function GET(
     );
   } catch (error) {
     console.error("Step list failed", error);
-    return NextResponse.json(
+    return privateJson(
       { error: "Steps are temporarily unavailable. Try again." },
       { status: 503 },
     );

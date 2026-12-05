@@ -43,7 +43,7 @@ describe("GET /api/v1/runs", () => {
     expect(listTraces).not.toHaveBeenCalled();
   });
 
-  it.each(["status=bogus", "limit=0", "limit=21", "limit=abc", "sinceMinutes=0", "sinceMinutes=10081", "minCostUsd=-1", "minCostUsd=abc", "minDurationMs=1e3", "minDurationMs=-5"])("returns 400 for %s", async (search) => {
+  it.each(["status=bogus", "limit=0", "limit=21", "limit=abc", "sinceMinutes=0", "sinceMinutes=10081", "minCostUsd=-1", "minCostUsd=abc", "minDurationMs=1e3", "minDurationMs=-5", "cursor=garbage", "cursor=e30"])("returns 400 for %s", async (search) => {
     expect((await get(`?${search}`)).status).toBe(400);
   });
 
@@ -56,8 +56,30 @@ describe("GET /api/v1/runs", () => {
     ]);
     expect(runs[0].firstError).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
     const [, filters] = listTraces.mock.calls[0];
-    expect(filters).toMatchObject({ status: "error", sort: "startedAt", direction: "desc", pageSize: 10 });
+    expect(filters).toMatchObject({ status: "error", sort: "startedAt", direction: "desc", pageSize: 20, page: 0 });
     expect(filters.facets).toEqual({ traceName: ["support-agent"] });
+  });
+
+  it("pages through runs with next_cursor over a fixed time window", async () => {
+    const make = (n: number) => ({ ...row, runId: `run_${n}` });
+    const all = Array.from({ length: 45 }, (_, i) => make(i));
+    listTraces.mockImplementation(async (_p: string, f: { page: number; pageSize: number }) => ({
+      rows: all.slice(f.page * f.pageSize, (f.page + 1) * f.pageSize), total: all.length, page: f.page, pageSize: f.pageSize,
+    }));
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let requests = 0;
+    do {
+      const body: { runs: { runId: string }[]; next_cursor: string | null } = await (await get(`?limit=15${cursor ? `&cursor=${cursor}` : ""}`)).json();
+      seen.push(...body.runs.map((r) => r.runId));
+      cursor = body.next_cursor;
+      requests += 1;
+    } while (cursor && requests < 10);
+    expect(seen).toEqual(all.map((r) => r.runId));
+    expect(requests).toBe(3);
+    expect(cursor).toBeNull();
+    const windows = new Set(listTraces.mock.calls.map(([, f]) => `${f.fromMs}-${f.toMs}`).slice(1));
+    expect(windows.size).toBe(1);
   });
 
   it("passes cost, duration and model filters through to the trace query", async () => {

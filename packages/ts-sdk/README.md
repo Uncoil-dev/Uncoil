@@ -291,6 +291,11 @@ const uncoil = new UncoilClient({
 });
 ```
 
+### See why traces are missing
+
+Set `UNCOIL_DEBUG=1` (or pass `debug: true`) to print one `Uncoil debug:` line for each span that is sent, dropped by sampling or a full queue, and each HTTP status the ingest endpoint returns. Span content is never printed. `debug: false` overrides the variable.
+
+### Keep message content out
 ### Turn tracing off
 
 Set `UNCOIL_DISABLED=1` (also `true`, `yes` or `on`, any case) in staging, unit tests or CI to make the client a no-op. Your code still runs, but nothing is sent to Uncoil and no warnings are printed, even without an API key. Any other value, or no value, leaves tracing on.
@@ -351,6 +356,9 @@ Opens your browser so you can sign in (or create a free account), pick or create
 
 `npx @uncoil.dev/sdk <command>` runs the package's CLI directly. Once the package is installed, the same CLI is also available as `uncoil` and `uncoil-doctor`.
 
+`npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key. It warns, with the usual causes, when the key has not sent a trace in the last 24 hours; the warning is checked before the test trace is sent.
+`npx @uncoil.dev/sdk open [runId]` opens your dashboard in the default browser: the run in the trace viewer when you pass a run id, otherwise the project's runs list. The project comes from `UNCOIL_PROJECT_ID` (saved by `login`, read from `.env.local`/`.env`); without it the dashboard root opens. Use `--print` to print the address instead, and `--region` or `--host` to pick the host.
+
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
 
 ## Project check
@@ -367,6 +375,7 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 
 `npx @uncoil.dev/sdk topics` lists what your traces are about: topic names, counts, error rates and sample trace ids. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`. The same data is available read-only over HTTP: `GET /api/sdk/topics` with `Authorization: Bearer <api key>` returns `{ total, sampled, topics }` and accepts the same filter query parameters as the trace list.
 
+`npx @uncoil.dev/sdk status` shows which project, API key prefix (never the full key) and host this folder uses, and whether the host accepts the key and has received traces in the last 24 hours. It accepts `--key`, `--region`, `--host` and `--json`, and exits 1 when the key is missing or rejected or the host cannot be reached.
 `npx @uncoil.dev/sdk tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 
 

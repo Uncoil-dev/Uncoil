@@ -17,6 +17,22 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+export const OUTLIER_MIN_PEERS = 10;
+export const OUTLIER_FACTOR = 3;
+
+/**
+ * How many times the median a run's cost is among runs of the same agent, or null when it is not an outlier.
+ * Needs at least OUTLIER_MIN_PEERS priced runs (including this one) and a multiple of OUTLIER_FACTOR or more.
+ */
+export function costOutlier(cost: number, peerCosts: number[]): number | null {
+  const peers = peerCosts.filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
+  if (peers.length < OUTLIER_MIN_PEERS || !(cost > 0)) return null;
+  const mid = Math.floor(peers.length / 2);
+  const median = peers.length % 2 ? peers[mid] : (peers[mid - 1] + peers[mid]) / 2;
+  const multiple = cost / median;
+  return multiple >= OUTLIER_FACTOR ? multiple : null;
+}
+
 /** Share of a run's cost spent in one step, e.g. "62%"; "<1%" for tiny shares, empty when there is nothing to compare. */
 export function costShareLabel(stepCostUsd: number, runCostUsd: number) {
   const step = Number(stepCostUsd), run = Number(runCostUsd);
@@ -148,6 +164,27 @@ export function previewText(raw: string | null | undefined) {
 export function contentNotRecorded(metadata: string | object | null | undefined): boolean {
   const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
   return typeof parsed === "object" && parsed !== null && (parsed as { contentRecorded?: unknown }).contentRecorded === false;
+}
+
+const AGENT_NAME_KEYS = ["gen_ai.agent.name", "agent.name", "agentName", "agent_name", "langgraph_node"];
+
+/** The agent or handoff name a span's metadata carries, or "" when it has none. */
+function agentNameOf(metadata: string | object | null | undefined) {
+  const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
+  if (typeof parsed !== "object" || parsed === null) return "";
+  const meta = parsed as Record<string, unknown>;
+  const nested = typeof meta.agent === "object" && meta.agent !== null ? (meta.agent as { name?: unknown }).name : meta.agent;
+  for (const value of [...AGENT_NAME_KEYS.map((key) => meta[key]), nested]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+/** Step label with its agent as a prefix, so identical step names from different agents stay distinguishable. */
+export function agentPrefixedName(name: string, spanType: string, metadata: string | object | null | undefined) {
+  const agent = agentNameOf(metadata);
+  if (!agent || stepKind(spanType) === "agent" || name === agent || name.startsWith(`${agent} / `)) return name;
+  return `${agent} / ${name}`;
 }
 
 export function parsePayload(raw: string | null | undefined): unknown {

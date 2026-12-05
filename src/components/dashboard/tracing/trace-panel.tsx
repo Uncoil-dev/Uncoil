@@ -5,21 +5,19 @@ import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, firstProblemSpan, type ProblemReason, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason } from "./format";
+import { chatMessages, firstProblemSpan, type ProblemReason, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, agentPrefixedName, costShareLabel } from "./format";
 import { MessageMarkdown } from "./message-markdown";
 import { detectRetries } from "@/lib/trace-retries";
 import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { AskAiPanel } from "./ask-ai-panel";
-import { pruneEmpty } from "../collapsible-payload.helpers";
+import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { withAncestors } from "@/lib/trace-flow";
 import { spansToJsonl } from "@/lib/trace-jsonl";
 import { escapeSearch } from "./search-escape";
-import { isEmptyToolResult } from "../collapsible-payload.helpers";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
-import { costShareLabel } from "./format";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
 import { findRepeatedToolCalls } from "@/lib/trace-loops";
@@ -63,7 +61,7 @@ const PROBLEM_LABELS: Record<ProblemReason, string> = {
 };
 
 function spanName(span: Span) {
-  return span.toolName || span.modelId || span.traceName || span.spanType || "span";
+  return agentPrefixedName(span.toolName || span.modelId || span.traceName || span.spanType || "span", span.spanType, span.metadata);
 }
 
 /** Copies text and flags success for a moment; a blocked clipboard leaves the flag untouched. */
@@ -449,8 +447,6 @@ function StepDetail({ span }: { span: Span }) {
   const attributes: Array<[string, string]> = [
     ["Type", span.spanType], ["Started", formatTime(span.createdAt)], ["Latency", formatDuration(span.latencyMs)],
     ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Finish reason", finish?.reason ?? ""], ["Tool", span.toolName ?? ""],
-    ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""],
-    ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Tool", span.toolName ?? ""],
     ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
     ["Cost", Number(span.costUsd) ? formatCost(Number(span.costUsd)) : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],

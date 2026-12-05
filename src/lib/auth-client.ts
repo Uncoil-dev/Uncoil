@@ -3,6 +3,7 @@ import { createAuthClient } from "better-auth/react";
 import { organizationClient } from "better-auth/client/plugins";
 import { ac, roles } from "convex/betterAuth/roles";
 import { sentinelOnDemand } from "@/lib/sentinel-on-demand";
+import { sessionFetch } from "@/lib/session-fetch";
 
 const sentinel = sentinelOnDemand(() =>
   import("@better-auth/infra/client").then(({ sentinelClient }) =>
@@ -17,6 +18,10 @@ const sentinel = sentinelOnDemand(() =>
 export const preloadBotCheck = sentinel.preload;
 
 export const authClient = createAuthClient({
+  fetchOptions: { customFetchImpl: sessionFetch(typeof window === "undefined" ? undefined : window.location.hostname) },
+  // Switching back to a tab used to re-ask the backend who is signed in. The Convex token
+  // refresh and the cross-tab sign-out message already keep the session current.
+  sessionOptions: { refetchOnWindowFocus: false },
   plugins: [
     organizationClient({ ac, roles }),
     sentinel,

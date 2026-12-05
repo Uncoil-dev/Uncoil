@@ -29,7 +29,7 @@ const productFeatures = {
   "cost-dashboard": {
     title: "Cost Dashboard",
     description: "Break agent cost down by day, run, model, and tool. Separate ordinary execution from retry and fallback overhead, then open the traces behind a cost jump.",
-    related: ["runtime-control", "llm-calls"],
+    related: ["reports", "llm-calls"],
     faq: [
       { q: "How do I track LLM API costs?", a: "Track LLM API costs by attaching cost data to each model and tool call at the trace level, then aggregating by day, model, and run so spend can be traced back to its source." },
       { q: "Why are my LLM costs so high?", a: "The most common causes are expensive default models, unnecessary retries or fallback chains, and tool calls that run more often than the workflow requires. A cost dashboard broken down by model and tool ranks these contributors." },
@@ -65,7 +65,7 @@ const productFeatures = {
   failures: {
     title: "Failure Analysis",
     description: "Surface failed runs, error spans, retry storms, latency breaches, and fallback outcomes. Connect alerts to the trace evidence needed for triage.",
-    related: ["trace-viewer", "runtime-control"],
+    related: ["tool-calls", "runtime-control"],
     faq: [
       { q: "Why did my AI agent run fail?", a: "Check the failed run's trace for the first error-bearing span, then look at retry count, latency thresholds, and fallback outcomes around it to find the operation that broke the expected path." },
       { q: "How do I detect retry storms in an AI agent?", a: "Retry storms show up as a high retry count on the same operation within a short window. Recording retry count and orchestration metadata per span makes them visible before they exhaust a fallback chain." },
@@ -133,8 +133,18 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ feature: string }> }): Promise<Metadata> {
   const { feature } = await params;
   const page = isProductFeatureSlug(feature) ? productFeatures[feature as Feature] : undefined;
-  const seoTitles: Partial<Record<string, string>> = { "trace-viewer": "AI agent trace viewer: spans, tool calls and cost" };
-  return page ? pageMetadata({ title: seoTitles[feature] ?? page.title, description: page.description, path: `/product/${feature}` }) : { title: "Product" };
+  const seoTitles: Record<Feature, string> = {
+    "trace-viewer": "AI agent trace viewer: spans, tool calls and cost",
+    "cost-dashboard": "LLM cost tracking for AI agents, per run and model",
+    "tool-calls": "Tool call tracing: arguments, results and errors",
+    "llm-calls": "LLM call tracing: tokens, latency and cost per call",
+    failures: "AI agent failure analysis: errors, retries, fallbacks",
+    reports: "AI agent usage reports: runs, spend and failures",
+    "runtime-control": "Runtime control for AI agents: cost caps and fallbacks",
+    "evaluation-engine": "AI agent evaluation: datasets, evaluators and gates",
+    lifecycle: "AI engineering lifecycle: from trace to release",
+  };
+  return page ? pageMetadata({ title: seoTitles[feature as Feature], description: page.description, path: `/product/${feature}` }) : { title: "Product" };
 }
 
 function ProductBreadcrumb({ title, slug }: { title: string; slug: string }) {

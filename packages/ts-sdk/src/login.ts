@@ -80,7 +80,7 @@ export function ensureGitignored(dir: string, envFile: string) {
 }
 
 /** Opens the address in the person's browser. Failure is fine: the address is always printed too. */
-function openBrowser(url: string) {
+export function openBrowser(url: string) {
   try {
     const command = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] as const : process.platform === "darwin" ? ["open", [url]] as const : ["xdg-open", [url]] as const;
     const child = spawn(command[0], [...command[1]], { stdio: "ignore", detached: true });

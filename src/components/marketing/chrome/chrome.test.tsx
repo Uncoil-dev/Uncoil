@@ -102,6 +102,12 @@ describe("phone menu", () => {
     for (const [, , href] of NAV_MENUS.Developers.links) expect(html).toContain(`href="${href}"`);
     expect(html).toMatch(/aria-current="page"[^>]*href="\/docs\/python"|href="\/docs\/python"[^>]*aria-current="page"/);
     expect(html).not.toContain(`href="${NAV_MENUS.Company.links[0][2]}"`);
+  });
+
+  it("starts on the list of sections and Pricing away from any section page", () => {
+    const html = renderToStaticMarkup(createElement(PhoneMenu, { currentPath: "/", signedIn: false, onClose: () => {} }));
+    for (const name of Object.keys(NAV_MENUS)) expect(html).toContain(`>${name}</span>`);
     expect(html).toContain('href="/pricing"');
+    expect(html).not.toContain(`href="${NAV_MENUS.Product.links[0][2]}"`);
   });
 });

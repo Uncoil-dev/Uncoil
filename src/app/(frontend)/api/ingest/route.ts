@@ -1,4 +1,4 @@
-import { type NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
 import { reportHandledError } from "@/lib/crash-report";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -11,9 +11,10 @@ import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/reda
 import { planLimitResponse, recordRateLimitStrike } from "@/lib/plan-limits-server";
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
 import { consumeRateLimit } from "@/lib/redis-cache";
-import { apiKeyProjectCache, cachedProjectForKey } from "@/lib/ingest-cache";
+import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { resolveCostUsd } from "convex/modelPricing";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
+import { withRequestId } from "@/lib/request-id";
 import { validatePayload } from "@/lib/ingest-payload";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -25,15 +26,27 @@ const WRONG_KEY_PREFIX_MESSAGE = "Invalid API key. Uncoil keys start with 'uncoi
 const EMPTY_BODY_MESSAGE = "Empty request body. Send one span as a JSON object, with 'Content-Type: application/json'.";
 const INVALID_JSON_MESSAGE = "Invalid JSON body. The request body must be valid JSON; check for trailing commas or truncated content.";
 
+function payloadTooLargeResponse() {
+  return Response.json({ error: PAYLOAD_TOO_LARGE_MESSAGE, code: "payload_too_large", maxBytes: MAX_BODY_BYTES }, { status: 413 });
+}
+
 function jsonString(value: unknown) {
   if (value === undefined || value === null) return "";
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-export async function POST(request: NextRequest) {
+function rateLimitHeaders(limit: number, quota: { remaining: number; retryAfterSeconds: number }) {
+  return {
+    "X-RateLimit-Limit": String(limit),
+    "X-RateLimit-Remaining": String(quota.remaining),
+    "X-RateLimit-Reset": String(quota.retryAfterSeconds),
+  };
+}
+
+async function handlePost(request: NextRequest) {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
   if (contentLength > MAX_BODY_BYTES) {
-    return Response.json({ error: PAYLOAD_TOO_LARGE_MESSAGE }, { status: 413 });
+    return payloadTooLargeResponse();
   }
 
   const authHeader = request.headers.get("authorization");
@@ -54,7 +67,7 @@ export async function POST(request: NextRequest) {
     const rawBody = await request.text();
     bodyBytes = new TextEncoder().encode(rawBody).byteLength;
     if (bodyBytes > MAX_BODY_BYTES) {
-      return Response.json({ error: PAYLOAD_TOO_LARGE_MESSAGE }, { status: 413 });
+      return payloadTooLargeResponse();
     }
     if (rawBody.trim() === "") {
       return Response.json({ error: EMPTY_BODY_MESSAGE }, { status: 422 });
@@ -111,7 +124,7 @@ export async function POST(request: NextRequest) {
     await recordRateLimitStrike(project, hashApiKey(apiKey));
     return Response.json(
       { error: `Ingestion rate limit exceeded. Wait ${quota.retryAfterSeconds} seconds before retrying, and batch or sample spans to stay under your plan limit.`, code: "rate_limit_exceeded", retryAfterSeconds: quota.retryAfterSeconds },
-      { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds), "X-RateLimit-Remaining": "0" } },
+      { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds), ...rateLimitHeaders(ingestLimit, { ...quota, remaining: 0 }) } },
     );
   }
 
@@ -254,15 +267,23 @@ export async function POST(request: NextRequest) {
       console.warn("Prompt trace link rejected:", error);
     }
   }
-  try {
-    // Evaluations and alert thresholds run in the background; storage above no longer depends on the queue.
-    await inngest.send({ name: "uncoil/span.received", data: { ...spanEvent, persisted: true } });
-  } catch (err) {
-    console.warn("Background follow-up for a stored span could not be queued:", err);
-  }
+  // Evaluations and alert thresholds run in the background. The span is already stored, so the SDK
+  // gets its answer now instead of waiting on the queue's round trip.
+  // The job only has work when the project has online evaluators or the span is an error (failed-run alert).
+  // Each job is billed as several queue executions, so projects known to have no evaluators skip it.
+  const needsFollowUp = payload.spanType === "error" || !noEvaluatorsCache.get(String(projectDocId));
+  if (needsFollowUp) after(async () => {
+    try {
+      await inngest.send({ name: "uncoil/span.received", data: { ...spanEvent, persisted: true } });
+    } catch (err) {
+      console.warn("Background follow-up for a stored span could not be queued:", err);
+    }
+  });
 
   return Response.json(
     { ok: true, spanId: payload.spanId },
-    { status: 202, headers: { "X-RateLimit-Remaining": String(quota.remaining) } },
+    { status: 202, headers: rateLimitHeaders(ingestLimit, quota) },
   );
 }
+
+export const POST = withRequestId(handlePost);

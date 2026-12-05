@@ -8,6 +8,7 @@ import { consumeRateLimit } from "@/lib/redis-cache";
 import { getSpansForRun } from "@/lib/tinybird";
 import { completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
 import { providerForKey } from "@/lib/openai-chat";
+import { anthropicUsage, traceOperation, tracedProviderCall } from "@/lib/llm-trace";
 import { buildUserMessage, SUGGESTED_QUESTIONS, MAX_QUESTION_LENGTH, quickAnswer, resolveCitations, sanitizeHistory, SYSTEM_PROMPT, type AskAnswer, type AskSpan, type AskTurn } from "@/lib/ask-ai";
 
 export const maxDuration = 30;
@@ -31,24 +32,28 @@ function altKey() {
 
 type AskResult = { answer: AskAnswer | null; busy?: boolean };
 
-async function askClaude(apiKey: string, spans: AskSpan[], question: string, history: AskTurn[]): Promise<{ text: string; busy: boolean }> {
-  try {
-    const response = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model: (process.env.UNCOIL_ASK_AI_MODEL ?? process.env.TRACIFY_ASK_AI_MODEL) || "claude-haiku-5-5", max_tokens: 600, system: SYSTEM_PROMPT, messages: [{ role: "user", content: buildUserMessage(spans, question, history) }] }),
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!response.ok) {
-      console.error("Ask AI provider error: anthropic", response.status);
-      return { text: "", busy: response.status === 429 };
+function askClaude(apiKey: string, spans: AskSpan[], question: string, history: AskTurn[]): Promise<{ text: string; busy: boolean }> {
+  const model = (process.env.UNCOIL_ASK_AI_MODEL ?? process.env.TRACIFY_ASK_AI_MODEL) || "claude-haiku-5-5";
+  return tracedProviderCall({ provider: "anthropic", model, operation: "Ask AI" }, async () => {
+    try {
+      const response = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+        body: JSON.stringify({ model, max_tokens: 600, system: SYSTEM_PROMPT, messages: [{ role: "user", content: buildUserMessage(spans, question, history) }] }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) {
+        console.error("Ask AI provider error: anthropic", response.status);
+        return { value: { text: "", busy: response.status === 429 }, usage: null, status: response.status, failure: `http_${response.status}` };
+      }
+      const data = await response.json() as { content?: Array<{ type: string; text?: string }> };
+      const text = data.content?.filter((block) => block.type === "text").map((block) => block.text ?? "").join("").trim() ?? "";
+      return { value: { text, busy: false }, usage: anthropicUsage(data), status: response.status, failure: text ? undefined : "empty" };
+    } catch (error) {
+      console.error("Ask AI request failed:", error);
+      return { value: { text: "", busy: false }, usage: null, failure: error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network" };
     }
-    const data = await response.json() as { content?: Array<{ type: string; text?: string }> };
-    return { text: data.content?.filter((block) => block.type === "text").map((block) => block.text ?? "").join("").trim() ?? "", busy: false };
-  } catch (error) {
-    console.error("Ask AI request failed:", error);
-    return { text: "", busy: false };
-  }
+  });
 }
 
 const MODELS = () => ({ alt: process.env.ASK_AI_ALT_MODEL, openai: (process.env.UNCOIL_ASK_AI_MODEL ?? process.env.TRACIFY_ASK_AI_MODEL) });
@@ -56,7 +61,11 @@ const KEYS = () => ({ alt: altKey() || undefined, openai: altKey() ? undefined :
 const isBusy = (failures: string[]) => failures.some((failure) => failure === "rate" || failure === "quota");
 
 /** Anthropic key first, unless the alternate provider is set (then nothing paid is used); otherwise the alternate provider or OpenAI. */
-async function askModel(spans: AskSpan[], question: string, history: AskTurn[], onText?: (piece: string) => void): Promise<AskResult> {
+function askModel(spans: AskSpan[], question: string, history: AskTurn[], onText?: (piece: string) => void): Promise<AskResult> {
+  return traceOperation("Ask AI", () => askModelOnce(spans, question, history, onText), { streaming: Boolean(onText) });
+}
+
+async function askModelOnce(spans: AskSpan[], question: string, history: AskTurn[], onText?: (piece: string) => void): Promise<AskResult> {
   const apiKey = askKey();
   if (apiKey && !altKey() && providerForKey(apiKey) === "anthropic") {
     const claude = await askClaude(apiKey, spans, question, history);

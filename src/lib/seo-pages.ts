@@ -52,7 +52,7 @@ export const switchFaq = [
   { q: "Does Uncoil sit in my request path?", a: "No. Uncoil receives traces after the work is done, so it cannot slow or break a model call." },
 ];
 
-const uncoilRows = {
+export const uncoilRows = {
   tracing: "Traces for agent runs, model calls and tool calls, ingested over OpenTelemetry (OTLP) or the TypeScript and Python SDKs",
   cost: "Cost, tokens and latency per run, with alerts",
   eval: "Evaluation datasets, scores and release gates in the same product",
@@ -79,6 +79,7 @@ export const comparisons: readonly Comparison[] = [
     faq: [
       { q: "Is Langfuse only for self-hosting?", a: "No. Langfuse also runs a hosted cloud with separate US, EU, Japan and HIPAA regions, and the open-source edition can be self-hosted. The two are the same product, so the choice is about who operates it." },
       { q: "Is Uncoil an alternative to Langfuse?", a: "Yes. Both trace LLM applications and agents and track cost and quality. Langfuse is open source; Uncoil is a managed platform with an EU region, alerts and evaluation built in." },
+      { q: "Is there a free Langfuse alternative?", a: `Uncoil's Free plan covers ${free.spans} spans a month with ${free.retention} of history, with no card and no servers to run. Langfuse's own Hobby plan is also free (50k units a month), and its open-source edition is free to self-host if you run the infrastructure.` },
       { q: "Can I use OpenTelemetry with Uncoil instead of a proprietary SDK?", a: "Yes. Uncoil accepts spans over OTLP HTTP, so any OpenTelemetry-instrumented library can send traces. The TypeScript and Python SDKs are optional." },
       { q: "Who owns Langfuse now?", a: "Langfuse's site says it has joined ClickHouse, and its footer is marked ClickHouse, Inc. The product and the self-hosted edition are still published. We have not read the announcement, so check Langfuse's own blog for what it means for roadmap and pricing." },
       { q: "Which is cheaper, Langfuse or Uncoil?", a: `It depends on your volume and what you count. Langfuse bills in units from $29 a month (Core, 100k units, then $8 per extra 100k). Uncoil bills flat from $${pro.monthly} a month for ${pro.spans} spans. A unit and a span are not the same thing, so run your real traffic through both before you decide.` },
@@ -129,6 +130,8 @@ export const comparisons: readonly Comparison[] = [
     faq: [
       { q: "Do I need LangChain to use Uncoil?", a: "No. Uncoil works with any code that emits OpenTelemetry spans, and wraps for OpenAI, Anthropic and LangGraph are in the docs." },
       { q: "Is Uncoil a LangSmith alternative?", a: "Yes, for teams who want framework-neutral tracing, cost tracking and evaluation in one managed product." },
+      { q: "Is there a free LangSmith alternative?", a: `Uncoil's Free plan covers ${free.spans} spans a month with ${free.retention} of history and no card. LangSmith's Developer plan is also free for one seat and up to 5k base traces a month; more seats need Plus at $39 per seat.` },
+      { q: "Can I trace LangGraph without LangSmith?", a: "Yes. Uncoil's LangGraph handler is a standard LangChain callback, so it needs no LangSmith account or key. Unset LANGSMITH_TRACING if you only want traces in Uncoil." },
       { q: "How long does LangSmith keep traces?", a: "LangSmith's pricing FAQ says base traces are kept for 14 days and extended traces for 180 days. Upgrading a trace to extended costs extra. Uncoil keeps 7 days on Free, 30 on Pro and 90 on Team." },
       { q: "Does LangSmith charge per seat?", a: `Yes. Plus is $39 per seat per month. Uncoil Pro is a flat $${pro.monthly} a month for up to ${pro.members} members, and Team is a flat $${team.monthly} a month for up to ${team.members}.` },
     ],
@@ -455,9 +458,9 @@ reply = anthropic.messages.create(
   {
     slug: "langgraph",
     name: "LangGraph",
-    title: "Trace LangGraph agents",
-    description: "See every node, model call and tool call of a LangGraph agent as one trace in Uncoil.",
-    answer: "To trace a LangGraph agent with Uncoil, add the Uncoil integration to your graph. Each node run, model call and tool call becomes a span inside a single trace for the run.",
+    title: "LangGraph tracing without LangSmith",
+    description: "LangGraph tracing without a LangSmith account: every node, model call and tool call of a graph run as one trace in Uncoil.",
+    answer: "LangGraph tracing in Uncoil needs no LangSmith account: add the Uncoil callback handler to your graph. Each node run, model call and tool call becomes a span inside a single trace for the run.",
     captures: ["One trace per graph run", "Spans for nodes, model calls and tools", "Loops and retries visible in order", "Cost and latency per node"],
     language: "typescript",
     code: `import { UncoilLangGraphHandler } from "@uncoil.dev/sdk";
@@ -488,7 +491,10 @@ try {
         inUncoil: "The failing model call is marked as an error, with the exact messages it was sent. Compare them with the steps before it to see which tool result went missing.",
       },
     ],
-    faq: [{ q: "Do I have to use LangChain to trace LangGraph?", a: "Uncoil traces LangGraph through its integration; for other frameworks you can use OpenTelemetry." }],
+    faq: [
+      { q: "Do I need LangSmith to trace LangGraph?", a: "No. The Uncoil handler is a standard LangChain callback, so it needs no LangSmith account or API key. If LANGSMITH_TRACING is set, LangGraph also keeps sending runs to LangSmith; unset it to keep traces only in Uncoil." },
+      { q: "Do I have to use LangChain to trace LangGraph?", a: "Uncoil traces LangGraph through its integration; for other frameworks you can use OpenTelemetry." },
+    ],
   },
   {
     slug: "opentelemetry",
@@ -508,9 +514,9 @@ export OTEL_EXPORTER_OTLP_PROTOCOL=http/json`,
   {
     slug: "crewai",
     name: "CrewAI",
-    title: "Monitor CrewAI agents",
-    description: "Trace CrewAI crews in Uncoil: every agent model call, tool call, token and failure in one run. Five-minute Python setup with copy-paste code.",
-    answer: "To monitor CrewAI with Uncoil, call uncoil.init() once at startup and wrap crew.kickoff() in trace_agent. Every model call your agents make joins one run for the crew, and you can add tool calls with one more line.",
+    title: "CrewAI tracing and monitoring for every crew run",
+    description: "CrewAI tracing and monitoring in Uncoil: every agent model call, tool call, token and failure in one run. Five-minute Python setup with copy-paste code.",
+    answer: "For CrewAI tracing and monitoring in Uncoil, call uncoil.init() once at startup and wrap crew.kickoff() in trace_agent. Every model call your agents make joins one run for the crew, and you can add tool calls with one more line.",
     captures: ["One run per crew kickoff", "Each agent's model calls with tokens and time", "Tool calls with input and output", "Failures and retries in order"],
     language: "python",
     code: `import uncoil
@@ -596,9 +602,9 @@ researcher = Agent(role="Researcher", goal="Find facts", backstory="...", tools=
   {
     slug: "vercel-ai-sdk",
     name: "Vercel AI SDK",
-    title: "Trace the Vercel AI SDK",
-    description: "Trace Vercel AI SDK generateText and streamText calls in Uncoil: model calls, tools, tokens and failures in one run. Five-minute TypeScript setup with copy-paste code.",
-    answer: "To trace the Vercel AI SDK with Uncoil, wrap your model with uncoilMiddleware and your handler with traceAgent. Every generateText and streamText call becomes a step in one run, and traceTools adds your tools.",
+    title: "Vercel AI SDK tracing for generateText and streamText",
+    description: "Vercel AI SDK tracing in Uncoil for generateText and streamText: model calls, tools, tokens and failures in one run. Five-minute TypeScript setup with copy-paste code.",
+    answer: "For Vercel AI SDK tracing in Uncoil, wrap your model with uncoilMiddleware and your handler with traceAgent. Every generateText and streamText call becomes a step in one run, and traceTools adds your tools.",
     captures: ["One run per request or agent call", "generateText and streamText calls with tokens and time to first token", "Tool calls per step with input and output", "Errors thrown inside a step"],
     language: "typescript",
     code: `import { wrapLanguageModel } from "ai";
@@ -708,9 +714,9 @@ def answer(question: str):
   {
     slug: "autogen",
     name: "AutoGen",
-    title: "Trace AutoGen multi-agent chats",
-    description: "Trace AutoGen conversations, tool execution and model calls in Uncoil with the Python SDK or OpenTelemetry.",
-    answer: "To trace AutoGen with Uncoil, wrap the conversation in trace_agent and record each tool execution as a step, or send AutoGen's OpenTelemetry spans to Uncoil over OTLP.",
+    title: "AutoGen tracing for multi-agent chats",
+    description: "AutoGen tracing in Uncoil: conversations, tool execution and model calls in Uncoil with the Python SDK or OpenTelemetry.",
+    answer: "For AutoGen tracing in Uncoil, wrap the conversation in trace_agent and record each tool execution as a step, or send AutoGen's OpenTelemetry spans to Uncoil over OTLP.",
     captures: ["One trace per conversation", "Tool execution per agent turn", "Model calls with tokens and cost", "Loops and failed turns"],
     language: "python",
     code: `import uncoil
@@ -781,9 +787,9 @@ const tools = traceTools({
   {
     slug: "pydantic-ai",
     name: "Pydantic AI",
-    title: "Trace Pydantic AI agents",
-    description: "Trace Pydantic AI agent runs, tool calls and model usage in Uncoil with the Python SDK. Short setup with copy-paste code.",
-    answer: "To trace Pydantic AI with Uncoil, call uncoil.init() once at startup and wrap your agent run in trace_agent. Model calls made through the OpenAI or Anthropic libraries join one run, and trace_tools adds your tools as steps.",
+    title: "Pydantic AI tracing: agent runs, tools and retries",
+    description: "Pydantic AI tracing in Uncoil: agent runs, tool calls and model usage in Uncoil with the Python SDK. Short setup with copy-paste code.",
+    answer: "For Pydantic AI tracing in Uncoil, call uncoil.init() once at startup and wrap your agent run in trace_agent. Model calls made through the OpenAI or Anthropic libraries join one run, and trace_tools adds your tools as steps.",
     captures: ["One trace per agent run", "Tool calls and validation failures", "Model usage and cost", "Retries in order"],
     language: "python",
     code: `import uncoil
@@ -852,9 +858,9 @@ except UsageLimitExceeded:
   {
     slug: "openai-agents-sdk",
     name: "OpenAI Agents SDK",
-    title: "Trace the OpenAI Agents SDK",
-    description: "Trace OpenAI Agents SDK runs in Uncoil: every model call, tool call, token and failure in one run. Five-minute Python setup with copy-paste code.",
-    answer: "To trace the OpenAI Agents SDK with Uncoil, call uncoil.init() once at startup and wrap your Runner call in trace_agent. Every model call the agent makes joins one run, and one more line adds your function tools.",
+    title: "OpenAI Agents SDK tracing: runs, tools and handoffs",
+    description: "OpenAI Agents SDK tracing in Uncoil: every model call, tool call, token and failure in one run. Five-minute Python setup with copy-paste code.",
+    answer: "For OpenAI Agents SDK tracing in Uncoil, call uncoil.init() once at startup and wrap your Runner call in trace_agent. Every model call the agent makes joins one run, and one more line adds your function tools.",
     captures: ["One run per Runner call", "Model calls from every agent, handoffs included", "Function tool calls with input and output", "Tokens, time and errors per call"],
     language: "python",
     code: `import uncoil
@@ -929,6 +935,7 @@ except MaxTurnsExceeded:
     doc: "python",
     faq: [
       { q: "Do I lose OpenAI's own trace viewer?", a: "No. Uncoil records alongside it, so you keep both." },
+      { q: "Can I turn off OpenAI's trace export and keep tracing in Uncoil?", a: "Yes. Call set_tracing_disabled(True) from the agents package, or set OPENAI_AGENTS_DISABLE_TRACING=1, and the SDK stops sending traces to OpenAI. Uncoil keeps recording, because it traces the model calls through uncoil.init(), not through the SDK's trace exporter." },
       { q: "Will I see handoffs between agents?", a: "Yes. Each agent's model calls are steps in the same run, in the order they happened, so you can follow the handoff from one agent to the next." },
       { q: "Does tracing change my agent's answers?", a: "No. The SDK records a copy of each call. Your request and the answer pass through unchanged, and if Uncoil is unreachable your agent keeps running." },
       { q: "Do I need to rewrite my agents?", a: "No. init() and one decorator are enough. Agents, instructions and tools stay as they are." },

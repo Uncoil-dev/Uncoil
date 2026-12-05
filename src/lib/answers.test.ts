@@ -118,9 +118,9 @@ describe("alert-when-ai-agent-spends-too-much", () => {
 describe("trace-a-multi-agent-system", () => {
   const a = answers.find((x) => x.slug === "trace-a-multi-agent-system");
 
-  it("links the trace anatomy docs and the orchestration patterns post", () => {
+  it("links the trace anatomy docs and the LangGraph tracing post", () => {
     expect(a?.link.href).toBe("/docs/trace-anatomy");
-    expect(a?.related.map((l) => l.href)).toContain("/blog/multi-agent-orchestration-patterns");
+    expect(a?.related.map((l) => l.href)).toContain("/blog/trace-langgraph-agents");
   });
 
   it("uses only SDK names that the package exports", async () => {

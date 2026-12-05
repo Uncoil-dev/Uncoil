@@ -3,9 +3,11 @@ import {
   PAYLOAD_COLLAPSE_THRESHOLD,
   PAYLOAD_PREVIEW_CHARS,
   extractPayloadImages,
+  isEmptyToolResult,
   isLargePayload,
   payloadPreview,
   payloadSizeLabel,
+  pruneEmpty,
 } from "./collapsible-payload.helpers";
 
 describe("collapsible payload helpers", () => {
@@ -43,5 +45,21 @@ describe("collapsible payload helpers", () => {
       "https://cdn.example.com/p/cat.JPG?w=2",
     ]);
     expect(extractPayloadImages(Array(9).fill("https://x.test/a.png ").join(" ") + "https://x.test/b.png", 1)).toEqual(["https://x.test/a.png"]);
+  });
+
+  it("prunes null, empty strings, arrays and objects recursively but keeps 0 and false", () => {
+    const input = { a: null, b: "", c: [], d: {}, e: 0, f: false, g: { h: null, i: [1, "", null, {}] }, j: { k: "" } };
+    expect(pruneEmpty(input)).toEqual({ e: 0, f: false, g: { i: [1] } });
+    expect(pruneEmpty({ a: null })).toBeUndefined();
+    expect(pruneEmpty("text")).toBe("text");
+  });
+
+  it("flags tool results that carry nothing", () => {
+    for (const empty of [undefined, null, "", "  ", "null", "[]", "{}", '""', "No results.", "[ ]", '"no results found"']) {
+      expect(isEmptyToolResult(empty)).toBe(true);
+    }
+    for (const full of ["0", "false", '{"a":1}', "[0]", "Not found: 404", "ok"]) {
+      expect(isEmptyToolResult(full)).toBe(false);
+    }
   });
 });

@@ -233,13 +233,20 @@ const OPENAI_COMPATIBLE_HOSTS: [string, string][] = [
   ["together.ai", "together"],
   ["together.xyz", "together"],
   ["openrouter.ai", "openrouter"],
+  ["api.fireworks.ai", "fireworks"],
+  ["api.deepseek.com", "deepseek"],
+  ["api.x.ai", "xai"],
+  ["api.perplexity.ai", "perplexity"],
 ];
-/** Name the service an OpenAI client talks to from its base URL, so Groq, Mistral, Together and OpenRouter calls are not recorded as OpenAI. */
+/** Name the service an OpenAI client talks to from its base URL, so Groq, Mistral, Together, OpenRouter, Fireworks, DeepSeek, xAI, Perplexity and local Ollama calls are not recorded as OpenAI. */
 export function providerFromBaseURL(baseURL: unknown): string {
   if (typeof baseURL !== "string") return "openai";
   let host: string;
   try {
-    host = new URL(baseURL).hostname.toLowerCase();
+    const url = new URL(baseURL);
+    host = url.hostname.toLowerCase();
+    // Ollama serves its OpenAI-compatible API on port 11434 of the local machine.
+    if (url.port === "11434" && ["localhost", "127.0.0.1", "[::1]"].includes(host)) return "ollama";
   } catch {
     return "openai";
   }

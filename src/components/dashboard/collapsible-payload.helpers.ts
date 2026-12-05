@@ -46,3 +46,39 @@ export function extractPayloadImages(text: string, limit: number = PAYLOAD_IMAGE
   found.sort((a, b) => a.at - b.at);
   return [...new Set(found.map((f) => f.src))].slice(0, limit);
 }
+
+/**
+ * Copy of a parsed payload without null, empty-string, empty-array and empty-object values,
+ * removed recursively. 0 and false are kept. Returns undefined when nothing is left.
+ */
+export function pruneEmpty(value: unknown): unknown {
+  if (value === null || value === undefined || value === "") return undefined;
+  if (Array.isArray(value)) {
+    const items = value.map(pruneEmpty).filter((item) => item !== undefined);
+    return items.length ? items : undefined;
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .map(([key, item]) => [key, pruneEmpty(item)] as const)
+      .filter(([, item]) => item !== undefined);
+    return entries.length ? Object.fromEntries(entries) : undefined;
+  }
+  return value;
+}
+
+const EMPTY_RESULT_TEXTS = new Set(["", "null", "[]", "{}", '""', "no results", "no results found", "none", "n/a"]);
+
+/** True when a tool result carries nothing: blank, null, an empty array or object, or a "no results" message. */
+export function isEmptyToolResult(raw: string | null | undefined): boolean {
+  if (raw === null || raw === undefined) return true;
+  const text = raw.trim().toLowerCase().replace(/[.!\s]+$/, "");
+  if (EMPTY_RESULT_TEXTS.has(text)) return true;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.length === 0;
+    if (typeof parsed === "string") return isEmptyToolResult(parsed);
+    return typeof parsed === "object" && parsed !== null && Object.keys(parsed).length === 0;
+  } catch {
+    return false;
+  }
+}

@@ -16,8 +16,7 @@ export function DataLedger() {
       </div>
       <ul>
         {dataLocations.map((row, i) => (
-          <Reveal key={row.what} delay={i * 0.05}>
-            <li className="grid gap-2 transition-colors px-3 hover:bg-[#090909] hover:text-[#eceae3] border-b border-[#090909]/30 py-5 last:border-b-0 md:grid-cols-[1.1fr_1fr_1fr_auto] md:items-start md:gap-6">
+          <Reveal as="li" key={row.what} delay={i * 0.05} className="grid gap-2 transition-colors px-3 hover:bg-[#090909] hover:text-[#eceae3] border-b border-[#090909]/30 py-5 last:border-b-0 md:grid-cols-[1.1fr_1fr_1fr_auto] md:items-start md:gap-6">
               <div>
                 <p className="font-pixel text-2xl leading-none tracking-[-0.05em]">{row.what}</p>
                 <p className="mt-2 max-w-sm text-sm leading-6 opacity-70">{row.note}</p>
@@ -25,8 +24,7 @@ export function DataLedger() {
               <p className="font-mono text-sm ">{row.where}</p>
               <p className="font-mono text-sm opacity-75">{row.place}</p>
               <span className={`w-fit justify-self-start px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em] md:w-28 md:justify-self-end md:text-center ${badge[row.eu].cls}`}>{badge[row.eu].label}</span>
-            </li>
-          </Reveal>
+            </Reveal>
         ))}
       </ul>
     </div>
@@ -45,15 +43,13 @@ export function DeletionPromise() {
     <>
       <ol className="grid gap-4 md:grid-cols-4">
         {steps.map(([title, body], i) => (
-          <Reveal key={title} delay={i * 0.08}>
-            <li className={`flex h-full gap-10 md:min-h-[260px] flex-col justify-between border-2 p-6 transition-colors duration-200 ${i === 1 ? "border-[#f4d44d] bg-[#f4d44d] text-[#090909] shadow-[6px_6px_0_0_#eceae3]" : "border-[#eceae3] hover:bg-[#eceae3] hover:text-[#090909]"}`}>
+          <Reveal as="li" key={title} delay={i * 0.08} className={`flex h-full gap-10 md:min-h-[260px] flex-col justify-between border-2 p-6 transition-colors duration-200 ${i === 1 ? "border-[#f4d44d] bg-[#f4d44d] text-[#090909] shadow-[6px_6px_0_0_#eceae3]" : "border-[#eceae3] hover:bg-[#eceae3] hover:text-[#090909]"}`}>
               <span className="font-pixel text-6xl leading-none">0{i + 1}</span>
               <div>
                 <h3 className="font-pixel text-3xl leading-none tracking-[-0.05em]">{title}</h3>
                 <p className="mt-3 text-sm leading-6 opacity-80">{body}</p>
               </div>
-            </li>
-          </Reveal>
+            </Reveal>
         ))}
       </ol>
       <div className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-3 font-mono text-[11px] uppercase tracking-[0.14em] opacity-80">

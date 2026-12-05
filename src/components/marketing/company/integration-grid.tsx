@@ -54,7 +54,7 @@ export function IntegrationGrid({ integrations }: { integrations: readonly Integ
                 <div>
                   <h3 className="mt-8 font-pixel text-3xl leading-none tracking-[-0.05em]">{integration.name}</h3>
                   <p className="mt-3 text-sm leading-6 text-white/60">{integration.description}</p>
-                  <p className="mt-4 font-mono text-[9px] uppercase tracking-[0.14em] text-white/40">{integration.category}</p>
+                  <p className="mt-4 font-mono text-[9px] uppercase tracking-[0.14em] text-white/65">{integration.category}</p>
                 </div>
               </motion.li>
             );

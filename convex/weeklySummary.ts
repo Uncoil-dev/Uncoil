@@ -7,7 +7,7 @@ import { canAccessProject } from "./alerts";
 import { EMAIL_PATTERN, cleanSlackUrl } from "./alertRules";
 import { MAX_RUNS_SCANNED, runsSince } from "./budgets";
 import { postJson, sendEmail } from "./notify";
-import { buildWeeklySummary, periodBounds, renderSummaryEmail, spendBetween, summaryLines } from "./spendMetrics";
+import { buildWeeklySummary, costliestRunSlackLines, periodBounds, renderSummaryEmail, spendBetween, summaryLines } from "./spendMetrics";
 import type { BudgetLine } from "./spendMetrics";
 import { siteBase } from "./alertMessages";
 
@@ -54,7 +54,7 @@ export const get = query({
       lastSentWeek: settings?.lastSentWeek ?? null,
       emailConfigured: Boolean(process.env.RESEND_API_KEY),
       truncated: built.truncated || false,
-      preview: { ...summaryLines(built.projectName, built.summary, built.budgets), totals: built.summary.current },
+      preview: { ...summaryLines(built.projectName, built.summary, built.budgets), totals: built.summary.current, topRuns: built.summary.topRuns },
       scanLimit: MAX_RUNS_SCANNED,
     };
   },
@@ -127,7 +127,9 @@ export const deliver = internalAction({
     }
     if (data.settings.slackUrl) {
       const { title, lines } = summaryLines(data.projectName, data.summary, data.budgets);
-      sends.push(postJson("slack", data.settings.slackUrl, { text: `*Your Uncoil week: ${title}*\n${lines.map((line) => `• ${line}`).join("\n")}\n<${data.dashboardUrl}|See the details>` }));
+      const costliest = costliestRunSlackLines(data.summary, data.dashboardUrl);
+      const costliestText = costliest.length ? `\n*Costliest runs*\n${costliest.map((line) => `• ${line}`).join("\n")}` : "";
+      sends.push(postJson("slack", data.settings.slackUrl, { text: `*Your Uncoil week: ${title}*\n${lines.map((line) => `• ${line}`).join("\n")}${costliestText}\n<${data.dashboardUrl}|See the details>` }));
     }
     await Promise.all(sends);
   },

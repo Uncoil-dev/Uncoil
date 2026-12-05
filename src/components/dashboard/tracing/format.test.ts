@@ -7,11 +7,14 @@ import {
   compactNumber,
   contentNotRecorded,
   downloadBody,
+  traceJson,
   emptyTracesState,
   listPaging,
   formatCost,
   formatDuration,
+  formatErrorRate,
   formatTime,
+  fullTimestamp,
   parsePayload,
   parseTime,
   previewText,
@@ -19,6 +22,7 @@ import {
   stepRowLabel,
   stepKind,
   toCsv,
+  traceLinkUrl,
   runsToCsv,
   parseRunStatusFilter,
   traceRowLabel,
@@ -132,6 +136,21 @@ test("relativeTime: buckets by elapsed time", () => {
   assert.equal(relativeTime("2024-01-02 09:00:00", now), "3h ago");
   assert.doesNotMatch(relativeTime("2023-12-01 09:00:00", now), /ago|just now/);
   assert.equal(relativeTime("garbage", now), "garbage");
+});
+
+test("fullTimestamp: ISO in UTC plus the viewer's local time, for pasting into incident notes", () => {
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = "Asia/Tokyo";
+    const out = fullTimestamp("2026-12-04 10:00:00");
+    assert.ok(out.startsWith("2026-12-04T10:00:00Z ("), out);
+    assert.match(out, /Dec 4, 2026.*7:00:00/);
+    assert.equal(fullTimestamp(Date.UTC(2026, 11, 4, 10)), out);
+    assert.equal(fullTimestamp("garbage"), "garbage");
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });
 
 test("stepRowLabel: names the step, its type, its status and when it ran for screen readers", () => {
@@ -289,4 +308,38 @@ test("argKeyDrift flags a tool call whose argument keys differ from that tool's 
   assert.equal(drift.has("a2"), false);
   assert.equal(drift.has("a4"), false);
   assert.equal(argKeyDrift([call("x", "t", "not json object")]).size, 0);
+});
+
+test("error rate is a share of calls and never exceeds 100%", () => {
+  assert.equal(formatErrorRate(0, 0), "—");
+  assert.equal(formatErrorRate(0, 40), "0%");
+  assert.equal(formatErrorRate(1, 4000), "<0.1%");
+  assert.equal(formatErrorRate(3, 40), "7.5%");
+  assert.equal(formatErrorRate(13, 40), "33%");
+  assert.equal(formatErrorRate(9, 4), "100%");
+});
+
+test("traceLinkUrl keeps the page address and filters, sets the run and step, and escapes them", () => {
+  const link = traceLinkUrl("https://app.example/dashboard/p1/tracing?range=7d&step=old", "run/1 a&b", "s#1");
+  const url = new URL(link);
+  assert.equal(url.pathname, "/dashboard/p1/tracing");
+  assert.equal(url.searchParams.get("range"), "7d");
+  assert.equal(url.searchParams.get("trace"), "run/1 a&b");
+  assert.equal(url.searchParams.get("step"), "s#1");
+  assert.equal(url.hash, "");
+  assert.equal(new URL(traceLinkUrl(link, "r2")).searchParams.has("step"), false);
+});
+
+test("traceJson: run summary plus spans ordered by start time with payloads parsed", () => {
+  const spans = [
+    { spanId: "b", createdAt: "2026-01-01T00:00:02.000Z", input: '{"q":1}', output: "plain", metadata: "" },
+    { spanId: "a", createdAt: "2026-01-01T00:00:01.000Z", input: undefined, output: '"{\\"ok\\":true}"', metadata: undefined },
+  ];
+  const parsed = JSON.parse(traceJson("run_1", undefined, spans));
+  assert.equal(parsed.runId, "run_1");
+  assert.equal(parsed.summary, null);
+  assert.deepEqual(parsed.spans.map((span: { spanId: string }) => span.spanId), ["a", "b"]);
+  assert.deepEqual(parsed.spans[0].output, { ok: true });
+  assert.deepEqual(parsed.spans[1].input, { q: 1 });
+  assert.equal(spans[0].spanId, "b");
 });

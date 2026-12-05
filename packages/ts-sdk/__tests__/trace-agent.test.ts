@@ -79,3 +79,27 @@ describe("traceAgent", () => {
     expect(foreign.parentSpanId).toBeUndefined();
   });
 });
+
+describe("traceAgent maxSteps", () => {
+  it("records a loop_aborted span and fails the run when the step budget is spent", async () => {
+    const sent = recordFetch();
+    let ran = 0;
+    const agent = traceAgent(async function looper() {
+      for (let i = 0; i < 10; i++) await span("tick", () => { ran++; }, { type: "tool" });
+    }, { apiKey, maxSteps: 3 });
+    await expect(agent()).rejects.toMatchObject({ name: "StepLimitError", maxSteps: 3 });
+
+    expect(ran).toBe(3);
+    const aborted = sent.find((s) => s.toolName === "loop_aborted")!;
+    const root = sent.find((s) => s.toolName === "looper")!;
+    expect(aborted).toMatchObject({ spanType: "error", metadata: { reason: "loop_aborted", maxSteps: 3, attemptedStep: "tick" }, parentSpanId: root.spanId });
+    expect(root).toMatchObject({ spanType: "error", errorType: "StepLimitError" });
+  });
+
+  it("leaves runs alone when under the limit or when no limit is set", async () => {
+    const sent = recordFetch();
+    await traceAgent(async () => { await span("a", () => 1); await span("b", () => 2); }, { apiKey, maxSteps: 2 })();
+    await traceAgent(async () => { for (let i = 0; i < 20; i++) await span("c", () => i); }, { apiKey })();
+    expect(sent.some((s) => s.toolName === "loop_aborted")).toBe(false);
+  });
+});

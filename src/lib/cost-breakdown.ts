@@ -88,3 +88,14 @@ export function sessionTurnCosts(runs: TurnCostInput[]): TurnCost[] {
     return { turn: index + 1, runId: run.runId, costUsd, cumulativeUsd: running, share: total > 0 ? costUsd / total : 0 };
   });
 }
+
+/** Text alternative for the stacked spend chart: the bucket size the bars really use, the peak bucket and the window total. */
+export function spendChartLabel(series: StackedSeries): string {
+  const hourly = series.bucketMs < 86_400_000;
+  const [name, unit] = hourly ? ["Hourly", "hour"] : ["Daily", "day"];
+  const total = series.buckets.reduce((sum, bucket) => sum + bucket.total, 0);
+  if (!(total > 0)) return `${name} spend by model, no spend recorded`;
+  const peak = Math.max(...series.buckets.map((bucket) => bucket.total));
+  const count = series.buckets.length;
+  return `${name} spend by model, peak ${formatCostUsd(peak)} per ${unit}, total ${formatCostUsd(total)} over ${count} ${unit}${count === 1 ? "" : "s"}`;
+}

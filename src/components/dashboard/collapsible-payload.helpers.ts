@@ -23,6 +23,14 @@ export function payloadSizeLabel(text: string): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const TRUNCATION_SUFFIX = /… \[truncated (\d+) chars\]$/;
+
+/** Number of characters the SDK cut from a payload, read from its trailing "… [truncated N chars]" marker; null when the text was not cut. */
+export function truncatedChars(text: string): number | null {
+  const match = TRUNCATION_SUFFIX.exec(text);
+  return match ? Number(match[1]) : null;
+}
+
 /**
  * Copy of a parsed payload without null, empty-string, empty-array and empty-object values,
  * removed recursively. 0 and false are kept. Returns undefined when nothing is left.

@@ -7,11 +7,13 @@ import {
   contentNotRecorded,
   agentPrefixedName,
   downloadBody,
+  isMalformedJson,
   traceJson,
   emptyTracesState,
   listPaging,
   formatCost,
   formatDuration,
+  formatErrorRate,
   formatTime,
   fullTimestamp,
   parsePayload,
@@ -299,6 +301,24 @@ test("agentPrefixedName: prefixes non-agent steps with the agent that ran them",
   assert.equal(agentPrefixedName("search", "tool", '{"agent_name":"  "}'), "search");
   assert.equal(agentPrefixedName("researcher", "agent", '{"agent_name":"researcher"}'), "researcher");
   assert.equal(agentPrefixedName("researcher / search", "tool", '{"agent_name":"researcher"}'), "researcher / search");
+});
+
+test("isMalformedJson flags truncated JSON arguments only", () => {
+  assert.equal(isMalformedJson('{"city": "Par'), true);
+  assert.equal(isMalformedJson('[1, 2,'), true);
+  assert.equal(isMalformedJson('{"city": "Paris"}'), false);
+  assert.equal(isMalformedJson("plain text"), false);
+  assert.equal(isMalformedJson(""), false);
+  assert.equal(isMalformedJson(undefined), false);
+});
+
+test("error rate is a share of calls and never exceeds 100%", () => {
+  assert.equal(formatErrorRate(0, 0), "—");
+  assert.equal(formatErrorRate(0, 40), "0%");
+  assert.equal(formatErrorRate(1, 4000), "<0.1%");
+  assert.equal(formatErrorRate(3, 40), "7.5%");
+  assert.equal(formatErrorRate(13, 40), "33%");
+  assert.equal(formatErrorRate(9, 4), "100%");
 });
 
 test("traceLinkUrl keeps the page address and filters, sets the run and step, and escapes them", () => {

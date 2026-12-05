@@ -17,6 +17,16 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+/** Share of calls that failed, as a percentage string; "—" when there were no calls. */
+export function formatErrorRate(errors: number | null | undefined, calls: number | null | undefined) {
+  const total = Number(calls ?? 0);
+  if (!(total > 0)) return "—";
+  const pct = (Math.min(Math.max(Number(errors ?? 0), 0), total) / total) * 100;
+  if (pct === 0) return "0%";
+  if (pct < 0.1) return "<0.1%";
+  return `${pct < 10 ? pct.toFixed(1) : Math.round(pct)}%`;
+}
+
 export function compactNumber(value: number | null | undefined) {
   return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(Number(value ?? 0));
 }
@@ -161,6 +171,13 @@ export function parsePayload(raw: string | null | undefined): unknown {
   } catch {
     return raw;
   }
+}
+
+/** True when text looks like a JSON object or array but does not parse, e.g. truncated tool-call arguments. */
+export function isMalformedJson(raw: string | null | undefined): boolean {
+  const text = raw?.trim() ?? "";
+  if (!text.startsWith("{") && !text.startsWith("[")) return false;
+  try { JSON.parse(text); return false; } catch { return true; }
 }
 
 function tryJson(value: string): unknown {

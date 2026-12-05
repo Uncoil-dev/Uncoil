@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changePercent, costPerThousandTokens, cumulative, formatCostUsd, sessionTurnCosts, stackSeries, spendChartLabel } from "./cost-breakdown";
+import { changePercent, costPerSuccessfulTrace, costPerThousandTokens, cumulative, formatCostUsd, projectMonthEnd, stackSeries, sessionTurnCosts, spendChartLabel } from "./cost-breakdown";
 
 describe("formatCostUsd", () => {
   it("uses the precision of the rounded value at tier boundaries", () => {
@@ -71,6 +71,31 @@ describe("cost breakdown helpers", () => {
   it("prices a thousand tokens", () => {
     expect(costPerThousandTokens(0.5, 250_000)).toBeCloseTo(0.002);
     expect(costPerThousandTokens(1, 0)).toBeNull();
+  });
+
+  it("divides spend by traces that did not error", () => {
+    expect(costPerSuccessfulTrace(9, 10, 1)).toBeCloseTo(1);
+    expect(costPerSuccessfulTrace(5, 4, 4)).toBeNull();
+    expect(costPerSuccessfulTrace(5, 0, 0)).toBeNull();
+  });
+});
+
+describe("projectMonthEnd", () => {
+  const day = 86_400_000;
+  const monthStart = Date.UTC(2026, 5, 1);
+  const buckets = [0, 1, 2, 3, 4].map((i) => ({ start: monthStart + i * day, total: 2 }));
+
+  it("extrapolates the run rate across a 30-day month", () => {
+    const now = monthStart + 5 * day;
+    expect(projectMonthEnd(buckets, { from: monthStart - day, to: now }, now)).toBeCloseTo(60);
+  });
+
+  it("ignores spend before the month and returns null without enough data", () => {
+    const now = monthStart + 5 * day;
+    const early = [{ start: monthStart - day, total: 100 }, ...buckets];
+    expect(projectMonthEnd(early, { from: monthStart - day, to: now }, now)).toBeCloseTo(60);
+    expect(projectMonthEnd(buckets, { from: monthStart + day, to: now }, now)).toBeNull();
+    expect(projectMonthEnd(buckets, { from: monthStart, to: monthStart + day / 2 }, monthStart + day / 2)).toBeNull();
   });
 });
 

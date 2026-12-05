@@ -5,9 +5,10 @@ import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
+import { modelWhatIf } from "@/lib/trace-model-what-if";
+import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson } from "./format";
 import { detectRetries } from "@/lib/trace-retries";
 import { MessageMarkdown } from "./message-markdown";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, isMalformedJson, parsePayload, traceJson, traceLinkUrl } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
 import { pruneEmpty } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
@@ -205,6 +206,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const name = summary?.traceName || spans?.find((span) => span.traceName)?.traceName || "Trace";
   const tokens = summary ? Number(summary.inputTokens) + Number(summary.outputTokens) : (spans ?? []).reduce((sum, span) => sum + Number(span.inputTokens ?? 0) + Number(span.outputTokens ?? 0), 0);
   const cost = summary?.totalCostUsd ?? (spans ?? []).reduce((sum, span) => sum + Number(span.costUsd ?? 0), 0);
+  const whatIf = useMemo(() => modelWhatIf(spans ?? []), [spans]);
   const firstWithUser = spans?.find((span) => span.endUserId);
   const firstWithSession = spans?.find((span) => span.sessionId);
   const user = summary?.endUserId || firstWithUser?.endUserId || "";
@@ -286,6 +288,21 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           <button type="button" onClick={() => jumpToStep(slowest.spanId)} title="The longest step on the path that set this trace's duration" className="rounded bg-[#1A1F27] px-1.5 py-0.5 hover:bg-[#232A34]">
             Slowest: {spanName(bySpanId.get(slowest.spanId)!)} · {formatDuration(slowest.latencyMs)}
           </button>
+        ) : null}
+        {whatIf.rows.length ? (
+          <details className="relative">
+            <summary className="cursor-pointer rounded bg-[#1A1F27] px-1.5 py-0.5 hover:bg-[#232A34]">What if: cheaper model</summary>
+            <div className="absolute left-0 top-full z-10 mt-1 w-72 rounded-md border border-[#262C35] bg-[#0E1115] p-2 shadow-lg">
+              <p className="mb-1 text-[#8B93A1]">Same tokens, list prices. Now: {formatCost(whatIf.currentUsd)}</p>
+              {whatIf.rows.map((row) => (
+                <div key={row.model.id} className="flex justify-between gap-2 py-0.5">
+                  <span className="truncate">{row.model.name}</span>
+                  <span>{formatCost(row.costUsd)} <span className="text-[#8B93A1]">(-{formatCost(row.savingsUsd)})</span></span>
+                </div>
+              ))}
+              <p className="mt-1 text-[#8B93A1]">Quality is not measured. Test before you switch.{whatIf.skippedCalls ? ` ${whatIf.skippedCalls} call${whatIf.skippedCalls === 1 ? "" : "s"} on unpriced models left out.` : ""}</p>
+            </div>
+          </details>
         ) : null}
         {user ? <button type="button" className="text-[#8AB4FF] hover:underline" onClick={() => onFilter("endUserId", user)}>user: {user}</button> : null}
         {session ? <button type="button" className="text-[#8AB4FF] hover:underline" onClick={() => onFilter("sessionId", session)}>session: {session}</button> : null}

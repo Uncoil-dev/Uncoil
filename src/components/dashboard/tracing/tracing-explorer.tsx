@@ -17,6 +17,7 @@ import { SearchBox } from "./search-box";
 import { FeedbackCell, useFeedback, type FeedbackState } from "./feedback";
 import { RANGES, TimeRangePicker } from "./time-range-picker";
 import { traceShortcut } from "./shortcuts";
+import { ShortcutHelpDialog } from "./shortcut-help-dialog";
 import { ColumnsMenu, DEFAULT_COLUMNS, columnLabel, extraCell, extraIdsFor, isKnownColumn, metaKeysFor, orderColumns, type TraceRowExtras } from "./trace-columns";
 import { FirstTraceEmpty } from "../first-trace-empty";
 import { TraceCharts, TracesOverTime, type ChartBucket } from "./trace-charts";
@@ -92,6 +93,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   // params it was first rendered with. The live URL is authoritative in the browser: merging stale server
   // params back in would resurrect removed filters or map mode after Show traces.
   const [query, setQuery] = useState<TraceQuery>(() => ({ range: "90d", ...(typeof window === "undefined" ? initialQuery : withPathTrace(currentUrlQuery(), initialQuery)) }));
+  const [helpOpen, setHelpOpen] = useState(false);
   const [data, setData] = useState<ListResponse | null>(null);
   const [facets, setFacets] = useState<FacetCounts>({});
   const [settledKey, setSettledKey] = useState<string | null>(null);
@@ -277,6 +279,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const shortcut = traceShortcut(event);
+      if (shortcut === "help") { event.preventDefault(); setHelpOpen(true); return; }
+      if (helpOpen) return;
       if (shortcut === "search") { event.preventDefault(); searchRef.current?.focus(); }
       if (shortcut === "close" && selected) update({ trace: "" }, false);
       if (shortcut === "next") { event.preventDefault(); selectIndex(1); }
@@ -284,7 +288,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectIndex, selected, update]);
+  }, [helpOpen, selectIndex, selected, update]);
 
   function toggleColumn(id: string) {
     const next = columns.includes(id) ? columns.filter((column) => column !== id) : orderColumns([...columns, id]);
@@ -372,6 +376,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
   return (
     <div className="flex min-h-svh flex-col bg-[#0B0D10] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
+      <ShortcutHelpDialog page="tracing" open={helpOpen} onOpenChange={setHelpOpen} />
       <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2">
         <PageTitle>Tracing</PageTitle>
         <form

@@ -23,6 +23,7 @@ describe("TracePanel navigation", () => {
 
   it("names the JSON download button", () => {
     expect(panel({})).toContain('aria-label="Download trace as JSON"');
+    expect(panel({})).toContain('aria-label="Copy trace as JSON"');
   });
 
   it("opens a demo trace without asking the database about share links", () => {

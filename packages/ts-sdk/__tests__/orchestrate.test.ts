@@ -129,6 +129,22 @@ describe("UncoilClient", () => {
     fetchSpy.mockRestore();
   });
 
+  it("merges client default metadata under span metadata", async () => {
+    const client = new UncoilClient({
+      apiKey: "test-key",
+      host: "http://localhost:9999",
+      metadata: { service: "checkout", customer_tier: "pro" },
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true } as Response);
+    await client.ingest({ spanType: "llm_call", input: "hello", metadata: { customer_tier: "free", step: 1 } });
+    await client.ingest({ spanType: "llm_call", input: "hello" });
+    const first = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body));
+    const second = JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body));
+    expect(first.metadata).toEqual({ service: "checkout", customer_tier: "free", step: 1 });
+    expect(second.metadata).toEqual({ service: "checkout", customer_tier: "pro" });
+    fetchSpy.mockRestore();
+  });
+
   it("keeps a deploymentId set on the span over the client default", async () => {
     const client = new UncoilClient({ apiKey: "test-key", host: "http://localhost:9999", deploymentId: "client-default" });
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true } as Response);

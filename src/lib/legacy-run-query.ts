@@ -38,16 +38,19 @@ export function legacyRunQuery(raw: RawQuery): string {
   return out.toString();
 }
 
+/** Decodes a percent-encoded route param; a malformed sequence is used as typed. */
+export function decodeRouteParam(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 /**
  * Route params arrive percent-encoded, so decode before re-encoding to keep ids
- * such as `run/1` from being encoded twice. A malformed sequence is used as typed.
+ * such as `run/1` from being encoded twice.
  */
 export function legacyRunPath(projectId: string, runId: string): string {
-  let id = runId;
-  try {
-    id = decodeURIComponent(runId);
-  } catch {
-    // Not valid percent-encoding: keep the raw value.
-  }
-  return `/dashboard/${projectId}/tracing/${encodeURIComponent(id)}`;
+  return `/dashboard/${projectId}/tracing/${encodeURIComponent(decodeRouteParam(runId))}`;
 }

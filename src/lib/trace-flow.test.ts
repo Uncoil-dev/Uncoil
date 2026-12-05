@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flowGraph, flowPairId, collapseFlowReturns, flowEdgePresentation, median, type FlowStep } from "./trace-flow";
+import { flowGraph, flowPairId, collapseFlowReturns, flowEdgePresentation, median, withAncestors, type FlowStep } from "./trace-flow";
 import { formatDuration } from "../components/dashboard/tracing/format";
 
 const step = (id: string, type: string, name: string, time: number, parentSpanId = "", failed = false): FlowStep => ({ id, type, name, parentSpanId, startedAt: time, latencyMs: time + 100, costUsd: 0, failed });
@@ -38,5 +38,15 @@ describe("long duration labels", () => {
     expect(formatDuration(49 * 3600000)).toBe("2d 1h");
     expect(formatDuration((3 * 60 + 12) * 60000)).toBe("3h 12m");
     expect(formatDuration(3599999)).toBe("59m 59s");
+  });
+});
+
+describe("withAncestors", () => {
+  const nodes = [{ id: "a" }, { id: "b", parentSpanId: "a" }, { id: "c", parentSpanId: "b" }, { id: "d", parentSpanId: "a" }, { id: "x", parentSpanId: "missing" }];
+  it("keeps each match with its parent chain and drops unrelated siblings", () => {
+    expect([...withAncestors(nodes, (n) => n.id === "c")].sort()).toEqual(["a", "b", "c"]);
+  });
+  it("tolerates unknown parents", () => {
+    expect([...withAncestors(nodes, (n) => n.id === "x")]).toEqual(["x"]);
   });
 });

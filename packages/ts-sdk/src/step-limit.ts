@@ -1,0 +1,25 @@
+/** Thrown when a traced run starts more steps than its `maxSteps` allows. */
+export class StepLimitError extends Error {
+  readonly maxSteps: number;
+  readonly code = "step_limit_exceeded";
+  constructor(maxSteps: number) {
+    super(`Step limit reached: the run tried to start step ${maxSteps + 1} but maxSteps is ${maxSteps}.`);
+    this.name = "StepLimitError";
+    this.maxSteps = maxSteps;
+  }
+}
+
+/** Counts the steps started under one run's root step. */
+export interface StepLimit { readonly max: number; started: number }
+
+/** Returns a limit for `maxSteps`, or undefined when it is not a positive whole number (the guard stays off). */
+export function createStepLimit(maxSteps: number | undefined): StepLimit | undefined {
+  return typeof maxSteps === "number" && Number.isInteger(maxSteps) && maxSteps > 0 ? { max: maxSteps, started: 0 } : undefined;
+}
+
+/** Counts one more step; throws once the run has started more than its limit. Steps without a limit pass. */
+export function countStep(limit: StepLimit | undefined): void {
+  if (!limit) return;
+  limit.started += 1;
+  if (limit.started > limit.max) throw new StepLimitError(limit.max);
+}

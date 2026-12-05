@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { isLargePayload, payloadPreview, payloadSizeLabel } from "./collapsible-payload.helpers";
+import { isLargePayload, truncatedChars, payloadPreview, payloadSizeLabel } from "./collapsible-payload.helpers";
 
 const PRE_CLASS =
   "p-3 bg-[#050505] border border-black text-[11px] font-mono overflow-auto max-h-[300px] text-[#f4d44d]";
@@ -13,13 +13,31 @@ const PRE_CLASS =
 export function CollapsiblePayload({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false);
   const large = isLargePayload(text);
+  const cut = truncatedChars(text);
+  const badge =
+    cut === null ? null : (
+      <span
+        title="The SDK cut this payload before sending it; the rest was never stored."
+        className="inline-block border border-black/25 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-widest text-black/65"
+      >
+        Truncated by SDK · {cut.toLocaleString("en-US")} chars cut
+      </span>
+    );
 
   if (!large) {
-    return <pre className={PRE_CLASS}>{text}</pre>;
+    return badge ? (
+      <div className="space-y-2">
+        {badge}
+        <pre className={PRE_CLASS}>{text}</pre>
+      </div>
+    ) : (
+      <pre className={PRE_CLASS}>{text}</pre>
+    );
   }
 
   return (
     <div className="space-y-2">
+      {badge}
       <pre className={`${PRE_CLASS} whitespace-pre-wrap break-words`}>{expanded ? text : `${payloadPreview(text)}…`}</pre>
       <div className="flex items-center justify-between gap-3">
         <span className="font-mono text-[9px] uppercase tracking-widest text-black/55">

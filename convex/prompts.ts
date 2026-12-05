@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 
 function getOrgId(identity: unknown) {
   const value = (identity as { orgId?: unknown; org_id?: unknown }).orgId ??
@@ -14,9 +14,7 @@ function canAccessProject(project: Doc<"projects">, identity: { subject: string;
   return (Boolean(orgId && project.clerkOrgId === orgId) || project.clerkUserId === identity.subject);
 }
 
-// Convex's generated context types are shared with the legacy prompt functions.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function requireProject(ctx: any, projectId: any) {
+async function requireProject(ctx: QueryCtx | MutationCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Unauthorized");
   const project = await ctx.db.get(projectId);

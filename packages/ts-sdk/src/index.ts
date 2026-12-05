@@ -3,6 +3,9 @@ import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, stripSpanC
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
+import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
+
+export { StepLimitError };
 
 export interface UncoilConfig {
   apiKey?: string;
@@ -17,6 +20,8 @@ export interface UncoilConfig {
   sessionId?: string;
   endUserId?: string;
   tags?: string[];
+  /** Metadata added to every span from this client. Metadata set on a span wins over these defaults for the same key. */
+  metadata?: Record<string, unknown>;
   /**
    * Share of runs to record, from 0 (none) to 1 (all, the default). The choice is made per run, so a kept
    * run is always complete and a dropped run leaves nothing behind. Spans that report an error are still
@@ -36,6 +41,8 @@ export interface UncoilConfig {
   failureLinks?: boolean;
   /** Send prompts, outputs, tool data, error messages and feedback text. Defaults to true unless UNCOIL_CAPTURE_CONTENT is false, 0, no or off. */
   captureContent?: boolean;
+  /** Send pending spans when a Node.js process runs out of work to do. On by default; set to false to manage it with flush() yourself. */
+  flushOnExit?: boolean;
   /** Turn the client into a no-op: nothing is sent, no warnings are printed, your code runs as usual. Defaults to true unless UNCOIL_DISABLED is true, 1, yes or on. */
   enabled?: boolean;
 }
@@ -196,7 +203,7 @@ export interface OrchestrateOptions<T> {
  * The current run and step for this async call chain. AsyncLocalStorage keeps concurrent runs apart, so steps
  * from two agents running at once never land in each other's trace.
  */
-const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient }>();
+const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit }>();
 
 export function currentRunId() {
   return stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
@@ -404,6 +411,17 @@ export function flush(timeoutMs = 10_000): Promise<boolean> {
   return waitFor(pendingSends, timeoutMs);
 }
 
+let exitFlushInstalled = false;
+
+// Node.js emits beforeExit when the event loop empties, so a short script finishes its sends before it ends.
+function installExitFlush() {
+  if (exitFlushInstalled) return;
+  const proc = (globalThis as { process?: { on?: (event: string, listener: () => void) => unknown } }).process;
+  if (typeof proc?.on !== "function") return;
+  exitFlushInstalled = true;
+  proc.on("beforeExit", () => flush());
+}
+
 function isLatencyAbort(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
@@ -422,6 +440,7 @@ export class UncoilClient {
   private sessionId?: string;
   private endUserId?: string;
   private tags?: string[];
+  private defaultMetadata?: Record<string, unknown>;
   private sampleRate = 1;
   private keepErrors = true;
   private redactor?: (text: string) => string;
@@ -438,6 +457,7 @@ export class UncoilClient {
     // A disabled client behaves like one without a key: every send path already returns early.
     this.apiKey = enabled ? (config.apiKey || (readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) || '').trim() : '';
     this.onError = config.onError;
+    if (config.flushOnExit !== false) installExitFlush();
     this.captureContent = resolveCaptureContent(config.captureContent);
     if (config.sampleRate !== undefined && !(typeof config.sampleRate === "number" && Number.isFinite(config.sampleRate) && config.sampleRate >= 0 && config.sampleRate <= 1)) {
       throw new UncoilError("bad_sample_rate", `sampleRate must be a number from 0 to 1, but got ${String(config.sampleRate)}.`, "Use 1 to record every run, 0.1 to record about one in ten.");
@@ -471,6 +491,7 @@ export class UncoilClient {
     this.sessionId = config.sessionId;
     this.endUserId = config.endUserId;
     this.tags = config.tags;
+    this.defaultMetadata = config.metadata;
     this.failureLinks = config.failureLinks ?? (readEnv('NODE_ENV') !== 'production' && this.environment?.toLowerCase() !== 'production');
     let validHost = false;
     try { validHost = ['http:', 'https:'].includes(new URL(this.host).protocol); } catch { /* handled below */ }
@@ -572,7 +593,7 @@ export class UncoilClient {
       traceName: data.traceName ?? context?.traceName,
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
-      metadata: data.metadata && typeof data.metadata === 'object' ? capMetadata(data.metadata) : {},
+      metadata: capMetadata({ ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}) }),
       input: this.captureContent ? this.clean(data.input) : '',
       output: this.captureContent ? this.clean(data.output) : '',
       errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
@@ -943,6 +964,8 @@ export interface StepOptions {
   runId?: string;
   /** Send this step as the run's end (run_end or error), which marks the run completed or failed. */
   root?: boolean;
+  /** With `root`: stop the run once it starts more than this many steps (nested steps count). */
+  maxSteps?: number;
 }
 
 let defaultClientInstance: UncoilClient | undefined;
@@ -964,6 +987,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const inheritedRun = options.runId || parent?.runId || currentRunId();
   const runId = inheritedRun === "unknown" ? createId() : inheritedRun;
   const started = Date.now();
+  const stepLimit = options.root ? createStepLimit(options.maxSteps) : parent?.runId === runId ? parent.stepLimit : undefined;
   const finish = (error?: unknown) => {
     const failed = error !== undefined;
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
@@ -989,7 +1013,19 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       } : {}),
     });
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client }, async () => {
+  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit }, async () => {
+    if (!options.root) {
+      try { countStep(stepLimit); } catch (limitError) {
+        // Record why the run stopped before the error unwinds, so the trace shows the cause.
+        client.ingest({
+          spanId: createId(), runId, parentSpanId: parent?.spanId, spanType: 'error', toolName: 'loop_aborted',
+          output: (limitError as Error).message, latencyMs: 0, costUsd: 0, createdAt: new Date().toISOString(),
+          metadata: { reason: 'loop_aborted', maxSteps: stepLimit?.max, attemptedStep: name },
+          errorType: 'StepLimitError', errorMessage: (limitError as Error).message,
+        });
+        throw limitError;
+      }
+    }
     try {
       const result = await fn(step);
       if (step.output === undefined) step.setOutput(result);
@@ -1026,11 +1062,11 @@ export function observe<A extends any[], R>(fn: (...args: A) => R | Promise<R>, 
  */
 export function traceAgent<T extends (...args: any[]) => Promise<any>>(
   func: T,
-  config: UncoilConfig & { name?: string } = {}
+  config: UncoilConfig & { name?: string; maxSteps?: number } = {}
 ): T {
   const client = new UncoilClient(config);
   const name = config.name || func.name || 'agent';
-  return ((...args: any[]) => span(name, () => func(...args), { type: 'agent', client, runId: createId(), root: true })) as T;
+  return ((...args: any[]) => span(name, () => func(...args), { type: 'agent', client, runId: createId(), root: true, maxSteps: config.maxSteps })) as T;
 }
 
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */
@@ -1048,8 +1084,11 @@ export const decision = (data: Omit<SpanData, 'spanType'>) =>
   currentClient().ingest({ ...data, spanType: 'decision' });
 
 export { wrapOpenAI, wrapAnthropic, type IntegrationOptions } from "./integrations/providers";
+export { wrapGoogleGenAI } from "./integrations/google-genai";
 export { UncoilLangGraphHandler } from "./integrations/langgraph";
+export { UncoilMastraExporter } from "./integrations/mastra";
 export { uncoilMiddleware } from "./integrations/vercel-ai";
 export { traceTools } from "./integrations/tools";
+export { UncoilTracingProcessor } from "./integrations/openai-agents";
 export { init, uninit } from "./integrations/auto";
 export { runDoctor, formatReport, maskKey, type DoctorReport, type DoctorCheck, type DoctorOptions } from "./doctor";

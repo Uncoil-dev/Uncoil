@@ -5,11 +5,12 @@ import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { KeyValue, Panel, adminButton, adminButtonPrimary } from "@/components/dashboard/project-admin-shell";
-import { Copy, Check, RefreshCw, AlertTriangle } from "lucide-react";
+import { Panel, adminButton, adminButtonPrimary } from "@/components/dashboard/project-admin-shell";
+import { Copy, Check, RefreshCw, AlertTriangle, KeyRound } from "lucide-react";
 import { formatRelativeTime } from "@/lib/utils";
 import { captureAnalytics } from "@/lib/analytics";
 import { copyFeedbackLabel } from "@/components/dashboard/scores/copy-feedback";
+import { PageScene } from "@/components/dashboard/page-scenes";
 import { maskApiKey } from "@/lib/api-key-display";
 
 const isPostHogConfigured = Boolean(
@@ -74,38 +75,93 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
   }
 
   return (
+    <ApiKeysView
+      masked={maskApiKey(project)}
+      createdAt={project.apiKeyCreatedAt}
+      lastUsedAt={project.apiKeyLastUsedAt}
+      rotating={rotating}
+      rotateError={rotateError}
+      newKey={newKey}
+      copyStatus={copyStatus}
+      onRotate={handleRotate}
+      onCopy={() => newKey && void copyKey(newKey)}
+    />
+  );
+}
+
+interface ApiKeysViewProps {
+  masked: string;
+  createdAt?: string | number | null;
+  lastUsedAt?: string | number | null;
+  rotating: boolean;
+  rotateError: string | null;
+  newKey: string | null;
+  copyStatus: string | null;
+  onRotate: () => void;
+  onCopy: () => void;
+}
+
+const SAFETY_STEPS = [
+  ["Keep it out of git", "Store the key in an environment variable, never in version control."],
+  ["Rotating is instant", "The old key stops at once. Agents using it fail to send data until you update them."],
+  ["Leaked? Rotate", "If a key leaks, rotate it right away."],
+] as const;
+
+/** The API keys page body: the key and its status beside a labelled scene, how to use it, and safe handling. */
+export function ApiKeysView({ masked, createdAt, lastUsedAt, rotating, rotateError, newKey, copyStatus, onRotate, onCopy }: ApiKeysViewProps) {
+  return (
     <div className="space-y-6">
       <Panel
         title="Ingest key"
         hint="Lets your agents send runs to this project."
         action={
-          <button type="button" onClick={handleRotate} disabled={rotating} className={adminButton}>
+          <button type="button" onClick={onRotate} disabled={rotating} className={adminButton}>
             <RefreshCw className="size-3" aria-hidden /> {rotating ? "Rotating..." : "Rotate key"}
           </button>
         }
       >
-        {rotateError ? <p role="alert" className="mb-4 font-mono text-[12px] text-[#E6E9EE]">{rotateError}</p> : null}
-        {newKey ? (
-          <NewKeyNotice newKey={newKey} copyStatus={copyStatus} onCopy={() => void copyKey(newKey)} />
-        ) : (
-          <div className="space-y-5">
-            <div className="flex h-10 items-center overflow-x-auto whitespace-nowrap border border-[#262C35] bg-[#0B0D10] px-3 font-mono text-[13px] text-[#8B93A1]">
-              {maskApiKey(project)}
-            </div>
-            <dl>
-              <KeyValue label="Created" value={project.apiKeyCreatedAt ? formatRelativeTime(project.apiKeyCreatedAt) : "Unknown"} />
-              <KeyValue label="Last used" value={project.apiKeyLastUsedAt ? formatRelativeTime(project.apiKeyLastUsedAt) : "Never"} />
-            </dl>
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_240px] lg:items-center">
+          <div className="min-w-0">
+            {rotateError ? <p role="alert" className="mb-4 font-mono text-[12px] text-[#E6E9EE]">{rotateError}</p> : null}
+            {newKey ? (
+              <NewKeyNotice newKey={newKey} copyStatus={copyStatus} onCopy={onCopy} />
+            ) : (
+              <div className="space-y-5">
+                <div className="flex h-12 items-center gap-3 overflow-x-auto whitespace-nowrap border border-[#262C35] bg-[#0B0D10] px-4 font-mono text-[14px] text-[#E6E9EE]">
+                  <KeyRound className="size-4 shrink-0 text-[#F4D44D]" aria-hidden />
+                  {masked}
+                </div>
+                <dl className="grid grid-cols-2 gap-px border border-[#1F242C] bg-[#1F242C]">
+                  <div className="bg-[#0E1115] px-4 py-3">
+                    <dt className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#8B93A1]">Created</dt>
+                    <dd className="mt-1 font-mono text-[13px] text-[#E6E9EE]">{createdAt ? formatRelativeTime(createdAt) : "Unknown"}</dd>
+                  </div>
+                  <div className="bg-[#0E1115] px-4 py-3">
+                    <dt className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#8B93A1]">Last used</dt>
+                    <dd className="mt-1 font-mono text-[13px] text-[#E6E9EE]">{lastUsedAt ? formatRelativeTime(lastUsedAt) : "Never"}</dd>
+                  </div>
+                </dl>
+              </div>
+            )}
           </div>
-        )}
+          <PageScene kind="keys" height={88} className="max-lg:hidden" />
+        </div>
+      </Panel>
+
+      <Panel title="Use it" hint="The SDK reads the key from the environment, so your code never holds it.">
+        <pre className="overflow-x-auto border border-[#262C35] bg-[#0B0D10] p-4 font-mono text-[12px] leading-6 text-[#E6E9EE]"><span className="text-[#6B7380]">$ </span>export UNCOIL_API_KEY=uncoil_sk_live_...</pre>
       </Panel>
 
       <Panel title="Keep it safe">
-        <ul className="space-y-2 text-[13px] leading-6 text-[#8B93A1]">
-          <li>Store the key in an environment variable, never in version control.</li>
-          <li>Rotating stops the old key at once. Agents using it fail to send data until you update them.</li>
-          <li>If a key leaks, rotate it right away.</li>
-        </ul>
+        <ol className="grid gap-px border border-[#1F242C] bg-[#1F242C] sm:grid-cols-3">
+          {SAFETY_STEPS.map(([title, text], i) => (
+            <li key={title} className="bg-[#0E1115] p-4">
+              <span className="font-mono text-[11px] text-[#F4D44D]">0{i + 1}</span>
+              <h3 className="mt-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[#E6E9EE]">{title}</h3>
+              <p className="mt-2 text-[13px] leading-6 text-[#8B93A1]">{text}</p>
+            </li>
+          ))}
+        </ol>
       </Panel>
     </div>
   );

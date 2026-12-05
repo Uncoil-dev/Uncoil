@@ -1,4 +1,4 @@
-export type StepsShortcut = "search" | "close";
+export type StepsShortcut = "search" | "close" | "help" | "next" | "previous";
 
 type ShortcutEvent = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "target">;
 
@@ -13,6 +13,9 @@ export function stepsShortcut(event: ShortcutEvent): StepsShortcut | null {
   if (target && FORM_FIELDS.includes(target.tagName)) return null;
   if (event.ctrlKey || event.metaKey || event.altKey) return null;
   if (event.key === "/") return "search";
+  if (event.key === "?") return "help";
   if (event.key === "Escape") return "close";
+  if (event.key === "j") return "next";
+  if (event.key === "k") return "previous";
   return null;
 }

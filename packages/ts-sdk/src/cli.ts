@@ -2,23 +2,34 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatReport, runDoctor, type DoctorOptions } from "./doctor";
+import { runTail } from "./tail";
 import { fetchTopics, formatTopics } from "./topics";
 import { formatStatus, runStatus } from "./status";
 import { detectProject, formatProject } from "./init/detect";
+import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
+import { runOpen } from "./open";
 
 const HELP = `Usage: uncoil init [options]
        uncoil login [options]
        uncoil doctor [options]
        uncoil topics [options]
        uncoil status [options]
+       uncoil open [runId] [--print]
+       uncoil tail [options]
        uncoil --version
 
-init    Look at this project and say where tracing goes. Changes no files yet.
+init    Look at this project and say where tracing goes. Changes no files unless you pass --write.
 login   Sign in through your browser and save the API key for this folder.
 doctor  Check your API key, region and network, then send one test trace.
 topics  List what your traces are about: topic names, counts and sample trace ids.
 status  Show the project, key prefix and host in use, and whether the host accepts the key.
+open    Open your dashboard (or one run) in the browser. --print shows the address only.
+tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
+
+init options:
+  --write             Add an empty UNCOIL_API_KEY line to .env.local and a starter uncoil file, only where missing
+  --json              Print machine-readable output
 
 login options:
   --region <eu|us>    Data region (default: UNCOIL_REGION, else eu)
@@ -36,7 +47,7 @@ doctor options:
   --no-send         Skip the test trace
   --json            Print the result as JSON
 
-topics options:
+topics and tail options:
   --key <key>       API key (default: UNCOIL_API_KEY)
   --region <eu|us>  Data region (default: from the key)
   --host <url>      Custom host (default: UNCOIL_HOST)
@@ -60,6 +71,13 @@ export function parseCommand(argv: string[]): { command: "init" | "login" | "doc
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
   if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status") return { command: first, args: argv.slice(1) };
   if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics" or "status".` };
+}
+
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "tail" | "open" | "version"; args: string[] } | { error: string } {
+  const first = argv[0];
+  if (first === "--version" || first === "-v") return { command: "version", args: [] };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "tail" || first === "open") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "tail" or "open".` };
   return { command: "doctor", args: argv };
 }
 
@@ -76,7 +94,10 @@ async function main(argv: string[]) {
   if (command === "version") { console.log(sdkVersion()); return 0; }
   const options: DoctorOptions & LoginOptions = {};
   let json = false;
+  let write = false;
   let newProject: string | undefined;
+  let print = false;
+  let runId: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = () => {
@@ -97,13 +118,26 @@ async function main(argv: string[]) {
     else if (arg === "--new" && command === "login") newProject = value();
     else if (arg === "--no-browser" && command === "login") options.browser = false;
     else if (arg === "--env-file" && command === "login") options.envFile = value();
+    else if (arg === "--print" && command === "open") print = true;
+    else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
+    else if (arg === "--write" && command === "init") write = true;
     else if (arg === "--json") json = true;
     else { console.error(`Unknown option ${arg}.\n\n${HELP}`); return 2; }
   }
   if (command === "init") {
     const result = detectProject(process.cwd());
     if (!result.ok) { console.error(json ? JSON.stringify({ ok: false, message: result.message }) : result.message); return 1; }
-    console.log(json ? JSON.stringify({ ok: true, ...result.project }) : `Found: ${formatProject(result.project)}`);
+    const found = `Found: ${formatProject(result.project)}`;
+    if (!write) { console.log(json ? JSON.stringify({ ok: true, ...result.project }) : found); return 0; }
+    let done;
+    try { done = writeStarter(process.cwd(), result.project); }
+    catch (error) { console.error(json ? JSON.stringify({ ok: false, message: (error as Error).message }) : (error as Error).message); return 1; }
+    console.log(json ? JSON.stringify({ ok: true, ...result.project, ...done }) : `${found}\n${formatWrite(done, result.project)}`);
+    return 0;
+  }
+  if (command === "open") {
+    loadUncoilEnv(process.cwd());
+    console.log(runOpen({ ...options, runId, print }));
     return 0;
   }
   if (command === "login") {
@@ -123,6 +157,17 @@ async function main(argv: string[]) {
     const status = await runStatus(options);
     console.log(json ? JSON.stringify(status, null, 2) : formatStatus(status));
     return status.ok ? 0 : 1;
+}
+
+  if (command === "tail") {
+    const controller = new AbortController();
+    process.once("SIGINT", () => controller.abort());
+    const sleep = (ms: number) => new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      controller.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+    });
+    try { await runTail({ ...options, json }, { out: (line) => console.log(line), sleep, signal: controller.signal }); return 0; }
+    catch (error) { console.error((error as Error).message); return 1; }
   }
   const report = await runDoctor(options);
   console.log(json ? JSON.stringify(report, null, 2) : formatReport(report));

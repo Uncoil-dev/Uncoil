@@ -17,6 +17,22 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+export const OUTLIER_MIN_PEERS = 10;
+export const OUTLIER_FACTOR = 3;
+
+/**
+ * How many times the median a run's cost is among runs of the same agent, or null when it is not an outlier.
+ * Needs at least OUTLIER_MIN_PEERS priced runs (including this one) and a multiple of OUTLIER_FACTOR or more.
+ */
+export function costOutlier(cost: number, peerCosts: number[]): number | null {
+  const peers = peerCosts.filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
+  if (peers.length < OUTLIER_MIN_PEERS || !(cost > 0)) return null;
+  const mid = Math.floor(peers.length / 2);
+  const median = peers.length % 2 ? peers[mid] : (peers[mid - 1] + peers[mid]) / 2;
+  const multiple = cost / median;
+  return multiple >= OUTLIER_FACTOR ? multiple : null;
+}
+
 /** Share of a run's cost spent in one step, e.g. "62%"; "<1%" for tiny shares, empty when there is nothing to compare. */
 export function costShareLabel(stepCostUsd: number, runCostUsd: number) {
   const step = Number(stepCostUsd), run = Number(runCostUsd);
@@ -275,6 +291,20 @@ export function argKeyDrift(calls: Array<{ spanId: string; toolName?: string; in
     history.set(call.toolName, [...previous, keys]);
   }
   return result;
+}
+
+/** Why a model call stopped, from SDK metadata (`finishReason`) or the OTel attribute `gen_ai.response.finish_reasons`; cutOff is true when the reply hit the token limit. */
+export function finishReason(metadata: string | object | null | undefined): { reason: string; cutOff: boolean } | null {
+  const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const record = parsed as Record<string, unknown>;
+  let value = record.finishReason ?? record["gen_ai.response.finish_reasons"];
+  if (typeof value === "string" && value.trim().startsWith("[")) value = tryJson(value);
+  if (Array.isArray(value)) value = value[0];
+  if (typeof value === "object" && value !== null) value = (value as { stringValue?: unknown }).stringValue;
+  if (typeof value !== "string" || !value.trim()) return null;
+  const reason = value.trim();
+  return { reason, cutOff: reason === "length" || reason === "max_tokens" };
 }
 
 /** Team link to a run, and to one of its steps: the current address with the trace (and step) query params set. */

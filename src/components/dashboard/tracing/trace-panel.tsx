@@ -5,21 +5,19 @@ import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel } from "./format";
 import { MessageMarkdown } from "./message-markdown";
 import { detectRetries } from "@/lib/trace-retries";
 import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { AskAiPanel } from "./ask-ai-panel";
-import { pruneEmpty } from "../collapsible-payload.helpers";
+import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { withAncestors } from "@/lib/trace-flow";
 import { spansToJsonl } from "@/lib/trace-jsonl";
 import { escapeSearch } from "./search-escape";
-import { isEmptyToolResult } from "../collapsible-payload.helpers";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
-import { costShareLabel } from "./format";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
 import { findRepeatedToolCalls } from "@/lib/trace-loops";
@@ -436,12 +434,13 @@ function StepDetail({ span, drift }: { span: Span; drift?: ArgKeyDrift }) {
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = span.spanType === "error" || Boolean(span.errorType);
   const withheld = contentNotRecorded(span.metadata);
+  const finish = finishReason(span.metadata);
   const tps = tokensPerSecond(span.outputTokens, span.latencyMs);
   const usage = contextUsage(span.modelId, span.inputTokens);
   const contextLabel = usage ? formatContextUsage(usage) : "";
   const attributes: Array<[string, string]> = [
     ["Type", span.spanType], ["Started", formatTime(span.createdAt)], ["Latency", formatDuration(span.latencyMs)],
-    ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Tool", span.toolName ?? ""],
+    ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Finish reason", finish?.reason ?? ""], ["Tool", span.toolName ?? ""],
     ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
     ["Cost", Number(span.costUsd) ? formatCost(Number(span.costUsd)) : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],
@@ -469,6 +468,9 @@ function StepDetail({ span, drift }: { span: Span; drift?: ArgKeyDrift }) {
           {drift.added.length ? <> · new: <span className="font-mono text-xs">{drift.added.join(", ")}</span></> : null}
           {drift.missing.length ? <> · missing: <span className="font-mono text-xs">{drift.missing.join(", ")}</span></> : null}
         </p>
+      ) : null}
+      {finish?.cutOff ? (
+        <div role="status" className="rounded-lg border border-[#5A4A1E] bg-[#1E1A12] p-3 text-sm text-[#E6D5A3]">Cut off by the token limit ({finish.reason}). The reply may be incomplete.</div>
       ) : null}
       <Payload title="Input" raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
       <Payload title="Output" raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />

@@ -12,7 +12,7 @@ import {
   downloadFile,
   formatCost,
   formatDuration,
-  formatTime,
+  fullTimestamp,
   relativeTime,
   stepRowLabel,
   toCsv,
@@ -74,6 +74,8 @@ const GROUP_COLUMNS = [
   { key: "cost", label: "Total cost" },
   { key: "tokens", label: "Tokens" },
 ];
+
+const NO_ROWS: StepListRow[] = [];
 
 export function StepsExplorer({
   projectId,
@@ -265,7 +267,7 @@ export function StepsExplorer({
     setDraft(next.q ?? "");
   }, []);
   const loading = settled !== key,
-    rows = data?.grouped === grouped ? data.rows : [],
+    rows = data?.grouped === grouped ? data.rows : NO_ROWS,
     active = Object.entries(query).filter(
       ([k]) =>
         FIELDS.some((f) => f.key === k) ||
@@ -320,6 +322,21 @@ export function StepsExplorer({
           : "desc",
     });
   const tracingHref = `/dashboard/${encodeURIComponent(projectId)}/tracing?${new URLSearchParams(Object.fromEntries(Object.entries(query).filter(([k]) => !["trace", "step", "view", "sort", "dir", "page", "groupBy"].includes(k))))}`;
+  const openStepId = query.step;
+  useEffect(() => {
+    const move = (e: KeyboardEvent) => {
+      const shortcut = stepsShortcut(e);
+      if (!openStepId || (shortcut !== "next" && shortcut !== "previous")) return;
+      const i = rows.findIndex((r) => r.spanId === openStepId);
+      const target = rows[i + (shortcut === "next" ? 1 : -1)];
+      if (i < 0 || !target) return;
+      e.preventDefault();
+      setQuery((current) => ({ ...current, trace: target.runId, step: target.spanId }));
+    };
+    window.addEventListener("keydown", move);
+    return () => window.removeEventListener("keydown", move);
+  }, [rows, openStepId]);
+
   return (
     <div className="flex min-h-svh min-w-0 flex-col bg-[#0B0D10] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
       <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2">
@@ -674,7 +691,7 @@ export function StepsExplorer({
                             </button>
                           ) : c.key === "startedAt" ? (
                             <time
-                              title={formatTime(r.createdAt)}
+                              title={fullTimestamp(r.createdAt)}
                               className="font-mono text-xs"
                             >
                               {relativeTime(r.createdAt, clock)}

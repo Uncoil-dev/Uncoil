@@ -98,3 +98,15 @@ def test_client_picks_up_the_platform_release(monkeypatch):
     monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", SHA)
     client = uncoil.UncoilClient(api_key="uncoil_sk_live_eu_test")
     assert client.release == SHA[:7]
+
+
+def test_platform_sha_is_trimmed_and_uppercase_is_shortened(monkeypatch):
+    monkeypatch.setenv("GITHUB_SHA", "  " + SHA.upper() + "\n")
+    assert resolve_release() == SHA.upper()[:7]
+
+
+def test_blank_platform_variable_is_skipped_for_the_next_one(monkeypatch):
+    fake_git(monkeypatch)
+    monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", "   ")
+    monkeypatch.setenv("CI_COMMIT_SHA", SHA)
+    assert resolve_release() == SHA[:7]

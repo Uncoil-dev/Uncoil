@@ -31,6 +31,25 @@ export function truncatedChars(text: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
+/**
+ * Copy of a parsed payload without null, empty-string, empty-array and empty-object values,
+ * removed recursively. 0 and false are kept. Returns undefined when nothing is left.
+ */
+export function pruneEmpty(value: unknown): unknown {
+  if (value === null || value === undefined || value === "") return undefined;
+  if (Array.isArray(value)) {
+    const items = value.map(pruneEmpty).filter((item) => item !== undefined);
+    return items.length ? items : undefined;
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .map(([key, item]) => [key, pruneEmpty(item)] as const)
+      .filter(([, item]) => item !== undefined);
+    return entries.length ? Object.fromEntries(entries) : undefined;
+  }
+  return value;
+}
+
 const EMPTY_RESULT_TEXTS = new Set(["", "null", "[]", "{}", '""', "no results", "no results found", "none", "n/a"]);
 
 /** True when a tool result carries nothing: blank, null, an empty array or object, or a "no results" message. */

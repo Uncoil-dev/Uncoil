@@ -7,6 +7,7 @@ import {
   truncatedChars,
   payloadPreview,
   payloadSizeLabel,
+  pruneEmpty,
 } from "./collapsible-payload.helpers";
 
 describe("collapsible payload helpers", () => {
@@ -36,6 +37,13 @@ describe("collapsible payload helpers", () => {
     expect(truncatedChars(`${"x".repeat(10_000)}… [truncated 2500 chars]`)).toBe(2500);
     expect(truncatedChars("plain text")).toBeNull();
     expect(truncatedChars("… [truncated 5 chars] and more")).toBeNull();
+  });
+
+  it("prunes null, empty strings, arrays and objects recursively but keeps 0 and false", () => {
+    const input = { a: null, b: "", c: [], d: {}, e: 0, f: false, g: { h: null, i: [1, "", null, {}] }, j: { k: "" } };
+    expect(pruneEmpty(input)).toEqual({ e: 0, f: false, g: { i: [1] } });
+    expect(pruneEmpty({ a: null })).toBeUndefined();
+    expect(pruneEmpty("text")).toBe("text");
   });
 
   it("flags tool results that carry nothing", () => {

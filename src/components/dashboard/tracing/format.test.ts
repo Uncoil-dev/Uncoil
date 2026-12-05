@@ -7,6 +7,7 @@ import {
   compactNumber,
   contentNotRecorded,
   downloadBody,
+  isMalformedJson,
   traceJson,
   emptyTracesState,
   listPaging,
@@ -308,6 +309,15 @@ test("argKeyDrift flags a tool call whose argument keys differ from that tool's 
   assert.equal(drift.has("a2"), false);
   assert.equal(drift.has("a4"), false);
   assert.equal(argKeyDrift([call("x", "t", "not json object")]).size, 0);
+});
+
+test("isMalformedJson flags truncated JSON arguments only", () => {
+  assert.equal(isMalformedJson('{"city": "Par'), true);
+  assert.equal(isMalformedJson('[1, 2,'), true);
+  assert.equal(isMalformedJson('{"city": "Paris"}'), false);
+  assert.equal(isMalformedJson("plain text"), false);
+  assert.equal(isMalformedJson(""), false);
+  assert.equal(isMalformedJson(undefined), false);
 });
 
 test("error rate is a share of calls and never exceeds 100%", () => {

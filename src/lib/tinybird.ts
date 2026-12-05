@@ -667,7 +667,7 @@ export async function traceActivity(projectId: string, filters: TraceListFilters
 }
 
 export type TraceStats = {
-  traces: number; errors: number; p50DurationMs: number; p95DurationMs: number;
+  traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; p99DurationMs: number;
   totalCostUsd: number; inputTokens: number; outputTokens: number; runningTraces: number;
 };
 
@@ -676,7 +676,7 @@ export async function traceStats(projectId: string, filters: TraceListFilters): 
   const { where, having } = traceListClauses(projectId, filters);
   const rows = await tinybirdRows<Record<keyof TraceStats, number | string>>(`
     SELECT count() AS traces, countIf(errorCount > 0) AS errors,
-      quantileExactIf(0.5)(durationMs, finished) AS p50DurationMs, quantileExactIf(0.95)(durationMs, finished) AS p95DurationMs, countIf(NOT finished) AS runningTraces,
+      quantileExactIf(0.5)(durationMs, finished) AS p50DurationMs, quantileExactIf(0.95)(durationMs, finished) AS p95DurationMs, quantileExactIf(0.99)(durationMs, finished) AS p99DurationMs, countIf(NOT finished) AS runningTraces,
       sum(totalCostUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
     FROM (SELECT ${LEAN_AGGREGATE}, ${FINISHED_EXPR} AS finished FROM spans WHERE ${where} GROUP BY runId ${having})`);
   const row = rows[0] ?? {};
@@ -685,7 +685,7 @@ export async function traceStats(projectId: string, filters: TraceListFilters): 
     return Number.isFinite(parsed) ? parsed : 0;
   };
   return {
-    traces: value("traces"), runningTraces: value("runningTraces"), errors: value("errors"), p50DurationMs: value("p50DurationMs"), p95DurationMs: value("p95DurationMs"),
+    traces: value("traces"), runningTraces: value("runningTraces"), errors: value("errors"), p50DurationMs: value("p50DurationMs"), p95DurationMs: value("p95DurationMs"), p99DurationMs: value("p99DurationMs"),
     totalCostUsd: value("totalCostUsd"), inputTokens: value("inputTokens"), outputTokens: value("outputTokens"),
   };
 }
@@ -1063,7 +1063,7 @@ export type StepListRow = {
   latencyMs: number; costUsd: number; inputTokens: number; outputTokens: number; errorType: string; errorMessage: string;
   calls: number; errors: number; p50LatencyMs: number; p95LatencyMs: number;
 };
-const STEP_SORT: Record<string, string> = { startedAt: "createdAt", name: "name", type: "type", trace: "traceName", model: "modelId", latency: "latencyMs", cost: "costUsd", tokens: "inputTokens + outputTokens", errors: "errors", calls: "calls", p95: "p95LatencyMs" };
+const STEP_SORT: Record<string, string> = { startedAt: "createdAt", name: "name", type: "type", trace: "traceName", model: "modelId", latency: "latencyMs", cost: "costUsd", tokens: "inputTokens + outputTokens", errors: "errors", errorRate: "errors / greatest(calls, 1)", calls: "calls", p95: "p95LatencyMs" };
 export function validStepSort(value?: string | null) { return value && Object.hasOwn(STEP_SORT, value) ? value : "startedAt"; }
 function stepsWhere(projectId: string, filters: TraceListFilters, excluding?: FacetKey) {
   // Step filters apply to actual steps, not all siblings of a matching trace.

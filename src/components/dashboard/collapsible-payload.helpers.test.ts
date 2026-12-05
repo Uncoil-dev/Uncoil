@@ -6,6 +6,7 @@ import {
   isLargePayload,
   payloadPreview,
   payloadSizeLabel,
+  pruneEmpty,
 } from "./collapsible-payload.helpers";
 
 describe("collapsible payload helpers", () => {
@@ -29,6 +30,13 @@ describe("collapsible payload helpers", () => {
     expect(payloadSizeLabel("abc")).toBe("3 B");
     expect(payloadSizeLabel("é".repeat(600))).toBe("1.2 KB");
     expect(payloadSizeLabel("x".repeat(1_258_291))).toBe("1.2 MB");
+  });
+
+  it("prunes null, empty strings, arrays and objects recursively but keeps 0 and false", () => {
+    const input = { a: null, b: "", c: [], d: {}, e: 0, f: false, g: { h: null, i: [1, "", null, {}] }, j: { k: "" } };
+    expect(pruneEmpty(input)).toEqual({ e: 0, f: false, g: { i: [1] } });
+    expect(pruneEmpty({ a: null })).toBeUndefined();
+    expect(pruneEmpty("text")).toBe("text");
   });
 
   it("flags tool results that carry nothing", () => {

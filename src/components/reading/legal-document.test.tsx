@@ -49,6 +49,11 @@ describe("LegalDocument", () => {
     expect(render({ extra: createElement("div", null, "picture") })).not.toContain("The robot walks");
   });
 
+  it("never skips a heading level, so the key points sit under their own section heading", () => {
+    const levels = [...render().matchAll(/<h([1-6])/g)].map((m) => Number(m[1]));
+    levels.forEach((level, i) => expect(level - (levels[i - 1] ?? 0), `h${level} at ${i}`).toBeLessThanOrEqual(1));
+  });
+
   it("offers the contact only when the page has one", () => {
     expect(render()).not.toContain("mailto:");
     expect(render({ contact: { label: "Questions", title: "Ask us.", href: "mailto:privacy@uncoil.dev", action: "Email" } })).toContain('href="mailto:privacy@uncoil.dev"');

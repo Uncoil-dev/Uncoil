@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -56,6 +56,14 @@ describe("private route groups", () => {
     const paths = (await sitemap()).map((e) => e.url.replace(BASE, ""));
     const prefixes = ["/sign-in", "/sign-up", "/auth", "/cloud", "/pricing/checkout", "/admin", "/accept-invitation", "/forgot-password", "/reset-password", "/dashboard", "/onboarding", "/demo", "/share", "/cli", "/classic", "/refer", "/alternative", "/library", "/operations-preview", "/tracing-preview", "/uncoil-preview"];
     expect(paths.filter((p) => prefixes.some((x) => p === x || p.startsWith(`${x}/`)))).toEqual([]);
+  });
+});
+
+describe("product page internal links", () => {
+  it("links every product page from at least one other product page", () => {
+    const source = readFileSync(join(process.cwd(), "src/app/(frontend)/product/[feature]/page.tsx"), "utf8");
+    const linked = new Set([...source.matchAll(/related: \[([^\]]+)\]/g)].flatMap((m) => m[1].match(/[a-z-]+/g) ?? []));
+    for (const slug of productFeatureSlugs) expect(linked, slug).toContain(slug);
   });
 });
 

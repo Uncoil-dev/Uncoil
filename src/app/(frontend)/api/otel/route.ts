@@ -1,3 +1,4 @@
+import { gunzipSync } from "node:zlib";
 import { type NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -388,13 +389,30 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // OTLP exporters gzip by default. Only gzip and identity are understood.
+  const contentEncoding = request.headers.get("content-encoding")?.trim().toLowerCase() ?? "";
+  if (contentEncoding && contentEncoding !== "identity" && contentEncoding !== "gzip" && contentEncoding !== "x-gzip") {
+    return Response.json({ error: "Unsupported Content-Encoding. Send the body uncompressed or with gzip." }, { status: 415 });
+  }
+
   let body: OtlpTracesExportRequest;
   try {
-    const rawBody = await request.text();
-    if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
+    let rawBytes = Buffer.from(await request.arrayBuffer());
+    if (rawBytes.byteLength > MAX_BODY_BYTES) {
       return Response.json({ error: "Payload too large" }, { status: 413 });
     }
-    body = JSON.parse(rawBody);
+    if (contentEncoding.endsWith("gzip")) {
+      try {
+        // The cap applies to the decompressed size, so a small compressed bomb is stopped early.
+        rawBytes = gunzipSync(rawBytes, { maxOutputLength: MAX_BODY_BYTES });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") {
+          return Response.json({ error: "Payload too large" }, { status: 413 });
+        }
+        return Response.json({ error: "Invalid gzip body" }, { status: 422 });
+      }
+    }
+    body = JSON.parse(rawBytes.toString("utf8"));
   } catch {
     return Response.json({ error: "Invalid JSON body" }, { status: 422 });
   }

@@ -1,5 +1,6 @@
 "use client";
 import { PageTitle } from "@/components/dashboard/page-title";
+import { useStarred } from "./starred";
 import { SavedViews } from "./saved-views";
 import { DEMO_BASE_PATH, DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { columnsFromUrl } from "@/lib/saved-view-state";
@@ -108,6 +109,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const [live, setLive] = useTracingLive();
   const [clock, setClock] = useState(() => Date.now());
   const [fresh, setFresh] = useState<Set<string>>(() => new Set());
+  const [starredOnly, setStarredOnly] = useState(false);
+  const starredIds = useStarred();
   const [errorsOpen, setErrorsOpen] = useState(true);
   // Label of the last clicked error group, for its chip when the group is not in the current list.
   const [pickedGroup, setPickedGroup] = useState<{ id: string; label: string } | null>(null);
@@ -250,7 +253,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     return () => { stopped = true; clearTimeout(timer); };
   }, [listParams, live, projectId, query.from, query.range, query.to, requestKey, settledKey]);
 
-  const rows = useMemo(() => data?.rows ?? [], [data]);
+  const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
   const feedback = useFeedback(projectId, useMemo(() => rows.map((row) => row.runId), [rows]), projectId !== DEMO_PROJECT_ID && columns.includes("feedback"));
   const stats = data?.stats;
   const activeGroup = data?.errorGroups?.groups.find((group) => group.id === query.errorGroup);
@@ -412,6 +415,10 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                   className={`h-6 flex-1 rounded px-1.5 ${active ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>{label}</button>;
               })}
             </div>
+            <button type="button" aria-pressed={starredOnly} onClick={() => setStarredOnly((value) => !value)} title="Show only starred traces among those loaded"
+              className={`mb-2 h-7 w-full rounded-md border px-2 text-left text-xs ${starredOnly ? "border-[#F4D44D] text-[#F4D44D]" : "border-[#262C35] text-[#8B93A1] hover:text-white"}`}>
+              {starredOnly ? "★" : "☆"} Starred only{starredIds.length ? ` (${starredIds.length})` : ""}
+            </button>
             <div className="mb-2 border-t border-[#1A1F27]">
               {FACETS.map((field) => (
                 <FacetGroup key={field.key} label={field.label} defaultOpen={field.open} values={decodeValues(query[field.key])} counts={facets[field.key]}

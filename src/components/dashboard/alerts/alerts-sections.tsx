@@ -28,9 +28,9 @@ export function AlertsSections({ projectId, startCreating = false }: { projectId
   };
   return (
     <div className="flex min-h-svh flex-col bg-[#0B0D10]">
-      <nav aria-label="Alerts sections" className="flex gap-1 border-b border-[#1F242C] px-4 pt-2 font-[family-name:var(--font-geist-sans)] text-[13px]">
+      <nav aria-label="Alerts sections" className="flex gap-1 overflow-x-auto border-b border-[#1F242C] px-4 pt-2 font-mono text-[11px] uppercase tracking-[0.12em]">
         {SECTIONS.map((item) => (
-          <button key={item.id} type="button" aria-current={section === item.id ? "page" : undefined} onClick={() => setSection(item.id)} className={`-mb-px border-b-2 px-3 py-2 ${section === item.id ? "border-[#F4D44D] text-[#F4D44D]" : "border-transparent text-[#8B93A1] hover:text-[#E6E9EE]"}`}>{item.label}</button>
+          <button key={item.id} type="button" aria-current={section === item.id ? "page" : undefined} onClick={() => setSection(item.id)} className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 ${section === item.id ? "border-[#F4D44D] text-[#F4D44D]" : "border-transparent text-[#8B93A1] hover:text-[#E6E9EE]"}`}>{item.label}</button>
         ))}
       </nav>
       {section === "rules" ? <AlertsWorkspace projectId={projectId} startCreating={startCreating} /> : section === "history" ? <AlertHistory projectId={projectId} /> : section === "budgets" ? <BudgetsPanel projectId={projectId} /> : <WeeklySummaryPanel projectId={projectId} />}

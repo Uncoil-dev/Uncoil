@@ -20,6 +20,7 @@ import {
 } from "./format";
 import { RANGES, TimeRangePicker } from "./time-range-picker";
 import { stepsShortcut } from "./steps-shortcuts";
+import { ShortcutHelpDialog } from "./shortcut-help-dialog";
 import { TracePanel, TRACE_VIEWS, type TraceView } from "./trace-panel";
 import { TypeIcon } from "./trace-views";
 import { SampleSteps } from "../empty/samples";
@@ -93,6 +94,7 @@ export function StepsExplorer({
       : Object.fromEntries(new URLSearchParams(window.location.search))),
   }));
   const [draft, setDraft] = useState(query.q ?? "");
+  const [helpOpen, setHelpOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [clock, setClock] = useState(() => Date.now());
   const [data, setData] = useState<Result | null>(null);
@@ -248,6 +250,12 @@ export function StepsExplorer({
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
       const shortcut = stepsShortcut(e);
+      if (shortcut === "help") {
+        e.preventDefault();
+        setHelpOpen(true);
+        return;
+      }
+      if (helpOpen) return;
       if (shortcut === "search") {
         e.preventDefault();
         search.current?.focus();
@@ -262,7 +270,7 @@ export function StepsExplorer({
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, []);
+  }, [helpOpen]);
   const applyView = useCallback((next: Query) => {
     setNow(Date.now());
     setQuery(next);
@@ -343,6 +351,7 @@ export function StepsExplorer({
 
   return (
     <div className="flex min-h-svh min-w-0 flex-col bg-[#0B0D10] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
+      <ShortcutHelpDialog page="steps" open={helpOpen} onOpenChange={setHelpOpen} />
       <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2">
         <PageTitle>Steps</PageTitle>
         <a href={tracingHref} className={`${control} py-1.5`}>

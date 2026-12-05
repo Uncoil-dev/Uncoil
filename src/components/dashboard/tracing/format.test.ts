@@ -11,6 +11,7 @@ import {
   isMalformedJson,
   traceJson,
   emptyTracesState,
+  finishReason,
   listPaging,
   formatCost,
   formatDuration,
@@ -307,6 +308,16 @@ test("firstProblemSpan: finds the earliest step with an error or an error-shaped
   assert.equal(firstProblemSpan([span("t", "2026-01-01 10:00:00", { output: "plain text" })]), null);
   assert.equal(firstProblemSpan([span("l", "2026-01-01 10:00:00", { spanType: "llm", output: "" })]), null);
   assert.equal(firstProblemSpan([span("w", "2026-01-01 10:00:00", { output: "", metadata: '{"contentRecorded":false}' })]), null);
+});
+
+test("finishReason reads the SDK key and the OTLP array-as-JSON-string form", () => {
+  assert.deepEqual(finishReason('{"finishReason":"stop"}'), { reason: "stop", cutOff: false });
+  assert.deepEqual(finishReason({ finishReason: "max_tokens" }), { reason: "max_tokens", cutOff: true });
+  assert.deepEqual(finishReason('{"gen_ai.response.finish_reasons":"[{\\"stringValue\\":\\"length\\"}]"}'), { reason: "length", cutOff: true });
+  assert.deepEqual(finishReason('{"gen_ai.response.finish_reasons":["tool_calls"]}'), { reason: "tool_calls", cutOff: false });
+  assert.equal(finishReason('{"finishReason":""}'), null);
+  assert.equal(finishReason("not json"), null);
+  assert.equal(finishReason(null), null);
 });
 
 test("costShareLabel shows a step's share of run cost and stays empty without costs", () => {

@@ -279,6 +279,20 @@ export function emptyTracesState({ filtered, range, rangeLabel, custom }: { filt
   return { kind: "range", title: `No traces in the ${rangeLabel.toLowerCase()}` };
 }
 
+/** Why a model call stopped, from SDK metadata (`finishReason`) or the OTel attribute `gen_ai.response.finish_reasons`; cutOff is true when the reply hit the token limit. */
+export function finishReason(metadata: string | object | null | undefined): { reason: string; cutOff: boolean } | null {
+  const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const record = parsed as Record<string, unknown>;
+  let value = record.finishReason ?? record["gen_ai.response.finish_reasons"];
+  if (typeof value === "string" && value.trim().startsWith("[")) value = tryJson(value);
+  if (Array.isArray(value)) value = value[0];
+  if (typeof value === "object" && value !== null) value = (value as { stringValue?: unknown }).stringValue;
+  if (typeof value !== "string" || !value.trim()) return null;
+  const reason = value.trim();
+  return { reason, cutOff: reason === "length" || reason === "max_tokens" };
+}
+
 /** Team link to a run, and to one of its steps: the current address with the trace (and step) query params set. */
 export function traceLinkUrl(href: string, runId: string, stepId?: string | null) {
   const url = new URL(href);

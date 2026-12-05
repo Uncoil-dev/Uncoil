@@ -65,7 +65,7 @@ export function Fix() {
               <p className="mt-4 min-h-[8.75rem] border-l-4 border-[#f4d44d] pl-4 text-[15px] leading-7 text-[#eceae3]/90 lg:min-h-0">
                 {c.fix.answer}
               </p>
-              <p className={`mt-3 text-[#eceae3]/45 ${LABEL}`}>Example answer</p>
+              <p className={`mt-3 text-[#eceae3]/65 ${LABEL}`}>Example answer</p>
             </div>
             <p className={`mt-6 min-h-[7rem] max-w-xl text-black/75 lg:min-h-0 ${BODY}`}>
               {c.fix.body} Compare puts both runs side by side: {modelCalls(c.run)} model {modelCalls(c.run) === 1 ? "call" : "calls"} {modelCalls(c.run) === modelCalls(c.fix.after) ? "stay" : "become"} {modelCalls(c.fix.after)}, and {c.fix.passes}.

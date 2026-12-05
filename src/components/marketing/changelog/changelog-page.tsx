@@ -208,13 +208,12 @@ function Log({ chapters, filter, setFilter }: { chapters: readonly Chapter[]; fi
                 className="min-h-14 w-full min-w-0 bg-transparent font-mono text-[13px] outline-none placeholder:text-[#090909]/50 [&::-webkit-search-cancel-button]:hidden"
               />
             </label>
-            <ul role="tablist" aria-label="Kind of change" className="mt-8 grid grid-cols-2 border-l-2 border-t-2 border-[#090909] sm:grid-cols-5 lg:grid-cols-1">
+            <ul aria-label="Kind of change" className="mt-8 grid grid-cols-2 border-l-2 border-t-2 border-[#090909] sm:grid-cols-5 lg:grid-cols-1">
               {tabs.map(([kind, count]) => (
                 <li key={kind} className="border-b-2 border-r-2 border-[#090909]">
                   <button
                     type="button"
-                    role="tab"
-                    aria-selected={filter.kind === kind}
+                    aria-pressed={filter.kind === kind}
                     onClick={() => setFilter({ ...filter, kind })}
                     className={`flex min-h-12 w-full items-center justify-between gap-3 px-4 transition-colors duration-300 ${filter.kind === kind ? "bg-[#090909] text-[#eceae3]" : "hover:bg-[#090909]/10"} ${LABEL} ${ring} focus-visible:outline-[#090909]`}
                   >

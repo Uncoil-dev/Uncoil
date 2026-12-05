@@ -117,6 +117,22 @@ message. Concurrent runs stay in separate traces (Node's AsyncLocalStorage). Inp
 secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
 avoid sending anything else you would not want stored.
 
+### Stop runaway loops
+
+Pass `maxSteps` to `traceAgent` to cap how many steps one run may start (nested steps count). When the
+next step would go over, the SDK records a `loop_aborted` step with the reason, then throws a
+`StepLimitError` that fails the run, so the trace shows why it stopped. It is off unless you set it.
+
+```ts
+import { span, traceAgent, StepLimitError } from "@uncoil.dev/sdk";
+
+const agent = traceAgent(async () => {
+  while (true) await span("think", () => callModel());
+}, { maxSteps: 50 });
+
+try { await agent(); } catch (error) { if (!(error instanceof StepLimitError)) throw error; }
+```
+
 ## Features
 
 - **traceAgent Wrapper:** Automatically captures run lifecycle and errors.
@@ -169,7 +185,8 @@ Provider packages are optional; install the providers you use. Node.js is requir
 ```ts
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
-import { wrapOpenAI, wrapAnthropic, UncoilLangGraphHandler, traceAgent } from "@uncoil.dev/sdk";
+import { wrapOpenAI, wrapAnthropic, UncoilLangGraphHandler, UncoilTracingProcessor, traceAgent } from "@uncoil.dev/sdk";
+import { addTraceProcessor } from "@openai/agents";
 
 const openai = wrapOpenAI(new OpenAI());
 const anthropic = wrapAnthropic(new Anthropic());
@@ -183,13 +200,31 @@ for await (const event of stream) { /* existing handling */ }
 
 // For LangGraph, pass one reusable handler in the graph invocation config.
 await graph.invoke(input, { callbacks: [new UncoilLangGraphHandler()] });
+
+// For the OpenAI Agents SDK (@openai/agents), register one tracing processor.
+addTraceProcessor(new UncoilTracingProcessor());
+```
+
+For Mastra, add the exporter to the observability config. Agent runs, workflow steps, model calls and tool calls
+arrive as one trace; Mastra's internal chunk and processor spans are folded into their parent.
+
+```ts
+import { Mastra } from "@mastra/core";
+import { Observability } from "@mastra/observability";
+import { UncoilMastraExporter } from "@uncoil.dev/sdk";
+
+export const mastra = new Mastra({
+  observability: new Observability({
+    configs: { default: { serviceName: "my-app", exporters: [new UncoilMastraExporter()] } },
+  }),
+});
 ```
 
 Use `UNCOIL_API_KEY` and the existing region/host configuration. Pass `{ client }` for a custom
 `UncoilClient`. Calls inside `traceAgent`/`span` inherit the current run and parent; standalone provider
 calls get a completed root, so unrelated requests never share an `unknown` run. LangGraph callbacks
 record graph/node/tool/retriever/model parent relationships; retriever steps keep the query and the documents found. Use either framework model callbacks or a wrapped
-provider for each model call to avoid recording that call twice.
+provider for each model call to avoid recording that call twice. The OpenAI Agents processor records each trace as one run, with agent, function-tool, handoff and model-call steps and token usage; failed spans keep their error message.
 
 Supported APIs: OpenAI `chat.completions.create`, `responses.create`, their structured-output `.parse()` and `.stream()` helpers;
 Anthropic `messages.create`, `messages.stream`, and beta messages equivalents. Async iteration and
@@ -228,7 +263,7 @@ const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMid
 const tools = traceTools({ searchDocs, sendEmail });   // any functions or { execute } tool objects
 ```
 
-`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic`, `wrapGoogleGenAI` and `new UncoilLangGraphHandler` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
+`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic`, `wrapGoogleGenAI`, `new UncoilLangGraphHandler` and `new UncoilTracingProcessor` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
 
 OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before.
 
@@ -294,7 +329,7 @@ export async function POST(request: Request) {
 }
 ```
 
-`flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`.
+`flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`. In Node.js the SDK also flushes when the process runs out of work to do, so a plain script needs no call at all; pass `flushOnExit: false` to turn that off. A process that calls `process.exit()` skips that step, so call `flush()` first.
 
 Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, set `redact: { pii: false }`.
 

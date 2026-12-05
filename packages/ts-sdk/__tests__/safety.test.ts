@@ -512,6 +512,45 @@ describe("unserialisable metadata", () => {
   });
 });
 
+describe("flush on exit", () => {
+  const freshSdk = async () => {
+    vi.resetModules();
+    return await import("../src/index");
+  };
+
+  it("installs one beforeExit handler however many clients are created, and it drains pending spans", async () => {
+    const { UncoilClient: Fresh } = await freshSdk();
+    const before = process.listeners("beforeExit");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let delivered = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => { await gate; delivered++; return new Response("{}", { status: 200 }); }));
+    const client = new Fresh({ apiKey: KEY });
+    new Fresh({ apiKey: KEY });
+    const added = process.listeners("beforeExit").filter((l) => !before.includes(l));
+    try {
+      expect(added).toHaveLength(1);
+      void client.ingest({ spanType: "llm_call" });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(delivered).toBe(0);
+      const done = (added[0] as () => Promise<unknown>)();
+      release();
+      await done;
+      expect(delivered).toBe(1);
+    } finally {
+      release();
+      added.forEach((l) => process.removeListener("beforeExit", l as () => void));
+    }
+  });
+
+  it("installs nothing when flushOnExit is false", async () => {
+    const { UncoilClient: Fresh } = await freshSdk();
+    const before = process.listeners("beforeExit");
+    new Fresh({ apiKey: KEY, flushOnExit: false });
+    expect(process.listeners("beforeExit")).toEqual(before);
+  });
+});
+
 describe("UNCOIL_DISABLED", () => {
   afterEach(() => { delete process.env.UNCOIL_DISABLED; });
 

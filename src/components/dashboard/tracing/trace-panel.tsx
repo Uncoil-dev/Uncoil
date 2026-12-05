@@ -452,9 +452,6 @@ function StepDetail({ span, drift }: { span: Span; drift?: ArgKeyDrift }) {
           {drift.missing.length ? <> · missing: <span className="font-mono text-xs">{drift.missing.join(", ")}</span></> : null}
         </p>
       ) : null}
-      <Payload title="Input" raw={raw} value={span.input} notRecorded={withheld} />
-      <Payload title="Output" raw={raw} value={span.output} notRecorded={withheld} />
-      <Payload title="Input" raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} />
       <Payload title="Input" raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
       <Payload title="Output" raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />
       <section>

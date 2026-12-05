@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   chatMessages,
   compactNumber,
+  costShareLabel,
   contentNotRecorded,
   downloadBody,
   isMalformedJson,
@@ -299,6 +300,14 @@ test("finishReason reads the SDK key and the OTLP array-as-JSON-string form", ()
   assert.equal(finishReason('{"finishReason":""}'), null);
   assert.equal(finishReason("not json"), null);
   assert.equal(finishReason(null), null);
+});
+
+test("costShareLabel shows a step's share of run cost and stays empty without costs", () => {
+  assert.equal(costShareLabel(0.62, 1), "62%");
+  assert.equal(costShareLabel(0.001, 1), "<1%");
+  assert.equal(costShareLabel(2, 1), "100%");
+  assert.equal(costShareLabel(0, 1), "");
+  assert.equal(costShareLabel(0.5, 0), "");
 });
 
 test("isMalformedJson flags truncated JSON arguments only", () => {

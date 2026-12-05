@@ -449,7 +449,6 @@ function StepDetail({ span }: { span: Span }) {
       {finish?.cutOff ? (
         <div role="status" className="rounded-lg border border-[#5A4A1E] bg-[#1E1A12] p-3 text-sm text-[#E6D5A3]">Cut off by the token limit ({finish.reason}). The reply may be incomplete.</div>
       ) : null}
-      <Payload title="Input" raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} />
       <Payload title="Input" raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
       <Payload title="Output" raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />
       <section>

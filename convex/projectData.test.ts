@@ -59,3 +59,17 @@ test("management summary counts every run and alert past 250 and is empty-safe",
   expect(full?.totals).toMatchObject({ totalRuns: 300, totalSpans: 600, totalCostUsd: 150, alertCount: 300 });
   expect(await outsider.query(api.projects.getProjectManagementSummary, { projectId })).toBeNull();
 });
+
+test("export and delete touch only the given project's rows", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => {
+    const other = await ctx.db.insert("projects", { name: "Other", clerkOrgId: "org2", clerkUserId: "someone" });
+    await ctx.db.insert("comments", { spanId: "o", projectId: other, runId: "ro", userId: "someone", userName: "S", content: "keep", createdAt: 0 });
+  });
+  const page = await owner.query(api.projectData.exportPage, { projectId, table: "comments", cursor: null });
+  expect(page.rows).toHaveLength(3);
+  await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Acme", confirmationWord: "DELETE" });
+  await t.finishAllScheduledFunctions(() => {});
+  const left = await t.run((ctx) => ctx.db.query("comments").collect());
+  expect(left.map((c) => c.content)).toEqual(["keep"]);
+});

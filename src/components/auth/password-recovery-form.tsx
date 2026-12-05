@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { authClient } from "@/lib/auth-client";
+import { authClient, preloadBotCheck } from "@/lib/auth-client";
 import { safeRelativePath, parseEntryIntent } from "@/lib/navigation-context";
 
 export function PasswordRecoveryForm({ mode }: { mode: "request" | "reset" }) {
@@ -20,6 +20,7 @@ export function PasswordRecoveryForm({ mode }: { mode: "request" | "reset" }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
+  useEffect(() => preloadBotCheck(), []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

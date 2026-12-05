@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { defaultRate, rateLimits, type RateInput } from "@/lib/tools/calculators";
-import { DCaption, DNumberField, DStat, DStatGrid, DTag, ToolPanel, dGhost } from "./dark-ui";
+import { DCaption, DNumberField, DStat, DStatGrid, DTag, ToolPanel, dGhost } from "./dark-widgets";
 
 const n = (v: number, digits = 0) => (Number.isFinite(v) ? v.toLocaleString("en-US", { maximumFractionDigits: digits }) : "No limit");
 const users = (v: number) => (!Number.isFinite(v) ? "No limit" : v >= 100 ? n(Math.floor(v)) : n(v, 1));

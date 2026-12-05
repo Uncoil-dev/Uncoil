@@ -3,7 +3,7 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import { analyzeLog, formatMs, type Severity } from "@/lib/tools/log-checker";
 import { callCost, getModel, models, money } from "@/lib/tools/models";
-import { DCaption, DStat, DStatGrid, DTableFrame, DTag, DTextArea, ToolPanel, dButton, dGhost, dTd, dTh, dLabel } from "./dark-ui";
+import { DCaption, DStat, DStatGrid, DTableFrame, DTag, DTextArea, ToolPanel, dButton, dGhost, dTd, dTh, dLabel } from "./dark-widgets";
 import { sampleLog, sampleTrace } from "./samples";
 
 const tone: Record<Severity, "strong" | "soft"> = { problem: "strong", warning: "soft", tip: "soft" };

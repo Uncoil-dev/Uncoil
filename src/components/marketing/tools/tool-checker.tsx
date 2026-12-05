@@ -3,7 +3,7 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import { checkTools, type Level } from "@/lib/tools/tool-checker";
 import { heuristicTokens } from "@/lib/tools/tokens";
-import { DCaption, DStat, DStatGrid, DTableFrame, DTag, DTextArea, ToolPanel, dButton, dGhost, dTd, dTh } from "./dark-ui";
+import { DCaption, DStat, DStatGrid, DTableFrame, DTag, DTextArea, ToolPanel, dButton, dGhost, dTd, dTh } from "./dark-widgets";
 import { useTokenizer } from "./use-tokenizer";
 import { sampleTools } from "./samples";
 

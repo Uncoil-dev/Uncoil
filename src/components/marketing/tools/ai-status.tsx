@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { stateLabel, type ProviderState, type ProviderStatus } from "@/lib/tools/provider-status";
-import { DCaption, DStat, DStatGrid, DTag, ToolPanel, dButton } from "./dark-ui";
+import { DCaption, DStat, DStatGrid, DTag, ToolPanel, dButton } from "./dark-widgets";
 
 type Payload = { checkedAt: string; providers: ProviderStatus[] };
 

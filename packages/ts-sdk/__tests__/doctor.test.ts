@@ -43,6 +43,25 @@ describe("setup checker", () => {
     expect(report.traceUrl).toBe(`https://eu.cloud.uncoil.dev/dashboard/proj%201/runs/${report.runId}`);
     expect(formatReport(report)).toContain(report.traceUrl);
   });
+  it("warns, with likely causes, when the key has sent nothing in the last 24 hours", async () => {
+    const stub = (lastUsedAt?: number | null) => vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url.endsWith("/api/sdk/whoami") ? Response.json({ projectId: "p1", projectName: "Agent", ...(lastUsedAt === undefined ? {} : { lastUsedAt }) })
+        : url.endsWith("/api/ingest") ? new Response("{}", { status: 202 })
+          : new Response("<html>")));
+    stub(Date.now() - 3 * 24 * 60 * 60 * 1000);
+    const stale = await runDoctor({ apiKey: KEY });
+    const staleCheck = stale.checks.find((c) => c.id === "recent");
+    expect(staleCheck).toMatchObject({ status: "warn", message: expect.stringContaining("3 days") });
+    expect(staleCheck?.hint).toContain("different UNCOIL_API_KEY");
+    expect(stale.ok).toBe(true);
+    stub(null);
+    expect(status(await runDoctor({ apiKey: KEY }), "recent")).toBe("warn");
+    stub(Date.now() - 60 * 60 * 1000);
+    expect(status(await runDoctor({ apiKey: KEY }), "recent")).toBe("ok");
+    stub();
+    expect(status(await runDoctor({ apiKey: KEY }), "recent")).toBeUndefined();
+  });
+
   it("points to the missing-traces guide whether or not the check passed", async () => {
     mockFetch();
     const passed = formatReport(await runDoctor({ apiKey: KEY }));

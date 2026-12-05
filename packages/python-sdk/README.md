@@ -10,6 +10,7 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
+Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph` and `claude-agent`), or install `openai` and the others yourself.
 Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph` and `openai-agents`), or install `openai` and the others yourself.
 
 ## Quickstart
@@ -198,6 +199,17 @@ from agents import add_trace_processor
 add_trace_processor(uncoil.openai_agents_processor())
 ```
 
+Claude Agent SDK (`pip install 'uncoil-sdk[claude-agent]'`): pass the tracer's hooks in the options and wrap the message stream.
+
+```python
+tracer = uncoil.claude_agent_tracer(name="my-agent")
+options = ClaudeAgentOptions(hooks=tracer.hooks())
+async for message in tracer.watch(query(prompt="Hello", options=options), prompt="Hello"):
+    ...
+```
+
+Tool hooks record each tool call; each assistant turn is a model call with its token usage; the final result carries the run's cost and turn count. A stopped stream marks open steps cancelled.
+
 Wrap sync or async clients once. Supported: OpenAI chat completions and Responses `create` APIs,
 including streams; OpenAI `embeddings.create` as a retrieval step (token usage and the number of vectors, not the vectors); Anthropic messages `create`/`stream` and beta equivalents, including sync/async
 context managers, text streams and final messages. Close streams when stopping early. Raw response
@@ -305,6 +317,15 @@ When a run wrapped in `trace_agent` fails, the SDK prints one line to stderr wit
 
 `uncoil init` (or `python -m uncoil init [folder]`) reads `pyproject.toml` and `requirements*.txt`, notices OpenAI, Anthropic, LangChain, LangGraph and FastAPI/Flask/Django, and prints the install command for your package manager, the one line to add at startup (`uncoil.init()`) and the next commands. It is read-only and changes no files.
 
+## Sign in from the terminal
+
+```bash
+pip install "uncoil[login]"
+uncoil login
+```
+
+Opens your browser, asks you to confirm (and pick or create a project), then saves `UNCOIL_API_KEY` and `UNCOIL_PROJECT_ID` to `.env.local` (mode 0600) and adds the file to `.gitignore` in a git repo. The key comes back encrypted for a throwaway key made on your machine and is never printed. Options: `--no-browser` (print the address and code only, for SSH and CI shells), `--env-file <path>`, `--region eu|us`, `--host`, `--new-project <name>` and `--json`. Then run `uncoil doctor`.
+
 ## Setup checker
 
 Not seeing traces? One command checks your key, region and network, then sends a test trace:
@@ -315,4 +336,8 @@ uncoil doctor            # or: uncoil-doctor, or python -m uncoil doctor
 
 It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. If the key is missing from the environment, the check reads it from `.env.local` or `.env` in the current folder, the same as the client. It never prints the key. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. It also tells you which project traces will land in (`Traces will land in: <name>`). The text report ends with a link to the troubleshooting guide for traces that do not appear.
 
+`uncoil status` is the quick look: it shows which project, API key prefix (never the full key) and host this folder uses, and whether the host accepts the key and has received traces in the last 24 hours. It accepts `--key`, `--region`, `--host` and `--json`, and exits 1 when the key is missing or rejected or the host cannot be reached. It sends no trace.
+
 `uncoil tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
+
+`uncoil open [run_id]` opens your dashboard in the default browser: the run in the trace viewer when you pass a run id, otherwise the project's runs list. The project comes from `UNCOIL_PROJECT_ID` (read from `.env.local`/`.env` too); without it the dashboard root opens. Use `--print` to print the address instead, and `--region` or `--host` to pick the host.

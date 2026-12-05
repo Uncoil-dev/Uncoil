@@ -14,6 +14,7 @@ import { consumeRateLimit } from "@/lib/redis-cache";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { resolveCostUsd } from "convex/modelPricing";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
+import { withRequestId } from "@/lib/request-id";
 import { validatePayload } from "@/lib/ingest-payload";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -42,7 +43,7 @@ function rateLimitHeaders(limit: number, quota: { remaining: number; retryAfterS
   };
 }
 
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest) {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
   if (contentLength > MAX_BODY_BYTES) {
     return payloadTooLargeResponse();
@@ -284,3 +285,5 @@ export async function POST(request: NextRequest) {
     { status: 202, headers: rateLimitHeaders(ingestLimit, quota) },
   );
 }
+
+export const POST = withRequestId(handlePost);

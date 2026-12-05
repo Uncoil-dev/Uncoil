@@ -1,19 +1,25 @@
 "use client";
 
+import { tokensPerSecond } from "@/lib/trace-steps";
 import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl } from "./format";
+
+import { chatMessages, firstProblemSpan, type ProblemReason, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, agentPrefixedName, costShareLabel, unchangedPrefix } from "./format";
+import { MessageMarkdown } from "./message-markdown";
+import { detectRetries } from "@/lib/trace-retries";
+import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { AskAiPanel } from "./ask-ai-panel";
-import { pruneEmpty } from "../collapsible-payload.helpers";
+import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
+import { withAncestors } from "@/lib/trace-flow";
 import { spansToJsonl } from "@/lib/trace-jsonl";
 import { escapeSearch } from "./search-escape";
-import { isEmptyToolResult } from "../collapsible-payload.helpers";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
+import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
 import { findRepeatedToolCalls } from "@/lib/trace-loops";
 import { stepKind, TraceGraph, TraceTimeline, TypeIcon } from "./trace-views";
@@ -51,8 +57,12 @@ function earliestFailedId(list: Span[]) {
   return list.filter(isFailed).sort((x, y) => toIso(x.createdAt).localeCompare(toIso(y.createdAt)))[0]?.spanId ?? null;
 }
 
+const PROBLEM_LABELS: Record<ProblemReason, string> = {
+  error: "Failed", "empty-output": "Empty result", "invalid-json": "Malformed result",
+};
+
 function spanName(span: Span) {
-  return span.toolName || span.modelId || span.traceName || span.spanType || "span";
+  return agentPrefixedName(span.toolName || span.modelId || span.traceName || span.spanType || "span", span.spanType, span.metadata);
 }
 
 /** Copies text and flags success for a moment; a blocked clipboard leaves the flag untouched. */
@@ -76,6 +86,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const [attempt, setAttempt] = useState(0);
   const [stepFilter, setStepFilter] = useState<StepFilter>("all");
   const [stepSearch, setStepSearch] = useState("");
+  const [matchesOnly, setMatchesOnly] = useState(true);
   const [side, setSide] = useState<"step" | "ask">(askQuestion ? "ask" : "step");
 
   useEffect(() => {
@@ -161,21 +172,39 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       all.push(node);
       for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
     }
-    return all.filter((node) => {
+    const isMatch = (node: SpanTreeNode) => {
       const span = bySpanId.get(node.id);
       if (!span || !matchesFilter(span, stepFilter)) return false;
       if (!needle) return true;
       return [node.name, span.spanType, span.toolName, span.modelId, span.input, span.output, span.errorMessage]
         .some((value) => typeof value === "string" && value.toLowerCase().includes(needle));
-    });
-  }, [filtering, rows, tree, bySpanId, stepFilter, stepSearch]);
+    };
+    if (matchesOnly) return all.filter(isMatch);
+    const keep = withAncestors(all, isMatch);
+    return all.filter((node) => keep.has(node.id));
+  }, [filtering, rows, tree, bySpanId, stepFilter, stepSearch, matchesOnly]);
+  const selected = selectedId ? bySpanId.get(selectedId) : undefined;
+  const previousLlmInput = useMemo(() => {
+    if (!selected) return undefined;
+    const llm = (spans ?? []).filter((span) => stepKind(span.spanType) === "llm" && span.input).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const at = llm.findIndex((span) => span.spanId === selected.spanId);
+    return stepKind(selected.spanType) === "llm" && at > 0 ? llm[at - 1].input : undefined;
+  }, [spans, selected]);
+  const retries = useMemo(() => detectRetries((spans ?? []).map((span) => ({
+    spanId: span.spanId, parentSpanId: span.parentSpanId, spanType: span.spanType, createdAt: toIso(span.createdAt),
+    name: spanName(span), input: span.input, errorType: span.errorType,
+  }))), [spans]);
   const loop = useMemo(() => findRepeatedToolCalls(spans ?? [])[0], [spans]);
   const slowest = useMemo(() => slowestStep(spans ?? []), [spans]);
   const deadEnds = useMemo(() => (spans ?? []).filter((span) => stepKind(span.spanType) === "tool" && !isFailed(span) && !contentNotRecorded(span.metadata) && isEmptyToolResult(span.output)).length, [spans]);
   const counts = useMemo(() => Object.fromEntries(STEP_FILTERS.map((filter) => [filter.id, (spans ?? []).filter((span) => matchesFilter(span, filter.id)).length])) as Record<StepFilter, number>, [spans]);
   // Earliest failing step by start time.
   const firstErrorId = useMemo(() => earliestFailedId(spans ?? []), [spans]);
-  const firstError = firstErrorId ? bySpanId.get(firstErrorId) : undefined;
+  // The banner also covers runs with no error that returned an empty or malformed tool result.
+  const problem = useMemo(() => firstProblemSpan(spans ?? []), [spans]);
+  const problemId = problem?.spanId ?? null;
+  const firstError = problemId ? bySpanId.get(problemId) : undefined;
+  const firstReason = problem?.reason ?? "error";
 
   // When a trace opens on its failing step, bring that step into view once (not on every live update).
   const scrolledToFailure = useRef(false);
@@ -187,10 +216,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   }, [spans, firstErrorId, selectedId, view]);
 
   const totalMs = Math.max(1, ...tree.roots.map((root) => root.subtreeWallClockDurationMs));
-  const selected = selectedId ? bySpanId.get(selectedId) : undefined;
   const name = summary?.traceName || spans?.find((span) => span.traceName)?.traceName || "Trace";
   const tokens = summary ? Number(summary.inputTokens) + Number(summary.outputTokens) : (spans ?? []).reduce((sum, span) => sum + Number(span.inputTokens ?? 0) + Number(span.outputTokens ?? 0), 0);
   const cost = summary?.totalCostUsd ?? (spans ?? []).reduce((sum, span) => sum + Number(span.costUsd ?? 0), 0);
+  const whatIf = useMemo(() => modelWhatIf(spans ?? []), [spans]);
   const firstWithUser = spans?.find((span) => span.endUserId);
   const firstWithSession = spans?.find((span) => span.sessionId);
   const user = summary?.endUserId || firstWithUser?.endUserId || "";
@@ -201,7 +230,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   }
 
   function jumpToError() {
-    if (firstErrorId) jumpToStep(firstErrorId);
+    if (problemId) jumpToStep(problemId);
   }
 
   function jumpToStep(target: string) {
@@ -228,6 +257,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     });
   }
 
+  const starred = useStarred().includes(runId);
   const toolButton = "h-7 rounded-md border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:border-[#4A5260]";
   return (
     <aside aria-label="Trace detail" className="fixed inset-0 z-40 flex min-w-0 flex-col border-l border-[#1F242C] bg-[#0E1115] font-[family-name:var(--font-geist-sans)] text-[13px] shadow-[-24px_0_48px_rgba(0,0,0,0.45)] lg:left-auto lg:w-[min(1180px,84vw)]">
@@ -241,6 +271,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
           </>
         )}
+        <button type="button" aria-pressed={starred} aria-label={starred ? "Unstar trace" : "Star trace"} title={starred ? "Starred in this browser. Click to remove." : "Star this trace to find it again in this browser"} onClick={() => toggleStarred(runId)}
+          className={`${toolButton} ${starred ? "border-[#F4D44D] text-[#F4D44D]" : ""}`}>{starred ? "★" : "☆"}</button>
         <button type="button" onClick={downloadJson} disabled={!spans?.length} aria-label="Download trace as JSON" className={`${toolButton} disabled:opacity-40`}>JSON</button>
         <button type="button" onClick={downloadJsonl} disabled={!spans?.length} aria-label="Download trace as JSON Lines" className={`${toolButton} disabled:opacity-40`}>JSONL</button>
         <button type="button" onClick={() => void copyWithFlag(traceJson(runId, summary, spans ?? []), setJsonCopied)} disabled={!spans?.length} aria-label="Copy trace as JSON" className={`${toolButton} disabled:opacity-40`}>{jsonCopied ? "Copied" : "Copy JSON"}</button>
@@ -270,6 +302,21 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             Slowest: {spanName(bySpanId.get(slowest.spanId)!)} · {formatDuration(slowest.latencyMs)}
           </button>
         ) : null}
+        {whatIf.rows.length ? (
+          <details className="relative">
+            <summary className="cursor-pointer rounded bg-[#1A1F27] px-1.5 py-0.5 hover:bg-[#232A34]">What if: cheaper model</summary>
+            <div className="absolute left-0 top-full z-10 mt-1 w-72 rounded-md border border-[#262C35] bg-[#0E1115] p-2 shadow-lg">
+              <p className="mb-1 text-[#8B93A1]">Same tokens, list prices. Now: {formatCost(whatIf.currentUsd)}</p>
+              {whatIf.rows.map((row) => (
+                <div key={row.model.id} className="flex justify-between gap-2 py-0.5">
+                  <span className="truncate">{row.model.name}</span>
+                  <span>{formatCost(row.costUsd)} <span className="text-[#8B93A1]">(-{formatCost(row.savingsUsd)})</span></span>
+                </div>
+              ))}
+              <p className="mt-1 text-[#8B93A1]">Quality is not measured. Test before you switch.{whatIf.skippedCalls ? ` ${whatIf.skippedCalls} call${whatIf.skippedCalls === 1 ? "" : "s"} on unpriced models left out.` : ""}</p>
+            </div>
+          </details>
+        ) : null}
         {user ? <button type="button" className="text-[#8AB4FF] hover:underline" onClick={() => onFilter("endUserId", user)}>user: {user}</button> : null}
         {session ? <button type="button" className="text-[#8AB4FF] hover:underline" onClick={() => onFilter("sessionId", session)}>session: {session}</button> : null}
         {(summary?.tags ?? []).map((tag) => <button key={tag} type="button" className="rounded bg-[#1A1F27] px-1.5 py-0.5 hover:bg-[#232A34]" onClick={() => onFilter("tag", tag)}>{tag}</button>)}
@@ -277,11 +324,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
 
       {firstError ? (
         <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#5A2A2A] bg-[#1E1314] px-3 py-2 text-xs">
-          <span className="rounded bg-[#3A1C1F] px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide text-[#FF8A8A]">{counts.error > 1 ? `Failed · first of ${counts.error}` : "Failed"}</span>
+          <span className="rounded bg-[#3A1C1F] px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide text-[#FF8A8A]">{firstReason !== "error" ? `${PROBLEM_LABELS[firstReason]} · first problem` : counts.error > 1 ? `Failed · first of ${counts.error}` : "Failed"}</span>
           <span className="font-medium text-[#FFB4B4]">{spanName(firstError)}</span>
           {firstError.errorType ? <span className="font-mono text-[#FF8A8A]">{firstError.errorType}</span> : null}
           {firstError.errorMessage ? <span className="min-w-0 flex-1 truncate text-[#E6C3C3]" title={firstError.errorMessage}>{firstError.errorMessage}</span> : <span className="flex-1" />}
-          <button type="button" onClick={jumpToError} disabled={selectedId === firstErrorId} className="h-6 rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719] disabled:opacity-50">{selectedId === firstErrorId ? "Showing" : "Show failing step"}</button>
+          <button type="button" onClick={jumpToError} disabled={selectedId === problemId} className="h-6 rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719] disabled:opacity-50">{selectedId === problemId ? "Showing" : firstReason === "error" ? "Show failing step" : "Show first problem"}</button>
         </div>
       ) : null}
 
@@ -309,6 +356,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               <label htmlFor="step-search" className="sr-only">Search steps</label>
               <input id="step-search" value={stepSearch} onChange={(event) => setStepSearch(event.target.value)} onKeyDown={(event) => escapeSearch(event, () => setStepSearch(""))} placeholder="Search steps"
                 className="h-7 min-w-[90px] flex-1 rounded-md border border-[#262C35] bg-[#111418] px-2 text-xs outline-none placeholder:text-[#6B7380] focus:border-[#4A5260]" />
+              {filtering && (
+                <button type="button" aria-pressed={matchesOnly} onClick={() => setMatchesOnly((value) => !value)} title="Off keeps the parents of matching steps"
+                  className={`h-7 rounded-md border border-[#262C35] px-2 text-xs ${matchesOnly ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>Matches only</button>
+              )}
               <div role="group" aria-label="Step type" className="flex rounded-md border border-[#262C35] p-0.5 text-xs">
                 {STEP_FILTERS.map((filter) => (
                   <button key={filter.id} type="button" aria-pressed={stepFilter === filter.id} onClick={() => setStepFilter(filter.id)}
@@ -351,10 +402,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
                               <TypeIcon type={span.spanType} failed={failed} size={13} />
                               <span className={`truncate ${failed ? "text-[#FF8A8A]" : "text-[#E6E9EE]"}`}>{node.name}</span>
                               <span className="sr-only">{(span.spanType || "span").toLowerCase()}</span>
+                              {retries.get(node.id) ? <span title="Repeats a call that failed earlier in this run" className="shrink-0 rounded bg-[#2A2410] px-1 text-[10px] text-[#F4D44D]">Retry of step {retries.get(node.id)!.ofStep}</span> : null}
                             </span>
                             <span className="mt-0.5 flex min-w-0 items-center gap-2 pl-[19px] font-mono text-[11px] text-[#8B93A1]">
                               <span>{formatDuration(span.latencyMs)}</span>
-                              {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}</span> : null}
+                              {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{costShareLabel(Number(span.costUsd), cost) ? <span title="Share of this run's cost"> · {costShareLabel(Number(span.costUsd), cost)}</span> : null}</span> : null}
                               {tokenCount ? <span>{compactNumber(tokenCount)} tok</span> : null}
                               {failed && span.errorType ? <span className="truncate text-[#FF8A8A]">{span.errorType}</span> : null}
                             </span>
@@ -377,7 +429,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             {side === "ask" ? (
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); requestAnimationFrame(() => document.getElementById(`${view === "tree" ? "step" : view}-${id}`)?.scrollIntoView({ block: "center", inline: "center" })); }} /></div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto p-4">{selected ? <StepDetail span={selected} /> : null}</div>
+              <div className="min-h-0 flex-1 overflow-auto p-4">{selected ? <StepDetail span={selected} previousInput={previousLlmInput} /> : null}</div>
             )}
           </div>
         </div>
@@ -390,17 +442,19 @@ function toIso(value: string) {
   return value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
 }
 
-function StepDetail({ span }: { span: Span }) {
+function StepDetail({ span, previousInput }: { span: Span; previousInput?: string }) {
   const [raw, setRaw] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = span.spanType === "error" || Boolean(span.errorType);
   const withheld = contentNotRecorded(span.metadata);
+  const finish = finishReason(span.metadata);
+  const tps = tokensPerSecond(span.outputTokens, span.latencyMs);
   const usage = contextUsage(span.modelId, span.inputTokens);
   const contextLabel = usage ? formatContextUsage(usage) : "";
   const attributes: Array<[string, string]> = [
     ["Type", span.spanType], ["Started", formatTime(span.createdAt)], ["Latency", formatDuration(span.latencyMs)],
-    ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Tool", span.toolName ?? ""],
-    ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""],
+    ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Finish reason", finish?.reason ?? ""], ["Tool", span.toolName ?? ""],
+    ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
     ["Cost", Number(span.costUsd) ? formatCost(Number(span.costUsd)) : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],
   ].filter(([, value]) => value) as Array<[string, string]>;
@@ -421,7 +475,10 @@ function StepDetail({ span }: { span: Span }) {
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
       ) : null}
-      <Payload title="Input" raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} />
+      {finish?.cutOff ? (
+        <div role="status" className="rounded-lg border border-[#5A4A1E] bg-[#1E1A12] p-3 text-sm text-[#E6D5A3]">Cut off by the token limit ({finish.reason}). The reply may be incomplete.</div>
+      ) : null}
+      <Payload title="Input" raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} previousValue={previousInput} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
       <Payload title="Output" raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />
       <section>
         <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-[#8B93A1]">Attributes</h4>
@@ -434,27 +491,31 @@ function StepDetail({ span }: { span: Span }) {
   );
 }
 
-function Payload({ title, value, raw, hideEmpty, notRecorded }: { title: string; value?: string; raw: boolean; hideEmpty?: boolean; notRecorded?: boolean }) {
+function Payload({ title, value, raw, hideEmpty, notRecorded, previousValue, malformed }: { title: string; value?: string; raw: boolean; hideEmpty?: boolean; notRecorded?: boolean; previousValue?: string; malformed?: boolean }) {
   const [copied, setCopied] = useState(false);
+  const [unfolded, setUnfolded] = useState(false);
   const parsedFull = parsePayload(value);
   const pruned = hideEmpty && !raw && typeof parsedFull === "object" && parsedFull !== null ? pruneEmpty(parsedFull) : parsedFull;
   const parsed = pruned === undefined ? {} : pruned;
   const messages = raw ? null : chatMessages(parsed);
+  const folded = messages && previousValue && !unfolded ? unchangedPrefix(chatMessages(parsePayload(previousValue)), messages) : 0;
   const empty = parsed === "" || parsed === null || (typeof parsed === "object" && parsed !== null && !Object.keys(parsed).length);
   return (
     <section>
       <div className="mb-2 flex items-center justify-between gap-2">
         <h4 className="text-xs font-medium uppercase tracking-wide text-[#8B93A1]">{title}</h4>
+        {malformed ? <span role="status" className="rounded border border-[#5A2A2A] px-1.5 py-0.5 text-[10px] text-[#FF8A8A]">Invalid JSON</span> : null}
         {!empty ? <button type="button" onClick={() => void copyWithFlag(typeof parsed === "string" ? parsed : JSON.stringify(parsed, null, 2), setCopied)} className="text-xs text-[#8B93A1] hover:text-white" aria-label={`Copy ${title.toLowerCase()}`}>{copied ? "Copied" : "Copy"}</button> : null}
       </div>
       {empty ? <p className="text-sm text-[#4A5260]">{notRecorded ? "Content not recorded" : "Nothing recorded"}</p> : messages ? (
         <div className="flex flex-col gap-2">
-          {messages.map((message, index) => (
+          {folded ? <button type="button" onClick={() => setUnfolded(true)} className="rounded-lg border border-dashed border-[#1F242C] p-2 text-left text-xs text-[#8B93A1] hover:text-white">{folded} earlier messages unchanged from the previous model call. Show</button> : null}
+          {messages.slice(folded).map((message, i) => { const index = i + folded; return (
             <div key={index} className={`rounded-lg border p-3 ${message.role === "assistant" ? "border-[#3A3420] bg-[#16140C]" : "border-[#1F242C] bg-[#111418]"}`}>
               <p className="mb-1 font-mono text-[10px] uppercase tracking-wide text-[#8B93A1]">{message.role}</p>
-              <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>
+              {message.role === "assistant" ? <MessageMarkdown text={message.content} /> : <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>}
             </div>
-          ))}
+          ); })}
         </div>
       ) : (
         <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-lg border border-[#1F242C] bg-[#111418] p-3 font-mono text-xs leading-5 text-[#C9CED6]">

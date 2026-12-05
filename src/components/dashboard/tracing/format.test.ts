@@ -3,14 +3,22 @@ import test from "node:test";
 
 import {
   chatMessages,
+  unchangedPrefix,
+  costOutlier,
   compactNumber,
+  costShareLabel,
   contentNotRecorded,
+  agentPrefixedName,
   downloadBody,
+  firstProblemSpan,
+  isMalformedJson,
   traceJson,
   emptyTracesState,
+  finishReason,
   listPaging,
   formatCost,
   formatDuration,
+  formatErrorRate,
   formatTime,
   fullTimestamp,
   parsePayload,
@@ -286,6 +294,90 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("unchangedPrefix: counts repeated leading messages and keeps one visible", () => {
+  const m = (...contents: string[]) => contents.map((content, i) => ({ role: i % 2 ? "assistant" : "user", content }));
+  assert.equal(unchangedPrefix(m("a", "b", "c"), m("a", "b", "c", "d", "e")), 3);
+  assert.equal(unchangedPrefix(m("a", "b", "c"), m("a", "b", "c")), 2);
+  assert.equal(unchangedPrefix(m("a", "b", "c"), m("a", "x", "c", "d")), 0);
+  assert.equal(unchangedPrefix(m("a"), m("a", "b")), 0);
+  assert.equal(unchangedPrefix(null, m("a", "b", "c")), 0);
+});
+
+test("firstProblemSpan: finds the earliest step with an error or an error-shaped result", () => {
+  const span = (spanId: string, createdAt: string, extra: Record<string, unknown> = {}) => ({ spanId, spanType: "tool", createdAt, ...extra });
+  assert.equal(firstProblemSpan([span("a", "2026-01-01 10:00:00", { output: '{"ok":true}' })]), null);
+  const spans = [
+    span("late-error", "2026-01-01 10:00:05", { errorType: "Timeout" }),
+    span("ok", "2026-01-01 10:00:00", { output: "done" }),
+    span("empty", "2026-01-01 10:00:02", { output: "  " }),
+  ];
+  assert.deepEqual(firstProblemSpan(spans), { spanId: "empty", reason: "empty-output" });
+  assert.deepEqual(firstProblemSpan([span("bad", "2026-01-01 10:00:00", { output: '{"a":' })]), { spanId: "bad", reason: "invalid-json" });
+  assert.deepEqual(firstProblemSpan([span("e", "2026-01-01 10:00:00", { spanType: "error" })]), { spanId: "e", reason: "error" });
+  // Plain text is fine, LLM steps may be empty, and withheld content is not a problem.
+  assert.equal(firstProblemSpan([span("t", "2026-01-01 10:00:00", { output: "plain text" })]), null);
+  assert.equal(firstProblemSpan([span("l", "2026-01-01 10:00:00", { spanType: "llm", output: "" })]), null);
+  assert.equal(firstProblemSpan([span("w", "2026-01-01 10:00:00", { output: "", metadata: '{"contentRecorded":false}' })]), null);
+});
+
+test("agentPrefixedName: prefixes non-agent steps with the agent that ran them", () => {
+  assert.equal(agentPrefixedName("search", "tool", '{"gen_ai.agent.name":"researcher"}'), "researcher / search");
+  assert.equal(agentPrefixedName("gpt-4o", "llm", { langgraph_node: "planner" }), "planner / gpt-4o");
+  assert.equal(agentPrefixedName("gpt-4o", "llm", '{"agent":{"name":"writer"}}'), "writer / gpt-4o");
+  // Fallbacks: no metadata, bad JSON, blank names, agent steps and already-prefixed names stay as they are.
+  assert.equal(agentPrefixedName("search", "tool", ""), "search");
+  assert.equal(agentPrefixedName("search", "tool", "not json"), "search");
+  assert.equal(agentPrefixedName("search", "tool", '{"agent_name":"  "}'), "search");
+  assert.equal(agentPrefixedName("researcher", "agent", '{"agent_name":"researcher"}'), "researcher");
+  assert.equal(agentPrefixedName("researcher / search", "tool", '{"agent_name":"researcher"}'), "researcher / search");
+});
+
+test("costOutlier: needs 10 priced peers, flags at 3x the median, never flags cheaper runs", () => {
+  const peers = [...Array(9).fill(1), 4];
+  assert.equal(costOutlier(4, peers), 4);
+  assert.equal(costOutlier(3, peers), 3);
+  assert.equal(costOutlier(2.9, peers), null);
+  assert.equal(costOutlier(0.1, peers), null);
+  assert.equal(costOutlier(4, peers.slice(1)), null);
+  assert.equal(costOutlier(0, peers), null);
+});
+
+test("finishReason reads the SDK key and the OTLP array-as-JSON-string form", () => {
+  assert.deepEqual(finishReason('{"finishReason":"stop"}'), { reason: "stop", cutOff: false });
+  assert.deepEqual(finishReason({ finishReason: "max_tokens" }), { reason: "max_tokens", cutOff: true });
+  assert.deepEqual(finishReason('{"gen_ai.response.finish_reasons":"[{\\"stringValue\\":\\"length\\"}]"}'), { reason: "length", cutOff: true });
+  assert.deepEqual(finishReason('{"gen_ai.response.finish_reasons":["tool_calls"]}'), { reason: "tool_calls", cutOff: false });
+  assert.equal(finishReason('{"finishReason":""}'), null);
+  assert.equal(finishReason("not json"), null);
+  assert.equal(finishReason(null), null);
+});
+
+test("costShareLabel shows a step's share of run cost and stays empty without costs", () => {
+  assert.equal(costShareLabel(0.62, 1), "62%");
+  assert.equal(costShareLabel(0.001, 1), "<1%");
+  assert.equal(costShareLabel(2, 1), "100%");
+  assert.equal(costShareLabel(0, 1), "");
+  assert.equal(costShareLabel(0.5, 0), "");
+});
+
+test("isMalformedJson flags truncated JSON arguments only", () => {
+  assert.equal(isMalformedJson('{"city": "Par'), true);
+  assert.equal(isMalformedJson('[1, 2,'), true);
+  assert.equal(isMalformedJson('{"city": "Paris"}'), false);
+  assert.equal(isMalformedJson("plain text"), false);
+  assert.equal(isMalformedJson(""), false);
+  assert.equal(isMalformedJson(undefined), false);
+});
+
+test("error rate is a share of calls and never exceeds 100%", () => {
+  assert.equal(formatErrorRate(0, 0), "—");
+  assert.equal(formatErrorRate(0, 40), "0%");
+  assert.equal(formatErrorRate(1, 4000), "<0.1%");
+  assert.equal(formatErrorRate(3, 40), "7.5%");
+  assert.equal(formatErrorRate(13, 40), "33%");
+  assert.equal(formatErrorRate(9, 4), "100%");
 });
 
 test("traceLinkUrl keeps the page address and filters, sets the run and step, and escapes them", () => {

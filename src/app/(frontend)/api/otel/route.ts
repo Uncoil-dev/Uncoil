@@ -14,6 +14,7 @@ import { apiKeyProjectCache, cachedProjectForKey } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { consumeRateLimit } from "@/lib/redis-cache";
+import { exceptionFromEvents } from "@/lib/otel-exception";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
@@ -501,12 +502,13 @@ async function handlePost(request: NextRequest) {
         if (isErrorSpan && mappedSpanType !== "error") attrs.metadata.otelSpanType = mappedSpanType;
         const spanType = isErrorSpan ? "error" : mappedSpanType;
 
+        const exception = exceptionFromEvents(otelSpan.events);
+        const errorText = otelSpan.status?.message || exception?.message || "error";
+
         // Prompt and completion attributes win; GenAI events fill in when they are absent.
         const fromEvents = mapGenAiEvents(otelSpan.events);
         const input = attrs.input ?? fromEvents.input ?? "";
-        const output = attrs.output ?? fromEvents.output ?? (otelSpan.status?.code === 2
-          ? otelSpan.status.message ?? "error"
-          : "");
+        const output = attrs.output ?? fromEvents.output ?? (isErrorSpan ? errorText : "");
 
         // A root span (no parent) closes its trace, so it is kept even when empty and
         // sent as run_end, or error when it failed, so the run stops showing as running.
@@ -548,13 +550,13 @@ async function handlePost(request: NextRequest) {
           outputTokens,
           ttftMs: attrs.ttftMs ?? Number(attrs.metadata.ttftMs ?? 0),
           retryCount: attrs.retryCount ?? Number(attrs.metadata.retryCount ?? 0),
-          errorType: otelSpan.status?.code === 2 ? "otel_error" : "",
-          errorMessage: otelSpan.status?.code === 2 ? otelSpan.status.message ?? "error" : "",
+          errorType: isErrorSpan ? exception?.type || "otel_error" : "",
+          errorMessage: isErrorSpan ? errorText : "",
           isStreamChunk: attrs.isStreamChunk ?? false,
           streamSequence: attrs.streamSequence ?? 0,
           streamFinal: attrs.streamFinal ?? true,
           payloadFormat: attrs.payloadFormat ?? "json",
-          stackTrace: attrs.stackTrace ?? "",
+          stackTrace: attrs.stackTrace ?? exception?.stacktrace ?? "",
           timedOut: attrs.timedOut ?? false,
           timeoutMs: attrs.timeoutMs ?? 0,
           // The root span is stamped with its end time, which becomes the run's finish time.

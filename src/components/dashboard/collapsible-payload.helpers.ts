@@ -47,6 +47,14 @@ export function extractPayloadImages(text: string, limit: number = PAYLOAD_IMAGE
   return [...new Set(found.map((f) => f.src))].slice(0, limit);
 }
 
+const TRUNCATION_SUFFIX = /… \[truncated (\d+) chars\]$/;
+
+/** Number of characters the SDK cut from a payload, read from its trailing "… [truncated N chars]" marker; null when the text was not cut. */
+export function truncatedChars(text: string): number | null {
+  const match = TRUNCATION_SUFFIX.exec(text);
+  return match ? Number(match[1]) : null;
+}
+
 /**
  * Copy of a parsed payload without null, empty-string, empty-array and empty-object values,
  * removed recursively. 0 and false are kept. Returns undefined when nothing is left.

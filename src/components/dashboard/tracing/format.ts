@@ -17,6 +17,14 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+/** Share of a run's cost spent in one step, e.g. "62%"; "<1%" for tiny shares, empty when there is nothing to compare. */
+export function costShareLabel(stepCostUsd: number, runCostUsd: number) {
+  const step = Number(stepCostUsd), run = Number(runCostUsd);
+  if (!(step > 0) || !(run > 0)) return "";
+  const pct = Math.min(100, (step / run) * 100);
+  return pct < 1 ? "<1%" : `${Math.round(pct)}%`;
+}
+
 /** Share of calls that failed, as a percentage string; "—" when there were no calls. */
 export function formatErrorRate(errors: number | null | undefined, calls: number | null | undefined) {
   const total = Number(calls ?? 0);
@@ -150,6 +158,13 @@ export function parsePayload(raw: string | null | undefined): unknown {
   } catch {
     return raw;
   }
+}
+
+/** True when text looks like a JSON object or array but does not parse, e.g. truncated tool-call arguments. */
+export function isMalformedJson(raw: string | null | undefined): boolean {
+  const text = raw?.trim() ?? "";
+  if (!text.startsWith("{") && !text.startsWith("[")) return false;
+  try { JSON.parse(text); return false; } catch { return true; }
 }
 
 function tryJson(value: string): unknown {

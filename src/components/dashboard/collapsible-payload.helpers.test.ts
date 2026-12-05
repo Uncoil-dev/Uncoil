@@ -5,6 +5,7 @@ import {
   extractPayloadImages,
   isEmptyToolResult,
   isLargePayload,
+  truncatedChars,
   payloadPreview,
   payloadSizeLabel,
   pruneEmpty,
@@ -45,6 +46,12 @@ describe("collapsible payload helpers", () => {
       "https://cdn.example.com/p/cat.JPG?w=2",
     ]);
     expect(extractPayloadImages(Array(9).fill("https://x.test/a.png ").join(" ") + "https://x.test/b.png", 1)).toEqual(["https://x.test/a.png"]);
+  });
+
+  it("reads the cut size from the SDK truncation marker", () => {
+    expect(truncatedChars(`${"x".repeat(10_000)}… [truncated 2500 chars]`)).toBe(2500);
+    expect(truncatedChars("plain text")).toBeNull();
+    expect(truncatedChars("… [truncated 5 chars] and more")).toBeNull();
   });
 
   it("prunes null, empty strings, arrays and objects recursively but keeps 0 and false", () => {

@@ -1,4 +1,4 @@
-export type Metric = "failed_runs" | "cost_usd" | "slow_p95_seconds" | "minutes_without_runs";
+export type Metric = "failed_runs" | "cost_usd" | "slow_p95_seconds" | "minutes_without_runs" | "max_steps_per_run";
 
 type MetricConfig = {
   title: string;
@@ -39,5 +39,11 @@ export const METRICS: Record<Metric, MetricConfig> = {
     defaultName: () => "No runs received",
     format: (value) => `${value} min`,
     condition: (t) => `> ${t} min quiet`,
+  },
+  max_steps_per_run: {
+    title: "Steps", hint: "a run takes too many steps", sentence: "the longest run, counted in steps", unit: "steps", defaultLimit: 100,
+    defaultName: (w) => `Long runs per ${per(w)}`,
+    format: (value) => `${value} steps`,
+    condition: (t, w) => `> ${t} steps / ${per(w)}`,
   },
 };

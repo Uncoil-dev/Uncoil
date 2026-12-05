@@ -116,6 +116,50 @@ function spanTypeFromKind(kind: number): string {
   }
 }
 
+const GENAI_INPUT_EVENTS: Record<string, string> = {
+  "gen_ai.system.message": "system",
+  "gen_ai.user.message": "user",
+  "gen_ai.assistant.message": "assistant",
+  "gen_ai.tool.message": "tool",
+};
+
+// The text of a GenAI message event: the `content` attribute, else the `message` attribute
+// (a JSON body whose `content` is used when present, otherwise the body is kept as is).
+function genAiEventContent(attrs: OtlpKeyValue[] | undefined): string {
+  const content = getAttr(attrs, "content");
+  if (content) return content;
+  const message = getAttr(attrs, "message");
+  if (!message) return "";
+  try {
+    const parsed: unknown = JSON.parse(message);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const body = (parsed as { content?: unknown }).content;
+      if (typeof body === "string" && body) return body;
+    }
+  } catch {
+    // Not JSON: the message is plain text.
+  }
+  return message;
+}
+
+// Prompt and completion for spans that carry them as GenAI events instead of attributes.
+// One input message is its text; several become a JSON list of { role, content }.
+function mapGenAiEvents(events: OtlpSpan["events"]): { input?: string; output?: string } {
+  const inputs: { role: string; content: string }[] = [];
+  const outputs: string[] = [];
+  for (const event of events ?? []) {
+    const role = GENAI_INPUT_EVENTS[event.name];
+    const content = role || event.name === "gen_ai.choice" ? genAiEventContent(event.attributes) : "";
+    if (!content) continue;
+    if (role) inputs.push({ role, content });
+    else outputs.push(content);
+  }
+  return {
+    input: inputs.length === 0 ? undefined : inputs.length === 1 ? inputs[0].content : JSON.stringify(inputs),
+    output: outputs.length === 0 ? undefined : outputs.join("\n"),
+  };
+}
+
 function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   input?: string;
   output?: string;
@@ -186,38 +230,51 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
         break;
       case "gen_ai.request.model":
       case "ai.model.id":
+      case "llm.model_name": // OpenInference
         modelId = val;
         break;
       case "gen_ai.usage.input_tokens":
       case "gen_ai.usage.prompt_tokens":
       case "ai.usage.input_tokens":
+      case "llm.token_count.prompt":
         inputTokens = Number(val);
         metadata.inputTokens = inputTokens;
         break;
       case "gen_ai.usage.output_tokens":
       case "gen_ai.usage.completion_tokens":
       case "ai.usage.output_tokens":
+      case "llm.token_count.completion":
         outputTokens = Number(val);
         metadata.outputTokens = outputTokens;
         break;
       case "gen_ai.usage.total_cost":
+      case "gen_ai.usage.cost":
+      case "llm.cost.total":
+      case "llm.usage.total_cost":
       case "ai.cost.usd":
         costUsd = Number(val);
         break;
       case "gen_ai.prompt":
       case "ai.input":
+      case "input.value":
         input = val;
         break;
       case "gen_ai.completion":
       case "ai.output":
+      case "output.value":
         output = val;
         break;
       case "ai.tool.name":
       case "gen_ai.tool.name":
+      case "tool.name":
         toolName = val;
         break;
       case "ai.span.type":
         spanType = val;
+        break;
+      case "openinference.span.kind":
+        if (val === "LLM") spanType ??= "llm_call";
+        else if (val === "TOOL") spanType ??= "tool_call";
         break;
       case "session.id":
       case "ai.session.id":
@@ -284,8 +341,8 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
     }
   }
 
-  // The request model wins; the response model (the resolved model version) is next, then the provider name.
-  modelId ??= responseModelId || systemId;
+  // The response model (the model version that answered) wins, then the request model, then the provider name.
+  modelId = responseModelId || modelId || systemId;
   return { input, output, costUsd, modelId, toolName, spanType, sessionId, endUserId, environment, release, tags, traceName, inputTokens, outputTokens, ttftMs, retryCount, isStreamChunk, streamSequence, streamFinal, payloadFormat, stackTrace, timedOut, timeoutMs, metadata };
 }
 
@@ -413,8 +470,10 @@ export async function POST(request: NextRequest) {
         if (isErrorSpan && mappedSpanType !== "error") attrs.metadata.otelSpanType = mappedSpanType;
         const spanType = isErrorSpan ? "error" : mappedSpanType;
 
-        const input = attrs.input ?? "";
-        const output = attrs.output ?? (otelSpan.status?.code === 2
+        // Prompt and completion attributes win; GenAI events fill in when they are absent.
+        const fromEvents = mapGenAiEvents(otelSpan.events);
+        const input = attrs.input ?? fromEvents.input ?? "";
+        const output = attrs.output ?? fromEvents.output ?? (otelSpan.status?.code === 2
           ? otelSpan.status.message ?? "error"
           : "");
 
@@ -495,8 +554,13 @@ export async function POST(request: NextRequest) {
     });
   }
 
+  // OTLP exporters read partialSuccess to log spans the server did not take.
+  const partialSuccess = failed > 0
+    ? { rejectedSpans: failed, errorMessage: `${failed} span${failed === 1 ? "" : "s"} could not be queued. Retry them later.` }
+    : undefined;
+
   return Response.json(
-    { ok: true, accepted: enqueued.length, failed },
+    { ok: true, accepted: enqueued.length, failed, ...(partialSuccess ? { partialSuccess } : {}) },
     { status: 202, headers: { "X-RateLimit-Remaining": String(quota.remaining) } },
   );
 }

@@ -20,8 +20,8 @@ const { GET } = await import("./route");
 const { isAuthenticated } = await import("@/lib/auth-server");
 const { getSpansForRun } = await import("@/lib/tinybird");
 
-const request = () =>
-  GET(new NextRequest("https://uncoil.test/api/projects/p1/runs/r1/spans"), {
+const request = (search = "") =>
+  GET(new NextRequest(`https://uncoil.test/api/projects/p1/runs/r1/spans${search}`), {
     params: Promise.resolve({ projectId: "p1", runId: "r1" }),
   });
 
@@ -69,3 +69,27 @@ test("a run with no spans yet returns an empty list that is not marked unavailab
   expect(body.spans).toEqual([]);
   expect(body.unavailable).toBeUndefined();
 });
+
+test("sort, direction and limit shape the returned spans", async () => {
+  vi.mocked(getSpansForRun).mockResolvedValue([
+    { ...span("a", 1), latencyMs: 50, costUsd: 0.3 },
+    { ...span("b", 2), latencyMs: 900, costUsd: 0.1 },
+    { ...span("c", 3), latencyMs: 200, costUsd: 0.2 },
+  ] as never);
+  const ids = async (search: string) =>
+    ((await (await request(search)).json()).spans as { spanId: string }[]).map((s) => s.spanId);
+  expect(await ids("?sort=durationMs&direction=desc")).toEqual(["b", "c", "a"]);
+  expect(await ids("?sort=cost")).toEqual(["b", "c", "a"]);
+  expect(await ids("?sort=startedAt&direction=desc&limit=2")).toEqual(["c", "b"]);
+  expect(await ids("?limit=1")).toEqual(["a"]);
+});
+
+test.each(["?sort=name", "?sort=cost&direction=up", "?direction=asc", "?limit=0", "?limit=abc", "?limit=99999"])(
+  "invalid query %s returns 400 without reading spans",
+  async (search) => {
+    const response = await request(search);
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toEqual(expect.any(String));
+    expect(getSpansForRun).not.toHaveBeenCalled();
+  },
+);

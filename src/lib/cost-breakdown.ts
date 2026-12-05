@@ -71,6 +71,29 @@ export function costPerThousandTokens(costUsd: number, tokens: number) {
   return tokens > 0 ? (costUsd / tokens) * 1000 : null;
 }
 
+/** Dollars spent per trace that finished without an error, or null when none did. */
+export function costPerSuccessfulTrace(costUsd: number, traces: number, erroredTraces: number) {
+  const successes = traces - erroredTraces;
+  return successes > 0 ? costUsd / successes : null;
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Linear month-end spend projection (UTC month). Sums buckets that start inside the current month and scales by
+ * elapsed time. Returns null when the window does not reach back to the month start (spend so far would be
+ * undercounted), when `to` is before the month start, or when less than one full day has elapsed.
+ */
+export function projectMonthEnd(buckets: { start: number; total: number }[], range: { from: number; to: number }, now: number) {
+  const date = new Date(now);
+  const monthStart = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+  const monthEnd = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  const elapsed = now - monthStart;
+  if (elapsed < DAY_MS || range.from > monthStart || range.to < monthStart) return null;
+  const spent = buckets.reduce((sum, bucket) => (bucket.start >= monthStart && bucket.start < monthEnd ? sum + bucket.total : sum), 0);
+  return spent > 0 ? (spent / elapsed) * (monthEnd - monthStart) : null;
+}
+
 export type TurnCostInput = { runId: string; startedAt: string; totalCostUsd: number };
 export type TurnCost = { turn: number; runId: string; costUsd: number; cumulativeUsd: number; share: number };
 

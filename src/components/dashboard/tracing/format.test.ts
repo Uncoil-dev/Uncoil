@@ -7,6 +7,7 @@ import {
   compactNumber,
   contentNotRecorded,
   downloadBody,
+  isMalformedJson,
   traceJson,
   emptyTracesState,
   listPaging,
@@ -298,6 +299,15 @@ test("costOutlier: needs 10 priced peers, flags at 3x the median, never flags ch
   assert.equal(costOutlier(0.1, peers), null);
   assert.equal(costOutlier(4, peers.slice(1)), null);
   assert.equal(costOutlier(0, peers), null);
+});
+
+test("isMalformedJson flags truncated JSON arguments only", () => {
+  assert.equal(isMalformedJson('{"city": "Par'), true);
+  assert.equal(isMalformedJson('[1, 2,'), true);
+  assert.equal(isMalformedJson('{"city": "Paris"}'), false);
+  assert.equal(isMalformedJson("plain text"), false);
+  assert.equal(isMalformedJson(""), false);
+  assert.equal(isMalformedJson(undefined), false);
 });
 
 test("error rate is a share of calls and never exceeds 100%", () => {

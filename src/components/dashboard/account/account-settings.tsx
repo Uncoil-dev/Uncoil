@@ -7,6 +7,7 @@ import { ArrowLeft, KeyRound, LogOut, Monitor, ShieldCheck, UserRound, Bell, Gau
 import { useMutation, useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
+import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { UsageTab } from "@/components/dashboard/account/usage-tab";
 import { cn } from "@/lib/utils";
 
@@ -111,14 +112,7 @@ function Profile() {
       ) : (
         <form onSubmit={save} className="grid max-w-xl gap-5">
           <div className="flex items-center gap-4">
-            {user?.image ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={user.image} alt="Your profile picture" width={56} height={56} referrerPolicy="no-referrer" className="block size-14 shrink-0 object-cover" />
-            ) : (
-              <span className="flex size-14 items-center justify-center bg-[#F4D44D] font-mono text-2xl font-semibold text-[#090909]">
-                {(user?.name || user?.email || "T").slice(0, 1).toUpperCase()}
-              </span>
-            )}
+            <UserAvatar image={user?.image} name={user?.name || user?.email || "T"} size={56} alt="Your profile picture" className="size-14 font-mono text-2xl" />
             <div className="min-w-0">
               <div className="truncate font-mono text-sm text-[#E6E9EE]">{user?.name || "No name yet"}</div>
               <div className="truncate font-mono text-xs text-[#8B93A1]">{user?.email}</div>

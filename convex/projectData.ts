@@ -1,5 +1,7 @@
 import { v } from "convex/values";
-import { internalMutation, query } from "./_generated/server";
+import type { PaginationOptions, PaginationResult } from "convex/server";
+import type { Doc } from "./_generated/dataModel";
+import { internalMutation, query, type DatabaseReader } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { canAccessProject, canAdminProject } from "./projects";
 
@@ -53,14 +55,19 @@ export const exportTables = query({
   handler: async () => EXPORT_TABLES,
 });
 
-// The table name is dynamic, so the query builder is typed loosely here.
-/* eslint-disable @typescript-eslint/no-explicit-any */
-function projectRows(ctx: { db: any }, table: ProjectTable, projectId: string) {
-  return ctx.db
-    .query(table)
-    .withIndex(PROJECT_TABLES[table], (q: any) => q.eq("projectId", projectId));
+/** The slice of a project-scoped query the export and purge paths use. */
+interface ProjectRowQuery {
+  paginate(opts: PaginationOptions): Promise<PaginationResult<Doc<ProjectTable>>>;
+  take(n: number): Promise<Doc<ProjectTable>[]>;
 }
-/* eslint-enable @typescript-eslint/no-explicit-any */
+
+// The table and index names are dynamic, so the table-specific builder types cannot express this query.
+function projectRows(ctx: { db: DatabaseReader }, table: ProjectTable, projectId: string): ProjectRowQuery {
+  const rows = ctx.db.query(table) as unknown as {
+    withIndex(index: string, range: (q: { eq(field: "projectId", value: string): unknown }) => unknown): ProjectRowQuery;
+  };
+  return rows.withIndex(PROJECT_TABLES[table], (q) => q.eq("projectId", projectId));
+}
 
 /** One page of one table for the data export. Admins only. */
 export const exportPage = query({

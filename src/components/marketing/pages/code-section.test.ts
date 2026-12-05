@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/components/marketing/landing/reveal", () => ({ Reveal: () => null }));
+vi.mock("@/components/marketing/landing/reveal", () => ({ Reveal: ({ children }: { children: unknown }) => children }));
 vi.mock("./page-kit", () => ({ SECTION_Y: "" }));
 import { readFileSync } from "node:fs";
-import { snippets } from "./code-section";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { CodeSection, snippets } from "./code-section";
 
 const tsSdk = readFileSync("packages/ts-sdk/src/index.ts", "utf8");
 const pySdk = readFileSync("packages/python-sdk/src/uncoil/__init__.py", "utf8");
@@ -61,5 +63,10 @@ describe("setup snippets", () => {
         }
       }
     }
+  });
+
+  it("renders the scrollable code block as a labelled, keyboard-focusable region", () => {
+    const html = renderToStaticMarkup(createElement(CodeSection, { snippet: snippets[Object.keys(snippets)[0]] }));
+    expect(html).toMatch(/<pre[^>]*tabindex="0"[^>]*aria-label="Code sample"/);
   });
 });

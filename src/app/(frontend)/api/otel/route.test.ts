@@ -362,6 +362,39 @@ test("a span without a model falls back to the service name of its own resource"
   assert.deepEqual(g.__sent.map((event) => event.data.modelId), ["planner", "retriever"]);
 });
 
+test("selected resource attributes are stored in span metadata, and the span's own value wins", async () => {
+  const request = new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+    body: JSON.stringify({
+      resourceSpans: [{
+        resource: { attributes: [
+          { key: "telemetry.sdk.name", value: { stringValue: "opentelemetry" } },
+          { key: "telemetry.sdk.language", value: { stringValue: "python" } },
+          { key: "host.name", value: { stringValue: "h".repeat(400) } },
+          { key: "service.namespace", value: { stringValue: "billing" } },
+          { key: "gen_ai.system", value: { stringValue: "openai" } },
+          { key: "process.command_line", value: { stringValue: "run --token abc" } },
+        ] },
+        scopeSpans: [{ spans: [
+          span({ spanId: "a", attributes: [{ key: "ai.input", value: { stringValue: "hi" } }] }),
+          span({ spanId: "b", attributes: [{ key: "ai.input", value: { stringValue: "hi" } }, { key: "gen_ai.system", value: { stringValue: "anthropic" } }] }),
+        ] }],
+      }],
+    }),
+  });
+  await POST(request as never);
+
+  const [a, b] = g.__sent.map((event) => event.data.metadata as Record<string, unknown>);
+  assert.equal(a["telemetry.sdk.name"], "opentelemetry");
+  assert.equal(a["telemetry.sdk.language"], "python");
+  assert.equal(a["service.namespace"], "billing");
+  assert.equal(a["gen_ai.system"], "openai");
+  assert.equal((a["host.name"] as string).length, 256);
+  assert.equal("process.command_line" in a, false);
+  assert.equal(b["gen_ai.system"], "anthropic");
+});
+
 function gzipRequest(payload: Buffer | string, headers: Record<string, string> = {}) {
   return new Request("https://uncoil.test/api/otel", {
     method: "POST",

@@ -18,6 +18,7 @@ import { isEmptyToolResult } from "../collapsible-payload.helpers";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
+import { costShareLabel } from "./format";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
 import { findRepeatedToolCalls } from "@/lib/trace-loops";
@@ -375,7 +376,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
                             </span>
                             <span className="mt-0.5 flex min-w-0 items-center gap-2 pl-[19px] font-mono text-[11px] text-[#8B93A1]">
                               <span>{formatDuration(span.latencyMs)}</span>
-                              {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}</span> : null}
+                              {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{costShareLabel(Number(span.costUsd), cost) ? <span title="Share of this run's cost"> · {costShareLabel(Number(span.costUsd), cost)}</span> : null}</span> : null}
                               {tokenCount ? <span>{compactNumber(tokenCount)} tok</span> : null}
                               {failed && span.errorType ? <span className="truncate text-[#FF8A8A]">{span.errorType}</span> : null}
                             </span>

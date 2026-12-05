@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   chatMessages,
+  costOutlier,
   compactNumber,
   costShareLabel,
   contentNotRecorded,
@@ -11,6 +12,7 @@ import {
   isMalformedJson,
   traceJson,
   emptyTracesState,
+  finishReason,
   listPaging,
   formatCost,
   formatDuration,
@@ -302,6 +304,26 @@ test("agentPrefixedName: prefixes non-agent steps with the agent that ran them",
   assert.equal(agentPrefixedName("search", "tool", '{"agent_name":"  "}'), "search");
   assert.equal(agentPrefixedName("researcher", "agent", '{"agent_name":"researcher"}'), "researcher");
   assert.equal(agentPrefixedName("researcher / search", "tool", '{"agent_name":"researcher"}'), "researcher / search");
+});
+
+test("costOutlier: needs 10 priced peers, flags at 3x the median, never flags cheaper runs", () => {
+  const peers = [...Array(9).fill(1), 4];
+  assert.equal(costOutlier(4, peers), 4);
+  assert.equal(costOutlier(3, peers), 3);
+  assert.equal(costOutlier(2.9, peers), null);
+  assert.equal(costOutlier(0.1, peers), null);
+  assert.equal(costOutlier(4, peers.slice(1)), null);
+  assert.equal(costOutlier(0, peers), null);
+});
+
+test("finishReason reads the SDK key and the OTLP array-as-JSON-string form", () => {
+  assert.deepEqual(finishReason('{"finishReason":"stop"}'), { reason: "stop", cutOff: false });
+  assert.deepEqual(finishReason({ finishReason: "max_tokens" }), { reason: "max_tokens", cutOff: true });
+  assert.deepEqual(finishReason('{"gen_ai.response.finish_reasons":"[{\\"stringValue\\":\\"length\\"}]"}'), { reason: "length", cutOff: true });
+  assert.deepEqual(finishReason('{"gen_ai.response.finish_reasons":["tool_calls"]}'), { reason: "tool_calls", cutOff: false });
+  assert.equal(finishReason('{"finishReason":""}'), null);
+  assert.equal(finishReason("not json"), null);
+  assert.equal(finishReason(null), null);
 });
 
 test("costShareLabel shows a step's share of run cost and stays empty without costs", () => {

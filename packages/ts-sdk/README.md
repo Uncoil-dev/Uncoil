@@ -185,7 +185,8 @@ Provider packages are optional; install the providers you use. Node.js is requir
 ```ts
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
-import { wrapOpenAI, wrapAnthropic, UncoilLangGraphHandler, traceAgent } from "@uncoil.dev/sdk";
+import { wrapOpenAI, wrapAnthropic, UncoilLangGraphHandler, UncoilTracingProcessor, traceAgent } from "@uncoil.dev/sdk";
+import { addTraceProcessor } from "@openai/agents";
 
 const openai = wrapOpenAI(new OpenAI());
 const anthropic = wrapAnthropic(new Anthropic());
@@ -199,6 +200,9 @@ for await (const event of stream) { /* existing handling */ }
 
 // For LangGraph, pass one reusable handler in the graph invocation config.
 await graph.invoke(input, { callbacks: [new UncoilLangGraphHandler()] });
+
+// For the OpenAI Agents SDK (@openai/agents), register one tracing processor.
+addTraceProcessor(new UncoilTracingProcessor());
 ```
 
 For Mastra, add the exporter to the observability config. Agent runs, workflow steps, model calls and tool calls
@@ -220,7 +224,7 @@ Use `UNCOIL_API_KEY` and the existing region/host configuration. Pass `{ client 
 `UncoilClient`. Calls inside `traceAgent`/`span` inherit the current run and parent; standalone provider
 calls get a completed root, so unrelated requests never share an `unknown` run. LangGraph callbacks
 record graph/node/tool/retriever/model parent relationships; retriever steps keep the query and the documents found. Use either framework model callbacks or a wrapped
-provider for each model call to avoid recording that call twice.
+provider for each model call to avoid recording that call twice. The OpenAI Agents processor records each trace as one run, with agent, function-tool, handoff and model-call steps and token usage; failed spans keep their error message.
 
 Supported APIs: OpenAI `chat.completions.create`, `responses.create`, their structured-output `.parse()` and `.stream()` helpers;
 Anthropic `messages.create`, `messages.stream`, and beta messages equivalents. Async iteration and
@@ -259,7 +263,7 @@ const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMid
 const tools = traceTools({ searchDocs, sendEmail });   // any functions or { execute } tool objects
 ```
 
-`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic`, `wrapGoogleGenAI` and `new UncoilLangGraphHandler` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
+`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic`, `wrapGoogleGenAI`, `new UncoilLangGraphHandler` and `new UncoilTracingProcessor` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
 
 OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before.
 
@@ -374,4 +378,4 @@ Not seeing traces? One command checks your key, region and network, then sends a
 npx @uncoil.dev/sdk doctor
 ```
 
-It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. You can also call `runDoctor()` from code. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. When the key's project is known, the report links straight to the test trace in your dashboard (`traceUrl` in `--json` output). The text report ends with a link to the troubleshooting guide for traces that do not appear.
+It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. You can also call `runDoctor()` from code. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. If OpenTelemetry exporter variables are set, it also warns (without failing) when `OTEL_EXPORTER_OTLP_PROTOCOL` is `http/protobuf` or `grpc`, which Uncoil does not accept, or when `OTEL_EXPORTER_OTLP_ENDPOINT` points at another host without an `Authorization=Bearer ...` entry in `OTEL_EXPORTER_OTLP_HEADERS`. When the key's project is known, the report links straight to the test trace in your dashboard (`traceUrl` in `--json` output). The text report ends with a link to the troubleshooting guide for traces that do not appear.

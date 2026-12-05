@@ -204,6 +204,19 @@ class TestUncoilClient:
         assert payload["metadata"]["customKey"] == "customValue"
 
     @patch(MOCK_TARGET)
+    def test_client_default_metadata_sits_under_span_metadata(self, mock_http):
+        mock_http.return_value = MagicMock(status_code=202)
+        client = UncoilClient(api_key="test-key", metadata={"service": "checkout", "customer_tier": "pro"})
+
+        client.ingest(runId="run-1", spanType="llm_call", metadata={"customer_tier": "free", "step": 1})
+        client.ingest(runId="run-1", spanType="llm_call")
+        client.flush()
+
+        sent = [(c.kwargs.get("json") or c[1].get("json"))["metadata"] for c in mock_http.call_args_list]
+        assert {"service": "checkout", "customer_tier": "free", "step": 1} in sent
+        assert {"service": "checkout", "customer_tier": "pro"} in sent
+
+    @patch(MOCK_TARGET)
     def test_client_context_is_added_to_ingested_payload(self, mock_http):
         mock_http.return_value = MagicMock(status_code=202)
         client = UncoilClient(

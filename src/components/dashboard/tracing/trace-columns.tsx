@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { compactNumber, formatDuration, parseTime, relativeTime } from "./format";
+import { compactNumber, formatDuration, fullTimestamp, parseTime, relativeTime } from "./format";
 import { encodeValues } from "./facet-filter";
 
 import { COLUMN_DEFS, MAX_META_COLUMNS, META_PREFIX, GROUPS, metaColumn, isMetaColumn, metaKeysFor, type RowLike } from "@/lib/trace-columns";
@@ -22,7 +22,7 @@ export function extraCell(id: string, row: RowLike, update: (patch: Record<strin
   if (isMetaColumn(id)) return text(row.meta?.[id.slice(META_PREFIX.length)]);
   switch (id) {
     case "traceId": return <span className="font-mono text-xs text-[#C9CED6]" title={row.runId}>{row.runId.slice(0, 12)}</span>;
-    case "lastSeen": return row.lastSeenAt ? <time dateTime={new Date(parseTime(row.lastSeenAt)).toISOString()} className="font-mono text-xs text-[#C9CED6]">{relativeTime(row.lastSeenAt, clock)}</time> : dash;
+    case "lastSeen": return row.lastSeenAt ? <time dateTime={new Date(parseTime(row.lastSeenAt)).toISOString()} title={fullTimestamp(row.lastSeenAt)} className="font-mono text-xs text-[#C9CED6]">{relativeTime(row.lastSeenAt, clock)}</time> : dash;
     case "steps": return mono(Number(row.spanCount));
     case "errors": return Number(row.errorCount) > 0 ? <span className="font-mono text-xs text-[#FF8A8A]">{Number(row.errorCount)}</span> : mono(0);
     case "inputTokens": return mono(compactNumber(Number(row.inputTokens)));

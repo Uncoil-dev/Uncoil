@@ -8,7 +8,6 @@ import { useState } from "react";
 import {
   BookOpen,
   Bell,
-  ChevronRight,
   UserPen,
   LogOut,
   Settings,
@@ -39,6 +38,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+import { DashboardBreadcrumb } from "./dashboard-breadcrumb";
 import { DashboardCommandMenu } from "./dashboard-command-menu";
 import { cn } from "@/lib/utils";
 
@@ -120,37 +120,7 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
     <>
     <header className="uncoil-dashboard-topbar flex h-14 shrink-0 items-center justify-between border-b border-black/15 bg-[#f3f2ed] px-4 font-mono lg:px-6">
             <div className="flex min-w-0 flex-1 items-center gap-4">
-        <div className="flex min-w-0 items-center gap-2 text-[11px] uppercase tracking-wider text-black/55">
-          <div className="flex min-w-0 items-center gap-2 overflow-hidden">
-            <Link
-              href={dashboardHref}
-              className="shrink-0 text-black transition-colors hover:text-black/70"
-            >
-              Dashboard
-            </Link>
-            {segments.length > 2 && (
-              <>
-                <ChevronRight className="size-3 shrink-0" />
-                {segments.length > 3 ? (
-                  <Link
-                    href={sectionHref}
-                    className="truncate text-black transition-colors hover:text-black/70"
-                  >
-                    {segments[2]}
-                  </Link>
-                ) : (
-                  <span className="truncate text-black">{segments[2]}</span>
-                )}
-              </>
-            )}
-            {segments.length > 3 && (
-              <>
-                <ChevronRight className="size-3 shrink-0" />
-                <span className="truncate text-black/60">{segments[3]}</span>
-              </>
-            )}
-          </div>
-        </div>
+        <DashboardBreadcrumb segments={segments} dashboardHref={dashboardHref} sectionHref={sectionHref} />
       </div>
 
       <div className="flex shrink-0 items-center gap-2 text-[12px] text-black/60">
@@ -327,7 +297,7 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
 
         <a
           href="https://www.uncoil.dev/docs"
-          className="flex h-8 items-center gap-2 border border-black/15 bg-white px-2 text-black/60 transition-colors hover:bg-[#f3f2ed] hover:text-black"
+          className="flex h-8 items-center gap-2 border border-black/15 bg-white px-2 text-black/60 outline-none transition-colors hover:bg-[#f3f2ed] hover:text-black focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-2 focus-visible:ring-offset-[#f3f2ed]"
         >
           <BookOpen className="size-4" />
           <span className="sr-only">Docs</span>

@@ -237,6 +237,9 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   return report();
 }
 
+/** Checklist for runs that do not show up in the dashboard. */
+const TROUBLESHOOTING_URL = "https://uncoil.dev/docs/troubleshooting";
+
 const MARKS: Record<DoctorStatus, string> = { ok: "✓", warn: "!", fail: "✗", skip: "-" };
 
 export function formatReport(report: DoctorReport) {
@@ -246,5 +249,6 @@ export function formatReport(report: DoctorReport) {
     if (check.hint && check.status !== "ok") lines.push(`    Fix: ${check.hint}`);
   }
   lines.push("", report.ok ? "All good. Your setup is ready to send traces." : "Something needs fixing; see the Fix lines above.");
+  lines.push("", `Not seeing your traces? Work through the checklist: ${TROUBLESHOOTING_URL}`);
   return lines.join("\n");
 }

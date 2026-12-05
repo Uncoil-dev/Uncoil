@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   argKeyDrift,
   chatMessages,
+  unchangedPrefix,
   costOutlier,
   compactNumber,
   costShareLabel,
@@ -314,6 +315,15 @@ test("argKeyDrift flags a tool call whose argument keys differ from that tool's 
   assert.equal(drift.has("a2"), false);
   assert.equal(drift.has("a4"), false);
   assert.equal(argKeyDrift([call("x", "t", "not json object")]).size, 0);
+});
+
+test("unchangedPrefix: counts repeated leading messages and keeps one visible", () => {
+  const m = (...contents: string[]) => contents.map((content, i) => ({ role: i % 2 ? "assistant" : "user", content }));
+  assert.equal(unchangedPrefix(m("a", "b", "c"), m("a", "b", "c", "d", "e")), 3);
+  assert.equal(unchangedPrefix(m("a", "b", "c"), m("a", "b", "c")), 2);
+  assert.equal(unchangedPrefix(m("a", "b", "c"), m("a", "x", "c", "d")), 0);
+  assert.equal(unchangedPrefix(m("a"), m("a", "b")), 0);
+  assert.equal(unchangedPrefix(null, m("a", "b", "c")), 0);
 });
 
 test("firstProblemSpan: finds the earliest step with an error or an error-shaped result", () => {

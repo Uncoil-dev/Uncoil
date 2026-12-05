@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 vi.stubEnv("CLICKHOUSE_URL","https://analytics.example");
 vi.stubEnv("CLICKHOUSE_USER","test");vi.stubEnv("CLICKHOUSE_PASSWORD","test");
 vi.mock("@/components/dashboard/tracing/format",()=>({TYPE_ALIASES:{tool_call:"tool",llm_call:"llm"}}));
-const {traceSteps,validStepSort}=await import("./tinybird");
+const {traceSteps,listTraces,validStepSort}=await import("./tinybird");
 const statements:string[]=[];
 beforeEach(()=>{statements.length=0;vi.stubGlobal("fetch",vi.fn(async(_url,init)=>{statements.push(String(init.body));return Response.json({data:[]});}));});
 test("step sort accepts only known identifiers",()=>{expect(validStepSort("p95")).toBe("p95");expect(validStepSort("cost DESC; DROP TABLE spans")).toBe("startedAt");});
@@ -10,3 +10,4 @@ test("step filters and paging are evaluated in SQL before results return",async(
 test("groups use canonical kind/name and aggregate before paging",async()=>{await traceSteps("project",{fromMs:1000,toMs:2000,sort:"calls"},true);expect(statements[0]).toContain("GROUP BY type,name");expect(statements[0]).toContain("count() AS calls");expect(statements[0]).toContain("quantileExact(0.95)(source.latencyMs)");expect(statements[0]).toContain("source.spanType");expect(statements[0]).toContain("ORDER BY calls DESC");});
 test("token limits apply to individual steps instead of an ignored trace HAVING",async()=>{await traceSteps("project",{fromMs:1000,toMs:2000,minTokens:20,maxTokens:40});expect(statements[0]).toContain("inputTokens + outputTokens >= 20");expect(statements[0]).toContain("inputTokens + outputTokens <= 40");});
 test("trace exclusions remain scoped when following a filtered trace list",async()=>{await traceSteps("project",{fromMs:1000,toMs:2000,excludeFacets:{environment:["dev"]}});expect(statements[0]).toContain("runId NOT IN");expect(statements[0]).toContain("environment IN ('dev')");});
+test("trace text search also matches error messages and stack traces",async()=>{await listTraces("project",{fromMs:1000,toMs:2000,query:"KeyError: 'user_id'"});expect(statements[0]).toContain("positionCaseInsensitive(errorMessage, 'KeyError: ''user_id''')");expect(statements[0]).toContain("positionCaseInsensitive(stackTrace, 'KeyError: ''user_id''')");});

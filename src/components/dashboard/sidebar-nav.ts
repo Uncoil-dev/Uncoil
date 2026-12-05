@@ -25,3 +25,10 @@ export function observeLeaves({
     { title: "Alerts", href: href("alerts"), badge: "New" as const },
   ];
 }
+
+const VISITOR_LOCKED = new Set(["account", "project", "manage", "help"]);
+
+/** In the demo shown inside a marketing page, sidebar parts that lead away from the sample project stay visible but can't be clicked. */
+export function lockedForVisitors({ demo, framed, part }: { demo: boolean; framed: boolean; part: string }) {
+  return demo && framed && VISITOR_LOCKED.has(part);
+}

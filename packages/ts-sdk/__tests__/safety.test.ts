@@ -1,7 +1,10 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { UncoilClient, UncoilError, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
+import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 let sent: any[] = [];
@@ -432,6 +435,46 @@ describe("templates", () => {
     const missing = readdirSync(folder).filter((name) => name.endsWith(".ts") && !readme.includes(`\`${name}\``));
     expect(missing).toEqual([]);
   });
+
+  it("typechecks every template against the SDK source", () => {
+    const root = join(__dirname, "..");
+    const folder = join(root, "templates");
+    const files = readdirSync(folder).filter((name) => name.endsWith(".ts")).map((name) => join(folder, name));
+    expect(files.length).toBeGreaterThan(0);
+    // Third-party packages the templates import are loose stubs only when they are not installed.
+    const need = new Set<string>();
+    for (const file of files) {
+      for (const m of readFileSync(file, "utf8").matchAll(/from "([^".][^"]*)"/g)) need.add(m[1]);
+    }
+    need.delete("@uncoil.dev/sdk");
+    const localRequire = createRequire(join(root, "package.json"));
+    const missing = [...need].filter((name) => {
+      try { localRequire.resolve(`${name}/package.json`); return false; } catch (error: any) {
+        return error?.code !== "ERR_PACKAGE_PATH_NOT_EXPORTED" ? true : false;
+      }
+    });
+    const work = mkdtempSync(join(tmpdir(), "uncoil-templates-"));
+    try {
+      writeFileSync(join(work, "stubs.d.ts"), missing.map((name) => `declare module "${name}";\n`).join(""));
+      writeFileSync(join(work, "tsconfig.json"), JSON.stringify({
+        extends: join(root, "tsconfig.json"),
+        compilerOptions: {
+          noEmit: true, rootDir: "/",
+          // Callbacks passed to a stubbed package get no contextual types, so implicit any only relaxes with stubs.
+          ...(missing.length ? { noImplicitAny: false } : {}), declaration: false, types: ["node"],
+          typeRoots: [join(root, "node_modules", "@types")],
+          paths: { "@uncoil.dev/sdk": [join(root, "src", "index.ts")] },
+        },
+        include: [],
+        files: [join(work, "stubs.d.ts"), ...files],
+      }));
+      let output = "";
+      try {
+        execFileSync(join(root, "node_modules", ".bin", "tsc"), ["-p", join(work, "tsconfig.json")], { encoding: "utf8", stdio: "pipe" });
+      } catch (error: any) { output = String(error.stdout || error.message); }
+      expect(output).toBe("");
+    } finally { rmSync(work, { recursive: true, force: true }); }
+  }, 60_000);
 });
 
 describe("package README", () => {
@@ -466,5 +509,47 @@ describe("unserialisable metadata", () => {
     expect(typeof sent[0].metadata.rows).toBe("string");
     expect(sent[0].metadata.small).toBe("ok");
     expect(JSON.stringify(sent[0]).length).toBeLessThan(100_000);
+  });
+});
+
+describe("UNCOIL_DISABLED", () => {
+  afterEach(() => { delete process.env.UNCOIL_DISABLED; });
+
+  const useEverything = async (client: UncoilClient) => {
+    const result = await span("agent", async () => 42, { client });
+    await client.ingest({ spanType: "llm_call", input: "a", output: "b", latencyMs: 1 });
+    client.feedback("trace_1", true);
+    client.score("trace_1", "quality", 0.9);
+    await flush();
+    return result;
+  };
+
+  it("runs the traced function and makes no requests when disabled in the environment", async () => {
+    mockFetch();
+    process.env.UNCOIL_DISABLED = "1";
+    const errors: UncoilError[] = [];
+    expect(await useEverything(new UncoilClient({ apiKey: KEY, projectId: "p", onError: (e) => errors.push(e) }))).toBe(42);
+    expect(sent).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("enabled: false makes no requests and does not warn about a missing key", async () => {
+    mockFetch();
+    delete process.env.UNCOIL_API_KEY;
+    const errors: UncoilError[] = [];
+    expect(await useEverything(new UncoilClient({ enabled: false, onError: (e) => errors.push(e) }))).toBe(42);
+    expect(sent).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("enabled: true beats the environment, and unknown values do not disable", async () => {
+    mockFetch();
+    process.env.UNCOIL_DISABLED = "true";
+    await useEverything(new UncoilClient({ apiKey: KEY, projectId: "p", enabled: true }));
+    expect(sent.length).toBeGreaterThan(0);
+    mockFetch();
+    process.env.UNCOIL_DISABLED = "maybe";
+    await useEverything(new UncoilClient({ apiKey: KEY, projectId: "p" }));
+    expect(sent.length).toBeGreaterThan(0);
   });
 });

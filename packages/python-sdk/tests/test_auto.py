@@ -132,3 +132,24 @@ def test_structured_output_parse_is_traced_by_init_and_wrapper():
     uncoil.wrap_openai(raw, client=recorder).chat.completions.parse(model='test-model', messages=[])
     spans = llms(recorder)
     assert len(spans) == 2 and [s['inputTokens'] for s in spans] == [8, 8]
+
+
+def test_calling_init_again_does_not_trace_a_call_twice_and_uses_new_options():
+    first, second = Recorder(), Recorder()
+    uncoil.init(client=first)
+    uncoil.init(client=second)
+    raw = OpenAI(api_key='test', http_client=httpx.Client(transport=transport(CHAT)))
+    raw.chat.completions.create(model='test-model', messages=[])
+    assert first.sent == [] and len(llms(second)) == 1
+
+
+def test_init_traces_openai_responses_and_anthropic_beta_messages():
+    from test_integrations import RESPONSE
+    recorder = Recorder()
+    uncoil.init(client=recorder)
+    openai = OpenAI(api_key='test', http_client=httpx.Client(transport=transport(RESPONSE)))
+    openai.responses.create(model='test-model', input='hi')
+    claude = Anthropic(api_key='test', http_client=httpx.Client(transport=transport(MESSAGE)))
+    claude.beta.messages.create(model='test-model', max_tokens=5, messages=[])
+    spans = llms(recorder)
+    assert [(s['inputTokens'], s['outputTokens']) for s in spans] == [(90, 30), (8, 3)]

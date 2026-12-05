@@ -27,14 +27,14 @@ export default function CloudConnectingPage() {
 
   return (
     <CloudFrame>
-      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#090909]/60">Regional cloud</p>
+      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/60">Regional cloud</p>
       <h1 className="mt-4 font-pixel text-[clamp(2.6rem,5.4vw,4.8rem)] leading-[0.9] tracking-[-0.07em]">
         Connecting to {region.name}
       </h1>
       <div className="mt-10 lg:mt-14">
         <Cabinet label="Uncoil cloud · cabinet 01" status={region.hostname}>
           <div className="relative grid min-h-40 gap-6 bg-[#eceae3] p-5 pl-7 text-[#090909] sm:grid-cols-[minmax(0,1fr)_auto] sm:p-6 sm:pl-9">
-            <LiveUnitFace region={region} status={`Online · ${region.location}`} />
+            <LiveUnitFace region={region} status={`Online · ${region.location}`} accent="bg-[#090909]" />
             <ol role="status" aria-live="polite" className="grid content-center gap-3 font-mono text-[11px] uppercase tracking-[0.16em]">
               {steps.map((label, i) => (
                 <li key={label} className={`flex items-center gap-3 transition-opacity duration-300 ${i <= step ? "opacity-100" : "opacity-30"}`}>

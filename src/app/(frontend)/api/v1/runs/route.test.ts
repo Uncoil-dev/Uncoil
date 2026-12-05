@@ -43,7 +43,7 @@ describe("GET /api/v1/runs", () => {
     expect(listTraces).not.toHaveBeenCalled();
   });
 
-  it.each(["status=bogus", "limit=0", "limit=21", "limit=abc", "sinceMinutes=0", "sinceMinutes=10081", "cursor=garbage", "cursor=e30"])("returns 400 for %s", async (search) => {
+  it.each(["status=bogus", "limit=0", "limit=21", "limit=abc", "sinceMinutes=0", "sinceMinutes=10081", "minCostUsd=-1", "minCostUsd=abc", "minDurationMs=1e3", "minDurationMs=-5", "cursor=garbage", "cursor=e30"])("returns 400 for %s", async (search) => {
     expect((await get(`?${search}`)).status).toBe(400);
   });
 
@@ -80,6 +80,21 @@ describe("GET /api/v1/runs", () => {
     expect(cursor).toBeNull();
     const windows = new Set(listTraces.mock.calls.map(([, f]) => `${f.fromMs}-${f.toMs}`).slice(1));
     expect(windows.size).toBe(1);
+  });
+
+  it("passes cost, duration and model filters through to the trace query", async () => {
+    const response = await get("?minCostUsd=0.5&minDurationMs=2000&model=gpt-4o&agentName=support-agent");
+    expect(response.status).toBe(200);
+    const [, filters] = listTraces.mock.calls[0];
+    expect(filters).toMatchObject({ minCostUsd: 0.5, minLatencyMs: 2000, facets: { traceName: ["support-agent"], modelId: ["gpt-4o"] } });
+  });
+
+  it("leaves the new filters unset when omitted", async () => {
+    await get();
+    const [, filters] = listTraces.mock.calls[0];
+    expect(filters.minCostUsd).toBeUndefined();
+    expect(filters.minLatencyMs).toBeUndefined();
+    expect(filters.facets).toBeUndefined();
   });
 
   it("only reads the project that owns the key", async () => {

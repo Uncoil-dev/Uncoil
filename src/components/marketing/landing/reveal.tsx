@@ -7,14 +7,18 @@ export function Reveal({
   children,
   delay = 0,
   className,
+  as = "div",
 }: {
   children: ReactNode;
   delay?: number;
   className?: string;
+  /** Element to render; use "li" when the parent is a list so the list keeps its items as direct children. */
+  as?: "div" | "li";
 }) {
   const reduce = useReducedMotion();
+  const Tag = as === "li" ? motion.li : motion.div;
   return (
-    <motion.div
+    <Tag
       className={className}
       initial={reduce ? false : { y: 28 }}
       whileInView={{ y: 0 }}
@@ -22,7 +26,7 @@ export function Reveal({
       transition={{ duration: 0.6, delay, ease: [0.23, 1, 0.32, 1] }}
     >
       {children}
-    </motion.div>
+    </Tag>
   );
 }
 

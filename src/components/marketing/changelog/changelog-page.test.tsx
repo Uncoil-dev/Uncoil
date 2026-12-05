@@ -76,6 +76,13 @@ describe("changelog page", () => {
     expect(html).toContain('id="release-Unreleased"');
   });
 
+  it("marks the kind filter as pressed buttons in a plain list, not a tablist", () => {
+    expect(html).not.toContain('role="tab');
+    expect(html).not.toContain("aria-selected");
+    expect(html).toMatch(/<ul aria-label="Kind of change"/);
+    expect(html.match(/<button[^>]*aria-pressed="true"/g)).toHaveLength(1);
+  });
+
   it("walks the sections in order: what changed, where the work went, the log, how to keep up, start", () => {
     const marks = ["What changed, and when.", "Most of it lands in the product.", "Did your thing ship?", "Follow along, or ask for the next one.", "Ship with eyes open."];
     const at = marks.map((m) => html.indexOf(m));

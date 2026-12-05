@@ -445,7 +445,7 @@ function traceListClauses(projectId: string, filters: TraceListFilters) {
   }
   if (filters.query) {
     const value = sqlString(filters.query);
-    where.push(`runId IN (SELECT runId FROM spans WHERE projectId = '${sqlString(projectId)}' AND (positionCaseInsensitive(runId, '${value}') > 0 OR positionCaseInsensitive(traceName, '${value}') > 0 OR positionCaseInsensitive(input, '${value}') > 0 OR positionCaseInsensitive(output, '${value}') > 0))`);
+    where.push(`runId IN (SELECT runId FROM spans WHERE projectId = '${sqlString(projectId)}' AND (positionCaseInsensitive(runId, '${value}') > 0 OR positionCaseInsensitive(traceName, '${value}') > 0 OR positionCaseInsensitive(input, '${value}') > 0 OR positionCaseInsensitive(output, '${value}') > 0 OR positionCaseInsensitive(errorMessage, '${value}') > 0 OR positionCaseInsensitive(stackTrace, '${value}') > 0))`);
   }
   // Error groups and the agent map are computed from steps inside the range, so their filters use the same range.
   const scope = rangeScope(projectId, filters);
@@ -1130,7 +1130,7 @@ export type CostGroup = { key: string; calls: number; traces: number; costUsd: n
  * Spend for every trace matching the filters: totals, the previous period of the same length, cost per bucket by model,
  * a ranked list per dimension and the most expensive traces. All of it comes from stored steps; nothing is estimated.
  */
-export async function costBreakdown(projectId: string, filters: TraceListFilters) {
+export async function costBreakdown(projectId: string, filters: TraceListFilters, metaKey?: string) {
   const num = (value: unknown) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
   const scopeFor = (range: TraceListFilters) => {
     const { where, having } = traceListClauses(projectId, range);
@@ -1143,7 +1143,8 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
   const bucketSeconds = [3600, 7200, 10800, 21600, 43200, 86400].find((size) => spanSeconds / size <= 120) ?? 86400;
   const dimensions = Object.entries(COST_DIMENSIONS) as Array<[CostDimension, string]>;
 
-  const [totals, perTrace, previous, series, groups, top] = await Promise.all([
+  const meta = metaKey ? metadataKey(metaKey) : null;
+  const [totals, perTrace, previous, series, groups, top, metaRows] = await Promise.all([
     tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, sum(inputTokens) AS totalInput, sum(outputTokens) AS totalOutput, uniqExact(runId) AS traces, count() AS steps,
       countIf(modelId != '') AS modelCalls, countIf(modelId != '' AND costUsd = 0 AND inputTokens + outputTokens > 0) AS unpricedCalls FROM spans WHERE ${scope}`),
     tinybirdRows<Record<string, number>>(`SELECT quantileExact(0.5)(cost) AS p50, quantileExact(0.95)(cost) AS p95, max(cost) AS maxCost FROM (SELECT runId, sum(costUsd) AS cost FROM spans WHERE ${scope} GROUP BY runId)`),
@@ -1154,6 +1155,10 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
       SELECT ${column} AS key, count() AS calls, uniqExact(runId) AS traces, sum(costUsd) AS costUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, avg(latencyMs) AS avgLatencyMs
       FROM spans WHERE ${scope} AND ${column} != '' GROUP BY key ORDER BY costUsd DESC, calls DESC, key LIMIT 25)`).join(" UNION ALL ")),
     listTraces(projectId, { ...filters, sort: "cost", direction: "desc", page: 0, pageSize: 10 }),
+    // Each trace takes the first value its steps carry for the key; traces without one land in "(unset)".
+    meta ? tinybirdRows<CostGroup>(`SELECT if(value = '', '(unset)', value) AS key, sum(calls) AS calls, count() AS traces, sum(costUsd) AS costUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, sum(latencySum) / greatest(sum(calls), 1) AS avgLatencyMs FROM (
+      SELECT runId, ${metadataValueSql(meta)} AS value, count() AS calls, sum(costUsd) AS costUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, sum(latencyMs) AS latencySum
+      FROM spans WHERE ${scope} GROUP BY runId) GROUP BY key ORDER BY costUsd DESC, calls DESC, key LIMIT 25`) : Promise.resolve([] as CostGroup[]),
   ]);
 
   const total = totals[0] ?? {};
@@ -1172,6 +1177,7 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
     bucketSeconds,
     series: series.map((row) => ({ bucket: String(row.bucket), model: String(row.model), costUsd: num(row.costUsd) })),
     groups: ranked,
+    metadata: meta ? { key: meta, rows: metaRows.map((row) => ({ key: String(row.key), calls: num(row.calls), traces: num(row.traces), costUsd: num(row.costUsd), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens), avgLatencyMs: num(row.avgLatencyMs) })) } : null,
     topTraces: top.rows.map((row) => ({
       runId: row.runId, traceName: row.traceName, startedAt: row.startedAt, costUsd: num(row.totalCostUsd), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens),
       durationMs: num(row.durationMs), modelId: row.modelId, errored: num(row.errorCount) > 0,

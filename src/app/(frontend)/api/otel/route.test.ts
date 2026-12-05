@@ -140,6 +140,19 @@ test("OpenInference attributes are read as model, tokens, input, output, tool an
   assert.deepEqual([tool.spanType, tool.toolName], ["tool_call", "search"]);
 });
 
+test("provider-reported cost attributes set the span cost and cache token attributes stay in metadata", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const base = [attr("gen_ai.request.model", "gpt-4o"), attr("gen_ai.usage.input_tokens", "1000"), attr("ai.input", "hi")];
+  await exportSpans([
+    span({ spanId: "a", parentSpanId: "root", kind: 3, attributes: [...base, attr("llm.cost.total", "0.25"), attr("gen_ai.usage.cache_read_input_tokens", "800")] }),
+    span({ spanId: "b", parentSpanId: "root", kind: 3, attributes: [...base, attr("gen_ai.usage.cost", "0.5")] }),
+    span({ spanId: "c", parentSpanId: "root", kind: 3, attributes: [...base, attr("llm.usage.total_cost", "0.75")] }),
+  ]);
+
+  assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.25, 0.5, 0.75]);
+  assert.equal((g.__sent[0].data.metadata as Record<string, unknown>)["gen_ai.usage.cache_read_input_tokens"], "800");
+});
+
 test("a JSON body that is not an object gets a 422 instead of a server error", async () => {
   for (const rawBody of ["null", "[]", "42"]) {
     const request = new Request("https://uncoil.test/api/otel", {
@@ -153,7 +166,7 @@ test("a JSON body that is not an object gets a 422 instead of a server error", a
   }
 });
 
-test("gen_ai.response.model names the model when no request model is sent, and the request model still wins", async () => {
+test("gen_ai.response.model names the model when no request model is sent, and the request model is the fallback", async () => {
   const input = { key: "ai.input", value: { stringValue: "hi" } };
   const system = { key: "gen_ai.system", value: { stringValue: "openai" } };
   const request = { key: "gen_ai.request.model", value: { stringValue: "gpt-4o" } };
@@ -164,7 +177,32 @@ test("gen_ai.response.model names the model when no request model is sent, and t
     span({ spanId: "root" }),
   ]);
 
-  assert.deepEqual(g.__sent.slice(0, 2).map((event) => event.data.modelId), ["gpt-4o-2024-08-06", "gpt-4o"]);
+  assert.deepEqual(g.__sent.slice(0, 2).map((event) => event.data.modelId), ["gpt-4o-2024-08-06", "gpt-4o-2024-08-06"]);
+});
+
+test("GenAI message events fill the input and output when no prompt attributes exist", async () => {
+  const str = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  const events = [
+    { name: "gen_ai.system.message", attributes: [str("content", "Be brief.")] },
+    { name: "gen_ai.user.message", attributes: [str("content", "Hello")] },
+    { name: "gen_ai.choice", attributes: [str("message", JSON.stringify({ role: "assistant", content: "Hi there" }))] },
+  ];
+  await exportSpans([
+    span({ spanId: "ev", parentSpanId: "root", kind: 3, events }),
+    span({ spanId: "single", parentSpanId: "root", kind: 3, events: [events[1], events[2]] }),
+    span({ spanId: "attr", parentSpanId: "root", kind: 3, attributes: [str("ai.input", "from attribute")], events }),
+    span({ spanId: "root" }),
+  ]);
+
+  const byId = (id: string) => g.__sent.find((event) => event.data.spanId === id)!.data;
+  assert.deepEqual(JSON.parse(byId("ev").input as string), [
+    { role: "system", content: "Be brief." },
+    { role: "user", content: "Hello" },
+  ]);
+  assert.equal(byId("ev").output, "Hi there");
+  assert.equal(byId("single").input, "Hello");
+  assert.equal(byId("attr").input, "from attribute");
+  assert.equal(byId("attr").output, "Hi there");
 });
 
 test("a protobuf body is answered with 415 and the JSON protocol hint", async () => {

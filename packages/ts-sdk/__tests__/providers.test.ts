@@ -71,6 +71,13 @@ describe("wrap clients", () => {
     ["https://api.together.ai/v1", "together"],
     ["https://api.together.xyz/v1", "together"],
     ["https://openrouter.ai/api/v1", "openrouter"],
+    ["https://api.fireworks.ai/inference/v1", "fireworks"],
+    ["https://api.deepseek.com", "deepseek"],
+    ["https://api.x.ai/v1", "xai"],
+    ["https://api.perplexity.ai", "perplexity"],
+    ["http://localhost:11434/v1", "ollama"],
+    ["http://127.0.0.1:11434/v1/", "ollama"],
+    ["http://localhost:8000/v1", "openai"],
     ["https://api.openai.com/v1", "openai"],
     ["https://proxy.example.com/openrouter.ai/v1", "openai"],
   ])("labels an OpenAI client at %s as %s", async (baseURL, provider) => {

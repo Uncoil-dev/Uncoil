@@ -55,7 +55,7 @@ export function CodeSection({ snippet }: { snippet: Snippet }) {
                 {copied ? "Copied" : "Copy"}
               </button>
             </div>
-            <pre className="overflow-x-auto p-5 font-mono text-[12px] leading-6 md:p-7 md:text-[13px] md:leading-7">
+            <pre tabIndex={0} aria-label="Code sample" className="overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d] p-5 font-mono text-[12px] leading-6 md:p-7 md:text-[13px] md:leading-7">
               <code>{code}</code>
             </pre>
           </div>

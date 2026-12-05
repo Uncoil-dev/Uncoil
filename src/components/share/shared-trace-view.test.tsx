@@ -1,0 +1,21 @@
+// @vitest-environment node
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { SharedTraceView, type SharedSpan } from "./shared-trace-view";
+
+const span = (over: Partial<SharedSpan>): SharedSpan => ({
+  spanId: "s1", parentSpanId: "", spanType: "llm", label: "gpt-4o", input: "{}", output: "{}",
+  latencyMs: 120, costUsd: 0.01, inputTokens: 1, outputTokens: 2, errorMessage: "", createdAt: "2026-01-01T00:00:00Z", ...over,
+});
+const run = { runId: "run_abc", status: "failed", spanCount: 2, totalCostUsd: 0.02, startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:02Z", primaryModel: "gpt-4o" };
+
+describe("shared trace view", () => {
+  it("leads with the failure and offers one sign-up path", () => {
+    const html = renderToStaticMarkup(createElement(SharedTraceView, { run, spans: [span({}), span({ spanId: "s2", spanType: "tool", label: "search", errorMessage: "timeout" })], unavailable: false }));
+    expect(html).toContain("This agent run failed.");
+    expect(html).toContain("Show failing step");
+    expect(html).toContain("/cloud?next=/sign-up");
+    expect(html).toContain("Made with Uncoil");
+  });
+});

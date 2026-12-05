@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { compactNumber, formatDuration, parseTime, relativeTime } from "./format";
+import { compactNumber, formatDuration, fullTimestamp, parseTime, relativeTime } from "./format";
 import { encodeValues } from "./facet-filter";
 
-import { COLUMN_DEFS, MAX_META_COLUMNS, META_PREFIX, GROUPS, metaColumn, isMetaColumn, metaKeysFor, type RowLike } from "@/lib/trace-columns";
+import { COLUMN_DEFS, MAX_META_COLUMNS, META_PREFIX, GROUPS, columnCount, metaColumn, isMetaColumn, metaKeysFor, type RowLike } from "@/lib/trace-columns";
 export { COLUMN_DEFS, DEFAULT_COLUMNS, MAX_META_COLUMNS, columnLabel, extraIdsFor, isKnownColumn, metaKeysFor, orderColumns } from "@/lib/trace-columns";
 export type { TraceRowExtras } from "@/lib/trace-columns";
 
@@ -22,7 +22,7 @@ export function extraCell(id: string, row: RowLike, update: (patch: Record<strin
   if (isMetaColumn(id)) return text(row.meta?.[id.slice(META_PREFIX.length)]);
   switch (id) {
     case "traceId": return <span className="font-mono text-xs text-[#C9CED6]" title={row.runId}>{row.runId.slice(0, 12)}</span>;
-    case "lastSeen": return row.lastSeenAt ? <time dateTime={new Date(parseTime(row.lastSeenAt)).toISOString()} className="font-mono text-xs text-[#C9CED6]">{relativeTime(row.lastSeenAt, clock)}</time> : dash;
+    case "lastSeen": return row.lastSeenAt ? <time dateTime={new Date(parseTime(row.lastSeenAt)).toISOString()} title={fullTimestamp(row.lastSeenAt)} className="font-mono text-xs text-[#C9CED6]">{relativeTime(row.lastSeenAt, clock)}</time> : dash;
     case "steps": return mono(Number(row.spanCount));
     case "errors": return Number(row.errorCount) > 0 ? <span className="font-mono text-xs text-[#FF8A8A]">{Number(row.errorCount)}</span> : mono(0);
     case "inputTokens": return mono(compactNumber(Number(row.inputTokens)));
@@ -90,13 +90,13 @@ export function ColumnsMenu({ projectId, rangeParams, columns, onToggle, onReset
     return list.filter((item) => matches(item.key));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys, columns, needle]);
-  const total = COLUMN_DEFS.length + (keys?.length ?? 0);
+  const count = columnCount(columns);
   const metaFull = selectedMeta.length >= MAX_META_COLUMNS;
 
   return (
     <div ref={wrapper} className="relative">
       <button type="button" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((value) => !value)}
-        className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Columns {columns.length}/{total}</button>
+        className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Columns {count.shown}/{count.total}</button>
       {open ? (
         <div role="dialog" aria-label="Choose columns" className="absolute right-0 z-20 mt-2 flex max-h-[min(70vh,560px)] w-[min(320px,calc(100vw-2rem))] flex-col rounded-lg border border-[#262C35] bg-[#111418] shadow-2xl">
           <div className="border-b border-[#1F242C] p-2">

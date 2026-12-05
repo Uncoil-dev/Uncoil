@@ -73,8 +73,8 @@ function CompareChart({ metric, data }: { metric: Metric; data: Response }) {
   );
 }
 
-export function ComparisonEmptyRow({ loading }: { loading: boolean }) {
-  return <tr><td colSpan={4} className="px-4 py-6 text-[#6B7380]">{loading ? "Loading…" : "No runs in this time range yet. Send a trace or pick a longer range."}</td></tr>;
+export function ComparisonEmptyRow({ loading, failed = false }: { loading: boolean; failed?: boolean }) {
+  return <tr><td colSpan={4} className="px-4 py-6 text-[#6B7380]">{failed ? "Could not load this comparison. Use Try again above." : loading ? "Loading…" : "No runs in this time range yet. Send a trace or pick a longer range."}</td></tr>;
 }
 
 export function ComparisonsExplorer({ projectId }: { projectId: string }) {
@@ -135,7 +135,7 @@ export function ComparisonsExplorer({ projectId }: { projectId: string }) {
 
       <main className="flex flex-col gap-3 p-4">
         <p className="font-mono text-[11px] text-[#6B7380]">
-          {data ? `${dateLabel(data.current.from)} – ${dateLabel(data.current.to)} compared with ${dateLabel(data.previous.from)} – ${dateLabel(data.previous.to)}` : "Loading…"}
+          {data ? `${dateLabel(data.current.from)} – ${dateLabel(data.current.to)} compared with ${dateLabel(data.previous.from)} – ${dateLabel(data.previous.to)}` : error ? "Comparison unavailable" : "Loading…"}
         </p>
         {error ? (
           <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-[#3A2227] bg-[#1A1114] px-3 py-2 text-[#FF8A8A]">
@@ -146,7 +146,7 @@ export function ComparisonsExplorer({ projectId }: { projectId: string }) {
 
         <section aria-label="Cost, failures and speed" aria-busy={loading} className="grid gap-px overflow-hidden rounded-lg border border-[#1F242C] bg-[#1F242C] md:grid-cols-3">
           {(metrics.length ? metrics : [0, 1, 2].map(() => null)).map((metric, index) => {
-            if (!metric || !data) return <div key={index} className="h-[210px] animate-pulse bg-[#0E1115]" />;
+            if (!metric || !data) return <div key={index} className={`h-[210px] bg-[#0E1115] ${error ? "" : "animate-pulse"}`} />;
             const change = delta(metric);
             return (
               <div key={metric.id} className="min-w-0 bg-[#0E1115] p-4">
@@ -178,7 +178,7 @@ export function ComparisonsExplorer({ projectId }: { projectId: string }) {
                   <td className="px-4 py-2">{row.now}</td><td className="px-4 py-2 text-[#8B93A1]">{row.before}</td>
                   <td className={`px-4 py-2 ${row.change.tone}`}><span aria-hidden="true">{row.change.arrow} </span>{row.change.text}</td>
                 </tr>
-              )) : <ComparisonEmptyRow loading={loading} />}
+              )) : <ComparisonEmptyRow loading={loading} failed={Boolean(error)} />}
             </tbody>
           </table>
         </section>

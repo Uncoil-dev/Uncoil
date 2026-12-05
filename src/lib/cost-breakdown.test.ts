@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changePercent, costPerThousandTokens, cumulative, formatCostUsd, stackSeries } from "./cost-breakdown";
+import { changePercent, costPerThousandTokens, cumulative, formatCostUsd, sessionTurnCosts, stackSeries, spendChartLabel } from "./cost-breakdown";
 
 describe("formatCostUsd", () => {
   it("uses the precision of the rounded value at tier boundaries", () => {
@@ -71,5 +71,34 @@ describe("cost breakdown helpers", () => {
   it("prices a thousand tokens", () => {
     expect(costPerThousandTokens(0.5, 250_000)).toBeCloseTo(0.002);
     expect(costPerThousandTokens(1, 0)).toBeNull();
+  });
+});
+
+describe("sessionTurnCosts", () => {
+  it("numbers runs by start time and tracks running total and share", () => {
+    const turns = sessionTurnCosts([
+      { runId: "b", startedAt: "2026-01-01T00:02:00Z", totalCostUsd: 0.3 },
+      { runId: "a", startedAt: "2026-01-01T00:01:00Z", totalCostUsd: 0.1 },
+      { runId: "c", startedAt: "2026-01-01T00:03:00Z", totalCostUsd: Number.NaN },
+    ]);
+    expect(turns.map((t) => [t.turn, t.runId])).toEqual([[1, "a"], [2, "b"], [3, "c"]]);
+    expect(turns[1].cumulativeUsd).toBeCloseTo(0.4);
+    expect(turns[1].share).toBeCloseTo(0.75);
+    expect(turns[2].costUsd).toBe(0);
+  });
+
+  it("returns zero shares when nothing cost anything", () => {
+    expect(sessionTurnCosts([{ runId: "a", startedAt: "2026-01-01T00:00:00Z", totalCostUsd: 0 }])[0].share).toBe(0);
+    expect(sessionTurnCosts([])).toEqual([]);
+  });
+});
+
+describe("spendChartLabel", () => {
+  it("names the bucket size, the peak and the window total", () => {
+    const hourly = { models: ["a"], bucketMs: 3_600_000, buckets: [{ start: 0, total: 1, parts: [1] }, { start: 3_600_000, total: 3, parts: [3] }] };
+    const daily = { ...hourly, bucketMs: 86_400_000 };
+    expect(spendChartLabel(hourly)).toBe("Hourly spend by model, peak $3.00 per hour, total $4.00 over 2 hours");
+    expect(spendChartLabel(daily)).toContain("Daily spend by model");
+    expect(spendChartLabel({ ...daily, buckets: [] })).toBe("Daily spend by model, no spend recorded");
   });
 });

@@ -28,6 +28,7 @@ import {
   relativeTime,
   stepRowLabel,
   stepKind,
+  toolSchemaEstimate,
   toCsv,
   traceLinkUrl,
   runsToCsv,
@@ -295,6 +296,17 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("toolSchemaEstimate: counts tools in a step input and estimates tokens at four characters each", () => {
+  const tools = [{ name: "search", description: "x".repeat(60) }, { name: "fetch", description: "y".repeat(60) }];
+  const estimate = toolSchemaEstimate(JSON.stringify({ messages: [], tools }));
+  assert.equal(estimate?.count, 2);
+  assert.equal(estimate?.tokens, Math.ceil(JSON.stringify(tools).length / 4));
+  assert.equal(toolSchemaEstimate(JSON.stringify({ messages: [] })), null);
+  assert.equal(toolSchemaEstimate(JSON.stringify({ tools: [] })), null);
+  assert.equal(toolSchemaEstimate("plain text"), null);
+  assert.equal(toolSchemaEstimate(undefined), null);
 });
 
 test("argKeyDrift flags a tool call whose argument keys differ from that tool's earlier calls", () => {

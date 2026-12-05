@@ -10,6 +10,7 @@ const minutesAgo = (m: number) => new Date(AT - m * 60_000).toISOString();
 const run = (over: Partial<Run> = {}): Run => ({
   status: "completed",
   totalCostUsd: 0,
+  spanCount: 1,
   startedAt: minutesAgo(1),
   finishedAt: undefined,
   environment: "production",
@@ -163,4 +164,12 @@ test("describeBreach words each metric and window", () => {
   assert.equal(describeBreach({ ...base, metric: "minutes_without_runs" }, 30), "Rule: no runs for 30 minutes (limit 3).");
   assert.equal(describeBreach({ ...base, metric: "minutes_without_runs" }, 1), "Rule: no runs for 1 minute (limit 3).");
   assert.equal(describeBreach({ ...base, metric: "mystery" as never }, 9), "Rule: no runs for 9 minutes (limit 3).");
+});
+
+test("max_steps_per_run takes the largest run in the window and describes the breach", () => {
+  const runs = [run({ spanCount: 40 }), run({ spanCount: 120, startedAt: minutesAgo(30) }), run({ spanCount: 500, startedAt: minutesAgo(90) })];
+  assert.equal(metricAt(runs, "max_steps_per_run", 60, AT), 120);
+  assert.equal(metricAt([], "max_steps_per_run", 60, AT), 0);
+  const message = describeBreach({ name: "Long runs", metric: "max_steps_per_run", threshold: 100, windowMinutes: 60 }, 120);
+  assert.match(message, /120 steps/);
 });

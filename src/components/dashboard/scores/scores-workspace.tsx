@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { dailySeries, filterScores, formatScoreValue, histogram, needsAttention, periodChange, SOURCE_TEXT, summariseByName, type ScoreRow } from "@/lib/score-utils";
+import { dailySeries, filterScores, formatScoreValue, histogram, needsAttention, percentile, periodChange, SOURCE_TEXT, summariseByName, type ScoreRow } from "@/lib/score-utils";
 import { scoreSnippet, type ScoreSnippetLanguage } from "@/lib/score-snippets";
 import { downloadFile, toCsv } from "../tracing/format";
 import { BarList, Histogram, SplitBar, TrendChart, VolumeStrip } from "./score-charts";
@@ -86,6 +86,7 @@ export function ScoresWorkspace({ projectId, initialQuery }: { projectId: string
   const series = useMemo(() => (selectedName ? dailySeries(scoped, selectedName, now, days) : null), [scoped, selectedName, now, days]);
   const change = useMemo(() => (selectedName ? periodChange(scoped, selectedName, now, days) : null), [scoped, selectedName, now, days]);
   const mine = useMemo(() => inWindow.filter((row) => row.name === selectedName), [inWindow, selectedName]);
+  const numericValues = useMemo(() => mine.flatMap((row) => (typeof row.value === "number" ? [row.value] : [])), [mine]);
   const attention = useMemo(() => needsAttention(inWindow, 6), [inWindow]);
   const selectedRow = query.id ? (scores ?? []).find((row) => row._id === query.id) ?? null : null;
   const logRows = useMemo(() => filterScores(inWindow, { q: logSearch }).slice(0, 100), [inWindow, logSearch]);
@@ -165,7 +166,10 @@ export function ScoresWorkspace({ projectId, initialQuery }: { projectId: string
               </div>
               <div className="grid content-start gap-4">
                 <div className="rounded-lg border border-[#1F242C] bg-[#0E1115] p-4"><h2 className="mb-3 text-[10px] uppercase tracking-wider text-[#6B7380]">{series?.kind === "numeric" ? "How scores are spread" : series?.kind === "boolean" ? "True or false" : "Most common"}</h2>
-                  {series?.kind === "numeric" ? <Histogram buckets={histogram(mine.flatMap((row) => (typeof row.value === "number" ? [row.value] : [])))} format={(value) => formatScoreValue(Math.round(value * 100) / 100)} /> : series?.kind === "boolean" ? <SplitBar parts={booleanParts} /> : <BarList items={categoryItems} />}
+                  {series?.kind === "numeric" ? <><Histogram buckets={histogram(numericValues)} format={(value) => formatScoreValue(Math.round(value * 100) / 100)} />
+                    <dl className="mt-3 grid grid-cols-4 gap-2 font-mono text-[11px]" aria-label="Score spread">
+                      {([["min", 0], ["median", 50], ["p90", 90], ["max", 100]] as const).map(([label, p]) => <div key={label}><dt className="text-[10px] uppercase tracking-wider text-[#6B7380]">{label}</dt><dd className="text-[#E6E9EE]">{(() => { const value = percentile(numericValues, p); return value === null ? "–" : formatScoreValue(Math.round(value * 100) / 100); })()}</dd></div>)}
+                    </dl></> : series?.kind === "boolean" ? <SplitBar parts={booleanParts} /> : <BarList items={categoryItems} />}
                 </div>
                 <div className="rounded-lg border border-[#1F242C] bg-[#0E1115] p-4"><h2 className="mb-3 text-[10px] uppercase tracking-wider text-[#6B7380]">Who gave them</h2><BarList items={sourceItems} /></div>
               </div>

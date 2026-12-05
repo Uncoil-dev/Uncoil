@@ -41,6 +41,13 @@ describe("setup checker", () => {
     expect(report.traceUrl).toBe(`https://eu.cloud.uncoil.dev/dashboard/proj%201/runs/${report.runId}`);
     expect(formatReport(report)).toContain(report.traceUrl);
   });
+  it("points to the missing-traces guide whether or not the check passed", async () => {
+    mockFetch();
+    const passed = formatReport(await runDoctor({ apiKey: KEY }));
+    const failed = formatReport(await runDoctor({ apiKey: "" }));
+    expect(passed).toContain("https://uncoil.dev/docs/troubleshooting");
+    expect(failed).toContain("https://uncoil.dev/docs/troubleshooting");
+  });
   it("leaves the trace link out when the project is unknown", async () => {
     mockFetch();
     const report = await runDoctor({ apiKey: KEY });

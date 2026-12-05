@@ -30,7 +30,7 @@ const RUNNING_SPANS_FRESH_MS = 30 * 1000;
 const TERMINAL_SPANS_FRESH_MS = 24 * 60 * 60 * 1000;
 const REDIS_STALE_TTL_SECONDS = 24 * 60 * 60;
 
-export async function GET(
+async function readSpans(
   req: NextRequest,
   { params }: { params: Promise<{ projectId: string; runId: string }> },
 ) {
@@ -217,4 +217,53 @@ function cacheableSpan<T extends object>(span: T): T {
     if (out[key] !== undefined) out[key] = out[key] === true || out[key] === 1 || out[key] === "1" || out[key] === "true";
   }
   return out as T;
+}
+
+const SORT_FIELDS = { startedAt: "createdAt", durationMs: "latencyMs", cost: "costUsd" } as const;
+const MAX_SPAN_LIMIT = 10000;
+
+function spanSortValue(span: Record<string, unknown>, field: string): number {
+  const value = span[field];
+  const parsed = typeof value === "string" && field === "createdAt" ? Date.parse(value) : Number(value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+type ListContext = { params: Promise<{ projectId: string; runId: string }> };
+
+/** Lists a run's spans. Optional `sort` (startedAt | durationMs | cost), `direction` (asc | desc) and `limit` shape the response only. */
+export async function GET(req: NextRequest, context: ListContext) {
+  const query = req.nextUrl.searchParams;
+  const sort = query.get("sort");
+  const direction = query.get("direction");
+  const limitParam = query.get("limit");
+
+  if (sort !== null && !(sort in SORT_FIELDS)) {
+    return NextResponse.json({ error: "sort must be one of: startedAt, durationMs, cost." }, { status: 400 });
+  }
+  if (direction !== null && direction !== "asc" && direction !== "desc") {
+    return NextResponse.json({ error: "direction must be asc or desc." }, { status: 400 });
+  }
+  if (direction !== null && sort === null) {
+    return NextResponse.json({ error: "direction requires sort." }, { status: 400 });
+  }
+  let limit: number | null = null;
+  if (limitParam !== null) {
+    limit = /^\d+$/.test(limitParam) ? Number(limitParam) : NaN;
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SPAN_LIMIT) {
+      return NextResponse.json({ error: `limit must be an integer from 1 to ${MAX_SPAN_LIMIT}.` }, { status: 400 });
+    }
+  }
+
+  const response = await readSpans(req, context);
+  if ((sort === null && limit === null) || !response.ok) return response;
+
+  const body = (await response.json()) as { spans?: Record<string, unknown>[] };
+  let spans = body.spans ?? [];
+  if (sort !== null) {
+    const field = SORT_FIELDS[sort as keyof typeof SORT_FIELDS];
+    const sign = direction === "desc" ? -1 : 1;
+    spans = [...spans].sort((a, b) => sign * (spanSortValue(a, field) - spanSortValue(b, field)));
+  }
+  if (limit !== null) spans = spans.slice(0, limit);
+  return NextResponse.json({ ...body, spans });
 }

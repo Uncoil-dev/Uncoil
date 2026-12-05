@@ -1,3 +1,5 @@
+import { relativeTime } from "@/components/dashboard/tracing/format";
+
 export type HistoryState = "active" | "resolved" | "muted";
 export type HistoryFilter = "all" | "open" | "resolved" | "muted" | "held";
 
@@ -37,4 +39,10 @@ export function historyLink(projectId: string, item: { runId: string; ruleId?: s
   const from = to - (item.windowMinutes ?? 60) * 60_000;
   if (item.ruleId && item.type === "failed_runs") return { label: "See failing traces", href: `${base}?status=error&from=${from}&to=${to}` };
   return { label: "See traces from then", href: `${base}?from=${from}&to=${to}` };
+}
+
+/** When a rule last went over its limit, for the rule card. */
+export function lastFiredLabel(lastFiredAt: number | undefined, now: number) {
+  if (!lastFiredAt) return "Never fired";
+  return `Last fired ${relativeTime(new Date(lastFiredAt).toISOString(), now)}`;
 }

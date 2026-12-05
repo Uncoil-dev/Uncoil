@@ -31,6 +31,14 @@ function jsonString(value: unknown) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+function rateLimitHeaders(limit: number, quota: { remaining: number; retryAfterSeconds: number }) {
+  return {
+    "X-RateLimit-Limit": String(limit),
+    "X-RateLimit-Remaining": String(quota.remaining),
+    "X-RateLimit-Reset": String(quota.retryAfterSeconds),
+  };
+}
+
 async function handlePost(request: NextRequest) {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
   if (contentLength > MAX_BODY_BYTES) {
@@ -112,7 +120,7 @@ async function handlePost(request: NextRequest) {
     await recordRateLimitStrike(project, hashApiKey(apiKey));
     return Response.json(
       { error: `Ingestion rate limit exceeded. Wait ${quota.retryAfterSeconds} seconds before retrying, and batch or sample spans to stay under your plan limit.`, code: "rate_limit_exceeded", retryAfterSeconds: quota.retryAfterSeconds },
-      { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds), "X-RateLimit-Remaining": "0" } },
+      { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds), ...rateLimitHeaders(ingestLimit, { ...quota, remaining: 0 }) } },
     );
   }
 
@@ -270,7 +278,7 @@ async function handlePost(request: NextRequest) {
 
   return Response.json(
     { ok: true, spanId: payload.spanId },
-    { status: 202, headers: { "X-RateLimit-Remaining": String(quota.remaining) } },
+    { status: 202, headers: rateLimitHeaders(ingestLimit, quota) },
   );
 }
 

@@ -22,7 +22,7 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 vi.mock("convex/react", () => ({ useQuery: () => [{ _id: "p1", name: "Support agent", planTier: "free" }] }));
 
-import { ProjectMembers } from "./project-members";
+import { ProjectMembers, runTeamCall } from "./project-members";
 import { OrganizationSettings } from "./organization-settings";
 import { OrganizationWorkspace } from "./organization-workspace";
 
@@ -46,5 +46,14 @@ describe("team and organization pages", () => {
     const html = renderToStaticMarkup(createElement(OrganizationWorkspace));
     expect(html).toContain("Organization settings");
     expect(html).not.toMatch(LIGHT);
+  });
+
+  it("turns a rejected or failed team call into a message instead of an unhandled rejection", async () => {
+    await expect(runTeamCall(() => Promise.reject(new Error("offline")), "Could not remove them.")).resolves.toEqual({
+      data: null,
+      error: "Could not remove them. Check your connection and try again.",
+    });
+    await expect(runTeamCall(async () => ({ error: { message: "Not allowed" } }), "Could not remove them.")).resolves.toMatchObject({ error: "Not allowed" });
+    await expect(runTeamCall(async () => ({ data: { id: "x" } }), "fail")).resolves.toEqual({ data: { id: "x" }, error: null });
   });
 });

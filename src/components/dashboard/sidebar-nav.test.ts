@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { observeLeaves } from "./sidebar-nav";
+import { lockedForVisitors, observeLeaves } from "./sidebar-nav";
 
 const href = (view: string) => `/dashboard/p1/${view}`;
 
@@ -12,5 +12,17 @@ describe("observeLeaves", () => {
   it("leaves Costs out of the playground, which has no costs page", () => {
     const leaves = observeLeaves({ liveProject: false, demo: false, synthetic: true, showSessions: true, href });
     expect(leaves.map((leaf) => leaf.title)).not.toContain("Costs");
+  });
+});
+
+describe("lockedForVisitors", () => {
+  it("greys out account, project, settings and help in the demo shown inside another page", () => {
+    for (const part of ["account", "project", "manage", "help"]) expect(lockedForVisitors({ demo: true, framed: true, part })).toBe(true);
+    expect(lockedForVisitors({ demo: true, framed: true, part: "observe" })).toBe(false);
+  });
+
+  it("keeps everything usable in the demo opened on its own, and in real projects", () => {
+    expect(lockedForVisitors({ demo: true, framed: false, part: "manage" })).toBe(false);
+    expect(lockedForVisitors({ demo: false, framed: true, part: "manage" })).toBe(false);
   });
 });

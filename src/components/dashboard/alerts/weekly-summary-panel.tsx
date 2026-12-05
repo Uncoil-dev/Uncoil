@@ -1,6 +1,7 @@
 "use client";
 
 import { PageTitle } from "@/components/dashboard/page-title";
+import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
@@ -74,6 +75,16 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
             <div className="bg-[#F5F4EE] p-4 text-[#090909]">
               <p className="text-[15px] font-bold">{data.preview.title}</p>
               <ul className="mt-2 list-disc space-y-1.5 pl-5 text-[13px]">{data.preview.lines.map((line) => <li key={line}>{line}</li>)}</ul>
+              {data.preview.topRuns.length ? (
+                <>
+                  <p className="mt-3 text-[13px] font-bold">Costliest runs</p>
+                  <ol className="mt-1 list-decimal space-y-1 pl-5 text-[13px]">
+                    {data.preview.topRuns.map((run) => (
+                      <li key={run.runId}><Link href={`/dashboard/${projectId}/runs/${encodeURIComponent(run.runId)}`} className="underline">${run.costUsd.toFixed(2)} {run.model ?? "unknown model"}, {run.status}</Link></li>
+                    ))}
+                  </ol>
+                </>
+              ) : null}
               {data.preview.totals.runs === 0 ? <p className="mt-3 text-[12px]">No runs came in this week. If that’s unexpected, check that your app is still sending traces.</p> : null}
             </div>
             {data.truncated ? <p className="mt-2 text-[11px] text-[#6B7380]">Busy project: only the most recent {data.scanLimit.toLocaleString("en-US")} runs are counted.</p> : null}

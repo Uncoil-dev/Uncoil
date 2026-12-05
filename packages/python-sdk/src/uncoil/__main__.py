@@ -1,7 +1,7 @@
 import sys
 from typing import List, Optional
 
-from . import doctor, topics
+from . import doctor, init_cmd, topics
 from .version import __version__
 
 
@@ -13,6 +13,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     if args[:1] == ["topics"]:
         return topics.main(args[1:])
+    if args[:1] == ["init"]:
+        return init_cmd.main(args[1:])
     return doctor.main(args[1:] if args[:1] == ["doctor"] else args)
 
 

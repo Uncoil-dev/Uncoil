@@ -168,7 +168,7 @@ export function TraceWindow({ c }: { c: Case }) {
               {groupOpen ? "Fold the loop" : `Unfold its ${kids.get(c.fold)?.length ?? 0} calls`}
             </button>
           )}
-          <p className="mt-4 font-mono text-[10px] uppercase tracking-[0.14em] text-[#eceae3]/45">Tap a step on the left · example data</p>
+          <p className="mt-4 font-mono text-[10px] uppercase tracking-[0.14em] text-[#eceae3]/65">Tap a step on the left · example data</p>
           <span className="sr-only" aria-live="polite">{`${step.name} selected`}</span>
         </div>
       </div>
@@ -235,9 +235,9 @@ export function CompareWindow({ c, rows: room }: { c: Case; rows: number }) {
             <div key={label} className="bg-[#090909] px-3 py-2.5 last:col-span-2 sm:last:col-span-1">
               <dt className="text-[11px] text-[#eceae3]/60">{label}</dt>
               <dd className="font-mono text-[13px] tabular-nums">
-                {show(va)} <span className="text-[#eceae3]/45">vs</span> {show(vb)}
+                {show(va)} <span className="text-[#eceae3]/65">vs</span> {show(vb)}
               </dd>
-              <dd className={`font-mono text-[11px] ${drop > 0 ? "text-[#f4d44d]" : "text-[#eceae3]/45"}`}>{drop > 0 ? `−${drop}%` : "same"}</dd>
+              <dd className={`font-mono text-[11px] ${drop > 0 ? "text-[#f4d44d]" : "text-[#eceae3]/65"}`}>{drop > 0 ? `−${drop}%` : "same"}</dd>
             </div>
           );
         })}

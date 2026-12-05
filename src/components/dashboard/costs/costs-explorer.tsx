@@ -7,7 +7,7 @@ import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
 import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
 import { StartedAt } from "./started-at";
-import { changePercent, formatCostUsd, costPerSuccessfulTrace, costPerThousandTokens, cumulative, stackSeries, type StackedSeries } from "@/lib/cost-breakdown";
+import { changePercent, formatCostUsd, costPerSuccessfulTrace, costPerThousandTokens, cumulative, projectMonthEnd, stackSeries, type StackedSeries, spendChartLabel } from "@/lib/cost-breakdown";
 import type { CostBreakdown, CostDimension, CostGroup } from "@/lib/tinybird";
 import { SampleCosts } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -149,6 +149,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
     () => (data ? stackSeries(data.series, data.bucketSeconds, data.range) : null),
     [data],
   );
+  const projected = useMemo(() => (data && series && !fixedWindow ? projectMonthEnd(series.buckets, data.range, data.range.to) : null), [data, series, fixedWindow]);
   const running = useMemo(() => cumulative(series?.buckets.map((bucket) => bucket.total) ?? []), [series]);
   const activeFilters = TABS.flatMap((item) => (query[item.param] ? [{ param: item.param, label: `${item.label}: ${decodeValues(query[item.param]).join(", ")}` }] : []));
   const rows = data?.groups[tab.id] ?? [];
@@ -226,6 +227,9 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
                   <><span className={delta > 0 ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}>{delta > 0 ? "▲" : delta < 0 ? "▼" : "■"} {percent(Math.abs(delta))}</span> vs {money(data.previous.costUsd)} in the period before</>
                 )}
               </div>
+              {projected !== null ? (
+                <div className="mt-2 font-mono text-xs text-[#8B93A1]" data-testid="month-end-projection">At this pace: <span className="text-[#E6E9EE]">{money(projected)}</span> by month end</div>
+              ) : null}
               <dl className="mt-6 grid grid-cols-2 gap-px border border-[#1F242C] bg-[#1F242C] font-mono text-xs">
                 {[
                   ["Traces", compactNumber(totals.traces)],
@@ -356,7 +360,7 @@ function StackedBars({ series, hover, onHover }: { series: StackedSeries; hover:
         </div>
         <div className="relative h-48" onMouseLeave={() => onHover(null)}>
           {[0, 0.25, 0.5, 0.75, 1].map((fraction) => (<div key={fraction} aria-hidden="true" className="absolute inset-x-0 border-t border-[#1A1F27]" style={{ top: `${fraction * 100}%` }} />))}
-          <div className="absolute inset-0 flex items-end gap-px" role="img" aria-label={`Daily spend by model, peak ${money(Math.max(...series.buckets.map((bucket) => bucket.total), 0))}`}>
+          <div className="absolute inset-0 flex items-end gap-px" role="img" aria-label={spendChartLabel(series)}>
             {series.buckets.map((bucket, index) => (
               <div key={bucket.start} className={`flex h-full min-w-px flex-1 flex-col-reverse justify-start ${hover === index ? "bg-[#E6E9EE]/10" : ""}`} onMouseEnter={() => onHover(index)}>
                 {bucket.parts.map((part, slice) => part > 0 ? <div key={slice} style={{ height: `${(part / peak) * 100}%`, background: SLICE_COLORS[slice] }} /> : null)}

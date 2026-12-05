@@ -5,7 +5,7 @@ import { frameworkSetups } from "@/lib/framework-setups";
 /** The four five-minute framework setups, as cards. `current` highlights the page you are on. */
 export function FrameworkSwitcher({ current, dark = false }: { current?: string; dark?: boolean }) {
   return (
-    <ul className="grid gap-px border-2 border-black bg-black sm:grid-cols-2 lg:grid-cols-4">
+    <ul className="grid gap-px border-2 border-black bg-black sm:grid-cols-2 lg:grid-cols-3">
       {frameworkSetups.map((f) => {
         const active = f.slug === current;
         return (

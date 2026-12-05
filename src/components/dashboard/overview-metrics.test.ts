@@ -4,6 +4,9 @@ import {
   buildLaunchPlan,
   buildQualityTrendSeries,
   buildRunTrendSeries,
+  describeQualityTrend,
+  describeRunTrend,
+  describeSpendTrend,
   formatChartDay,
   spendDetail,
 } from "./overview-metrics";
@@ -71,5 +74,39 @@ describe("overview chart series", () => {
     ];
     expect(buildQualityTrendSeries(1, results, now)).toEqual([{ day: "2026-03-10", passRate: 50 }]);
     expect(buildQualityTrendSeries(1, [], now)).toEqual([{ day: "2026-03-10", passRate: null }]);
+  });
+});
+
+describe("chart text alternatives", () => {
+  it("summarises the run volume chart with its busiest and worst days", () => {
+    const text = describeRunTrend([
+      { day: "2026-03-09", runs: 4, failureRate: 25 },
+      { day: "2026-03-10", runs: 1, failureRate: 0 },
+    ]);
+    expect(text).toContain("5 runs over 2 days");
+    expect(text).toContain("Highest failure rate 25%");
+    expect(describeRunTrend([{ day: "2026-03-10", runs: 0, failureRate: 0 }])).toContain("No runs");
+  });
+
+  it("skips unscored days and never prints NaN", () => {
+    const text = describeQualityTrend([
+      { day: "2026-03-08", passRate: null },
+      { day: "2026-03-09", passRate: 50 },
+      { day: "2026-03-10", passRate: 100 },
+    ]);
+    expect(text).toContain("50%");
+    expect(text).toContain("100%");
+    expect(text).not.toMatch(/NaN|null/);
+    expect(describeQualityTrend([{ day: "2026-03-10", passRate: null }])).toContain("No evaluation results");
+  });
+
+  it("states total and peak spend, and an empty window", () => {
+    const text = describeSpendTrend([
+      { day: "2026-03-09", totalCostUsd: 1.5 },
+      { day: "2026-03-10", totalCostUsd: 0.25 },
+    ]);
+    expect(text).toContain("$1.75");
+    expect(text).toContain("at $1.50");
+    expect(describeSpendTrend([])).toContain("No spend");
   });
 });

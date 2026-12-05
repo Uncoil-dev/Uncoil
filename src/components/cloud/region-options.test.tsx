@@ -28,4 +28,13 @@ describe("the region picker", () => {
     expect(html.match(/<button/g)).toHaveLength(2);
     expect(html.match(/Coming soon/g)).toHaveLength(2);
   });
+
+  it("uses the dark site style: dark page, live unit flips to cream on hover and does not move", () => {
+    const html = render();
+    expect(html).toContain("bg-[#090909] text-[#eceae3]");
+    const live = (html.match(/<button[\s\S]*?<\/button>/g) ?? [])[0];
+    expect(live).toContain("hover:bg-[#eceae3]");
+    expect(live).not.toContain("hover:translate-x-3");
+    expect(live).toContain("Traffic, illustrative");
+  });
 });

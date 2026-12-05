@@ -21,6 +21,7 @@ import {
   stepRowLabel,
   stepKind,
   toCsv,
+  traceLinkUrl,
   runsToCsv,
   parseRunStatusFilter,
   traceRowLabel,
@@ -294,6 +295,17 @@ test("costShareLabel shows a step's share of run cost and stays empty without co
   assert.equal(costShareLabel(2, 1), "100%");
   assert.equal(costShareLabel(0, 1), "");
   assert.equal(costShareLabel(0.5, 0), "");
+});
+
+test("traceLinkUrl keeps the page address and filters, sets the run and step, and escapes them", () => {
+  const link = traceLinkUrl("https://app.example/dashboard/p1/tracing?range=7d&step=old", "run/1 a&b", "s#1");
+  const url = new URL(link);
+  assert.equal(url.pathname, "/dashboard/p1/tracing");
+  assert.equal(url.searchParams.get("range"), "7d");
+  assert.equal(url.searchParams.get("trace"), "run/1 a&b");
+  assert.equal(url.searchParams.get("step"), "s#1");
+  assert.equal(url.hash, "");
+  assert.equal(new URL(traceLinkUrl(link, "r2")).searchParams.has("step"), false);
 });
 
 test("traceJson: run summary plus spans ordered by start time with payloads parsed", () => {

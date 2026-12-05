@@ -140,6 +140,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 ## Learned conventions and gotchas
 
 - Add short, factual bullets here via the `retrospective` skill.
+- The TypeScript SDK doctor prints a masked API-key fragment; avoid copying its raw output into public logs or reports.
 
 ## Finishing
 

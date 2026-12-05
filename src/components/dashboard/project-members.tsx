@@ -20,6 +20,19 @@ const selectClass = "h-9 border border-[#262C35] bg-[#0B0D10] px-2 font-mono tex
 const danger = "!border-[#FF6B6B]/40 !text-[#FF6B6B] hover:!border-[#FF6B6B]";
 const dividedCard = `${card} divide-y divide-[#262C35]`;
 
+type AuthResult<T> = { data?: T | null; error?: { message?: string } | null };
+
+/** Runs one team call and returns its result, or an error message when it fails or rejects, so a dropped connection never ends as an unhandled rejection. */
+export async function runTeamCall<T>(call: () => Promise<AuthResult<T>>, failure: string): Promise<{ data: T | null; error: string | null }> {
+  try {
+    const result = await call();
+    if (result.error) return { data: null, error: result.error.message || failure };
+    return { data: result.data ?? null, error: null };
+  } catch {
+    return { data: null, error: `${failure} Check your connection and try again.` };
+  }
+}
+
 export function ProjectMembers({ readOnly = false, decor = true }: { readOnly?: boolean; decor?: boolean }) {
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: organization, isPending: organizationPending, refetch } = authClient.useActiveOrganization();
@@ -35,7 +48,8 @@ export function ProjectMembers({ readOnly = false, decor = true }: { readOnly?: 
 
   const loadInvitations = useCallback(async () => {
     if (!organizationId) return;
-    const result = await authClient.organization.listInvitations({ query: { organizationId } });
+    const result = await runTeamCall(() => authClient.organization.listInvitations({ query: { organizationId } }), "Could not load pending invitations.");
+    if (result.error) return setStatus(result.error);
     setInvitations(((result.data ?? []) as Invitation[]).filter((invitation) => invitation.status === "pending"));
   }, [organizationId]);
 
@@ -48,13 +62,13 @@ export function ProjectMembers({ readOnly = false, decor = true }: { readOnly?: 
     if (!canManage || !organization || !inviteEmail.trim()) return;
     setInviting(true);
     setStatus("");
-    const result = await authClient.organization.inviteMember({
+    const result = await runTeamCall(() => authClient.organization.inviteMember({
       email: inviteEmail.trim(),
       role: inviteRole,
       organizationId: organization.id,
-    });
+    }), "Could not create the invitation.");
     setInviting(false);
-    if (result.error) return setStatus(result.error.message || "Could not create the invitation.");
+    if (result.error) return setStatus(result.error);
     setInviteEmail("");
     await loadInvitations();
     setStatus("Invitation created. Copy its link below and send it to them. It works for 7 days.");
@@ -65,22 +79,22 @@ export function ProjectMembers({ readOnly = false, decor = true }: { readOnly?: 
   }
 
   async function revoke(invitationId: string) {
-    const result = await authClient.organization.cancelInvitation({ invitationId });
-    if (result.error) return setStatus(result.error.message || "Could not cancel the invitation.");
+    const result = await runTeamCall(() => authClient.organization.cancelInvitation({ invitationId }), "Could not cancel the invitation.");
+    if (result.error) return setStatus(result.error);
     await loadInvitations();
   }
 
   async function changeRole(memberId: string, role: Role) {
     if (!organization) return;
-    const result = await authClient.organization.updateMemberRole({ memberId, role, organizationId: organization.id });
-    setStatus(result.error ? result.error.message || "Could not change the role." : "Role updated.");
+    const result = await runTeamCall(() => authClient.organization.updateMemberRole({ memberId, role, organizationId: organization.id }), "Could not change the role.");
+    setStatus(result.error ?? "Role updated.");
     await refetch();
   }
 
   async function removeMember(memberId: string, name: string) {
     if (!organization || !window.confirm(`Remove ${name} from ${organization.name}? They lose access right away.`)) return;
-    const result = await authClient.organization.removeMember({ memberIdOrEmail: memberId, organizationId: organization.id });
-    setStatus(result.error ? result.error.message || "Could not remove them." : `${name} was removed.`);
+    const result = await runTeamCall(() => authClient.organization.removeMember({ memberIdOrEmail: memberId, organizationId: organization.id }), "Could not remove them.");
+    setStatus(result.error ?? `${name} was removed.`);
     await refetch();
   }
 
@@ -134,12 +148,15 @@ function PersonalMember({ name, email }: { name: string; email: string }) {
   const [message, setMessage] = useState("");
   async function createOrganization() {
     const slug = organizationName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    const result = await authClient.organization.create({ name: organizationName.trim(), slug });
-    if (result.error) return setMessage(result.error.message || "Could not create workspace.");
-    if (result.data) await authClient.organization.setActive({ organizationId: result.data.id });
+    const result = await runTeamCall(() => authClient.organization.create({ name: organizationName.trim(), slug }), "Could not create workspace.");
+    if (result.error) return setMessage(result.error);
+    if (result.data) {
+      const active = await runTeamCall(() => authClient.organization.setActive({ organizationId: result.data!.id }), "Workspace created, but it could not be opened.");
+      if (active.error) return setMessage(active.error);
+    }
     setMessage("Workspace created.");
   }
-  return <div className="space-y-4"><div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="font-mono text-[14px] uppercase tracking-widest text-[#E6E9EE]">Personal project</h3><p className="mt-1 text-[11px] text-[#8B93A1]">This project is only visible to you.</p></div><div className="flex gap-2"><input value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} placeholder="Workspace name" className={`${field} h-9 !w-52 !py-0 text-[10px]`} /><Button tone="primary" onClick={() => void createOrganization()} disabled={!organizationName.trim()} className="h-9">Create workspace</Button></div></div><div className={card}><MemberRow name={name} email={email} role="Owner" isMe /></div>{message ? <p className="font-mono text-[10px] text-[#8B93A1]">{message}</p> : null}</div>;
+  return <div className="space-y-4"><div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="font-mono text-[14px] uppercase tracking-widest text-[#E6E9EE]">Personal project</h3><p className="mt-1 text-[11px] text-[#8B93A1]">This project is only visible to you.</p></div><div className="flex gap-2"><input value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} placeholder="Workspace name" aria-label="Workspace name" className={`${field} h-9 !w-52 !py-0 text-[10px]`} /><Button tone="primary" onClick={() => void createOrganization()} disabled={!organizationName.trim()} className="h-9">Create workspace</Button></div></div><div className={card}><MemberRow name={name} email={email} role="Owner" isMe /></div>{message ? <p className="font-mono text-[10px] text-[#8B93A1]">{message}</p> : null}</div>;
 }
 
 function formatRole(role: string) { return role === "owner" ? "Owner" : role === "admin" ? "Admin" : role === "member" ? "Developer" : role === "viewer" ? "Viewer" : role; }

@@ -4,7 +4,8 @@ import { pageMetadata, breadcrumbJsonLd, faqJsonLd, jsonLdString } from "@/lib/s
 import { comparisons, type Faq } from "@/lib/seo-pages";
 import { PageHeader } from "@/components/marketing/page-header";
 import { ShelfScene } from "@/components/marketing/directory/scenes";
-import { ClosingBand, CreamBand, DarkBand, Eyebrow, HeaderAction, SectionTitle } from "@/components/marketing/company/blocks";
+import { BestToolsBody } from "@/components/marketing/directory/best-tools-body";
+import { DarkBand, Eyebrow, HeaderAction, SectionTitle } from "@/components/marketing/company/blocks";
 import { FaqList } from "@/components/marketing/company/faq-list";
 
 export const metadata = pageMetadata({
@@ -12,14 +13,6 @@ export const metadata = pageMetadata({
   description: "How to choose an LLM and AI agent observability tool, with a plain comparison of Uncoil, Langfuse, LangSmith, Helicone, Arize Phoenix, Braintrust and Datadog.",
   path: "/best-llm-observability-tools",
 });
-
-const criteria = [
-  ["How traces get in", "Look for OpenTelemetry support so your instrumentation is not locked to one vendor."],
-  ["Whole runs, not single calls", "An agent makes many model and tool calls per task. You want them in one trace, in order."],
-  ["Cost you can act on", "Cost per run and per task matters more than the monthly total."],
-  ["Evaluation and alerts", "Tracing tells you what happened. Evaluation and alerts tell you what to fix first."],
-  ["Where data lives", "Check hosting options, such as an EU region or self-hosting, before you commit."],
-] as const;
 
 const faq: readonly Faq[] = [
   { q: "What is LLM observability?", a: "LLM observability is recording the model calls, tool calls, cost, latency and errors of an AI application so its behavior can be inspected and debugged in production." },
@@ -48,58 +41,14 @@ export default function BestToolsPage() {
         <HeaderAction href={appHref("/sign-up")} kind="secondary">Start free</HeaderAction>
       </PageHeader>
 
-      <CreamBand>
-        <Eyebrow dark={false}>How to choose</Eyebrow>
-        <SectionTitle>Five questions that decide it.</SectionTitle>
-        <ol className="mt-12 grid gap-px border border-black bg-black md:grid-cols-2">
-          {criteria.map(([title, body], i) => (
-            <li key={title} className="bg-[#eceae3] p-7">
-              <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-black/50">0{i + 1}</p>
-              <h3 className="mt-3 font-pixel text-2xl tracking-[-0.05em]">{title}</h3>
-              <p className="mt-3 text-sm leading-6 text-black/70">{body}</p>
-            </li>
-          ))}
-        </ol>
-      </CreamBand>
+      <BestToolsBody />
 
       <DarkBand>
-        <Eyebrow>The options</Eyebrow>
-        <SectionTitle>Who each one fits.</SectionTitle>
-        <p className="mt-6 max-w-2xl text-sm leading-6 text-white/60">We make Uncoil, so read this with that in mind. Descriptions of other tools are short summaries; check their sites for current features and pricing.</p>
-        <div className="mt-12 overflow-x-auto">
-          <table className="w-full min-w-[680px] border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-white/30 font-mono text-[10px] uppercase tracking-[0.16em] text-white/55">
-                <th scope="col" className="py-4 pr-6">Tool</th>
-                <th scope="col" className="py-4 pr-6">Best when you</th>
-                <th scope="col" className="py-4">Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="border-b border-white/15 align-top">
-                <th scope="row" className="py-5 pr-6 font-pixel text-xl tracking-[-0.04em] text-[#f4d44d]">Uncoil</th>
-                <td className="py-5 pr-6 leading-6 text-[#eceae3]">Run agents and want managed tracing, cost, alerts and evaluation, with an EU region.</td>
-                <td className="py-5"><Link href="/product/trace-viewer" className="underline">Trace viewer</Link></td>
-              </tr>
-              {comparisons.map((c) => (
-                <tr key={c.slug} className="border-b border-white/15 align-top">
-                  <th scope="row" className="py-5 pr-6 font-pixel text-xl tracking-[-0.04em]">{c.name}</th>
-                  <td className="py-5 pr-6 leading-6 text-white/75">{c.pickThem[0]}.</td>
-                  <td className="py-5"><Link href={`/compare/${c.slug}`} className="underline">Uncoil vs {c.name}</Link></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </DarkBand>
-
-      <CreamBand>
-        <Eyebrow dark={false}>Questions</Eyebrow>
+        <Eyebrow>Questions</Eyebrow>
         <SectionTitle>Quick answers.</SectionTitle>
-        <div className="mt-10"><FaqList items={faq} /></div>
-        <p className="mt-10 text-sm text-black/60">Next: <Link className="underline" href="/blog/ai-agent-observability-complete-guide">the AI agent observability guide</Link>, <Link className="underline" href="/integrations/opentelemetry">send OpenTelemetry traces</Link>, <Link className="underline" href="/pricing">pricing</Link>.</p>
-      </CreamBand>
-      <ClosingBand title="Try it on your own agent." body="Free to start. First trace in minutes." actions={[{ href: appHref("/sign-up"), label: "Start free", primary: true }, { href: "/compare", label: "See comparisons" }]} />
+        <div className="mt-10"><FaqList items={faq} dark /></div>
+        <p className="mt-10 text-sm text-white/60">Next: <Link className="underline" href="/blog/ai-agent-observability-complete-guide">the AI agent observability guide</Link>, <Link className="underline" href="/integrations/opentelemetry">send OpenTelemetry traces</Link>, <Link className="underline" href="/pricing">pricing</Link>.</p>
+      </DarkBand>
     </div>
   );
 }

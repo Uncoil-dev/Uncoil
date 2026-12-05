@@ -13,6 +13,14 @@ export function resolveCaptureContent(option?: boolean): boolean {
   return !FALSE_VALUES.has((readEnv("UNCOIL_CAPTURE_CONTENT") ?? "").trim().toLowerCase());
 }
 
+const TRUE_VALUES = new Set(["true", "1", "yes", "on"]);
+
+/** An explicit option wins; otherwise UNCOIL_DISABLED decides. Unset or unknown values leave the SDK on. */
+export function resolveEnabled(option?: boolean): boolean {
+  if (option !== undefined) return option;
+  return !TRUE_VALUES.has((readEnv("UNCOIL_DISABLED") ?? "").trim().toLowerCase());
+}
+
 /** Return the span without message text. Ingestion needs input or output present, so both stay as empty strings. */
 export function stripSpanContent<T extends object>(span: T): T {
   const copy: Record<string, unknown> = { ...span } as Record<string, unknown>;

@@ -17,8 +17,17 @@ describe("TracePanel navigation", () => {
     expect(panel({ hasPrev: true, hasNext: false })).toMatch(/aria-label="Next trace" disabled=""/);
   });
 
+  it("offers a star toggle that starts unpressed", () => {
+    expect(panel({})).toMatch(/aria-pressed="false" aria-label="Star trace"/);
+  });
+
   it("names the JSON download button", () => {
     expect(panel({})).toContain('aria-label="Download trace as JSON"');
+    expect(panel({})).toContain('aria-label="Copy trace as JSON"');
+  });
+
+  it("names the JSON Lines download button", () => {
+    expect(panel({})).toContain('aria-label="Download trace as JSON Lines"');
   });
 
   it("opens a demo trace without asking the database about share links", () => {

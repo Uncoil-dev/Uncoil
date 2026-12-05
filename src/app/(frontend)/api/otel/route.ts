@@ -1,3 +1,4 @@
+import { gunzipSync } from "node:zlib";
 import { type NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -12,6 +13,7 @@ import { apiKeyProjectCache, cachedProjectForKey } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { consumeRateLimit } from "@/lib/redis-cache";
+import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
 const QUEUE_SEND_CONCURRENCY = 25;
@@ -113,6 +115,18 @@ function spanTypeFromKind(kind: number): string {
     case 4: return "producer";
     case 5: return "consumer";
     default: return "llm_call";
+  }
+}
+
+// Resource attributes kept on every span of the resource so they can be queried in span metadata.
+const RESOURCE_METADATA_KEYS = ["telemetry.sdk.name", "telemetry.sdk.language", "host.name", "service.namespace", "gen_ai.system"];
+const MAX_RESOURCE_METADATA_VALUE_LENGTH = 256;
+
+function addResourceMetadata(metadata: Record<string, unknown>, resourceAttrs: OtlpKeyValue[] | undefined) {
+  for (const key of RESOURCE_METADATA_KEYS) {
+    if (key in metadata) continue; // the span's own attribute wins
+    const value = getAttr(resourceAttrs, key);
+    if (value) metadata[key] = value.slice(0, MAX_RESOURCE_METADATA_VALUE_LENGTH);
   }
 }
 
@@ -224,6 +238,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
       // GenAI semantic conventions (OpenLLMetry, etc.)
       case "gen_ai.system":
         systemId = val;
+        metadata[attr.key] = val;
         break;
       case "gen_ai.response.model":
         responseModelId = val;
@@ -368,22 +383,36 @@ export async function POST(request: NextRequest) {
   if (wrongRegion) return wrongRegion;
 
   const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
-  if (contentType.includes("protobuf")) {
-    return Response.json(
-      { error: "Protobuf bodies are not supported. Set OTEL_EXPORTER_OTLP_PROTOCOL=http/json and send OTLP JSON." },
-      { status: 415 },
-    );
+  const isProtobuf = contentType.includes("protobuf");
+
+  // OTLP exporters gzip by default. Only gzip and identity are understood.
+  const contentEncoding = request.headers.get("content-encoding")?.trim().toLowerCase() ?? "";
+  if (contentEncoding && contentEncoding !== "identity" && contentEncoding !== "gzip" && contentEncoding !== "x-gzip") {
+    return Response.json({ error: "Unsupported Content-Encoding. Send the body uncompressed or with gzip." }, { status: 415 });
   }
 
   let body: OtlpTracesExportRequest;
   try {
-    const rawBody = await request.text();
-    if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
+    let rawBytes = Buffer.from(await request.arrayBuffer());
+    if (rawBytes.byteLength > MAX_BODY_BYTES) {
       return Response.json({ error: "Payload too large" }, { status: 413 });
     }
-    body = JSON.parse(rawBody);
+    if (contentEncoding.endsWith("gzip")) {
+      try {
+        // The cap applies to the decompressed size, so a small compressed bomb is stopped early.
+        rawBytes = gunzipSync(rawBytes, { maxOutputLength: MAX_BODY_BYTES });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") {
+          return Response.json({ error: "Payload too large" }, { status: 413 });
+        }
+        return Response.json({ error: "Invalid gzip body" }, { status: 422 });
+      }
+    }
+    body = isProtobuf
+      ? (decodeTracesRequest(new Uint8Array(rawBytes)) as unknown as OtlpTracesExportRequest)
+      : JSON.parse(rawBytes.toString("utf8"));
   } catch {
-    return Response.json({ error: "Invalid JSON body" }, { status: 422 });
+    return Response.json({ error: isProtobuf ? "Invalid protobuf body" : "Invalid JSON body" }, { status: 422 });
   }
 
   if (!body || typeof body !== "object" || !Array.isArray(body.resourceSpans)) {
@@ -465,6 +494,7 @@ export async function POST(request: NextRequest) {
         const attrs = mapSpanAttributes(otelSpan.attributes);
         // Run status is read from spanType alone, so a failed span (status code 2) is sent
         // as "error" and its original type is kept in metadata.
+        addResourceMetadata(attrs.metadata, resourceSpans.resource?.attributes);
         const mappedSpanType = attrs.spanType ?? spanTypeFromKind(otelSpan.kind);
         const isErrorSpan = otelSpan.status?.code === 2;
         if (isErrorSpan && mappedSpanType !== "error") attrs.metadata.otelSpanType = mappedSpanType;
@@ -554,6 +584,12 @@ export async function POST(request: NextRequest) {
     });
   }
 
+  if (isProtobuf) {
+    return new Response(encodeTracesResponse(failed) as BodyInit, {
+      status: 200,
+      headers: { "content-type": "application/x-protobuf", "X-RateLimit-Remaining": String(quota.remaining) },
+    });
+  }
   // OTLP exporters read partialSuccess to log spans the server did not take.
   const partialSuccess = failed > 0
     ? { rejectedSpans: failed, errorMessage: `${failed} span${failed === 1 ? "" : "s"} could not be queued. Retry them later.` }

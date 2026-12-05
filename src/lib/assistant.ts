@@ -20,7 +20,7 @@ export const ASSISTANT_PAGES = {
 } as const;
 export type AssistantPage = keyof typeof ASSISTANT_PAGES;
 
-export const ALERT_METRICS = ["failed_runs", "cost_usd", "slow_p95_seconds", "minutes_without_runs"] as const;
+export const ALERT_METRICS = ["failed_runs", "cost_usd", "slow_p95_seconds", "minutes_without_runs", "max_steps_per_run"] as const;
 export const FILTER_KEYS = ["range", "status", "q", "tag", "environment", "modelId", "toolName", "errorType", "traceName"] as const;
 export const ROLES = ["admin", "member", "viewer"] as const;
 
@@ -187,7 +187,7 @@ export function describeAction(action: AssistantAction): { title: string; detail
 }
 
 export function metricLabel(metric: (typeof ALERT_METRICS)[number]) {
-  return { failed_runs: "failed runs", cost_usd: "spend in dollars", slow_p95_seconds: "slowest runs (seconds)", minutes_without_runs: "minutes without any run" }[metric];
+  return { failed_runs: "failed runs", cost_usd: "spend in dollars", slow_p95_seconds: "slowest runs (seconds)", minutes_without_runs: "minutes without any run", max_steps_per_run: "steps in the longest run" }[metric];
 }
 function roleLabel(role: (typeof ROLES)[number]) {
   return { admin: "Admin", member: "Developer", viewer: "Viewer" }[role];
@@ -238,7 +238,7 @@ or
 Tools and their args:
 - create_project {name}
 - create_api_key {project?}  (replaces the current key of a project)
-- create_alert {project?, name, metric: failed_runs|cost_usd|slow_p95_seconds|minutes_without_runs, threshold: number, windowMinutes: 5-1440, emailTo?: string[]}
+- create_alert {project?, name, metric: failed_runs|cost_usd|slow_p95_seconds|minutes_without_runs|max_steps_per_run, threshold: number, windowMinutes: 5-1440, emailTo?: string[]}
 - create_budget {project?, name, period: week|month, limitUsd: number, warnAtPercent: 1-99, emailTo?: string[]}
 - invite_teammate {email, role: admin|member|viewer}  (member = Developer)
 - open_page {page: overview|tracing|runs|costs|alerts|api-keys|billing|settings|quickstart|docs, filters?: {range, status (error|ok), q, tag, environment, modelId, toolName, errorType, traceName}}

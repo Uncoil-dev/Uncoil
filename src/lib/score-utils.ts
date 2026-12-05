@@ -122,6 +122,16 @@ export function periodChange(rows: ScoreRow[], name: string, now: number, days: 
   return { current, previous, change: current !== null && previous !== null ? current - previous : null };
 }
 
+/** The p-th percentile (0 to 100) by linear interpolation between ranked values; null when there are no values. */
+export function percentile(values: number[], p: number): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const rank = (Math.min(100, Math.max(0, p)) / 100) * (sorted.length - 1);
+  const low = Math.floor(rank);
+  const high = Math.ceil(rank);
+  return sorted[low] + (sorted[high] - sorted[low]) * (rank - low);
+}
+
 export type Bucket = { from: number; to: number; count: number };
 
 /** Equal-width buckets over the data's own range (a single value gets one bucket). */

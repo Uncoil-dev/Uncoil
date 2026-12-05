@@ -50,11 +50,11 @@ OTEL_EXPORTER_OTLP_PROTOCOL=http/json`,
 ] as const;
 
 /** Four ways in, one snippet at a time, each copyable. */
-export function CodeTabs() {
+export function CodeTabs({ on = "cream" }: { on?: "ink" | "cream" }) {
   const [active, setActive] = useState<(typeof tabs)[number]["id"]>("ts");
   const tab = tabs.find((t) => t.id === active)!;
   return (
-    <div className="border border-black bg-[#090909] text-[#eceae3] shadow-[8px_8px_0_#f4d44d]">
+    <div className={`${on === "ink" ? "border-2 border-[#eceae3]" : "border border-black"} bg-[#090909] text-[#eceae3] shadow-[8px_8px_0_#f4d44d]`}>
       <div role="tablist" aria-label="Integration method" className="flex flex-wrap border-b border-white/15">
         {tabs.map((t) => (
           <button
@@ -68,7 +68,7 @@ export function CodeTabs() {
           </button>
         ))}
       </div>
-      <div className="flex items-center justify-between border-b border-white/10 px-4 py-2 font-mono text-[9px] uppercase tracking-[0.14em] text-white/40">
+      <div className="flex items-center justify-between border-b border-white/10 px-4 py-2 font-mono text-[9px] uppercase tracking-[0.14em] text-white/65">
         <span>{tab.file}</span>
         <CopyButton text={tab.code} className="text-[#f4d44d] hover:text-white" />
       </div>

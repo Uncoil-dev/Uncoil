@@ -71,6 +71,31 @@ function differs(x: DiffSpan, y: DiffSpan) {
   return slow > 200 && slow > fast * 1.5;
 }
 
+const byCreated = (list: DiffSpan[]) => [...list].sort((x, y) => x.createdAt.localeCompare(y.createdAt) || x.spanId.localeCompare(y.spanId));
+
+/** One-line path of a run, like "plan > fetch ×3 > answer": step names in time order, repeats collapsed. */
+export function pathLine(spans: DiffSpan[]): string {
+  const parts: { name: string; count: number }[] = [];
+  for (const span of byCreated(spans)) {
+    const name = stepName(span), last = parts[parts.length - 1];
+    if (last && last.name === name) last.count++; else parts.push({ name, count: 1 });
+  }
+  return parts.map(({ name, count }) => (count > 1 ? `${name} ×${count}` : name)).join(" > ");
+}
+
+export type Divergence = { step: number; a: string | null; b: string | null };
+
+/** The first aligned step where the runs differ (1-based), with what each side did there. Null when they match throughout. */
+export function describeDivergence(rows: AlignedRow[]): Divergence | null {
+  const index = rows.findIndex((row) => row.kind !== "same");
+  if (index < 0) return null;
+  const row = rows[index]!, next = rows[index + 1];
+  const label = (span: DiffSpan) => (isFailed(span) ? `${stepName(span)} (failed)` : stepName(span));
+  if (row.kind === "changed") return { step: index + 1, a: label(row.a), b: label(row.b) };
+  if (row.kind === "onlyA") return { step: index + 1, a: label(row.a), b: next?.kind === "onlyB" ? label(next.b) : null };
+  return { step: index + 1, a: null, b: label(row.b) };
+}
+
 export type ErrorBundle = { id: string; tool: string; type: string; message: string; countA: number; countB: number; where: "both" | "onlyA" | "onlyB" };
 
 /** Failures from both runs bundled by signature, so "the same timeout" shows once with a count per side. */

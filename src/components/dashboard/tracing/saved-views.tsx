@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { savedViewState } from "@/lib/saved-view-state";
+import { returnFocus } from "./focus-return";
 type View = {
   _id: string;
   name: string;
@@ -38,6 +39,7 @@ export function SavedViews({
     [message, setMessage] = useState("");
   const applied = useRef<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const url = `/api/projects/${encodeURIComponent(projectId)}/saved-views`,
     id = query.savedView;
   const hasSnapshot = Boolean(query.columns);
@@ -106,7 +108,11 @@ export function SavedViews({
       }
     };
     window.addEventListener("keydown", escape, true);
-    return () => window.removeEventListener("keydown", escape, true);
+    const opener = trigger.current;
+    return () => {
+      window.removeEventListener("keydown", escape, true);
+      returnFocus(opener, document.activeElement, document.body);
+    };
   }, [open]);
   const dirty =
     active &&
@@ -197,7 +203,9 @@ export function SavedViews({
     <div className="relative min-w-0">
       <button
         type="button"
+        ref={trigger}
         className={`${button} max-w-[220px] truncate`}
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls="saved-view-menu"
         onClick={() => {

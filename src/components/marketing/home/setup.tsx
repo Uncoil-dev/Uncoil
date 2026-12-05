@@ -32,7 +32,7 @@ function ByHand() {
             {b.label}
           </button>
         ))}
-        <span className="px-4 py-3 text-[#eceae3]/45">{m.note}</span>
+        <span className="px-4 py-3 text-[#eceae3]/65">{m.note}</span>
       </div>
       {block("shell", m.shell, m.shell.split("\n").map((l) => <span key={l} className="block"><span className="select-none text-[#f4d44d]/70">$ </span>{l}</span>), "Copy install commands")}
       {block("code", m.code, m.code, "Copy code")}

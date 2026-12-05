@@ -1,7 +1,7 @@
 import type { Doc } from "./_generated/dataModel";
 
 export type BudgetPeriod = "week" | "month";
-type Run = Pick<Doc<"agentRuns">, "status" | "totalCostUsd" | "startedAt" | "primaryModel">;
+type Run = Pick<Doc<"agentRuns">, "status" | "totalCostUsd" | "startedAt" | "primaryModel"> & { runId?: string };
 
 const DAY = 24 * 60 * 60_000;
 
@@ -65,7 +65,23 @@ export type WeeklySummary = {
   current: Totals;
   previous: Totals;
   topModels: { model: string; runs: number; costUsd: number }[];
+  topRuns: { runId: string; costUsd: number; status: Run["status"]; model?: string }[];
 };
+
+const TOP_RUNS = 5;
+
+/** The most expensive runs started in the window, biggest first. Runs that cost nothing are left out. */
+export function costliestRuns(runs: Run[], from: number, to: number) {
+  return runs
+    .filter((run) => run.runId && run.totalCostUsd > 0 && Date.parse(run.startedAt) >= from && Date.parse(run.startedAt) < to)
+    .sort((a, b) => b.totalCostUsd - a.totalCostUsd || Date.parse(b.startedAt) - Date.parse(a.startedAt))
+    .slice(0, TOP_RUNS)
+    .map((run) => ({ runId: run.runId as string, costUsd: Math.round(run.totalCostUsd * 100) / 100, status: run.status, model: run.primaryModel }));
+}
+
+export const runUrl = (dashboardUrl: string, runId: string) => `${dashboardUrl}/runs/${encodeURIComponent(runId)}`;
+
+const runLabel = (run: WeeklySummary["topRuns"][number]) => `$${run.costUsd.toFixed(2)} ${run.model ?? "unknown model"}, ${run.status}, run ${run.runId}`;
 
 /** The last 7 days ending at `now`, set against the 7 days before. */
 export function buildWeeklySummary(runs: Run[], now: number): WeeklySummary {
@@ -81,7 +97,7 @@ export function buildWeeklySummary(runs: Run[], now: number): WeeklySummary {
     models.set(key, entry);
   }
   const topModels = [...models.entries()].map(([model, value]) => ({ model, runs: value.runs, costUsd: Math.round(value.costUsd * 100) / 100 })).sort((a, b) => b.costUsd - a.costUsd).slice(0, 3);
-  return { from, to: now, current: totals(runs, from, now), previous: totals(runs, from - 7 * DAY, from), topModels };
+  return { from, to: now, current: totals(runs, from, now), previous: totals(runs, from - 7 * DAY, from), topModels, topRuns: costliestRuns(runs, from, now) };
 }
 
 function change(now: number, before: number) {
@@ -114,10 +130,17 @@ export function summaryLines(projectName: string, summary: WeeklySummary, budget
 
 export function renderSummaryEmail(projectName: string, summary: WeeklySummary, budgets: BudgetLine[], dashboardUrl: string) {
   const { title, lines } = summaryLines(projectName, summary, budgets);
+  const topText = summary.topRuns.length ? `\n\nCostliest runs:\n${summary.topRuns.map((run) => `${runLabel(run)}\n${runUrl(dashboardUrl, run.runId)}`).join("\n")}` : "";
+  const topHtml = summary.topRuns.length ? `<h3 style="margin:16px 0 4px;font-size:14px">Costliest runs</h3><ol style="padding-left:18px;line-height:1.7">${summary.topRuns.map((run) => `<li><a href="${escapeHtml(runUrl(dashboardUrl, run.runId))}">${escapeHtml(runLabel(run))}</a></li>`).join("")}</ol>` : "";
   const quiet = summary.current.runs === 0 ? "\nNo runs came in this week. If that's unexpected, check that your app is still sending traces." : "";
   return {
     subject: `Your Uncoil week: ${title}`,
-    text: `${title}\n\n${lines.join("\n")}${quiet}\n\nSee the details: ${dashboardUrl}\n\nYou get this every Monday. Turn it off any time from Alerts in your dashboard.`,
-    html: `<div style="font-family:Arial,sans-serif;max-width:520px"><h2 style="margin:0 0 12px">${escapeHtml(title)}</h2><ul style="padding-left:18px;line-height:1.7">${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>${quiet ? `<p>${escapeHtml(quiet.trim())}</p>` : ""}<p><a href="${escapeHtml(dashboardUrl)}">See the details</a></p><p style="color:#666;font-size:12px">You get this every Monday. Turn it off any time from Alerts in your dashboard.</p></div>`,
+    text: `${title}\n\n${lines.join("\n")}${topText}${quiet}\n\nSee the details: ${dashboardUrl}\n\nYou get this every Monday. Turn it off any time from Alerts in your dashboard.`,
+    html: `<div style="font-family:Arial,sans-serif;max-width:520px"><h2 style="margin:0 0 12px">${escapeHtml(title)}</h2><ul style="padding-left:18px;line-height:1.7">${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>${topHtml}${quiet ? `<p>${escapeHtml(quiet.trim())}</p>` : ""}<p><a href="${escapeHtml(dashboardUrl)}">See the details</a></p><p style="color:#666;font-size:12px">You get this every Monday. Turn it off any time from Alerts in your dashboard.</p></div>`,
   };
+}
+
+/** Slack lines for the costliest runs, each linking to its trace. */
+export function costliestRunSlackLines(summary: WeeklySummary, dashboardUrl: string) {
+  return summary.topRuns.map((run) => `<${runUrl(dashboardUrl, run.runId)}|${runLabel(run).replace(/[<>&|]/g, "")}>`);
 }

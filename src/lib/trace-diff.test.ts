@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignSteps, bundleErrors, errorSignature, pickWinners, totals, type DiffSpan, type GroupRow } from "./trace-diff";
+import { alignSteps, bundleErrors, describeDivergence, pathLine, errorSignature, pickWinners, totals, type DiffSpan, type GroupRow } from "./trace-diff";
 
 let n = 0;
 const span = (spanType: string, name: string, extra: Partial<DiffSpan> = {}): DiffSpan => ({
@@ -52,5 +52,29 @@ describe("totals and winners", () => {
     const row = (key: string, runs: number, failedRuns: number, avgCostUsd: number): GroupRow => ({ key, runs, failedRuns, avgCostUsd, p50DurationMs: 1, p95DurationMs: 2, avgSteps: 3 });
     expect(pickWinners([row("a", 50, 10, 0.5), row("b", 40, 2, 0.9), row("tiny", 2, 0, 0.01)])).toMatchObject({ cheapest: "a", mostReliable: "b" });
     expect(pickWinners([row("a", 50, 10, 0.5)]).cheapest).toBeNull();
+  });
+});
+
+describe("pathLine", () => {
+  it("joins step names in time order and collapses repeats", () => {
+    expect(pathLine([span("llm", "plan"), span("tool", "fetch"), span("tool", "fetch"), span("tool", "fetch"), span("llm", "answer")])).toBe("plan > fetch ×3 > answer");
+  });
+  it("is empty for a run with no steps", () => {
+    expect(pathLine([])).toBe("");
+  });
+});
+
+describe("describeDivergence", () => {
+  it("names the first step where the runs part ways", () => {
+    const left = [span("llm", "plan"), span("tool", "search"), span("llm", "answer")];
+    const right = [span("llm", "plan"), span("tool", "fetch"), span("llm", "answer")];
+    expect(describeDivergence(alignSteps(left, right))).toEqual({ step: 2, a: "search", b: "fetch" });
+  });
+  it("reports a step missing on one side and a failure on a matched step", () => {
+    expect(describeDivergence(alignSteps([span("llm", "plan")], [span("llm", "plan"), span("tool", "retry")]))).toEqual({ step: 2, a: null, b: "retry" });
+    expect(describeDivergence(alignSteps([span("tool", "db", { errorType: "Timeout" })], [span("tool", "db")]))).toEqual({ step: 1, a: "db (failed)", b: "db" });
+  });
+  it("is null when every step matches", () => {
+    expect(describeDivergence(alignSteps([span("llm", "plan")], [span("llm", "plan")]))).toBeNull();
   });
 });

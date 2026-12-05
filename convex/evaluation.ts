@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { checkValue } from "./scoreConfigRules";
 
 function getOrgId(identity: unknown) {
@@ -14,9 +15,7 @@ function canAccess(project: Doc<"projects">, identity: { subject: string; tokenI
 function canAccessDataset(dataset: Doc<"datasets">, identity: { subject: string }) {
   return dataset.access !== "restricted" || dataset.createdBy === identity.subject || Boolean(dataset.allowedUserIds?.includes(identity.subject));
 }
-// Convex's generated context types are intentionally shared across legacy and current functions.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function requireProject(ctx: any, projectId: any) {
+async function requireProject(ctx: QueryCtx | MutationCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Unauthorized");
   const project = await ctx.db.get(projectId);
@@ -221,6 +220,31 @@ export const myFeedback = query({
         .take(50);
       const mine = scores.find((score) => score.name === FEEDBACK_SCORE && !score.spanId && score.createdBy === identity.subject && typeof score.value === "boolean");
       if (mine) result[traceId] = mine.value as boolean;
+    }
+    return result;
+  },
+});
+
+/** Everyone's thumbs up and down for each of the given traces, for rolling feedback up to a session. */
+export const feedbackCounts = query({
+  args: { projectId: v.id("projects"), traceIds: v.array(v.string()) },
+  handler: async (ctx, { projectId, traceIds }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return {};
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccess(project, identity)) return {};
+    const result: Record<string, { up: number; down: number }> = {};
+    for (const traceId of traceIds.slice(0, MAX_FEEDBACK_TRACES)) {
+      const scores = await ctx.db
+        .query("scores")
+        .withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", projectId).eq("traceId", traceId))
+        .take(200);
+      const counts = { up: 0, down: 0 };
+      for (const score of scores) {
+        if (score.name !== FEEDBACK_SCORE || score.spanId || typeof score.value !== "boolean") continue;
+        if (score.value) counts.up += 1; else counts.down += 1;
+      }
+      result[traceId] = counts;
     }
     return result;
   },

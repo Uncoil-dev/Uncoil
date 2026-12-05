@@ -4,6 +4,7 @@ import {
   DEFAULT_COLUMNS,
   GROUPS,
   META_PREFIX,
+  columnCount,
   columnLabel,
   extraIdsFor,
   isKnownColumn,
@@ -150,5 +151,20 @@ describe("column definitions", () => {
       expect(COLUMN_DEFS.find((column) => column.id === id)?.extra).toBeFalsy();
     }
     expect(orderColumns(DEFAULT_COLUMNS)).toEqual(DEFAULT_COLUMNS);
+  });
+});
+
+describe("Columns button count", () => {
+  test("counts built-in columns plus chosen metadata columns only, so it is the same with the panel open or closed", () => {
+    expect(columnCount(DEFAULT_COLUMNS)).toEqual({ shown: DEFAULT_COLUMNS.length, total: COLUMN_DEFS.length });
+    const withMeta = [...DEFAULT_COLUMNS, metaColumn("customer"), metaColumn("region")];
+    expect(columnCount(withMeta)).toEqual({ shown: DEFAULT_COLUMNS.length + 2, total: COLUMN_DEFS.length + 2 });
+  });
+
+  test("after a reset the count matches the defaults again and never exceeds the total", () => {
+    const everything = [...COLUMN_DEFS.map((column) => column.id), metaColumn("a")];
+    const all = columnCount(everything);
+    expect(all.shown).toBeLessThanOrEqual(all.total);
+    expect(columnCount([...DEFAULT_COLUMNS])).toEqual(columnCount(DEFAULT_COLUMNS));
   });
 });

@@ -61,7 +61,7 @@ export function TraceStage({ p, active }: StageProps) {
           ) : active === 1 ? (
             <div>
               <Chip hot>first error</Chip>
-              <pre className="mt-3 overflow-x-auto font-mono text-[11px] leading-5">{`tool.search  →  timeout after 1,200ms\n{ "query": "refund policy 2024", "retries": 1 }`}</pre>
+              <pre tabIndex={0} aria-label="Code sample" className="mt-3 overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#090909] font-mono text-[11px] leading-5">{`tool.search  →  timeout after 1,200ms\n{ "query": "refund policy 2024", "retries": 1 }`}</pre>
             </div>
           ) : (
             <div>
@@ -110,7 +110,7 @@ export function CostStage({ p, active }: StageProps) {
         ) : (
           <div className="border border-black p-5">
             <Chip hot>run_8f2c · $0.41</Chip>
-            <pre className="mt-4 overflow-x-auto font-mono text-[11px] leading-6">{`llm.plan         $0.02\ntool.search  x6   $0.00  ← same query\nllm.answer       $0.39  ← 31k tokens in`}</pre>
+            <pre tabIndex={0} aria-label="Code sample" className="mt-4 overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#090909] font-mono text-[11px] leading-6">{`llm.plan         $0.02\ntool.search  x6   $0.00  ← same query\nllm.answer       $0.39  ← 31k tokens in`}</pre>
             <p className="mt-3 text-sm text-black/65">Six identical searches fed one oversized prompt. Duplicated work, not necessary work.</p>
           </div>
         )}
@@ -141,7 +141,7 @@ export function ToolStage({ p, active, count }: StageProps) {
           </Chip>
         ))}
       </div>
-      <pre className="min-h-[190px] overflow-x-auto bg-[#090909] p-5 font-mono text-[12px] leading-6 text-[#eceae3]">
+      <pre tabIndex={0} aria-label="Code sample" className="min-h-[190px] overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d] bg-[#090909] p-5 font-mono text-[12px] leading-6 text-[#eceae3]">
         {shown}
         <span className="ml-0.5 inline-block h-4 w-2 animate-pulse bg-[#f4d44d] align-middle" />
       </pre>

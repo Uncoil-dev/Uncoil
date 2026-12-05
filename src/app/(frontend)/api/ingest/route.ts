@@ -25,15 +25,27 @@ const WRONG_KEY_PREFIX_MESSAGE = "Invalid API key. Uncoil keys start with 'uncoi
 const EMPTY_BODY_MESSAGE = "Empty request body. Send one span as a JSON object, with 'Content-Type: application/json'.";
 const INVALID_JSON_MESSAGE = "Invalid JSON body. The request body must be valid JSON; check for trailing commas or truncated content.";
 
+function payloadTooLargeResponse() {
+  return Response.json({ error: PAYLOAD_TOO_LARGE_MESSAGE, code: "payload_too_large", maxBytes: MAX_BODY_BYTES }, { status: 413 });
+}
+
 function jsonString(value: unknown) {
   if (value === undefined || value === null) return "";
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+function rateLimitHeaders(limit: number, quota: { remaining: number; retryAfterSeconds: number }) {
+  return {
+    "X-RateLimit-Limit": String(limit),
+    "X-RateLimit-Remaining": String(quota.remaining),
+    "X-RateLimit-Reset": String(quota.retryAfterSeconds),
+  };
+}
+
 export async function POST(request: NextRequest) {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
   if (contentLength > MAX_BODY_BYTES) {
-    return Response.json({ error: PAYLOAD_TOO_LARGE_MESSAGE }, { status: 413 });
+    return payloadTooLargeResponse();
   }
 
   const authHeader = request.headers.get("authorization");
@@ -54,7 +66,7 @@ export async function POST(request: NextRequest) {
     const rawBody = await request.text();
     bodyBytes = new TextEncoder().encode(rawBody).byteLength;
     if (bodyBytes > MAX_BODY_BYTES) {
-      return Response.json({ error: PAYLOAD_TOO_LARGE_MESSAGE }, { status: 413 });
+      return payloadTooLargeResponse();
     }
     if (rawBody.trim() === "") {
       return Response.json({ error: EMPTY_BODY_MESSAGE }, { status: 422 });
@@ -111,7 +123,7 @@ export async function POST(request: NextRequest) {
     await recordRateLimitStrike(project, hashApiKey(apiKey));
     return Response.json(
       { error: `Ingestion rate limit exceeded. Wait ${quota.retryAfterSeconds} seconds before retrying, and batch or sample spans to stay under your plan limit.`, code: "rate_limit_exceeded", retryAfterSeconds: quota.retryAfterSeconds },
-      { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds), "X-RateLimit-Remaining": "0" } },
+      { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds), ...rateLimitHeaders(ingestLimit, { ...quota, remaining: 0 }) } },
     );
   }
 
@@ -269,6 +281,6 @@ export async function POST(request: NextRequest) {
 
   return Response.json(
     { ok: true, spanId: payload.spanId },
-    { status: 202, headers: { "X-RateLimit-Remaining": String(quota.remaining) } },
+    { status: 202, headers: rateLimitHeaders(ingestLimit, quota) },
   );
 }

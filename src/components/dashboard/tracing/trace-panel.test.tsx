@@ -26,6 +26,10 @@ describe("TracePanel navigation", () => {
     expect(panel({})).toContain('aria-label="Copy trace as JSON"');
   });
 
+  it("names the JSON Lines download button", () => {
+    expect(panel({})).toContain('aria-label="Download trace as JSON Lines"');
+  });
+
   it("opens a demo trace without asking the database about share links", () => {
     // The demo project id is not a database id, so the share-link query rejects it and the page errors.
     useQuery.mockImplementation(() => { throw new Error("ArgumentValidationError: Value does not match validator"); });

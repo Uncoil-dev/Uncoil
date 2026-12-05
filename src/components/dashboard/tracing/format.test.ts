@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   chatMessages,
   compactNumber,
+  costShareLabel,
   contentNotRecorded,
   downloadBody,
   firstProblemSpan,
@@ -306,6 +307,14 @@ test("firstProblemSpan: finds the earliest step with an error or an error-shaped
   assert.equal(firstProblemSpan([span("t", "2026-01-01 10:00:00", { output: "plain text" })]), null);
   assert.equal(firstProblemSpan([span("l", "2026-01-01 10:00:00", { spanType: "llm", output: "" })]), null);
   assert.equal(firstProblemSpan([span("w", "2026-01-01 10:00:00", { output: "", metadata: '{"contentRecorded":false}' })]), null);
+});
+
+test("costShareLabel shows a step's share of run cost and stays empty without costs", () => {
+  assert.equal(costShareLabel(0.62, 1), "62%");
+  assert.equal(costShareLabel(0.001, 1), "<1%");
+  assert.equal(costShareLabel(2, 1), "100%");
+  assert.equal(costShareLabel(0, 1), "");
+  assert.equal(costShareLabel(0.5, 0), "");
 });
 
 test("isMalformedJson flags truncated JSON arguments only", () => {

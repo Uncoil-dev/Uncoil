@@ -11,6 +11,7 @@ import {
   isMalformedJson,
   traceJson,
   emptyTracesState,
+  finishReason,
   listPaging,
   formatCost,
   formatDuration,
@@ -300,6 +301,16 @@ test("costOutlier: needs 10 priced peers, flags at 3x the median, never flags ch
   assert.equal(costOutlier(0.1, peers), null);
   assert.equal(costOutlier(4, peers.slice(1)), null);
   assert.equal(costOutlier(0, peers), null);
+});
+
+test("finishReason reads the SDK key and the OTLP array-as-JSON-string form", () => {
+  assert.deepEqual(finishReason('{"finishReason":"stop"}'), { reason: "stop", cutOff: false });
+  assert.deepEqual(finishReason({ finishReason: "max_tokens" }), { reason: "max_tokens", cutOff: true });
+  assert.deepEqual(finishReason('{"gen_ai.response.finish_reasons":"[{\\"stringValue\\":\\"length\\"}]"}'), { reason: "length", cutOff: true });
+  assert.deepEqual(finishReason('{"gen_ai.response.finish_reasons":["tool_calls"]}'), { reason: "tool_calls", cutOff: false });
+  assert.equal(finishReason('{"finishReason":""}'), null);
+  assert.equal(finishReason("not json"), null);
+  assert.equal(finishReason(null), null);
 });
 
 test("costShareLabel shows a step's share of run cost and stays empty without costs", () => {

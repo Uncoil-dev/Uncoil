@@ -291,6 +291,11 @@ const uncoil = new UncoilClient({
 });
 ```
 
+### See why traces are missing
+
+Set `UNCOIL_DEBUG=1` (or pass `debug: true`) to print one `Uncoil debug:` line for each span that is sent, dropped by sampling or a full queue, and each HTTP status the ingest endpoint returns. Span content is never printed. `debug: false` overrides the variable.
+
+### Keep message content out
 ### Turn tracing off
 
 Set `UNCOIL_DISABLED=1` (also `true`, `yes` or `on`, any case) in staging, unit tests or CI to make the client a no-op. Your code still runs, but nothing is sent to Uncoil and no warnings are printed, even without an API key. Any other value, or no value, leaves tracing on.

@@ -3,9 +3,12 @@ import { privateJson } from "@/lib/private-json";
 import { reportHandledError } from "@/lib/crash-report";
 import { projectForApiKeyRequest } from "@/lib/api-key-auth";
 import { toRunSummary } from "@/lib/run-summary";
+import { decodeCursor, encodeCursor } from "./cursor";
 import { listTraces } from "@/lib/tinybird";
 
 const STATUSES = { any: "all", failed: "error", succeeded: "healthy" } as const;
+
+const PAGE_SIZE = 20;
 
 function intParam(value: string | null, fallback: number, min: number, max: number) {
   if (value === null) return fallback;
@@ -34,32 +37,39 @@ export async function GET(request: Request) {
   const minCostUsd = numberParam(search.get("minCostUsd"));
   const minDurationMs = numberParam(search.get("minDurationMs"));
   const model = search.get("model")?.trim().slice(0, 200);
-  if (!(status in STATUSES) || limit === null || sinceMinutes === null || minCostUsd === null || minDurationMs === null) {
+  const cursorParam = search.get("cursor");
+  const cursor = cursorParam === null ? undefined : decodeCursor(cursorParam);
+  if (!(status in STATUSES) || limit === null || sinceMinutes === null || minCostUsd === null || minDurationMs === null || cursor === null) {
     return privateJson(
-      { error: "Invalid query. status: any|failed|succeeded, limit: 1-20, sinceMinutes: 1-10080, minCostUsd: number >= 0, minDurationMs: number >= 0, model: text." },
+      { error: "Invalid query. status: any|failed|succeeded, limit: 1-20, sinceMinutes: 1-10080, minCostUsd: number >= 0, minDurationMs: number >= 0, model: text, cursor: value from next_cursor." },
       { status: 400 },
     );
   }
 
-  const toMs = Date.now();
+  const toMs = cursor?.toMs ?? Date.now();
+  const fromMs = cursor?.fromMs ?? toMs - sinceMinutes * 60_000;
+  const offset = cursor?.offset ?? 0;
   try {
-    const { rows } = await listTraces(
-      auth.projectId,
-      {
-        fromMs: toMs - sinceMinutes * 60_000,
-        toMs,
-        status: STATUSES[status as keyof typeof STATUSES],
-        facets: agentName || model ? { ...(agentName ? { traceName: [agentName] } : {}), ...(model ? { modelId: [model] } : {}) } : undefined,
-        minCostUsd,
-        minLatencyMs: minDurationMs,
-        sort: "startedAt",
-        direction: "desc",
-        pageSize: Math.max(limit, 10),
-      },
-      { extras: ["firstErrorMessage"] },
-    );
-    const runs = rows.slice(0, limit).map((row) => toRunSummary(row, auth.redactionRules));
-    return privateJson({ runs });
+    const filters = {
+      fromMs,
+      toMs,
+      status: STATUSES[status as keyof typeof STATUSES],
+      facets: agentName || model ? { ...(agentName ? { traceName: [agentName] } : {}), ...(model ? { modelId: [model] } : {}) } : undefined,
+      minCostUsd,
+      minLatencyMs: minDurationMs,
+      sort: "startedAt",
+      direction: "desc",
+      pageSize: PAGE_SIZE,
+    } as const;
+    // Fixed-size pages keep offsets stable between requests; a window that straddles two pages reads both.
+    const firstPage = Math.floor(offset / PAGE_SIZE);
+    const pages = offset % PAGE_SIZE + limit > PAGE_SIZE ? [firstPage, firstPage + 1] : [firstPage];
+    const results = await Promise.all(pages.map((page) => listTraces(auth.projectId, { ...filters, page }, { extras: ["firstErrorMessage"] })));
+    const rows = results.flatMap((result) => result.rows).slice(offset % PAGE_SIZE, offset % PAGE_SIZE + limit);
+    const total = results[0]?.total ?? 0;
+    const nextOffset = offset + rows.length;
+    const runs = rows.map((row) => toRunSummary(row, auth.redactionRules));
+    return privateJson({ runs, next_cursor: rows.length > 0 && nextOffset < total ? encodeCursor({ offset: nextOffset, fromMs, toMs }) : null });
   } catch (error) {
     await reportHandledError("GET /api/v1/runs", error);
     return privateJson({ error: "Run data is temporarily unavailable. Try again in a moment." }, { status: 503 });

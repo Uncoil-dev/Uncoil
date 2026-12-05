@@ -41,6 +41,8 @@ export interface UncoilConfig {
   failureLinks?: boolean;
   /** Send prompts, outputs, tool data, error messages and feedback text. Defaults to true unless UNCOIL_CAPTURE_CONTENT is false, 0, no or off. */
   captureContent?: boolean;
+  /** Print one line for each span sent, dropped or rejected, with HTTP status codes. Defaults to true when UNCOIL_DEBUG is 1, true, yes or on. */
+  debug?: boolean;
   /** Send pending spans when a Node.js process runs out of work to do. On by default; set to false to manage it with flush() yourself. */
   flushOnExit?: boolean;
   /** Turn the client into a no-op: nothing is sent, no warnings are printed, your code runs as usual. Defaults to true unless UNCOIL_DISABLED is true, 1, yes or on. */
@@ -448,6 +450,7 @@ export class UncoilClient {
   private warned = new Set<string>();
   private failureLinks: boolean;
   private captureContent: boolean;
+  private debug: boolean;
   private pending = new Set<Promise<unknown>>();
 
   constructor(config: UncoilConfig = {}) {
@@ -459,6 +462,7 @@ export class UncoilClient {
     this.onError = config.onError;
     if (config.flushOnExit !== false) installExitFlush();
     this.captureContent = resolveCaptureContent(config.captureContent);
+    this.debug = config.debug ?? /^(1|true|yes|on)$/i.test((readEnv('UNCOIL_DEBUG') ?? '').trim());
     if (config.sampleRate !== undefined && !(typeof config.sampleRate === "number" && Number.isFinite(config.sampleRate) && config.sampleRate >= 0 && config.sampleRate <= 1)) {
       throw new UncoilError("bad_sample_rate", `sampleRate must be a number from 0 to 1, but got ${String(config.sampleRate)}.`, "Use 1 to record every run, 0.1 to record about one in ten.");
     }
@@ -509,6 +513,11 @@ export class UncoilClient {
   private clean(value: unknown) {
     const text = payload(value);
     return this.redactor && text ? this.redactor(text) : text;
+  }
+
+  /** One line to the console when `debug` is on; never prints span content. */
+  private log(message: string) {
+    if (this.debug) console.debug(`Uncoil debug: ${message}`);
   }
 
   /** Tell the app about a problem once per kind: through `onError` if given, otherwise as a console warning. */
@@ -578,11 +587,11 @@ export class UncoilClient {
 
   async ingest(data: SpanData) {
     if (!this.apiKey) return;
-    if (Date.now() < this.ingestPausedUntil) return;
+    if (Date.now() < this.ingestPausedUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": sends are paused after a 429`); return; }
 
     const context = stepContext.getStore();
     const spanId = data.spanId || createId();
-    if (this.sampledOut(data.runId || currentRunId(), data)) return;
+    if (this.sampledOut(data.runId || currentRunId(), data)) { this.log(`dropped span "${data.toolName ?? data.spanType}": run not kept by sampling (sampleRate ${this.sampleRate})`); return; }
     // A span recorded under another run id never hangs from the active step, so the tree does not link across runs.
     const sameRun = !data.runId || data.runId === context?.runId;
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
@@ -607,10 +616,12 @@ export class UncoilClient {
     const span = this.captureContent ? built : stripSpanContent(built);
 
     if (this.pending.size >= MAX_IN_FLIGHT_SPANS) {
+      this.log(`dropped span "${span.toolName ?? span.spanType}": ${this.pending.size} sends already in flight`);
       this.report(new UncoilError("queue_full", `${MAX_IN_FLIGHT_SPANS} spans are still waiting to be sent to Uncoil.`, "Uncoil is slow or unreachable, so new spans are dropped until sends finish. Your app keeps running."));
       return;
     }
 
+    this.log(`sending span "${span.toolName ?? span.spanType}" to ${this.ingestUrl} (${this.pending.size} in flight)`);
     try {
       const doFetch = () => fetch(this.ingestUrl, {
         method: 'POST',
@@ -633,6 +644,7 @@ export class UncoilClient {
           await sleep(retryAfterMs(response.headers.get("Retry-After")));
           response = await doFetch();
         }
+        this.log(`ingest responded with status ${response.status}`);
         return this.checkIngestResponse(response);
       }).catch((err) => this.report(new UncoilError("network", `Could not reach Uncoil (${err?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped.")));
       this.pending.add(send);

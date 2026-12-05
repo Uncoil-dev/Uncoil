@@ -4,8 +4,10 @@ import test from "node:test";
 import {
   chatMessages,
   compactNumber,
+  costShareLabel,
   contentNotRecorded,
   downloadBody,
+  isMalformedJson,
   traceJson,
   emptyTracesState,
   listPaging,
@@ -297,6 +299,23 @@ test("detectPersonalData flags emails and Luhn-valid card numbers only", () => {
   assert.deepEqual(detectPersonalData("[REDACTED_EMAIL] and [REDACTED_CARD]"), []);
   assert.deepEqual(detectPersonalData(""), []);
   assert.deepEqual(detectPersonalData(undefined), []);
+});
+
+test("costShareLabel shows a step's share of run cost and stays empty without costs", () => {
+  assert.equal(costShareLabel(0.62, 1), "62%");
+  assert.equal(costShareLabel(0.001, 1), "<1%");
+  assert.equal(costShareLabel(2, 1), "100%");
+  assert.equal(costShareLabel(0, 1), "");
+  assert.equal(costShareLabel(0.5, 0), "");
+});
+
+test("isMalformedJson flags truncated JSON arguments only", () => {
+  assert.equal(isMalformedJson('{"city": "Par'), true);
+  assert.equal(isMalformedJson('[1, 2,'), true);
+  assert.equal(isMalformedJson('{"city": "Paris"}'), false);
+  assert.equal(isMalformedJson("plain text"), false);
+  assert.equal(isMalformedJson(""), false);
+  assert.equal(isMalformedJson(undefined), false);
 });
 
 test("error rate is a share of calls and never exceeds 100%", () => {

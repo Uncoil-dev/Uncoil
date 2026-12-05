@@ -14,6 +14,16 @@ import { cn } from "@/lib/utils";
 import { useState } from "react";
 import { DashboardEmptyState } from "./dashboard-primitives";
 
+/** Runs one alert change and returns a message for the user when it fails, so a rejected mutation is never silent. */
+export async function runAlertAction(action: () => Promise<unknown>, failure: string): Promise<string | null> {
+  try {
+    await action();
+    return null;
+  } catch {
+    return `${failure} Check your connection and try again.`;
+  }
+}
+
 interface AlertsListProps {
   projectId: string;
 }
@@ -30,6 +40,8 @@ export function AlertsList({ projectId }: AlertsListProps) {
   const markAllRead = useMutation(api.alerts.markAllRead);
   const markRead = useMutation(api.alerts.markRead);
   const updateState = useMutation(api.alerts.updateState);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const act = async (action: () => Promise<unknown>, failure: string) => setActionError(await runAlertAction(action, failure));
 
   if (alerts === undefined) {
     return (
@@ -62,8 +74,9 @@ export function AlertsList({ projectId }: AlertsListProps) {
             <button key={value} type="button" aria-pressed={filter === value} onClick={() => { setFilter(value); const params = new URLSearchParams(searchParams.toString()); if (value === "all") params.delete("view"); else params.set("view", value); router.replace(`${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`, { scroll: false }); }} className={cn("border px-3 py-2 font-mono text-[10px] uppercase tracking-widest focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black", filter === value ? "border-black bg-black text-white" : "border-black/15 text-black/55 hover:border-black/30 hover:text-black")}>{value}</button>
           ))}
         </div>
-        <button type="button" onClick={() => void markAllRead({ projectId: projectId as Id<"projects"> })} disabled={!alerts.some((alert) => !alert.readAt)} className="border border-black/15 px-3 py-2 font-mono text-[10px] uppercase tracking-widest text-black/55 hover:border-black hover:text-black disabled:cursor-not-allowed disabled:opacity-40">Mark all read</button>
+        <button type="button" onClick={() => void act(() => markAllRead({ projectId: projectId as Id<"projects"> }), "Could not mark alerts as read.")} disabled={!alerts.some((alert) => !alert.readAt)} className="border border-black/15 px-3 py-2 font-mono text-[10px] uppercase tracking-widest text-black/55 hover:border-black hover:text-black disabled:cursor-not-allowed disabled:opacity-40">Mark all read</button>
       </div>
+      {actionError ? <p role="alert" className="border border-red-600/40 p-3 font-mono text-[11px] text-red-600">{actionError}</p> : null}
       {visibleAlerts.length === 0 ? <DashboardEmptyState title={`No ${filter} alerts`} description={filter === "all" ? "Alert rules will appear here when a run crosses a configured threshold." : `There are no ${filter} alerts in this project.`} /> : groupedAlerts.map(({ alert, count }) => (
         <div 
           key={alert._id} 
@@ -106,11 +119,11 @@ export function AlertsList({ projectId }: AlertsListProps) {
           </div>
           
           <div className="flex shrink-0 flex-col items-end gap-2">
-            <Link href={`/dashboard/${projectId}/runs/${alert.runId}`} onClick={() => { if (!alert.readAt) void markRead({ alertId: alert._id }); }} className="flex items-center gap-2 text-[10px] uppercase tracking-widest text-black/55 transition-colors hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black">Inspect Run <ArrowRight className="size-3" /></Link>
+            <Link href={`/dashboard/${projectId}/runs/${alert.runId}`} onClick={() => { if (!alert.readAt) void act(() => markRead({ alertId: alert._id }), "Could not mark the alert as read."); }} className="flex items-center gap-2 text-[10px] uppercase tracking-widest text-black/55 transition-colors hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black">Inspect Run <ArrowRight className="size-3" /></Link>
             <div className="flex gap-1">
-              {(alert.state ?? "active") === "active" ? <button type="button" aria-label={`Resolve alert ${alert.message}`} onClick={() => { if (window.confirm("Resolve this alert? You can reopen it later.")) void updateState({ alertId: alert._id, state: "resolved" }); }} className="border border-black/15 p-1.5 text-black/55 hover:border-black hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black"><Check className="size-3" /></button> : null}
-              {(alert.state ?? "active") === "active" ? <button type="button" aria-label={`Mute alert ${alert.message}`} onClick={() => { if (window.confirm("Mute this alert? You can reopen it later from the muted tab.")) void updateState({ alertId: alert._id, state: "muted" }); }} className="border border-black/15 p-1.5 text-black/55 hover:border-black hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black"><VolumeX className="size-3" /></button> : null}
-              {(alert.state ?? "active") !== "active" ? <button type="button" aria-label={`Reopen alert ${alert.message}`} onClick={() => void updateState({ alertId: alert._id, state: "active" })} className="border border-black/15 px-2 py-1 font-mono text-[9px] uppercase text-black/55 hover:border-black hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black">Reopen</button> : null}
+              {(alert.state ?? "active") === "active" ? <button type="button" aria-label={`Resolve alert ${alert.message}`} onClick={() => { if (window.confirm("Resolve this alert? You can reopen it later.")) void act(() => updateState({ alertId: alert._id, state: "resolved" }), "Could not resolve the alert."); }} className="border border-black/15 p-1.5 text-black/55 hover:border-black hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black"><Check className="size-3" /></button> : null}
+              {(alert.state ?? "active") === "active" ? <button type="button" aria-label={`Mute alert ${alert.message}`} onClick={() => { if (window.confirm("Mute this alert? You can reopen it later from the muted tab.")) void act(() => updateState({ alertId: alert._id, state: "muted" }), "Could not mute the alert."); }} className="border border-black/15 p-1.5 text-black/55 hover:border-black hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black"><VolumeX className="size-3" /></button> : null}
+              {(alert.state ?? "active") !== "active" ? <button type="button" aria-label={`Reopen alert ${alert.message}`} onClick={() => void act(() => updateState({ alertId: alert._id, state: "active" }), "Could not reopen the alert.")} className="border border-black/15 px-2 py-1 font-mono text-[9px] uppercase text-black/55 hover:border-black hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black">Reopen</button> : null}
             </div>
           </div>
         </div>

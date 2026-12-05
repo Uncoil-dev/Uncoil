@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { detectProject, formatProject } from "../src/init/detect";
+import { readFileSync } from "node:fs";
+import { detectProject, formatProject, type ProjectInfo } from "../src/init/detect";
+import { writeStarter } from "../src/init/write";
 
 const dirs: string[] = [];
 function project(files: Record<string, string | object>) {
@@ -64,5 +66,43 @@ describe("init project detection", () => {
     expect(detectProject(empty)).toMatchObject({ ok: false, message: expect.stringContaining("No package.json") });
     expect(readdirSync(empty)).toEqual([]);
     expect(detectProject(project({ "package.json": "{nope" }))).toMatchObject({ ok: false, message: "package.json is not valid JSON." });
+  });
+});
+
+describe("init --write", () => {
+  function detected(files: Record<string, string | object>) {
+    const dir = project(files);
+    const result = detectProject(dir);
+    if (!result.ok) throw new Error(result.message);
+    return { dir, info: result.project as ProjectInfo };
+  }
+
+  it("adds an empty key line and a starter next to the startup file, then does nothing the second time", () => {
+    const { dir, info } = detected({ "package.json": { dependencies: { next: "16.0.0" }, devDependencies: { typescript: "5" } }, "pnpm-lock.yaml": "", "src/app/page.tsx": "", ".env.local": "OTHER=1" });
+    const first = writeStarter(dir, info);
+    expect(first.written).toEqual([".env.local", "src/uncoil.ts"]);
+    expect(readFileSync(join(dir, ".env.local"), "utf8")).toBe("OTHER=1\nUNCOIL_API_KEY=\n");
+    expect(readFileSync(join(dir, "src/uncoil.ts"), "utf8")).toContain("new UncoilClient()");
+    expect(first.next[0]).toBe("pnpm add @uncoil.dev/sdk");
+    const second = writeStarter(dir, info);
+    expect(second.written).toEqual([]);
+    expect(readFileSync(join(dir, ".env.local"), "utf8")).toBe("OTHER=1\nUNCOIL_API_KEY=\n");
+  });
+
+  it("never overwrites an existing key or starter file", () => {
+    const { dir, info } = detected({ "package.json": { main: "index.js" }, "index.js": "", ".env.local": "UNCOIL_API_KEY=uncoil_sk_live_secret\n", "uncoil.js": "// mine" });
+    const result = writeStarter(dir, info);
+    expect(result.written).toEqual([]);
+    expect(readFileSync(join(dir, ".env.local"), "utf8")).toBe("UNCOIL_API_KEY=uncoil_sk_live_secret\n");
+    expect(readFileSync(join(dir, "uncoil.js"), "utf8")).toBe("// mine");
+    expect(JSON.stringify(result)).not.toContain("secret");
+  });
+
+  it("writes CommonJS for a plain JavaScript project without type module", () => {
+    const { dir, info } = detected({ "package.json": { main: "index.js" }, "index.js": "" });
+    writeStarter(dir, info);
+    const source = readFileSync(join(dir, "uncoil.js"), "utf8");
+    expect(source).toContain('require("@uncoil.dev/sdk")');
+    expect(source).toContain("module.exports");
   });
 });

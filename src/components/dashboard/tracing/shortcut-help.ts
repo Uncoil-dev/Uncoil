@@ -10,6 +10,8 @@ export const SHORTCUT_HELP: ShortcutHelpEntry[] = [
   { keys: ["/"], label: "Focus the search box", pages: ["tracing", "steps"] },
   { keys: ["j", "Down"], label: "Select the next trace", pages: ["tracing"] },
   { keys: ["k", "Up"], label: "Select the previous trace", pages: ["tracing"] },
+  { keys: ["j"], label: "Select the next step", pages: ["steps"] },
+  { keys: ["k"], label: "Select the previous step", pages: ["steps"] },
   { keys: ["Esc"], label: "Close the open trace", pages: ["tracing", "steps"] },
   { keys: ["?"], label: "Show this list", pages: ["tracing", "steps"] },
 ];

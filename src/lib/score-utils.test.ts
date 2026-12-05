@@ -48,7 +48,7 @@ test("parseScoreInput accepts what people type and explains what it cannot use",
   assert.equal(formatScoreValue(1 / 3), "0.333");
 });
 
-import { dailySeries, histogram, needsAttention, periodChange } from "./score-utils.ts";
+import { dailySeries, histogram, needsAttention, percentile, periodChange } from "./score-utils.ts";
 
 test("dailySeries gives one point per day with mean, true share or counts", () => {
   const rows = [row({ value: 0.2 }), row({ value: 0.4 }), row({ value: 1, createdAt: NOW - 2 * 86_400_000 })];
@@ -90,4 +90,13 @@ test("needsAttention picks false yes/no scores and the lowest numbers", () => {
 test("needsAttention shows at most two scores per name", () => {
   const rows = Array.from({ length: 5 }, (_, i) => row({ _id: `f${i}`, name: "ok", value: false, dataType: "boolean", createdAt: NOW - i }));
   assert.equal(needsAttention(rows, 6).length, 2);
+});
+
+test("percentile interpolates between ranked values and ignores input order", () => {
+  assert.equal(percentile([4, 1, 3, 2], 50), 2.5);
+  assert.equal(percentile([1, 2, 3, 4, 5], 90), 4.6);
+  assert.equal(percentile([7], 90), 7);
+  assert.equal(percentile([1, 9], 0), 1);
+  assert.equal(percentile([1, 9], 100), 9);
+  assert.equal(percentile([], 50), null);
 });

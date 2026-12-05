@@ -49,6 +49,9 @@ import {
   buildLaunchPlan,
   buildQualityTrendSeries,
   buildRunTrendSeries,
+  describeQualityTrend,
+  describeRunTrend,
+  describeSpendTrend,
   formatChartDay,
   spendDetail,
 } from "./overview-metrics";
@@ -560,7 +563,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
             </div>
             <Activity className="size-4 text-black/55" aria-hidden="true" />
           </div>
-          <div className="h-[250px] w-full">
+          <div role="img" aria-label={describeRunTrend(runTrend)} className="h-[250px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={runTrend}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.12)" vertical={false} />
@@ -616,7 +619,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
             </div>
             <CircleCheck className="size-4 text-black/55" aria-hidden="true" />
           </div>
-          <div className="h-[250px] w-full">
+          <div role="img" aria-label={describeQualityTrend(qualityTrend)} className="h-[250px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={qualityTrend}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.12)" vertical={false} />
@@ -664,7 +667,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
                 : `Saved run summaries, last ${range} day${range === 1 ? "" : "s"}`}
             </p>
           </div>
-          <div className="h-[250px] w-full">
+          <div role="img" aria-label={describeSpendTrend(dailyCosts)} className="h-[250px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={dailyCosts}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.12)" vertical={false} />

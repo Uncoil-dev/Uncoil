@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COLUMN_DEFS } from "./trace-columns";
-import { csvColumnLabel, csvColumnValue, traceCsv, type ExportTrace } from "./trace-csv";
+import { csvColumnLabel, csvColumnValue, traceCsv, traceJson, type ExportTrace } from "./trace-csv";
 const row: ExportTrace = { runId: "run-full-id", traceName: "test", startedAt: "2026-10-14 10:00:00", lastSeenAt: "2026-10-14 10:00:01", durationMs: 1234, totalCostUsd: 0.0000123456, spanCount: 3, errorCount: 1, inputTokens: 1001, outputTokens: 11, modelId: "model", endUserId: "u", sessionId: "s", environment: "production", release: "v1", tags: ["two words", "comma,tag"], inputPreview: '"input"', outputPreview: '"output"', llmCalls: 2, toolCalls: 1, slowestStepMs: 1000, avgStepMs: 400, ttftMs: 22, retries: 0, timeouts: 0, firstErrorType: "Timeout", firstErrorMessage: 'line, "quoted"\nnext', rootType: "agent", tools: "search", models: "model", feedback: "up", meta: { mode: "fast", formula: "=HYPERLINK(1)" } };
 describe("selected-column CSV", () => {
   it("exports only selected columns in the displayed order", () => {
@@ -34,5 +34,12 @@ describe("selected-column CSV", () => {
     const partial = { ...row, inputTokens: undefined, outputTokens: undefined } as unknown as ExportTrace;
     expect(csvColumnValue("tokens", partial)).toBe("");
     expect(csvColumnValue("tokens", { ...partial, inputTokens: 7 })).toBe(7);
+  });
+});
+describe("selected-column JSON", () => {
+  it("keeps column order, native types and real tag arrays", () => {
+    const [out] = JSON.parse(traceJson(["name", "steps", "tags", "meta:mode"], [row]));
+    expect(Object.keys(out)).toEqual(["name", "steps", "tags", "meta:mode"]);
+    expect(out).toEqual({ name: "test", steps: 3, tags: ["two words", "comma,tag"], "meta:mode": "fast" });
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   PAYLOAD_COLLAPSE_THRESHOLD,
   PAYLOAD_PREVIEW_CHARS,
+  isEmptyToolResult,
   isLargePayload,
   payloadPreview,
   payloadSizeLabel,
@@ -28,5 +29,14 @@ describe("collapsible payload helpers", () => {
     expect(payloadSizeLabel("abc")).toBe("3 B");
     expect(payloadSizeLabel("é".repeat(600))).toBe("1.2 KB");
     expect(payloadSizeLabel("x".repeat(1_258_291))).toBe("1.2 MB");
+  });
+
+  it("flags tool results that carry nothing", () => {
+    for (const empty of [undefined, null, "", "  ", "null", "[]", "{}", '""', "No results.", "[ ]", '"no results found"']) {
+      expect(isEmptyToolResult(empty)).toBe(true);
+    }
+    for (const full of ["0", "false", '{"a":1}', "[0]", "Not found: 404", "ok"]) {
+      expect(isEmptyToolResult(full)).toBe(false);
+    }
   });
 });

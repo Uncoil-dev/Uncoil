@@ -265,3 +265,41 @@ def test_async_generator_agent_keeps_its_trace_open_while_streaming(client):
     assert len(chunks) == 2
     assert {c["parentSpanId"] for c in chunks} == {spans[0]["spanId"]}
     assert {c["runId"] for c in chunks} == {spans[0]["runId"]}
+
+
+def test_max_steps_records_loop_aborted_and_fails_the_run(client):
+    ran = []
+
+    @uncoil.trace_agent(client=client, name="looper", max_steps=3)
+    def looper():
+        for i in range(10):
+            with uncoil.span("tick", type="tool", client=client):
+                ran.append(i)
+
+    with pytest.raises(uncoil.StepLimitError) as caught:
+        looper()
+
+    assert len(ran) == 3 and caught.value.max_steps == 3
+    spans = by_name(client.sent)
+    aborted, root = spans["loop_aborted"], spans["looper"]
+    assert aborted["spanType"] == "error" and aborted["parentSpanId"] == root["spanId"]
+    assert aborted["metadata"] == {"reason": "loop_aborted", "maxSteps": 3, "attemptedStep": "tick"}
+    assert root["spanType"] == "error" and root["errorType"] == "StepLimitError"
+
+
+def test_runs_under_the_limit_or_without_one_are_untouched(client):
+    @uncoil.trace_agent(client=client, name="few", max_steps=2)
+    def few():
+        for _ in range(2):
+            with uncoil.span("a", client=client):
+                pass
+
+    @uncoil.trace_agent(client=client, name="many")
+    def many():
+        for _ in range(20):
+            with uncoil.span("b", client=client):
+                pass
+
+    few()
+    many()
+    assert "loop_aborted" not in by_name(client.sent)

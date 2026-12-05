@@ -226,6 +226,31 @@ export const myFeedback = query({
   },
 });
 
+/** Everyone's thumbs up and down for each of the given traces, for rolling feedback up to a session. */
+export const feedbackCounts = query({
+  args: { projectId: v.id("projects"), traceIds: v.array(v.string()) },
+  handler: async (ctx, { projectId, traceIds }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return {};
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccess(project, identity)) return {};
+    const result: Record<string, { up: number; down: number }> = {};
+    for (const traceId of traceIds.slice(0, MAX_FEEDBACK_TRACES)) {
+      const scores = await ctx.db
+        .query("scores")
+        .withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", projectId).eq("traceId", traceId))
+        .take(200);
+      const counts = { up: 0, down: 0 };
+      for (const score of scores) {
+        if (score.name !== FEEDBACK_SCORE || score.spanId || typeof score.value !== "boolean") continue;
+        if (score.value) counts.up += 1; else counts.down += 1;
+      }
+      result[traceId] = counts;
+    }
+    return result;
+  },
+});
+
 /** One tap: save a yes/no score on a run. The value `null` removes the person's score again (undo). */
 export const setFeedback = mutation({
   args: { projectId: v.id("projects"), traceId: v.string(), value: v.union(v.boolean(), v.null()) },

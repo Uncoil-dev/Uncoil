@@ -20,12 +20,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ProjectSwitcher } from "@/components/dashboard/project-switcher";
 import { SidebarAccountMenu } from "@/components/dashboard/sidebar-account-menu";
+import { useFramed } from "@/components/dashboard/demo-cta";
 import { DashboardCommandMenu } from "@/components/dashboard/dashboard-command-menu";
 import { usePathname, useParams, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { IDEAS_BOARD_URL } from "@/lib/community";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
-import { observeLeaves, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
+import { lockedForVisitors, observeLeaves, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
 import { FinishSetupCard, PinButton, PinnedSection, recordRecent, useRecents, usePins, useSavedViews } from "@/components/dashboard/sidebar-extras";
 
 type Icon = React.ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -65,6 +66,8 @@ function titleCase(segment: string) {
 }
 
 const MARKETING_ORIGIN = process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev";
+/** Sidebar parts a demo visitor can see but not use. */
+const LOCKED = "opacity-40 grayscale select-none";
 
 function isActivePath(pathname: string, href: string, projectId: string, isPreview = false, currentSearch = "") {
   if (href.startsWith("http")) return false;
@@ -110,6 +113,8 @@ export function DashboardSidebar({
   const params = useParams();
   const projectId = projectIdOverride || (params?.projectId as string) || "";
   const isSynthetic = synthetic && pathname.startsWith("/playground");
+  const framed = useFramed();
+  const locked = (part: string) => lockedForVisitors({ demo: Boolean(demo), framed, part });
   const projectDashboardHref = isSynthetic ? "/dashboard" : demo ? DEMO_BASE_PATH : projectId ? `/dashboard/${projectId}` : "/dashboard";
   // Sessions only appear in the menu once the project has recorded one (or while you are already on that page).
   const [hasSessions, setHasSessions] = useState<boolean | null>(null);
@@ -374,7 +379,7 @@ export function DashboardSidebar({
       ) : null}
 
       <div className={cn("shrink-0 space-y-2 pb-2", showPanel ? "px-3" : "flex flex-col items-center")}>
-        <div className={cn(isSynthetic && "captured-sidebar-project")}>
+        <div inert={locked("project")} className={cn(isSynthetic && "captured-sidebar-project", locked("project") && LOCKED)}>
           <ProjectSwitcher isCollapsed={!showPanel} previewProjectName={previewProjectName} synthetic={isSynthetic || demo} />
         </div>
         <button
@@ -451,7 +456,7 @@ export function DashboardSidebar({
         {liveProject && showPanel ? <PinnedSection pins={pins} pathname={pathname} onToggle={togglePin} onNavClick={close} /> : null}
 
         {sections.map((section, index) => (
-          <div key={section.id} className={cn(section.id === "help" && index > 0 && "mx-3 mt-2 border-t !border-white/10 pt-2", section.id !== "help" && index > 0 && !showPanel && "mt-1")}>
+          <div key={section.id} inert={locked(section.id)} className={cn(section.id === "help" && index > 0 && "mx-3 mt-2 border-t !border-white/10 pt-2", section.id !== "help" && index > 0 && !showPanel && "mt-1", locked(section.id) && LOCKED)}>
             {section.rows.map((row) => <SidebarRow key={row.id} row={row} ctx={ctx} />)}
           </div>
         ))}
@@ -468,7 +473,9 @@ export function DashboardSidebar({
       ) : null}
 
       <div className="shrink-0 border-t border-white/10 pt-1">
-        <SidebarAccountMenu isCollapsed={!showPanel} synthetic={isSynthetic || demo} />
+        <div inert={locked("account")} className={cn(locked("account") && LOCKED)}>
+          <SidebarAccountMenu isCollapsed={!showPanel} synthetic={isSynthetic || demo} />
+        </div>
         <div className={cn("flex h-11 items-center", showPanel ? "px-3" : "justify-center")}>
           <button
             type="button"

@@ -39,7 +39,7 @@ dashboard page. A new or rebuilt page is done only when it meets each section be
 - Order top to bottom: header (title, search, time range, Live, Refresh) → active filter chips and page
   actions → summary stats strip → chart → table → footer (count, rows per page, paging).
 - Numbers, ids, times and costs use the mono font. Times show relative ("5m ago") with the absolute
-  local time on hover. Durations, costs and counts use the shared helpers in `tracing/format.ts`.
+  local time on hover (`fullTimestamp`: ISO UTC plus local). Durations, costs and counts use the shared helpers in `tracing/format.ts`.
 - Density: Geist Sans 13 px for text, mono 11–12 px for numbers and ids, 28–32 px table rows, 28–32 px
   controls, 12–16 px page padding. Prefer type icons in the step colours over text badges.
 - Side panels split into panes that each scroll on their own (`min-h-0` + `overflow-auto` on every pane,
@@ -124,7 +124,7 @@ Never add a view that is disabled until some filter is chosen, and never show ex
   bars, rates and latency are lines. Show empty buckets as gaps and keep the filtered stats strip above.
 - Hover shows a crosshair or bar highlight and one tooltip listing every series; click zooms the page range to that
   bucket and stays in Chart. A “View as table” disclosure lists the same numbers, and the Traces column must sum to the
-  stats strip total. Chart hides list-only controls (Export CSV, Columns, error groups, rows, footer).
+  stats strip total. Chart hides list-only controls (Export CSV, Export JSON, Columns, error groups, rows, footer).
 - Hover state belongs to the time axis it was read from (start, bucket size, point count). A zoom can shrink a chart
   under a still-hovered pointer, so an index from another axis must never be used (this once crashed the page).
   Live refreshes keep the axis, so hovering survives them. Click zooms from the pointer position, not from hover state.

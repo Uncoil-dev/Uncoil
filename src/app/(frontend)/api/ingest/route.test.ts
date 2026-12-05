@@ -55,9 +55,11 @@ describe("POST /api/ingest rejections", () => {
   it("413 names the size limit and says to send fewer spans", async () => {
     const res = await call("x".repeat(1024 * 1024 + 1));
     expect(res.status).toBe(413);
-    const { error } = await res.json();
+    const { error, code, maxBytes } = await res.json();
     expect(error).toMatch(/1 MB/);
     expect(error).toMatch(/fewer spans/);
+    expect(code).toBe("payload_too_large");
+    expect(maxBytes).toBe(1024 * 1024);
   });
 
   it("422 says the body must be valid JSON", async () => {
@@ -118,6 +120,15 @@ describe("POST /api/ingest rejections", () => {
   it("202 accepts a valid span", async () => {
     const res = await call(JSON.stringify(span));
     expect(res.status).toBe(202);
+  });
+
+  it("202 reports the rate-limit headroom as numbers", async () => {
+    state.quota = { allowed: true, remaining: 57, retryAfterSeconds: 33 };
+    const res = await call(JSON.stringify(span));
+    expect(res.status).toBe(202);
+    expect(Number(res.headers.get("X-RateLimit-Limit"))).toBeGreaterThan(57);
+    expect(res.headers.get("X-RateLimit-Remaining")).toBe("57");
+    expect(res.headers.get("X-RateLimit-Reset")).toBe("33");
   });
 
   it("202 answers without waiting for the background queue", async () => {

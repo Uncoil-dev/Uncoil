@@ -54,6 +54,38 @@ describe("env file helpers", () => {
     expect(process.env.UNCOIL_REGION).toBe("eu");
     delete process.env.UNCOIL_REGION;
   });
+
+  it("prefers .env.local over .env, falls back to .env, and treats an empty environment value as unset", () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, ".env.local"), "UNCOIL_PROJECT_ID=local\r\nUNCOIL_REGION=\r\n");
+    fs.writeFileSync(path.join(dir, ".env"), "UNCOIL_PROJECT_ID=base\nUNCOIL_REGION=eu\nUNCOIL_HOST=https://h.example\n");
+    process.env.UNCOIL_HOST = "";
+    try {
+      loadUncoilEnv(dir);
+      expect(process.env.UNCOIL_PROJECT_ID).toBe("local");
+      expect(process.env.UNCOIL_REGION).toBe("eu");
+      expect(process.env.UNCOIL_HOST).toBe("https://h.example");
+    } finally {
+      delete process.env.UNCOIL_REGION;
+      delete process.env.UNCOIL_HOST;
+    }
+  });
+
+  it("keeps a hash that is not preceded by whitespace and spaces inside quotes", () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, ".env"), 'UNCOIL_PROJECT_ID=ab#cd\nUNCOIL_REGION="e u" # note\n');
+    try {
+      loadUncoilEnv(dir);
+      expect(process.env.UNCOIL_PROJECT_ID).toBe("ab#cd");
+      expect(process.env.UNCOIL_REGION).toBe("e u");
+    } finally {
+      delete process.env.UNCOIL_REGION;
+    }
+  });
+
+  it("does nothing when the env files are missing", () => {
+    expect(() => loadUncoilEnv(tmp())).not.toThrow();
+  });
 });
 
 describe("login flow", () => {

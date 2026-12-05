@@ -38,7 +38,7 @@ export function ConsentBanner() {
   if (!visible) return null;
   function save(analytics: boolean, marketing = false) { const next = writeConsent({ analytics, marketing }); setConsent(next); setVisible(false); setOpen(false); }
   return (
-    <aside role="dialog" aria-modal="false" aria-labelledby="consent-title" className="consent-in fixed inset-x-3 bottom-3 z-50 max-h-[calc(100dvh-1.5rem)] overflow-auto border border-white/20 bg-[#090909]/95 p-5 text-[#eceae3] backdrop-blur-md md:inset-x-auto md:bottom-5 md:left-5 md:w-[400px]">
+    <div role="dialog" aria-modal="false" aria-labelledby="consent-title" className="consent-in fixed inset-x-3 bottom-3 z-50 max-h-[calc(100dvh-1.5rem)] overflow-auto border border-white/20 bg-[#090909]/95 p-5 text-[#eceae3] backdrop-blur-md md:inset-x-auto md:bottom-5 md:left-5 md:w-[400px]">
       <div className="flex items-center gap-2">
         <span className="size-2 bg-[#f4d44d]" aria-hidden="true" />
         <p id="consent-title" className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/70">{t.title}</p>
@@ -60,6 +60,6 @@ export function ConsentBanner() {
         <button type="button" onClick={() => save(false, false)} className="min-h-11 border border-white/30 px-3 font-mono text-[10px] uppercase tracking-[0.1em] hover:bg-white hover:text-black">{t.reject}</button>
         <button type="button" onClick={() => save(true, false)} className="min-h-11 bg-[#f4d44d] px-3 font-mono text-[10px] uppercase tracking-[0.1em] text-black hover:bg-white">{t.accept}</button>
       </div>
-    </aside>
+    </div>
   );
 }

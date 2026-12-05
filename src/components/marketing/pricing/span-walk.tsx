@@ -112,7 +112,7 @@ export function SpanWalk({ steps = RUN_STEPS, line = "One run of a support agent
       </div>
       <ol className="grid border-t-2 border-[#eceae3]" style={{ gridTemplateColumns: `repeat(${total}, minmax(0, 1fr))` }} aria-label="The steps of one run">
         {steps.map((s, i) => (
-          <li key={i} className={`py-3 text-center transition-opacity ${i < shown ? "opacity-100" : "opacity-35"} ${LABEL} max-sm:text-[8px] max-sm:tracking-[0.04em]`}>
+          <li key={i} className={`py-3 text-center transition-opacity ${i < shown ? "opacity-100" : "opacity-60"} ${LABEL} max-sm:text-[8px] max-sm:tracking-[0.04em]`}>
             {s}
           </li>
         ))}

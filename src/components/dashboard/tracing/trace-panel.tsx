@@ -14,6 +14,7 @@ import { isEmptyToolResult } from "../collapsible-payload.helpers";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
+import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
 import { findRepeatedToolCalls } from "@/lib/trace-loops";
 import { stepKind, TraceGraph, TraceTimeline, TypeIcon } from "./trace-views";
@@ -228,6 +229,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     });
   }
 
+  const starred = useStarred().includes(runId);
   const toolButton = "h-7 rounded-md border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:border-[#4A5260]";
   return (
     <aside aria-label="Trace detail" className="fixed inset-0 z-40 flex min-w-0 flex-col border-l border-[#1F242C] bg-[#0E1115] font-[family-name:var(--font-geist-sans)] text-[13px] shadow-[-24px_0_48px_rgba(0,0,0,0.45)] lg:left-auto lg:w-[min(1180px,84vw)]">
@@ -241,6 +243,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
           </>
         )}
+        <button type="button" aria-pressed={starred} aria-label={starred ? "Unstar trace" : "Star trace"} title={starred ? "Starred in this browser. Click to remove." : "Star this trace to find it again in this browser"} onClick={() => toggleStarred(runId)}
+          className={`${toolButton} ${starred ? "border-[#F4D44D] text-[#F4D44D]" : ""}`}>{starred ? "★" : "☆"}</button>
         <button type="button" onClick={downloadJson} disabled={!spans?.length} aria-label="Download trace as JSON" className={`${toolButton} disabled:opacity-40`}>JSON</button>
         <button type="button" onClick={downloadJsonl} disabled={!spans?.length} aria-label="Download trace as JSON Lines" className={`${toolButton} disabled:opacity-40`}>JSONL</button>
         <button type="button" onClick={() => void copyWithFlag(traceJson(runId, summary, spans ?? []), setJsonCopied)} disabled={!spans?.length} aria-label="Copy trace as JSON" className={`${toolButton} disabled:opacity-40`}>{jsonCopied ? "Copied" : "Copy JSON"}</button>

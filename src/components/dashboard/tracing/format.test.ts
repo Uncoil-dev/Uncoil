@@ -6,6 +6,7 @@ import {
   compactNumber,
   contentNotRecorded,
   downloadBody,
+  isMalformedJson,
   traceJson,
   emptyTracesState,
   listPaging,
@@ -287,6 +288,15 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("isMalformedJson flags truncated JSON arguments only", () => {
+  assert.equal(isMalformedJson('{"city": "Par'), true);
+  assert.equal(isMalformedJson('[1, 2,'), true);
+  assert.equal(isMalformedJson('{"city": "Paris"}'), false);
+  assert.equal(isMalformedJson("plain text"), false);
+  assert.equal(isMalformedJson(""), false);
+  assert.equal(isMalformedJson(undefined), false);
 });
 
 test("error rate is a share of calls and never exceeds 100%", () => {

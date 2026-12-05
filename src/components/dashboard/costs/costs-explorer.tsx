@@ -7,7 +7,7 @@ import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
 import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
 import { StartedAt } from "./started-at";
-import { changePercent, formatCostUsd, costPerThousandTokens, cumulative, spendChartLabel, stackSeries, type StackedSeries } from "@/lib/cost-breakdown";
+import { changePercent, formatCostUsd, costPerSuccessfulTrace, costPerThousandTokens, cumulative, projectMonthEnd, stackSeries, type StackedSeries, spendChartLabel } from "@/lib/cost-breakdown";
 import type { CostBreakdown, CostDimension, CostGroup } from "@/lib/tinybird";
 import { SampleCosts } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -149,6 +149,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
     () => (data ? stackSeries(data.series, data.bucketSeconds, data.range) : null),
     [data],
   );
+  const projected = useMemo(() => (data && series && !fixedWindow ? projectMonthEnd(series.buckets, data.range, data.range.to) : null), [data, series, fixedWindow]);
   const running = useMemo(() => cumulative(series?.buckets.map((bucket) => bucket.total) ?? []), [series]);
   const activeFilters = TABS.flatMap((item) => (query[item.param] ? [{ param: item.param, label: `${item.label}: ${decodeValues(query[item.param]).join(", ")}` }] : []));
   const rows = data?.groups[tab.id] ?? [];
@@ -226,10 +227,15 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
                   <><span className={delta > 0 ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}>{delta > 0 ? "▲" : delta < 0 ? "▼" : "■"} {percent(Math.abs(delta))}</span> vs {money(data.previous.costUsd)} in the period before</>
                 )}
               </div>
+              {projected !== null ? (
+                <div className="mt-2 font-mono text-xs text-[#8B93A1]" data-testid="month-end-projection">At this pace: <span className="text-[#E6E9EE]">{money(projected)}</span> by month end</div>
+              ) : null}
               <dl className="mt-6 grid grid-cols-2 gap-px border border-[#1F242C] bg-[#1F242C] font-mono text-xs">
                 {[
                   ["Traces", compactNumber(totals.traces)],
                   ["Average per trace", totals.traces ? money(totals.costUsd / totals.traces) : "–"],
+                  ["Per successful trace", (() => { const rate = costPerSuccessfulTrace(totals.costUsd, totals.traces, totals.erroredTraces); return rate === null ? "–" : money(rate); })()],
+                  ["Traces with errors", compactNumber(totals.erroredTraces)],
                   ["Median / 95th trace", `${money(totals.p50TraceCostUsd)} / ${money(totals.p95TraceCostUsd)}`],
                   ["Per 1K tokens", (() => { const rate = costPerThousandTokens(totals.costUsd, totals.inputTokens + totals.outputTokens); return rate === null ? "–" : money(rate); })()],
                   ["Input tokens", compactNumber(totals.inputTokens)],

@@ -66,18 +66,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "tail" | "open" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics" or "status".` };
-}
-
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "tail" | "open" | "version"; args: string[] } | { error: string } {
-  const first = argv[0];
-  if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "tail" || first === "open") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "tail" or "open".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "tail" || first === "open") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "tail" or "open".` };
   return { command: "doctor", args: argv };
 }
 
@@ -157,7 +150,7 @@ async function main(argv: string[]) {
     const status = await runStatus(options);
     console.log(json ? JSON.stringify(status, null, 2) : formatStatus(status));
     return status.ok ? 0 : 1;
-}
+  }
 
   if (command === "tail") {
     const controller = new AbortController();

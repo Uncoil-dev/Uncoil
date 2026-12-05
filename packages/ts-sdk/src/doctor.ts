@@ -5,7 +5,7 @@ import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
 export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
 
 export interface DoctorCheck {
-  id: "runtime" | "sdk" | "libraries" | "key" | "region" | "network" | "project" | "recent" | "trace";
+  id: "runtime" | "sdk" | "libraries" | "key" | "region" | "otlp" | "network" | "project" | "recent" | "trace";
   title: string;
   status: DoctorStatus;
   message: string;
@@ -89,6 +89,35 @@ function recentUse(lastUsedAt: number | null | undefined, now = Date.now()): Doc
   return { id: "recent", title: "Recent traces", status: "warn", message: `No trace has arrived with this key for ${days} day${days === 1 ? "" : "s"}.`, hint: SILENT_HINT };
 }
 
+/** True when OTEL_EXPORTER_OTLP_HEADERS carries an Authorization bearer token (header names are case-insensitive, values may be URL-encoded). */
+function hasBearerHeader(raw: string) {
+  return raw.split(",").some((pair) => {
+    const eq = pair.indexOf("=");
+    if (eq < 0 || pair.slice(0, eq).trim().toLowerCase() !== "authorization") return false;
+    let value = pair.slice(eq + 1).trim();
+    try { value = decodeURIComponent(value); } catch { /* use the raw value */ }
+    return /^bearer\s+\S/i.test(value);
+  });
+}
+
+/** Warnings for OpenTelemetry exporter settings that Uncoil's /api/otel route cannot accept. Empty when none are set or all look fine. */
+function otlpProblems(host: string) {
+  const env = process.env;
+  const protocol = (env.OTEL_EXPORTER_OTLP_TRACES_PROTOCOL || env.OTEL_EXPORTER_OTLP_PROTOCOL || "").trim().toLowerCase();
+  const endpoint = (env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT || env.OTEL_EXPORTER_OTLP_ENDPOINT || "").trim();
+  const headers = env.OTEL_EXPORTER_OTLP_TRACES_HEADERS || env.OTEL_EXPORTER_OTLP_HEADERS || "";
+  const problems: string[] = [];
+  if (protocol === "http/protobuf" || protocol === "grpc") {
+    problems.push(`OTEL_EXPORTER_OTLP_PROTOCOL is "${protocol}", but Uncoil only accepts OTLP JSON and answers protobuf with HTTP 415. Set OTEL_EXPORTER_OTLP_PROTOCOL=http/json.`);
+  }
+  let endpointHost: string | undefined;
+  try { endpointHost = endpoint ? new URL(endpoint).origin : undefined; } catch { /* not a URL; the exporter will complain on its own */ }
+  if (endpointHost && endpointHost !== new URL(host).origin && !hasBearerHeader(headers)) {
+    problems.push(`OTEL_EXPORTER_OTLP_ENDPOINT points at ${endpointHost}, not ${host}, and OTEL_EXPORTER_OTLP_HEADERS has no Authorization bearer. To send to Uncoil, set OTEL_EXPORTER_OTLP_ENDPOINT=${host}/api/otel and OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <your Uncoil API key>".`);
+  }
+  return problems;
+}
+
 /** Runs every setup check in order and never throws. */
 export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
@@ -141,6 +170,11 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     add({ id: "region", title: "Region and host", status: "warn", message: `UNCOIL_REGION is "${envRegion}", which is not a region, so it was ignored. Using ${regionMessage}.`, hint: "Set UNCOIL_REGION to eu or us, or remove it to use the region your key belongs to." });
   } else {
     add({ id: "region", title: "Region and host", status: "ok", message: regionMessage });
+  }
+
+  const otlp = otlpProblems(host);
+  if (otlp.length) {
+    add({ id: "otlp", title: "OpenTelemetry exporter", status: "warn", message: otlp.join(" "), hint: "Only matters if you send traces through an OpenTelemetry exporter. Fix the variables named above, or unset them to use the Uncoil SDK directly." });
   }
 
   const proxyNote = process.env.HTTPS_PROXY || process.env.https_proxy ? " A proxy is set in your environment, and Node's fetch does not use it automatically; allow this host or route the request through your proxy." : "";

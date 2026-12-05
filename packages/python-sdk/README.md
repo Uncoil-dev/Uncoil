@@ -133,7 +133,7 @@ except uncoil.StepLimitError:
 - **Granular Spans:** Manually record LLMs, tools, and custom decisions.
 - **Cost Tracking:** Monitor your infrastructure spend in real-time.
 - **Asynchronous & Synchronous Support:** Works with `async/await` or standard functions.
-- **Session context:** Attach `session_id`, `end_user_id`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each.
+- **Session context:** Attach `session_id`, `end_user_id`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each. Pass `metadata` to the client (for example `metadata={"service": "checkout", "customer_tier": "pro"}`) to add the same keys to every span; metadata on a span wins for the same key.
 - **Environment default:** When `environment` is not set, spans use `UNCOIL_ENVIRONMENT`.
 - **Automatic release:** When `release` is not set, the client uses `UNCOIL_RELEASE`, then the commit variable of the deploy platform (Vercel, Railway, Render, Netlify, Cloudflare Pages, GitHub Actions, GitLab CI), then the short commit of the local git checkout. The local lookup runs once, times out quickly and is skipped when git is missing.
 
@@ -232,7 +232,7 @@ Calls made through a client you also wrapped with `wrap_openai` are recorded onc
 ```python
 import uncoil
 
-tools = uncoil.trace_tools({"search_docs": search_docs, "send_email": send_email})  # plain or async functions
+tools = uncoil.trace_tools({"search_docs": search_docs, "send_email": send_email})  # plain or async functions; MCP error results are recorded as failures
 client = uncoil.wrap_openai(OpenAI())   # also wrap_anthropic, langgraph_callback
 ```
 
@@ -305,6 +305,15 @@ When a run wrapped in `trace_agent` fails, the SDK prints one line to stderr wit
 
 `uncoil init` (or `python -m uncoil init [folder]`) reads `pyproject.toml` and `requirements*.txt`, notices OpenAI, Anthropic, LangChain, LangGraph and FastAPI/Flask/Django, and prints the install command for your package manager, the one line to add at startup (`uncoil.init()`) and the next commands. It is read-only and changes no files.
 
+## Sign in from the terminal
+
+```bash
+pip install "uncoil[login]"
+uncoil login
+```
+
+Opens your browser, asks you to confirm (and pick or create a project), then saves `UNCOIL_API_KEY` and `UNCOIL_PROJECT_ID` to `.env.local` (mode 0600) and adds the file to `.gitignore` in a git repo. The key comes back encrypted for a throwaway key made on your machine and is never printed. Options: `--no-browser` (print the address and code only, for SSH and CI shells), `--env-file <path>`, `--region eu|us`, `--host`, `--new-project <name>` and `--json`. Then run `uncoil doctor`.
+
 ## Setup checker
 
 Not seeing traces? One command checks your key, region and network, then sends a test trace:
@@ -314,3 +323,5 @@ uncoil doctor            # or: uncoil-doctor, or python -m uncoil doctor
 ```
 
 It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. If the key is missing from the environment, the check reads it from `.env.local` or `.env` in the current folder, the same as the client. It never prints the key. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. It also tells you which project traces will land in (`Traces will land in: <name>`). The text report ends with a link to the troubleshooting guide for traces that do not appear.
+
+`uncoil tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.

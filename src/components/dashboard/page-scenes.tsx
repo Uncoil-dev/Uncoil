@@ -5,7 +5,7 @@ import { CREAM, INK, YELLOW, LEGS, ROBOT_TOP, type Px } from "@/components/marke
 import { useCalm } from "@/components/marketing/home/use-calm";
 import { useGridCanvas } from "@/components/marketing/home/use-grid";
 
-export type PageSceneKind = "start" | "settings" | "team" | "org" | "sessions";
+export type PageSceneKind = "start" | "settings" | "team" | "org" | "sessions" | "keys";
 
 const LOOP = 6;
 const clamp = (p: number) => Math.min(1, Math.max(0, p));
@@ -21,6 +21,7 @@ export const sceneLabels: Record<PageSceneKind, { left: string; right: string; a
   settings: { left: "Project settings", right: "Per project", aria: "A control panel with three sliders: retention, redaction and alerts. One nudges." },
   team: { left: "Your team", right: "Invite", aria: "A row of people with a new teammate walking in." },
   org: { left: "Projects", right: "Members", aria: "A building holding project boxes, with its members beside it." },
+  keys: { left: "Your agent", right: "This project", aria: "A robot hands a yellow key to a project box, which opens its lid." },
   sessions: { left: "Pick a session", right: "Its transcript", aria: "A stack of conversation bubbles with an arrow; one bubble pulses." },
 };
 
@@ -102,6 +103,23 @@ export function PageScene({ kind, className = "", height = 80 }: { kind: PageSce
         outline(px, doorX - 1, base - 5, 5, 5);
         px.rect(bx + bw + 3, base, W - bx - bw - 5, 1, CREAM);
         for (let i = 0; i < 2; i++) px.sprite(PERSON, bx + bw + 8 + i * 7, base - 6, { C: CREAM });
+      } else if (kind === "keys") {
+        // The agent holds out a key (yellow); it slides along to the project box, whose lid lifts as it arrives.
+        const base = H - 2;
+        const bw = Math.round(W * 0.3);
+        const bx = W - bw - 2;
+        px.sprite(ROBOT, Math.round(W * 0.06), base - 13, { C: CREAM, K: INK, Y: CREAM });
+        outline(px, bx, base - 9, bw, 9);
+        const x0 = Math.round(W * 0.06) + 8;
+        const x1 = bx - 6;
+        const p = still ? 0.5 : ease(t / 4);
+        const kx = Math.round(x0 + (x1 - x0) * p);
+        const ky = base - 8;
+        px.rect(kx, ky, 3, 3, YELLOW);
+        px.rect(kx + 3, ky + 1, 5, 1, YELLOW);
+        px.rect(kx + 6, ky + 2, 1, 1, YELLOW);
+        const open = !still && p > 0.85 ? 2 : 0;
+        px.rect(bx - 1, base - 12 - open, bw + 2, 3, CREAM);
       } else {
         // Three conversation bubbles and an arrow towards the transcript; the middle bubble pulses yellow.
         const bw = Math.round(W * 0.5);

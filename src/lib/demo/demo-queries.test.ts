@@ -88,8 +88,10 @@ test("demoStats totals runs and returns zeros when empty", () => {
   assert.equal(stats.traces, runs.length);
   assert.equal(stats.errors, runs.filter((run) => run.errorCount > 0).length);
   assert.ok(stats.p95DurationMs >= stats.p50DurationMs);
+  assert.ok(stats.p99DurationMs >= stats.p95DurationMs);
+  assert.ok(stats.p99DurationMs <= Math.max(...runs.map((run) => run.durationMs)));
   assert.deepEqual(queries.demoStats([]), {
-    traces: 0, runningTraces: 0, errors: 0, p50DurationMs: 0, p95DurationMs: 0, totalCostUsd: 0, inputTokens: 0, outputTokens: 0,
+    traces: 0, runningTraces: 0, errors: 0, p50DurationMs: 0, p95DurationMs: 0, p99DurationMs: 0, totalCostUsd: 0, inputTokens: 0, outputTokens: 0,
   });
 });
 

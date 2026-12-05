@@ -44,7 +44,7 @@ export function StackPicker() {
                 {LANG_LABEL[l]}
               </button>
             ))}
-            <span className="ml-auto hidden px-4 text-[#eceae3]/45 sm:block">{stack.name}</span>
+            <span className="ml-auto hidden px-4 text-[#eceae3]/65 sm:block">{stack.name}</span>
             <button type="button" onClick={() => copy("stack", code)} aria-label={`Copy the ${stack.name} code`} className="grid size-11 shrink-0 place-items-center border-l-2 border-[#eceae3] hover:bg-[#f4d44d] hover:text-black focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d] max-sm:ml-auto">
               {done === "stack" ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
             </button>

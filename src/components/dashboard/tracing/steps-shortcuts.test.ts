@@ -8,6 +8,7 @@ describe("stepsShortcut", () => {
   it("maps / to search and Escape to close", () => {
     expect(key("/")).toBe("search");
     expect(key("Escape")).toBe("close");
+    expect(key("?")).toBe("help");
     expect(key("a")).toBeNull();
   });
 
@@ -27,5 +28,6 @@ describe("stepsShortcut", () => {
   it("ignores keys typed into form fields", () => {
     expect(key("/", { target: { tagName: "INPUT" } as unknown as EventTarget })).toBeNull();
     expect(key("Escape", { target: { tagName: "TEXTAREA" } as unknown as EventTarget })).toBeNull();
+    expect(key("?", { target: { tagName: "INPUT" } as unknown as EventTarget })).toBeNull();
   });
 });

@@ -305,6 +305,15 @@ When a run wrapped in `trace_agent` fails, the SDK prints one line to stderr wit
 
 `uncoil init` (or `python -m uncoil init [folder]`) reads `pyproject.toml` and `requirements*.txt`, notices OpenAI, Anthropic, LangChain, LangGraph and FastAPI/Flask/Django, and prints the install command for your package manager, the one line to add at startup (`uncoil.init()`) and the next commands. It is read-only and changes no files.
 
+## Sign in from the terminal
+
+```bash
+pip install "uncoil[login]"
+uncoil login
+```
+
+Opens your browser, asks you to confirm (and pick or create a project), then saves `UNCOIL_API_KEY` and `UNCOIL_PROJECT_ID` to `.env.local` (mode 0600) and adds the file to `.gitignore` in a git repo. The key comes back encrypted for a throwaway key made on your machine and is never printed. Options: `--no-browser` (print the address and code only, for SSH and CI shells), `--env-file <path>`, `--region eu|us`, `--host`, `--new-project <name>` and `--json`. Then run `uncoil doctor`.
+
 ## Setup checker
 
 Not seeing traces? One command checks your key, region and network, then sends a test trace:

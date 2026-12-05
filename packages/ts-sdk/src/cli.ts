@@ -7,11 +7,13 @@ import { fetchTopics, formatTopics } from "./topics";
 import { detectProject, formatProject } from "./init/detect";
 import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
+import { runOpen } from "./open";
 
 const HELP = `Usage: uncoil init [options]
        uncoil login [options]
        uncoil doctor [options]
        uncoil topics [options]
+       uncoil open [runId] [--print]
        uncoil tail [options]
        uncoil --version
 
@@ -19,6 +21,7 @@ init    Look at this project and say where tracing goes. Changes no files unless
 login   Sign in through your browser and save the API key for this folder.
 doctor  Check your API key, region and network, then send one test trace.
 topics  List what your traces are about: topic names, counts and sample trace ids.
+open    Open your dashboard (or one run) in the browser. --print shows the address only.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
 
 init options:
@@ -58,11 +61,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "tail" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "tail" | "open" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "tail") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics" or "tail".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "tail" || first === "open") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "tail" or "open".` };
   return { command: "doctor", args: argv };
 }
 
@@ -81,6 +84,8 @@ async function main(argv: string[]) {
   let json = false;
   let write = false;
   let newProject: string | undefined;
+  let print = false;
+  let runId: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = () => {
@@ -101,6 +106,8 @@ async function main(argv: string[]) {
     else if (arg === "--new" && command === "login") newProject = value();
     else if (arg === "--no-browser" && command === "login") options.browser = false;
     else if (arg === "--env-file" && command === "login") options.envFile = value();
+    else if (arg === "--print" && command === "open") print = true;
+    else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (arg === "--write" && command === "init") write = true;
     else if (arg === "--json") json = true;
     else { console.error(`Unknown option ${arg}.\n\n${HELP}`); return 2; }
@@ -114,6 +121,11 @@ async function main(argv: string[]) {
     try { done = writeStarter(process.cwd(), result.project); }
     catch (error) { console.error(json ? JSON.stringify({ ok: false, message: (error as Error).message }) : (error as Error).message); return 1; }
     console.log(json ? JSON.stringify({ ok: true, ...result.project, ...done }) : `${found}\n${formatWrite(done, result.project)}`);
+    return 0;
+  }
+  if (command === "open") {
+    loadUncoilEnv(process.cwd());
+    console.log(runOpen({ ...options, runId, print }));
     return 0;
   }
   if (command === "login") {

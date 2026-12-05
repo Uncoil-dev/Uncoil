@@ -12,6 +12,7 @@ import {
   listPaging,
   formatCost,
   formatDuration,
+  formatErrorRate,
   formatTime,
   fullTimestamp,
   parsePayload,
@@ -295,6 +296,15 @@ test("costShareLabel shows a step's share of run cost and stays empty without co
   assert.equal(costShareLabel(2, 1), "100%");
   assert.equal(costShareLabel(0, 1), "");
   assert.equal(costShareLabel(0.5, 0), "");
+});
+
+test("error rate is a share of calls and never exceeds 100%", () => {
+  assert.equal(formatErrorRate(0, 0), "—");
+  assert.equal(formatErrorRate(0, 40), "0%");
+  assert.equal(formatErrorRate(1, 4000), "<0.1%");
+  assert.equal(formatErrorRate(3, 40), "7.5%");
+  assert.equal(formatErrorRate(13, 40), "33%");
+  assert.equal(formatErrorRate(9, 4), "100%");
 });
 
 test("traceLinkUrl keeps the page address and filters, sets the run and step, and escapes them", () => {

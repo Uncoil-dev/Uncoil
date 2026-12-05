@@ -25,7 +25,7 @@ describe("CLI command parsing", () => {
   });
 
   it("rejects an unknown command instead of treating it as an option", () => {
-    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics" or "tail".' });
+    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "tail" or "open".' });
   });
 
   it("runs doctor with no arguments or only options", () => {
@@ -64,5 +64,26 @@ describe("package entry", () => {
     expect(resolved.endsWith("/dist/index.js")).toBe(true);
     expect(typeof require("@uncoil.dev/sdk").UncoilClient).toBe("function");
     expect(require("@uncoil.dev/sdk/package.json").name).toBe("@uncoil.dev/sdk");
+  });
+});
+
+describe("uncoil open", () => {
+  it("builds the run, runs list and root addresses", async () => {
+    const { dashboardUrl } = await import("../src/open");
+    const env = { UNCOIL_PROJECT_ID: "p 1", UNCOIL_HOST: "https://example.test/" };
+    expect(dashboardUrl({ runId: "r/1" }, env)).toBe("https://example.test/dashboard/p%201/runs/r%2F1");
+    expect(dashboardUrl({}, env)).toBe("https://example.test/dashboard/p%201/runs");
+    expect(dashboardUrl({ region: "us" }, {})).toBe("https://us.cloud.uncoil.dev/dashboard");
+  });
+
+  it("prints without launching a browser, and launches otherwise", async () => {
+    const { runOpen } = await import("../src/open");
+    const opened: string[] = [];
+    const base = { projectId: "p1", open: (url: string) => opened.push(url) };
+    expect(runOpen({ ...base, print: true })).toBe("https://eu.cloud.uncoil.dev/dashboard/p1/runs");
+    expect(opened).toEqual([]);
+    runOpen(base);
+    expect(opened).toEqual(["https://eu.cloud.uncoil.dev/dashboard/p1/runs"]);
+    expect(parseCommand(["open", "r1", "--print"])).toEqual({ command: "open", args: ["r1", "--print"] });
   });
 });

@@ -333,6 +333,33 @@ export function toolSchemaEstimate(raw: string | null | undefined): { count: num
   return { count: tools.length, tokens: Math.ceil(JSON.stringify(tools).length / 4) };
 }
 
+export type ArgKeyDrift = { added: string[]; missing: string[] };
+
+/**
+ * Flags tool calls whose top-level argument keys differ from the same tool's previous calls (up to 20).
+ * `added` are keys never seen before; `missing` are keys every previous call had. Calls are in run order;
+ * the first call of a tool, and inputs that are not JSON objects, are never flagged.
+ */
+export function argKeyDrift(calls: Array<{ spanId: string; toolName?: string; input?: string }>): Map<string, ArgKeyDrift> {
+  const history = new Map<string, string[][]>();
+  const result = new Map<string, ArgKeyDrift>();
+  for (const call of calls) {
+    if (!call.toolName) continue;
+    const parsed = parsePayload(call.input);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) continue;
+    const keys = Object.keys(parsed);
+    const previous = (history.get(call.toolName) ?? []).slice(-20);
+    if (previous.length) {
+      const seen = new Set(previous.flat());
+      const added = keys.filter((key) => !seen.has(key));
+      const missing = [...seen].filter((key) => !keys.includes(key) && previous.every((p) => p.includes(key)));
+      if (added.length || missing.length) result.set(call.spanId, { added, missing });
+    }
+    history.set(call.toolName, [...previous, keys]);
+  }
+  return result;
+}
+
 /** Why a model call stopped, from SDK metadata (`finishReason`) or the OTel attribute `gen_ai.response.finish_reasons`; cutOff is true when the reply hit the token limit. */
 export function finishReason(metadata: string | object | null | undefined): { reason: string; cutOff: boolean } | null {
   const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;

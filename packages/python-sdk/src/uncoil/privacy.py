@@ -21,6 +21,18 @@ def resolve_capture_content(option: Optional[bool] = None) -> bool:
     return (os.environ.get("UNCOIL_CAPTURE_CONTENT") or "").strip().lower() not in _FALSE_VALUES
 
 
+_TRUE_VALUES = {"true", "1", "yes", "on"}
+
+
+def resolve_enabled(option: Optional[bool] = None) -> bool:
+    """An explicit option wins; otherwise UNCOIL_DISABLED decides. Unset or unknown values leave the SDK on."""
+    if isinstance(option, str):
+        return option.strip().lower() not in _FALSE_VALUES
+    if option is not None:
+        return bool(option)
+    return (os.environ.get("UNCOIL_DISABLED") or "").strip().lower() not in _TRUE_VALUES
+
+
 def strip_span_content(span: Dict[str, Any]) -> Dict[str, Any]:
     """Return the span without message text. Ingestion needs input or output present, so both stay as empty strings."""
     stripped = {key: value for key, value in span.items() if key not in ("errorMessage", "stackTrace", "attachments")}

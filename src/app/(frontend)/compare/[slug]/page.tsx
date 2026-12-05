@@ -20,8 +20,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const c = comparisons.find((item) => item.slug === slug);
   if (!c) return {};
   return pageMetadata({
-    title: `Uncoil vs ${c.name}: AI agent observability compared`,
-    description: `Uncoil vs ${c.name}: how they differ on tracing, cost tracking, evaluation and hosting, and when each is the better choice.`,
+    title: `${c.name} alternative: Uncoil vs ${c.name}`,
+    description: `Looking for a ${c.name} alternative? Uncoil vs ${c.name} on tracing, cost tracking, evaluation and hosting, and when each is the better choice.`,
     path: `/compare/${c.slug}`,
   });
 }
@@ -40,7 +40,7 @@ export default async function ComparisonPage({ params }: { params: Promise<{ slu
   return (
     <div className="overflow-x-clip bg-[#090909]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} />
-      <PageHeader eyebrow={`Compare / ${c.name}`} title={`Uncoil vs ${c.name}`} lede={c.oneLine}>
+      <PageHeader eyebrow={`${c.name} alternative`} title={`Uncoil vs ${c.name}`} lede={c.oneLine}>
         <HeaderAction href={appHref("/sign-up")}>Start free</HeaderAction>
         {article && <HeaderAction href="#full-comparison" kind="secondary">Read the full comparison</HeaderAction>}
       </PageHeader>

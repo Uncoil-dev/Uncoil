@@ -37,3 +37,8 @@ export function traceCsv(columns: string[], rows: ExportTrace[]) {
   const selected = [...new Set(columns.filter(isKnownColumn))];
   return toCsv(selected.map(csvColumnLabel), rows.map((row) => selected.map((id) => csvColumnValue(id, row))));
 }
+/** Same selection and order as the CSV, as a JSON array of objects keyed by column id; tags stay a real array and numbers stay numbers. */
+export function traceJson(columns: string[], rows: ExportTrace[]) {
+  const selected = [...new Set(columns.filter(isKnownColumn))];
+  return JSON.stringify(rows.map((row) => Object.fromEntries(selected.map((id) => [id, id === "tags" ? row.tags ?? [] : csvColumnValue(id, row)]))), null, 2);
+}

@@ -79,3 +79,47 @@ test("a span with status code 2 is stored as an error and keeps its type in meta
   assert.equal(g.__sent[0].data.spanType, "error");
   assert.deepEqual(g.__sent[0].data.metadata, { otelSpanType: "llm_call" });
 });
+
+test("an exception event supplies the error type, message and stack trace of a failed span", async () => {
+  const response = await exportSpans([
+    span({
+      spanId: "call",
+      parentSpanId: "root",
+      kind: 3,
+      attributes: [{ key: "ai.input", value: { stringValue: "hi" } }],
+      status: { code: 2 },
+      events: [
+        { name: "log", attributes: [{ key: "exception.message", value: { stringValue: "ignored" } }] },
+        {
+          name: "exception",
+          attributes: [
+            { key: "exception.type", value: { stringValue: "RateLimitError" } },
+            { key: "exception.message", value: { stringValue: "429 too many requests" } },
+            { key: "exception.stacktrace", value: { stringValue: "Traceback: boom" } },
+          ],
+        },
+      ],
+    }),
+  ]);
+
+  assert.equal(response.status, 202);
+  const data = g.__sent[0].data;
+  assert.equal(data.errorType, "RateLimitError");
+  assert.equal(data.errorMessage, "429 too many requests");
+  assert.equal(data.stackTrace, "Traceback: boom");
+  assert.equal(data.output, "429 too many requests");
+});
+
+test("status.message wins over the exception message", async () => {
+  await exportSpans([
+    span({
+      spanId: "call",
+      parentSpanId: "root",
+      attributes: [{ key: "ai.input", value: { stringValue: "hi" } }],
+      status: { code: 2, message: "upstream failed" },
+      events: [{ name: "exception", attributes: [{ key: "exception.message", value: { stringValue: "inner" } }] }],
+    }),
+  ]);
+  assert.equal(g.__sent[0].data.errorMessage, "upstream failed");
+  assert.equal(g.__sent[0].data.errorType, "otel_error");
+});

@@ -35,3 +35,9 @@ test("the framework reports missing shared article elements", () => {
 
   assert.deepEqual(issues.map((issue) => issue.code), ["too-short", "missing-hero", "missing-visual", "missing-code", "missing-note", "missing-emphasis", "missing-faq", "missing-interaction", "missing-action"]);
 });
+
+test("a focused post of 1,500 words is long enough; length follows the topic, not a padding floor", () => {
+  const body = Array.from({ length: 1500 }, (_, i) => `word${i}`).join(" ");
+  const issues = validateBlogFramework([{ slug: "focused", draft: false, heroImage: undefined, body, headings: [] }]);
+  assert.ok(!issues.some((issue) => issue.code === "too-short"));
+});

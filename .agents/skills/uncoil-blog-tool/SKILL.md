@@ -11,7 +11,7 @@ Create useful, accurate content and place it where Uncoil actually consumes it. 
 
 ### Hard length gate
 
-Every new or materially rewritten published blog post must contain 3,000–10,000 words in its body, excluding frontmatter. This is a mandatory release gate. Do not produce or publish a 300-word or 1,000-word article. Expand with original, topic-specific explanation, evidence, examples, limitations, failure modes, security boundaries, operating guidance, FAQs, and next actions; never pad with repetition or keyword stuffing. Verify the count with the repository content contract before PR review.
+Length follows the topic: write only what the reader needs, most posts land between 1,200 and 2,500 body words (excluding frontmatter), and the content contract rejects anything under 800 or over 10,000. Never pad to reach a length. A post earns its place with first-hand material: real Uncoil traces or screenshots, numbers we measured, code we ran. Generic explanation that any model could write is the main risk to rankings, not a low word count. Verify the count with the repository content contract before PR review.
 
 1. Read `references/content-map.md`, `references/quality-bar.md`, `references/interactive-content.md`, and `references/blog-quality-blueprint.md`. Select the destination before drafting and never create an orphan Markdown file for a public route.
 2. Inspect the product source, SDK, API, or nearby content that proves technical claims. Mark uncertain claims instead of inventing details.

@@ -13,7 +13,7 @@ Write down these six decisions:
 5. **Archetype:** definitive guide, decision framework, practical library, implementation tutorial, or comparison.
 6. **Interaction:** the one reader-controlled element that materially improves the lesson.
 
-If these decisions are vague, do not begin writing 3,000 words. Improve the premise first.
+If these decisions are vague, do not begin writing. Improve the premise first.
 
 ## Compose a long-form reading experience
 
@@ -38,7 +38,7 @@ Use this rhythm inside important chapters:
 
 A completed new or materially rewritten post must contain all of the following:
 
-- 3,000–10,000 body words, with original topic-specific teaching rather than padding.
+- 800–10,000 body words (most posts 1,200–2,500): as long as the topic needs, with first-hand material and no padding.
 - One article-specific hero whose filename contains the article slug and is not used by another post.
 - At least two distinct article-specific instructional images in the body, with one after the midpoint.
 - At least eight H2 chapters and three useful H3 subsections.

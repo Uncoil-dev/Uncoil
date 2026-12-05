@@ -2,9 +2,9 @@
 
 This playbook is mandatory whenever an agent creates, edits, reviews, stores, or publishes an Uncoil blog post or public documentation. It applies to every change, including a new article, rewrite, migration, typo-plus edit, metadata update, image change, internal-link change, or documentation update.
 
-## Hard length gate
+## Length
 
-Every new or materially rewritten published blog post must contain **at least 3,000 and at most 10,000 body words**, excluding YAML frontmatter. This is a release requirement, not an estimate. A 300-word or 1,000-word post is incomplete and must not be published. Reach the minimum with original, topic-specific explanation, evidence, worked examples, trade-offs, failure modes, security boundaries, operational guidance, FAQs, and next actions. Never inflate an article with duplicated paragraphs, keyword stuffing, or generic filler. The repository content contract must reject a published post outside this range.
+Length follows the topic: write only what the reader needs, most posts land between 1,200 and 2,500 body words (excluding frontmatter), and the content contract rejects anything under 800 or over 10,000. Never pad to reach a length. A post earns its place with first-hand material: real Uncoil traces or screenshots, numbers we measured, code we ran. Generic explanation that any model could write is the main risk to rankings, not a low word count.
 
 The canonical visual and editorial reference is the AI Agent Monitoring article:
 
@@ -16,7 +16,7 @@ Use this prompt when refining any of the other 26 published posts:
 
 > Refine this Uncoil blog post to the quality and usefulness of `/blog/ai-agent-monitoring` without changing its slug, publication state, author, published date, or making unsupported product claims.
 >
-> Hard length requirement: the final body must be 3,000–10,000 words, excluding frontmatter. Do not submit a shorter draft or call a partial expansion complete. Verify the count with the repository content test.
+> Length: as long as the topic needs and no longer (800–10,000 body words, most posts 1,200–2,500). Do not pad. Verify the count with the repository content test.
 >
 > Before editing, read `AGENTS.md`, `.agents/skills/uncoil-blog-tool/SKILL.md`, its required references, `docs/blog-canonical-format-playbook.md`, the complete target article, the complete AI Agent Monitoring reference article, the shared Markdoc renderer and blog styles, the published-slug list, and the relevant Uncoil product source. State the reader, job, promised outcome, article boundary, archetype, evidence, and one interaction before you write.
 >

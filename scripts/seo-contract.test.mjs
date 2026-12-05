@@ -204,3 +204,67 @@ test("pageMetadata always returns og:image and twitter image values", async () =
   assert.equal(meta.twitter.card, "summary_large_image");
   assert.ok(meta.twitter.images.length > 0);
 });
+
+// Google already ranks the complete guide for "AI agent observability". Other pages own their own
+// intent instead of repeating that phrase, so they do not compete with the guide or each other.
+test("only the home page and the complete guide target the AI agent observability head term", () => {
+  for (const file of ["blog/page.tsx", "about/page.tsx", "answers/page.tsx", "compare/[slug]/page.tsx"]) {
+    const titles = [...read(`${app}/${file}`).matchAll(/\btitle:\s*[`"]([^`"]*)[`"]/g)].map((m) => m[1]);
+    assert.ok(titles.length > 0, file);
+    for (const title of titles) assert.doesNotMatch(title, /ai agent observability/i, `${file}: ${title}`);
+  }
+});
+
+test("comparison pages are titled for the 'alternative' searches people make", () => {
+  const page = read(`${app}/compare/[slug]/page.tsx`);
+  assert.match(page, /title: `\$\{c\.name\} alternative: Uncoil vs \$\{c\.name\}`/);
+  assert.match(page, /description: `Looking for a \$\{c\.name\} alternative\?/);
+  assert.match(page, /eyebrow=\{`\$\{c\.name\} alternative`\}/);
+});
+
+// "langfuse alternative free" and "langsmith alternative free" are the common follow-up searches.
+test("the Langfuse and LangSmith comparisons answer the free-alternative searches", () => {
+  const source = read("src/lib/seo-pages.ts");
+  const block = (slug) => source.slice(source.indexOf(`slug: "${slug}"`), source.indexOf("asOf:", source.indexOf(`slug: "${slug}"`)));
+  assert.match(block("langfuse"), /q: "Is there a free Langfuse alternative\?"/);
+  assert.match(block("langsmith"), /q: "Is there a free LangSmith alternative\?"/);
+  assert.match(block("langsmith"), /q: "Can I trace LangGraph without LangSmith\?"/);
+});
+
+test("every product page has a search title that says what it does, not a bare feature name", async () => {
+  const { productFeatureSlugs } = await import("../src/lib/product-features.ts");
+  const source = read(`${app}/product/[feature]/page.tsx`);
+  const block = source.match(/const seoTitles[^=]*=\s*\{([\s\S]*?)\};/)[1];
+  for (const slug of productFeatureSlugs) assert.match(block, new RegExp(`"?${slug}"?:\\s*"[^"]{25,60}"`), slug);
+});
+
+// A link to a draft post hits a redirect at best, so app code links only to published posts.
+test("app links to blog posts point at published posts", () => {
+  const stale = [];
+  for (const file of globSync("src/**/*.{ts,tsx}")) {
+    if (/\.test\.tsx?$/.test(file)) continue;
+    for (const [, slug] of read(file).matchAll(/"\/blog\/([a-z0-9-]+)"/g)) {
+      const post = `content/blog/${slug}.mdoc`;
+      if (!existsSync(post) || !/^draft: false$/m.test(read(post))) stale.push(`${file}: ${slug}`);
+    }
+  }
+  assert.deepEqual(stale, []);
+});
+
+// People search "<framework> tracing", not "trace <framework>". Each indexed integration page leads
+// with that phrase, and the LangGraph and OpenAI Agents SDK pages answer the follow-up searches
+// ("without LangSmith", turning off OpenAI's own trace export).
+test("indexed integration pages are titled '<framework> tracing' and answer the follow-up searches", () => {
+  const source = read("src/lib/seo-pages.ts");
+  const entry = (slug) => source.slice(source.indexOf(`slug: "${slug}"`), source.indexOf("\n  },\n", source.indexOf(`slug: "${slug}"`)));
+  const expected = { langgraph: "LangGraph", "openai-agents-sdk": "OpenAI Agents SDK", crewai: "CrewAI", "pydantic-ai": "Pydantic AI", "vercel-ai-sdk": "Vercel AI SDK", autogen: "AutoGen" };
+  for (const [slug, name] of Object.entries(expected)) {
+    const title = entry(slug).match(/\btitle: "([^"]+)"/)[1];
+    assert.ok(title.startsWith(`${name} tracing`), `${slug}: ${title}`);
+    assert.ok(title.length <= 60, slug);
+    assert.match(entry(slug).match(/\banswer: "([^"]+)"/)[1], new RegExp(`^For ${name} tracing|^${name} tracing`), slug);
+  }
+  assert.match(entry("langgraph"), /title: "LangGraph tracing without LangSmith"/);
+  assert.match(entry("langgraph"), /q: "Do I need LangSmith to trace LangGraph\?"/);
+  assert.match(entry("openai-agents-sdk"), /set_tracing_disabled\(True\)/);
+});

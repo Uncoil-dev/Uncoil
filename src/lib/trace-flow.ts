@@ -93,3 +93,14 @@ export function flowEdgePresentation(edge: Pick<FlowEdge, "count" | "back" | "er
     markerEnd: marker, markerStart: edge.back ? marker : undefined,
   };
 }
+
+/** Ids of the matching nodes plus every ancestor, so a filtered tree keeps the path to each hit. */
+export function withAncestors<T extends { id: string; parentSpanId?: string }>(nodes: T[], matched: (node: T) => boolean) {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const keep = new Set<string>();
+  for (const node of nodes) {
+    if (!matched(node)) continue;
+    for (let cur: T | undefined = node; cur && !keep.has(cur.id); cur = cur.parentSpanId ? byId.get(cur.parentSpanId) : undefined) keep.add(cur.id);
+  }
+  return keep;
+}

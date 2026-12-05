@@ -1,17 +1,11 @@
 import { breadcrumbJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
 import { PageHeader } from "@/components/marketing/page-header";
 import { SteppingStonesScene } from "@/components/marketing/reference/scenes";
-import { ClosingBand, DarkBand, Eyebrow, HeaderAction, SectionTitle , StatStrip } from "@/components/marketing/company/blocks";
-import { RoadmapTrack } from "@/components/marketing/company/roadmap-track";
+import { HeaderAction } from "@/components/marketing/company/blocks";
+import { RoadmapBoard, RoadmapRequests, RoadmapRules } from "@/components/marketing/company/roadmap-sections";
 import { IDEAS_BOARD_URL } from "@/lib/community";
 
 export const metadata = pageMetadata({ title: "Uncoil roadmap", description: "A transparent view of what Uncoil has shipped, what is in progress, and what is planned for AI agent observability.", path: "/roadmap" });
-
-const sections = [
-  { status: "Shipped", code: "NOW", title: "Observe, evaluate and control the runs you have today", items: ["Trace and run inspection", "Sessions and multi-agent trace maps", "Trace search and saved views", "Cost, model, and tool analytics", "Project reports and Slack alerts", "Runtime retry, fallback, latency, and cost policies", "Python and TypeScript instrumentation", "OpenTelemetry ingestion", "Payload redaction and plan-based retention", "Public service status page", "Datasets and experiments", "Rule, LLM-judge, and human-review evaluators", "Prompt versions and playground", "Feedback and score capture", "Organization roles and audit logs", "EU/US data residency", "Self-hosting guide and Docker image"] },
-  { status: "In progress", code: "NEXT", title: "Complete the operational foundation", items: ["Expanded provider and framework adapters", "Per-project redaction and retention controls", "Supported-limit reporting"] },
-  { status: "Planned", code: "LATER", title: "Gate every release on evidence", items: ["CI regression checks", "Safe prompt rollback", "Score-driven alerts", "Provider health, routing, and policy templates"] },
-] as const;
 
 export default function RoadmapPage() {
   return (
@@ -27,39 +21,9 @@ export default function RoadmapPage() {
         <HeaderAction href="/changelog">See what shipped</HeaderAction>
         <HeaderAction href={IDEAS_BOARD_URL} kind="secondary">Request a feature</HeaderAction>
       </PageHeader>
-      <StatStrip stats={[[String(sections[0].items.length),"Shipped capabilities"],[String(sections[1].items.length),"In progress"],[String(sections[2].items.length),"Planned"]]} />
-
-      <DarkBand>
-        <Eyebrow>Three stages</Eyebrow>
-        <SectionTitle>Now, next, later.</SectionTitle>
-        <div className="mk-gap"><RoadmapTrack stages={sections} /></div>
-      </DarkBand>
-
-      <section className="border-t-2 border-black bg-[#eceae3] px-5 mk-section text-black md:px-10">
-        <div className="mx-auto max-w-[1320px]">
-          <Eyebrow dark={false}>How we decide</Eyebrow>
-          <SectionTitle>Three rules for what moves up.</SectionTitle>
-          <div className="mt-12 grid gap-0 border-y-2 border-black md:grid-cols-3">
-            {[
-              ["Real failures first", "If a team shows us an agent failing in production, the thing that would have caught it jumps the queue."],
-              ["Evidence over dates", "We publish direction, not promises. A date appears only once the work is far enough along to be honest about it."],
-              ["Observe before enforce", "New controls ship as visibility first. Anything that can change production behavior arrives opt-in."],
-            ].map(([t, body], i) => (
-              <div key={t} className="border-black p-7 md:border-r-2 md:last:border-r-0">
-                <span className="font-pixel text-5xl leading-none text-black/25">0{i + 1}</span>
-                <h3 className="mt-10 font-pixel text-3xl leading-none tracking-[-0.05em]">{t}</h3>
-                <p className="mt-3 text-sm leading-6 text-black/70">{body}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <ClosingBand
-        title="Missing something you need?"
-        body="The roadmap follows real agent teams. Post what is blocking yours on the ideas board, or vote on an idea that matches, and it moves up."
-        actions={[{ href: IDEAS_BOARD_URL, label: "Request a feature", primary: true }, { href: "/contact", label: "Talk to us" }, { href: "/changelog", label: "Read the changelog" }]}
-      />
+      <RoadmapBoard />
+      <RoadmapRules />
+      <RoadmapRequests />
     </div>
   );
 }

@@ -6,10 +6,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
 import { modelWhatIf } from "@/lib/trace-model-what-if";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, unchangedPrefix, costShareLabel } from "./format";
+import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, unchangedPrefix, costShareLabel, finishReason } from "./format";
 import { detectRetries } from "@/lib/trace-retries";
 import { MessageMarkdown } from "./message-markdown";
-
 import { AskAiPanel } from "./ask-ai-panel";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
@@ -439,12 +438,13 @@ function StepDetail({ span, previousInput }: { span: Span; previousInput?: strin
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = span.spanType === "error" || Boolean(span.errorType);
   const withheld = contentNotRecorded(span.metadata);
+  const finish = finishReason(span.metadata);
   const tps = tokensPerSecond(span.outputTokens, span.latencyMs);
   const usage = contextUsage(span.modelId, span.inputTokens);
   const contextLabel = usage ? formatContextUsage(usage) : "";
   const attributes: Array<[string, string]> = [
     ["Type", span.spanType], ["Started", formatTime(span.createdAt)], ["Latency", formatDuration(span.latencyMs)],
-    ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Tool", span.toolName ?? ""],
+    ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Finish reason", finish?.reason ?? ""], ["Tool", span.toolName ?? ""],
     ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
     ["Cost", Number(span.costUsd) ? formatCost(Number(span.costUsd)) : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],
@@ -465,6 +465,9 @@ function StepDetail({ span, previousInput }: { span: Span; previousInput?: strin
           {span.errorMessage ? <p className="mt-1 text-[#E6C3C3]">{span.errorMessage}</p> : withheld ? <p className="mt-1 text-[#C9A0A0]">Content not recorded</p> : null}
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
+      ) : null}
+      {finish?.cutOff ? (
+        <div role="status" className="rounded-lg border border-[#5A4A1E] bg-[#1E1A12] p-3 text-sm text-[#E6D5A3]">Cut off by the token limit ({finish.reason}). The reply may be incomplete.</div>
       ) : null}
       <Payload title="Input" raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} previousValue={previousInput} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
       <Payload title="Output" raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />

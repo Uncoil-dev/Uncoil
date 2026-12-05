@@ -12,6 +12,7 @@ import {
   listPaging,
   formatCost,
   formatDuration,
+  formatErrorRate,
   formatTime,
   fullTimestamp,
   parsePayload,
@@ -304,6 +305,15 @@ test("firstProblemSpan: finds the earliest step with an error or an error-shaped
   assert.equal(firstProblemSpan([span("t", "2026-01-01 10:00:00", { output: "plain text" })]), null);
   assert.equal(firstProblemSpan([span("l", "2026-01-01 10:00:00", { spanType: "llm", output: "" })]), null);
   assert.equal(firstProblemSpan([span("w", "2026-01-01 10:00:00", { output: "", metadata: '{"contentRecorded":false}' })]), null);
+});
+
+test("error rate is a share of calls and never exceeds 100%", () => {
+  assert.equal(formatErrorRate(0, 0), "—");
+  assert.equal(formatErrorRate(0, 40), "0%");
+  assert.equal(formatErrorRate(1, 4000), "<0.1%");
+  assert.equal(formatErrorRate(3, 40), "7.5%");
+  assert.equal(formatErrorRate(13, 40), "33%");
+  assert.equal(formatErrorRate(9, 4), "100%");
 });
 
 test("traceLinkUrl keeps the page address and filters, sets the run and step, and escapes them", () => {

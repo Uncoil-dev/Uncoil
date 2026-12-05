@@ -5,6 +5,7 @@ import {
   argKeyDrift,
   chatMessages,
   compactNumber,
+  costShareLabel,
   contentNotRecorded,
   downloadBody,
   isMalformedJson,
@@ -309,6 +310,14 @@ test("argKeyDrift flags a tool call whose argument keys differ from that tool's 
   assert.equal(drift.has("a2"), false);
   assert.equal(drift.has("a4"), false);
   assert.equal(argKeyDrift([call("x", "t", "not json object")]).size, 0);
+});
+
+test("costShareLabel shows a step's share of run cost and stays empty without costs", () => {
+  assert.equal(costShareLabel(0.62, 1), "62%");
+  assert.equal(costShareLabel(0.001, 1), "<1%");
+  assert.equal(costShareLabel(2, 1), "100%");
+  assert.equal(costShareLabel(0, 1), "");
+  assert.equal(costShareLabel(0.5, 0), "");
 });
 
 test("isMalformedJson flags truncated JSON arguments only", () => {

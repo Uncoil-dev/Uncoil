@@ -1,9 +1,10 @@
 "use client";
 
+import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson } from "./format";
+import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
 import { copyText } from "@/lib/clipboard";
 import { escapeSearch } from "./search-escape";
@@ -230,7 +231,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {projectId === DEMO_PROJECT_ID ? null : (
           <>
             <ScoreRunButton projectId={projectId} traceId={runId} className={toolButton} />
-            <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => { const url = new URL(window.location.href); url.searchParams.set("trace", runId); return url.toString(); }} />
+            <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
           </>
         )}
         <button type="button" onClick={downloadJson} disabled={!spans?.length} aria-label="Download trace as JSON" className={`${toolButton} disabled:opacity-40`}>JSON</button>
@@ -384,10 +385,12 @@ function StepDetail({ span }: { span: Span }) {
   const [raw, setRaw] = useState(false);
   const failed = span.spanType === "error" || Boolean(span.errorType);
   const withheld = contentNotRecorded(span.metadata);
+  const usage = contextUsage(span.modelId, span.inputTokens);
+  const contextLabel = usage ? formatContextUsage(usage) : "";
   const attributes: Array<[string, string]> = [
     ["Type", span.spanType], ["Started", formatTime(span.createdAt)], ["Latency", formatDuration(span.latencyMs)],
     ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Tool", span.toolName ?? ""],
-    ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""],
+    ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""],
     ["Cost", Number(span.costUsd) ? formatCost(Number(span.costUsd)) : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],
   ].filter(([, value]) => value) as Array<[string, string]>;

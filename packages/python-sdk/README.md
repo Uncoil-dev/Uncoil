@@ -10,7 +10,7 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
-Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic` and `langgraph`), or install `openai` and the others yourself.
+Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph` and `openai-agents`), or install `openai` and the others yourself.
 
 ## Quickstart
 
@@ -182,6 +182,7 @@ from anthropic import Anthropic
 openai = uncoil.wrap_openai(OpenAI())
 anthropic = uncoil.wrap_anthropic(Anthropic())
 async_openai = uncoil.wrap_openai(AsyncOpenAI())
+# An OpenAI client pointed at Groq, Mistral, Together or OpenRouter is recorded under that provider.
 # Existing create calls keep their provider response types and exceptions.
 reply = openai.responses.create(model=MODEL, input="Hello")
 with anthropic.messages.stream(model=MODEL, max_tokens=100,
@@ -191,6 +192,10 @@ with anthropic.messages.stream(model=MODEL, max_tokens=100,
 
 # Add a callback to a compiled LangGraph invocation.
 graph.invoke(inputs, config={"callbacks": [uncoil.langgraph_callback()]})
+
+# Trace OpenAI Agents SDK runs: each trace becomes one run with agent, tool, handoff and model steps.
+from agents import add_trace_processor
+add_trace_processor(uncoil.openai_agents_processor())
 ```
 
 Wrap sync or async clients once. Supported: OpenAI chat completions and Responses `create` APIs,
@@ -200,7 +205,7 @@ resources and unsupported convenience methods are passed through without instrum
 
 Calls inside `trace_agent`/`span` inherit their run/parent and custom client. Standalone calls receive
 an independent completed root. LangGraph callbacks preserve graph/node/tool/retriever/model parent IDs and
-concurrent runs, and record retriever calls as retrieval steps with the query and returned documents. A LangGraph `interrupt()` ends the run as paused (`metadata.interrupted`), not failed. Avoid using both framework model callbacks and a provider wrapper for the same call.
+concurrent runs, and record retriever calls as retrieval steps with the query and returned documents. A LangGraph `interrupt()` ends the run as paused (`metadata.interrupted`), not failed. The OpenAI Agents processor (`pip install 'uncoil-sdk[openai-agents]'`) records agent, function-tool, handoff and model-call spans with token usage; model errors on a span are recorded as that step's error. Avoid using both framework model callbacks and a provider wrapper (or `uncoil.init()`) for the same call.
 Provider packages remain optional; newer framework extras may require a newer Python than the core SDK.
 
 Options: `client=custom_client`, `name="my-agent"`, `capture_input=False`, `capture_output=False`.
@@ -227,8 +232,18 @@ Calls made through a client you also wrapped with `wrap_openai` are recorded onc
 ```python
 import uncoil
 
-tools = uncoil.trace_tools({"search_docs": search_docs, "send_email": send_email})  # plain or async functions
+tools = uncoil.trace_tools({"search_docs": search_docs, "send_email": send_email})  # plain or async functions; MCP error results are recorded as failures
 client = uncoil.wrap_openai(OpenAI())   # also wrap_anthropic, langgraph_callback
+```
+
+For the Google Gen AI SDK (`google-genai`), wrap the client once. `client.models.generate_content` and `generate_content_stream` (and the same calls on `client.aio.models`) are traced with model, input, output, latency, tokens (reasoning tokens count as output), tool calls and errors; everything else on the client is untouched:
+
+```python
+import uncoil
+from google import genai
+
+client = uncoil.wrap_google_genai(genai.Client())   # reads GEMINI_API_KEY
+reply = client.models.generate_content(model="gemini-2.5-flash", contents="Hello")
 ```
 
 Copy-paste starters live in [`templates/`](./templates).
@@ -307,4 +322,4 @@ Not seeing traces? One command checks your key, region and network, then sends a
 uncoil doctor            # or: uncoil-doctor, or python -m uncoil doctor
 ```
 
-It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. If the key is missing from the environment, the check reads it from `.env.local` or `.env` in the current folder, the same as the client. It never prints the key. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. It also tells you which project traces will land in (`Traces will land in: <name>`).
+It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. If the key is missing from the environment, the check reads it from `.env.local` or `.env` in the current folder, the same as the client. It never prints the key. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. It also tells you which project traces will land in (`Traces will land in: <name>`). The text report ends with a link to the troubleshooting guide for traces that do not appear.

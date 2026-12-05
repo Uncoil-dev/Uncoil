@@ -123,7 +123,8 @@ export function TopicStory({ topics }: { topics: JournalTopic[] }) {
               </button>
             ))}
           </div>
-          <ul id="topic-panel" role="tabpanel" aria-labelledby={`topic-tab-${active}`} className="grid border-l-2 border-[#eceae3] lg:grid-cols-3">
+          <div id="topic-panel" role="tabpanel" aria-labelledby={`topic-tab-${active}`}>
+          <ul className="grid border-l-2 border-[#eceae3] lg:grid-cols-3">
             {current.posts.map((p) => (
               <li key={p.slug} className="border-b-2 border-r-2 border-[#eceae3]">
                 <Link href={`/blog/${p.slug}`} className={`group flex h-full flex-col p-6 transition-colors duration-300 hover:bg-[#eceae3] hover:text-[#090909] md:p-7 lg:min-h-[15rem] ${ring} focus-visible:outline-[#f4d44d]`}>
@@ -138,6 +139,7 @@ export function TopicStory({ topics }: { topics: JournalTopic[] }) {
               </li>
             ))}
           </ul>
+          </div>
         </Reveal>
       </div>
     </section>

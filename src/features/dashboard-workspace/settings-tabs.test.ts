@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { resolveSettingsTab, SETTINGS_TAB_GROUPS, validatePrivacySettings } from "./settings-tabs";
 
@@ -44,5 +46,14 @@ describe("validatePrivacySettings", () => {
 
   it.each(["", "0", "1.5", "abc", "3651"])("rejects retention %j", (retentionDays) => {
     expect(validatePrivacySettings({ redactionEnabled: true, redactionRules: ["email"], retentionDays, planTier: "enterprise" }).ok).toBe(false);
+  });
+});
+
+describe("settings layout on phones", () => {
+  it("keeps the section menu a single scrolling row instead of a two-column grid", () => {
+    const css = readFileSync(join(__dirname, "captured-workspace.css"), "utf8");
+    const phone = css.slice(css.indexOf("@media(max-width:700px){.captured-workspace-header"));
+    expect(phone).toContain(".captured-settings{grid-template-columns:1fr;padding:12px}");
+    expect(phone).not.toContain(".captured-settings nav{display:grid");
   });
 });

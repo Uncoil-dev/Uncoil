@@ -14,10 +14,10 @@ function Pulse({ state }: { state: RegionState }) {
   const live = state === "operational";
   return (
     <svg viewBox="0 0 500 80" className="h-20 w-full overflow-visible" role="img" aria-label={live ? "Heartbeat line, region responding" : state === "checking" ? "Checking region" : state === "degraded" ? "Flat line, region reporting a problem" : "Flat line, region not responding"}>
-      <path d={flat} stroke="#ffffff" strokeOpacity="0.15" strokeWidth="2" fill="none" />
+      <path d={flat} stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" fill="none" />
       <motion.path
         d={live ? beat : flat}
-        stroke={live ? "#f4d44d" : "#eceae3"}
+        className={live ? "stroke-[#f4d44d] group-hover:stroke-[#090909]" : "stroke-current"}
         strokeWidth="3"
         strokeLinejoin="miter"
         strokeDasharray={live ? undefined : "6 10"}
@@ -54,28 +54,28 @@ export function RegionalStatusBoard() {
   }, []);
 
   return (
-    <section className="bg-[#090909] px-5 mk-section text-[#eceae3] md:px-10">
-      <div className="mx-auto max-w-[1320px]">
-        <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/50">Regional cloud probes / checked live from your browser</p>
-        <h2 className="mt-5 max-w-3xl font-pixel text-[clamp(2.4rem,5.5vw,5rem)] leading-[0.92] tracking-[-0.07em]">Is each region answering right now?</h2>
-        <div className={`mt-14 grid gap-4 ${getAvailableRegions().length > 1 ? "md:grid-cols-2" : ""}`}>
+    <section className="bg-[#090909] py-16 text-[#eceae3] md:py-24">
+      <div className="mx-auto w-full max-w-[1280px] px-5 md:px-10">
+        <p className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.16em]"><span className="size-2 bg-[#f4d44d]" aria-hidden="true" />Regional cloud probes / checked live from your browser</p>
+        <h2 className="mt-6 max-w-3xl font-pixel text-[clamp(2.6rem,5.8vw,5.75rem)] leading-[0.9] tracking-[-0.07em] text-balance">Is each region answering right now?</h2>
+        <div className={`mt-12 grid gap-8 md:mt-14 ${getAvailableRegions().length > 1 ? "md:grid-cols-2" : ""}`}>
           {getAvailableRegions().map((region) => {
             const state = states[region.id];
             const label = state === "operational" ? "Responding" : state === "degraded" ? "Degraded" : state === "unavailable" ? "Not responding" : "Checking";
             return (
-              <article key={region.id} className={`border p-7 ${state === "operational" ? "border-[#f4d44d]" : "border-white/15"} bg-[#111]`}>
+              <article key={region.id} className="group border-2 border-[#eceae3] bg-[#090909] p-7 shadow-[6px_6px_0_0_#eceae3] transition-colors duration-200 hover:bg-[#eceae3] hover:text-[#090909]">
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-white/50">{region.flag} {region.shortName} cloud</p>
+                    <p className="font-mono text-[10px] uppercase tracking-[0.14em] opacity-60">{region.flag} {region.shortName} cloud</p>
                     <h3 className="mt-4 font-pixel text-5xl leading-none tracking-[-0.06em]">{region.location}</h3>
-                    <p className="mt-3 font-mono text-[10px] uppercase tracking-[0.12em] text-white/40">{region.hostname}</p>
+                    <p className="mt-3 font-mono text-[10px] uppercase tracking-[0.12em] opacity-50">{region.hostname}</p>
                   </div>
-                  <span className={`inline-flex items-center gap-2 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] ${state === "operational" ? "bg-[#f4d44d] text-black" : "border border-white/25 text-white/70"}`} role="status">
+                  <span className={`inline-flex items-center gap-2 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] ${state === "operational" ? "bg-[#f4d44d] text-black" : "border-2 border-current"}`} role="status">
                     {state === "operational" && <span className="size-1.5 animate-pulse bg-black" aria-hidden="true" />}
                     {label}{state === "operational" && ms[region.id] !== undefined ? ` · ${ms[region.id]} ms` : ""}
                   </span>
                 </div>
-                <div className="mt-8 border-t border-white/15 pt-6"><Pulse state={state} /></div>
+                <div className="mt-8 border-t-2 border-current/20 pt-6"><Pulse state={state} /></div>
               </article>
             );
           })}

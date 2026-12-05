@@ -234,3 +234,19 @@ describe("buildRedactor", () => {
     expect(buildRedactor({ pii: false, patterns: [""] })).toBeUndefined();
   });
 });
+
+describe("host trailing slashes", () => {
+  const hostOf = (host: string) => (make({ host }) as unknown as { host: string }).host;
+
+  it("trims every trailing slash and keeps inner ones", () => {
+    expect(hostOf("https://example.test///")).toBe("https://example.test");
+    expect(hostOf("https://example.test/base/")).toBe("https://example.test/base");
+    expect(hostOf("https://example.test")).toBe("https://example.test");
+  });
+
+  it("trims a very long run of slashes quickly", () => {
+    const start = Date.now();
+    expect(hostOf(`https://example.test${"/".repeat(200_000)}`)).toBe("https://example.test");
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+});

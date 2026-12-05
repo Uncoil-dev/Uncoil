@@ -5,6 +5,7 @@ import json
 import time
 import uuid
 from typing import Any
+from urllib.parse import urlsplit
 from . import _client, _current_trace, current_run_id, current_span_id, _payload
 
 
@@ -282,14 +283,14 @@ def _observe_result(result, obs):
 _inside_wrapped = contextvars.ContextVar("uncoil_inside_wrapped", default=False)
 
 
-def _traced_call(provider, path, value, args, kwargs, options):
+def _traced_call(provider, path, value, args, kwargs, options, label=None):
     """Run one provider call (`value`) and record it. Shared by wrapped clients and `auto_instrument`."""
     params = dict(kwargs)
     if provider == "openai" and path.startswith("chat.") and params.get("stream") and "include_usage" not in (params.get("stream_options") or {}): params["stream_options"] = dict(params.get("stream_options") or {}, include_usage=True)
     input_data = params.get("messages", params.get("input", ""))
     if params.get("system"): input_data = [dict(role="system", content=params["system"])] + list(params.get("messages", []))
     if params.get("instructions"): input_data = dict(instructions=params["instructions"], input=params.get("input"))
-    obs = Observation(provider, params.get("model", ""), input_data, options)
+    obs = Observation(label or provider, params.get("model", ""), input_data, options)
     if path == "embeddings.create": obs.data["spanType"] = "retrieval"
     try: result = value(*args, **params)
     except BaseException as error:
@@ -306,8 +307,8 @@ def _traced_call(provider, path, value, args, kwargs, options):
 
 
 class _ClientProxy:
-    def __init__(self, target, provider, options, path="", cache=None):
-        self._target, self._provider, self._options, self._path = target, provider, options, path
+    def __init__(self, target, provider, options, path="", cache=None, label=None):
+        self._target, self._provider, self._options, self._path, self._label = target, provider, options, path, label
         self._cache = cache if cache is not None else {}
     def __enter__(self):
         self._target.__enter__()
@@ -324,18 +325,29 @@ class _ClientProxy:
         if path in allowed and callable(value):
             def call(*args, **kwargs):
                 token = _inside_wrapped.set(True)
-                try: return _traced_call(self._provider, path, value, args, kwargs, self._options)
+                try: return _traced_call(self._provider, path, value, args, kwargs, self._options, self._label)
                 finally: _inside_wrapped.reset(token)
             return call
         if path in ("chat", "chat.completions", "chat.completions.with_raw_response", "responses", "responses.with_raw_response", "embeddings", "embeddings.with_raw_response", "messages", "messages.with_raw_response", "beta", "beta.messages", "beta.messages.with_raw_response"):
-            if path not in self._cache: self._cache[path] = _ClientProxy(value, self._provider, self._options, path, self._cache)
+            if path not in self._cache: self._cache[path] = _ClientProxy(value, self._provider, self._options, path, self._cache, self._label)
             return self._cache[path]
         return value
 
 
+_OPENAI_COMPATIBLE_HOSTS = (("api.groq.com", "groq"), ("api.mistral.ai", "mistral"), ("together.ai", "together"), ("together.xyz", "together"), ("openrouter.ai", "openrouter"))
+
+
+def _provider_from_base_url(base_url: Any) -> str:
+    """Name the service an OpenAI client talks to, so Groq, Mistral, Together and OpenRouter calls are not recorded as OpenAI."""
+    try: host = (urlsplit(str(base_url)).hostname or "").lower()
+    except ValueError: return "openai"
+    return next((name for suffix, name in _OPENAI_COMPATIBLE_HOSTS if host == suffix or host.endswith("." + suffix)), "openai")
+
+
 def wrap_openai(provider_client: Any, **options: Any) -> Any:
-    """Wrap an OpenAI/AsyncOpenAI client without importing the provider SDK."""
-    return provider_client if isinstance(provider_client, _ClientProxy) else _ClientProxy(provider_client, "openai", options)
+    """Wrap an OpenAI/AsyncOpenAI client without importing the provider SDK. Clients pointed at Groq, Mistral, Together or OpenRouter are recorded under that provider."""
+    if isinstance(provider_client, _ClientProxy): return provider_client
+    return _ClientProxy(provider_client, "openai", options, label=_provider_from_base_url(getattr(provider_client, "base_url", None)))
 
 
 def wrap_anthropic(provider_client: Any, **options: Any) -> Any:

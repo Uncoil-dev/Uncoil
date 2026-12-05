@@ -162,7 +162,7 @@ export function demoHistogram(runs: DemoRun[], filters: TraceListFilters) {
 export function demoStats(runs: DemoRun[]): TraceStats {
   const durations = runs.map((run) => run.durationMs);
   return {
-    traces: runs.length, runningTraces: 0, errors: runs.filter((run) => run.errorCount > 0).length, p50DurationMs: percentile(durations, 0.5), p95DurationMs: percentile(durations, 0.95),
+    traces: runs.length, runningTraces: 0, errors: runs.filter((run) => run.errorCount > 0).length, p50DurationMs: percentile(durations, 0.5), p95DurationMs: percentile(durations, 0.95), p99DurationMs: percentile(durations, 0.99),
     totalCostUsd: runs.reduce((sum, run) => sum + run.totalCostUsd, 0), inputTokens: runs.reduce((sum, run) => sum + run.inputTokens, 0), outputTokens: runs.reduce((sum, run) => sum + run.outputTokens, 0),
   };
 }

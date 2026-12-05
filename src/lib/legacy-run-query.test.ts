@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import RunsPage from "@/app/(frontend)/dashboard/[projectId]/runs/page";
 import RunDetailPage from "@/app/(frontend)/dashboard/[projectId]/runs/[runId]/page";
+import SessionDetailPage from "@/app/(frontend)/dashboard/[projectId]/sessions/[sessionId]/page";
+import UserDetailPage from "@/app/(frontend)/dashboard/[projectId]/users/[userId]/page";
 import { legacyRunQuery } from "./legacy-run-query";
 
 describe("legacyRunQuery", () => {
@@ -73,5 +75,25 @@ describe("old run detail page", () => {
 
   it("does not throw on a malformed percent sequence", async () => {
     expect(await redirectFor("run%E0%A4%A")).toBe("/dashboard/p1/tracing/run%25E0%25A4%25A");
+  });
+});
+
+describe("old session and user detail pages", () => {
+  const redirectOf = (render: Promise<unknown>) =>
+    render.then(() => null, (error: { digest?: string }) => error.digest?.split(";")[2]);
+
+  it("keeps a valid session id encoded once", async () => {
+    expect(await redirectOf(SessionDetailPage({ params: Promise.resolve({ projectId: "p1", sessionId: "s%2F1" }) }))).toBe(
+      "/dashboard/p1/sessions?id=s%2F1",
+    );
+  });
+
+  it("does not throw on a malformed percent sequence in a session or user id", async () => {
+    expect(await redirectOf(SessionDetailPage({ params: Promise.resolve({ projectId: "p1", sessionId: "s%E0%A4%A" }) }))).toBe(
+      "/dashboard/p1/sessions?id=s%25E0%25A4%25A",
+    );
+    expect(await redirectOf(UserDetailPage({ params: Promise.resolve({ projectId: "p1", userId: "u%" }) }))).toBe(
+      "/dashboard/p1/users?id=u%25",
+    );
   });
 });

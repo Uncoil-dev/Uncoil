@@ -100,6 +100,60 @@ def test_topics_exits_1_with_the_server_message_on_401(monkeypatch, capsys, topi
     assert "Invalid API key." in capsys.readouterr().err
 
 
+def test_format_topics_handles_empty_and_sampled_results():
+    from uncoil.topics import format_topics
+
+    assert format_topics({"topics": []}) == "No topics yet. Send some traces first."
+    table = format_topics({"sampled": True, "topics": [{"name": "Search", "count": 3, "errorRate": 0.126}]})
+    assert table.splitlines()[1].split() == ["Search", "3", "13%"]
+    assert table.splitlines()[-1] == "Only the newest traces were grouped."
+
+
+def test_fetch_topics_reads_the_key_from_the_environment(monkeypatch, topics_server):
+    from uncoil.topics import fetch_topics
+
+    host, payload = topics_server
+    monkeypatch.setenv("UNCOIL_API_KEY", " uncoil_sk_live_good \n")
+    monkeypatch.setenv("UNCOIL_HOST", host + "/")
+    assert fetch_topics() == payload
+
+
+def test_fetch_topics_without_a_key_explains_how_to_set_one(monkeypatch, tmp_path):
+    from uncoil.topics import fetch_topics
+
+    monkeypatch.chdir(tmp_path)
+    for name in ("UNCOIL_API_KEY", "TRACIFY_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(RuntimeError, match="UNCOIL_API_KEY"):
+        fetch_topics()
+
+
+def test_fetch_topics_reports_an_unreachable_host_and_non_json_errors(monkeypatch):
+    from uncoil import topics
+
+    with pytest.raises(RuntimeError, match="Could not reach http://127.0.0.1:1"):
+        topics.fetch_topics("uncoil_sk_live_good", host="http://127.0.0.1:1", timeout=2)
+    monkeypatch.setattr(topics, "_get", lambda url, key, timeout: (502, "<html>Bad gateway</html>"))
+    with pytest.raises(RuntimeError, match=r"Topics request failed \(HTTP 502\)\."):
+        topics.fetch_topics("uncoil_sk_live_good", host="http://example.test")
+
+
+def test_fetch_topics_picks_the_region_from_option_then_environment_then_key(monkeypatch):
+    from uncoil import topics
+
+    seen = []
+    monkeypatch.setattr(topics, "_get", lambda url, key, timeout: (seen.append(url) or (200, "{}")))
+    for name in ("UNCOIL_HOST", "TRACIFY_HOST", "UNCOIL_REGION", "TRACIFY_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    us, eu = topics.REGION_HOSTS["us"], topics.REGION_HOSTS["eu"]
+    topics.fetch_topics("uncoil_sk_live_eu_abc", region="us")
+    topics.fetch_topics("uncoil_sk_live_eu_abc")
+    topics.fetch_topics("uncoil_sk_live_us_abc")
+    monkeypatch.setenv("UNCOIL_REGION", "US")
+    topics.fetch_topics("uncoil_sk_live_eu_abc")
+    assert seen == [f"{host}/api/sdk/topics" for host in (us, eu, us, us)]
+
+
 def test_tags_string_is_wrapped_and_other_types_are_rejected(monkeypatch):
     from uncoil import UncoilClient, UncoilError, trace_agent
 

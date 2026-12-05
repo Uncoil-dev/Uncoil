@@ -16,7 +16,7 @@ export function SampleTrace({ name, rows }: { name: string; rows: FrameworkSetup
             <div className="flex min-w-0 items-baseline gap-3">
               <span className="font-pixel text-xl leading-none text-white/30">{String(i + 1).padStart(2, "0")}</span>
               <span className="truncate font-mono text-xs">{row.label}</span>
-              <span className="ml-auto shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] text-white/40 md:ml-0">{kindLabel[row.kind]}</span>
+              <span className="ml-auto shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] text-white/65 md:ml-0">{kindLabel[row.kind]}</span>
             </div>
             <div className="relative h-4 bg-white/[0.06]" aria-hidden="true">
               <span

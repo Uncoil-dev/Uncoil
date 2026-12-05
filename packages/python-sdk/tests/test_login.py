@@ -1,0 +1,125 @@
+import base64
+import json
+import os
+import stat
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding
+
+from uncoil import login
+
+KEY = "uncoil_sk_live_eu_abcdefghijklmnop"
+
+
+class FakeUncoil:
+    """A local server that speaks the sign-in endpoints; `polls` is the list of poll replies to give in order."""
+
+    def __init__(self, polls):
+        self.polls = list(polls)
+        self.start_body = None
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/cli/login/start":
+                    owner.start_body = body
+                    status, data = 200, {"deviceCode": "dev", "userCode": "ABCD-1234", "verificationUrl": f"http://{owner.host}/cli/login?code=ABCD-1234", "expiresAt": 9_999_999_999_999, "interval": 2}
+                    owner.public_key = serialization.load_der_public_key(base64.b64decode(body["publicKey"]))
+                else:
+                    reply = owner.polls.pop(0)
+                    status, data = reply(owner) if callable(reply) else reply
+                payload = json.dumps(data).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.host = f"127.0.0.1:{self.server.server_port}"
+        self.url = f"http://{self.host}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def encrypt(self, plaintext):
+        oaep = padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA256()), algorithm=hashes.SHA256(), label=None)
+        return base64.b64encode(self.public_key.encrypt(plaintext.encode(), oaep)).decode()
+
+    def close(self):
+        self.server.shutdown()
+
+
+def approved(server):
+    return 200, {"status": "approved", "encryptedKey": server.encrypt(KEY), "projectId": "proj_1", "projectName": "Demo"}
+
+
+@pytest.fixture
+def run(tmp_path):
+    servers = []
+
+    def go(polls, **kwargs):
+        server = FakeUncoil(polls)
+        servers.append(server)
+        lines, opened = [], []
+        result = login.run_login(host=server.url, cwd=str(tmp_path), out=lines.append, sleep=lambda s: None, open_url=opened.append, **kwargs)
+        return result, lines, opened, server
+
+    yield go
+    for server in servers:
+        server.close()
+
+
+def test_approved_login_saves_key_without_printing_it(run, tmp_path):
+    (tmp_path / ".env.local").write_text("OTHER=1\nUNCOIL_API_KEY=old\n")
+    result, lines, opened, _ = run([(200, {"status": "pending"}), approved])
+    assert result["ok"] and result["projectName"] == "Demo"
+    assert (tmp_path / ".env.local").read_text() == f"OTHER=1\nUNCOIL_API_KEY={KEY}\nUNCOIL_PROJECT_ID=proj_1\n"
+    assert not any(KEY in line for line in lines) and KEY not in result["message"]
+    assert opened == [f"http://{result_host(lines)}/cli/login?code=ABCD-1234"]
+    assert stat.S_IMODE(os.stat(tmp_path / ".env.local").st_mode) == 0o600
+
+
+def result_host(lines):
+    return lines[0].split("http://")[1].split("/")[0]
+
+
+def test_no_browser_only_prints_the_address(run):
+    _, lines, opened, _ = run([approved], browser=False)
+    assert opened == [] and "ABCD-1234" in lines[0]
+
+
+def test_new_project_and_custom_env_file_and_gitignore(run, tmp_path):
+    (tmp_path / ".git").mkdir()
+    result, _, _, server = run([approved], new_project="Mine", env_file="sub/.env")
+    assert server.start_body["newProjectName"] == "Mine"
+    assert (tmp_path / "sub" / ".env").exists()
+    assert (tmp_path / "sub" / ".gitignore").read_text() == ".env\n"
+    assert "Added .env to .gitignore" in result["message"]
+
+
+@pytest.mark.parametrize("reply,text", [((200, {"status": "denied"}), "cancelled"), ((200, {"status": "expired"}), "expired"), ((403, {"error": "nope"}), "nope")])
+def test_failed_sign_ins_save_nothing(run, tmp_path, reply, text):
+    result, _, _, _ = run([reply])
+    assert not result["ok"] and text in result["message"]
+    assert not (tmp_path / ".env.local").exists()
+
+
+def test_a_lasting_server_error_stops_waiting(run):
+    result, _, _, _ = run([(500, {})] * login.MAX_SERVER_ERRORS)
+    assert not result["ok"] and "problem on its side" in result["message"]
+
+
+def test_cli_reports_failure_with_exit_code(monkeypatch, capsys):
+    monkeypatch.setattr(login, "run_login", lambda *a, **k: {"ok": False, "message": "boom"})
+    assert login.main(["--no-browser"]) == 1
+    assert "boom" in capsys.readouterr().err
+
+
+def test_upsert_env_keeps_line_endings_and_removes_unset():
+    assert login.upsert_env("A=1\r\nB=2\r\n", {"A": "9", "B": None, "C": "3"}) == "A=9\r\nC=3\r\n"

@@ -5,6 +5,19 @@ import time
 from typing import Any, Callable, Dict, Optional
 
 
+def _mcp_error(value: Any) -> Optional[Exception]:
+    """An MCP tool reports failure by returning an error result (`isError` true) rather than raising."""
+    if isinstance(value, dict):
+        flagged, content = value.get("isError"), value.get("content")
+    else:
+        flagged, content = getattr(value, "isError", None), getattr(value, "content", None)
+    if flagged is not True:
+        return None
+    parts = content if isinstance(content, (list, tuple)) else []
+    texts = [p.get("text") if isinstance(p, dict) else getattr(p, "text", None) for p in parts]
+    return Exception("\n".join(t for t in texts if isinstance(t, str) and t) or "Tool returned an error result")
+
+
 def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
     from . import _client, _payload  # imported late: this module is loaded from the package itself
 
@@ -16,6 +29,8 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
             "output": output,
             "latencyMs": int((time.time() - started) * 1000),
         }
+        if error is None:
+            error = _mcp_error(output)
         if error is not None:
             data["errorType"] = type(error).__name__
             data["errorMessage"] = _payload(str(error))

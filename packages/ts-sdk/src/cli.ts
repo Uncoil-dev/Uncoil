@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { formatReport, runDoctor, type DoctorOptions } from "./doctor";
 import { runTail } from "./tail";
 import { fetchTopics, formatTopics } from "./topics";
+import { formatStatus, runStatus } from "./status";
 import { detectProject, formatProject } from "./init/detect";
 import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
@@ -13,6 +14,7 @@ const HELP = `Usage: uncoil init [options]
        uncoil login [options]
        uncoil doctor [options]
        uncoil topics [options]
+       uncoil status [options]
        uncoil open [runId] [--print]
        uncoil tail [options]
        uncoil --version
@@ -21,6 +23,7 @@ init    Look at this project and say where tracing goes. Changes no files unless
 login   Sign in through your browser and save the API key for this folder.
 doctor  Check your API key, region and network, then send one test trace.
 topics  List what your traces are about: topic names, counts and sample trace ids.
+status  Show the project, key prefix and host in use, and whether the host accepts the key.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
 
@@ -50,6 +53,8 @@ topics and tail options:
   --host <url>      Custom host (default: UNCOIL_HOST)
   --json            Print the result as JSON
 
+status options: --key, --region, --host and --json, as for topics. The full key is never printed.
+
   -h, --help        Show this help
   -v, --version     Print the SDK version
 
@@ -61,11 +66,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "tail" | "open" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "tail" | "open" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "tail" || first === "open") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "tail" or "open".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "tail" || first === "open") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "tail" or "open".` };
   return { command: "doctor", args: argv };
 }
 
@@ -141,6 +146,12 @@ async function main(argv: string[]) {
       return 0;
     } catch (error) { console.error((error as Error).message); return 1; }
   }
+  if (command === "status") {
+    const status = await runStatus(options);
+    console.log(json ? JSON.stringify(status, null, 2) : formatStatus(status));
+    return status.ok ? 0 : 1;
+  }
+
   if (command === "tail") {
     const controller = new AbortController();
     process.once("SIGINT", () => controller.abort());

@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { privateJson } from "@/lib/private-json";
 import { reportHandledError } from "@/lib/crash-report";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { resolveTraceFlowFilters, traceActivity } from "@/lib/tinybird";
@@ -14,9 +15,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const filters = await resolveTraceFlowFilters(projectId, parseTraceFilters(search));
     const days = await traceActivity(projectId, filters, search.get("tz") ?? "UTC");
-    return NextResponse.json({ days });
+    return privateJson({ days });
   } catch (error) {
     await reportHandledError("GET /api/projects/[projectId]/traces/activity", error);
-    return NextResponse.json({ error: "Activity data is temporarily unavailable. Try again in a moment." }, { status: 503 });
+    return privateJson({ error: "Activity data is temporarily unavailable. Try again in a moment." }, { status: 503 });
   }
 }

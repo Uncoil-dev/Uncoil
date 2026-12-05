@@ -71,6 +71,12 @@ export function costPerThousandTokens(costUsd: number, tokens: number) {
   return tokens > 0 ? (costUsd / tokens) * 1000 : null;
 }
 
+/** Dollars spent per trace that finished without an error, or null when none did. */
+export function costPerSuccessfulTrace(costUsd: number, traces: number, erroredTraces: number) {
+  const successes = traces - erroredTraces;
+  return successes > 0 ? costUsd / successes : null;
+}
+
 const DAY_MS = 86_400_000;
 
 /**

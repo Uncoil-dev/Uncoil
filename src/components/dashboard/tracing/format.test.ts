@@ -10,6 +10,7 @@ import {
   isMalformedJson,
   traceJson,
   emptyTracesState,
+  finishReason,
   listPaging,
   formatCost,
   formatDuration,
@@ -289,6 +290,16 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("finishReason reads the SDK key and the OTLP array-as-JSON-string form", () => {
+  assert.deepEqual(finishReason('{"finishReason":"stop"}'), { reason: "stop", cutOff: false });
+  assert.deepEqual(finishReason({ finishReason: "max_tokens" }), { reason: "max_tokens", cutOff: true });
+  assert.deepEqual(finishReason('{"gen_ai.response.finish_reasons":"[{\\"stringValue\\":\\"length\\"}]"}'), { reason: "length", cutOff: true });
+  assert.deepEqual(finishReason('{"gen_ai.response.finish_reasons":["tool_calls"]}'), { reason: "tool_calls", cutOff: false });
+  assert.equal(finishReason('{"finishReason":""}'), null);
+  assert.equal(finishReason("not json"), null);
+  assert.equal(finishReason(null), null);
 });
 
 test("costShareLabel shows a step's share of run cost and stays empty without costs", () => {

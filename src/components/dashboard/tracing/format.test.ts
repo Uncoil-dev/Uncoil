@@ -9,6 +9,7 @@ import {
   contentNotRecorded,
   agentPrefixedName,
   downloadBody,
+  firstProblemSpan,
   isMalformedJson,
   traceJson,
   emptyTracesState,
@@ -292,6 +293,23 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("firstProblemSpan: finds the earliest step with an error or an error-shaped result", () => {
+  const span = (spanId: string, createdAt: string, extra: Record<string, unknown> = {}) => ({ spanId, spanType: "tool", createdAt, ...extra });
+  assert.equal(firstProblemSpan([span("a", "2026-01-01 10:00:00", { output: '{"ok":true}' })]), null);
+  const spans = [
+    span("late-error", "2026-01-01 10:00:05", { errorType: "Timeout" }),
+    span("ok", "2026-01-01 10:00:00", { output: "done" }),
+    span("empty", "2026-01-01 10:00:02", { output: "  " }),
+  ];
+  assert.deepEqual(firstProblemSpan(spans), { spanId: "empty", reason: "empty-output" });
+  assert.deepEqual(firstProblemSpan([span("bad", "2026-01-01 10:00:00", { output: '{"a":' })]), { spanId: "bad", reason: "invalid-json" });
+  assert.deepEqual(firstProblemSpan([span("e", "2026-01-01 10:00:00", { spanType: "error" })]), { spanId: "e", reason: "error" });
+  // Plain text is fine, LLM steps may be empty, and withheld content is not a problem.
+  assert.equal(firstProblemSpan([span("t", "2026-01-01 10:00:00", { output: "plain text" })]), null);
+  assert.equal(firstProblemSpan([span("l", "2026-01-01 10:00:00", { spanType: "llm", output: "" })]), null);
+  assert.equal(firstProblemSpan([span("w", "2026-01-01 10:00:00", { output: "", metadata: '{"contentRecorded":false}' })]), null);
 });
 
 test("agentPrefixedName: prefixes non-agent steps with the agent that ran them", () => {

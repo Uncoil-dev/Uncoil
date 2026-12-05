@@ -60,6 +60,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
 
 ### Fixes
+- On the Tracing page the Columns button shows the same count whether its panel is open or closed. Metadata columns now count once you choose them, so the number no longer jumps when the panel finds metadata keys.
 - In the docs, the Next and Previous buttons now follow the sidebar order section by section, and each guide's number shows its place in that order.
 - The Send test button for Slack and Teams alerts now gives up after 10 seconds instead of waiting on a channel that does not answer, and no longer follows redirects.
 - Failed-run alerts now reach Slack and Microsoft Teams. Before, only the Send test button posted there; real alerts were dropped. Messages link to the run, and a run with several error steps posts once.

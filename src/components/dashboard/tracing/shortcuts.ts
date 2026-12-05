@@ -1,4 +1,4 @@
-export type TraceShortcut = "search" | "close" | "next" | "previous";
+export type TraceShortcut = "search" | "close" | "next" | "previous" | "help";
 
 type ShortcutEvent = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "target">;
 
@@ -14,6 +14,7 @@ export function traceShortcut(event: ShortcutEvent): TraceShortcut | null {
   if (target && FORM_FIELDS.includes(target.tagName)) return null;
   if (event.ctrlKey || event.metaKey || event.altKey) return null;
   if (event.key === "/") return "search";
+  if (event.key === "?") return "help";
   if (event.key === "Escape") return "close";
   if (event.key === "ArrowDown" || event.key === "j") return "next";
   if (event.key === "ArrowUp" || event.key === "k") return "previous";

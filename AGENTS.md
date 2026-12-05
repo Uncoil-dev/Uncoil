@@ -80,7 +80,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 - **Design quality bar (owner rule):** The landing page and Dissolve logo from PR #171 are the minimum standard for all visual work. Read `docs/design-quality-bar.md` before any design task; only work that matches or beats that benchmark may be proposed or merged.
 - **Design exploration workflow:** Never redesign or restyle marketing pages directly on `main`. Any new visual direction — palette change, new homepage layout, new component treatment — goes on its own branch with its own draft PR and Vercel preview link, so it can be reviewed live before anything touches production. Only merge a design PR when the user explicitly approves what they see in the preview. Multiple competing ideas can exist as separate open draft PRs at once; don't feel pressure to pick one before the user has seen previews of each.
 - **Dashboard pages:** Every live dashboard page follows `docs/dashboard-page-standard.md`; the Tracing page (`src/components/dashboard/tracing/`) is the reference implementation.
-- **Dashboard localStorage keys:** `uncoil.sidebar.collapsed`, `uncoil.lastProjectId`, `uncoil:dashboard-sidebar-groups`, `uncoil.onboarding.*`, `uncoil.tracing.columns`, `uncoil.tracing.live`
+- **Dashboard localStorage keys:** `uncoil.sidebar.collapsed`, `uncoil.lastProjectId`, `uncoil:dashboard-sidebar-groups`, `uncoil.onboarding.*`, `uncoil.tracing.columns`, `uncoil.tracing.live`, `uncoil.tracing.starred`
 - **`legacy-peer-deps=true`** in `.npmrc`. Use `npx.cmd` on Windows for shadcn additions.
 - **React:** Server Components by default, Client Components at leaf nodes.
 

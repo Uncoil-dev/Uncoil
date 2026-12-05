@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import test, { beforeEach } from "node:test";
+import { gzipSync } from "node:zlib";
 
 // The route imports path-aliased modules that plain Node cannot resolve. A resolve hook
 // stubs the external services (Convex, Inngest, Redis) and maps the other "@/" imports
@@ -21,6 +22,7 @@ const stubs: Record<string, string> = {
         globalThis.__maxInFlight = Math.max(globalThis.__maxInFlight, globalThis.__inFlight);
         await new Promise((resolve) => setTimeout(resolve, 1));
         globalThis.__inFlight--;
+        if (event.data.spanId.startsWith("fail")) throw new Error("queue down");
         globalThis.__sent.push(event);
       },
     };`,
@@ -82,6 +84,17 @@ test("spans in one export are queued together, not one round trip after another"
   assert.deepEqual(g.__sent.map((event) => event.data.spanId).sort(), ["a", "b", "c"]);
 });
 
+test("spans the queue refuses are reported in partialSuccess next to the accepted ones", async () => {
+  const response = await exportSpans([span({ spanId: "ok" }), span({ spanId: "fail1" }), span({ spanId: "fail2" })]);
+
+  assert.equal(response.status, 202);
+  const body = await response.json();
+  assert.equal(body.accepted, 1);
+  assert.equal(body.failed, 2);
+  assert.equal(body.partialSuccess.rejectedSpans, 2);
+  assert.match(body.partialSuccess.errorMessage, /2 spans could not be queued/);
+});
+
 test("a root span without an error is stored as run_end", async () => {
   const response = await exportSpans([
     span({ spanId: "child", parentSpanId: "root", kind: 3, attributes: [{ key: "ai.input", value: { stringValue: "hi" } }] }),
@@ -128,6 +141,31 @@ test("a span with tokens and a priced model gets a cost from the project's price
   assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
 });
 
+test("OpenInference attributes are read as model, tokens, input, output, tool and span type", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "llm", parentSpanId: "root", attributes: [attr("openinference.span.kind", "LLM"), attr("llm.model_name", "gpt-4o"), attr("llm.token_count.prompt", "1000"), attr("llm.token_count.completion", "500"), attr("input.value", "hi"), attr("output.value", "hello")] }),
+    span({ spanId: "tool", parentSpanId: "root", attributes: [attr("openinference.span.kind", "TOOL"), attr("tool.name", "search"), attr("input.value", "q")] }),
+  ]);
+
+  const [llm, tool] = g.__sent.map((event) => event.data);
+  assert.deepEqual([llm.spanType, llm.modelId, llm.costUsd, llm.input, llm.output], ["llm_call", "gpt-4o", 0.0075, "hi", "hello"]);
+  assert.deepEqual([tool.spanType, tool.toolName], ["tool_call", "search"]);
+});
+
+test("provider-reported cost attributes set the span cost and cache token attributes stay in metadata", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  const base = [attr("gen_ai.request.model", "gpt-4o"), attr("gen_ai.usage.input_tokens", "1000"), attr("ai.input", "hi")];
+  await exportSpans([
+    span({ spanId: "a", parentSpanId: "root", kind: 3, attributes: [...base, attr("llm.cost.total", "0.25"), attr("gen_ai.usage.cache_read_input_tokens", "800")] }),
+    span({ spanId: "b", parentSpanId: "root", kind: 3, attributes: [...base, attr("gen_ai.usage.cost", "0.5")] }),
+    span({ spanId: "c", parentSpanId: "root", kind: 3, attributes: [...base, attr("llm.usage.total_cost", "0.75")] }),
+  ]);
+
+  assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.25, 0.5, 0.75]);
+  assert.equal((g.__sent[0].data.metadata as Record<string, unknown>)["gen_ai.usage.cache_read_input_tokens"], "800");
+});
+
 test("a JSON body that is not an object gets a 422 instead of a server error", async () => {
   for (const rawBody of ["null", "[]", "42"]) {
     const request = new Request("https://uncoil.test/api/otel", {
@@ -141,7 +179,7 @@ test("a JSON body that is not an object gets a 422 instead of a server error", a
   }
 });
 
-test("gen_ai.response.model names the model when no request model is sent, and the request model still wins", async () => {
+test("gen_ai.response.model names the model when no request model is sent, and the request model is the fallback", async () => {
   const input = { key: "ai.input", value: { stringValue: "hi" } };
   const system = { key: "gen_ai.system", value: { stringValue: "openai" } };
   const request = { key: "gen_ai.request.model", value: { stringValue: "gpt-4o" } };
@@ -152,20 +190,118 @@ test("gen_ai.response.model names the model when no request model is sent, and t
     span({ spanId: "root" }),
   ]);
 
-  assert.deepEqual(g.__sent.slice(0, 2).map((event) => event.data.modelId), ["gpt-4o-2024-08-06", "gpt-4o"]);
+  assert.deepEqual(g.__sent.slice(0, 2).map((event) => event.data.modelId), ["gpt-4o-2024-08-06", "gpt-4o-2024-08-06"]);
 });
 
-test("a protobuf body is answered with 415 and the JSON protocol hint", async () => {
-  const request = new Request("https://uncoil.test/api/otel", {
-    method: "POST",
-    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/x-protobuf" },
-    body: new Uint8Array([0x0a, 0x02, 0x08, 0x01]),
-  });
-  const response = await POST(request as never);
+test("GenAI message events fill the input and output when no prompt attributes exist", async () => {
+  const str = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  const events = [
+    { name: "gen_ai.system.message", attributes: [str("content", "Be brief.")] },
+    { name: "gen_ai.user.message", attributes: [str("content", "Hello")] },
+    { name: "gen_ai.choice", attributes: [str("message", JSON.stringify({ role: "assistant", content: "Hi there" }))] },
+  ];
+  await exportSpans([
+    span({ spanId: "ev", parentSpanId: "root", kind: 3, events }),
+    span({ spanId: "single", parentSpanId: "root", kind: 3, events: [events[1], events[2]] }),
+    span({ spanId: "attr", parentSpanId: "root", kind: 3, attributes: [str("ai.input", "from attribute")], events }),
+    span({ spanId: "root" }),
+  ]);
 
-  assert.equal(response.status, 415);
-  const body = (await response.json()) as { error: string };
-  assert.match(body.error, /OTEL_EXPORTER_OTLP_PROTOCOL=http\/json/);
+  const byId = (id: string) => g.__sent.find((event) => event.data.spanId === id)!.data;
+  assert.deepEqual(JSON.parse(byId("ev").input as string), [
+    { role: "system", content: "Be brief." },
+    { role: "user", content: "Hello" },
+  ]);
+  assert.equal(byId("ev").output, "Hi there");
+  assert.equal(byId("single").input, "Hello");
+  assert.equal(byId("attr").input, "from attribute");
+  assert.equal(byId("attr").output, "Hi there");
+});
+
+// A minimal protobuf encoder, written from the OTLP .proto field numbers, builds real wire bytes.
+const pbVarint = (n: bigint | number) => {
+  let v = BigInt.asUintN(64, BigInt(n));
+  const out: number[] = [];
+  while (v > BigInt(0x7f)) { out.push(Number(v & BigInt(0x7f)) | 0x80); v >>= BigInt(7); }
+  out.push(Number(v));
+  return out;
+};
+const pbLen = (field: number, bytes: number[] | Uint8Array) => [...pbVarint((field << 3) | 2), ...pbVarint(bytes.length), ...bytes];
+const pbStr = (field: number, value: string) => pbLen(field, new TextEncoder().encode(value));
+const pbInt = (field: number, value: bigint | number) => [...pbVarint(field << 3), ...pbVarint(value)];
+const pbFixed64 = (field: number, value: bigint) => {
+  const bytes = new Uint8Array(8);
+  new DataView(bytes.buffer).setBigUint64(0, value, true);
+  return [...pbVarint((field << 3) | 1), ...bytes];
+};
+const pbDouble = (field: number, value: number) => {
+  const bytes = new Uint8Array(8);
+  new DataView(bytes.buffer).setFloat64(0, value, true);
+  return [...pbVarint((field << 3) | 1), ...bytes];
+};
+const pbAttr = (key: string, anyValue: number[]) => pbLen(9, [...pbStr(1, key), ...pbLen(2, anyValue)]);
+const hexBytes = (h: string) => h.match(/../g)!.map((b) => parseInt(b, 16));
+
+function protobufRequest(body: number[], headers: Record<string, string> = {}) {
+  return new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/x-protobuf", ...headers },
+    body: new Uint8Array(body),
+  });
+}
+
+test("a protobuf export is decoded to the same spans the JSON path produces and answered in protobuf", async () => {
+  const traceId = "0102030405060708090a0b0c0d0e0f10";
+  const child = [
+    ...pbLen(1, hexBytes(traceId)), ...pbLen(2, hexBytes("1111111111111111")), ...pbLen(4, hexBytes("2222222222222222")),
+    ...pbStr(5, "chat"), ...pbInt(6, 3),
+    ...pbFixed64(7, BigInt(1700000000000000000)), ...pbFixed64(8, BigInt(1700000001000000000)),
+    ...pbAttr("gen_ai.request.model", pbStr(1, "gpt-4o")),
+    ...pbAttr("gen_ai.usage.input_tokens", pbInt(3, 1000)),
+    ...pbAttr("ai.input", pbStr(1, "hi")),
+    ...pbAttr("uncoil.stream.chunk", pbInt(2, 1)),
+    ...pbAttr("score", pbDouble(4, 0.5)),
+    ...pbAttr("tags", pbLen(5, pbLen(1, pbStr(1, "a")))),
+    ...pbLen(11, [...pbFixed64(1, BigInt(1700000000500000000)), ...pbStr(2, "gen_ai.choice")]),
+  ];
+  const root = [
+    ...pbLen(1, hexBytes(traceId)), ...pbLen(2, hexBytes("2222222222222222")), ...pbLen(4, []),
+    ...pbStr(5, "agent"), ...pbInt(6, 1),
+    ...pbFixed64(7, BigInt(1700000000000000000)), ...pbFixed64(8, BigInt(1700000001000000000)),
+    ...pbLen(15, [...pbStr(2, "boom"), ...pbInt(3, 2)]),
+    ...pbInt(99, 7), // unknown field is skipped
+  ];
+  const resource = pbLen(1, [...pbLen(1, [...pbStr(1, "service.name"), ...pbLen(2, pbStr(1, "my-agent"))])]);
+  const body = pbLen(1, [...resource, ...pbLen(2, [...pbLen(1, pbStr(1, "scope")), ...pbLen(2, child), ...pbLen(2, root)])]);
+
+  const response = await POST(protobufRequest(body) as never);
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "application/x-protobuf");
+  assert.equal((await response.arrayBuffer()).byteLength, 0);
+  const [sentChild, sentRoot] = g.__sent.map((event) => event.data);
+  assert.equal(sentChild.spanId, "1111111111111111");
+  assert.equal(sentChild.runId, `otel_${traceId}`);
+  assert.equal(sentChild.parentSpanId, "2222222222222222");
+  assert.equal(sentChild.spanType, "llm_call");
+  assert.equal(sentChild.modelId, "gpt-4o");
+  assert.equal(sentChild.inputTokens, 1000);
+  assert.equal(sentChild.costUsd, 0.0025);
+  assert.equal(sentChild.latencyMs, 1000);
+  assert.equal(sentChild.isStreamChunk, true);
+  assert.equal((sentChild.metadata as Record<string, unknown>).score, "0.5");
+  assert.equal((sentChild.metadata as Record<string, unknown>).tags, '[{"stringValue":"a"}]');
+  assert.equal(sentRoot.spanType, "error");
+  assert.equal(sentRoot.parentSpanId, "");
+  assert.equal(sentRoot.errorMessage, "boom");
+});
+
+test("a truncated protobuf body gets a 422 and queues nothing", async () => {
+  const body = pbLen(1, pbLen(2, pbLen(2, [...pbStr(5, "agent")]))).slice(0, -3);
+  const response = await POST(protobufRequest(body) as never);
+
+  assert.equal(response.status, 422);
+  assert.match((await response.json()).error, /protobuf/);
   assert.equal(g.__sent.length, 0);
 });
 
@@ -224,4 +360,78 @@ test("a span without a model falls back to the service name of its own resource"
   await POST(request as never);
 
   assert.deepEqual(g.__sent.map((event) => event.data.modelId), ["planner", "retriever"]);
+});
+
+test("selected resource attributes are stored in span metadata, and the span's own value wins", async () => {
+  const request = new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+    body: JSON.stringify({
+      resourceSpans: [{
+        resource: { attributes: [
+          { key: "telemetry.sdk.name", value: { stringValue: "opentelemetry" } },
+          { key: "telemetry.sdk.language", value: { stringValue: "python" } },
+          { key: "host.name", value: { stringValue: "h".repeat(400) } },
+          { key: "service.namespace", value: { stringValue: "billing" } },
+          { key: "gen_ai.system", value: { stringValue: "openai" } },
+          { key: "process.command_line", value: { stringValue: "run --token abc" } },
+        ] },
+        scopeSpans: [{ spans: [
+          span({ spanId: "a", attributes: [{ key: "ai.input", value: { stringValue: "hi" } }] }),
+          span({ spanId: "b", attributes: [{ key: "ai.input", value: { stringValue: "hi" } }, { key: "gen_ai.system", value: { stringValue: "anthropic" } }] }),
+        ] }],
+      }],
+    }),
+  });
+  await POST(request as never);
+
+  const [a, b] = g.__sent.map((event) => event.data.metadata as Record<string, unknown>);
+  assert.equal(a["telemetry.sdk.name"], "opentelemetry");
+  assert.equal(a["telemetry.sdk.language"], "python");
+  assert.equal(a["service.namespace"], "billing");
+  assert.equal(a["gen_ai.system"], "openai");
+  assert.equal((a["host.name"] as string).length, 256);
+  assert.equal("process.command_line" in a, false);
+  assert.equal(b["gen_ai.system"], "anthropic");
+});
+
+function gzipRequest(payload: Buffer | string, headers: Record<string, string> = {}) {
+  return new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json", "content-encoding": "gzip", ...headers },
+    body: gzipSync(payload),
+  });
+}
+
+test("a gzip-encoded OTLP JSON body is decompressed and ingested", async () => {
+  const body = JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [span({ spanId: "gz" })] }] }] });
+  const response = await POST(gzipRequest(body) as never);
+
+  assert.equal(response.status, 202);
+  assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["gz"]);
+});
+
+test("a gzip body that expands past the size cap is rejected with 413", async () => {
+  const bomb = JSON.stringify({ resourceSpans: [], pad: "a".repeat(5 * 1024 * 1024) });
+  const compressed = gzipSync(bomb);
+  assert.ok(compressed.byteLength < 1024 * 1024);
+  const response = await POST(gzipRequest(bomb) as never);
+
+  assert.equal(response.status, 413);
+  assert.equal(g.__sent.length, 0);
+});
+
+test("an unsupported content encoding is answered with 415", async () => {
+  const response = await POST(gzipRequest("{}", { "content-encoding": "br" }) as never);
+
+  assert.equal(response.status, 415);
+});
+
+test("a body that is not valid gzip is answered with 422", async () => {
+  const request = new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json", "content-encoding": "gzip" },
+    body: "not gzip",
+  });
+  assert.equal((await POST(request as never)).status, 422);
 });

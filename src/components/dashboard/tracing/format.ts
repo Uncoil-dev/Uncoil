@@ -17,6 +17,40 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+export const OUTLIER_MIN_PEERS = 10;
+export const OUTLIER_FACTOR = 3;
+
+/**
+ * How many times the median a run's cost is among runs of the same agent, or null when it is not an outlier.
+ * Needs at least OUTLIER_MIN_PEERS priced runs (including this one) and a multiple of OUTLIER_FACTOR or more.
+ */
+export function costOutlier(cost: number, peerCosts: number[]): number | null {
+  const peers = peerCosts.filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
+  if (peers.length < OUTLIER_MIN_PEERS || !(cost > 0)) return null;
+  const mid = Math.floor(peers.length / 2);
+  const median = peers.length % 2 ? peers[mid] : (peers[mid - 1] + peers[mid]) / 2;
+  const multiple = cost / median;
+  return multiple >= OUTLIER_FACTOR ? multiple : null;
+}
+
+/** Share of a run's cost spent in one step, e.g. "62%"; "<1%" for tiny shares, empty when there is nothing to compare. */
+export function costShareLabel(stepCostUsd: number, runCostUsd: number) {
+  const step = Number(stepCostUsd), run = Number(runCostUsd);
+  if (!(step > 0) || !(run > 0)) return "";
+  const pct = Math.min(100, (step / run) * 100);
+  return pct < 1 ? "<1%" : `${Math.round(pct)}%`;
+}
+
+/** Share of calls that failed, as a percentage string; "—" when there were no calls. */
+export function formatErrorRate(errors: number | null | undefined, calls: number | null | undefined) {
+  const total = Number(calls ?? 0);
+  if (!(total > 0)) return "—";
+  const pct = (Math.min(Math.max(Number(errors ?? 0), 0), total) / total) * 100;
+  if (pct === 0) return "0%";
+  if (pct < 0.1) return "<0.1%";
+  return `${pct < 10 ? pct.toFixed(1) : Math.round(pct)}%`;
+}
+
 export function compactNumber(value: number | null | undefined) {
   return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(Number(value ?? 0));
 }
@@ -34,6 +68,14 @@ export function formatTime(value: string) {
   const parsed = parseTime(value);
   if (!Number.isFinite(parsed)) return value;
   return new Date(parsed).toLocaleString([], { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+/** Hover text for relative times: the exact UTC instant in ISO form, then the viewer's local time. Invalid input is returned unchanged. */
+export function fullTimestamp(value: string | number) {
+  const parsed = typeof value === "number" ? value : parseTime(value);
+  if (!Number.isFinite(parsed)) return String(value);
+  const iso = new Date(parsed).toISOString().replace(/\.\d{3}Z$/, "Z");
+  return `${iso} (${new Date(parsed).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" })})`;
 }
 
 export function parseTime(value: string) {
@@ -124,6 +166,27 @@ export function contentNotRecorded(metadata: string | object | null | undefined)
   return typeof parsed === "object" && parsed !== null && (parsed as { contentRecorded?: unknown }).contentRecorded === false;
 }
 
+const AGENT_NAME_KEYS = ["gen_ai.agent.name", "agent.name", "agentName", "agent_name", "langgraph_node"];
+
+/** The agent or handoff name a span's metadata carries, or "" when it has none. */
+function agentNameOf(metadata: string | object | null | undefined) {
+  const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
+  if (typeof parsed !== "object" || parsed === null) return "";
+  const meta = parsed as Record<string, unknown>;
+  const nested = typeof meta.agent === "object" && meta.agent !== null ? (meta.agent as { name?: unknown }).name : meta.agent;
+  for (const value of [...AGENT_NAME_KEYS.map((key) => meta[key]), nested]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+/** Step label with its agent as a prefix, so identical step names from different agents stay distinguishable. */
+export function agentPrefixedName(name: string, spanType: string, metadata: string | object | null | undefined) {
+  const agent = agentNameOf(metadata);
+  if (!agent || stepKind(spanType) === "agent" || name === agent || name.startsWith(`${agent} / `)) return name;
+  return `${agent} / ${name}`;
+}
+
 export function parsePayload(raw: string | null | undefined): unknown {
   if (raw === null || raw === undefined || raw.trim() === "") return "";
   try {
@@ -132,6 +195,13 @@ export function parsePayload(raw: string | null | undefined): unknown {
   } catch {
     return raw;
   }
+}
+
+/** True when text looks like a JSON object or array but does not parse, e.g. truncated tool-call arguments. */
+export function isMalformedJson(raw: string | null | undefined): boolean {
+  const text = raw?.trim() ?? "";
+  if (!text.startsWith("{") && !text.startsWith("[")) return false;
+  try { JSON.parse(text); return false; } catch { return true; }
 }
 
 function tryJson(value: string): unknown {
@@ -198,6 +268,35 @@ export function stepKind(type: string) {
   return TYPE_ALIASES[lower] ?? lower;
 }
 
+export type ProblemReason = "error" | "empty-output" | "invalid-json";
+
+type ProblemInput = { spanId: string; spanType: string; createdAt: string; errorType?: string; output?: string; metadata?: string };
+
+function problemReason(span: ProblemInput): ProblemReason | null {
+  if (span.spanType === "error" || span.errorType) return "error";
+  const kind = stepKind(span.spanType);
+  if (kind !== "tool" && kind !== "retrieval") return null;
+  if (contentNotRecorded(span.metadata)) return null;
+  const output = (span.output ?? "").trim();
+  if (output === "" || output === "null" || output === "{}" || output === "[]") return "empty-output";
+  if (output.startsWith("{") || output.startsWith("[")) {
+    try { JSON.parse(output); } catch { return "invalid-json"; }
+  }
+  return null;
+}
+
+/** Earliest step that raised an error or returned an empty or malformed result, for runs that went wrong without a crash. */
+export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reason: ProblemReason } | null {
+  let best: { spanId: string; reason: ProblemReason; at: number } | null = null;
+  for (const span of spans) {
+    const reason = problemReason(span);
+    if (!reason) continue;
+    const at = parseTime(span.createdAt);
+    if (!best || at < best.at) best = { spanId: span.spanId, reason, at };
+  }
+  return best ? { spanId: best.spanId, reason: best.reason } : null;
+}
+
 /** Accessible name for a trace row: its name (or short run id), whether it failed, and when it started. */
 export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string }) {
   return `${row.traceName || row.runId.slice(0, 12)}, ${Number(row.errorCount) > 0 ? "failed" : "succeeded"}, ${formatTime(row.startedAt)}`;
@@ -215,4 +314,37 @@ export function emptyTracesState({ filtered, range, rangeLabel, custom }: { filt
   if (custom || !rangeLabel) return { kind: "range", title: "No traces in this time window" };
   if (range === "90d") return { kind: "setup" };
   return { kind: "range", title: `No traces in the ${rangeLabel.toLowerCase()}` };
+}
+
+/** Why a model call stopped, from SDK metadata (`finishReason`) or the OTel attribute `gen_ai.response.finish_reasons`; cutOff is true when the reply hit the token limit. */
+export function finishReason(metadata: string | object | null | undefined): { reason: string; cutOff: boolean } | null {
+  const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const record = parsed as Record<string, unknown>;
+  let value = record.finishReason ?? record["gen_ai.response.finish_reasons"];
+  if (typeof value === "string" && value.trim().startsWith("[")) value = tryJson(value);
+  if (Array.isArray(value)) value = value[0];
+  if (typeof value === "object" && value !== null) value = (value as { stringValue?: unknown }).stringValue;
+  if (typeof value !== "string" || !value.trim()) return null;
+  const reason = value.trim();
+  return { reason, cutOff: reason === "length" || reason === "max_tokens" };
+}
+
+/** Team link to a run, and to one of its steps: the current address with the trace (and step) query params set. */
+export function traceLinkUrl(href: string, runId: string, stepId?: string | null) {
+  const url = new URL(href);
+  url.searchParams.set("trace", runId);
+  if (stepId) url.searchParams.set("step", stepId); else url.searchParams.delete("step");
+  return url.toString();
+}
+
+type JsonSpan = { createdAt: string; input?: string; output?: string; metadata?: string };
+
+/** Pretty JSON of a whole trace: the run summary and its spans in start order, with payloads parsed. */
+export function traceJson<T extends JsonSpan>(runId: string, summary: unknown, spans: T[]) {
+  const ordered = [...spans].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || 0);
+  return JSON.stringify({
+    runId, summary: summary ?? null,
+    spans: ordered.map((span) => ({ ...span, input: parsePayload(span.input), output: parsePayload(span.output), metadata: parsePayload(span.metadata) })),
+  }, null, 2);
 }

@@ -4,7 +4,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { checkFit, type FitStatus } from "@/lib/tools/calculators";
 import { formatTokens } from "@/lib/tools/models";
 import { countFor, methodLabel } from "@/lib/tools/tokens";
-import { Badge, buttonClass, Caption, ghostClass, Metric, MetricGrid, NumberField, TableFrame, td, TextArea, th } from "./ui";
+import { Bench, emptyClass, Badge, buttonClass, Caption, ghostClass, Metric, MetricGrid, NumberField, TableFrame, td, TextArea, th } from "./dark-ui";
 import { useTokenizer } from "./use-tokenizer";
 
 const MAX_CHARS = 2_000_000;
@@ -34,11 +34,12 @@ export function ContextChecker() {
   const biggest = rows.reduce((a, b) => (b.model.context > a.model.context ? b : a));
 
   return (
+    <Bench>
     <div className="space-y-10">
       <div className="space-y-5">
         <div className="flex flex-wrap gap-2" role="group" aria-label="What do you know?">
-          <button type="button" aria-pressed={mode === "text"} onClick={() => setMode("text")} className={`min-h-11 border border-black px-4 font-mono text-[11px] uppercase tracking-[0.12em] ${mode === "text" ? "bg-black text-[#eceae3]" : "hover:bg-[#f4d44d]"}`}>I have the text</button>
-          <button type="button" aria-pressed={mode === "count"} onClick={() => setMode("count")} className={`min-h-11 border border-black px-4 font-mono text-[11px] uppercase tracking-[0.12em] ${mode === "count" ? "bg-black text-[#eceae3]" : "hover:bg-[#f4d44d]"}`}>I know the token count</button>
+          <button type="button" aria-pressed={mode === "text"} onClick={() => setMode("text")} className={`min-h-11 border-2 border-[#eceae3] px-4 font-mono text-[11px] uppercase tracking-[0.12em] ${mode === "text" ? "bg-[#eceae3] text-[#090909]" : "hover:bg-[#eceae3] hover:text-[#090909]"}`}>I have the text</button>
+          <button type="button" aria-pressed={mode === "count"} onClick={() => setMode("count")} className={`min-h-11 border-2 border-[#eceae3] px-4 font-mono text-[11px] uppercase tracking-[0.12em] ${mode === "count" ? "bg-[#eceae3] text-[#090909]" : "hover:bg-[#eceae3] hover:text-[#090909]"}`}>I know the token count</button>
         </div>
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
           {mode === "text" ? (
@@ -57,7 +58,7 @@ export function ContextChecker() {
       </div>
 
       {empty ? (
-        <p className="border border-dashed border-black/40 p-6 text-sm leading-6 text-black/65">{mode === "text" ? "Paste your text to see which models can read it in one go." : "Enter a token count to see which models can take it."}</p>
+        <p className={emptyClass}>{mode === "text" ? "Paste your text to see which models can read it in one go." : "Enter a token count to see which models can take it."}</p>
       ) : (
         <>
           <MetricGrid label="Fit summary">
@@ -70,8 +71,8 @@ export function ContextChecker() {
           <div>
             <div className="flex flex-wrap items-center justify-between gap-4">
               <Caption>Model by model</Caption>
-              <label className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.1em]">
-                <input type="checkbox" checked={onlyFits} onChange={(e) => setOnlyFits(e.target.checked)} className="size-4 accent-black" />
+              <label className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.1em] text-[#eceae3]">
+                <input type="checkbox" checked={onlyFits} onChange={(e) => setOnlyFits(e.target.checked)} className="size-4 accent-[#f4d44d]" />
                 Only models that fit
               </label>
             </div>
@@ -91,16 +92,16 @@ export function ContextChecker() {
                   <tbody>
                     {shown.map((r) => (
                       <tr key={r.model.id}>
-                        <td className={td}>{r.model.name}<span className="block text-[11px] text-black/50">{r.model.provider}</span></td>
+                        <td className={td}>{r.model.name}<span className="block text-[11px] text-[#eceae3]/55">{r.model.provider}</span></td>
                         <td className={td}>
                           <Badge tone={tone[r.status]}>{label[r.status]}</Badge>
-                          {r.status === "too-big" ? <span className="mt-1 block text-[11px] leading-4 text-black/60">Needs {r.chunks} pieces</span> : null}
+                          {r.status === "too-big" ? <span className="mt-1 block text-[11px] leading-4 text-[#eceae3]/65">Needs {r.chunks} pieces</span> : null}
                         </td>
-                        <td className={`${td} text-right tabular-nums`}>{r.promptTokens.toLocaleString("en-US")}{mode === "text" ? <span className="block text-[11px] text-black/50">{methodLabel(countFor(r.model.family, body, openaiCount)).split(" (")[0].toLowerCase()}</span> : null}</td>
-                        <td className={`${td} text-right tabular-nums`}>{formatTokens(r.model.context)}{r.outputCapped ? <span className="block text-[11px] text-black/50">reply capped at {formatTokens(r.reservedOutput)}</span> : null}</td>
+                        <td className={`${td} text-right tabular-nums`}>{r.promptTokens.toLocaleString("en-US")}{mode === "text" ? <span className="block text-[11px] text-[#eceae3]/55">{methodLabel(countFor(r.model.family, body, openaiCount)).split(" (")[0].toLowerCase()}</span> : null}</td>
+                        <td className={`${td} text-right tabular-nums`}>{formatTokens(r.model.context)}{r.outputCapped ? <span className="block text-[11px] text-[#eceae3]/55">reply capped at {formatTokens(r.reservedOutput)}</span> : null}</td>
                         <td className={`${td} min-w-[140px]`}>
                           <span className="tabular-nums">{r.used >= 10 ? ">999%" : `${(r.used * 100).toFixed(r.used < 0.1 ? 1 : 0)}%`}</span>
-                          <span className="mt-1 block h-1.5 bg-black/10" aria-hidden="true"><span className={`block h-full ${r.status === "too-big" ? "bg-black" : r.status === "tight" ? "bg-[#f4d44d] outline outline-1 outline-black/30" : "bg-black/70"}`} style={{ width: `${Math.min(100, Math.round(r.used * 100))}%` }} /></span>
+                          <span className="mt-1 block h-1.5 bg-[#eceae3]/20" aria-hidden="true"><span className={`block h-full ${r.status === "too-big" ? "bg-[#eceae3]" : r.status === "tight" ? "bg-[#f4d44d]" : "bg-[#eceae3]/60"}`} style={{ width: `${Math.min(100, Math.round(r.used * 100))}%` }} /></span>
                         </td>
                         <td className={`${td} text-right tabular-nums`}>{r.free >= 0 ? formatTokens(r.free) : `−${formatTokens(-r.free)}`}</td>
                       </tr>
@@ -110,10 +111,11 @@ export function ContextChecker() {
                 </table>
               </TableFrame>
             </div>
-            <p className="mt-3 text-xs leading-5 text-black/60">“Tight” means over 80% of the window. Models do worse near the limit, so leave margin. Pieces are a rough count of equal parts that would each fit.</p>
+            <p className="mt-3 text-xs leading-5 text-[#eceae3]/65">“Tight” means over 80% of the window. Models do worse near the limit, so leave margin. Pieces are a rough count of equal parts that would each fit.</p>
           </div>
         </>
       )}
     </div>
+    </Bench>
   );
 }

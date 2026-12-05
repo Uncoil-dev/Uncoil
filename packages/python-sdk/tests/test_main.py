@@ -100,6 +100,60 @@ def test_topics_exits_1_with_the_server_message_on_401(monkeypatch, capsys, topi
     assert "Invalid API key." in capsys.readouterr().err
 
 
+def test_format_topics_handles_empty_and_sampled_results():
+    from uncoil.topics import format_topics
+
+    assert format_topics({"topics": []}) == "No topics yet. Send some traces first."
+    table = format_topics({"sampled": True, "topics": [{"name": "Search", "count": 3, "errorRate": 0.126}]})
+    assert table.splitlines()[1].split() == ["Search", "3", "13%"]
+    assert table.splitlines()[-1] == "Only the newest traces were grouped."
+
+
+def test_fetch_topics_reads_the_key_from_the_environment(monkeypatch, topics_server):
+    from uncoil.topics import fetch_topics
+
+    host, payload = topics_server
+    monkeypatch.setenv("UNCOIL_API_KEY", " uncoil_sk_live_good \n")
+    monkeypatch.setenv("UNCOIL_HOST", host + "/")
+    assert fetch_topics() == payload
+
+
+def test_fetch_topics_without_a_key_explains_how_to_set_one(monkeypatch, tmp_path):
+    from uncoil.topics import fetch_topics
+
+    monkeypatch.chdir(tmp_path)
+    for name in ("UNCOIL_API_KEY", "TRACIFY_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(RuntimeError, match="UNCOIL_API_KEY"):
+        fetch_topics()
+
+
+def test_fetch_topics_reports_an_unreachable_host_and_non_json_errors(monkeypatch):
+    from uncoil import topics
+
+    with pytest.raises(RuntimeError, match="Could not reach http://127.0.0.1:1"):
+        topics.fetch_topics("uncoil_sk_live_good", host="http://127.0.0.1:1", timeout=2)
+    monkeypatch.setattr(topics, "_get", lambda url, key, timeout: (502, "<html>Bad gateway</html>"))
+    with pytest.raises(RuntimeError, match=r"Topics request failed \(HTTP 502\)\."):
+        topics.fetch_topics("uncoil_sk_live_good", host="http://example.test")
+
+
+def test_fetch_topics_picks_the_region_from_option_then_environment_then_key(monkeypatch):
+    from uncoil import topics
+
+    seen = []
+    monkeypatch.setattr(topics, "_get", lambda url, key, timeout: (seen.append(url) or (200, "{}")))
+    for name in ("UNCOIL_HOST", "TRACIFY_HOST", "UNCOIL_REGION", "TRACIFY_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    us, eu = topics.REGION_HOSTS["us"], topics.REGION_HOSTS["eu"]
+    topics.fetch_topics("uncoil_sk_live_eu_abc", region="us")
+    topics.fetch_topics("uncoil_sk_live_eu_abc")
+    topics.fetch_topics("uncoil_sk_live_us_abc")
+    monkeypatch.setenv("UNCOIL_REGION", "US")
+    topics.fetch_topics("uncoil_sk_live_eu_abc")
+    assert seen == [f"{host}/api/sdk/topics" for host in (us, eu, us, us)]
+
+
 def test_tags_string_is_wrapped_and_other_types_are_rejected(monkeypatch):
     from uncoil import UncoilClient, UncoilError, trace_agent
 
@@ -182,3 +236,151 @@ def test_host_without_a_server_name_is_rejected_showing_what_was_typed():
             uncoil.UncoilClient(api_key="uncoil_sk_live_test", host=host)
         assert raised.value.code == "bad_host"
         assert f"The host {host!r} is not a valid web address." in str(raised.value)
+
+
+def test_open_builds_run_runs_list_and_root_addresses():
+    from uncoil.open_command import dashboard_url
+
+    env = {"UNCOIL_PROJECT_ID": "p 1", "UNCOIL_HOST": "https://example.test/"}
+    assert dashboard_url(run_id="r/1", env=env) == "https://example.test/dashboard/p%201/runs/r%2F1"
+    assert dashboard_url(env=env) == "https://example.test/dashboard/p%201/runs"
+    assert dashboard_url(region="us", env={}) == "https://us.cloud.uncoil.dev/dashboard"
+
+
+def test_open_prints_without_launching_and_launches_otherwise(monkeypatch, capsys):
+    import uncoil.open_command as open_module
+
+    opened = []
+    monkeypatch.setattr(open_module.webbrowser, "open", lambda url: opened.append(url))
+    monkeypatch.setenv("UNCOIL_PROJECT_ID", "p1")
+    monkeypatch.delenv("UNCOIL_HOST", raising=False)
+    monkeypatch.delenv("TRACIFY_HOST", raising=False)
+    monkeypatch.delenv("UNCOIL_REGION", raising=False)
+    monkeypatch.delenv("TRACIFY_REGION", raising=False)
+    monkeypatch.chdir("/")
+    assert run_module(monkeypatch, "open", "--print") == 0
+    assert capsys.readouterr().out.strip() == "https://eu.cloud.uncoil.dev/dashboard/p1/runs"
+    assert opened == []
+    assert run_module(monkeypatch, "open", "r1") == 0
+    assert opened == ["https://eu.cloud.uncoil.dev/dashboard/p1/runs/r1"]
+
+
+def test_login_subcommand_runs_login(monkeypatch):
+    calls = []
+    monkeypatch.setattr("uncoil.login.main", lambda argv: calls.append(argv) or 0)
+    assert run_module(monkeypatch, "login", "--no-browser") == 0
+    assert calls == [["--no-browser"]]
+
+
+@pytest.fixture
+def runs_server():
+    """A local stand-in for /api/v1/runs that serves newest-first batches and 401s a wrong key."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    def run(run_id, status="succeeded", error=None):
+        return {"runId": run_id, "name": "support-agent", "status": status, "startedAt": "2026-12-04T10:00:00.000Z",
+                "durationMs": 1234, "spanCount": 5, "totalCostUsd": 0.0123, "totalTokens": 900, "firstError": error}
+
+    batches = [[run("b", "failed", "tool timed out"), run("a")], [run("c"), run("b", "failed", "tool timed out")]]
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            ok = self.path.startswith("/api/v1/runs?") and self.headers.get("Authorization") == "Bearer uncoil_sk_live_good"
+            seen.append(self.path)
+            body = json.dumps({"runs": batches[min(len(seen) - 1, 1)]} if ok else {"error": "Invalid API key."}).encode()
+            self.send_response(200 if ok else 401)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+def test_tail_prints_each_run_once_oldest_first_and_stops_on_interrupt(monkeypatch, capsys, runs_server):
+    import uncoil.tail as tail
+
+    sleeps = []
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(tail.time, "sleep", fake_sleep)
+    assert run_module(monkeypatch, "tail", "--key", "uncoil_sk_live_good", "--host", runs_server) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split()[-1] for line in lines if line.startswith("10:")] == ["a", "b", "c"]
+    assert lines[0] == "10:00:00  ok      support-agent  1.2s  $0.0123  a"
+    assert "          tool timed out" in lines
+    assert sleeps == [3.0, 3.0]
+
+
+def test_tail_json_prints_one_object_per_line(monkeypatch, capsys, runs_server):
+    import json
+    import uncoil.tail as tail
+
+    monkeypatch.setattr(tail.time, "sleep", lambda s: (_ for _ in ()).throw(KeyboardInterrupt))
+    assert run_module(monkeypatch, "tail", "--json", "--key", "uncoil_sk_live_good", "--host", runs_server) == 0
+    assert [json.loads(line)["runId"] for line in capsys.readouterr().out.splitlines()] == ["a", "b"]
+
+
+def test_tail_exits_1_with_the_server_message_when_the_key_is_rejected(monkeypatch, capsys, runs_server):
+    assert run_module(monkeypatch, "tail", "--key", "uncoil_sk_live_bad", "--host", runs_server) == 1
+    assert "Invalid API key." in capsys.readouterr().err
+
+
+@pytest.fixture
+def status_server():
+    """A local stand-in for the runs endpoint: 401 unless the key is right, one run for the good key."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            ok = self.path.startswith("/api/v1/runs") and self.headers.get("Authorization") == "Bearer uncoil_sk_live_abcdef123456"
+            body = json.dumps({"runs": [{}]} if ok else {"error": "Invalid API key."}).encode()
+            self.send_response(200 if ok else 401)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+def test_status_reports_the_masked_key_and_never_prints_the_full_key(monkeypatch, capsys, status_server):
+    monkeypatch.setenv("UNCOIL_PROJECT_ID", "proj_1")
+    assert run_module(monkeypatch, "status", "--key", "uncoil_sk_live_abcdef123456", "--host", status_server) == 0
+    out = capsys.readouterr().out
+    assert "proj_1" in out and "uncoil_sk_live_abcd…" in out and "accepted" in out
+    assert "traces arrived in the last 24 hours" in out
+    assert "abcdef123456" not in out
+
+
+def test_status_json_and_exit_codes_for_rejected_missing_and_unreachable(monkeypatch, capsys, status_server, tmp_path):
+    import json
+    monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
+    monkeypatch.delenv("TRACIFY_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert run_module(monkeypatch, "status", "--json", "--key", "uncoil_sk_live_bad", "--host", status_server) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["reachable"] is True and report["keyAccepted"] is False
+    assert run_module(monkeypatch, "status", "--host", status_server) == 1
+    assert "No API key was found" in capsys.readouterr().out
+    assert run_module(monkeypatch, "status", "--key", "uncoil_sk_live_x", "--host", "http://127.0.0.1:1") == 1
+    assert "Could not reach" in capsys.readouterr().out

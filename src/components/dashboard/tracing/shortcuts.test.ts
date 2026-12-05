@@ -12,6 +12,7 @@ describe("traceShortcut", () => {
     expect(press("ArrowDown")).toBe("next");
     expect(press("k")).toBe("previous");
     expect(press("ArrowUp")).toBe("previous");
+    expect(press("?")).toBe("help");
   });
 
   it("ignores keys held with Ctrl, Cmd or Alt, so Ctrl+K keeps the selected trace", () => {
@@ -23,5 +24,6 @@ describe("traceShortcut", () => {
   it("ignores keys typed into form fields", () => {
     expect(press("j", {}, "INPUT")).toBeNull();
     expect(press("/", {}, "TEXTAREA")).toBeNull();
+    expect(press("?", {}, "INPUT")).toBeNull();
   });
 });

@@ -6,6 +6,7 @@ Copy one file into your project, install its packages, set your keys, and run it
 | --- | --- | --- | --- |
 | `openai-agent.ts` | An OpenAI chat call with one tool, traced end to end | `npm install @uncoil.dev/sdk openai` | `UNCOIL_API_KEY`, `OPENAI_API_KEY` |
 | `anthropic-agent.ts` | The same with Anthropic | `npm install @uncoil.dev/sdk @anthropic-ai/sdk` | `UNCOIL_API_KEY`, `ANTHROPIC_API_KEY` |
+| `google-genai-agent.ts` | A Gemini call with one tool, traced end to end | `npm install @uncoil.dev/sdk @google/genai` | `UNCOIL_API_KEY`, `GEMINI_API_KEY` |
 | `nextjs-route.ts` | A Next.js route handler with one traced model call | `npm install @uncoil.dev/sdk openai` | `UNCOIL_API_KEY`, `OPENAI_API_KEY` |
 | `express-agent.ts` | An Express endpoint with one traced model call and tool, flushed on shutdown | `npm install @uncoil.dev/sdk openai express` | `UNCOIL_API_KEY`, `OPENAI_API_KEY` |
 | `vercel-ai.ts` | The Vercel AI SDK with one line of setup | `npm install @uncoil.dev/sdk ai @ai-sdk/openai` | `UNCOIL_API_KEY`, `OPENAI_API_KEY` |

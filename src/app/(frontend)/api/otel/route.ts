@@ -1,4 +1,5 @@
 import { gunzipSync } from "node:zlib";
+import { withRequestId } from "@/lib/request-id";
 import { type NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -364,7 +365,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
 
 // ─── Route handler ────────────────────────────────────────────────
 
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest) {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
   if (contentLength > MAX_BODY_BYTES) {
     return Response.json({ error: "Payload too large" }, { status: 413 });
@@ -604,6 +605,8 @@ export async function POST(request: NextRequest) {
 }
 
 // ─── GET handler for health check ─────────────────────────────────
+export const POST = withRequestId(handlePost);
+
 export async function GET() {
   return Response.json({
     ok: true,

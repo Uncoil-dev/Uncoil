@@ -5,6 +5,7 @@ import {
   chatMessages,
   unchangedPrefix,
   compactNumber,
+  costShareLabel,
   contentNotRecorded,
   downloadBody,
   isMalformedJson,
@@ -298,6 +299,14 @@ test("unchangedPrefix: counts repeated leading messages and keeps one visible", 
   assert.equal(unchangedPrefix(m("a", "b", "c"), m("a", "x", "c", "d")), 0);
   assert.equal(unchangedPrefix(m("a"), m("a", "b")), 0);
   assert.equal(unchangedPrefix(null, m("a", "b", "c")), 0);
+});
+
+test("costShareLabel shows a step's share of run cost and stays empty without costs", () => {
+  assert.equal(costShareLabel(0.62, 1), "62%");
+  assert.equal(costShareLabel(0.001, 1), "<1%");
+  assert.equal(costShareLabel(2, 1), "100%");
+  assert.equal(costShareLabel(0, 1), "");
+  assert.equal(costShareLabel(0.5, 0), "");
 });
 
 test("isMalformedJson flags truncated JSON arguments only", () => {

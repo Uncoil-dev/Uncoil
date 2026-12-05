@@ -182,6 +182,7 @@ from anthropic import Anthropic
 openai = uncoil.wrap_openai(OpenAI())
 anthropic = uncoil.wrap_anthropic(Anthropic())
 async_openai = uncoil.wrap_openai(AsyncOpenAI())
+# An OpenAI client pointed at Groq, Mistral, Together or OpenRouter is recorded under that provider.
 # Existing create calls keep their provider response types and exceptions.
 reply = openai.responses.create(model=MODEL, input="Hello")
 with anthropic.messages.stream(model=MODEL, max_tokens=100,
@@ -231,7 +232,7 @@ Calls made through a client you also wrapped with `wrap_openai` are recorded onc
 ```python
 import uncoil
 
-tools = uncoil.trace_tools({"search_docs": search_docs, "send_email": send_email})  # plain or async functions
+tools = uncoil.trace_tools({"search_docs": search_docs, "send_email": send_email})  # plain or async functions; MCP error results are recorded as failures
 client = uncoil.wrap_openai(OpenAI())   # also wrap_anthropic, langgraph_callback
 ```
 
@@ -312,4 +313,4 @@ Not seeing traces? One command checks your key, region and network, then sends a
 uncoil doctor            # or: uncoil-doctor, or python -m uncoil doctor
 ```
 
-It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. If the key is missing from the environment, the check reads it from `.env.local` or `.env` in the current folder, the same as the client. It never prints the key. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. It also tells you which project traces will land in (`Traces will land in: <name>`).
+It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. If the key is missing from the environment, the check reads it from `.env.local` or `.env` in the current folder, the same as the client. It never prints the key. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. It also tells you which project traces will land in (`Traces will land in: <name>`). The text report ends with a link to the troubleshooting guide for traces that do not appear.

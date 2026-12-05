@@ -231,17 +231,20 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
         break;
       case "gen_ai.request.model":
       case "ai.model.id":
+      case "llm.model_name": // OpenInference
         modelId = val;
         break;
       case "gen_ai.usage.input_tokens":
       case "gen_ai.usage.prompt_tokens":
       case "ai.usage.input_tokens":
+      case "llm.token_count.prompt":
         inputTokens = Number(val);
         metadata.inputTokens = inputTokens;
         break;
       case "gen_ai.usage.output_tokens":
       case "gen_ai.usage.completion_tokens":
       case "ai.usage.output_tokens":
+      case "llm.token_count.completion":
         outputTokens = Number(val);
         metadata.outputTokens = outputTokens;
         break;
@@ -254,18 +257,25 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
         break;
       case "gen_ai.prompt":
       case "ai.input":
+      case "input.value":
         input = val;
         break;
       case "gen_ai.completion":
       case "ai.output":
+      case "output.value":
         output = val;
         break;
       case "ai.tool.name":
       case "gen_ai.tool.name":
+      case "tool.name":
         toolName = val;
         break;
       case "ai.span.type":
         spanType = val;
+        break;
+      case "openinference.span.kind":
+        if (val === "LLM") spanType ??= "llm_call";
+        else if (val === "TOOL") spanType ??= "tool_call";
         break;
       case "session.id":
       case "ai.session.id":

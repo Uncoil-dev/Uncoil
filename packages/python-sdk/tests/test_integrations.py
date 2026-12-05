@@ -26,6 +26,14 @@ def test_openai_preserves_typed_response_and_nested_context():
     assert child['inputTokens']==8 and child['outputTokens']==3 and child['costUsd']==.02
     raw.close()
 
+@pytest.mark.parametrize('base_url,name',[('https://api.groq.com/openai/v1','groq'),('https://api.mistral.ai/v1','mistral'),('https://api.together.xyz/v1','together'),('https://openrouter.ai/api/v1','openrouter'),('https://api.openai.com/v1','openai'),('http://localhost:8000/v1','openai')])
+def test_openai_compatible_host_names_the_provider(base_url,name):
+    recorder=Recorder()
+    raw=OpenAI(api_key='test',base_url=base_url,http_client=httpx.Client(transport=transport(CHAT)))
+    uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='test-model',messages=[])
+    assert llms(recorder)[0]['metadata']['provider']==name
+    raw.close()
+
 @pytest.mark.asyncio
 async def test_async_provider_concurrency():
     recorder=Recorder()

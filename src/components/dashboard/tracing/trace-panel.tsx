@@ -5,21 +5,19 @@ import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, finishReason, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson } from "./format";
-import { MessageMarkdown } from "./message-markdown";
-import { detectRetries } from "@/lib/trace-retries";
+import { agentPrefixedName, chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel } from "./format";
 import { modelWhatIf } from "@/lib/trace-model-what-if";
+import { detectRetries } from "@/lib/trace-retries";
+import { MessageMarkdown } from "./message-markdown";
 import { AskAiPanel } from "./ask-ai-panel";
-import { pruneEmpty } from "../collapsible-payload.helpers";
+import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { withAncestors } from "@/lib/trace-flow";
 import { spansToJsonl } from "@/lib/trace-jsonl";
 import { escapeSearch } from "./search-escape";
-import { isEmptyToolResult } from "../collapsible-payload.helpers";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
-import { costShareLabel } from "./format";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
 import { findRepeatedToolCalls } from "@/lib/trace-loops";
@@ -59,7 +57,7 @@ function earliestFailedId(list: Span[]) {
 }
 
 function spanName(span: Span) {
-  return span.toolName || span.modelId || span.traceName || span.spanType || "span";
+  return agentPrefixedName(span.toolName || span.modelId || span.traceName || span.spanType || "span", span.spanType, span.metadata);
 }
 
 /** Copies text and flags success for a moment; a blocked clipboard leaves the flag untouched. */

@@ -7,6 +7,7 @@ import {
   compactNumber,
   costShareLabel,
   contentNotRecorded,
+  agentPrefixedName,
   downloadBody,
   isMalformedJson,
   traceJson,
@@ -291,6 +292,18 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter("running"), "running");
   assert.equal(parseRunStatusFilter("bogus"), "all");
   assert.equal(parseRunStatusFilter(null), "all");
+});
+
+test("agentPrefixedName: prefixes non-agent steps with the agent that ran them", () => {
+  assert.equal(agentPrefixedName("search", "tool", '{"gen_ai.agent.name":"researcher"}'), "researcher / search");
+  assert.equal(agentPrefixedName("gpt-4o", "llm", { langgraph_node: "planner" }), "planner / gpt-4o");
+  assert.equal(agentPrefixedName("gpt-4o", "llm", '{"agent":{"name":"writer"}}'), "writer / gpt-4o");
+  // Fallbacks: no metadata, bad JSON, blank names, agent steps and already-prefixed names stay as they are.
+  assert.equal(agentPrefixedName("search", "tool", ""), "search");
+  assert.equal(agentPrefixedName("search", "tool", "not json"), "search");
+  assert.equal(agentPrefixedName("search", "tool", '{"agent_name":"  "}'), "search");
+  assert.equal(agentPrefixedName("researcher", "agent", '{"agent_name":"researcher"}'), "researcher");
+  assert.equal(agentPrefixedName("researcher / search", "tool", '{"agent_name":"researcher"}'), "researcher / search");
 });
 
 test("costOutlier: needs 10 priced peers, flags at 3x the median, never flags cheaper runs", () => {

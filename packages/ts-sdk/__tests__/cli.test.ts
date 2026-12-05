@@ -25,7 +25,7 @@ describe("CLI command parsing", () => {
   });
 
   it("rejects an unknown command instead of treating it as an option", () => {
-    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics" or "open".' });
+    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "tail" or "open".' });
   });
 
   it("runs doctor with no arguments or only options", () => {

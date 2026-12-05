@@ -166,6 +166,27 @@ export function contentNotRecorded(metadata: string | object | null | undefined)
   return typeof parsed === "object" && parsed !== null && (parsed as { contentRecorded?: unknown }).contentRecorded === false;
 }
 
+const AGENT_NAME_KEYS = ["gen_ai.agent.name", "agent.name", "agentName", "agent_name", "langgraph_node"];
+
+/** The agent or handoff name a span's metadata carries, or "" when it has none. */
+function agentNameOf(metadata: string | object | null | undefined) {
+  const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
+  if (typeof parsed !== "object" || parsed === null) return "";
+  const meta = parsed as Record<string, unknown>;
+  const nested = typeof meta.agent === "object" && meta.agent !== null ? (meta.agent as { name?: unknown }).name : meta.agent;
+  for (const value of [...AGENT_NAME_KEYS.map((key) => meta[key]), nested]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+/** Step label with its agent as a prefix, so identical step names from different agents stay distinguishable. */
+export function agentPrefixedName(name: string, spanType: string, metadata: string | object | null | undefined) {
+  const agent = agentNameOf(metadata);
+  if (!agent || stepKind(spanType) === "agent" || name === agent || name.startsWith(`${agent} / `)) return name;
+  return `${agent} / ${name}`;
+}
+
 export function parsePayload(raw: string | null | undefined): unknown {
   if (raw === null || raw === undefined || raw.trim() === "") return "";
   try {
@@ -245,6 +266,35 @@ export const TYPE_ALIASES: Record<string, string> = {
 export function stepKind(type: string) {
   const lower = (type || "").toLowerCase();
   return TYPE_ALIASES[lower] ?? lower;
+}
+
+export type ProblemReason = "error" | "empty-output" | "invalid-json";
+
+type ProblemInput = { spanId: string; spanType: string; createdAt: string; errorType?: string; output?: string; metadata?: string };
+
+function problemReason(span: ProblemInput): ProblemReason | null {
+  if (span.spanType === "error" || span.errorType) return "error";
+  const kind = stepKind(span.spanType);
+  if (kind !== "tool" && kind !== "retrieval") return null;
+  if (contentNotRecorded(span.metadata)) return null;
+  const output = (span.output ?? "").trim();
+  if (output === "" || output === "null" || output === "{}" || output === "[]") return "empty-output";
+  if (output.startsWith("{") || output.startsWith("[")) {
+    try { JSON.parse(output); } catch { return "invalid-json"; }
+  }
+  return null;
+}
+
+/** Earliest step that raised an error or returned an empty or malformed result, for runs that went wrong without a crash. */
+export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reason: ProblemReason } | null {
+  let best: { spanId: string; reason: ProblemReason; at: number } | null = null;
+  for (const span of spans) {
+    const reason = problemReason(span);
+    if (!reason) continue;
+    const at = parseTime(span.createdAt);
+    if (!best || at < best.at) best = { spanId: span.spanId, reason, at };
+  }
+  return best ? { spanId: best.spanId, reason: best.reason } : null;
 }
 
 /** Accessible name for a trace row: its name (or short run id), whether it failed, and when it started. */

@@ -5,7 +5,7 @@ import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName } from "./format";
 import { MessageMarkdown } from "./message-markdown";
 import { detectRetries } from "@/lib/trace-retries";
 import { modelWhatIf } from "@/lib/trace-model-what-if";
@@ -56,8 +56,12 @@ function earliestFailedId(list: Span[]) {
   return list.filter(isFailed).sort((x, y) => toIso(x.createdAt).localeCompare(toIso(y.createdAt)))[0]?.spanId ?? null;
 }
 
+const PROBLEM_LABELS: Record<ProblemReason, string> = {
+  error: "Failed", "empty-output": "Empty result", "invalid-json": "Malformed result",
+};
+
 function spanName(span: Span) {
-  return span.toolName || span.modelId || span.traceName || span.spanType || "span";
+  return agentPrefixedName(span.toolName || span.modelId || span.traceName || span.spanType || "span", span.spanType, span.metadata);
 }
 
 /** Copies text and flags success for a moment; a blocked clipboard leaves the flag untouched. */
@@ -190,7 +194,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const counts = useMemo(() => Object.fromEntries(STEP_FILTERS.map((filter) => [filter.id, (spans ?? []).filter((span) => matchesFilter(span, filter.id)).length])) as Record<StepFilter, number>, [spans]);
   // Earliest failing step by start time.
   const firstErrorId = useMemo(() => earliestFailedId(spans ?? []), [spans]);
-  const firstError = firstErrorId ? bySpanId.get(firstErrorId) : undefined;
+  // The banner also covers runs with no error that returned an empty or malformed tool result.
+  const problem = useMemo(() => firstProblemSpan(spans ?? []), [spans]);
+  const problemId = problem?.spanId ?? null;
+  const firstError = problemId ? bySpanId.get(problemId) : undefined;
+  const firstReason = problem?.reason ?? "error";
 
   // When a trace opens on its failing step, bring that step into view once (not on every live update).
   const scrolledToFailure = useRef(false);
@@ -217,7 +225,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   }
 
   function jumpToError() {
-    if (firstErrorId) jumpToStep(firstErrorId);
+    if (problemId) jumpToStep(problemId);
   }
 
   function jumpToStep(target: string) {
@@ -311,11 +319,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
 
       {firstError ? (
         <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#5A2A2A] bg-[#1E1314] px-3 py-2 text-xs">
-          <span className="rounded bg-[#3A1C1F] px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide text-[#FF8A8A]">{counts.error > 1 ? `Failed · first of ${counts.error}` : "Failed"}</span>
+          <span className="rounded bg-[#3A1C1F] px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide text-[#FF8A8A]">{firstReason !== "error" ? `${PROBLEM_LABELS[firstReason]} · first problem` : counts.error > 1 ? `Failed · first of ${counts.error}` : "Failed"}</span>
           <span className="font-medium text-[#FFB4B4]">{spanName(firstError)}</span>
           {firstError.errorType ? <span className="font-mono text-[#FF8A8A]">{firstError.errorType}</span> : null}
           {firstError.errorMessage ? <span className="min-w-0 flex-1 truncate text-[#E6C3C3]" title={firstError.errorMessage}>{firstError.errorMessage}</span> : <span className="flex-1" />}
-          <button type="button" onClick={jumpToError} disabled={selectedId === firstErrorId} className="h-6 rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719] disabled:opacity-50">{selectedId === firstErrorId ? "Showing" : "Show failing step"}</button>
+          <button type="button" onClick={jumpToError} disabled={selectedId === problemId} className="h-6 rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719] disabled:opacity-50">{selectedId === problemId ? "Showing" : firstReason === "error" ? "Show failing step" : "Show first problem"}</button>
         </div>
       ) : null}
 

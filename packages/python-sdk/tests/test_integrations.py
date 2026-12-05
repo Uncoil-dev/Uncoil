@@ -26,6 +26,14 @@ def test_openai_preserves_typed_response_and_nested_context():
     assert child['inputTokens']==8 and child['outputTokens']==3 and child['costUsd']==.02
     raw.close()
 
+@pytest.mark.parametrize('base_url,name',[('https://api.groq.com/openai/v1','groq'),('https://api.mistral.ai/v1','mistral'),('https://api.together.xyz/v1','together'),('https://openrouter.ai/api/v1','openrouter'),('https://api.openai.com/v1','openai'),('http://localhost:8000/v1','openai')])
+def test_openai_compatible_host_names_the_provider(base_url,name):
+    recorder=Recorder()
+    raw=OpenAI(api_key='test',base_url=base_url,http_client=httpx.Client(transport=transport(CHAT)))
+    uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='test-model',messages=[])
+    assert llms(recorder)[0]['metadata']['provider']==name
+    raw.close()
+
 @pytest.mark.asyncio
 async def test_async_provider_concurrency():
     recorder=Recorder()
@@ -290,3 +298,73 @@ def test_openai_responses_cut_off_by_max_output_tokens_is_tagged_truncated():
     row=llms(recorder)[0]
     assert row['metadata']['finishReason']=='max_output_tokens' and row['tags']==['prod','truncated']
     raw.close()
+
+
+# Shaped like google-genai: keyword-only methods on `models`, async stream is awaited to get the iterator.
+def _gemini_reply(parts, finish='STOP'):
+    return dict(candidates=[dict(content=dict(role='model', parts=parts), finish_reason=finish)], model_version='gemini-test-001',
+                usage_metadata=dict(prompt_token_count=10, candidates_token_count=5, thoughts_token_count=3))
+
+class _FakeModels:
+    def __init__(self, replies, error=None): self.replies, self.error = replies, error
+    def generate_content(self, *, model, contents, config=None):
+        if self.error: raise self.error
+        return self.replies[0]
+    def generate_content_stream(self, *, model, contents, config=None):
+        yield from self.replies
+    def upload(self): return 'uploaded'
+
+class _FakeAsyncModels:
+    def __init__(self, replies): self.replies = replies
+    async def generate_content(self, *, model, contents, config=None): return self.replies[0]
+    async def generate_content_stream(self, *, model, contents, config=None):
+        async def chunks():
+            for reply in self.replies: yield reply
+        return chunks()
+
+class _FakeGenai:
+    vertexai = False
+    def __init__(self, models, aio_models=None):
+        self.models = models
+        self.aio = type('Aio', (), {'models': aio_models})()
+
+def test_google_genai_records_reply_tools_and_leaves_the_rest_alone():
+    recorder = Recorder()
+    reply = _gemini_reply([dict(text='Hi '), dict(text='there'), dict(function_call=dict(id='c1', name='get_weather', args=dict(city='Oslo')))], 'MAX_TOKENS')
+    client = uncoil.wrap_google_genai(_FakeGenai(_FakeModels([reply])), client=recorder)
+    assert uncoil.wrap_google_genai(client) is client
+    assert client.models.generate_content(model='gemini-test', contents='hello', config=dict(system_instruction='Be brief')) is reply
+    span = llms(recorder)[0]
+    assert (span['modelId'], span['output'], span['inputTokens'], span['outputTokens']) == ('gemini-test-001', 'Hi there', 10, 8)
+    assert json.loads(span['input']) == dict(systemInstruction='Be brief', contents='hello')
+    assert span['metadata']['toolCalls'] == [dict(id='c1', name='get_weather', arguments='{"city": "Oslo"}')]
+    assert 'truncated' in span['tags'] and client.models.upload() == 'uploaded' and client.vertexai is False
+
+def test_google_genai_records_errors_and_respects_capture_options():
+    recorder = Recorder()
+    failure = RuntimeError('quota exceeded')
+    client = uncoil.wrap_google_genai(_FakeGenai(_FakeModels([], failure)), client=recorder, capture_input=False)
+    with pytest.raises(RuntimeError) as error: client.models.generate_content(model='m', contents='private')
+    assert error.value is failure
+    assert llms(recorder)[0]['errorType'] == 'RuntimeError' and llms(recorder)[0]['input'] == '[not captured]'
+
+def test_google_genai_stream_collects_text_usage_and_cancellation():
+    recorder = Recorder()
+    chunks = [dict(candidates=[dict(content=dict(parts=[dict(text='Hel')]))]), _gemini_reply([dict(text='lo')])]
+    client = uncoil.wrap_google_genai(_FakeGenai(_FakeModels(chunks)), client=recorder)
+    assert len(list(client.models.generate_content_stream(model='m', contents='hi'))) == 2
+    span = llms(recorder)[0]
+    assert span['output'] == 'Hello' and span['outputTokens'] == 8 and 'ttftMs' in span
+    stream = client.models.generate_content_stream(model='m', contents='hi')
+    next(stream); stream.close()
+    assert llms(recorder)[1]['errorType'] == 'AbortError'
+
+@pytest.mark.asyncio
+async def test_google_genai_async_client_calls_are_traced():
+    recorder = Recorder()
+    chunks = [_gemini_reply([dict(text='a')]), _gemini_reply([dict(text='b')])]
+    client = uncoil.wrap_google_genai(_FakeGenai(None, _FakeAsyncModels(chunks)), client=recorder)
+    await client.aio.models.generate_content(model='m', contents='x')
+    assert llms(recorder)[0]['output'] == 'a'
+    seen = [c async for c in await client.aio.models.generate_content_stream(model='m', contents='x')]
+    assert len(seen) == 2 and llms(recorder)[1]['output'] == 'ab'

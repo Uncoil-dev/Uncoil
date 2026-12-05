@@ -12,6 +12,7 @@ import { UpgradePrompt } from "../upgrade-prompt";
 import { AlertRuleForm } from "./alert-rule-form";
 import { METRICS } from "./alert-metrics";
 import { DeliveryLine, SendTest } from "./delivery-status";
+import { lastFiredLabel } from "./alert-history-view";
 import { QuietHoursBar } from "./quiet-hours-bar";
 import { EmptyState } from "../empty/empty-state";
 import { SampleAlertRules } from "../empty/samples";
@@ -204,6 +205,7 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
                         ) : null}
                         <div className="mt-2 flex items-center justify-between text-[11px] text-[#6B7380]">
                           <span className="font-mono">{destinations(rule)}</span>
+                          <span>{lastFiredLabel(rule.lastFiredAt, data.now)}</span>
                           <RuleActions rule={rule} now={data.now} onSnooze={(minutes) => void snooze({ ruleId: rule._id, minutes })} confirming={confirmingDelete === rule._id} onToggle={() => void setEnabled({ ruleId: rule._id, enabled: !rule.enabled })} onAskDelete={() => setConfirmingDelete(rule._id)} onCancelDelete={() => setConfirmingDelete(null)} onDelete={() => { void remove({ ruleId: rule._id }); setConfirmingDelete(null); }} />
                         </div>
                       </article>

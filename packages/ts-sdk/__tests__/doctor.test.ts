@@ -59,6 +59,14 @@ describe("setup checker", () => {
     stub();
     expect(status(await runDoctor({ apiKey: KEY }), "recent")).toBeUndefined();
   });
+
+  it("points to the missing-traces guide whether or not the check passed", async () => {
+    mockFetch();
+    const passed = formatReport(await runDoctor({ apiKey: KEY }));
+    const failed = formatReport(await runDoctor({ apiKey: "" }));
+    expect(passed).toContain("https://uncoil.dev/docs/troubleshooting");
+    expect(failed).toContain("https://uncoil.dev/docs/troubleshooting");
+  });
   it("leaves the trace link out when the project is unknown", async () => {
     mockFetch();
     const report = await runDoctor({ apiKey: KEY });

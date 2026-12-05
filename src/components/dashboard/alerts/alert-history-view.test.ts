@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { historyBadge, historyCountLabel, historyLink, matchesHistoryFilter } from "./alert-history-view";
+import { historyBadge, historyCountLabel, historyLink, lastFiredLabel, matchesHistoryFilter } from "./alert-history-view";
 
 const base = { triggeredAt: "2026-11-20T12:00:00.000Z", silencedBy: undefined };
 
@@ -34,5 +34,14 @@ describe("alert history view", () => {
     expect(historyCountLabel(12)).toBe("12 alerts");
     expect(historyCountLabel(1)).toBe("1 alert");
     expect(historyCountLabel(200)).toBe("Newest 200");
+  });
+});
+
+describe("last fired label", () => {
+  const now = Date.parse("2026-11-20T12:00:00.000Z");
+
+  it("says never fired for a rule that has not fired and shows how long ago otherwise", () => {
+    expect(lastFiredLabel(undefined, now)).toBe("Never fired");
+    expect(lastFiredLabel(now - 3 * 60 * 60_000, now)).toBe("Last fired 3h ago");
   });
 });

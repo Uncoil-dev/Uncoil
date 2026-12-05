@@ -123,7 +123,7 @@ avoid sending anything else you would not want stored.
 - **Granular Spans:** Manually record LLMs, tools, and custom decisions.
 - **Environment Aware:** Automatically picks up API keys from `process.env`.
 - **Lightweight:** Minimal dependencies. Runs on Node.js (it uses async context to keep concurrent runs apart), so use the Node.js runtime rather than the edge runtime.
-- **Session context:** Add `sessionId`, `endUserId`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each.
+- **Session context:** Add `sessionId`, `endUserId`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each. Set `metadata` on the client (for example `{ service: "checkout", customer_tier: "pro" }`) to add the same keys to every span; metadata on a span wins for the same key.
 - **Automatic release:** When `release` is not set, the client uses `UNCOIL_RELEASE`, then the commit variable of the deploy platform (Vercel, Railway, Render, Netlify, Cloudflare Pages, GitHub Actions, GitLab CI), then the short commit of the local git checkout. The local lookup runs once in Node, times out quickly and is skipped when git is missing or in edge and browser runtimes. It needs Node 20.16+ or 22.3+ (`process.getBuiltinModule`); on older Node it is skipped and the release stays empty.
 
 ## Feedback and evaluation scores
@@ -228,9 +228,21 @@ const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMid
 const tools = traceTools({ searchDocs, sendEmail });   // any functions or { execute } tool objects
 ```
 
-`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic` and `new UncoilLangGraphHandler` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
+`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic`, `wrapGoogleGenAI` and `new UncoilLangGraphHandler` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
 
-OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before. Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/ts-sdk/templates).
+OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before.
+
+For the Google Gen AI SDK (`@google/genai`), wrap the client once. `models.generateContent` and `models.generateContentStream` are then traced with model, input, output, latency, tokens (reasoning tokens count as output), tool calls and errors, and everything else on the client is untouched. `init()` does not patch it, so there is no double recording:
+
+```ts
+import { GoogleGenAI } from "@google/genai";
+import { wrapGoogleGenAI } from "@uncoil.dev/sdk";
+
+const ai = wrapGoogleGenAI(new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }));
+const reply = await ai.models.generateContent({ model: "gemini-2.5-flash", contents: "Hello" });
+```
+
+Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/ts-sdk/templates).
 
 ## Sampling, redaction and clearer errors
 
@@ -244,7 +256,19 @@ const uncoil = new UncoilClient({
 });
 ```
 
-### Keep message content out
+### Turn tracing off
+
+Set `UNCOIL_DISABLED=1` (also `true`, `yes` or `on`, any case) in staging, unit tests or CI to make the client a no-op. Your code still runs, but nothing is sent to Uncoil and no warnings are printed, even without an API key. Any other value, or no value, leaves tracing on.
+
+```ts
+import { UncoilClient } from "@uncoil.dev/sdk";
+
+const client = new UncoilClient({ enabled: false });
+```
+
+An explicit option wins over the environment variable, so `enabled: true` turns tracing on even when `UNCOIL_DISABLED` is set. The variable is read when the client is created.
+
+## Keep message content out
 
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status and the error type are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
@@ -302,9 +326,13 @@ npx @uncoil.dev/sdk init
 
 Looks at the `package.json` in the current folder and prints one line: the language, the framework (Next.js, Vite or plain Node), the package manager, the model libraries it found (OpenAI, Anthropic, Vercel AI SDK, LangChain) and the file where tracing should start, e.g. `Found: TypeScript · Next.js · pnpm · OpenAI · tracing goes in src/instrumentation.ts (new file)`. It does not change any file. Add `--json` for machine-readable output.
 
+Add `--write` to set the project up in one step, with no prompts: it appends an empty `UNCOIL_API_KEY=` line to `.env.local` (adding the file to `.gitignore` in a git repo) only when that file has no such line, and creates a small `uncoil.ts` (or `uncoil.js`) next to the startup file only when it does not exist. An existing key or file is never overwritten or printed. It then prints the next commands for your package manager: install the SDK, `npx @uncoil.dev/sdk login`, `npx @uncoil.dev/sdk doctor`. Running it again changes nothing.
+
 ### Topics
 
 `npx @uncoil.dev/sdk topics` lists what your traces are about: topic names, counts, error rates and sample trace ids. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`. The same data is available read-only over HTTP: `GET /api/sdk/topics` with `Authorization: Bearer <api key>` returns `{ total, sampled, topics }` and accepts the same filter query parameters as the trace list.
+
+`npx @uncoil.dev/sdk tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 
 
 ## Setup checker
@@ -315,4 +343,4 @@ Not seeing traces? One command checks your key, region and network, then sends a
 npx @uncoil.dev/sdk doctor
 ```
 
-It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. You can also call `runDoctor()` from code. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. When the key's project is known, the report links straight to the test trace in your dashboard (`traceUrl` in `--json` output).
+It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. You can also call `runDoctor()` from code. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. When the key's project is known, the report links straight to the test trace in your dashboard (`traceUrl` in `--json` output). The text report ends with a link to the troubleshooting guide for traces that do not appear.

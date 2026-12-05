@@ -134,17 +134,17 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
                     <div className="mb-3 flex items-center justify-between gap-3">
                       <p className="truncate text-sm font-medium">{row.name}</p>
                       <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.08em]">
-                        <button role="switch" aria-checked={row.active} aria-label={row.active ? "Pause" : "Turn on"} onClick={() => act(() => setActive({ projectId: pid, automationId: row._id as never, active: !row.active }))} className={`flex h-6 w-11 items-center border px-0.5 ${row.active ? "justify-end border-[#F4D44D] bg-[#F4D44D]/20" : "justify-start border-[#262C35]"}`}>
+                        <button type="button" role="switch" aria-checked={row.active} aria-label={`Run rule ${row.name}`} onClick={() => act(() => setActive({ projectId: pid, automationId: row._id as never, active: !row.active }))} className={`flex h-6 w-11 items-center border px-0.5 ${row.active ? "justify-end border-[#F4D44D] bg-[#F4D44D]/20" : "justify-start border-[#262C35]"}`}>
                           <span className={`size-4 ${row.active ? "bg-[#F4D44D]" : "bg-[#59616B]"}`} />
                         </button>
-                        <button onClick={() => setEditing(row._id)} className="px-2 py-1 text-[#9AA3AE] hover:text-[#E8EAED]">Edit</button>
+                        <button type="button" aria-label={`Edit ${row.name}`} onClick={() => setEditing(row._id)} className="px-2 py-1 text-[#9AA3AE] hover:text-[#E8EAED]">Edit</button>
                         {confirming === row._id ? (
                           <>
-                            <button onClick={() => act(() => remove({ projectId: pid, automationId: row._id as never }))} className="px-2 py-1 text-[#FF8A8A]">Delete it</button>
-                            <button onClick={() => setConfirming(null)} className="px-2 py-1 text-[#9AA3AE]">Keep</button>
+                            <button type="button" aria-label={`Confirm deleting ${row.name}`} onClick={() => act(() => remove({ projectId: pid, automationId: row._id as never }))} className="px-2 py-1 text-[#FF8A8A]">Delete it</button>
+                            <button type="button" aria-label={`Keep ${row.name}`} onClick={() => setConfirming(null)} className="px-2 py-1 text-[#9AA3AE]">Keep</button>
                           </>
                         ) : (
-                          <button onClick={() => setConfirming(row._id)} className="px-2 py-1 text-[#9AA3AE] hover:text-[#FF8A8A]">Delete</button>
+                          <button type="button" aria-label={`Delete ${row.name}`} onClick={() => setConfirming(row._id)} className="px-2 py-1 text-[#9AA3AE] hover:text-[#FF8A8A]">Delete</button>
                         )}
                       </div>
                     </div>

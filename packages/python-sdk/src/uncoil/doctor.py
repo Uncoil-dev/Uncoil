@@ -18,6 +18,8 @@ REGION_HOSTS = {
     "eu": "https://eu.cloud.uncoil.dev",
     "us": "https://us.cloud.uncoil.dev",
 }
+# Checklist for runs that do not show up in the dashboard.
+TROUBLESHOOTING_URL = "https://uncoil.dev/docs/troubleshooting"
 MARKS = {"ok": "✓", "warn": "!", "fail": "✗", "skip": "-"}
 
 
@@ -183,6 +185,8 @@ def format_report(result: Dict[str, Any]) -> str:
             lines.append(f"    Fix: {check['hint']}")
     lines.append("")
     lines.append("All good. Your setup is ready to send traces." if result["ok"] else "Something needs fixing; see the Fix lines above.")
+    lines.append("")
+    lines.append(f"Not seeing your traces? Work through the checklist: {TROUBLESHOOTING_URL}")
     return "\n".join(lines)
 
 

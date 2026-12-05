@@ -83,7 +83,7 @@ test("retry and fallback stay one trace with one step per provider request", asy
   let requests = 0;
   const restore = stub((url) => {
     requests += 1;
-    return url.startsWith("https://alt.example") ? json(503, { error: { message: "down" } }) : json(200, { choices: [{ message: { content: "answer" } }], usage: { prompt_tokens: 3, completion_tokens: 4 } });
+    return new URL(url).host === "alt.example" ? json(503, { error: { message: "down" } }) : json(200, { choices: [{ message: { content: "answer" } }], usage: { prompt_tokens: 3, completion_tokens: 4 } });
   });
   try {
     const result = await completeWithFallback("Ask AI", { alt: "a", openai: "o" }, { alt: "alt-free", openai: "gpt-4o-mini" }, prompt);

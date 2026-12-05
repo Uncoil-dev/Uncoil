@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   chatMessages,
+  unchangedPrefix,
   costOutlier,
   compactNumber,
   costShareLabel,
@@ -305,6 +306,15 @@ test("toolSchemaEstimate: counts tools in a step input and estimates tokens at f
   assert.equal(toolSchemaEstimate(JSON.stringify({ tools: [] })), null);
   assert.equal(toolSchemaEstimate("plain text"), null);
   assert.equal(toolSchemaEstimate(undefined), null);
+});
+
+test("unchangedPrefix: counts repeated leading messages and keeps one visible", () => {
+  const m = (...contents: string[]) => contents.map((content, i) => ({ role: i % 2 ? "assistant" : "user", content }));
+  assert.equal(unchangedPrefix(m("a", "b", "c"), m("a", "b", "c", "d", "e")), 3);
+  assert.equal(unchangedPrefix(m("a", "b", "c"), m("a", "b", "c")), 2);
+  assert.equal(unchangedPrefix(m("a", "b", "c"), m("a", "x", "c", "d")), 0);
+  assert.equal(unchangedPrefix(m("a"), m("a", "b")), 0);
+  assert.equal(unchangedPrefix(null, m("a", "b", "c")), 0);
 });
 
 test("firstProblemSpan: finds the earliest step with an error or an error-shaped result", () => {

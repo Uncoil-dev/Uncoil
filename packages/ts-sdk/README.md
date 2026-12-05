@@ -117,6 +117,22 @@ message. Concurrent runs stay in separate traces (Node's AsyncLocalStorage). Inp
 secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
 avoid sending anything else you would not want stored.
 
+### Stop runaway loops
+
+Pass `maxSteps` to `traceAgent` to cap how many steps one run may start (nested steps count). When the
+next step would go over, the SDK records a `loop_aborted` step with the reason, then throws a
+`StepLimitError` that fails the run, so the trace shows why it stopped. It is off unless you set it.
+
+```ts
+import { span, traceAgent, StepLimitError } from "@uncoil.dev/sdk";
+
+const agent = traceAgent(async () => {
+  while (true) await span("think", () => callModel());
+}, { maxSteps: 50 });
+
+try { await agent(); } catch (error) { if (!(error instanceof StepLimitError)) throw error; }
+```
+
 ## Features
 
 - **traceAgent Wrapper:** Automatically captures run lifecycle and errors.
@@ -183,6 +199,21 @@ for await (const event of stream) { /* existing handling */ }
 
 // For LangGraph, pass one reusable handler in the graph invocation config.
 await graph.invoke(input, { callbacks: [new UncoilLangGraphHandler()] });
+```
+
+For Mastra, add the exporter to the observability config. Agent runs, workflow steps, model calls and tool calls
+arrive as one trace; Mastra's internal chunk and processor spans are folded into their parent.
+
+```ts
+import { Mastra } from "@mastra/core";
+import { Observability } from "@mastra/observability";
+import { UncoilMastraExporter } from "@uncoil.dev/sdk";
+
+export const mastra = new Mastra({
+  observability: new Observability({
+    configs: { default: { serviceName: "my-app", exporters: [new UncoilMastraExporter()] } },
+  }),
+});
 ```
 
 Use `UNCOIL_API_KEY` and the existing region/host configuration. Pass `{ client }` for a custom
@@ -294,7 +325,7 @@ export async function POST(request: Request) {
 }
 ```
 
-`flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`.
+`flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`. In Node.js the SDK also flushes when the process runs out of work to do, so a plain script needs no call at all; pass `flushOnExit: false` to turn that off. A process that calls `process.exit()` skips that step, so call `flush()` first.
 
 Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, set `redact: { pii: false }`.
 

@@ -1,4 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
@@ -432,6 +435,46 @@ describe("templates", () => {
     const missing = readdirSync(folder).filter((name) => name.endsWith(".ts") && !readme.includes(`\`${name}\``));
     expect(missing).toEqual([]);
   });
+
+  it("typechecks every template against the SDK source", () => {
+    const root = join(__dirname, "..");
+    const folder = join(root, "templates");
+    const files = readdirSync(folder).filter((name) => name.endsWith(".ts")).map((name) => join(folder, name));
+    expect(files.length).toBeGreaterThan(0);
+    // Third-party packages the templates import are loose stubs only when they are not installed.
+    const need = new Set<string>();
+    for (const file of files) {
+      for (const m of readFileSync(file, "utf8").matchAll(/from "([^".][^"]*)"/g)) need.add(m[1]);
+    }
+    need.delete("@uncoil.dev/sdk");
+    const localRequire = createRequire(join(root, "package.json"));
+    const missing = [...need].filter((name) => {
+      try { localRequire.resolve(`${name}/package.json`); return false; } catch (error: any) {
+        return error?.code !== "ERR_PACKAGE_PATH_NOT_EXPORTED" ? true : false;
+      }
+    });
+    const work = mkdtempSync(join(tmpdir(), "uncoil-templates-"));
+    try {
+      writeFileSync(join(work, "stubs.d.ts"), missing.map((name) => `declare module "${name}";\n`).join(""));
+      writeFileSync(join(work, "tsconfig.json"), JSON.stringify({
+        extends: join(root, "tsconfig.json"),
+        compilerOptions: {
+          noEmit: true, rootDir: "/",
+          // Callbacks passed to a stubbed package get no contextual types, so implicit any only relaxes with stubs.
+          ...(missing.length ? { noImplicitAny: false } : {}), declaration: false, types: ["node"],
+          typeRoots: [join(root, "node_modules", "@types")],
+          paths: { "@uncoil.dev/sdk": [join(root, "src", "index.ts")] },
+        },
+        include: [],
+        files: [join(work, "stubs.d.ts"), ...files],
+      }));
+      let output = "";
+      try {
+        execFileSync(join(root, "node_modules", ".bin", "tsc"), ["-p", join(work, "tsconfig.json")], { encoding: "utf8", stdio: "pipe" });
+      } catch (error: any) { output = String(error.stdout || error.message); }
+      expect(output).toBe("");
+    } finally { rmSync(work, { recursive: true, force: true }); }
+  }, 60_000);
 });
 
 describe("package README", () => {
@@ -466,6 +509,45 @@ describe("unserialisable metadata", () => {
     expect(typeof sent[0].metadata.rows).toBe("string");
     expect(sent[0].metadata.small).toBe("ok");
     expect(JSON.stringify(sent[0]).length).toBeLessThan(100_000);
+  });
+});
+
+describe("flush on exit", () => {
+  const freshSdk = async () => {
+    vi.resetModules();
+    return await import("../src/index");
+  };
+
+  it("installs one beforeExit handler however many clients are created, and it drains pending spans", async () => {
+    const { UncoilClient: Fresh } = await freshSdk();
+    const before = process.listeners("beforeExit");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let delivered = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => { await gate; delivered++; return new Response("{}", { status: 200 }); }));
+    const client = new Fresh({ apiKey: KEY });
+    new Fresh({ apiKey: KEY });
+    const added = process.listeners("beforeExit").filter((l) => !before.includes(l));
+    try {
+      expect(added).toHaveLength(1);
+      void client.ingest({ spanType: "llm_call" });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(delivered).toBe(0);
+      const done = (added[0] as () => Promise<unknown>)();
+      release();
+      await done;
+      expect(delivered).toBe(1);
+    } finally {
+      release();
+      added.forEach((l) => process.removeListener("beforeExit", l as () => void));
+    }
+  });
+
+  it("installs nothing when flushOnExit is false", async () => {
+    const { UncoilClient: Fresh } = await freshSdk();
+    const before = process.listeners("beforeExit");
+    new Fresh({ apiKey: KEY, flushOnExit: false });
+    expect(process.listeners("beforeExit")).toEqual(before);
   });
 });
 

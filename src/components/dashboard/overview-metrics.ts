@@ -100,3 +100,41 @@ export function buildQualityTrendSeries(
     return { day, passRate: entry ? (entry.passed / entry.total) * 100 : null };
   });
 }
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+/** Text alternative for the run volume chart: totals plus the busiest and worst days. */
+export function describeRunTrend(series: Array<{ day: string; runs: number; failureRate: number }>) {
+  const total = series.reduce((sum, point) => sum + point.runs, 0);
+  if (total === 0) return "Run volume chart. No runs in the selected window.";
+  const busiest = series.reduce((best, point) => (point.runs > best.runs ? point : best));
+  const worst = series.reduce((best, point) => (point.failureRate > best.failureRate ? point : best));
+  const failure =
+    worst.failureRate > 0
+      ? `Highest failure rate ${worst.failureRate}% on ${formatChartDay(worst.day)}.`
+      : "No failed runs.";
+  return `Run volume chart. ${plural(total, "run")} over ${plural(series.length, "day")}. Busiest day ${formatChartDay(busiest.day)} with ${plural(busiest.runs, "run")}. ${failure}`;
+}
+
+/** Text alternative for the quality chart; days without results are skipped. */
+export function describeQualityTrend(series: Array<{ day: string; passRate: number | null }>) {
+  const scored = series.filter((point): point is { day: string; passRate: number } => point.passRate !== null);
+  if (scored.length === 0) return "Quality score chart. No evaluation results in the selected window.";
+  const first = scored[0];
+  const last = scored[scored.length - 1];
+  const rate = (value: number) => `${Math.round(value)}%`;
+  if (scored.length === 1) {
+    return `Quality score chart. Pass rate ${rate(first.passRate)} on ${formatChartDay(first.day)}.`;
+  }
+  return `Quality score chart. Pass rate ${rate(first.passRate)} on ${formatChartDay(first.day)}, ${rate(last.passRate)} on ${formatChartDay(last.day)}, across ${plural(scored.length, "scored day")}.`;
+}
+
+/** Text alternative for the spend chart. */
+export function describeSpendTrend(series: Array<{ day: string; totalCostUsd: number }>) {
+  const safe = (value: number) => (Number.isFinite(value) ? value : 0);
+  const total = series.reduce((sum, point) => sum + safe(point.totalCostUsd), 0);
+  if (total === 0) return "Spend chart. No spend in the selected window.";
+  const peak = series.reduce((best, point) => (safe(point.totalCostUsd) > safe(best.totalCostUsd) ? point : best));
+  const money = (value: number) => `$${value.toFixed(2)}`;
+  return `Spend chart. ${money(total)} over ${plural(series.length, "day")}. Highest day ${formatChartDay(peak.day)} at ${money(safe(peak.totalCostUsd))}.`;
+}

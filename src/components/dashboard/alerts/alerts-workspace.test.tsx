@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
 
-const overview = { rules: [] as unknown[], planTier: "pro" };
+const overview = { rules: [] as unknown[], planTier: "pro", now: 0, history: [] as unknown[], quietHours: null };
 
 vi.mock("convex/react", () => ({
   useQuery: (fn: FunctionReference<"query">) => (getFunctionName(fn) === "alertRules:overview" ? overview : undefined),
@@ -45,5 +45,20 @@ describe("alert rule filters", () => {
     expect(filterRules(rules, searched)).toEqual([]);
     expect(renderToStaticMarkup(NoRulesMatch({ onClear: () => {} }))).toContain("Clear filters");
     expect(filterRules(rules, NO_FILTERS)).toHaveLength(2);
+  });
+});
+
+describe("alert status summary", () => {
+  it("counts firing, ok and paused rules in the banner", async () => {
+    const base = { metric: "failed_runs", threshold: 5, windowMinutes: 60, emailTo: [], hasSlack: false, value: 1, series: [1, 2] };
+    overview.rules = [
+      { ...base, _id: "a", name: "A", enabled: true, state: "firing" },
+      { ...base, _id: "b", name: "B", enabled: true, state: "ok" },
+      { ...base, _id: "c", name: "C", enabled: false, state: "ok" },
+    ];
+    const html = await renderAlerts({});
+    overview.rules = [];
+    expect(html).toContain("rule needs you");
+    expect(html).toMatch(/1 firing.*1 ok.*1 paused/);
   });
 });

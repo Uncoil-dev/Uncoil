@@ -21,6 +21,7 @@ const stubs: Record<string, string> = {
         globalThis.__maxInFlight = Math.max(globalThis.__maxInFlight, globalThis.__inFlight);
         await new Promise((resolve) => setTimeout(resolve, 1));
         globalThis.__inFlight--;
+        if (event.data.spanId.startsWith("fail")) throw new Error("queue down");
         globalThis.__sent.push(event);
       },
     };`,
@@ -82,6 +83,17 @@ test("spans in one export are queued together, not one round trip after another"
   assert.deepEqual(g.__sent.map((event) => event.data.spanId).sort(), ["a", "b", "c"]);
 });
 
+test("spans the queue refuses are reported in partialSuccess next to the accepted ones", async () => {
+  const response = await exportSpans([span({ spanId: "ok" }), span({ spanId: "fail1" }), span({ spanId: "fail2" })]);
+
+  assert.equal(response.status, 202);
+  const body = await response.json();
+  assert.equal(body.accepted, 1);
+  assert.equal(body.failed, 2);
+  assert.equal(body.partialSuccess.rejectedSpans, 2);
+  assert.match(body.partialSuccess.errorMessage, /2 spans could not be queued/);
+});
+
 test("a root span without an error is stored as run_end", async () => {
   const response = await exportSpans([
     span({ spanId: "child", parentSpanId: "root", kind: 3, attributes: [{ key: "ai.input", value: { stringValue: "hi" } }] }),
@@ -126,6 +138,18 @@ test("a span with tokens and a priced model gets a cost from the project's price
   ]);
 
   assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
+});
+
+test("OpenInference attributes are read as model, tokens, input, output, tool and span type", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "llm", parentSpanId: "root", attributes: [attr("openinference.span.kind", "LLM"), attr("llm.model_name", "gpt-4o"), attr("llm.token_count.prompt", "1000"), attr("llm.token_count.completion", "500"), attr("input.value", "hi"), attr("output.value", "hello")] }),
+    span({ spanId: "tool", parentSpanId: "root", attributes: [attr("openinference.span.kind", "TOOL"), attr("tool.name", "search"), attr("input.value", "q")] }),
+  ]);
+
+  const [llm, tool] = g.__sent.map((event) => event.data);
+  assert.deepEqual([llm.spanType, llm.modelId, llm.costUsd, llm.input, llm.output], ["llm_call", "gpt-4o", 0.0075, "hi", "hello"]);
+  assert.deepEqual([tool.spanType, tool.toolName], ["tool_call", "search"]);
 });
 
 test("provider-reported cost attributes set the span cost and cache token attributes stay in metadata", async () => {

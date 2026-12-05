@@ -52,6 +52,14 @@ def test_passes_and_sends_one_tagged_trace(calls):
     assert "All good" in doctor.format_report(result)
 
 
+def test_points_to_the_missing_traces_guide_whether_or_not_the_check_passed(calls):
+    calls.fake()
+    passed = doctor.format_report(doctor.run_doctor(api_key=KEY))
+    failed = doctor.format_report(doctor.run_doctor(api_key=""))
+    assert "https://uncoil.dev/docs/troubleshooting" in passed
+    assert "https://uncoil.dev/docs/troubleshooting" in failed
+
+
 def test_reports_the_project_traces_land_in(calls):
     calls.fake(whoami={"projectId": "proj_1", "projectName": "My agent"})
     result = doctor.run_doctor(api_key=KEY)

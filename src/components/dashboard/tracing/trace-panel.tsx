@@ -1,15 +1,24 @@
 "use client";
 
+import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload } from "./format";
+import { MessageMarkdown } from "./message-markdown";
+import { chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl } from "./format";
 import { AskAiPanel } from "./ask-ai-panel";
+import { pruneEmpty } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
+import { withAncestors } from "@/lib/trace-flow";
+import { spansToJsonl } from "@/lib/trace-jsonl";
 import { escapeSearch } from "./search-escape";
+import { isEmptyToolResult } from "../collapsible-payload.helpers";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
+import { toggleStarred, useStarred } from "./starred";
+import { ContextGrowth } from "./context-growth";
+import { findRepeatedToolCalls } from "@/lib/trace-loops";
 import { stepKind, TraceGraph, TraceTimeline, TypeIcon } from "./trace-views";
 
 type Span = {
@@ -66,9 +75,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const [selectedId, setSelectedId] = useState<string | null>(initialStepId ?? null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [copied, setCopied] = useState(false);
+  const [jsonCopied, setJsonCopied] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [stepFilter, setStepFilter] = useState<StepFilter>("all");
   const [stepSearch, setStepSearch] = useState("");
+  const [matchesOnly, setMatchesOnly] = useState(true);
   const [side, setSide] = useState<"step" | "ask">(askQuestion ? "ask" : "step");
 
   useEffect(() => {
@@ -154,15 +165,20 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       all.push(node);
       for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
     }
-    return all.filter((node) => {
+    const isMatch = (node: SpanTreeNode) => {
       const span = bySpanId.get(node.id);
       if (!span || !matchesFilter(span, stepFilter)) return false;
       if (!needle) return true;
       return [node.name, span.spanType, span.toolName, span.modelId, span.input, span.output, span.errorMessage]
         .some((value) => typeof value === "string" && value.toLowerCase().includes(needle));
-    });
-  }, [filtering, rows, tree, bySpanId, stepFilter, stepSearch]);
+    };
+    if (matchesOnly) return all.filter(isMatch);
+    const keep = withAncestors(all, isMatch);
+    return all.filter((node) => keep.has(node.id));
+  }, [filtering, rows, tree, bySpanId, stepFilter, stepSearch, matchesOnly]);
+  const loop = useMemo(() => findRepeatedToolCalls(spans ?? [])[0], [spans]);
   const slowest = useMemo(() => slowestStep(spans ?? []), [spans]);
+  const deadEnds = useMemo(() => (spans ?? []).filter((span) => stepKind(span.spanType) === "tool" && !isFailed(span) && !contentNotRecorded(span.metadata) && isEmptyToolResult(span.output)).length, [spans]);
   const counts = useMemo(() => Object.fromEntries(STEP_FILTERS.map((filter) => [filter.id, (spans ?? []).filter((span) => matchesFilter(span, filter.id)).length])) as Record<StepFilter, number>, [spans]);
   // Earliest failing step by start time.
   const firstErrorId = useMemo(() => earliestFailedId(spans ?? []), [spans]);
@@ -204,8 +220,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   }
 
   function downloadJson() {
-    const body = JSON.stringify({ runId, summary: summary ?? null, spans: (spans ?? []).map((span) => ({ ...span, input: parsePayload(span.input), output: parsePayload(span.output), metadata: parsePayload(span.metadata) })) }, null, 2);
-    downloadFile(`trace-${runId.replace(/[^\w.-]+/g, "_").slice(0, 80)}.json`, body, "application/json");
+    downloadFile(`trace-${runId.replace(/[^\w.-]+/g, "_").slice(0, 80)}.json`, traceJson(runId, summary, spans ?? []), "application/json");
+  }
+
+  function downloadJsonl() {
+    downloadFile(`trace-${runId.replace(/[^\w.-]+/g, "_").slice(0, 80)}.jsonl`, spansToJsonl(runId, spans ?? []), "application/x-ndjson");
   }
 
   function toggle(id: string) {
@@ -216,6 +235,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     });
   }
 
+  const starred = useStarred().includes(runId);
   const toolButton = "h-7 rounded-md border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:border-[#4A5260]";
   return (
     <aside aria-label="Trace detail" className="fixed inset-0 z-40 flex min-w-0 flex-col border-l border-[#1F242C] bg-[#0E1115] font-[family-name:var(--font-geist-sans)] text-[13px] shadow-[-24px_0_48px_rgba(0,0,0,0.45)] lg:left-auto lg:w-[min(1180px,84vw)]">
@@ -226,10 +246,14 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {projectId === DEMO_PROJECT_ID ? null : (
           <>
             <ScoreRunButton projectId={projectId} traceId={runId} className={toolButton} />
-            <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => { const url = new URL(window.location.href); url.searchParams.set("trace", runId); return url.toString(); }} />
+            <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
           </>
         )}
+        <button type="button" aria-pressed={starred} aria-label={starred ? "Unstar trace" : "Star trace"} title={starred ? "Starred in this browser. Click to remove." : "Star this trace to find it again in this browser"} onClick={() => toggleStarred(runId)}
+          className={`${toolButton} ${starred ? "border-[#F4D44D] text-[#F4D44D]" : ""}`}>{starred ? "★" : "☆"}</button>
         <button type="button" onClick={downloadJson} disabled={!spans?.length} aria-label="Download trace as JSON" className={`${toolButton} disabled:opacity-40`}>JSON</button>
+        <button type="button" onClick={downloadJsonl} disabled={!spans?.length} aria-label="Download trace as JSON Lines" className={`${toolButton} disabled:opacity-40`}>JSONL</button>
+        <button type="button" onClick={() => void copyWithFlag(traceJson(runId, summary, spans ?? []), setJsonCopied)} disabled={!spans?.length} aria-label="Copy trace as JSON" className={`${toolButton} disabled:opacity-40`}>{jsonCopied ? "Copied" : "Copy JSON"}</button>
         <button type="button" aria-label="Previous trace" onClick={() => onStep(-1)} disabled={!hasPrev} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↑</button>
         <button type="button" aria-label="Next trace" onClick={() => onStep(1)} disabled={!hasNext} className="h-7 w-7 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↓</button>
         <button type="button" aria-label="Close trace" onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded-md border border-[#262C35] hover:border-[#4A5260]">
@@ -244,7 +268,13 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         <span>{formatCost(cost)}</span>
         <span>{compactNumber(tokens)} tokens</span>
         {spans ? <span>{spans.length} step{spans.length === 1 ? "" : "s"}</span> : null}
+        {deadEnds ? <span title="Tool calls that succeeded but returned nothing">{deadEnds} empty tool result{deadEnds === 1 ? "" : "s"}</span> : null}
         {counts.error ? <button type="button" onClick={jumpToError} className="rounded bg-[#3A1C1F] px-1.5 py-0.5 text-[#FF8A8A] hover:bg-[#4A2226]">{counts.error} error{counts.error === 1 ? "" : "s"} · jump</button> : null}
+        {loop ? (
+          <button type="button" onClick={() => jumpToStep(loop.spanIds[0])} title={`${loop.toolName} was called ${loop.count} times with the same input and result`} className="rounded bg-[#3A2D12] px-1.5 py-0.5 text-[#F5C451] hover:bg-[#4A3A18]">
+            Looped x{loop.count} · {loop.toolName}
+          </button>
+        ) : null}
         {slowest && bySpanId.get(slowest.spanId) ? (
           <button type="button" onClick={() => jumpToStep(slowest.spanId)} title="The longest step on the path that set this trace's duration" className="rounded bg-[#1A1F27] px-1.5 py-0.5 hover:bg-[#232A34]">
             Slowest: {spanName(bySpanId.get(slowest.spanId)!)} · {formatDuration(slowest.latencyMs)}
@@ -289,6 +319,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               <label htmlFor="step-search" className="sr-only">Search steps</label>
               <input id="step-search" value={stepSearch} onChange={(event) => setStepSearch(event.target.value)} onKeyDown={(event) => escapeSearch(event, () => setStepSearch(""))} placeholder="Search steps"
                 className="h-7 min-w-[90px] flex-1 rounded-md border border-[#262C35] bg-[#111418] px-2 text-xs outline-none placeholder:text-[#6B7380] focus:border-[#4A5260]" />
+              {filtering && (
+                <button type="button" aria-pressed={matchesOnly} onClick={() => setMatchesOnly((value) => !value)} title="Off keeps the parents of matching steps"
+                  className={`h-7 rounded-md border border-[#262C35] px-2 text-xs ${matchesOnly ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>Matches only</button>
+              )}
               <div role="group" aria-label="Step type" className="flex rounded-md border border-[#262C35] p-0.5 text-xs">
                 {STEP_FILTERS.map((filter) => (
                   <button key={filter.id} type="button" aria-pressed={stepFilter === filter.id} onClick={() => setStepFilter(filter.id)}
@@ -305,6 +339,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
                 <svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M4 3l4 3 4-3M4 13l4-3 4 3" /></svg>
               </button>
             </div>
+            <ContextGrowth spans={spans} />
             <div id="trace-view" role="tabpanel" aria-label={`${TRACE_VIEWS.find((item) => item.id === view)!.label} view`} className={`min-h-0 flex-1 ${view === "tree" ? "overflow-auto" : "overflow-hidden"}`}>
               {view === "timeline" ? (
                 <TraceTimeline rows={visibleRows} spans={bySpanId} totalMs={totalMs} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} />
@@ -371,12 +406,15 @@ function toIso(value: string) {
 
 function StepDetail({ span }: { span: Span }) {
   const [raw, setRaw] = useState(false);
+  const [hideEmpty, setHideEmpty] = useState(false);
   const failed = span.spanType === "error" || Boolean(span.errorType);
   const withheld = contentNotRecorded(span.metadata);
+  const usage = contextUsage(span.modelId, span.inputTokens);
+  const contextLabel = usage ? formatContextUsage(usage) : "";
   const attributes: Array<[string, string]> = [
     ["Type", span.spanType], ["Started", formatTime(span.createdAt)], ["Latency", formatDuration(span.latencyMs)],
     ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Tool", span.toolName ?? ""],
-    ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""],
+    ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""],
     ["Cost", Number(span.costUsd) ? formatCost(Number(span.costUsd)) : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],
   ].filter(([, value]) => value) as Array<[string, string]>;
@@ -387,6 +425,7 @@ function StepDetail({ span }: { span: Span }) {
         <div role="group" aria-label="Display" className="flex rounded-md border border-[#262C35] p-0.5 text-xs">
           <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)} className={`rounded px-2 py-1 ${!raw ? "bg-[#232A34] text-white" : "text-[#8B93A1]"}`}>Formatted</button>
           <button type="button" aria-pressed={raw} onClick={() => setRaw(true)} className={`rounded px-2 py-1 ${raw ? "bg-[#232A34] text-white" : "text-[#8B93A1]"}`}>Raw</button>
+          <button type="button" aria-pressed={hideEmpty} onClick={() => setHideEmpty((current) => !current)} className={`rounded px-2 py-1 ${hideEmpty ? "bg-[#232A34] text-white" : "text-[#8B93A1]"}`}>Hide empty</button>
         </div>
       </div>
       {failed ? (
@@ -396,22 +435,24 @@ function StepDetail({ span }: { span: Span }) {
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
       ) : null}
-      <Payload title="Input" raw={raw} value={span.input} notRecorded={withheld} />
-      <Payload title="Output" raw={raw} value={span.output} notRecorded={withheld} />
+      <Payload title="Input" raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} />
+      <Payload title="Output" raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />
       <section>
         <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-[#8B93A1]">Attributes</h4>
         <dl className="grid grid-cols-[minmax(0,140px)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
           {attributes.map(([key, value]) => <div key={key} className="contents"><dt className="text-[#8B93A1]">{key}</dt><dd className="truncate font-mono text-xs leading-5">{value}</dd></div>)}
         </dl>
       </section>
-      {span.metadata && span.metadata !== "{}" ? <Payload title="Metadata" raw={raw} value={span.metadata} /> : null}
+      {span.metadata && span.metadata !== "{}" ? <Payload title="Metadata" raw={raw} hideEmpty={hideEmpty} value={span.metadata} /> : null}
     </div>
   );
 }
 
-function Payload({ title, value, raw, notRecorded }: { title: string; value?: string; raw: boolean; notRecorded?: boolean }) {
+function Payload({ title, value, raw, hideEmpty, notRecorded }: { title: string; value?: string; raw: boolean; hideEmpty?: boolean; notRecorded?: boolean }) {
   const [copied, setCopied] = useState(false);
-  const parsed = parsePayload(value);
+  const parsedFull = parsePayload(value);
+  const pruned = hideEmpty && !raw && typeof parsedFull === "object" && parsedFull !== null ? pruneEmpty(parsedFull) : parsedFull;
+  const parsed = pruned === undefined ? {} : pruned;
   const messages = raw ? null : chatMessages(parsed);
   const empty = parsed === "" || parsed === null || (typeof parsed === "object" && parsed !== null && !Object.keys(parsed).length);
   return (
@@ -425,7 +466,7 @@ function Payload({ title, value, raw, notRecorded }: { title: string; value?: st
           {messages.map((message, index) => (
             <div key={index} className={`rounded-lg border p-3 ${message.role === "assistant" ? "border-[#3A3420] bg-[#16140C]" : "border-[#1F242C] bg-[#111418]"}`}>
               <p className="mb-1 font-mono text-[10px] uppercase tracking-wide text-[#8B93A1]">{message.role}</p>
-              <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>
+              {message.role === "assistant" ? <MessageMarkdown text={message.content} /> : <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>}
             </div>
           ))}
         </div>

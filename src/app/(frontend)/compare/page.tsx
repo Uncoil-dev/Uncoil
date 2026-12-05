@@ -1,10 +1,10 @@
 import { appHref } from "@/lib/app-links";
-import Link from "next/link";
 import { pageMetadata, breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
 import { comparisons } from "@/lib/seo-pages";
 import { PageHeader } from "@/components/marketing/page-header";
 import { TracksScene } from "@/components/marketing/directory/scenes";
-import { ClosingBand, CreamBand, Eyebrow, HeaderAction, SectionTitle } from "@/components/marketing/company/blocks";
+import { Alongside, Checks, Cost, Tools } from "@/components/marketing/compare/compare-sections";
+import { HeaderAction } from "@/components/marketing/company/blocks";
 
 export const metadata = pageMetadata({
   title: "Uncoil alternatives and comparisons",
@@ -31,24 +31,10 @@ export default function ComparePage() {
         <HeaderAction href="/tools/ai-observability-cost-calculator" kind="secondary">Compare your bill</HeaderAction>
         <HeaderAction href="/switch" kind="secondary">Switch to Uncoil</HeaderAction>
       </PageHeader>
-      <CreamBand>
-        <Eyebrow dark={false}>{comparisons.length} comparisons</Eyebrow>
-        <SectionTitle>Pick the tool that fits.</SectionTitle>
-        <p className="mt-6 max-w-2xl text-base leading-7 text-black/70">
-          Most teams compare tools on four things: how traces are collected, what cost visibility they get, whether evaluation is built in, and where data is hosted. Each page below answers those honestly.
-        </p>
-        <ul className="mt-12 grid gap-px border border-black bg-black md:grid-cols-2">
-          {comparisons.map((c) => (
-            <li key={c.slug} className="bg-[#eceae3]">
-              <Link href={`/compare/${c.slug}`} className="block h-full p-8 transition-colors hover:bg-[#f4d44d]">
-                <h3 className="font-pixel text-3xl tracking-[-0.06em]">Uncoil vs {c.name}</h3>
-                <p className="mt-4 text-sm leading-6 text-black/70">{c.oneLine}</p>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </CreamBand>
-      <ClosingBand title="Try it on your own agent." body="Send a first trace in a few minutes." actions={[{ href: appHref("/sign-up"), label: "Start free", primary: true }, { href: "/docs", label: "Read the docs" }]} />
+      <Tools />
+      <Checks />
+      <Cost />
+      <Alongside />
     </div>
   );
 }

@@ -41,3 +41,20 @@ export function pruneEmpty(value: unknown): unknown {
   }
   return value;
 }
+
+const EMPTY_RESULT_TEXTS = new Set(["", "null", "[]", "{}", '""', "no results", "no results found", "none", "n/a"]);
+
+/** True when a tool result carries nothing: blank, null, an empty array or object, or a "no results" message. */
+export function isEmptyToolResult(raw: string | null | undefined): boolean {
+  if (raw === null || raw === undefined) return true;
+  const text = raw.trim().toLowerCase().replace(/[.!\s]+$/, "");
+  if (EMPTY_RESULT_TEXTS.has(text)) return true;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.length === 0;
+    if (typeof parsed === "string") return isEmptyToolResult(parsed);
+    return typeof parsed === "object" && parsed !== null && Object.keys(parsed).length === 0;
+  } catch {
+    return false;
+  }
+}

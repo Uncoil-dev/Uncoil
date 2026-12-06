@@ -52,6 +52,10 @@ export function observation(
   const id = scope?.spanId ?? randomUUID(),
     rootId = implicit ? randomUUID() : undefined;
   const client = options.client ?? context?.client ?? defaultClient();
+  // Calls observed before they run (no scope) are checked by the run's guard first; a stop throws before the call.
+  const guard = scope ? undefined : context?.guard;
+  const guardStep = { name: provider === "tool" ? model : `${provider}.${model || "call"}`, type: provider === "tool" ? "tool" : "llm", input };
+  const reserved = guard ? guard.beforeStep(guardStep) : 0;
   const start = Date.now();
   let ended = false;
   const data: SpanData = {
@@ -123,6 +127,10 @@ export function observation(
         );
       }
       data.metadata = { ...data.metadata, cancelled };
+      guard?.afterStep(guardStep, {
+        costUsd: data.costUsd, inputTokens: data.inputTokens, outputTokens: data.outputTokens, output,
+        error: error ?? (cancelled ? new Error("cancelled") : undefined),
+      }, reserved);
       if (scope?.root) data.spanType = data.errorType ? "error" : "run_end";
       safeSend(data);
       if (implicit)

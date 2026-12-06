@@ -4,6 +4,7 @@ import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
+import { GuardStopError, SpendGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
 export { GuardStopError, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
@@ -206,13 +207,15 @@ export interface OrchestrateOptions<T> {
  * The current run and step for this async call chain. AsyncLocalStorage keeps concurrent runs apart, so steps
  * from two agents running at once never land in each other's trace.
  */
-const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit }>();
+const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard }>();
 
 export function currentRunId() {
   return stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
 }
 
 export function currentTraceContext() { return stepContext.getStore(); }
+/** The Spend Guard of the run in progress, if it has one: use it to `checkpoint(state)` or pass `signal` to your own calls. */
+export function currentGuard() { return stepContext.getStore()?.guard; }
 export function integrationPayload(value: unknown) { return payload(value); }
 
 export function currentSpanId() {
@@ -979,6 +982,8 @@ export interface StepOptions {
   root?: boolean;
   /** With `root`: stop the run once it starts more than this many steps (nested steps count). */
   maxSteps?: number;
+  /** With `root`: Spend Guard limits (cost cap, loop stop, kill switch) checked before every step of the run. */
+  guard?: GuardPolicy;
 }
 
 let defaultClientInstance: UncoilClient | undefined;
@@ -1001,6 +1006,9 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const runId = inheritedRun === "unknown" ? createId() : inheritedRun;
   const started = Date.now();
   const stepLimit = options.root ? createStepLimit(options.maxSteps) : parent?.runId === runId ? parent.stepLimit : undefined;
+  const guard = options.root ? (options.guard ? startGuard(options.guard, runId, name, step.id, client) : undefined) : parent?.runId === runId ? parent.guard : undefined;
+  const guardStep = { name, type: step.type, input: options.input };
+  let reserved = 0;
   const finish = (error?: unknown) => {
     const failed = error !== undefined;
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
@@ -1026,7 +1034,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       } : {}),
     });
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit }, async () => {
+  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard }, async () => {
     if (!options.root) {
       try { countStep(stepLimit); } catch (limitError) {
         // Record why the run stopped before the error unwinds, so the trace shows the cause.
@@ -1039,16 +1047,56 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
         throw limitError;
       }
     }
+    // The guard checks before the step runs; a stop throws here, so the step's own code never starts.
+    if (guard && !options.root) {
+      try { reserved = guard.beforeStep(guardStep); } catch (stop) { markFailedStep(stop, name); throw stop; }
+    }
+    const deadline = guard && options.root && options.guard?.maxDurationMs !== undefined
+      ? setTimeout(() => guard.enforceDeadline(), options.guard.maxDurationMs) : undefined;
+    (deadline as { unref?: () => void } | undefined)?.unref?.();
     try {
+      // A run whose agent was killed earlier refuses to start until someone resumes that agent.
+      if (guard?.stopped && options.root) throw new GuardStopError(guard.stopped);
       const result = await fn(step);
       if (step.output === undefined) step.setOutput(result);
+      if (guard && !options.root) guard.afterStep(guardStep, { ...step.fields, output: step.output }, reserved);
+      // A run stopped during its last step, or in a step that ignored the abort signal, still ends as stopped.
+      if (guard?.stopped && options.root) throw new GuardStopError(guard.stopped);
       finish();
       return result;
-    } catch (error) {
+    } catch (caught) {
+      // An abort caused by the guard surfaces as GuardStopError, so callers always get the receipt.
+      const error = guard?.stopped && !(caught instanceof GuardStopError) ? new GuardStopError(guard.stopped) : caught;
+      if (guard && !options.root) guard.afterStep(guardStep, { ...step.fields, error: caught ?? 'Unknown error' }, reserved);
       finish(error ?? new Error('Unknown error'));
       throw error;
+    } finally {
+      if (deadline) clearTimeout(deadline);
+      if (guard && options.root) guard.close();
     }
   });
+}
+
+/** Start a run's guard; when it trips, a `guard_stop` step with the receipt is added to the trace. */
+function startGuard(policy: GuardPolicy, runId: string, agent: string, rootSpanId: string, client: UncoilClient) {
+  return new SpendGuard({
+    ...policy,
+    onStop: (receipt: GuardReceipt) => {
+      client.ingest({
+        spanId: createId(), runId, parentSpanId: rootSpanId, spanType: 'error', toolName: 'guard_stop',
+        // Saved state and error text are content, so they go in the output, which follows captureContent and redaction.
+        output: { message: receipt.message, checkpoint: receipt.checkpoint, errors: receipt.trail.flatMap((e) => e.error ? [e.error] : []) },
+        latencyMs: 0, costUsd: 0, createdAt: receipt.stoppedAt,
+        metadata: {
+          reason: 'guard_stop', primitive: receipt.primitive,
+          // The message can quote error text, so it stays out of metadata, which captureContent does not strip.
+          guardReceipt: { ...receipt, message: undefined, checkpoint: undefined, trail: receipt.trail.map(({ error: _error, ...entry }) => entry) },
+        },
+        errorType: 'GuardStopError', errorMessage: receipt.message,
+      });
+      policy.onStop?.(receipt);
+    },
+  }, { runId, agent });
 }
 
 // The innermost step that threw tags the error with its name, so the run's root can say where it failed.
@@ -1075,11 +1123,11 @@ export function observe<A extends any[], R>(fn: (...args: A) => R | Promise<R>, 
  */
 export function traceAgent<T extends (...args: any[]) => Promise<any>>(
   func: T,
-  config: UncoilConfig & { name?: string; maxSteps?: number } = {}
+  config: UncoilConfig & { name?: string; maxSteps?: number; guard?: GuardPolicy } = {}
 ): T {
   const client = new UncoilClient(config);
   const name = config.name || func.name || 'agent';
-  return ((...args: any[]) => span(name, () => func(...args), { type: 'agent', client, runId: createId(), root: true, maxSteps: config.maxSteps })) as T;
+  return ((...args: any[]) => span(name, () => func(...args), { type: 'agent', client, runId: createId(), root: true, maxSteps: config.maxSteps, guard: config.guard })) as T;
 }
 
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */

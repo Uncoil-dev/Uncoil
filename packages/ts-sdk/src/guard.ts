@@ -33,6 +33,24 @@ export interface GuardPolicy {
   loop?: false | { maxRepeats?: number; window?: number };
   /** Called once when the guard stops the run. */
   onStop?: (receipt: GuardReceipt) => void;
+  /**
+   * With `traceAgent` or a root `span`: obey the run, agent and project kill switch on your Uncoil project.
+   * `true` uses the defaults below. Needs an API key; without one the run stops instead of running unchecked.
+   */
+  remoteKillSwitch?: boolean | { refreshMs?: number; maxStaleMs?: number };
+  /** A kill switch held outside this process (such as Uncoil's run, agent and project switch), refreshed in the background. */
+  remote?: RemoteKillSwitch;
+}
+
+export type KillScope = "run" | "agent" | "project" | "process";
+
+export interface RemoteKillSwitch {
+  /** Asks whether this run is halted. A throw or a reply slower than `maxStaleMs` counts as a failed check. */
+  check: () => Promise<{ halted: boolean; scope?: KillScope; reason?: string }>;
+  /** How often to ask, in milliseconds. Defaults to 2000. */
+  refreshMs?: number;
+  /** Stop the run when no check has succeeded for this long (fail closed). Defaults to 10000. */
+  maxStaleMs?: number;
 }
 
 export interface GuardTrailEntry { name: string; type: string; signature: string; outcome: string; costUsd?: number; error?: string }
@@ -44,6 +62,8 @@ export interface GuardReceipt {
   message: string;
   /** True when a check could not run (it threw or timed out), so the guard stopped the run to be safe. */
   failedClosed: boolean;
+  /** For kill_switch: where the switch was flipped. */
+  scope?: KillScope;
   threshold?: number;
   observed?: number;
   runId?: string;
@@ -143,6 +163,8 @@ export class SpendGuard {
   private window: GuardTrailEntry[] = [];
   private lastCheckpoint?: unknown;
   private receipt?: GuardReceipt;
+  private remoteOkAt = 0;
+  private remoteTimer?: ReturnType<typeof setInterval>;
 
   constructor(policy: GuardPolicy = {}, scope: { runId?: string; agent?: string } = {}) {
     this.policy = policy;
@@ -154,7 +176,49 @@ export class SpendGuard {
   }
 
   /** The run has ended: it no longer receives kill switch calls. */
-  close() { active.delete(this); }
+  close() {
+    active.delete(this);
+    if (this.remoteTimer) clearInterval(this.remoteTimer);
+    this.remoteTimer = undefined;
+  }
+
+  /**
+   * Ask the remote kill switch once before the run starts, then keep asking in the background. A failed first
+   * check stops the run; later failures stop it once no check has succeeded for `maxStaleMs`.
+   */
+  async start() {
+    const remote = this.policy.remote;
+    if (!remote || this.receipt || this.remoteTimer) return;
+    this.remoteOkAt = Date.now();
+    await this.refresh();
+    if (this.receipt) return;
+    this.remoteTimer = setInterval(() => { void this.refresh(); }, remote.refreshMs ?? 2_000);
+    (this.remoteTimer as { unref?: () => void }).unref?.();
+  }
+
+  private async refresh() {
+    const remote = this.policy.remote!;
+    const maxStale = remote.maxStaleMs ?? 10_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const answer = await Promise.race([
+        remote.check(),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${maxStale} ms`)), maxStale); }),
+      ]);
+      this.remoteOkAt = Date.now();
+      if (answer?.halted) this.kill(answer.reason || "Stopped by kill switch.", answer.scope);
+    } catch (error) {
+      if (this.remoteOkAt === 0 || Date.now() - this.remoteOkAt >= maxStale || !this.remoteTimer) this.staleRemote(error);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  private staleRemote(cause?: unknown) {
+    const detail = cause === undefined ? "" : `: ${errorText(cause)}`;
+    this.trip({ primitive: "kill_switch", reason: "check_failed", failedClosed: true,
+      message: `The kill switch could not be checked, so the run was stopped to be safe${detail}` });
+  }
 
   /** Stop a run that has gone past `maxDurationMs`, even in the middle of a step. */
   enforceDeadline() {
@@ -173,8 +237,8 @@ export class SpendGuard {
   checkpoint(state: unknown) { this.lastCheckpoint = state; }
 
   /** Stop the run now. Later steps are refused and in-flight work listening to `signal` is cancelled. */
-  kill(reason = "Stopped by kill switch.") {
-    return this.trip({ primitive: "kill_switch", reason: "killed", message: reason });
+  kill(reason = "Stopped by kill switch.", scope: KillScope = "process") {
+    return this.trip({ primitive: "kill_switch", reason: "killed", message: reason, scope });
   }
 
   /**
@@ -183,8 +247,12 @@ export class SpendGuard {
    */
   beforeStep(step: GuardStep): number {
     if (this.receipt) throw new GuardStopError(this.receipt);
-    let primitive: GuardPrimitive = "cost_cap";
+    let primitive: GuardPrimitive = "kill_switch";
     try {
+      const remote = this.policy.remote;
+      if (remote && this.remoteTimer && Date.now() - this.remoteOkAt >= (remote.maxStaleMs ?? 10_000)) this.staleRemote();
+      if (this.receipt) throw new GuardStopError(this.receipt);
+      primitive = "cost_cap";
       const p = this.policy;
       const elapsed = Date.now() - this.startedAt;
       if (p.maxDurationMs !== undefined && elapsed >= p.maxDurationMs) this.limit(step, "max_duration_ms", p.maxDurationMs, elapsed, "The run has used up its time limit.");
@@ -256,7 +324,7 @@ export class SpendGuard {
     throw this.trip({ primitive, reason, message, threshold, observed, attemptedStep: step });
   }
 
-  private trip(info: Pick<GuardReceipt, "primitive" | "reason" | "message"> & Partial<Pick<GuardReceipt, "threshold" | "observed" | "failedClosed">> & { attemptedStep?: GuardStep }): GuardStopError {
+  private trip(info: Pick<GuardReceipt, "primitive" | "reason" | "message"> & Partial<Pick<GuardReceipt, "threshold" | "observed" | "failedClosed" | "scope">> & { attemptedStep?: GuardStep }): GuardStopError {
     if (this.receipt) return new GuardStopError(this.receipt);
     const { attemptedStep, ...rest } = info;
     this.receipt = {
@@ -268,6 +336,8 @@ export class SpendGuard {
       ...(this.lastCheckpoint !== undefined ? { checkpoint: this.lastCheckpoint } : {}),
       stoppedAt: new Date().toISOString(),
     };
+    if (this.remoteTimer) clearInterval(this.remoteTimer);
+    this.remoteTimer = undefined;
     const error = new GuardStopError(this.receipt);
     this.controller.abort(error);
     try { this.policy.onStop?.(this.receipt); } catch { /* a failing listener cannot reopen the run */ }

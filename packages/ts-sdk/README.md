@@ -147,6 +147,13 @@ in your code *before* it runs. The model never decides whether to stop.
 - **Kill switch:** `killRun(runId)`, `killAgent(name)` or `killAll()` stop runs at once and cancel wrapped
   model calls in flight. A killed agent refuses new runs until you call `resumeAgent(name)` or `resumeAll()`.
 
+- **Remote kill switch:** add `remoteKillSwitch: true` to obey the kill switch on your Uncoil project. Flip it
+  for one run, one agent or the whole project with `POST /api/guard/halts` (body `{ "scope": "agent",
+  "target": "planner", "reason": "..." }`, your API key as the bearer token) and clear it with `DELETE` on the
+  same address. Guarded runs check before they start and every 2 seconds (`refreshMs`); a halt stays on until
+  it is cleared, so stopped agents do not restart on their own. If the switch cannot be reached for 10 seconds
+  (`maxStaleMs`), or at the start of a run, the run stops. Trouble sending traces never stops a run.
+
 If a check itself fails, the run stops (fail closed). A stopped run throws `GuardStopError`; its `receipt`
 says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last
 state you saved with `currentGuard()?.checkpoint(state)`. The same receipt is added to the trace as a `guard_stop` step.
@@ -156,7 +163,7 @@ import { traceAgent, killAgent, GuardStopError } from "@uncoil.dev/sdk";
 
 const agent = traceAgent(runPlanner, {
   name: "planner",
-  guard: { maxCostUsd: 2, maxDurationMs: 10 * 60_000, loop: { maxRepeats: 3 } },
+  guard: { maxCostUsd: 2, maxDurationMs: 10 * 60_000, loop: { maxRepeats: 3 }, remoteKillSwitch: true },
 });
 
 try { await agent(task); } catch (error) {

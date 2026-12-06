@@ -7,7 +7,7 @@ import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./st
 import { GuardStopError, SpendGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
-export { GuardStopError, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
+export { GuardStopError, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
 
 export interface UncoilConfig {
   apiKey?: string;
@@ -438,6 +438,7 @@ export class UncoilClient {
   protected ingestUrl: string;
   protected projectId?: string;
   private checkCostUrl: string;
+  private disabled = false;
   private _lastFailOpen: boolean = false;
   private promptCache = new Map<string, { value: PromptResolution; expiresAt: number }>();
   private release?: string;
@@ -461,6 +462,7 @@ export class UncoilClient {
     const cwd = workingDirectory();
     if (!config.apiKey && !(readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) && cwd) loadUncoilEnv(cwd);
     const enabled = resolveEnabled(config.enabled);
+    this.disabled = !enabled;
     // A disabled client behaves like one without a key: every send path already returns early.
     this.apiKey = enabled ? (config.apiKey || (readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) || '').trim() : '';
     this.onError = config.onError;
@@ -715,6 +717,21 @@ export class UncoilClient {
   score(traceId: string, name: string, value: boolean | number | string, options: ScoreOptions = {}) {
     if (!this.validScoreValue(value) || !this.apiKey || !this.hasProjectForFeedback(options.projectId)) return;
     fetch(`${this.host}/api/feedback`, { method: 'POST', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(this.feedbackBody({ projectId: options.projectId || this.projectId, traceId, spanId: options.spanId, kind: 'text', name, value, dataType: options.dataType, comment: options.comment })) }).catch((error) => this.report(new UncoilError("score_failed", `Could not record score (${error?.message ?? error}).`, "Check your internet connection and the host setting. Your app keeps running; this score is dropped.")));
+  }
+
+  /**
+   * Whether the Spend Guard kill switch is on for this run, looked up run, then agent, then project.
+   * Throws when the answer cannot be read, so a guarded run stops rather than running unchecked.
+   */
+  async guardHalt(runId: string, agent?: string): Promise<{ halted: boolean; scope?: "run" | "agent" | "project"; reason?: string }> {
+    if (this.disabled) return { halted: false };
+    if (!this.apiKey) throw new UncoilError("missing_key", "The kill switch needs an Uncoil API key.", "Set UNCOIL_API_KEY, or turn remoteKillSwitch off.");
+    const query = new URLSearchParams({ runId, ...(agent ? { agent } : {}) });
+    const response = await fetch(`${this.host}/api/guard/halts?${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } });
+    if (!response.ok) throw new UncoilError("kill_switch_failed", `The kill switch check failed (${response.status}).`, "Check the API key and host.", response.status);
+    const body = await response.json() as { halted?: unknown; scope?: "run" | "agent" | "project"; reason?: unknown };
+    if (typeof body?.halted !== "boolean") throw new UncoilError("kill_switch_failed", "The kill switch answer was not readable.", "Check the host setting.");
+    return { halted: body.halted, scope: body.scope, reason: typeof body.reason === "string" ? body.reason : undefined };
   }
 
   /**
@@ -1056,6 +1073,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     (deadline as { unref?: () => void } | undefined)?.unref?.();
     try {
       // A run whose agent was killed earlier refuses to start until someone resumes that agent.
+      if (guard && options.root) await guard.start();
       if (guard?.stopped && options.root) throw new GuardStopError(guard.stopped);
       const result = await fn(step);
       if (step.output === undefined) step.setOutput(result);
@@ -1079,8 +1097,10 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
 
 /** Start a run's guard; when it trips, a `guard_stop` step with the receipt is added to the trace. */
 function startGuard(policy: GuardPolicy, runId: string, agent: string, rootSpanId: string, client: UncoilClient) {
+  const remote = policy.remoteKillSwitch;
   return new SpendGuard({
     ...policy,
+    ...(remote ? { remote: { ...(typeof remote === 'object' ? remote : {}), check: () => client.guardHalt(runId, agent) } } : {}),
     onStop: (receipt: GuardReceipt) => {
       client.ingest({
         spanId: createId(), runId, parentSpanId: rootSpanId, spanType: 'error', toolName: 'guard_stop',

@@ -161,7 +161,7 @@ export const comparisons: readonly Comparison[] = [
   },
   {
     slug: "helicone",
-    lastChecked: "2026-11-07",
+    lastChecked: "2026-12-06",
     name: "Helicone",
     oneLine: "Helicone is an open-source LLM observability platform and AI gateway, often set up by routing traffic through its proxy. Uncoil watches whole agent runs from instrumentation, with no proxy in your request path.",
     theirs: "Apache-2.0 licensed, self-hostable LLM observability with request logging and analytics, plus AI gateway routing and fallbacks.",
@@ -176,7 +176,7 @@ export const comparisons: readonly Comparison[] = [
     ],
     faq: [
       { q: "Does Uncoil sit in the request path?", a: "No. Uncoil receives traces after the work is done, so it cannot add latency or a failure point to your model calls." },
-      { q: "Is Helicone still maintained?", a: "Helicone's pricing page shows a banner that says it is no longer part of Mintlify, with details to come. We found no statement about its roadmap, so we make no claim. Check Helicone's own site." },
+      { q: "Is Helicone still maintained?", a: "In maintenance mode. Mintlify acquired Helicone on 3 March 2026, and Helicone's own post says the service stays live in maintenance mode, with security updates, new models and bug fixes still shipping. Its site now shows a banner saying Helicone is part of Experiential Labs, with details to come." },
       { q: "Can I keep a gateway and use Uncoil?", a: "Yes. A gateway handles routing and fallbacks. Uncoil records what the agent did with the results. Many teams use both." },
     ],
     plans: [
@@ -191,15 +191,16 @@ export const comparisons: readonly Comparison[] = [
       "Drop-in setup. Changing a base URL is the fastest way to start logging.",
     ],
     unitNote: "Helicone bills per request. Uncoil bills per span, and one agent run holds many spans. Compare using your own traffic.",
-    news: "Helicone's pricing page shows a banner: no longer part of Mintlify, details to come. We found no more detail and make no claim about it.",
+    news: "Mintlify acquired Helicone on 3 March 2026. Helicone says the service stays live in maintenance mode: security updates, new models and bug fixes keep shipping. Since then its site shows a banner saying Helicone is now part of Experiential Labs, with details to come.",
     switching: [
       "Create an Uncoil project and copy its API key.",
       "Add the Uncoil SDK or an OpenTelemetry exporter to your agent code.",
       "Keep Helicone as your gateway if you use its routing. Remove only the logging you no longer need.",
       "Check that tool calls now show inside each run.",
     ],
-    asOf: "7 November 2026",
+    asOf: "6 December 2026",
     sources: [
+      { label: "Helicone joins Mintlify (3 March 2026)", href: "https://www.helicone.ai/blog/joining-mintlify" },
       { label: "Helicone pricing", href: "https://www.helicone.ai/pricing" },
       { label: "Helicone docs", href: "https://docs.helicone.ai/" },
       { label: "Helicone on GitHub", href: "https://github.com/Helicone/helicone" },

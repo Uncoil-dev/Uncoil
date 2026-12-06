@@ -346,7 +346,15 @@ def flush(timeout: Optional[float] = 10) -> bool:
     return all([live.flush(max(0.0, deadline - time.monotonic())) for live in list(_LIVE_CLIENTS)])
 
 
-atexit.register(flush, 2)
+def _flush_at_exit(timeout: float = 2) -> None:
+    """Flush only the clients that left flush_on_exit on, sharing one deadline."""
+    deadline = time.monotonic() + timeout
+    for live in list(_LIVE_CLIENTS):
+        if live.flush_on_exit:
+            live.flush(max(0.0, deadline - time.monotonic()))
+
+
+atexit.register(_flush_at_exit, 2)
 
 
 def _reset_clients_after_fork() -> None:
@@ -394,8 +402,10 @@ class UncoilClient:
         "us": "https://us.cloud.uncoil.dev",
     }
 
-    def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None, enabled: Optional[bool] = None, metadata: Optional[Dict[str, Any]] = None):
+    def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None, enabled: Optional[bool] = None, metadata: Optional[Dict[str, Any]] = None, flush_on_exit: bool = True):
         self.on_error = on_error
+        # When False, spans still queued at interpreter exit are left for the caller's own flush().
+        self.flush_on_exit = flush_on_exit
         self.capture_content = resolve_capture_content(capture_content)
         self._warned: set = set()
         if not api_key and not (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")):

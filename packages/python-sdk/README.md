@@ -178,6 +178,17 @@ except GuardStopError as stop:
 - **Environment default:** When `environment` is not set, spans use `UNCOIL_ENVIRONMENT`.
 - **Automatic release:** When `release` is not set, the client uses `UNCOIL_RELEASE`, then the commit variable of the deploy platform (Vercel, Railway, Render, Netlify, Cloudflare Pages, GitHub Actions, GitLab CI), then the short commit of the local git checkout. The local lookup runs once, times out quickly and is skipped when git is missing.
 
+### Parity with the TypeScript SDK
+
+| Feature | Python | TypeScript |
+| --- | --- | --- |
+| Init options (`api_key`, `host`, `region`, `release`, `environment`, `tags`, `sample_rate`, `redact`, `on_error`, `capture_content`, `enabled`) | yes | yes |
+| Default `metadata` on every span | `metadata=` | `metadata` |
+| Spend Guard and kill switch | yes | yes |
+| Flush on exit, with an opt-out | `flush_on_exit=False` | `flushOnExit: false` |
+| Automatic release tag | yes | yes |
+| Per-span debug printing (`UNCOIL_DEBUG`) | not yet | `debug` |
+
 ## Feedback and evaluation scores
 
 Feedback and typed scores need the project id. The client reads `UNCOIL_PROJECT_ID` (which `npx @uncoil.dev/sdk login` writes to `.env.local`), or you can pass `project_id` when constructing the client:
@@ -339,7 +350,7 @@ The variable is read when the client is created. Spans sent this way carry `cont
 
 ## Sending spans in the background
 
-Spans are queued and sent from a background thread, so tracing never waits on the network. Spans still queued when the program exits get up to two seconds to send. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
+Spans are queued and sent from a background thread, so tracing never waits on the network. Spans still queued when the program exits get up to two seconds to send; pass `flush_on_exit=False` to the client to skip that and manage it with `flush()` yourself. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
 
 ```python
 uncoil.flush()  # waits up to 10 seconds by default for every client; client.flush() waits for one. Returns False if spans were still waiting.

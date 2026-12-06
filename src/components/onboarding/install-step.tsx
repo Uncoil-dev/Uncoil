@@ -10,7 +10,7 @@ import { authClient } from "@/lib/auth-client";
 import { QuickstartGuide } from "@/components/dashboard/quickstart-guide";
 import { ConnectionCheck, type ProbeState } from "@/components/onboarding/connection-check";
 import { FirstRunPanel } from "@/components/onboarding/first-run-panel";
-import { WaitingLinks } from "@/components/onboarding/waiting-links";
+import { WaitingChecklist, WaitingLinks } from "@/components/onboarding/waiting-links";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
 import { clearOneTimeApiKey, getOneTimeApiKey, secondsSinceSignup } from "@/lib/onboarding-client-state";
 import { getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
@@ -114,6 +114,7 @@ export function InstallStep() {
           Project context is no longer available in this browser session. Create a project again to listen for your first run.
         </div>
       ) : null}
+      <WaitingChecklist elapsed={elapsed} />
       <WaitingLinks elapsed={elapsed} projectId={projectId} />
     </>
   );

@@ -149,7 +149,8 @@ wrapped tool call in the run is checked in your code *before* it runs. The model
   be reached for 10 seconds (`max_stale_ms`), or at the start of a run, the run stops. Trouble sending traces
   never stops a run. The check at the start of a run is a blocking request, also in async code.
 
-If a check itself fails, the run stops (fail closed). A stopped run raises `GuardStopError`; its `receipt`
+If a check itself fails, the run stops (fail closed). A stopped run raises `GuardStopError`. The error carries `reason`, `primitive`, `limit`, `observed`, `scope` and `failed_closed`,
+and its message names the limit, the value reached, what was spent and links to the docs. Its `receipt`
 says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last state
 you saved with `current_guard().checkpoint(state)`. The same receipt is added to the trace as a `guard_stop` step.
 

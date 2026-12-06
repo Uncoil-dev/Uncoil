@@ -281,3 +281,15 @@ describe("remote kill switch", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 });
+
+describe("after the run ends", () => {
+  it("ignores a kill switch answer that arrives once the run has closed", async () => {
+    let answer!: (value: { halted: boolean }) => void;
+    const guard = new SpendGuard({ remote: { check: () => new Promise((resolve) => { answer = resolve; }) } });
+    const started = guard.start();
+    guard.close();
+    answer({ halted: true });
+    await started;
+    expect(guard.stopped).toBeUndefined();
+  });
+});

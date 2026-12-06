@@ -30,6 +30,7 @@ export default function ComparePage() {
         <HeaderAction href="/pricing" kind="secondary">Pricing</HeaderAction>
         <HeaderAction href="/tools/ai-observability-cost-calculator" kind="secondary">Compare your bill</HeaderAction>
         <HeaderAction href="/switch" kind="secondary">Switch to Uncoil</HeaderAction>
+        <HeaderAction href="/best-llm-observability-tools" kind="secondary">Best tools list</HeaderAction>
       </PageHeader>
       <Tools />
       <Checks />

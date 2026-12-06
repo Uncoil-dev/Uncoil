@@ -27,6 +27,9 @@ function Note({ on }: { on: "ink" | "cream" }) {
         <Link href="/how-we-work" className={`inline-flex min-h-11 items-center border-b ${on === "ink" ? "border-[#eceae3]" : "border-[#090909]"} hover:bg-[#f4d44d] hover:text-[#090909] ${LABEL}`}>
           How we work
         </Link>
+        <Link href="/startups" className={`inline-flex min-h-11 items-center border-b ${on === "ink" ? "border-[#eceae3]" : "border-[#090909]"} hover:bg-[#f4d44d] hover:text-[#090909] ${LABEL}`}>
+          Startup programs
+        </Link>
       </div>
     </div>
   );

@@ -7,8 +7,8 @@ export const FOOTER_GROUPS = [
   ["Product", [["Trace viewer", "/product/trace-viewer"], ["Cost dashboard", "/product/cost-dashboard"], ["Failures", "/product/failures"], ["Evaluations", "/product/evaluation-engine"], ["Live demo", appHref("/demo/project")], ["Pricing", "/pricing"]]],
   ["Developers", [["Docs", "/docs"], ["Quickstart", "/docs/quickstart"], ["TypeScript SDK", "/docs/typescript"], ["Python SDK", "/docs/python"], ["MCP server", "/docs/mcp-server"], ["API reference", "/docs/api"]]],
   ["Works with", [["All integrations", "/integrations"], ["OpenAI", "/integrations/openai"], ["Anthropic", "/integrations/anthropic"], ["LangGraph", "/integrations/langgraph"], ["Vercel AI SDK", "/integrations/vercel-ai-sdk"], ["OpenTelemetry", "/integrations/opentelemetry"]]],
-  ["Resources", [["Free tools", "/tools"], ["Token counter", "/tools/token-counter"], ["LLM prices", "/tools/llm-price-comparison"], ["Compare tools", "/compare"], ["vs Langfuse", "/compare/langfuse"], ["vs LangSmith", "/compare/langsmith"]]],
-  ["Company", [["About", "/about"], ["Blog", "/blog"], ["Changelog", "/changelog"], ["How we work", "/how-we-work"], ["Roadmap", "/roadmap"], ["Security", "/security"], ["Contact", "/contact"]]],
+  ["Resources", [["Free tools", "/tools"], ["Token counter", "/tools/token-counter"], ["LLM prices", "/tools/llm-price-comparison"], ["Compare tools", "/compare"], ["vs Langfuse", "/compare/langfuse"], ["vs LangSmith", "/compare/langsmith"], ["Best tools list", "/best-llm-observability-tools"]]],
+  ["Company", [["About", "/about"], ["Blog", "/blog"], ["Changelog", "/changelog"], ["For startups", "/startups"], ["How we work", "/how-we-work"], ["Roadmap", "/roadmap"], ["Security", "/security"], ["Contact", "/contact"]]],
 ] as const;
 
 export const FINE_PRINT = [

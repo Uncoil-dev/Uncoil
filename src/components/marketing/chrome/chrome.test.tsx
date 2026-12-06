@@ -20,6 +20,12 @@ describe("site footer", () => {
     }
   });
 
+  it("links the startups page and the best-tools list so they are not orphans", () => {
+    const nav = html.match(/<nav aria-label="Footer"[\s\S]*?<\/nav>/)?.[0] ?? "";
+    expect(nav).toContain('href="/startups"');
+    expect(nav).toContain('href="/best-llm-observability-tools"');
+  });
+
   it("keeps the legal pages and the former-name notice", () => {
     for (const [, href] of FINE_PRINT) expect(html).toContain(`href="${href}"`);
     expect(html).toContain("formerly Tracify – not affiliated with Tracify GmbH");

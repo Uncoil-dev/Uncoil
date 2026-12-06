@@ -8,6 +8,9 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ## [Unreleased]
 
+### Plans
+- Plan allowances are updated: Pro includes 200,000 spans a month and up to 3 members, and Team includes 1,000,000 spans a month and up to 10 members. Prices, history and the Free plan stay the same.
+
 ### Features
 - The region picker drops the world map for a server cabinet standing in a server room, a cream wall of racks over a dark floor: Europe is the live unit you connect to, and United States, Asia (Japan) and HIPAA are reserved bays marked coming soon. The connecting screen shows the same cabinet while it hands you over.
 - The privacy policy, terms of service and cookie policy are redrawn in the homepage's pixel world, with the wording unchanged. Each opens on a row of the three documents with the one being read marked, then the short version in three named points, the full text beside a contents list that follows the reader, and the other documents to read next. On the privacy policy the robot carries one span through the three places data goes.

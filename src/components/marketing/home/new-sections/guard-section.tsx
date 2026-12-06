@@ -4,25 +4,10 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useInView, useReducedMotion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
+import { CAP, STEPS, guardStop } from "./guard-run";
 import { Mark, NS_BODY, NS_H2, NsSection } from "./kit";
 
-const CAP = 2;
-/** A planner run that keeps re-planning: each step's cost in dollars. The next step would cross the cap. */
-const STEPS: readonly { name: string; type: "llm" | "tool"; cost: number }[] = [
-  { name: "plan_next", type: "llm", cost: 0.12 },
-  { name: "search_docs", type: "tool", cost: 0 },
-  { name: "plan_next", type: "llm", cost: 0.19 },
-  { name: "search_docs", type: "tool", cost: 0 },
-  { name: "plan_next", type: "llm", cost: 0.24 },
-  { name: "draft_answer", type: "llm", cost: 0.27 },
-  { name: "plan_next", type: "llm", cost: 0.29 },
-  { name: "search_docs", type: "tool", cost: 0 },
-  { name: "plan_next", type: "llm", cost: 0.31 },
-  { name: "draft_answer", type: "llm", cost: 0.13 },
-  { name: "plan_next", type: "llm", cost: 0.31 },
-];
-const NEXT_ESTIMATE = 0.31;
-const SPENT = STEPS.reduce((sum, s) => sum + s.cost, 0);
+const STOP = guardStop(STEPS, CAP)!;
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
 const PARTS = [
@@ -81,8 +66,8 @@ function RunMeter() {
         )).slice(-8)}
       </ol>
       <div className={`border-t-2 border-[#f4d44d] bg-[#f4d44d] px-4 py-3 text-[#090909] transition-opacity duration-300 ${stopped ? "opacity-100" : "opacity-0"}`} aria-hidden={!stopped}>
-        <p className="font-semibold">Step 12 never started.</p>
-        <p className="mt-1">cost_cap · max_cost_usd · {usd(SPENT)} spent + {usd(NEXT_ESTIMATE)} next call &gt; {usd(CAP)}</p>
+        <p className="font-semibold">Step {STOP.step} never started.</p>
+        <p className="mt-1">cost_cap · max_cost_usd · {usd(STOP.spent)} spent + {usd(STOP.reserve)} next call &gt; {usd(CAP)}</p>
       </div>
     </div>
   );

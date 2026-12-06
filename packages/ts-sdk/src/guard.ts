@@ -165,6 +165,8 @@ export class SpendGuard {
   private receipt?: GuardReceipt;
   private remoteOkAt = 0;
   private remoteTimer?: ReturnType<typeof setInterval>;
+  /** Set when the run ends: a check answering late, or the deadline timer, must not stop a finished run. */
+  private closed = false;
 
   constructor(policy: GuardPolicy = {}, scope: { runId?: string; agent?: string } = {}) {
     this.policy = policy;
@@ -177,6 +179,7 @@ export class SpendGuard {
 
   /** The run has ended: it no longer receives kill switch calls. */
   close() {
+    this.closed = true;
     active.delete(this);
     if (this.remoteTimer) clearInterval(this.remoteTimer);
     this.remoteTimer = undefined;
@@ -190,13 +193,13 @@ export class SpendGuard {
     const remote = this.policy.remote;
     if (!remote || this.receipt || this.remoteTimer) return;
     this.remoteOkAt = Date.now();
-    await this.refresh();
-    if (this.receipt) return;
+    await this.refresh(true);
+    if (this.receipt || this.closed) return;
     this.remoteTimer = setInterval(() => { void this.refresh(); }, remote.refreshMs ?? 2_000);
     (this.remoteTimer as { unref?: () => void }).unref?.();
   }
 
-  private async refresh() {
+  private async refresh(first = false) {
     const remote = this.policy.remote!;
     const maxStale = remote.maxStaleMs ?? 10_000;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -206,9 +209,10 @@ export class SpendGuard {
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${maxStale} ms`)), maxStale); }),
       ]);
       this.remoteOkAt = Date.now();
+      if (this.closed) return;
       if (answer?.halted) this.kill(answer.reason || "Stopped by kill switch.", answer.scope);
     } catch (error) {
-      if (this.remoteOkAt === 0 || Date.now() - this.remoteOkAt >= maxStale || !this.remoteTimer) this.staleRemote(error);
+      if (!this.closed && (first || Date.now() - this.remoteOkAt >= maxStale)) this.staleRemote(error);
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -224,7 +228,7 @@ export class SpendGuard {
   enforceDeadline() {
     const elapsed = Date.now() - this.startedAt;
     const max = this.policy.maxDurationMs;
-    if (max !== undefined && elapsed >= max && !this.receipt) {
+    if (max !== undefined && elapsed >= max && !this.receipt && !this.closed) {
       this.trip({ primitive: "cost_cap", reason: "max_duration_ms", message: "The run has used up its time limit.", threshold: max, observed: elapsed });
     }
   }

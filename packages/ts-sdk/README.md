@@ -154,7 +154,8 @@ in your code *before* it runs. The model never decides whether to stop.
   it is cleared, so stopped agents do not restart on their own. If the switch cannot be reached for 10 seconds
   (`maxStaleMs`), or at the start of a run, the run stops. Trouble sending traces never stops a run.
 
-If a check itself fails, the run stops (fail closed). A stopped run throws `GuardStopError`; its `receipt`
+If a check itself fails, the run stops (fail closed). A stopped run throws `GuardStopError`. The error carries `reason`, `primitive`, `limit`, `observed`, `scope` and `failedClosed`,
+and its message names the limit, the value reached, what was spent and links to the docs. Its `receipt`
 says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last
 state you saved with `currentGuard()?.checkpoint(state)`. The same receipt is added to the trace as a `guard_stop` step.
 

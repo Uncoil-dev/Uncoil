@@ -38,3 +38,6 @@ export const CODE_TABS: readonly CodeTab[] = [
     note: "Run it next to your current tool for a week, then delete the old import.",
   },
 ];
+
+/** The docs guide for moving from a proxy that logs model calls to SDK tracing. */
+export const MIGRATION_GUIDE_HREF = "/docs/migrate-from-proxy-logging";

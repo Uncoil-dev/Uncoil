@@ -102,8 +102,8 @@ export const openApiV1 = {
     securitySchemes: { apiKey: { type: "http", scheme: "bearer", description: "Project API key." } },
     responses: {
       Error: {
-        description: "Error.",
-        content: { "application/json": { schema: { type: "object", properties: { error: { type: "string" } }, required: ["error"] } } },
+        description: "Error. Every error response is JSON with an error message; a key sent to the wrong region also carries code, region and ingestUrl.",
+        content: { "application/json": { schema: { type: "object", properties: { error: { type: "string" }, code: { type: "string", description: "Machine-readable reason, for example wrong_region." }, region: { type: "string" }, ingestUrl: { type: "string" } }, required: ["error"] } } },
       },
     },
     schemas: {

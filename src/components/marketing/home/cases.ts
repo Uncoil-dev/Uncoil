@@ -310,14 +310,16 @@ export const isCaseId = (id: string | null | undefined): id is CaseId => CASES.s
 /** "04": a step number the way the page's boards print it. */
 export const two = (n: number) => String(n).padStart(2, "0");
 
-export type SparkTag = { text: string; color: string };
+export type TraceRow = { name: string; note: string; kind: "ok" | "cause" | "fail"; cause?: string };
 
 /**
- * The tags the hero's sparks carry: two ordinary steps, the failed step in red, the cause in
- * yellow, and one more ordinary step. Named by step, never numbered.
+ * The short run the hero shows: the first two steps, the step that caused the failure in
+ * yellow, then the failed step in red. When the failed step is its own cause, the reason sits
+ * on that row instead. Named by step, never numbered.
  */
-export function sparkTags(c: Case): SparkTag[] {
-  const cause = c.steps[(c.cause === 6 ? 4 : c.cause) - 1];
-  const plain = (i: number) => ({ text: `${c.steps[i].name} · ${c.steps[i].note}`, color: "#eceae3" });
-  return [plain(1), plain(2), { text: `${c.steps[5].name} · ${c.failShort}`, color: "#ff4d3d" }, { text: `cause found · ${cause.name}`, color: "#f4d44d" }, plain(0)];
+export function heroTrace(c: Case): TraceRow[] {
+  const ok = (i: number): TraceRow => ({ name: c.steps[i].name, note: c.steps[i].note, kind: "ok" });
+  const fail: TraceRow = { name: c.steps[5].name, note: c.failShort, kind: "fail" };
+  if (c.cause === 6) return [ok(0), ok(1), ok(4), { ...fail, cause: c.causeShort }];
+  return [ok(0), ok(1), { name: c.steps[c.cause - 1].name, note: c.causeShort, kind: "cause" }, fail];
 }

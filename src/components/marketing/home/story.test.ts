@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { promptLines } from "./story.ts";
 import { RUN_A, RUN_B, PLAN_CALL, modelCalls, tokens, totalCost, type ExampleSpan } from "./run-data.ts";
-import { CASES, sparkTags, topSteps } from "./cases.ts";
+import { CASES, heroTrace, topSteps } from "./cases.ts";
 import { logLines } from "./logs.ts";
 import { BREAK_AT, FIXED_AT, HERO_LOOP, breakTarget, focusStep, heroState, scanAt, scanPath, type HeroPhase } from "./hero-clock.ts";
 import { KIT, SPRITE, spritePaths } from "./kit.ts";
@@ -506,15 +506,25 @@ test("the fit check quotes the real plan prices and retention, and every screen 
   assert.equal(SPEND.filter((v) => v === Math.max(...SPEND)).length, 1, "one day stands out");
 });
 
-test("the hero's sparks name one failed step in red and its cause in yellow, without step numbers", () => {
+test("the hero's trace ends on the cause in yellow and the failed step in red, without step numbers", () => {
   for (const c of CASES) {
-    const tags = sparkTags(c);
-    const red = tags.filter((t) => t.color === "#ff4d3d");
-    const yellow = tags.filter((t) => t.color === "#f4d44d");
-    assert.equal(red.length, 1, `${c.id}: one failure`);
-    assert.equal(yellow.length, 1, `${c.id}: one cause`);
-    assert.match(red[0].text, new RegExp(`^${c.steps[5].name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} · `));
-    assert.match(yellow[0].text, new RegExp(`${c.steps[(c.cause === 6 ? 4 : c.cause) - 1].name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
-    for (const t of tags) assert.doesNotMatch(t.text, /\b0[1-6]\b/, `${c.id}: no step numbers in the hero`);
+    const rows = heroTrace(c);
+    const fail = rows.at(-1)!;
+    assert.equal(fail.kind, "fail", `${c.id}: the trace ends on the failure`);
+    assert.equal(fail.name, c.steps[5].name);
+    assert.equal(fail.note, c.failShort);
+    assert.equal(rows.filter((r) => r.kind === "fail").length, 1, `${c.id}: one failure`);
+    if (c.cause === 6) {
+      // The failed step caused its own failure, so the reason sits on that row.
+      assert.equal(fail.cause, c.causeShort);
+      assert.equal(rows.filter((r) => r.kind === "cause").length, 0);
+    } else {
+      const cause = rows.at(-2)!;
+      assert.equal(cause.kind, "cause", `${c.id}: the cause sits right before the failure`);
+      assert.equal(cause.name, c.steps[c.cause - 1].name);
+      assert.equal(cause.note, c.causeShort);
+    }
+    assert.equal(rows[0].name, c.steps[0].name, `${c.id}: the trace starts at the run`);
+    for (const r of rows) assert.doesNotMatch(`${r.name} ${r.note}`, /\b0[1-6]\b/, `${c.id}: no step numbers in the hero`);
   }
 });

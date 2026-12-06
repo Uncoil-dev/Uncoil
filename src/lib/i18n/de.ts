@@ -133,6 +133,7 @@ export const de: Copy = {
         ["SDKs, OpenTelemetry, HTTP", "Enthalten", "Enthalten", "Enthalten", ""],
         ["Kostenanalyse", "Basis", "Voll", "Voll", ""],
         ["Evaluierungen + Datensätze", "—", "Enthalten", "Enthalten", ""],
+        ["Fern-Notschalter", "—", "Enthalten", "Enthalten", "Stoppe einen Lauf, einen Agenten oder ein ganzes Projekt von außerhalb deines Codes. Kostengrenzen und Schleifenstopps im SDK gibt es in jedem Plan."],
         ["Prompt-Versionen", "—", "Enthalten", "Enthalten", ""],
         ["Warnungen (E-Mail + Slack)", "—", "Enthalten", "Enthalten", ""],
         ["Ask AI", "Fertige Fragen", "Jede Frage", "Jede Frage", ""],

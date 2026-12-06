@@ -133,6 +133,7 @@ export const no: Copy = {
         ["SDK-er, OpenTelemetry, HTTP", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Kostnadsanalyse", "Enkel", "Full", "Full", ""],
         ["Evalueringer + datasett", "—", "Inkludert", "Inkludert", ""],
+        ["Ekstern nødbryter", "—", "Inkludert", "Inkludert", "Stopp en kjøring, en agent eller et helt prosjekt utenfra koden din. Kostnadstak og løkkestopp i SDK-en fungerer på alle planer."],
         ["Prompt-versjoner", "—", "Inkludert", "Inkludert", ""],
         ["Varsler (e-post + Slack)", "—", "Inkludert", "Inkludert", ""],
         ["Ask AI", "Ferdige spørsmål", "Alle spørsmål", "Alle spørsmål", ""],

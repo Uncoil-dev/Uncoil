@@ -133,6 +133,7 @@ export const en: Copy = {
         ["SDKs, OpenTelemetry, HTTP", "Included", "Included", "Included", ""],
         ["Cost analytics", "Basic", "Full", "Full", ""],
         ["Evaluations + datasets", "—", "Included", "Included", ""],
+        ["Remote kill switch", "—", "Included", "Included", "Stop a run, an agent or a whole project from outside your code. Cost caps and loop stops in the SDK work on every plan."],
         ["Prompt versions", "—", "Included", "Included", ""],
         ["Alerts (email + Slack)", "—", "Included", "Included", "Alerts stay off on Free."],
         ["Ask AI", "Ready-made questions", "Any question", "Any question", ""],

@@ -56,6 +56,12 @@ export async function POST(request: NextRequest) {
   if (body instanceof Response) return body;
   const halt = await getConvexClient().mutation(api.guardHalts.set, { apiKeyHash, ...body });
   if (!halt) return Response.json({ error: "Invalid API key" }, { status: 401 });
+  if ("upgradeRequired" in halt) {
+    return Response.json(
+      { error: "The remote kill switch is part of Pro and Team. Upgrade to turn it on: https://www.uncoil.dev/pricing", code: "upgrade_required", upgradeUrl: "https://www.uncoil.dev/pricing" },
+      { status: 402 },
+    );
+  }
   return Response.json({ halted: true, ...halt });
 }
 

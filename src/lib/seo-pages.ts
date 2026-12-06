@@ -72,13 +72,13 @@ export const comparisons: readonly Comparison[] = [
     rows: [
       ["Tracing", "Traces, observations and sessions for LLM apps and agents", uncoilRows.tracing],
       ["Hosting", "Hosted cloud (US, EU, Japan, HIPAA regions) or self-hosting", "Managed cloud; EU region available"],
-      ["Open source", "Yes (MIT)", "No; SDKs and docs are public"],
+      ["Open source", "Yes (MIT)", "Yes (MIT), self-hostable"],
       ["Cost tracking", "Token and cost tracking per generation", uncoilRows.cost],
       ["Evaluation", "Datasets, scores and evaluators", uncoilRows.eval],
     ],
     faq: [
       { q: "Is Langfuse only for self-hosting?", a: "No. Langfuse also runs a hosted cloud with separate US, EU, Japan and HIPAA regions, and the open-source edition can be self-hosted. The two are the same product, so the choice is about who operates it." },
-      { q: "Is Uncoil an alternative to Langfuse?", a: "Yes. Both trace LLM applications and agents and track cost and quality. Langfuse is open source; Uncoil is a managed platform with an EU region, alerts and evaluation built in." },
+      { q: "Is Uncoil an alternative to Langfuse?", a: "Yes. Both trace LLM applications and agents and track cost and quality. Both are open source; Uncoil runs as a managed cloud with an EU region or on your own servers, with alerts and evaluation built in." },
       { q: "Is there a free Langfuse alternative?", a: `Uncoil's Free plan covers ${free.spans} spans a month with ${free.retention} of history, with no card and no servers to run. Langfuse's own Hobby plan is also free (50k units a month), and its open-source edition is free to self-host if you run the infrastructure.` },
       { q: "Can I use OpenTelemetry with Uncoil instead of a proprietary SDK?", a: "Yes. Uncoil accepts spans over OTLP HTTP, so any OpenTelemetry-instrumented library can send traces. The TypeScript and Python SDKs are optional." },
       { q: "Who owns Langfuse now?", a: "Langfuse's site says it has joined ClickHouse, and its footer is marked ClickHouse, Inc. The product and the self-hosted edition are still published. We have not read the announcement, so check Langfuse's own blog for what it means for roadmap and pricing." },
@@ -92,7 +92,7 @@ export const comparisons: readonly Comparison[] = [
     ],
     theirEdge: [
       "Longer history. Langfuse keeps 90 days on Core and 3 years on Pro. Uncoil keeps 7, 30 or 90 days.",
-      "Open source and self-hostable (Docker Compose, Kubernetes, Terraform). Uncoil is managed only.",
+      "Open source and self-hostable (Docker Compose, Kubernetes, Terraform). Uncoil is open source (MIT) too, with a managed cloud or self-hosting.",
       "Prompt management, human annotation queues, a larger set of regions (US, EU, Japan, HIPAA) and a bigger community.",
       "A new AI Gateway in public beta, announced on its changelog on 4 November 2026.",
     ],
@@ -143,7 +143,7 @@ export const comparisons: readonly Comparison[] = [
     theirEdge: [
       "The tightest fit for LangChain and LangGraph, from the team that builds them.",
       "A wider product: deployment, an LLM gateway with fallbacks and cost controls, and a prompt hub.",
-      "Self-hosted and hybrid options on Enterprise. Uncoil is managed only.",
+      "Self-hosted and hybrid options on Enterprise. Uncoil is open source (MIT) and self-hostable on every plan.",
       "SOC 2 Type 2 and HIPAA statements on its regions page.",
     ],
     unitNote: "LangSmith counts traces and sells extra products in LangChain Standard Units ($1.00 per LSU). Uncoil counts spans. Compare using your own traffic.",
@@ -170,7 +170,7 @@ export const comparisons: readonly Comparison[] = [
     rows: [
       ["Setup style", "Proxy or gateway in front of providers, or SDK", "SDK or OpenTelemetry; no proxy in your request path"],
       ["Unit of observation", "LLM requests and sessions", "Whole agent runs with nested model and tool calls"],
-      ["Open source", "Yes (Apache 2.0, self-hostable)", "No; SDKs and docs are public"],
+      ["Open source", "Yes (Apache 2.0, self-hostable)", "Yes (MIT), self-hostable"],
       ["Cost tracking", "Per-request cost analytics", uncoilRows.cost],
       ["Evaluation", "Datasets and scoring", uncoilRows.eval],
     ],
@@ -252,14 +252,14 @@ export const comparisons: readonly Comparison[] = [
     pickUncoil: ["You want a managed product with no servers to run", "You want to follow one agent run end to end, with model and tool calls in order", "You want cost alerts, saved views and an EU region ready on day one"],
     rows: [
       ["Focus", "LLM observability, evaluation and prompt management", "AI agent observability and evaluation"],
-      ["Open source", "Yes (Apache-2.0)", "No; SDKs and docs are public"],
+      ["Open source", "Yes (Apache-2.0)", "Yes (MIT), self-hostable"],
       ["Hosting", "Self-host the full platform, or use Comet's hosted version", "Managed cloud; EU region available"],
       ["Tracing", "Traces and spans for LLM apps and agents through an SDK and integrations", uncoilRows.tracing],
       ["Cost tracking", "Token and cost tracking", uncoilRows.cost],
       ["Evaluation", "Datasets, experiments and LLM-as-a-judge metrics", uncoilRows.eval],
     ],
     faq: [
-      { q: "Is Uncoil an alternative to Opik?", a: "Yes. Both trace LLM apps and agents and help you evaluate quality. Opik is open source and self-hostable. Uncoil is managed, with alerts and an EU region built in." },
+      { q: "Is Uncoil an alternative to Opik?", a: "Yes. Both trace LLM apps and agents and help you evaluate quality. Both are open source and self-hostable. Uncoil also runs as a managed cloud, with alerts and an EU region built in." },
       { q: "Can I send OpenTelemetry traces to Uncoil?", a: "Yes. Uncoil accepts spans over OTLP HTTP, so OpenTelemetry-instrumented code can send traces without a proprietary SDK." },
       { q: "Can I move from Opik to Uncoil?", a: "Yes. Create a project, add the Uncoil SDK or OTLP exporter, and run both on the same traffic for a week. History does not move across, so export what you need first." },
     ],
@@ -276,7 +276,7 @@ export const comparisons: readonly Comparison[] = [
     pickUncoil: ["You want alerts on cost and failures, not only replays", "You want evaluation datasets and release gates in the same product", "You want standard OpenTelemetry ingestion and an EU region"],
     rows: [
       ["Focus", "Observability and developer tooling for AI agents", "AI agent observability and evaluation"],
-      ["Open source", "App is open source (MIT)", "No; SDKs and docs are public"],
+      ["Open source", "App is open source (MIT)", "Yes (MIT), self-hostable"],
       ["Hosting", "Hosted dashboard, or self-host on your own cloud", "Managed cloud; EU region available"],
       ["Debugging", "Session replays and step-by-step execution graphs", "Run view with model calls and tool calls nested in order"],
       ["Cost tracking", "Spend with LLM providers", uncoilRows.cost],
@@ -304,7 +304,7 @@ export const comparisons: readonly Comparison[] = [
       ["Querying", "Standard SQL over your data", "Run, cost and failure views with filters and saved views"],
       ["Cost tracking", "Check their docs for current LLM cost features", uncoilRows.cost],
       ["Evaluation", "Evals in production are listed on their site", uncoilRows.eval],
-      ["Source", "SDK open source (MIT), server closed", "No; SDKs and docs are public"],
+      ["Source", "SDK open source (MIT), server closed", "Yes (MIT), self-hostable"],
     ],
     faq: [
       { q: "Is Uncoil an alternative to Logfire?", a: "For AI agents, yes. Logfire watches a whole application. Uncoil focuses on agent runs, model and tool calls, cost and evaluation." },

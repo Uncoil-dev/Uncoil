@@ -343,6 +343,13 @@ test("resources without scopeSpans and spans without an end time are accepted", 
   assert.equal(g.__sent[0].data.createdAt, "2023-11-14T22:13:20.000Z");
 });
 
+test("a span whose end time is before its start time reports zero latency, not a negative one", async () => {
+  const response = await exportSpans([span({ startTimeUnixNano: "1700000002000000000", endTimeUnixNano: "1700000001000000000" })]);
+
+  assert.equal(response.status, 202);
+  assert.equal(g.__sent[0].data.latencyMs, 0);
+});
+
 test("a span without a model falls back to the service name of its own resource", async () => {
   const resource = (name: string) => ({ attributes: [{ key: "service.name", value: { stringValue: name } }] });
   const child = (spanId: string) =>

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { GuardStopError, SpendGuard, fingerprint, type GuardStep } from "../src/guard";
+import { GuardStopError, SpendGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
+import { UncoilClient, span } from "../src/index";
+import { wrapOpenAI } from "../src/integrations/providers";
 
 const llm: GuardStep = { name: "chat", type: "llm", input: "plan the trip" };
 const tool = (input: unknown): GuardStep => ({ name: "search", type: "tool", input });
@@ -120,5 +122,94 @@ describe("fail closed", () => {
   it("treats a nonsense estimate as a failed check", () => {
     const guard = new SpendGuard({ maxCostUsd: 5, estimateCostUsd: () => Number.NaN });
     expect(stopOf(() => guard.beforeStep(llm))).toMatchObject({ reason: "check_failed", failedClosed: true });
+  });
+});
+
+describe("in a traced run", () => {
+  function setup() {
+    const sent: any[] = [];
+    const client = new UncoilClient({ apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", failureLinks: false });
+    client.ingest = vi.fn(async (data: any) => { sent.push({ ...data }); }) as any;
+    const create = vi.fn(async (params: any, _options?: { signal?: AbortSignal }) => ({
+      model: params.model, choices: [{ message: { content: `answer ${create.mock.calls.length}` } }],
+      usage: { prompt_tokens: 1000, completion_tokens: 200 },
+    }));
+    const openai = wrapOpenAI({ chat: { completions: { create } } }, { client, calculateCost: ({ inputTokens, outputTokens }) => (inputTokens + outputTokens) / 1000 * 0.25 });
+    const agent = (guard: GuardPolicy, body: () => Promise<unknown>, name = "planner") =>
+      span(name, body, { type: "agent", client, runId: `run-${Math.random()}`, root: true, guard });
+    const stop = () => sent.find((s) => s.toolName === "guard_stop");
+    return { sent, client, create, openai, agent, stop };
+  }
+
+  it("refuses the model call that would cross the cost cap, before the provider is called", async () => {
+    const { create, openai, agent, stop } = setup();
+    const run = agent({ maxCostUsd: 0.8 }, async () => {
+      for (let i = 0; i < 5; i++) await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: `turn ${i}` }] });
+    });
+    await expect(run).rejects.toBeInstanceOf(GuardStopError);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(stop().metadata.guardReceipt).toMatchObject({ primitive: "cost_cap", reason: "max_cost_usd", threshold: 0.8, spent: { costUsd: 0.6, steps: 2 } });
+  });
+
+  it("stops a tool loop that keeps getting the same answer", async () => {
+    const { agent, stop } = setup();
+    const lookup = vi.fn(async () => "no results");
+    const run = agent({}, async () => { while (true) await span("lookup", () => lookup(), { type: "tool", input: { q: "x" } }); });
+    await expect(run).rejects.toBeInstanceOf(GuardStopError);
+    expect(lookup).toHaveBeenCalledTimes(3);
+    expect(stop().metadata.guardReceipt).toMatchObject({ primitive: "loop_stop", reason: "repeated_action" });
+  });
+
+  it("kill switch cancels the call in flight and blocks new runs of that agent until resumed", async () => {
+    const { create, openai, agent, stop } = setup();
+    create.mockImplementationOnce((_params, options) => new Promise((_resolve, reject) => {
+      options?.signal?.addEventListener("abort", () => reject(options.signal!.reason));
+      setTimeout(() => killAgent("planner", "Stopped from the terminal."), 1);
+    }));
+    try {
+      const run = agent({}, async () => { await openai.chat.completions.create({ model: "m", messages: [] }); });
+      await expect(run).rejects.toBeInstanceOf(GuardStopError);
+      expect(stop().metadata.guardReceipt).toMatchObject({ primitive: "kill_switch", reason: "killed" });
+      expect(stop().errorMessage).toBe("Stopped from the terminal.");
+      const body = vi.fn(async () => "ran");
+      await expect(agent({}, body)).rejects.toBeInstanceOf(GuardStopError);
+      expect(body).not.toHaveBeenCalled();
+      resumeAgent("planner");
+      await expect(agent({}, body)).resolves.toBe("ran");
+    } finally { resumeAll(); }
+  });
+
+  it("ends a run killed during its last step as stopped, even when the step ignores the abort", async () => {
+    const { client } = setup();
+    const runId = "run-ignores-abort";
+    const run = span("planner", async () => {
+      await span("slow tool", () => { killRun(runId, "Stopped mid-step."); return "done"; }, { type: "tool" });
+      return "finished";
+    }, { type: "agent", client, runId, root: true, guard: {} });
+    await expect(run).rejects.toMatchObject({ receipt: { primitive: "kill_switch", message: "Stopped mid-step." } });
+  });
+
+  it("keeps error text out of the receipt metadata when content capture is off", async () => {
+    const { client, sent } = setup();
+    (client as unknown as { captureContent: boolean }).captureContent = false;
+    const fail = () => { throw new Error("secret customer text"); };
+    const run = span("planner", async () => {
+      for (const q of ["a", "b", "c", "d"]) await span("lookup", fail, { type: "tool", input: q }).catch(() => {});
+    }, { type: "agent", client, runId: "run-private", root: true, guard: {} });
+    await expect(run).rejects.toBeInstanceOf(GuardStopError);
+    const stop = sent.find((s) => s.toolName === "guard_stop");
+    expect(JSON.stringify(stop.metadata)).not.toContain("secret customer text");
+  });
+
+  it("fails closed and records the receipt when a check breaks", async () => {
+    const { create, openai, agent, stop, sent } = setup();
+    const run = agent({ maxCostUsd: 1, estimateCostUsd: () => { throw new Error("no price for model"); } }, async () => {
+      await openai.chat.completions.create({ model: "m", messages: [] });
+    });
+    await expect(run).rejects.toThrow("no price for model");
+    expect(create).not.toHaveBeenCalled();
+    expect(stop()).toMatchObject({ spanType: "error", errorType: "GuardStopError" });
+    expect(stop().metadata.guardReceipt).toMatchObject({ failedClosed: true, reason: "check_failed" });
+    expect(sent.find((s) => s.spanType === "error" && s.toolName === "planner")).toBeTruthy();
   });
 });

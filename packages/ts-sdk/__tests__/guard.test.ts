@@ -213,3 +213,83 @@ describe("in a traced run", () => {
     expect(sent.find((s) => s.spanType === "error" && s.toolName === "planner")).toBeTruthy();
   });
 });
+
+describe("remote kill switch", () => {
+  const key = "uncoil_sk_live_eu_abcdefghijklmnop";
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  function stubServer(answer: (url: string) => Response | Promise<Response>) {
+    const ingested: any[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/api/ingest")) { ingested.push(JSON.parse(String(init?.body))); return new Response("{}"); }
+      return answer(url);
+    }));
+    return ingested;
+  }
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+  it("stops a run when an agent halt is flipped mid-run, with one receipt naming the scope", async () => {
+    let halted = false;
+    const ingested = stubServer((url) => {
+      expect(url).toContain("/api/guard/halts?runId=run-remote&agent=planner");
+      return json(halted ? { halted: true, scope: "agent", reason: "runaway planner" } : { halted: false });
+    });
+    try {
+      const client = new UncoilClient({ apiKey: key, failureLinks: false });
+      const run = span("planner", async () => {
+        for (;;) { await span("think", () => wait(2), { type: "llm" }); halted = true; }
+      }, { type: "agent", client, runId: "run-remote", root: true, guard: { remoteKillSwitch: { refreshMs: 5 }, loop: false } });
+      await expect(run).rejects.toMatchObject({ receipt: { primitive: "kill_switch", scope: "agent", message: "runaway planner" } });
+      await wait(20);
+      expect(ingested.filter((s) => s.toolName === "guard_stop")).toHaveLength(1);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("does not start a run when the kill switch cannot be reached (fail closed)", async () => {
+    stubServer(() => json({ error: "down" }, 503));
+    try {
+      const body = vi.fn(async () => "ran");
+      const client = new UncoilClient({ apiKey: key, failureLinks: false });
+      const run = span("planner", body, { type: "agent", client, runId: "run-down", root: true, guard: { remoteKillSwitch: true } });
+      await expect(run).rejects.toMatchObject({ receipt: { primitive: "kill_switch", reason: "check_failed", failedClosed: true } });
+      expect(body).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("stops once the switch has been unreachable for longer than maxStaleMs", async () => {
+    let up = true;
+    stubServer(() => (up ? json({ halted: false }) : Promise.reject(new TypeError("fetch failed"))));
+    try {
+      const client = new UncoilClient({ apiKey: key, failureLinks: false });
+      const run = span("planner", async () => {
+        up = false;
+        for (;;) await span("think", () => wait(5), { type: "llm" });
+      }, { type: "agent", client, runId: "run-stale", root: true, guard: { remoteKillSwitch: { refreshMs: 5, maxStaleMs: 30 }, loop: false } });
+      await expect(run).rejects.toMatchObject({ receipt: { primitive: "kill_switch", reason: "check_failed", failedClosed: true } });
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("keeps a healthy run going when only sending traces fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.includes("/api/ingest")) throw new TypeError("trace export down");
+      return json({ halted: false });
+    }));
+    try {
+      const client = new UncoilClient({ apiKey: key, failureLinks: false, onError: () => {} });
+      const run = span("planner", async () => { for (let i = 0; i < 3; i++) await span(`step ${i}`, () => i, { type: "tool" }); return "done"; },
+        { type: "agent", client, runId: "run-ok", root: true, guard: { remoteKillSwitch: true } });
+      await expect(run).resolves.toBe("done");
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe("after the run ends", () => {
+  it("ignores a kill switch answer that arrives once the run has closed", async () => {
+    let answer!: (value: { halted: boolean }) => void;
+    const guard = new SpendGuard({ remote: { check: () => new Promise((resolve) => { answer = resolve; }) } });
+    const started = guard.start();
+    guard.close();
+    answer({ halted: true });
+    await started;
+    expect(guard.stopped).toBeUndefined();
+  });
+});

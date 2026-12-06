@@ -15,11 +15,13 @@ import threading
 import re
 import contextlib
 import contextvars
+import dataclasses
 import inspect
 from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, close_limit, count_step
+from .guard import GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
 from .version import __version__
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -399,6 +401,7 @@ class UncoilClient:
         if not api_key and not (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")):
             load_uncoil_env()
         enabled = resolve_enabled(enabled)
+        self.enabled = enabled
         # A disabled client behaves like one without a key: every send path already returns early.
         self.api_key = (api_key or (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")) or "").strip() if enabled else ""
         if enabled and not self.api_key:
@@ -676,6 +679,23 @@ class UncoilClient:
         if self._sampled_out(span):
             return
         self._send_span(span)
+
+    def guard_halt(self, run_id: str, agent: Optional[str] = None) -> Dict[str, Any]:
+        """Whether the Spend Guard kill switch is on for this run, looked up run, then agent, then project.
+        Raises when the answer cannot be read, so a guarded run stops rather than running unchecked."""
+        if not self.enabled:
+            return {"halted": False}
+        if not self.api_key:
+            raise UncoilError("missing_key", "The kill switch needs an Uncoil API key.", "Set UNCOIL_API_KEY, or turn remote_kill_switch off.")
+        params = {"runId": run_id, **({"agent": agent} if agent else {})}
+        response = (self._http.get if self._http else _requests_fallback.get)(f"{self.host}/api/guard/halts", headers={"Authorization": f"Bearer {self.api_key}"}, params=params, timeout=5)
+        status = response.status_code
+        if status >= 400:
+            raise UncoilError("kill_switch_failed", f"The kill switch check failed ({status}).", "Check the API key and host.", status)
+        body = response.json()
+        if not isinstance(body, dict) or not isinstance(body.get("halted"), bool):
+            raise UncoilError("kill_switch_failed", "The kill switch answer was not readable.", "Check the host setting.")
+        return {"halted": body["halted"], "scope": body.get("scope"), "reason": body["reason"] if isinstance(body.get("reason"), str) else None}
 
     def get_prompt(self, name: str, environment: str = "production", cache_ttl_seconds: float = 60, fallback: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Resolve a deployed prompt, using a short-lived cache and stale/fallback recovery."""
@@ -994,9 +1014,44 @@ class Span:
 _FAILED_STEP = "_uncoil_failed_step"
 
 
+def _mark_failed_step(error: BaseException, name: str) -> None:
+    """The innermost step that raised tags the error, so the run's root can say where it failed."""
+    if not hasattr(error, _FAILED_STEP):
+        try:
+            setattr(error, _FAILED_STEP, name)
+        except Exception:
+            pass
+
+
+def _start_guard(policy: GuardPolicy, run_id: str, agent: str, root_span_id: str, client: UncoilClient) -> SpendGuard:
+    """Start a run's guard; when it trips, a `guard_stop` step with the receipt is added to the trace."""
+    remote = policy.remote_kill_switch
+    if remote:
+        options = remote if isinstance(remote, dict) else {}
+        policy = dataclasses.replace(policy, remote=RemoteKillSwitch(check=lambda: client.guard_halt(run_id, agent), **options))
+    original_on_stop = policy.on_stop
+
+    def on_stop(receipt: Dict[str, Any]) -> None:
+        # Saved state and error text are content, so they go in the output, which follows capture_content and redaction.
+        errors = [entry["error"] for entry in receipt["trail"] if entry.get("error")]
+        # The message can quote error text, so it stays out of metadata, which capture_content does not strip.
+        structured = {key: value for key, value in receipt.items() if key not in ("message", "checkpoint")}
+        structured["trail"] = [{key: value for key, value in entry.items() if key != "error"} for entry in receipt["trail"]]
+        client.ingest(
+            spanId=str(uuid.uuid4()), runId=run_id, parentSpanId=root_span_id, spanType="error", toolName="guard_stop",
+            output={"message": receipt["message"], "checkpoint": receipt.get("checkpoint"), "errors": errors},
+            latencyMs=0, costUsd=0, createdAt=receipt["stoppedAt"],
+            metadata={"reason": "guard_stop", "primitive": receipt["primitive"], "guardReceipt": structured},
+            errorType="GuardStopError", errorMessage=receipt["message"],
+        )
+        if original_on_stop: original_on_stop(receipt)
+
+    return SpendGuard(dataclasses.replace(policy, on_stop=on_stop), run_id, agent)
+
+
 @contextlib.contextmanager
 def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Dict[str, Any]] = None,
-         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, max_steps: Optional[int] = None, **fields: Any) -> Iterator[Any]:
+         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, max_steps: Optional[int] = None, guard: Optional[GuardPolicy] = None, **fields: Any) -> Iterator[Any]:
     """
     Record one step of the agent. Steps opened inside it become its children, so the trace shows which step
     called which. `type` is what the step is: "agent", "llm", "tool", "retrieval" or "span".
@@ -1004,7 +1059,8 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         with uncoil.span("search-docs", type="tool", input=query) as step:
             step.set_output(search(query))
 
-    With `root`, `max_steps` caps how many steps the run may start (nested steps count).
+    With `root`, `max_steps` caps how many steps the run may start (nested steps count), and `guard` (a GuardPolicy)
+    adds the Spend Guard: cost cap, loop stop and kill switch checked before every step of the run.
     """
     if not root:
         try:
@@ -1023,6 +1079,24 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     if not run_id and current_run_id() == "unknown":
         run_id = str(uuid.uuid4())
     run_token = _current_run.set(run_id) if run_id else None
+    # A root starts the run's guard; nested steps use the guard of the run they belong to.
+    guard_state = _start_guard(guard, current_run_id(), name, current.id, _client(client)) if root and guard else None if root else _current_guard.get()
+    guard_step = GuardStep(name, current.span_type, input)
+    reserved = 0.0
+    if guard_state and not root:
+        # The guard checks before the step runs; a stop raises here, so the step's own code never starts.
+        try:
+            reserved = guard_state.before_step(guard_step)
+        except GuardStopError as stop:
+            if run_token is not None: _current_run.reset(run_token)
+            _mark_failed_step(stop, name)
+            raise
+    guard_token = _current_guard.set(guard_state) if root else None
+    deadline = None
+    if guard_state and root and guard.max_duration_ms is not None:
+        deadline = threading.Timer(guard.max_duration_ms / 1000, guard_state.enforce_deadline)
+        deadline.daemon = True
+        deadline.start()
     client_token = _current_client.set(_client(client))
     trace_token = _current_trace.set(name if root else _current_trace.get())
     span_token = _current_span.set(current.id)
@@ -1030,11 +1104,26 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     started = time.time()
     error: Optional[BaseException] = None
     try:
+        # A run whose agent was killed earlier refuses to start until someone resumes that agent.
+        if guard_state and root:
+            guard_state.start()
+            if guard_state.stopped: raise GuardStopError(guard_state.stopped)
         yield current
+        if guard_state and not root:
+            guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "output": current.output}, reserved)
+        # A run stopped during its last step, or in a step that ignored the stop, still ends as stopped.
+        if guard_state and root and guard_state.stopped: raise GuardStopError(guard_state.stopped)
     except BaseException as exc:
         # A Ctrl-C or an early-closed generator ends the step; it is not a failure of the code inside it.
         if not isinstance(exc, (GeneratorExit, KeyboardInterrupt)):
             error = exc
+        if guard_state and not root:
+            guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "error": exc}, reserved)
+        # A failure caused by the guard surfaces as GuardStopError, so callers always get the receipt.
+        if guard_state and root and guard_state.stopped and not isinstance(exc, (GuardStopError, GeneratorExit, KeyboardInterrupt)):
+            error = GuardStopError(guard_state.stopped)
+            error.__cause__ = exc
+            raise error
         raise
     finally:
         _current_span.reset(span_token)
@@ -1054,15 +1143,17 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             payload["errorMessage"] = _payload(str(error))
             if root:
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)
-            elif not hasattr(error, _FAILED_STEP):
-                # The innermost step that raised tags the error, so the run's root can say where it failed.
-                try:
-                    setattr(error, _FAILED_STEP, name)
-                except Exception:
-                    pass
+            else:
+                _mark_failed_step(error, name)
         try:
             _client(client).ingest(**payload)
         finally:
+            if deadline is not None:
+                deadline.cancel()
+            if guard_state and root:
+                guard_state.close()
+            if guard_token is not None:
+                _current_guard.reset(guard_token)
             if limit_token is not None:
                 close_limit(limit_token)
             if run_token is not None:
@@ -1147,7 +1238,7 @@ def _normalize_tags(tags: Any) -> List[str]:
     raise UncoilError("bad_tags", f"tags must be a list of strings, but got {tags!r}.", 'Use tags=["prod", "support-bot"].')
 
 
-def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None, max_steps: Optional[int] = None) -> Callable[[_F], _F]:
+def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None, max_steps: Optional[int] = None, guard: Optional[GuardPolicy] = None) -> Callable[[_F], _F]:
     """
     Decorator to wrap an agent's main entry point. Each call is one trace: a new run id, and a root step that
     every step recorded inside it hangs from. The root is sent as run_end (or error) when the call returns.
@@ -1173,7 +1264,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 run_id = str(uuid.uuid4())
                 _last_run.set(run_id)
                 items: List[Any] = []
-                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps) as step:
+                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
                     async for item in func(*args, **kwargs):
                         items.append(item)
                         yield item
@@ -1187,7 +1278,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 _last_run.set(run_id)
                 fields_token = _trace_fields.set(trace_fields)
                 try:
-                    with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps) as step:
+                    with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
                         result = await func(*args, **kwargs)
                         step.set_output(result)
                         return result
@@ -1203,7 +1294,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             _last_run.set(run_id)
             fields_token = _trace_fields.set(trace_fields)
             try:
-                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps) as step:
+                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
                     result = func(*args, **kwargs)
                     step.set_output(result)
                     return result

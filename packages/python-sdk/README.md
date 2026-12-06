@@ -128,6 +128,46 @@ except uncoil.StepLimitError:
     pass
 ```
 
+### Spend Guard: cost cap, loop stop, kill switch
+
+Pass `guard` to `trace_agent` (or `span(..., root=True, guard=...)`) and every step, wrapped model call and
+wrapped tool call in the run is checked in your code *before* it runs. The model never decides whether to stop.
+
+- **Cost cap:** `max_cost_usd`, `max_tokens`, `max_steps` and `max_duration_ms`. Before each step the guard
+  reserves the cost of the most expensive model call so far (or your `estimate_cost_usd`), so one more turn
+  cannot carry the run past the cap. Dollar costs come from `calculate_cost` on the wrappers or `step.set(cost_usd=...)`.
+- **Loop stop:** trips when the same action keeps giving the same result (three times by default), when the
+  run cycles through the same two to four steps, or when it keeps hitting the same error. Ids, timestamps and
+  long numbers are ignored when comparing, so near-identical calls count as repeats.
+- **Kill switch:** `kill_run(run_id)`, `kill_agent(name)` or `kill_all()` stop runs at once; a killed agent
+  refuses new runs until you call `resume_agent(name)` or `resume_all()`. A step already running cannot be
+  interrupted, so watch `current_guard().stopped_event` in long calls; the run ends as stopped when the step returns.
+- **Remote kill switch:** add `remote_kill_switch=True` to obey the kill switch on your Uncoil project. Flip it
+  for one run, one agent or the whole project with `POST /api/guard/halts` (body `{"scope": "agent",
+  "target": "planner", "reason": "..."}`, your API key as the bearer token) and clear it with `DELETE` on the
+  same address. Guarded runs check before they start and every 2 seconds (`refresh_ms`). If the switch cannot
+  be reached for 10 seconds (`max_stale_ms`), or at the start of a run, the run stops. Trouble sending traces
+  never stops a run. The check at the start of a run is a blocking request, also in async code.
+
+If a check itself fails, the run stops (fail closed). A stopped run raises `GuardStopError`; its `receipt`
+says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last state
+you saved with `current_guard().checkpoint(state)`. The same receipt is added to the trace as a `guard_stop` step.
+
+```python
+import uncoil
+from uncoil import GuardPolicy, GuardStopError
+
+@uncoil.trace_agent(name="planner", guard=GuardPolicy(
+    max_cost_usd=2, max_duration_ms=10 * 60_000, loop={"max_repeats": 3}, remote_kill_switch=True))
+def run_planner(task): ...
+
+try:
+    run_planner(task)
+except GuardStopError as stop:
+    print(stop.receipt["primitive"], stop.receipt["message"])
+# From anywhere in the same process: uncoil.kill_agent("planner")
+```
+
 ## Features
 
 - **@trace_agent Decorator:** Automatically captures run lifecycle and errors.

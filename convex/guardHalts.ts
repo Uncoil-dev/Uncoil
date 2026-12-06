@@ -40,12 +40,17 @@ export const check = query({
   },
 });
 
-/** Turn the kill switch on for a run, an agent or the whole project. Setting it twice keeps one flag. */
+/**
+ * Turn the kill switch on for a run, an agent or the whole project. Setting it twice keeps one flag.
+ * The remote kill switch is part of the paid plans; a Free project gets `upgradeRequired` and nothing is set.
+ * Checking and clearing stay open to every plan, so a project that moves back to Free can still lift a halt.
+ */
 export const set = mutation({
   args: { apiKeyHash: v.string(), scope, target: v.optional(v.string()), reason: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const project = await projectFor(ctx, args.apiKeyHash);
     if (!project) return null;
+    if ((project.planTier ?? "free") === "free") return { upgradeRequired: true as const };
     const target = targetFor(args.scope, args.target);
     const reason = (args.reason ?? "").trim().slice(0, MAX_REASON) || "Stopped by kill switch.";
     const existing = await ctx.db.query("guardHalts")

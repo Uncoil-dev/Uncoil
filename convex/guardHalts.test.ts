@@ -6,7 +6,7 @@ const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
   const t = convexTest(schema, modules);
-  await t.run((ctx) => ctx.db.insert("projects", { name: "Mine", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "mine", apiKeyStatus: "active" }));
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Mine", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "mine", apiKeyStatus: "active", planTier: "pro" }));
   await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "org2", clerkUserId: "other", apiKeyHash: "other", apiKeyStatus: "active" }));
   return t;
 }
@@ -42,4 +42,11 @@ test("setting the same halt twice keeps one flag, and another project's key cann
   expect((await t.query(api.guardHalts.check, { apiKeyHash: "mine" }))?.halt).toMatchObject({ reason: "second" });
   expect(await t.query(api.guardHalts.check, { apiKeyHash: "unknown" })).toBeNull();
   await expect(t.mutation(api.guardHalts.set, { apiKeyHash: "mine", scope: "agent" })).rejects.toThrow("needs a target");
+});
+
+test("a Free project cannot turn the kill switch on", async () => {
+  const t = await setup();
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Free", clerkOrgId: "org3", clerkUserId: "free", apiKeyHash: "free", apiKeyStatus: "active" }));
+  expect(await t.mutation(api.guardHalts.set, { apiKeyHash: "free", scope: "project" })).toEqual({ upgradeRequired: true });
+  expect(await t.run((ctx) => ctx.db.query("guardHalts").collect())).toHaveLength(0);
 });

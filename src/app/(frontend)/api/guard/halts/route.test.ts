@@ -44,6 +44,13 @@ describe("/api/guard/halts", () => {
     expect(mutation.mock.calls[1][1]).toMatchObject({ scope: "agent", target: "planner" });
   });
 
+  it("answers 402 with an upgrade link when a Free project tries to turn the kill switch on", async () => {
+    mutation.mockResolvedValueOnce({ upgradeRequired: true });
+    const response = await send(POST, "POST", { scope: "project" });
+    expect(response.status).toBe(402);
+    expect(await response.json()).toMatchObject({ code: "upgrade_required", upgradeUrl: "https://www.uncoil.dev/pricing" });
+  });
+
   it.each([
     [{ scope: "everything" }, 'scope must be "run", "agent" or "project"'],
     [{ scope: "run" }, "target is required for run and agent halts (at most 200 characters)"],

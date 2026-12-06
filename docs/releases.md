@@ -10,6 +10,7 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Plans
 - Plan allowances are updated: Pro includes 200,000 spans a month and up to 3 members, and Team includes 1,000,000 spans a month and up to 10 members. Prices, history and the Free plan stay the same.
+- Turning the remote kill switch on (from outside your code) is part of Pro and Team. On Free the request is refused with an upgrade link; checking and clearing a halt, and the SDK's cost caps and loop stops, work on every plan.
 
 ### Features
 - The region picker drops the world map for a server cabinet standing in a server room, a cream wall of racks over a dark floor: Europe is the live unit you connect to, and United States, Asia (Japan) and HIPAA are reserved bays marked coming soon. The connecting screen shows the same cabinet while it hands you over.

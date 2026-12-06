@@ -138,8 +138,8 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
               )}
 
               {tab === "Projects" && (
-                <Table head={["Project", "Owner", "Plan", "Payment", "API key", "Last data in", "Created"]} empty="No projects match."
-                  rows={data.projects.filter((p) => !q || `${p.name} ${p.ownerEmail ?? ""} ${p.ownerName ?? ""}`.toLowerCase().includes(q)).map((p) => [p.name, ownerCell(p, openUser), pill(p.plan, p.plan === "free" ? "mute" : "ok"), dim(p.subscription ?? "—"), p.hasApiKey ? pill("active", "ok") : pill("none", "mute"), dim(p.lastKeyUseAt ? ago(p.lastKeyUseAt) : "never"), <span key="t" title={abs(p.createdAt)}>{dim(ago(p.createdAt))}</span>])} />
+                <Table head={["Project", "Owner", "Plan", "Payment", "API key", "Last data in", "First trace", "Created"]} empty="No projects match."
+                  rows={data.projects.filter((p) => !q || `${p.name} ${p.ownerEmail ?? ""} ${p.ownerName ?? ""}`.toLowerCase().includes(q)).map((p) => [p.name, ownerCell(p, openUser), pill(p.plan, p.plan === "free" ? "mute" : "ok"), dim(p.subscription ?? "—"), p.hasApiKey ? pill("active", "ok") : pill("none", "mute"), dim(p.lastKeyUseAt ? ago(p.lastKeyUseAt) : "never"), dim(p.minutesToFirstTrace == null ? "none yet" : `${p.minutesToFirstTrace} min`), <span key="t" title={abs(p.createdAt)}>{dim(ago(p.createdAt))}</span>])} />
               )}
 
               {tab === "Money" && <Money data={data} q={q} openUser={openUser} />}

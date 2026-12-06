@@ -1,6 +1,7 @@
 import { query, type QueryCtx } from "./_generated/server";
 import { components } from "./_generated/api";
 import { isAllowedAdminEmail } from "./adminAccess";
+import { isSetupCheckRun, minutesToFirstTrace } from "../src/lib/onboarding-runs";
 
 // Who may enter: see adminAccess.ts. More admins come from the same environment variables
 // the lead inbox already uses (UNCOIL_LIBRARY_ADMIN_EMAILS, UNCOIL_ADMIN_USER_IDS).
@@ -74,6 +75,13 @@ export const overview = query({
       if (ownerId) projectsByOwner.set(ownerId, (projectsByOwner.get(ownerId) ?? 0) + 1);
     }
     const usersWithProjects = users.map((u) => ({ ...u, projectCount: projectsByOwner.get(u.id) ?? 0 }));
+    // Oldest real run per project (setup checks skipped), for time-to-first-trace.
+    const firstRunAt = new Map<string, number>();
+    for (const p of projectDocs) {
+      const early = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", p._id)).order("asc").take(5);
+      const first = early.find((r) => !isSetupCheckRun(r.runId));
+      if (first) firstRunAt.set(p._id, Date.parse(first.createdAt ?? first.startedAt));
+    }
     const projects = projectDocs.map((p) => ({
       id: p._id,
       name: p.name,
@@ -82,6 +90,7 @@ export const overview = query({
       hasApiKey: p.apiKeyStatus === "active",
       lastKeyUseAt: p.apiKeyLastUsedAt ?? null,
       createdAt: p.createdAt ?? p._creationTime,
+      minutesToFirstTrace: minutesToFirstTrace(p.createdAt ?? p._creationTime, firstRunAt.get(p._id)),
       periodEnd: p.subscriptionCurrentPeriodEnd ?? null,
       cancelling: p.cancelAtPeriodEnd ?? false,
       owner: p.ownerId ?? p.clerkUserId ?? p.clerkOrgId ?? null,

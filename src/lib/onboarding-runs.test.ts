@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstTraceProperties, isSetupCheckRun, latestAgentRun } from "./onboarding-runs.ts";
+import { firstTraceProperties, isSetupCheckRun, latestAgentRun, minutesToFirstTrace } from "./onboarding-runs.ts";
 
 describe("isSetupCheckRun", () => {
   it.each([
@@ -30,5 +30,23 @@ describe("firstTraceProperties", () => {
     expect(props.source).toBe("agent");
     expect(props.probe_accepted).toBe(true);
     expect(props.elapsed_seconds).toBe(75);
+  });
+});
+
+describe("minutesToFirstTrace", () => {
+  const created = Date.parse("2026-12-01T10:00:00Z");
+
+  it("rounds the gap between project creation and the first run to a tenth of a minute", () => {
+    expect(minutesToFirstTrace(created, created + 4 * 60_000 + 20_000)).toBe(4.3);
+  });
+
+  it("is null when there is no run yet or a timestamp is missing or unusable", () => {
+    expect(minutesToFirstTrace(created, null)).toBeNull();
+    expect(minutesToFirstTrace(undefined, created)).toBeNull();
+    expect(minutesToFirstTrace(created, Number.NaN)).toBeNull();
+  });
+
+  it("never reports a negative time when the run predates the recorded creation", () => {
+    expect(minutesToFirstTrace(created, created - 5_000)).toBe(0);
   });
 });

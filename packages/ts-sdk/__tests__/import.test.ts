@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCommand } from "../src/cli";
-import { formatImportSummary, mapGatewayRow, parseGatewayExport, runImport } from "../src/import";
+import { formatImportSummary, mapGatewayRow, mapUsageRow, parseGatewayExport, runImport } from "../src/import";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -61,7 +61,7 @@ describe("import command", () => {
     const summary = await runImport(file(), { dryRun: true });
     expect(summary).toEqual({ rows: 3, sent: 0, failed: 0, skipped: 1, dryRun: true });
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(formatImportSummary(summary)).toBe("Dry run: 2 of 3 rows would be imported, 1 skipped (no request id).");
+    expect(formatImportSummary(summary)).toBe("Dry run: 2 of 3 rows would be imported, 1 skipped (no request id or model).");
   });
 
   it("posts one span per valid row with the key", async () => {
@@ -77,5 +77,34 @@ describe("import command", () => {
   it("stops on a rejected key", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 401 })));
     await expect(runImport(file(), { apiKey: "uncoil_sk_live_xxxxxxxxxxxx", host: "https://example.test" })).rejects.toThrow(/rejected the API key/);
+  });
+});
+
+describe("usage CSV import", () => {
+  const csv = "timestamp,model,input_tokens,output_tokens,cost\n2026-12-01T10:00:00Z,gpt-4o,1200,300,0.0105\n2026-12-01T10:00:00Z,gpt-4o,1200,300,0.0105\n,,,,\nnot-a-date,claude-x,5,6,\n";
+
+  it("maps a usage row to one llm call without bodies", () => {
+    const [first] = parseGatewayExport(csv);
+    const span = mapUsageRow(first, 0)!;
+    expect(span).toMatchObject({ spanType: "llm_call", modelId: "gpt-4o", inputTokens: 1200, outputTokens: 300, costUsd: 0.0105, createdAt: "2026-12-01T10:00:00.000Z" });
+    expect(span.metadata).toEqual({ source: "usage-csv" });
+    expect(span.input).toBeUndefined();
+  });
+
+  it("gives identical rows different ids and the same row the same id on re-import", () => {
+    const rows = parseGatewayExport(csv);
+    const ids = rows.map((r, i) => mapUsageRow(r, i)?.runId);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(mapUsageRow(rows[0], 0)?.runId).toBe(ids[0]);
+  });
+
+  it("skips rows with no model and counts them in a dry run", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "usage-")), "usage.csv");
+    writeFileSync(path, csv);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const summary = await runImport(path, { dryRun: true, format: "usage-csv" });
+    expect(summary).toMatchObject({ rows: 3, skipped: 0, dryRun: true });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

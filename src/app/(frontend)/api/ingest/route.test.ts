@@ -85,18 +85,27 @@ describe("POST /api/ingest rejections", () => {
   it("401 points to the API keys page for a missing or unknown key", async () => {
     const missing = await call(JSON.stringify(span), {});
     expect(missing.status).toBe(401);
-    expect((await missing.json()).error).toMatch(/API keys page/);
+    const missingBody = await missing.json();
+    expect(missingBody.error).toMatch(/API keys page/);
+    expect(missingBody.code).toBe("missing_api_key");
+
+    const emptyBearer = await call(JSON.stringify(span), { authorization: "Bearer " });
+    expect((await emptyBearer.json()).code).toBe("missing_api_key");
 
     state.project = null;
     const unknown = await call(JSON.stringify(span));
     expect(unknown.status).toBe(401);
-    expect((await unknown.json()).error).toMatch(/API keys page/);
+    const unknownBody = await unknown.json();
+    expect(unknownBody.error).toMatch(/API keys page/);
+    expect(unknownBody.code).toBe("invalid_api_key");
   });
 
   it("401 names the expected key prefix when the key has a different one", async () => {
     const res = await call(JSON.stringify(span), { authorization: "Bearer sk-abc123" });
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toMatch(/start with 'uncoil_sk_live_'/);
+    const body = await res.json();
+    expect(body.error).toMatch(/start with 'uncoil_sk_live_'/);
+    expect(body.code).toBe("malformed_api_key");
   });
 
   it("429 keeps its code and says when to retry", async () => {

@@ -51,12 +51,15 @@ async function handlePost(request: NextRequest) {
 
   const authHeader = request.headers.get("authorization");
   if (!authHeader?.startsWith("Bearer ")) {
-    return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
+    return Response.json({ error: INVALID_API_KEY_MESSAGE, code: "missing_api_key" }, { status: 401 });
   }
 
   const apiKey = authHeader.slice(7).trim();
   if (!isUncoilApiKey(apiKey)) {
-    return Response.json({ error: apiKey ? WRONG_KEY_PREFIX_MESSAGE : INVALID_API_KEY_MESSAGE }, { status: 401 });
+    return Response.json(
+      apiKey ? { error: WRONG_KEY_PREFIX_MESSAGE, code: "malformed_api_key" } : { error: INVALID_API_KEY_MESSAGE, code: "missing_api_key" },
+      { status: 401 },
+    );
   }
   const wrongRegion = getWrongRegionApiKeyResponse(apiKey);
   if (wrongRegion) return wrongRegion;
@@ -102,7 +105,8 @@ async function handlePost(request: NextRequest) {
         { status: 403 },
       );
     }
-    return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
+    // Unknown and deleted keys share one code so a response never confirms that a key once existed.
+    return Response.json({ error: INVALID_API_KEY_MESSAGE, code: "invalid_api_key" }, { status: 401 });
   }
 
   const ingestLimit = ingestLimitPerMinute(project.planTier, PAID_INGEST_LIMIT_PER_MINUTE);

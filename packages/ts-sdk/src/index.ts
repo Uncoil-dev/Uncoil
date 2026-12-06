@@ -4,10 +4,10 @@ import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
-import { GuardStopError, SpendGuard, type GuardPolicy, type GuardReceipt } from "./guard";
+import { GuardStopError, SpendGuard, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
-export { GuardStopError, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
+export { GuardStopError, SAFE_GUARD, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
 
 export interface UncoilConfig {
   apiKey?: string;
@@ -999,8 +999,8 @@ export interface StepOptions {
   root?: boolean;
   /** With `root`: stop the run once it starts more than this many steps (nested steps count). */
   maxSteps?: number;
-  /** With `root`: Spend Guard limits (cost cap, loop stop, kill switch) checked before every step of the run. */
-  guard?: GuardPolicy;
+  /** With `root`: Spend Guard limits (cost cap, loop stop, kill switch) checked before every step of the run. `"safe"` uses the default limits. */
+  guard?: GuardPolicy | 'safe';
 }
 
 let defaultClientInstance: UncoilClient | undefined;
@@ -1023,7 +1023,8 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const runId = inheritedRun === "unknown" ? createId() : inheritedRun;
   const started = Date.now();
   const stepLimit = options.root ? createStepLimit(options.maxSteps) : parent?.runId === runId ? parent.stepLimit : undefined;
-  const guard = options.root ? (options.guard ? startGuard(options.guard, runId, name, step.id, client) : undefined) : parent?.runId === runId ? parent.guard : undefined;
+  const guardPolicy = options.root ? resolveGuard(options.guard) : undefined;
+  const guard = options.root ? (guardPolicy ? startGuard(guardPolicy, runId, name, step.id, client) : undefined) : parent?.runId === runId ? parent.guard : undefined;
   const guardStep = { name, type: step.type, input: options.input };
   let reserved = 0;
   const finish = (error?: unknown) => {
@@ -1068,8 +1069,8 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     if (guard && !options.root) {
       try { reserved = guard.beforeStep(guardStep); } catch (stop) { markFailedStep(stop, name); throw stop; }
     }
-    const deadline = guard && options.root && options.guard?.maxDurationMs !== undefined
-      ? setTimeout(() => guard.enforceDeadline(), options.guard.maxDurationMs) : undefined;
+    const deadline = guard && options.root && guardPolicy?.maxDurationMs !== undefined
+      ? setTimeout(() => guard.enforceDeadline(), guardPolicy!.maxDurationMs) : undefined;
     (deadline as { unref?: () => void } | undefined)?.unref?.();
     try {
       // A run whose agent was killed earlier refuses to start until someone resumes that agent.
@@ -1143,7 +1144,7 @@ export function observe<A extends any[], R>(fn: (...args: A) => R | Promise<R>, 
  */
 export function traceAgent<T extends (...args: any[]) => Promise<any>>(
   func: T,
-  config: UncoilConfig & { name?: string; maxSteps?: number; guard?: GuardPolicy } = {}
+  config: UncoilConfig & { name?: string; maxSteps?: number; guard?: GuardPolicy | 'safe' } = {}
 ): T {
   const client = new UncoilClient(config);
   const name = config.name || func.name || 'agent';

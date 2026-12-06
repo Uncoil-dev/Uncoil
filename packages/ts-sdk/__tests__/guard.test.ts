@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { GuardStopError, SpendGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
+import { GuardStopError, SpendGuard, resolveGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
 import { UncoilClient, span } from "../src/index";
 import { wrapOpenAI } from "../src/integrations/providers";
 
@@ -199,6 +199,27 @@ describe("in a traced run", () => {
     await expect(run).rejects.toBeInstanceOf(GuardStopError);
     const stop = sent.find((s) => s.toolName === "guard_stop");
     expect(JSON.stringify(stop.metadata)).not.toContain("secret customer text");
+  });
+
+  it('guard: "safe" stops a run at 100 steps and at 3 identical repeats, and expensive calls at $5', async () => {
+    const { client } = setup();
+    const runWith = (body: () => Promise<unknown>) => span("planner", body, { type: "agent", client, runId: `run-${Math.random()}`, root: true, guard: "safe" });
+    await expect(runWith(async () => {
+      for (let i = 0; i < 101; i++) await span("step", () => i, { type: "tool", input: i });
+    })).rejects.toMatchObject({ receipt: { reason: "max_steps", threshold: 100 } });
+    await expect(runWith(async () => {
+      for (let i = 0; i < 4; i++) await span("lookup", () => "same", { type: "tool", input: "q" });
+    })).rejects.toMatchObject({ receipt: { reason: "repeated_action", threshold: 3 } });
+    await expect(runWith(async () => {
+      await span("big", (step) => { step.set({ costUsd: 5 }); }, { type: "llm", input: "a" });
+      await span("next", () => 1, { type: "tool", input: "b" });
+    })).rejects.toMatchObject({ receipt: { reason: "max_cost_usd", threshold: 5 } });
+  });
+
+  it("rejects a guard value that is neither safe nor a policy", () => {
+    expect(() => resolveGuard("strict" as never)).toThrow(TypeError);
+    expect(resolveGuard(undefined)).toBeUndefined();
+    expect(resolveGuard({ maxCostUsd: 1 })).toEqual({ maxCostUsd: 1 });
   });
 
   it("fails closed and records the receipt when a check breaks", async () => {

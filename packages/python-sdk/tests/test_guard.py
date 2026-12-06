@@ -187,6 +187,37 @@ class TestInTracedRun:
         assert (receipt["primitive"], receipt["reason"], receipt["threshold"]) == ("cost_cap", "max_cost_usd", 0.8)
         assert receipt["spent"]["costUsd"] == pytest.approx(0.6) and receipt["spent"]["steps"] == 2
 
+    def test_safe_guard_stops_at_100_steps_3_repeats_and_5_dollars(self):
+        def many():
+            for i in range(101):
+                with uncoil.span("step", type="tool", input=i, client=self.client):
+                    pass
+        with pytest.raises(GuardStopError) as steps:
+            self.agent("safe", many)
+        assert (steps.value.receipt["reason"], steps.value.receipt["threshold"]) == ("max_steps", 100)
+
+        def same():
+            for _ in range(4):
+                with uncoil.span("lookup", type="tool", input="q", client=self.client) as step:
+                    step.set_output("same")
+        with pytest.raises(GuardStopError) as repeats:
+            self.agent("safe", same)
+        assert (repeats.value.receipt["reason"], repeats.value.receipt["threshold"]) == ("repeated_action", 3)
+
+        def pricey():
+            with uncoil.span("big", type="llm", input="a", client=self.client) as step:
+                step.set(cost_usd=5)
+            with uncoil.span("next", type="tool", input="b", client=self.client):
+                pass
+        with pytest.raises(GuardStopError) as cost:
+            self.agent("safe", pricey)
+        assert (cost.value.receipt["reason"], cost.value.receipt["threshold"]) == ("max_cost_usd", 5)
+
+    def test_rejects_a_guard_value_that_is_neither_safe_nor_a_policy(self):
+        with pytest.raises(TypeError):
+            uncoil.guard.resolve_guard("strict")
+        assert uncoil.guard.resolve_guard(None) is None
+
     def test_stops_a_tool_loop_that_keeps_getting_the_same_answer(self):
         calls = []
 

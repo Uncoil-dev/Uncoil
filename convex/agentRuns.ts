@@ -46,6 +46,7 @@ async function upsertRunSummary(
     environment?: string;
     release?: string;
     spanId?: string;
+    guardStop?: string;
   },
 ) {
   const sessionId = args.sessionId?.trim() || undefined;
@@ -85,6 +86,7 @@ async function upsertRunSummary(
       environment: args.environment,
       release: args.release,
       recentSpanIds,
+      guardStop: args.guardStop,
     });
     if (status === "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment);
     return { id, created: true };
@@ -113,6 +115,7 @@ async function upsertRunSummary(
     release: existing.release ?? args.release,
     updatedAt: isLater ? args.createdAt : existing.updatedAt,
     recentSpanIds,
+    guardStop: existing.guardStop ?? args.guardStop,
   });
 
   return { id: existing._id, created: false };
@@ -130,6 +133,7 @@ export const upsertRunFromSpan = mutation({
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
     spanId: v.optional(v.string()),
+    guardStop: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     return await upsertRunSummary(ctx, args);

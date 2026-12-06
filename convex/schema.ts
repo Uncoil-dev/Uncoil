@@ -125,6 +125,8 @@ export default defineSchema({
     release: v.optional(v.string()),
     // Most recent span ids counted into this run, so a span delivered twice is counted once.
     recentSpanIds: v.optional(v.array(v.string())),
+    // Which Spend Guard primitive stopped the run (cost_cap, loop_stop or kill_switch), from its guard_stop step.
+    guardStop: v.optional(v.string()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])

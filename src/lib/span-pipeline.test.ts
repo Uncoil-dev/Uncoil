@@ -97,3 +97,11 @@ test("persistSpan passes the new-trace flag from the run upsert and returns the 
   const call = g.__calls.find((c) => c[1] === "sessions.upsertFromSpan") as [string, string, Record<string, unknown>];
   assert.equal(call[2].isNewTrace, false);
 });
+
+test("persistSpan passes the guard primitive of a guard_stop step to the run, and nothing for other spans", async () => {
+  await persistSpan(makeSpan({ toolName: "guard_stop", metadata: { primitive: "loop_stop" } }));
+  await persistSpan(makeSpan({ toolName: "guard_stop", metadata: { primitive: "bogus" } }));
+  await persistSpan(makeSpan({ toolName: "search", metadata: { primitive: "cost_cap" } }));
+  const guards = g.__calls.filter((c) => c[1] === "agentRuns.upsertRunFromSpan").map((c) => (c[2] as { guardStop?: string }).guardStop);
+  assert.deepEqual(guards, ["loop_stop", undefined, undefined]);
+});

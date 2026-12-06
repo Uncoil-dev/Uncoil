@@ -1,7 +1,7 @@
 import type { Doc } from "./_generated/dataModel";
 
 export type BudgetPeriod = "week" | "month";
-type Run = Pick<Doc<"agentRuns">, "status" | "totalCostUsd" | "startedAt" | "primaryModel"> & { runId?: string };
+type Run = Pick<Doc<"agentRuns">, "status" | "totalCostUsd" | "startedAt" | "primaryModel"> & { runId?: string; guardStop?: string };
 
 const DAY = 24 * 60 * 60_000;
 
@@ -66,7 +66,20 @@ export type WeeklySummary = {
   previous: Totals;
   topModels: { model: string; runs: number; costUsd: number }[];
   topRuns: { runId: string; costUsd: number; status: Run["status"]; model?: string }[];
+  /** Runs the Spend Guard stopped this week, by which guard did it. */
+  guardStops: { primitive: string; runs: number }[];
 };
+
+const GUARD_NAMES: Record<string, string> = { cost_cap: "cost cap", loop_stop: "loop stop", kill_switch: "kill switch" };
+
+function guardStopCounts(runs: Run[], from: number, to: number) {
+  const counts = new Map<string, number>();
+  for (const run of runs) {
+    const t = Date.parse(run.startedAt);
+    if (run.guardStop && t >= from && t < to) counts.set(run.guardStop, (counts.get(run.guardStop) ?? 0) + 1);
+  }
+  return [...counts.entries()].map(([primitive, count]) => ({ primitive, runs: count })).sort((a, b) => b.runs - a.runs || a.primitive.localeCompare(b.primitive));
+}
 
 const TOP_RUNS = 5;
 
@@ -97,7 +110,7 @@ export function buildWeeklySummary(runs: Run[], now: number): WeeklySummary {
     models.set(key, entry);
   }
   const topModels = [...models.entries()].map(([model, value]) => ({ model, runs: value.runs, costUsd: Math.round(value.costUsd * 100) / 100 })).sort((a, b) => b.costUsd - a.costUsd).slice(0, 3);
-  return { from, to: now, current: totals(runs, from, now), previous: totals(runs, from - 7 * DAY, from), topModels, topRuns: costliestRuns(runs, from, now) };
+  return { from, to: now, current: totals(runs, from, now), previous: totals(runs, from - 7 * DAY, from), topModels, topRuns: costliestRuns(runs, from, now), guardStops: guardStopCounts(runs, from, now) };
 }
 
 function change(now: number, before: number) {
@@ -124,6 +137,10 @@ export function summaryLines(projectName: string, summary: WeeklySummary, budget
     `Spend: $${current.costUsd.toFixed(2)} (${change(current.costUsd, previous.costUsd)})`,
   ];
   if (summary.topModels.length) lines.push(`Biggest spend: ${summary.topModels.map((m) => `${m.model} $${m.costUsd.toFixed(2)}`).join(", ")}`);
+  if (summary.guardStops.length) {
+    const total = summary.guardStops.reduce((sum, stop) => sum + stop.runs, 0);
+    lines.push(`Spend Guard stopped ${total.toLocaleString("en-US")} ${total === 1 ? "run" : "runs"} (${summary.guardStops.map((stop) => `${stop.runs} ${GUARD_NAMES[stop.primitive] ?? stop.primitive}`).join(", ")})`);
+  }
   for (const budget of budgets) lines.push(`Budget "${budget.name}": $${budget.spent.toFixed(2)} of ${limitText(budget.limitUsd)} ${budget.period === "week" ? "this week" : "this month"}`);
   return { title: `${projectName}: ${day(summary.from)} to ${day(summary.to - 1)}`, lines };
 }

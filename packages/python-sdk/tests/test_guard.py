@@ -1,0 +1,364 @@
+import asyncio
+import time
+import pytest
+import uncoil
+from uncoil import GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, fingerprint
+from uncoil import guard as guard_module
+from test_steps import Recorder
+
+LLM = GuardStep("chat", "llm", "plan the trip")
+
+
+def tool(value):
+    return GuardStep("search", "tool", value)
+
+
+def run(guard, step, **result):
+    reserved = guard.before_step(step)
+    guard.after_step(step, result, reserved)
+
+
+def stop_of(fn):
+    with pytest.raises(GuardStopError) as caught:
+        fn()
+    return caught.value.receipt
+
+
+@pytest.fixture(autouse=True)
+def clean_registry():
+    yield
+    uncoil.resume_all()
+
+
+def test_fingerprint_matches_the_typescript_sdk():
+    # Value computed by the TypeScript fingerprint() for the same string.
+    assert fingerprint("hello world") == "d58b3fa7"
+    assert fingerprint({"b": 1.0, "a": [1, None]}) == fingerprint('{"a":[1,null],"b":1}')
+
+
+class TestCostCap:
+    def test_refuses_the_step_that_would_cross_the_cap_using_the_largest_step_as_reservation(self):
+        guard = SpendGuard(GuardPolicy(max_cost_usd=1), run_id="run-1", agent="planner")
+        run(guard, LLM, cost_usd=0.4, input_tokens=100, output_tokens=20, output="a")
+        run(guard, GuardStep("chat", "llm", "next"), cost_usd=0.3, output="b")
+        receipt = stop_of(lambda: guard.before_step(GuardStep("chat", "llm", "third")))
+        assert receipt["primitive"] == "cost_cap" and receipt["reason"] == "max_cost_usd"
+        assert receipt["threshold"] == 1 and receipt["failedClosed"] is False
+        assert (receipt["runId"], receipt["agent"], receipt["attemptedStep"]) == ("run-1", "planner", {"name": "chat", "type": "llm"})
+        assert receipt["spent"]["tokens"] == 120 and receipt["spent"]["steps"] == 2
+        assert receipt["spent"]["costUsd"] == pytest.approx(0.7) and receipt["observed"] == pytest.approx(1.1)
+        assert len(receipt["trail"]) == 2
+
+    def test_counts_reservations_of_steps_still_in_flight(self):
+        guard = SpendGuard(GuardPolicy(max_cost_usd=1, estimate_cost_usd=lambda step: 0.4))
+        guard.before_step(tool(1))
+        guard.before_step(tool(2))
+        assert stop_of(lambda: guard.before_step(tool(3)))["reason"] == "max_cost_usd"
+
+    def test_stops_on_token_step_and_time_ceilings(self, monkeypatch):
+        tokens = SpendGuard(GuardPolicy(max_tokens=50))
+        run(tokens, LLM, input_tokens=40, output_tokens=10)
+        receipt = stop_of(lambda: tokens.before_step(LLM))
+        assert (receipt["reason"], receipt["threshold"], receipt["observed"]) == ("max_tokens", 50, 50)
+
+        steps = SpendGuard(GuardPolicy(max_steps=1, loop=False))
+        run(steps, LLM)
+        receipt = stop_of(lambda: steps.before_step(LLM))
+        assert (receipt["reason"], receipt["threshold"], receipt["observed"]) == ("max_steps", 1, 2)
+
+        now = [1_000_000.0]
+        monkeypatch.setattr(guard_module, "_now_ms", lambda: now[0])
+        timed = SpendGuard(GuardPolicy(max_duration_ms=1000))
+        now[0] += 1000
+        assert stop_of(lambda: timed.before_step(LLM))["reason"] == "max_duration_ms"
+
+
+class TestLoopStop:
+    def test_trips_before_a_fourth_identical_call_with_the_same_result(self):
+        guard = SpendGuard()
+        for _ in range(3):
+            run(guard, tool({"q": "weather oslo"}), output="no results")
+        receipt = stop_of(lambda: guard.before_step(tool({"q": "weather oslo"})))
+        assert (receipt["primitive"], receipt["reason"], receipt["threshold"]) == ("loop_stop", "repeated_action", 3)
+
+    def test_allows_the_same_call_while_its_results_change(self):
+        guard = SpendGuard()
+        for page in range(6):
+            run(guard, tool({"q": "docs"}), output=f"page {page}")
+        guard.before_step(tool({"q": "docs"}))
+
+    def test_treats_calls_that_differ_only_by_ids_or_timestamps_as_the_same(self):
+        assert fingerprint({"at": "2026-12-06T01:00:00.000Z", "id": "5f0c3e9a-1b2c-4d5e-8f90-123456789abc"}) == \
+            fingerprint({"id": "0a0b0c0d-1111-2222-3333-444455556666", "at": "2026-12-07T09:30:12Z"})
+        assert fingerprint("page 1") != fingerprint("page 2")
+
+    def test_trips_on_an_oscillating_cycle(self):
+        guard = SpendGuard()
+        for _ in range(3):
+            run(guard, tool("open file"), output="draft")
+            run(guard, LLM, output="rewrite it")
+        receipt = stop_of(lambda: guard.before_step(tool("open file")))
+        assert (receipt["primitive"], receipt["reason"]) == ("loop_stop", "action_cycle")
+
+    def test_trips_when_different_calls_keep_failing_with_the_same_error(self):
+        guard = SpendGuard()
+        for q in "abc":
+            run(guard, tool(q), error=RuntimeError("rate limited, retry after 30s"))
+        receipt = stop_of(lambda: guard.before_step(tool("d")))
+        assert (receipt["primitive"], receipt["reason"]) == ("loop_stop", "repeated_error")
+        assert "rate limited" in receipt["trail"][-1]["error"]
+
+
+class TestKillSwitch:
+    def test_stops_mid_run_keeps_refusing_and_reports_once(self):
+        stops = []
+        guard = SpendGuard(GuardPolicy(on_stop=stops.append), run_id="run-9")
+        in_flight = guard.before_step(LLM)
+        guard.checkpoint({"done": ["step 1"]})
+        guard.kill("Stopped from the dashboard.")
+        assert guard.stopped_event.is_set()
+        guard.after_step(LLM, {"cost_usd": 0.2}, in_flight)
+        receipt = stop_of(lambda: guard.before_step(tool("next")))
+        assert (receipt["primitive"], receipt["reason"], receipt["message"], receipt["checkpoint"]) == ("kill_switch", "killed", "Stopped from the dashboard.", {"done": ["step 1"]})
+        assert stop_of(lambda: guard.before_step(tool("again"))) is receipt
+        assert len(stops) == 1
+
+    def test_kill_run_and_kill_agent_reach_runs_in_progress(self):
+        a, b = SpendGuard(run_id="r1", agent="planner"), SpendGuard(run_id="r2", agent="writer")
+        assert uncoil.kill_run("r1") and not uncoil.kill_run("missing")
+        uncoil.kill_agent("writer")
+        assert a.stopped and b.stopped["message"] == 'Agent "writer" stopped by kill switch.'
+        assert SpendGuard(agent="writer").stopped  # a killed agent refuses new runs
+        uncoil.resume_agent("writer")
+        assert not SpendGuard(agent="writer").stopped
+
+
+class TestFailClosed:
+    def test_stops_the_run_with_a_receipt_when_a_check_raises(self):
+        def estimate(step): raise RuntimeError("price table missing")
+        guard = SpendGuard(GuardPolicy(max_cost_usd=5, estimate_cost_usd=estimate))
+        receipt = stop_of(lambda: guard.before_step(LLM))
+        assert (receipt["primitive"], receipt["reason"], receipt["failedClosed"]) == ("cost_cap", "check_failed", True)
+        assert "price table missing" in receipt["message"]
+        with pytest.raises(GuardStopError):
+            guard.before_step(tool("x"))
+
+    def test_treats_a_nonsense_estimate_as_a_failed_check(self):
+        guard = SpendGuard(GuardPolicy(max_cost_usd=5, estimate_cost_usd=lambda step: float("nan")))
+        receipt = stop_of(lambda: guard.before_step(LLM))
+        assert (receipt["reason"], receipt["failedClosed"]) == ("check_failed", True)
+
+
+class FakeOpenAI:
+    """A provider client with the shape wrap_openai proxies; every call answers with fixed usage."""
+    def __init__(self):
+        self.calls = 0
+        outer = self
+
+        class Completions:
+            def create(self, **params):
+                outer.calls += 1
+                return {"model": params["model"], "choices": [{"message": {"content": f"answer {outer.calls}"}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 200}}
+        self.chat = type("Chat", (), {"completions": Completions()})()
+
+
+class TestInTracedRun:
+    def setup_method(self):
+        self.client = Recorder()
+
+    def agent(self, guard, body, name="planner"):
+        with uncoil.span(name, type="agent", client=self.client, run_id=f"run-{time.time_ns()}", root=True, guard=guard):
+            return body()
+
+    def stop_step(self):
+        return next(s for s in self.client.sent if s.get("toolName") == "guard_stop")
+
+    def test_refuses_the_model_call_that_would_cross_the_cost_cap_before_the_provider_is_called(self):
+        provider = FakeOpenAI()
+        openai = uncoil.wrap_openai(provider, client=self.client, calculate_cost=lambda usage: (usage["input_tokens"] + usage["output_tokens"]) / 1000 * 0.25)
+
+        def body():
+            for i in range(5):
+                openai.chat.completions.create(model="m", messages=[{"role": "user", "content": f"turn {i}"}])
+        with pytest.raises(GuardStopError):
+            self.agent(GuardPolicy(max_cost_usd=0.8), body)
+        assert provider.calls == 2
+        receipt = self.stop_step()["metadata"]["guardReceipt"]
+        assert (receipt["primitive"], receipt["reason"], receipt["threshold"]) == ("cost_cap", "max_cost_usd", 0.8)
+        assert receipt["spent"]["costUsd"] == pytest.approx(0.6) and receipt["spent"]["steps"] == 2
+
+    def test_stops_a_tool_loop_that_keeps_getting_the_same_answer(self):
+        calls = []
+
+        def body():
+            while True:
+                with uncoil.span("lookup", type="tool", input={"q": "x"}, client=self.client) as step:
+                    calls.append(1)
+                    step.set_output("no results")
+        with pytest.raises(GuardStopError):
+            self.agent(GuardPolicy(), body)
+        assert len(calls) == 3
+        assert self.stop_step()["metadata"]["guardReceipt"]["reason"] == "repeated_action"
+
+    def test_wrapped_tools_are_checked_before_they_run(self):
+        search = uncoil.trace_tools({"search": lambda q: "none"}, client=self.client)["search"]
+        calls = []
+        tools = uncoil.trace_tools({"search": lambda q: calls.append(q) or "none"}, client=self.client)
+
+        def body():
+            for _ in range(5):
+                tools["search"]("same")
+        with pytest.raises(GuardStopError):
+            self.agent(GuardPolicy(), body)
+        assert len(calls) == 3 and search("x") == "none"
+
+    def test_kill_switch_ends_the_run_and_blocks_new_runs_of_that_agent_until_resumed(self):
+        def body():
+            uncoil.kill_agent("planner", "Stopped from the terminal.")
+            with uncoil.span("slow tool", type="tool", client=self.client):
+                return "done"  # ignores the stop; the run still ends as stopped
+        with pytest.raises(GuardStopError) as caught:
+            self.agent(GuardPolicy(), body)
+        assert caught.value.receipt["primitive"] == "kill_switch"
+        assert self.stop_step()["errorMessage"] == "Stopped from the terminal."
+        ran = []
+        with pytest.raises(GuardStopError):
+            self.agent(GuardPolicy(), lambda: ran.append(1))
+        assert not ran
+        uncoil.resume_agent("planner")
+        assert self.agent(GuardPolicy(), lambda: "ran") == "ran"
+
+    def test_keeps_error_text_out_of_the_receipt_metadata_when_content_capture_is_off(self):
+        self.client.capture_content = False
+
+        def fail():
+            raise RuntimeError("secret customer text")
+
+        def body():
+            for q in "abcd":
+                try:
+                    with uncoil.span("lookup", type="tool", input=q, client=self.client):
+                        fail()
+                except RuntimeError:
+                    pass
+        with pytest.raises(GuardStopError):
+            self.agent(GuardPolicy(), body)
+        assert "secret customer text" not in repr(self.stop_step()["metadata"])
+
+    def test_fails_closed_and_records_the_receipt_when_a_check_breaks(self):
+        provider = FakeOpenAI()
+        openai = uncoil.wrap_openai(provider, client=self.client)
+
+        def estimate(step): raise RuntimeError("no price for model")
+        with pytest.raises(GuardStopError, match="no price for model"):
+            self.agent(GuardPolicy(max_cost_usd=1, estimate_cost_usd=estimate), lambda: openai.chat.completions.create(model="m", messages=[]))
+        assert provider.calls == 0
+        stop = self.stop_step()
+        assert (stop["spanType"], stop["errorType"]) == ("error", "GuardStopError")
+        assert stop["metadata"]["guardReceipt"]["failedClosed"] is True
+        assert any(s["spanType"] == "error" and s["toolName"] == "planner" for s in self.client.sent)
+
+    def test_async_runs_are_guarded_and_unguarded_runs_are_untouched(self):
+        async def work():
+            with uncoil.span("planner", type="agent", client=self.client, run_id="run-async", root=True, guard=GuardPolicy(max_steps=1, loop=False)):
+                for _ in range(2):
+                    with uncoil.span("think", client=self.client):
+                        await asyncio.sleep(0)
+        with pytest.raises(GuardStopError):
+            asyncio.run(work())
+        with uncoil.span("plain", client=self.client, root=True, run_id="run-plain"):
+            for _ in range(10):
+                with uncoil.span("same", client=self.client):
+                    pass
+        assert [s for s in self.client.sent if s["runId"] == "run-plain" and s["spanType"] == "error"] == []
+
+
+class FakeHttp:
+    """Stands in for the HTTP layer: records ingest posts and answers kill switch lookups."""
+    def __init__(self, answer, post_fails=False):
+        self.answer, self.urls, self.post_fails = answer, [], post_fails
+
+    def get(self, url, headers=None, params=None, timeout=None):
+        self.urls.append((url, params, headers["Authorization"]))
+        return self.answer()
+
+    def post(self, *args, **kwargs):
+        raise ConnectionError("trace export down")
+
+
+class Reply:
+    def __init__(self, body, status=200): self.body, self.status_code = body, status
+    def json(self): return self.body
+
+
+class RemoteClient(Recorder):
+    def __init__(self, answer):
+        super().__init__()
+        self._http = FakeHttp(answer)
+
+
+def remote_run(client, run_id, body, kill_switch, loop=False):
+    with uncoil.span("planner", type="agent", client=client, run_id=run_id, root=True, guard=GuardPolicy(remote_kill_switch=kill_switch, loop=loop)):
+        return body()
+
+
+class TestRemoteKillSwitch:
+    def test_stops_a_run_when_an_agent_halt_is_flipped_mid_run_with_one_receipt(self):
+        halted = []
+        client = RemoteClient(lambda: Reply({"halted": True, "scope": "agent", "reason": "runaway planner"} if halted else {"halted": False}))
+
+        def body():
+            while True:
+                time.sleep(0.002)
+                with uncoil.span("think", type="llm", client=client):
+                    halted.append(1)
+        with pytest.raises(GuardStopError) as caught:
+            remote_run(client, "run-remote", body, {"refresh_ms": 5})
+        assert (caught.value.receipt["primitive"], caught.value.receipt["scope"], caught.value.receipt["message"]) == ("kill_switch", "agent", "runaway planner")
+        url, params, auth = client._http.urls[0]
+        assert url.endswith("/api/guard/halts") and params == {"runId": "run-remote", "agent": "planner"} and auth.startswith("Bearer ")
+        time.sleep(0.02)
+        assert len([s for s in client.sent if s.get("toolName") == "guard_stop"]) == 1
+
+    def test_does_not_start_a_run_when_the_kill_switch_cannot_be_reached(self):
+        client = RemoteClient(lambda: Reply({"error": "down"}, 503))
+        ran = []
+        with pytest.raises(GuardStopError) as caught:
+            remote_run(client, "run-down", lambda: ran.append(1), True)
+        assert (caught.value.receipt["reason"], caught.value.receipt["failedClosed"]) == ("check_failed", True)
+        assert not ran
+
+    def test_stops_once_the_switch_has_been_unreachable_longer_than_max_stale_ms(self):
+        state = {"up": True}
+
+        def answer():
+            if state["up"]: return Reply({"halted": False})
+            raise ConnectionError("fetch failed")
+        client = RemoteClient(answer)
+
+        def body():
+            state["up"] = False
+            while True:
+                time.sleep(0.005)
+                with uncoil.span("think", type="llm", client=client):
+                    pass
+        with pytest.raises(GuardStopError) as caught:
+            remote_run(client, "run-stale", body, {"refresh_ms": 5, "max_stale_ms": 30})
+        assert (caught.value.receipt["reason"], caught.value.receipt["failedClosed"]) == ("check_failed", True)
+
+    def test_keeps_a_healthy_run_going_when_only_sending_traces_fails(self):
+        client = uncoil.UncoilClient(api_key="uncoil_sk_live_eu_test", on_error=lambda error: None)
+        client._http = FakeHttp(lambda: Reply({"halted": False}), post_fails=True)
+
+        def body():
+            for i in range(3):
+                with uncoil.span(f"step {i}", type="tool", client=client):
+                    pass
+            return "done"
+        assert remote_run(client, "run-ok", body, True) == "done"
+
+    def test_a_remote_check_object_is_accepted_directly(self):
+        guard = SpendGuard(GuardPolicy(remote=RemoteKillSwitch(check=lambda: {"halted": True, "scope": "project", "reason": "paused"})))
+        guard.start()
+        assert guard.stopped["scope"] == "project"
+        guard.close()

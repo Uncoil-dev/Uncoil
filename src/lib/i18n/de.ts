@@ -117,7 +117,7 @@ export const de: Copy = {
     compareLede: "Klare Grenzen, kein Kleingedrucktes. Mehr als Team? Enterprise ist individuell.",
     compareGroups: [
       { title: "Grenzen, auf die du dich verlassen kannst", rows: [
-        ["Spans pro Monat", "10.000", "500.000", "2.000.000", "Eine Span ist ein Schritt deines Agenten. Die Zähler starten jeden Monat (UTC) neu."],
+        ["Spans pro Monat", "10.000", "200.000", "1.000.000", "Eine Span ist ein Schritt deines Agenten. Die Zähler starten jeden Monat (UTC) neu."],
         ["Spans pro Tag", "2.000", "Kein Tageslimit", "Kein Tageslimit", "Bei Free kann eine Endlosschleife nicht den ganzen Monat an einem Tag verbrauchen."],
         ["Am Monatslimit", "Neue Daten stoppen bis zum nächsten Monat", "10 % Puffer, dann Stopp", "10 % Puffer, dann Stopp", "Es wird nie extra berechnet. Gespeicherte Daten bleiben."],
         ["Anfragen pro Minute", "300", "6.000", "6.000", "Pro Projekt."],
@@ -125,7 +125,7 @@ export const de: Copy = {
       ] },
       { title: "Menschen und Daten", rows: [
         ["Projekte", "2", "3", "Unbegrenzt", "Bei Free pro Konto. Ein bezahlter Plan gilt für das eine Projekt, das du wählst."],
-        ["Mitglieder", "1", "5", "20", ""],
+        ["Mitglieder", "1", "3", "10", ""],
         ["Aufbewahrung", "7 Tage", "30 Tage", "90 Tage", "Wie lange Traces gespeichert bleiben."]
       ] },
       { title: "Was du tun kannst", rows: [

@@ -47,7 +47,7 @@ describe("buildPlanCards", () => {
 
   it("keeps the span limit casing and Enterprise card", () => {
     const cards = buildPlanCards("monthly");
-    expect(cards.find((c) => c.id === "team")?.features[0]).toBe("2M spans / month");
+    expect(cards.find((c) => c.id === "team")?.features[0]).toBe("1M spans / month");
     expect(cards.map((c) => c.id)).toEqual(["free", "pro", "team", "enterprise"]);
   });
 });

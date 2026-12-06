@@ -1,6 +1,7 @@
 "use client";
 
 import { appHref } from "@/lib/app-links";
+import { plans } from "@/lib/pricing-plans";
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
@@ -11,6 +12,8 @@ import { useCase } from "./case-state";
 import { sparkTags, type SparkTag as Tag } from "./cases";
 import { EASE, primary } from "./ui";
 import { useCalm } from "./use-calm";
+
+const FREE_SPANS = plans.find((p) => p.id === "free")!.spanLimit.toLocaleString("en-US");
 
 // The homepage hero: a big plain headline, thin streaks of light on the right with a spark
 // running up each one, and the real demo dashboard underneath. Each spark carries the name of a
@@ -201,6 +204,9 @@ export function Hero() {
           </Link>
           <CopyPromptButton label="Or copy the setup prompt" className="inline-flex min-h-11 items-center gap-2 px-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#eceae3]/75 underline decoration-[#eceae3]/30 underline-offset-4 transition-colors hover:text-[#eceae3] focus-visible:outline-2 focus-visible:outline-[#eceae3]" />
         </motion.div>
+        <motion.p {...fade(0.34)} className="mt-4 text-sm leading-6 text-[#eceae3]/75">
+          Free for {FREE_SPANS} spans a month. No card.
+        </motion.p>
       </div>
       <motion.div
         initial={calm ? false : { opacity: 0, y: 60 }}

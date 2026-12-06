@@ -5,7 +5,6 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { H3, LABEL } from "@/components/marketing/home/ui";
 import { MenuEdge, PageIcon } from "./page-icon";
-import { TrailScene } from "./trail-scene";
 
 export type MenuContent = {
   img: string;
@@ -17,14 +16,14 @@ const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:
 
 /**
  * One open menu, full width: its pages as a sheet of ruled boxes that flip to cream when pointed
- * at, the featured page as a picture card beside them, and the robot walking the homepage's night
- * path along the bottom. Nothing moves under the pointer, so every box is a steady target. A
- * yellow line closes the panel so it stands apart from the page under it.
+ * at, and the featured page as a picture card beside them. Nothing moves under the pointer, so
+ * every box is a steady target. A yellow line closes the panel so it stands apart from the page
+ * under it.
  */
 export function MenuPanel({ name, menu, onPick }: { name: string; menu: MenuContent; onPick: () => void }) {
   return (
     <div className="bg-[#090909] text-[#eceae3]">
-      <div className="mx-auto grid max-w-[1360px] grid-cols-[1fr_minmax(0,340px)] gap-8 px-10 pb-2 pt-8">
+      <div className="mx-auto grid max-w-[1360px] grid-cols-[1fr_minmax(0,340px)] gap-8 px-10 pb-8 pt-8">
         <ul className="grid grid-cols-3 border-l-2 border-t-2 border-[#eceae3]">
           {menu.links.map(([title, body, href], i) => (
             <li key={href} className="border-b-2 border-r-2 border-[#eceae3]">
@@ -52,7 +51,6 @@ export function MenuPanel({ name, menu, onPick }: { name: string; menu: MenuCont
           </span>
         </Link>
       </div>
-      <TrailScene loop className="h-[96px]" />
       <MenuEdge />
     </div>
   );

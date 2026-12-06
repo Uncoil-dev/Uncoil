@@ -185,6 +185,8 @@ class SpendGuard:
         self._receipt: Optional[Dict[str, Any]] = None
         self._remote_ok_at = 0.0
         self._timer: Optional[threading.Timer] = None
+        # Set when the run ends: background checks and the deadline timer must not stop a finished run.
+        self._closed = False
         with _lock:
             _active.add(self)
             held = _killed_everything or (_killed_agents.get(agent) if agent is not None else None)
@@ -197,6 +199,8 @@ class SpendGuard:
 
     def close(self) -> None:
         """The run has ended: it no longer receives kill switch calls."""
+        with self._lock:
+            self._closed = True
         with _lock:
             _active.discard(self)
         self._cancel_timer()
@@ -214,26 +218,26 @@ class SpendGuard:
         if not remote or self._receipt or self._timer:
             return
         self._remote_ok_at = _now_ms()
-        self._refresh()
+        self._refresh(first=True)
         if self._receipt:
             return
         self._schedule(remote)
 
     def _schedule(self, remote: RemoteKillSwitch) -> None:
         def tick():
-            if self._receipt or self._timer is None:
+            if self._receipt or self._closed:
                 return
             self._refresh()
             if not self._receipt:
                 self._schedule(remote)
         with self._lock:
-            if self._receipt:
+            if self._receipt or self._closed:
                 return
             self._timer = threading.Timer(remote.refresh_ms / 1000, tick)
             self._timer.daemon = True
             self._timer.start()
 
-    def _refresh(self) -> None:
+    def _refresh(self, first: bool = False) -> None:
         remote = self.policy.remote
         began = _now_ms()
         try:
@@ -242,10 +246,12 @@ class SpendGuard:
             if _now_ms() - began > remote.max_stale_ms:
                 raise TimeoutError(f"no answer within {remote.max_stale_ms:g} ms")
             self._remote_ok_at = _now_ms()
+            if self._closed:
+                return
             if answer and answer.get("halted"):
                 self.kill(answer.get("reason") or "Stopped by kill switch.", answer.get("scope"))
         except Exception as error:
-            if self._remote_ok_at == 0 or _now_ms() - self._remote_ok_at >= remote.max_stale_ms or self._timer is None:
+            if not self._closed and (first or _now_ms() - self._remote_ok_at >= remote.max_stale_ms):
                 self._stale_remote(error)
 
     def _stale_remote(self, cause: Any = None) -> None:
@@ -255,7 +261,7 @@ class SpendGuard:
     def enforce_deadline(self) -> None:
         """Stop a run that has gone past `max_duration_ms`, even in the middle of a step."""
         elapsed, limit = _now_ms() - self._started_at, self.policy.max_duration_ms
-        if limit is not None and elapsed >= limit and not self._receipt:
+        if limit is not None and elapsed >= limit and not self._receipt and not self._closed:
             self._trip("cost_cap", "max_duration_ms", "The run has used up its time limit.", threshold=limit, observed=elapsed)
 
     def checkpoint(self, state: Any) -> None:

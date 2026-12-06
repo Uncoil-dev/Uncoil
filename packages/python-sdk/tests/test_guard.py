@@ -362,3 +362,12 @@ class TestRemoteKillSwitch:
         guard.start()
         assert guard.stopped["scope"] == "project"
         guard.close()
+
+
+def test_a_check_that_answers_after_the_run_ended_does_not_stop_it():
+    calls = []
+    guard = SpendGuard(GuardPolicy(remote=RemoteKillSwitch(check=lambda: calls.append(1) or (guard.close() if len(calls) > 1 else None) or {"halted": len(calls) > 1}, refresh_ms=5)))
+    guard.start()
+    time.sleep(0.1)
+    assert guard.stopped is None
+    assert len(calls) == 2

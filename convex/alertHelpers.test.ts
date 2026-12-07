@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { budgetSlackPayload, runAlertSlackPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
+import { budgetSlackPayload, runAlertSlackPayload, runAlertTeamsPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
 import { describeBreach, metricAt, metricSeries } from "./alertMetrics.ts";
 
 type Run = Parameters<typeof metricAt>[0][number];
@@ -172,4 +172,45 @@ test("max_steps_per_run takes the largest run in the window and describes the br
   assert.equal(metricAt([], "max_steps_per_run", 60, AT), 0);
   const message = describeBreach({ name: "Long runs", metric: "max_steps_per_run", threshold: 100, windowMinutes: 60 }, 120);
   assert.match(message, /120 steps/);
+});
+
+test("metricSeries with a single point returns the current value instead of NaN times", () => {
+  const runs = [run({ status: "failed", startedAt: minutesAgo(1) })];
+  assert.deepEqual(metricSeries(runs, "failed_runs", 60, AT, undefined, 1), [1]);
+});
+
+test("metricAt handles window edges, future runs and unparsable times", () => {
+  const runs = [
+    run({ status: "failed", startedAt: minutesAgo(60) }),
+    run({ status: "failed", startedAt: minutesAgo(59) }),
+    run({ status: "failed", startedAt: minutesAgo(-5) }),
+    run({ status: "failed", startedAt: "not a date" }),
+  ];
+  assert.equal(metricAt(runs, "failed_runs", 60, AT), 1);
+});
+
+test("metricAt keeps cost sums and step maxima finite and handles a zero-run window", () => {
+  const runs = [run({ totalCostUsd: 0.1 }), run({ totalCostUsd: 0.2 }), run({ spanCount: Number.NaN }), run({ spanCount: 7 })];
+  assert.equal(metricAt(runs, "cost_usd", 60, AT), 0.3);
+  assert.equal(metricAt(runs, "max_steps_per_run", 60, AT), 7);
+  assert.equal(metricAt([], "slow_p95_seconds", 60, AT), 0);
+});
+
+test("describeBreach formats large costs and empty rule names", () => {
+  const base = { name: "", threshold: 1000000, windowMinutes: 1440 };
+  assert.equal(describeBreach({ ...base, metric: "cost_usd" }, 1234567.891), ": $1234567.89 spent in the last day (limit $1000000).");
+});
+
+test("slackPayload copes with an empty message", () => {
+  const payload = slackPayload({ ...info, message: "" });
+  assert.equal(payload.blocks[0].type, "section");
+  assert.match(payload.text, /^:rotating_light: Alert: .*\. $/);
+});
+
+test("runAlertTeamsPayload upper-cases the label and links to the trace", () => {
+  const card = runAlertTeamsPayload({ label: "failed run", message: "boom", runUrl: "https://example.com/r/1" });
+  assert.equal(card.title, "🚨 Uncoil alert: FAILED RUN");
+  assert.equal(card.summary, "Uncoil alert: failed run");
+  assert.equal(card.text, "boom");
+  assert.equal(card.potentialAction[0].targets[0].uri, "https://example.com/r/1");
 });

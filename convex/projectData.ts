@@ -45,9 +45,19 @@ const PROJECT_TABLES = {
 
 type ProjectTable = keyof typeof PROJECT_TABLES;
 const TABLE_NAMES = Object.keys(PROJECT_TABLES) as ProjectTable[];
-const EXPORT_TABLES = TABLE_NAMES.filter(
-  (name) => name !== "analyticsStatsCache" && name !== "runSpanCache",
-);
+const CACHE_TABLES: ProjectTable[] = ["analyticsStatsCache", "runSpanCache", "costCounters"];
+const EXPORT_TABLES = TABLE_NAMES.filter((name) => !CACHE_TABLES.includes(name));
+
+/** Webhook addresses often carry a token in the URL, so exports leave them out. */
+function withoutWebhooks(table: ProjectTable, row: Doc<ProjectTable>): Record<string, unknown> {
+  const safe: Record<string, unknown> = { ...row };
+  if (table === "alertRules") {
+    delete safe.slackUrl;
+    delete safe.webhookUrl;
+  }
+  if (table === "automations" && safe.actionType !== "github_dispatch") delete safe.destination;
+  return safe;
+}
 
 /** Which tables a data export contains, in order. */
 export const exportTables = query({
@@ -84,7 +94,7 @@ export const exportPage = query({
     if (!canAdminProject(project, identity)) throw new Error("Admin access required");
     if (!(EXPORT_TABLES as string[]).includes(table)) throw new Error("Unknown table");
     const result = await projectRows(ctx, table as ProjectTable, projectId).paginate({ numItems: 200, cursor });
-    return { rows: result.page as unknown[], isDone: result.isDone as boolean, cursor: result.continueCursor as string };
+    return { rows: result.page.map((row) => withoutWebhooks(table as ProjectTable, row)), isDone: result.isDone as boolean, cursor: result.continueCursor as string };
   },
 });
 

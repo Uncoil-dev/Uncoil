@@ -1,18 +1,20 @@
 import sys
 from typing import List, Optional
 
-from . import doctor, init_cmd, login, open_command, status, tail, topics
+from . import doctor, fix, init_cmd, login, open_command, status, tail, topics
 from .version import __version__
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """`uncoil --version` prints the SDK version; `uncoil topics` lists topics; `uncoil tail` streams new runs; `uncoil open` opens the dashboard; `uncoil status` shows the key, host and whether the host accepts it; `uncoil login` signs in with the browser; `uncoil doctor`, `uncoil` and `python -m uncoil` run the setup checker."""
+    """`uncoil --version` prints the SDK version; `uncoil topics` lists topics; `uncoil tail` streams new runs; `uncoil fix <run_id> "note"` saves a note on what fixed a failed run; `uncoil open` opens the dashboard; `uncoil status` shows the key, host and whether the host accepts it; `uncoil login` signs in with the browser; `uncoil doctor`, `uncoil` and `python -m uncoil` run the setup checker."""
     args = sys.argv[1:] if argv is None else list(argv)
     if args[:1] in (["--version"], ["-V"]):
         print(__version__)
         return 0
     if args[:1] == ["topics"]:
         return topics.main(args[1:])
+    if args[:1] == ["fix"]:
+        return fix.main(args[1:])
     if args[:1] == ["open"]:
         return open_command.main(args[1:])
     if args[:1] == ["status"]:

@@ -398,3 +398,58 @@ def test_readme_commands_match_the_cli():
     assert len(commands) >= 7
     assert commands - documented == set()
     assert documented - commands == set()
+
+
+@pytest.fixture
+def fix_server():
+    """A local stand-in for POST /api/v1/fixes: records bodies, 401 for a wrong key, 404 for an unknown run."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(body)
+            if self.headers.get("Authorization") != "Bearer uncoil_sk_live_xxxxxxxxxxxx":
+                code, reply = 401, {"error": "Invalid API key."}
+            elif body["runId"] == "missing":
+                code, reply = 404, {"error": "Run missing did not fail."}
+            else:
+                code, reply = 200, {"fingerprint": "fp_abc"}
+            data = json.dumps(reply).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}", seen
+    server.shutdown()
+
+
+def test_fix_saves_a_note_and_prints_the_confirmation(monkeypatch, capsys, fix_server):
+    host, seen = fix_server
+    code = run_module(monkeypatch, "fix", "run_1", "  raise the timeout  ", "--key", "uncoil_sk_live_xxxxxxxxxxxx", "--host", host)
+    assert code == 0
+    assert seen == [{"runId": "run_1", "note": "raise the timeout"}]
+    assert capsys.readouterr().out.strip() == "Saved. The next run that fails the same way will show this note. (failure fp_abc)"
+
+
+def test_fix_reports_rejected_key_unknown_run_and_bad_notes(monkeypatch, capsys, fix_server):
+    host, seen = fix_server
+    assert run_module(monkeypatch, "fix", "run_1", "x", "--key", "uncoil_sk_live_wrong", "--host", host) == 1
+    assert "rejected this API key" in capsys.readouterr().err
+    assert run_module(monkeypatch, "fix", "missing", "x", "--key", "uncoil_sk_live_xxxxxxxxxxxx", "--host", host) == 1
+    assert "Run missing did not fail." in capsys.readouterr().err
+    seen.clear()
+    assert run_module(monkeypatch, "fix", "run_1", "   ", "--key", "uncoil_sk_live_xxxxxxxxxxxx", "--host", host) == 1
+    assert run_module(monkeypatch, "fix", "run_1", "a" * 501, "--key", "uncoil_sk_live_xxxxxxxxxxxx", "--host", host) == 1
+    assert seen == []
+    assert "limit is 500" in capsys.readouterr().err

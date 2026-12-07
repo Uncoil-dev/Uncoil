@@ -188,10 +188,14 @@ class _InstantHttp:
 
 
 class _DeadHttp:
-    """A transport that hangs far longer than the test runs."""
+    """A transport that hangs until the test releases it."""
+
+    def __init__(self):
+        self.release = threading.Event()
 
     def post(self, *args, **kwargs):
-        threading.Event().wait(30)
+        self.release.wait(30)
+        raise ConnectionError("dead network")
 
 
 def _time_calls(fn, count):
@@ -224,9 +228,21 @@ def test_overhead_per_span_stays_under_budget():
 
 def test_dead_network_never_blocks_the_caller():
     client = UncoilClient(api_key="uncoil_sk_live_xxxxxxxxxxxx")
-    client._http = _DeadHttp()
+    dead = client._http = _DeadHttp()
+    client._report = lambda error: None
     wrapped = uncoil.observe(client=client)(lambda n: n * 2)
-    per_span = _time_calls(wrapped, 2_000) / 2_000
-    print(f"python dead-network: {per_span:.4f} ms/span")
-    assert wrapped(21) == 42
-    assert per_span < 2.5
+    try:
+        per_span = _time_calls(wrapped, 2_000) / 2_000
+        print(f"python dead-network: {per_span:.4f} ms/span")
+        assert wrapped(21) == 42
+        assert per_span < 2.5
+    finally:
+        # Free the sender and drop the queued spans so later tests that flush are not held up.
+        dead.release.set()
+        while not client._queue.empty():
+            try:
+                client._queue.get_nowait()
+                client._queue.task_done()
+            except Exception:
+                break
+        client.flush(timeout=5)

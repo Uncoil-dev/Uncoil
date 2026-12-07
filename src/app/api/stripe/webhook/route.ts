@@ -6,6 +6,13 @@ import type { Id } from "convex/_generated/dataModel";
 import { getStripe, planForPrice } from "@/lib/stripe";
 import { getDeploymentRegion } from "@/lib/regions";
 
+// The project this event refers to no longer exists, so a retry can never succeed.
+// Acknowledge it (200) so Stripe stops redelivering; real failures still throw and return 500.
+function skippedMissingProject(event: Stripe.Event) {
+  console.warn(JSON.stringify({ level: "warn", msg: "stripe webhook: billing project not found, event dropped", eventId: event.id, eventType: event.type }));
+  return NextResponse.json({ received: true, skipped: "project-not-found" });
+}
+
 export async function POST(request: Request) {
   if (!process.env.STRIPE_SECRET_KEY) return new NextResponse("Stripe is not configured", { status: 503 });
   const stripe = getStripe();
@@ -31,19 +38,22 @@ export async function POST(request: Request) {
     const session = event.data.object;
     // Pay-first checkout: no project exists yet. The welcome page claims it after sign-up.
     if (!session.client_reference_id) return NextResponse.json({ received: true, deferred: "guest" });
-    await client.mutation(api.billing.syncSubscription, {
+    const result = await client.mutation(api.billing.syncSubscription, {
       syncSecret,
+      ignoreMissing: true,
       projectId: session.client_reference_id as Id<"projects">,
       stripeCustomerId: String(session.customer),
       stripeSubscriptionId: session.subscription ? String(session.subscription) : undefined,
     });
+    if (result && !result.synced) return skippedMissingProject(event);
   }
   if (["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"].includes(event.type)) {
     const subscription = event.data.object as Stripe.Subscription;
     const item = subscription.items.data[0];
     if (subscription.metadata.guest === "1" && !subscription.metadata.projectId) return NextResponse.json({ received: true, deferred: "guest" });
-    await client.mutation(api.billing.syncSubscription, {
+    const result = await client.mutation(api.billing.syncSubscription, {
       syncSecret,
+      ignoreMissing: true,
       projectId: subscription.metadata.projectId as Id<"projects"> | undefined,
       stripeCustomerId: String(subscription.customer),
       stripeSubscriptionId: subscription.id,
@@ -53,6 +63,7 @@ export async function POST(request: Request) {
       currentPeriodEnd: item?.current_period_end ? item.current_period_end * 1000 : undefined,
       cancelAtPeriodEnd: subscription.cancel_at_period_end,
     });
+    if (result && !result.synced) return skippedMissingProject(event);
   }
   return NextResponse.json({ received: true });
 }

@@ -42,3 +42,11 @@ test("syncSubscription keeps the paid plan when the checkout event arrives after
   expect(project?.stripePriceId).toBe("price_pro");
   expect(project?.subscriptionCurrentPeriodEnd).toBe(1_800_000_000);
 });
+
+test("syncSubscription drops events for a missing project only when asked to", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const args = { syncSecret: "sync-secret-for-tests", stripeCustomerId: "cus_gone", stripeSubscriptionId: "sub_gone", status: "active" };
+  expect(await t.mutation(api.billing.syncSubscription, { ...args, ignoreMissing: true })).toEqual({ synced: false });
+  await expect(t.mutation(api.billing.syncSubscription, args)).rejects.toThrow("Billing project not found");
+});

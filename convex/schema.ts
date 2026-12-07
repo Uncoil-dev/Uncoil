@@ -185,6 +185,7 @@ export default defineSchema({
       v.literal("cost_usd"),
       v.literal("slow_p95_seconds"),
       v.literal("minutes_without_runs"),
+      v.literal("max_steps_per_run"),
     ),
     threshold: v.number(),
     windowMinutes: v.number(),
@@ -427,6 +428,15 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_projectId_and_period", ["projectId", "period"]),
+
+  guardHalts: defineTable({
+    projectId: v.id("projects"),
+    scope: v.union(v.literal("run"), v.literal("agent"), v.literal("project")),
+    target: v.string(), // run id, agent name, or "" for the whole project
+    reason: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_projectId_and_scope_and_target", ["projectId", "scope", "target"]),
 
   prompts: defineTable({
     projectId: v.id("projects"),

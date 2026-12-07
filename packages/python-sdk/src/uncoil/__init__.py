@@ -15,10 +15,14 @@ import threading
 import re
 import contextlib
 import contextvars
+import dataclasses
 import inspect
 from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from .release import resolve_release
+from .step_limit import StepLimitError, open_limit, close_limit, count_step
+from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
 from .version import __version__
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -32,7 +36,7 @@ except ImportError:
 
 import requests as _requests_fallback
 
-from .privacy import resolve_capture_content, strip_feedback_content, strip_span_content
+from .privacy import resolve_capture_content, resolve_enabled, strip_feedback_content, strip_span_content
 
 
 
@@ -343,7 +347,15 @@ def flush(timeout: Optional[float] = 10) -> bool:
     return all([live.flush(max(0.0, deadline - time.monotonic())) for live in list(_LIVE_CLIENTS)])
 
 
-atexit.register(flush, 2)
+def _flush_at_exit(timeout: float = 2) -> None:
+    """Flush only the clients that left flush_on_exit on, sharing one deadline."""
+    deadline = time.monotonic() + timeout
+    for live in list(_LIVE_CLIENTS):
+        if live.flush_on_exit:
+            live.flush(max(0.0, deadline - time.monotonic()))
+
+
+atexit.register(_flush_at_exit, 2)
 
 
 def _reset_clients_after_fork() -> None:
@@ -373,13 +385,17 @@ def load_uncoil_env(cwd: Optional[str] = None) -> None:
                 os.environ[match.group(1)] = value[1:-1] if re.match(r"^([\"']).*\1$", value) else re.sub(r"\s+#.*$", "", value)
 
 
-def _retry_after_seconds(response: Any) -> float:
-    """Seconds to wait before retrying, from the Retry-After header: default 1, capped at 5."""
+def _retry_after_seconds(response: Any, cap: float = 5.0) -> float:
+    """Seconds to wait before retrying, from the Retry-After header (a number or an HTTP date): default 1, at most ``cap``."""
+    raw = (getattr(response, "headers", None) or {}).get("Retry-After", 1)
     try:
-        value = float((getattr(response, "headers", None) or {}).get("Retry-After", 1))
+        value = float(raw)
     except (TypeError, ValueError):
-        value = 1.0
-    return min(max(value, 0.0), 5.0) if value == value else 1.0
+        try:
+            value = parsedate_to_datetime(str(raw)).timestamp() - time.time()
+        except (TypeError, ValueError, IndexError):
+            value = 1.0
+    return min(max(value, 0.0), cap) if value == value else 1.0
 
 
 class UncoilClient:
@@ -391,17 +407,22 @@ class UncoilClient:
         "us": "https://us.cloud.uncoil.dev",
     }
 
-    def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None):
+    def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None, enabled: Optional[bool] = None, metadata: Optional[Dict[str, Any]] = None, flush_on_exit: bool = True, debug: Optional[bool] = None):
         self.on_error = on_error
+        # When False, spans still queued at interpreter exit are left for the caller's own flush().
+        self.flush_on_exit = flush_on_exit
         self.capture_content = resolve_capture_content(capture_content)
         self._warned: set = set()
         if not api_key and not (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")):
             load_uncoil_env()
-        self.api_key = (api_key or (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")) or "").strip()
-        if not self.api_key:
+        enabled = resolve_enabled(enabled)
+        self.enabled = enabled
+        # A disabled client behaves like one without a key: every send path already returns early.
+        self.api_key = (api_key or (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")) or "").strip() if enabled else ""
+        if enabled and not self.api_key:
             # Without a key the client records nothing, so tracing never stops the app from running.
             self._report(UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", "Pass api_key=... to UncoilClient, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard."))
-        elif not re.match(r"^(uncoil|tracify)_sk_", self.api_key):
+        elif enabled and not re.match(r"^(uncoil|tracify)_sk_", self.api_key):
             stray = ' The value starts with a quote or "Bearer "; paste only the key itself.' if re.match(r"""^(["'`]|Bearer\s)""", self.api_key, re.I) else ""
             self._report(UncoilError("odd_key", "That API key does not look like an Uncoil key (they start with uncoil_sk_).", f"Copy the key again from the API keys page of your dashboard; make sure no other service's key was pasted by mistake.{stray}"))
         if not isinstance(sample_rate, (int, float)) or isinstance(sample_rate, bool) or not 0 <= sample_rate <= 1:
@@ -423,7 +444,7 @@ class UncoilClient:
         if not host_name:
             raise UncoilError("bad_host", f"The host {configured_host!r} is not a valid web address.", "Use a full address such as 'https://eu.cloud.uncoil.dev', or drop the host option and use region='eu' or 'us'.")
         parsed_host = urlsplit(self.host)
-        if parsed_host.scheme == "http" and (parsed_host.hostname or "") not in ("localhost", "127.0.0.1", "::1"):
+        if enabled and parsed_host.scheme == "http" and (parsed_host.hostname or "") not in ("localhost", "127.0.0.1", "::1"):
             # Leave out any user:password part so the warning never prints credentials.
             shown_host = f"http://{parsed_host.netloc.rpartition('@')[2]}"
             self._report(UncoilError("insecure_host", f"The host {shown_host!r} uses http, so your API key is sent unencrypted.", "Use an https:// address. Plain http is only safe for local development on localhost."))
@@ -437,9 +458,13 @@ class UncoilClient:
         self.session_id = session_id
         self.end_user_id = end_user_id
         self.tags = _normalize_tags(tags)
+        # Added to every span; metadata set on a span wins for the same key.
+        self.metadata: Dict[str, Any] = dict(metadata or {})
         # One line with a run link when a traced run fails; off by default in production.
         env = (environment or os.environ.get("UNCOIL_ENVIRONMENT") or "").strip().lower()
         self.failure_links = failure_links if failure_links is not None else env != "production"
+        # One stderr line per span sent, dropped or rejected; never prints span content or the API key.
+        self.debug = debug if debug is not None else (os.environ.get("UNCOIL_DEBUG") or "").strip().lower() in ("1", "true", "yes", "on")
         self.ingest_url = f"{self.host}/api/ingest"
         self.check_cost_url = f"{self.host}/api/orchestration/check-cost"
         self._http = httpx.Client(timeout=10) if _HAS_HTTPX else None
@@ -447,6 +472,7 @@ class UncoilClient:
         self._prompt_cache: Dict[str, Any] = {}
         self._queue: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
         self._sender: Optional[threading.Thread] = None
+        self._paused_until = 0.0  # monotonic time before which the sender holds back after a 429
         self._sender_lock = threading.Lock()
 
     @staticmethod
@@ -541,6 +567,13 @@ class UncoilClient:
             return False
         return sample_bucket(span.get("runId") or "") >= self.sample_rate
 
+    def _log(self, message: str):
+        if self.debug:
+            try:
+                print(f"Uncoil debug: {message}", file=sys.stderr)
+            except Exception:
+                pass
+
     def _send_span(self, span: Dict[str, Any]):
         """Hand the span to the background sender so tracing never waits on the network."""
         with self._sender_lock:
@@ -554,6 +587,7 @@ class UncoilClient:
                 return
             except queue.Full:
                 pass
+        self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: {self._queue.maxsize} spans already waiting")
         self._report(UncoilError("queue_full", "Too many spans are waiting to be sent to Uncoil, so new ones are dropped.", "Check your network and the host setting, or lower the volume with sample_rate."))
 
     def _send_queued(self):
@@ -588,6 +622,9 @@ class UncoilClient:
     def _post_span(self, span: Dict[str, Any]):
         """Send one span from the background sender; a 503 is retried once after Retry-After (default 1s, at most 5s)."""
         try:
+            wait = self._paused_until - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)  # runs on the sender thread, so the app is never held up
             headers = {
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json"
@@ -598,12 +635,16 @@ class UncoilClient:
                 else:
                     response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=2)
                 status = getattr(response, "status_code", 200)
+                self._log(f"ingest responded with status {status}")
                 if status == 503 and attempt == 0:
                     time.sleep(_retry_after_seconds(response))
                     continue
                 break
-            if status == 429 and self._report_plan_limit(response):
-                return
+            if status == 429:
+                if self._report_plan_limit(response):
+                    return
+                # Repeated 429s pause the key, so hold the next send until Retry-After has passed.
+                self._paused_until = time.monotonic() + _retry_after_seconds(response, 30.0)
             self._check_response(status, response)
         except Exception as e:
             self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", "Check your internet connection and the host setting. Your app keeps running; these spans are dropped."))
@@ -656,6 +697,8 @@ class UncoilClient:
                 self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this span was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
         if not content_ok:
             span = strip_span_content(span)
+        if self.metadata:
+            span["metadata"] = {**self.metadata, **(span.get("metadata") or {})}
         for key, value in _trace_fields.get().items():
             span.setdefault(key, value)
         span.setdefault("release", self.release or (os.environ.get("UNCOIL_RELEASE") or os.environ.get("TRACIFY_RELEASE")))
@@ -667,8 +710,27 @@ class UncoilClient:
         # Optional unset fields must be omitted: ingestion rejects JSON null for strings.
         span = {key: value for key, value in span.items() if value is not None}
         if self._sampled_out(span):
+            self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: run not kept by sampling (sample_rate {self.sample_rate})")
             return
+        self._log(f"sending span {span.get('toolName') or span.get('spanType')!r} to {self.ingest_url}")
         self._send_span(span)
+
+    def guard_halt(self, run_id: str, agent: Optional[str] = None) -> Dict[str, Any]:
+        """Whether the Spend Guard kill switch is on for this run, looked up run, then agent, then project.
+        Raises when the answer cannot be read, so a guarded run stops rather than running unchecked."""
+        if not self.enabled:
+            return {"halted": False}
+        if not self.api_key:
+            raise UncoilError("missing_key", "The kill switch needs an Uncoil API key.", "Set UNCOIL_API_KEY, or turn remote_kill_switch off.")
+        params = {"runId": run_id, **({"agent": agent} if agent else {})}
+        response = (self._http.get if self._http else _requests_fallback.get)(f"{self.host}/api/guard/halts", headers={"Authorization": f"Bearer {self.api_key}"}, params=params, timeout=5)
+        status = response.status_code
+        if status >= 400:
+            raise UncoilError("kill_switch_failed", f"The kill switch check failed ({status}).", "Check the API key and host.", status)
+        body = response.json()
+        if not isinstance(body, dict) or not isinstance(body.get("halted"), bool):
+            raise UncoilError("kill_switch_failed", "The kill switch answer was not readable.", "Check the host setting.")
+        return {"halted": body["halted"], "scope": body.get("scope"), "reason": body["reason"] if isinstance(body.get("reason"), str) else None}
 
     def get_prompt(self, name: str, environment: str = "production", cache_ttl_seconds: float = 60, fallback: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Resolve a deployed prompt, using a short-lived cache and stale/fallback recovery."""
@@ -987,32 +1049,119 @@ class Span:
 _FAILED_STEP = "_uncoil_failed_step"
 
 
+def _mark_failed_step(error: BaseException, name: str) -> None:
+    """The innermost step that raised tags the error, so the run's root can say where it failed."""
+    if not hasattr(error, _FAILED_STEP):
+        try:
+            setattr(error, _FAILED_STEP, name)
+        except Exception:
+            pass
+
+
+def _start_guard(policy: GuardPolicy, run_id: str, agent: str, root_span_id: str, client: UncoilClient) -> SpendGuard:
+    """Start a run's guard; when it trips, a `guard_stop` step with the receipt is added to the trace."""
+    remote = policy.remote_kill_switch
+    if remote:
+        options = remote if isinstance(remote, dict) else {}
+        policy = dataclasses.replace(policy, remote=RemoteKillSwitch(check=lambda: client.guard_halt(run_id, agent), **options))
+    original_on_stop = policy.on_stop
+
+    def on_stop(receipt: Dict[str, Any]) -> None:
+        # Saved state and error text are content, so they go in the output, which follows capture_content and redaction.
+        errors = [entry["error"] for entry in receipt["trail"] if entry.get("error")]
+        # The message can quote error text, so it stays out of metadata, which capture_content does not strip.
+        structured = {key: value for key, value in receipt.items() if key not in ("message", "checkpoint")}
+        structured["trail"] = [{key: value for key, value in entry.items() if key != "error"} for entry in receipt["trail"]]
+        client.ingest(
+            spanId=str(uuid.uuid4()), runId=run_id, parentSpanId=root_span_id, spanType="tool" if receipt.get("dryRun") else "error", toolName="guard_stop",
+            output={"message": receipt["message"], "checkpoint": receipt.get("checkpoint"), "errors": errors},
+            latencyMs=0, costUsd=0, createdAt=receipt["stoppedAt"],
+            metadata={"reason": "guard_stop", "primitive": receipt["primitive"], **({"dry_run": True} if receipt.get("dryRun") else {}), "guardReceipt": structured},
+            **({} if receipt.get("dryRun") else {"errorType": "GuardStopError", "errorMessage": receipt["message"]}),
+        )
+        if receipt.get("dryRun"):
+            print(f'Uncoil Spend Guard dry run: would have stopped "{agent}" ({receipt["reason"]}). {describe_stop(receipt)}', file=sys.stderr)
+        if original_on_stop: original_on_stop(receipt)
+
+    return SpendGuard(dataclasses.replace(policy, on_stop=on_stop), run_id, agent)
+
+
 @contextlib.contextmanager
 def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Dict[str, Any]] = None,
-         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, **fields: Any) -> Iterator[Any]:
+         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, max_steps: Optional[int] = None, guard: Union[None, str, GuardPolicy] = None, **fields: Any) -> Iterator[Any]:
     """
     Record one step of the agent. Steps opened inside it become its children, so the trace shows which step
     called which. `type` is what the step is: "agent", "llm", "tool", "retrieval" or "span".
 
         with uncoil.span("search-docs", type="tool", input=query) as step:
             step.set_output(search(query))
+
+    With `root`, `max_steps` caps how many steps the run may start (nested steps count), and `guard` (a GuardPolicy)
+    adds the Spend Guard (`guard="safe"` uses the default limits): cost cap, loop stop and kill switch checked before every step of the run.
     """
+    guard = resolve_guard(guard) if root else None
+    if not root:
+        try:
+            count_step()
+        except StepLimitError as limit_error:
+            # Record why the run stopped before the error unwinds, so the trace shows the cause.
+            _client(client).ingest(
+                spanId=str(uuid.uuid4()), spanType="error", toolName="loop_aborted", output=str(limit_error),
+                latencyMs=0, costUsd=0, createdAt=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                metadata={"reason": "loop_aborted", "maxSteps": limit_error.max_steps, "attemptedStep": name},
+                errorType="StepLimitError", errorMessage=str(limit_error),
+            )
+            raise
     current = Span(name, type, input, metadata)
     if fields: current.set(**fields)
     if not run_id and current_run_id() == "unknown":
         run_id = str(uuid.uuid4())
     run_token = _current_run.set(run_id) if run_id else None
+    # A root starts the run's guard; nested steps use the guard of the run they belong to.
+    guard_state = _start_guard(guard, current_run_id(), name, current.id, _client(client)) if root and guard else None if root else _current_guard.get()
+    guard_step = GuardStep(name, current.span_type, input)
+    reserved = 0.0
+    if guard_state and not root:
+        # The guard checks before the step runs; a stop raises here, so the step's own code never starts.
+        try:
+            reserved = guard_state.before_step(guard_step)
+        except GuardStopError as stop:
+            if run_token is not None: _current_run.reset(run_token)
+            _mark_failed_step(stop, name)
+            raise
+    guard_token = _current_guard.set(guard_state) if root else None
+    deadline = None
+    if guard_state and root and guard.max_duration_ms is not None:
+        deadline = threading.Timer(guard.max_duration_ms / 1000, guard_state.enforce_deadline)
+        deadline.daemon = True
+        deadline.start()
     client_token = _current_client.set(_client(client))
     trace_token = _current_trace.set(name if root else _current_trace.get())
     span_token = _current_span.set(current.id)
+    limit_token = open_limit(max_steps) if root else None
     started = time.time()
     error: Optional[BaseException] = None
     try:
+        # A run whose agent was killed earlier refuses to start until someone resumes that agent.
+        if guard_state and root:
+            guard_state.start()
+            if guard_state.stopped: raise GuardStopError(guard_state.stopped)
         yield current
+        if guard_state and not root:
+            guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "output": current.output}, reserved)
+        # A run stopped during its last step, or in a step that ignored the stop, still ends as stopped.
+        if guard_state and root and guard_state.stopped: raise GuardStopError(guard_state.stopped)
     except BaseException as exc:
         # A Ctrl-C or an early-closed generator ends the step; it is not a failure of the code inside it.
         if not isinstance(exc, (GeneratorExit, KeyboardInterrupt)):
             error = exc
+        if guard_state and not root:
+            guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "error": exc}, reserved)
+        # A failure caused by the guard surfaces as GuardStopError, so callers always get the receipt.
+        if guard_state and root and guard_state.stopped and not isinstance(exc, (GuardStopError, GeneratorExit, KeyboardInterrupt)):
+            error = GuardStopError(guard_state.stopped)
+            error.__cause__ = exc
+            raise error
         raise
     finally:
         _current_span.reset(span_token)
@@ -1032,15 +1181,19 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             payload["errorMessage"] = _payload(str(error))
             if root:
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)
-            elif not hasattr(error, _FAILED_STEP):
-                # The innermost step that raised tags the error, so the run's root can say where it failed.
-                try:
-                    setattr(error, _FAILED_STEP, name)
-                except Exception:
-                    pass
+            else:
+                _mark_failed_step(error, name)
         try:
             _client(client).ingest(**payload)
         finally:
+            if deadline is not None:
+                deadline.cancel()
+            if guard_state and root:
+                guard_state.close()
+            if guard_token is not None:
+                _current_guard.reset(guard_token)
+            if limit_token is not None:
+                close_limit(limit_token)
             if run_token is not None:
                 _current_run.reset(run_token)
             _current_client.reset(client_token)
@@ -1123,7 +1276,7 @@ def _normalize_tags(tags: Any) -> List[str]:
     raise UncoilError("bad_tags", f"tags must be a list of strings, but got {tags!r}.", 'Use tags=["prod", "support-bot"].')
 
 
-def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None) -> Callable[[_F], _F]:
+def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None, max_steps: Optional[int] = None, guard: Union[None, str, GuardPolicy] = None) -> Callable[[_F], _F]:
     """
     Decorator to wrap an agent's main entry point. Each call is one trace: a new run id, and a root step that
     every step recorded inside it hangs from. The root is sent as run_end (or error) when the call returns.
@@ -1149,7 +1302,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 run_id = str(uuid.uuid4())
                 _last_run.set(run_id)
                 items: List[Any] = []
-                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
+                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
                     async for item in func(*args, **kwargs):
                         items.append(item)
                         yield item
@@ -1163,7 +1316,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 _last_run.set(run_id)
                 fields_token = _trace_fields.set(trace_fields)
                 try:
-                    with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
+                    with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
                         result = await func(*args, **kwargs)
                         step.set_output(result)
                         return result
@@ -1179,7 +1332,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             _last_run.set(run_id)
             fields_token = _trace_fields.set(trace_fields)
             try:
-                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True) as step:
+                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
                     result = func(*args, **kwargs)
                     step.set_output(result)
                     return result
@@ -1234,6 +1387,7 @@ def tool_call(tool_name: str, input_data: Any, output_data: Any, latency_ms: int
     )
 
 from .integrations import wrap_openai, wrap_anthropic
+from .google_genai import wrap_google_genai
 from .tools import trace_tools
 
 def langgraph_callback(**options: Any) -> Any:
@@ -1244,4 +1398,13 @@ def smolagents_callback(**options: Any) -> Any:
     """Create a smolagents step callback; install uncoil-sdk[smolagents] first."""
     from .smolagents import UncoilStepCallback
     return UncoilStepCallback(**options)
+
+def claude_agent_tracer(**options: Any) -> Any:
+    """Create a Claude Agent SDK tracer; install uncoil-sdk[claude-agent] first."""
+    from .claude_agent import UncoilClaudeAgent
+    return UncoilClaudeAgent(**options)
+def openai_agents_processor(**options: Any) -> Any:
+    """Create an OpenAI Agents SDK tracing processor; install uncoil-sdk[openai-agents] first."""
+    from .openai_agents import UncoilTracingProcessor
+    return UncoilTracingProcessor(**options)
 from .auto import init, uninit

@@ -29,7 +29,7 @@ export function HeaderAction({ href, children, kind = "primary" }: { href: strin
 
 /** Small mono label above a section headline. */
 export function Eyebrow({ children, dark = true }: { children: ReactNode; dark?: boolean }) {
-  return <p className={`font-mono text-[10px] uppercase tracking-[0.18em] ${dark ? "text-white/50" : "text-black/50"}`}>{children}</p>;
+  return <p className={`font-mono text-[10px] uppercase tracking-[0.18em] ${dark ? "text-white/70" : "text-black/70"}`}>{children}</p>;
 }
 
 export function SectionTitle({ children }: { children: ReactNode }) {

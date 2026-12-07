@@ -4,6 +4,7 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { compilePrompt, MAX_PLAYGROUND_MODELS } from "@/lib/prompt-utils";
 import { readJson } from "@/lib/safe-json";
 import { buildOpenAiBody, DEFAULT_OPENAI_MODEL, friendlyOpenAiError } from "@/lib/openai-chat";
+import { anthropicUsage, openAiUsage, traceOperation, tracedProviderCall, type ProviderOutcome } from "@/lib/llm-trace";
 
 type PlaygroundBody = { projectId?: string; prompt?: string; variables?: Record<string, unknown>; model?: string; models?: string[]; temperature?: number };
 export type PlaygroundResult = { model: string; output: string; latencyMs: number; inputTokens?: number; outputTokens?: number; error?: string };
@@ -46,18 +47,22 @@ export async function GET(request: NextRequest) {
   return Response.json({ providers: configured() });
 }
 
-async function runOpenAi(model: string, text: string, temperature: number, signal: AbortSignal): Promise<Omit<PlaygroundResult, "model" | "latencyMs">> {
+type RunOutcome = ProviderOutcome<Omit<PlaygroundResult, "model" | "latencyMs">>;
+
+async function runOpenAi(model: string, text: string, temperature: number, signal: AbortSignal): Promise<RunOutcome> {
   const response = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST", signal, headers: { "content-type": "application/json", authorization: "Bearer " + process.env.OPENAI_API_KEY }, body: JSON.stringify(buildOpenAiBody(model, [{ role: "user", content: text }], { temperature, maxOutputTokens: 2048 })) });
   const data = await readJson<{ choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } }>(response);
-  if (!response.ok) return { output: "", error: friendlyOpenAiError(response.status, data.error?.message) };
-  return { output: data.choices?.[0]?.message?.content ?? "", inputTokens: data.usage?.prompt_tokens, outputTokens: data.usage?.completion_tokens };
+  const usage = openAiUsage(data);
+  if (!response.ok) return { value: { output: "", error: friendlyOpenAiError(response.status, data.error?.message) }, usage, status: response.status, failure: `http_${response.status}` };
+  return { value: { output: data.choices?.[0]?.message?.content ?? "", inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }, usage, status: response.status };
 }
 
-async function runAnthropic(model: string, text: string, temperature: number, signal: AbortSignal): Promise<Omit<PlaygroundResult, "model" | "latencyMs">> {
+async function runAnthropic(model: string, text: string, temperature: number, signal: AbortSignal): Promise<RunOutcome> {
   const response = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal, headers: { "content-type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY ?? "", "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model, max_tokens: 2048, temperature: Math.min(temperature, 1), messages: [{ role: "user", content: text }] }) });
   const data = await readJson<{ content?: Array<{ type: string; text?: string }>; usage?: { input_tokens?: number; output_tokens?: number }; error?: { message?: string } }>(response);
-  if (!response.ok) return { output: "", error: data.error?.message || "The model provider rejected the request." };
-  return { output: (data.content ?? []).filter((part) => part.type === "text").map((part) => part.text ?? "").join(""), inputTokens: data.usage?.input_tokens, outputTokens: data.usage?.output_tokens };
+  const usage = anthropicUsage(data);
+  if (!response.ok) return { value: { output: "", error: data.error?.message || "The model provider rejected the request." }, usage, status: response.status, failure: `http_${response.status}` };
+  return { value: { output: (data.content ?? []).filter((part) => part.type === "text").map((part) => part.text ?? "").join(""), inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }, usage, status: response.status };
 }
 
 export async function POST(request: NextRequest) {
@@ -86,18 +91,19 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: `The ${PROVIDER_NAMES[provider]} connection is not set up on this server yet, so ${missingProvider} cannot run.`, code: "provider_not_configured", providers: keys }, { status: 503 });
   }
 
-  const results: PlaygroundResult[] = await Promise.all(models.map(async (model) => {
+  const results: PlaygroundResult[] = await traceOperation("Playground", () => Promise.all(models.map(async (model) => {
     const startedAt = Date.now();
     const signal = AbortSignal.timeout(TIMEOUT_MS);
     try {
       const provider = providerFor(model);
       const run = provider === "anthropic" ? runAnthropic : runOpenAi;
-      return { model, latencyMs: Date.now() - startedAt, ...(await run(model, compiled.text, temperature, signal)) };
+      const result = await tracedProviderCall({ provider, model, operation: "Playground" }, () => run(model, compiled.text, temperature, signal));
+      return { model, latencyMs: Date.now() - startedAt, ...result };
     } catch (error) {
       const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
       return { model, output: "", latencyMs: Date.now() - startedAt, error: timedOut ? "The model took longer than a minute to answer." : "The model provider could not be reached." };
     }
-  }));
+  })), { models: models.length });
   const first = results[0];
   return Response.json({ output: first?.output ?? "", model: first?.model, latencyMs: first?.latencyMs ?? 0, results, compiled: compiled.text });
 }

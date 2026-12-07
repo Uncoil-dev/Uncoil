@@ -14,6 +14,7 @@ const metricValidator = v.union(
   v.literal("cost_usd"),
   v.literal("slow_p95_seconds"),
   v.literal("minutes_without_runs"),
+  v.literal("max_steps_per_run"),
 );
 
 const SITE = siteBase(process.env.SITE_URL);
@@ -276,9 +277,13 @@ export const remove = mutation({
   },
 });
 
+/** One page of enabled rule ids; the scheduled check keeps asking until the last page so no rule is skipped. */
 export const enabledRuleIds = internalQuery({
-  args: {},
-  handler: async (ctx) => (await ctx.db.query("alertRules").withIndex("by_enabled", (q) => q.eq("enabled", true)).take(500)).map((rule) => rule._id),
+  args: { cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db.query("alertRules").withIndex("by_enabled", (q) => q.eq("enabled", true)).paginate({ cursor, numItems: 200 });
+    return { ids: page.page.map((rule) => rule._id), nextCursor: page.isDone ? null : page.continueCursor };
+  },
 });
 
 /** Checks one rule. Opens an alert when it first goes over its limit and closes it when it recovers. */
@@ -359,7 +364,13 @@ async function sendToDestinations(ctx: { runMutation: (ref: typeof internal.aler
 export const checkAll = internalAction({
   args: {},
   handler: async (ctx) => {
-    const ids: Id<"alertRules">[] = await ctx.runQuery(internal.alertRules.enabledRuleIds, {});
+    const ids: Id<"alertRules">[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { ids: Id<"alertRules">[]; nextCursor: string | null } = await ctx.runQuery(internal.alertRules.enabledRuleIds, { cursor });
+      ids.push(...page.ids);
+      cursor = page.nextCursor;
+    } while (cursor !== null);
     for (const ruleId of ids) {
       try {
         const result = await ctx.runMutation(internal.alertRules.evaluate, { ruleId });

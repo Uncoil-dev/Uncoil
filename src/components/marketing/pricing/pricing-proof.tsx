@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { appHref } from "@/lib/app-links";
 
@@ -32,6 +32,16 @@ type DemoProps = { tabs?: readonly DemoTab[]; eyebrow?: string; heading?: string
 /** The real dashboard on the sample project, framed in a browser window the visitor can click around. */
 export function LiveDemo({ tabs = DEMO_TABS, eyebrow = "See it work", heading = "Click around the real thing.", note = "This is the actual dashboard on a sample support agent. Nothing to sign up for." }: DemoProps) {
   const [tab, setTab] = useState(0);
+  const [active, setActive] = useState(false);
+  const frame = useRef<HTMLDivElement>(null);
+  // Lock the demo again once it scrolls out of view, so it never traps scrolling later on.
+  useEffect(() => {
+    const el = frame.current;
+    if (!active || !el) return;
+    const io = new IntersectionObserver(([e]) => { if (!e.isIntersecting) setActive(false); });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [active]);
   const src = appHref(tabs[tab][1]);
   return (
     <section className="bg-[#090909] py-16 text-[#eceae3] md:py-24" aria-labelledby="live-demo">
@@ -52,16 +62,24 @@ export function LiveDemo({ tabs = DEMO_TABS, eyebrow = "See it work", heading = 
                 </button>
               ))}
             </div>
+            {active ? (
+              <button type="button" onClick={() => setActive(false)} className={`ml-auto min-h-10 px-2 hover:text-[#f4d44d] ${LABEL} ${ring}`}>
+                Done
+              </button>
+            ) : null}
             <a href={src} className={`inline-flex min-h-10 items-center gap-2 px-2 hover:text-[#f4d44d] ${LABEL} ${ring}`}>
               Open full screen <ArrowRight className="size-3.5" aria-hidden="true" />
             </a>
           </div>
-          <div className="relative">
-            {/* A framed page swallows every swipe on touch screens, so there the demo is view-only and a tap opens it full screen. */}
-            <iframe key={src} src={src} title="Uncoil live demo dashboard" loading="lazy" className="block h-[640px] w-full bg-[#090909] pointer-coarse:pointer-events-none md:h-[760px]" />
-            <a href={src} className={`absolute inset-0 hidden items-center justify-center bg-[#090909]/40 pointer-coarse:flex ${ring}`}>
-              <span className={`inline-flex min-h-10 items-center bg-[#f4d44d] px-4 text-[#090909] ${LABEL}`}>Tap to open the live demo</span>
-            </a>
+          {/* A framed page swallows scrolling, so the demo stays locked until the visitor unlocks it in place.
+              It locks again on Done, when a mouse leaves it, or when it scrolls out of view. */}
+          <div ref={frame} className="relative" onMouseLeave={() => setActive(false)}>
+            <iframe key={src} src={src} title="Uncoil live demo dashboard" loading="lazy" tabIndex={active ? 0 : -1} className={`block h-[640px] w-full bg-[#090909] md:h-[760px] ${active ? "" : "pointer-events-none"}`} />
+            {active ? null : (
+              <button type="button" onClick={() => setActive(true)} className={`absolute inset-0 flex cursor-pointer items-center justify-center bg-[#090909]/30 hover:bg-[#090909]/10 ${ring}`}>
+                <span className={`inline-flex min-h-10 items-center bg-[#f4d44d] px-4 text-[#090909] ${LABEL}`}>Unlock the live demo</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

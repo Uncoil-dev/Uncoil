@@ -117,7 +117,7 @@ export const en: Copy = {
     compareLede: "Plain limits, no fine print. Need more than Team? Enterprise is custom.",
     compareGroups: [
       { title: "Limits you can count on", rows: [
-        ["Spans per month", "10,000", "500,000", "2,000,000", "One span is one step your agent takes. Counts reset at the start of each UTC month."],
+        ["Spans per month", "10,000", "200,000", "1,000,000", "One span is one step your agent takes. Counts reset at the start of each UTC month."],
         ["Spans per day", "2,000", "No daily cap", "No daily cap", "On Free, one runaway loop cannot burn the whole month in a day."],
         ["At the monthly limit", "New data stops until next month", "10% buffer, then stops", "10% buffer, then stops", "You are never billed extra. Data already saved stays."],
         ["Requests per minute", "300", "6,000", "6,000", "Per project."],
@@ -125,7 +125,7 @@ export const en: Copy = {
       ] },
       { title: "People and data", rows: [
         ["Projects", "2", "3", "Unlimited", "On Free this is per account. A paid plan covers the one project you pick."],
-        ["Members", "1", "5", "20", ""],
+        ["Members", "1", "3", "10", ""],
         ["Retention", "7 days", "30 days", "90 days", "How long traces are kept."]
       ] },
       { title: "What you can do", rows: [
@@ -133,6 +133,7 @@ export const en: Copy = {
         ["SDKs, OpenTelemetry, HTTP", "Included", "Included", "Included", ""],
         ["Cost analytics", "Basic", "Full", "Full", ""],
         ["Evaluations + datasets", "—", "Included", "Included", ""],
+        ["Remote kill switch", "—", "Included", "Included", "Stop a run, an agent or a whole project from outside your code. Cost caps and loop stops in the SDK work on every plan."],
         ["Prompt versions", "—", "Included", "Included", ""],
         ["Alerts (email + Slack)", "—", "Included", "Included", "Alerts stay off on Free."],
         ["Ask AI", "Ready-made questions", "Any question", "Any question", ""],

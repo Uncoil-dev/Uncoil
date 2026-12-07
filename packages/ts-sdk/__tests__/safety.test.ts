@@ -608,3 +608,24 @@ describe("UNCOIL_DISABLED", () => {
     expect(sent.length).toBeGreaterThan(0);
   });
 });
+
+describe("shared client with a bad setup", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it.each([
+    ["an invalid host", { UNCOIL_HOST: "not a url", UNCOIL_API_KEY: KEY }],
+    ["a key from the other region", { UNCOIL_REGION: "us", UNCOIL_API_KEY: KEY }],
+    ["an unknown region", { UNCOIL_REGION: "mars", UNCOIL_API_KEY: KEY }],
+  ])("keeps the app running and warns once for %s", async (_name, env) => {
+    vi.resetModules();
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockFetch();
+    const sdk = await import("../src/index");
+    expect(await sdk.span("a", () => 1)).toBe(1);
+    expect(await sdk.span("b", () => 2)).toBe(2);
+    await flush();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).not.toContain(KEY);
+    expect(sent).toEqual([]);
+  });
+});

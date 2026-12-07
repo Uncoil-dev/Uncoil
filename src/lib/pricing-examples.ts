@@ -6,7 +6,7 @@ import { planRetentionDays } from "./retention.ts";
 const EXAMPLE_USAGE = [
   { label: "Side project", what: "a hobby agent answering a few hundred questions", runs: 400, steps: 8 },
   { label: "Small product", what: "a support bot with real customers", runs: 25_000, steps: 8 },
-  { label: "Busy agent", what: "an agent running all day in production", runs: 100_000, steps: 14 },
+  { label: "Busy agent", what: "an agent running all day in production", runs: 60_000, steps: 14 },
 ] as const;
 
 export type ExampleBill = { label: string; what: string; runs: number; steps: number; spans: number; plan: Plan; monthly: number; annual: number };

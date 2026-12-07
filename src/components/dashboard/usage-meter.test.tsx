@@ -14,7 +14,7 @@ describe("UsageMeterView remaining spans", () => {
   });
 
   it("uses the singular when one buffer span is left", () => {
-    const html = render(549_999, "pro");
+    const html = render(219_999, "pro");
     expect(html).toContain("another 1 span,");
   });
 

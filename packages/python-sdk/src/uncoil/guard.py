@@ -1,0 +1,387 @@
+"""Spend Guard: hard limits enforced in code around every step of an agent run. Checks run before a step
+starts and raise a GuardStopError, so the model never gets a say. Once a run is stopped it stays stopped."""
+import contextvars
+import json
+import math
+import re
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional, Union
+
+TRAIL_SIZE = 10
+MAX_PERIOD = 4
+
+
+@dataclass
+class GuardStep:
+    name: str
+    type: str
+    input: Any = None
+
+
+@dataclass
+class RemoteKillSwitch:
+    """A kill switch held outside this process, refreshed in the background."""
+    # Asks whether this run is halted: returns {"halted": bool, "scope": ..., "reason": ...}. Raising counts as a failed check.
+    check: Callable[[], Dict[str, Any]]
+    refresh_ms: float = 2000  # how often to ask
+    max_stale_ms: float = 10000  # stop the run when no check has succeeded for this long (fail closed)
+
+
+@dataclass
+class GuardPolicy:
+    max_cost_usd: Optional[float] = None  # hard ceiling on dollars spent by one run
+    max_tokens: Optional[int] = None  # hard ceiling on input plus output tokens
+    max_steps: Optional[int] = None  # hard ceiling on guarded steps (model calls, tool calls, nested steps)
+    max_duration_ms: Optional[float] = None  # hard ceiling on wall-clock time
+    # Cost reserved for a step before it runs. Defaults to the most expensive model call so far for type "llm", else 0.
+    estimate_cost_usd: Optional[Callable[[GuardStep], float]] = None
+    # None or a dict (max_repeats, window) keeps loop stop on; False turns it off.
+    loop: Union[None, bool, Dict[str, int]] = None
+    on_stop: Optional[Callable[[Dict[str, Any]], None]] = None  # called once when the guard stops the run
+    # With trace_agent or a root span: obey the run, agent and project kill switch on your Uncoil project.
+    remote_kill_switch: Union[bool, Dict[str, float]] = False
+    remote: Optional[RemoteKillSwitch] = None
+
+
+class GuardStopError(Exception):
+    code = "guard_stopped"
+
+    def __init__(self, receipt: Dict[str, Any]):
+        super().__init__(f"Uncoil guard stopped the run ({receipt['primitive']}): {receipt['message']}")
+        self.receipt = receipt
+
+
+def _hash(text: str) -> str:
+    """FNV-1a over UTF-16 code units, so it matches the TypeScript SDK for the same text."""
+    h = 0x811C9DC5
+    data = text.encode("utf-16-le", "surrogatepass")
+    for i in range(0, len(data), 2):
+        h = ((h ^ (data[i] | data[i + 1] << 8)) * 0x01000193) & 0xFFFFFFFF
+    return f"{h:08x}"
+
+
+def _plain(value: Any) -> Any:
+    """Whole floats print as integers (as JSON.stringify does) and non-JSON values fall back to str."""
+    if isinstance(value, float) and math.isfinite(value) and value == int(value):
+        return int(value)
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return value
+
+
+def _stable(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    try:
+        return json.dumps(_plain(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    except Exception:
+        return str(value)
+
+
+_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}t[0-9:.]+z?")
+_HEX = re.compile(r"\b[0-9a-f]{16,}\b", re.ASCII)
+_NUM = re.compile(r"[0-9]{6,}")
+
+
+def fingerprint(value: Any) -> str:
+    """Fingerprint text so near-identical repeats match: ids, timestamps and long numbers do not count as progress."""
+    raw = _stable(value) if value is not None else ""
+    # Cap at 4000 UTF-16 units like the TypeScript SDK.
+    raw = raw.encode("utf-16-le", "surrogatepass")[:8000].decode("utf-16-le", "surrogatepass")
+    text = raw.lower()
+    text = _ID.sub("<id>", text)
+    text = _TIME.sub("<time>", text)
+    text = _HEX.sub("<hex>", text)
+    text = _NUM.sub("<n>", text)
+    return _hash(re.sub(r"\s+", " ", text).strip())
+
+
+def _error_text(error: Any) -> str:
+    return f"{type(error).__name__}: {error}" if isinstance(error, BaseException) else str(error)
+
+
+def _now_ms() -> float:
+    return time.time() * 1000
+
+
+# Guards of runs in progress in this process, and the agents that stay stopped until someone resumes them.
+_lock = threading.RLock()
+_active: "set[SpendGuard]" = set()
+_killed_agents: Dict[str, str] = {}
+_killed_everything: Optional[str] = None
+_current: "contextvars.ContextVar[Optional[SpendGuard]]" = contextvars.ContextVar("uncoil_guard", default=None)
+
+
+def current_guard() -> Optional["SpendGuard"]:
+    """The Spend Guard of the run in progress, if it has one: use it to `checkpoint(state)` or watch `stopped_event`."""
+    return _current.get()
+
+
+def kill_run(run_id: str, reason: str = "Run stopped by kill switch.") -> bool:
+    """Stop one run in progress now. Returns False when no run with that id is in progress in this process."""
+    with _lock:
+        found = [g for g in _active if g.run_id == run_id]
+    for guard in found:
+        guard.kill(reason)
+    return bool(found)
+
+
+def kill_agent(agent: str, reason: Optional[str] = None) -> None:
+    """Stop every run of this agent now, and refuse new runs of it until `resume_agent` is called."""
+    reason = reason or f'Agent "{agent}" stopped by kill switch.'
+    with _lock:
+        _killed_agents[agent] = reason
+        found = [g for g in _active if g.agent == agent]
+    for guard in found:
+        guard.kill(reason)
+
+
+def kill_all(reason: str = "All agents stopped by kill switch.") -> None:
+    """Stop every guarded run in this process, and refuse new ones until `resume_all` is called."""
+    global _killed_everything
+    with _lock:
+        _killed_everything = reason
+        found = list(_active)
+    for guard in found:
+        guard.kill(reason)
+
+
+def resume_agent(agent: str) -> None:
+    """Let new runs of a killed agent start again. Runs that were stopped stay stopped."""
+    with _lock:
+        _killed_agents.pop(agent, None)
+
+
+def resume_all() -> None:
+    """Undo `kill_all` and every `kill_agent`, so new runs can start."""
+    global _killed_everything
+    with _lock:
+        _killed_everything = None
+        _killed_agents.clear()
+
+
+class SpendGuard:
+    def __init__(self, policy: Optional[GuardPolicy] = None, run_id: Optional[str] = None, agent: Optional[str] = None):
+        self.policy = policy or GuardPolicy()
+        self.run_id = run_id
+        self.agent = agent
+        self.stopped_event = threading.Event()  # set when the guard stops the run, so in-flight work can watch it
+        self._lock = threading.RLock()
+        self._started_at = _now_ms()
+        self._cost = 0.0
+        self._reserved = 0.0
+        self._max_step_cost = 0.0
+        self._tokens = 0
+        self._steps = 0
+        self._trail: List[Dict[str, Any]] = []
+        self._window: List[Dict[str, Any]] = []
+        self._checkpoint: Any = None
+        self._receipt: Optional[Dict[str, Any]] = None
+        self._remote_ok_at = 0.0
+        self._timer: Optional[threading.Timer] = None
+        # Set when the run ends: background checks and the deadline timer must not stop a finished run.
+        self._closed = False
+        with _lock:
+            _active.add(self)
+            held = _killed_everything or (_killed_agents.get(agent) if agent is not None else None)
+        if held:
+            self.kill(held)
+
+    @property
+    def stopped(self) -> Optional[Dict[str, Any]]:
+        return self._receipt
+
+    def close(self) -> None:
+        """The run has ended: it no longer receives kill switch calls."""
+        with self._lock:
+            self._closed = True
+        with _lock:
+            _active.discard(self)
+        self._cancel_timer()
+
+    def _cancel_timer(self) -> None:
+        with self._lock:
+            timer, self._timer = self._timer, None
+        if timer:
+            timer.cancel()
+
+    def start(self) -> None:
+        """Ask the remote kill switch once before the run starts, then keep asking in the background. A failed
+        first check stops the run; later failures stop it once no check has succeeded for `max_stale_ms`."""
+        remote = self.policy.remote
+        if not remote or self._receipt or self._timer:
+            return
+        self._remote_ok_at = _now_ms()
+        self._refresh(first=True)
+        if self._receipt:
+            return
+        self._schedule(remote)
+
+    def _schedule(self, remote: RemoteKillSwitch) -> None:
+        def tick():
+            if self._receipt or self._closed:
+                return
+            self._refresh()
+            if not self._receipt:
+                self._schedule(remote)
+        with self._lock:
+            if self._receipt or self._closed:
+                return
+            self._timer = threading.Timer(remote.refresh_ms / 1000, tick)
+            self._timer.daemon = True
+            self._timer.start()
+
+    def _refresh(self, first: bool = False) -> None:
+        remote = self.policy.remote
+        began = _now_ms()
+        try:
+            answer = remote.check()
+            # A reply slower than max_stale_ms counts as a failed check.
+            if _now_ms() - began > remote.max_stale_ms:
+                raise TimeoutError(f"no answer within {remote.max_stale_ms:g} ms")
+            self._remote_ok_at = _now_ms()
+            if self._closed:
+                return
+            if answer and answer.get("halted"):
+                self.kill(answer.get("reason") or "Stopped by kill switch.", answer.get("scope"))
+        except Exception as error:
+            if not self._closed and (first or _now_ms() - self._remote_ok_at >= remote.max_stale_ms):
+                self._stale_remote(error)
+
+    def _stale_remote(self, cause: Any = None) -> None:
+        detail = "" if cause is None else f": {_error_text(cause)}"
+        self._trip("kill_switch", "check_failed", f"The kill switch could not be checked, so the run was stopped to be safe{detail}", failed_closed=True)
+
+    def enforce_deadline(self) -> None:
+        """Stop a run that has gone past `max_duration_ms`, even in the middle of a step."""
+        elapsed, limit = _now_ms() - self._started_at, self.policy.max_duration_ms
+        if limit is not None and elapsed >= limit and not self._receipt and not self._closed:
+            self._trip("cost_cap", "max_duration_ms", "The run has used up its time limit.", threshold=limit, observed=elapsed)
+
+    def checkpoint(self, state: Any) -> None:
+        """Save the latest state worth keeping; it is attached to the receipt if the run is stopped."""
+        self._checkpoint = state
+
+    def kill(self, reason: str = "Stopped by kill switch.", scope: Optional[str] = "process") -> GuardStopError:
+        """Stop the run now. Later steps are refused and `stopped_event` is set."""
+        return self._trip("kill_switch", "killed", reason, scope=scope or "process")
+
+    def before_step(self, step: GuardStep) -> float:
+        """Check a step before it runs. Raises GuardStopError when any limit is reached; returns the cost reserved
+        for the step, which `after_step` releases. A check that raises stops the run (fail closed)."""
+        with self._lock:
+            if self._receipt:
+                raise GuardStopError(self._receipt)
+            primitive = "kill_switch"
+            try:
+                remote = self.policy.remote
+                if remote and self._timer and _now_ms() - self._remote_ok_at >= remote.max_stale_ms:
+                    self._stale_remote()
+                if self._receipt:
+                    raise GuardStopError(self._receipt)
+                primitive = "cost_cap"
+                p = self.policy
+                elapsed = _now_ms() - self._started_at
+                if p.max_duration_ms is not None and elapsed >= p.max_duration_ms:
+                    self._limit(step, "max_duration_ms", p.max_duration_ms, elapsed, "The run has used up its time limit.")
+                if p.max_steps is not None and self._steps + 1 > p.max_steps:
+                    self._limit(step, "max_steps", p.max_steps, self._steps + 1, "The run would start more steps than allowed.")
+                reserve = p.estimate_cost_usd(step) if p.estimate_cost_usd else self._max_step_cost if step.type == "llm" else 0
+                if isinstance(reserve, bool) or not isinstance(reserve, (int, float)) or not math.isfinite(reserve) or reserve < 0:
+                    raise ValueError(f"estimate_cost_usd returned {reserve!r}")
+                if p.max_cost_usd is not None:
+                    projected = self._cost + self._reserved + reserve
+                    if self._cost >= p.max_cost_usd or (reserve > 0 and projected > p.max_cost_usd):
+                        self._limit(step, "max_cost_usd", p.max_cost_usd, projected, "The next step could take the run over its cost cap.")
+                if p.max_tokens is not None and self._tokens >= p.max_tokens:
+                    self._limit(step, "max_tokens", p.max_tokens, self._tokens, "The run has used its token budget.")
+                primitive = "loop_stop"
+                self._check_loop(step)
+                self._steps += 1
+                self._reserved += reserve
+                return reserve
+            except GuardStopError:
+                raise
+            except Exception as error:
+                raise self._trip(primitive, "check_failed", f"A guard check failed, so the run was stopped to be safe: {_error_text(error)}", failed_closed=True, step=step) from error
+
+    def after_step(self, step: GuardStep, result: Optional[Dict[str, Any]] = None, reserved: float = 0) -> None:
+        """Record what a step cost and returned (keys: cost_usd, input_tokens, output_tokens, output, error).
+        Spend is counted even when the guard has already stopped the run."""
+        result = result or {}
+        raw_cost = result.get("cost_usd")
+        cost = float(raw_cost) if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool) and math.isfinite(raw_cost) and raw_cost > 0 else 0.0
+        error = None if result.get("error") is None else _error_text(result["error"])
+        entry: Dict[str, Any] = {
+            "name": step.name, "type": step.type, "signature": fingerprint([step.type, step.name, step.input]),
+            "outcome": f"error:{fingerprint(error)}" if error else fingerprint(result.get("output")),
+        }
+        if cost: entry["costUsd"] = cost
+        if error: entry["error"] = error[:300]
+        with self._lock:
+            self._reserved = max(0.0, self._reserved - reserved)
+            self._cost += cost
+            self._max_step_cost = max(self._max_step_cost, cost)
+            for key in ("input_tokens", "output_tokens"):
+                value = result.get(key)
+                self._tokens += int(value) if isinstance(value, (int, float)) and math.isfinite(value) else 0
+            self._trail = (self._trail + [entry])[-TRAIL_SIZE:]
+            if self.policy.loop is not False:
+                size = (self.policy.loop or {}).get("window", 20) if isinstance(self.policy.loop, dict) else 20
+                self._window = (self._window + [entry])[-size:]
+
+    def _check_loop(self, step: GuardStep) -> None:
+        """Trips when the next step would continue a cycle (period 1 to 4) that already ran `max_repeats` times
+        with the same results, or when the last `max_repeats` failures in the window all share one error."""
+        if self.policy.loop is False:
+            return
+        # Fewer than two repeats would stop ordinary retries, so smaller values are raised to 2.
+        configured = self.policy.loop.get("max_repeats") if isinstance(self.policy.loop, dict) else None
+        repeats = max(2, int(configured)) if configured else 3
+        nxt = fingerprint([step.type, step.name, step.input])
+        w = self._window
+        for period in range(1, MAX_PERIOD + 1):
+            span = period * repeats
+            if len(w) < span:
+                break
+            tail = w[-span:]
+            cyclic = all(i < period or (e["signature"] == tail[i - period]["signature"] and e["outcome"] == tail[i - period]["outcome"]) for i, e in enumerate(tail))
+            if cyclic and tail[span - period]["signature"] == nxt:
+                message = f'"{step.name}" already ran {repeats} times in a row with the same result.' if period == 1 else f"The run is cycling through the same {period} steps with the same results."
+                self._limit(step, "repeated_action" if period == 1 else "action_cycle", repeats, repeats, message, "loop_stop")
+        last = [e for e in w if e.get("error")][-repeats:]
+        if len(last) == repeats and all(e["outcome"] == last[0]["outcome"] for e in last):
+            self._limit(step, "repeated_error", repeats, repeats, f"The run hit the same error {repeats} times: {last[0]['error']}", "loop_stop")
+
+    def _limit(self, step: GuardStep, reason: str, threshold: float, observed: float, message: str, primitive: str = "cost_cap"):
+        raise self._trip(primitive, reason, message, threshold=threshold, observed=observed, step=step)
+
+    def _trip(self, primitive: str, reason: str, message: str, threshold: Optional[float] = None, observed: Optional[float] = None,
+              failed_closed: bool = False, scope: Optional[str] = None, step: Optional[GuardStep] = None) -> GuardStopError:
+        with self._lock:
+            if self._receipt:
+                return GuardStopError(self._receipt)
+            receipt: Dict[str, Any] = {"primitive": primitive, "reason": reason, "message": message, "failedClosed": failed_closed}
+            if scope is not None: receipt["scope"] = scope
+            if threshold is not None: receipt["threshold"] = threshold
+            if observed is not None: receipt["observed"] = observed
+            receipt["runId"], receipt["agent"] = self.run_id, self.agent
+            if step is not None: receipt["attemptedStep"] = {"name": step.name, "type": step.type}
+            receipt["spent"] = {"costUsd": self._cost, "tokens": self._tokens, "steps": self._steps, "durationMs": _now_ms() - self._started_at}
+            receipt["trail"] = list(self._trail)
+            if self._checkpoint is not None: receipt["checkpoint"] = self._checkpoint
+            receipt["stoppedAt"] = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            self._receipt = receipt
+        self._cancel_timer()
+        self.stopped_event.set()
+        try:
+            if self.policy.on_stop: self.policy.on_stop(receipt)
+        except Exception:
+            pass  # a failing listener cannot reopen the run
+        return GuardStopError(receipt)

@@ -13,13 +13,14 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [TypeScript SDK](https://www.uncoil.dev/docs/typescript): TypeScript installation and instrumentation guidance.
 - [Python SDK](https://www.uncoil.dev/docs/python): Python installation and instrumentation guidance.
 - [OpenAI, Anthropic and LangGraph](https://www.uncoil.dev/docs/provider-integrations): Wrap provider clients to record model calls, tokens, latency and errors.
+- [Pydantic AI tracing](https://www.uncoil.dev/docs/pydantic-ai): Add the Uncoil capability to a Pydantic AI agent to record each run, model request and tool call as steps in one trace.
 - [What is in a trace](https://www.uncoil.dev/docs/trace-anatomy): The fields on every run and span.
 - [Feedback and scores](https://www.uncoil.dev/docs/feedback-and-scores): Attach end-user feedback and typed scores to traces.
 - [Troubleshoot your first trace](https://www.uncoil.dev/docs/troubleshooting): Fix missing runs, zero cost and duplicate calls.
 - [Set up Uncoil with your coding agent](https://www.uncoil.dev/docs/agent-setup): One prompt for any coding agent, or the Claude Code [plugin](https://www.uncoil.dev/docs/claude-plugin).
 - [API reference](https://www.uncoil.dev/docs/api): Uncoil API concepts and endpoints.
 - [Evaluation](https://www.uncoil.dev/docs/evaluation): Guidance for evaluating agent behavior and quality.
-- Observe: [Alerts](https://www.uncoil.dev/docs/alerts), [Costs](https://www.uncoil.dev/docs/costs), [Tool calls](https://www.uncoil.dev/docs/tool-calls), [Tags and metadata](https://www.uncoil.dev/docs/tags-and-metadata), [Redaction](https://www.uncoil.dev/docs/redaction), [Export](https://www.uncoil.dev/docs/export).
+- Observe: [Alerts](https://www.uncoil.dev/docs/alerts), [Costs](https://www.uncoil.dev/docs/costs), [Spend Guard](https://www.uncoil.dev/docs/spend-guard), [Tool calls](https://www.uncoil.dev/docs/tool-calls), [Tags and metadata](https://www.uncoil.dev/docs/tags-and-metadata), [Redaction](https://www.uncoil.dev/docs/redaction), [Export](https://www.uncoil.dev/docs/export).
 - Evaluate: [Datasets](https://www.uncoil.dev/docs/datasets), [Prompts](https://www.uncoil.dev/docs/prompts), [Playground](https://www.uncoil.dev/docs/playground), [Release gates](https://www.uncoil.dev/docs/release-gates), [Review queues](https://www.uncoil.dev/docs/annotation-queues), [Resilience testing](https://www.uncoil.dev/docs/resilience-testing).
 - [Plans and limits](https://www.uncoil.dev/docs/plans-and-limits), [Switching](https://www.uncoil.dev/docs/switching), [Health report](https://www.uncoil.dev/docs/health-report), [Claude Code observability](https://www.uncoil.dev/docs/claude-code-observability), [Codex and OpenCode plugins](https://www.uncoil.dev/docs/coding-agent-plugins).
 - [Integrations](https://www.uncoil.dev/docs/integrations): Implementation guidance for supported integrations.

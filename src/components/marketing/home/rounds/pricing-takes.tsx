@@ -132,7 +132,7 @@ export function PricingBillSpotlight() {
         <figure className="relative border-2 border-[#090909] bg-[#090909]">
           <div className="relative overflow-hidden">
             <Image src="/images/product-screens/costs-2.webp" alt="The Costs page: total cost, cost per trace and per day, a bar for every day, and spend by model and by agent." width={2000} height={1101} sizes="(min-width: 1280px) 960px, 100vw" className="block h-auto w-full" />
-            <motion.div aria-hidden="true" className="pointer-events-none absolute outline-2 outline-[#eceae3] [box-shadow:0_0_0_200vmax_rgba(9,9,9,0.66)]" initial={false}
+            <motion.div aria-hidden="true" className="pointer-events-none absolute outline-2 outline-[#f4d44d] [box-shadow:0_0_0_200vmax_rgba(9,9,9,0.66)]" initial={false}
               animate={{ left: `${b.x}%`, top: `${b.y}%`, width: `${b.w}%`, height: `${b.h}%`, opacity: onTag ? 0 : 1 }} transition={{ duration: calm ? 0 : 0.7, ease: EASE }} />
           </div>
           <figcaption className={`flex justify-between px-4 py-3 text-[#eceae3]/55 ${LABEL}`}><span>Costs · support-agent · 30 days</span><span>Example data</span></figcaption>
@@ -144,12 +144,11 @@ export function PricingBillSpotlight() {
               <p className="mt-3 text-[17px] leading-7">{onTag ? `Pro: ${pro.spans} spans a month, alerts when spend jumps.` : BILL[at].line}</p>
             </motion.div>
           </AnimatePresence>
-          <motion.div animate={{ scale: onTag ? 1.06 : 1, rotate: onTag ? -2 : 0 }} transition={{ duration: 0.5, ease: EASE }}
-            className={`origin-bottom-left border-2 border-[#090909] p-5 transition-colors duration-500 ${onTag ? "bg-[#f4d44d] shadow-[8px_8px_0_0_#090909]" : "bg-[#eceae3]"}`}>
+          <div className={`border-2 border-[#090909] p-5 transition-colors duration-500 ${onTag ? "bg-[#090909] text-[#eceae3]" : "bg-[#eceae3]"}`}>
             <p className={LABEL}>Uncoil Pro</p>
             <p className={`mt-2 text-[6rem] ${BIG}`}>${pro.monthly}</p>
             <p className={`mt-2 ${LABEL}`}>a month, flat · Free needs no card</p>
-          </motion.div>
+          </div>
           <Link href={appHref("/sign-up")} className={LINK}>Start free <ArrowRight className="size-3.5" aria-hidden="true" /></Link>
         </div>
       </div>
@@ -196,7 +195,7 @@ export function PricingFreeCounter() {
             </div>
             <div>
               <p className={`text-black/60 ${LABEL}`}>Your bill</p>
-              <p className={`mt-2 bg-[#f4d44d] px-3 text-[clamp(5rem,13vw,11rem)] ${BIG}`}>$0</p>
+              <p className={`mt-2 text-[clamp(5rem,13vw,11rem)] ${BIG}`}>$0</p>
             </div>
           </div>
           <motion.p initial={false} animate={{ opacity: full ? 1 : 0, y: full ? 0 : 12 }} transition={{ duration: 0.5, ease: EASE }} className="mt-8 font-pixel text-[clamp(1.8rem,3vw,2.8rem)] leading-none tracking-[-0.05em]">
@@ -213,7 +212,7 @@ export function PricingFreeCounter() {
             ))}
           </div>
           <p className={`text-black/70 ${BODY}`}>A span is one step: a model call, a tool call. {free.spans} a month, kept {free.retention}.</p>
-          <Link href={appHref("/sign-up")} className={plainPrimary}>Start free {arrow}</Link>
+          <Link href={appHref("/sign-up")} className={primary("cream")}>Start free {arrow}</Link>
         </div>
       </div>
     </Ground>

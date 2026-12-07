@@ -1,7 +1,8 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
+import * as agentRuns from "./agentRuns";
 const modules = import.meta.glob("./**/*.ts");
 
 const saved = process.env.UNCOIL_RETENTION_SECRET;
@@ -44,4 +45,14 @@ test("a span that arrives after a later one does not move the run's timestamps b
     updatedAt: "2026-01-01T00:00:10.000Z",
   });
   expect(run?.totalCostUsd).toBeCloseTo(0.5);
+});
+
+test("the unchecked run lookup is not callable by clients", async () => {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  await t.run((ctx) => ctx.db.insert("agentRuns", { runId: "r1", status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: new Date().toISOString(), projectId }));
+
+  // Public functions are reachable by any client; this one must stay internal-only.
+  expect((agentRuns.getByRunId as { isInternal?: boolean }).isInternal).toBe(true);
+  expect(await t.query(internal.agentRuns.getByRunId, { projectId, runId: "r1" })).toMatchObject({ runId: "r1" });
 });

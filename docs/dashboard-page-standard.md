@@ -24,7 +24,7 @@ dashboard page. A new or rebuilt page is done only when it meets each section be
   routes use `denyProjectAccess(request, projectId)` from `src/lib/project-route-access.ts`, which does both. Per-poll
   Convex calls trip Convex's JWKS rate limit (HTTP 429) for every viewer.
 - Every route that returns project data checks the viewer's access (`canAccessProject`), including
-  detail routes looked up by id. Never use an unchecked lookup such as `agentRuns.getByRunId` for viewers.
+  detail routes looked up by id. Never use an unchecked lookup such as `agentRuns.getByRunId` (internal only) for viewers.
 - Show the state in the header: a "Live" control with a pulsing dot that the viewer can pause. Remember
   the choice per browser. Fixed (zoomed) time windows do not poll and say why.
 - Re-render only when data changed, keep scroll and selection, and do not flash a loading state on polls.

@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { internalQuery, mutation, query } from "./_generated/server";
 import { paginationOptsValidator } from "convex/server";
 import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -486,7 +486,8 @@ export const listByProject = query({
   },
 });
 
-export const getByRunId = query({
+/** Unchecked lookup for the beta smoke script (run through the Convex CLI). Dashboards use `getByRunIdForViewer`. */
+export const getByRunId = internalQuery({
   args: { runId: v.string(), projectId: v.id("projects") },
   handler: async (ctx, { runId, projectId }) => {
     return await ctx.db

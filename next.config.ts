@@ -30,7 +30,34 @@ const nextConfig: NextConfig = {
   // uploading a new file, so a day of caching plus a week of background refresh is safe.
   async headers() {
     const cache = [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }];
-    return ["/media", "/images", "/logos"].map((dir) => ({ source: `${dir}/:path*`, headers: cache }));
+    // Sent on every response. HSTS carries no includeSubDomains or preload on purpose: other
+    // subdomains may still serve plain HTTP, and a preload entry cannot be taken back quickly.
+    const baseline = [
+      { key: "X-Content-Type-Options", value: "nosniff" },
+      { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+      { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+      { key: "Strict-Transport-Security", value: "max-age=31536000" },
+    ];
+    return [
+      // Only the public demo dashboard is framed (by the marketing site, from the regional cloud host).
+      {
+        source: "/demo/:path*",
+        headers: [
+          ...baseline,
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self' https://uncoil.dev https://www.uncoil.dev" },
+        ],
+      },
+      // Every other page refuses to be framed by other sites.
+      {
+        source: "/((?!demo(?:/|$)).*)",
+        headers: [
+          ...baseline,
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+        ],
+      },
+      ...["/media", "/images", "/logos"].map((dir) => ({ source: `${dir}/:path*`, headers: cache })),
+    ];
   },
   async redirects() {
     return [

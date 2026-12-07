@@ -1,4 +1,5 @@
 import { after, type NextRequest } from "next/server";
+import { shouldRecordKeyUse } from "@/lib/api-key-last-used";
 import { reportHandledError } from "@/lib/crash-report";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -143,8 +144,8 @@ async function handlePost(request: NextRequest) {
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
 
-  // "Key last used" only needs minute accuracy; writing it on every span costs a Convex call each time.
-  if (!project.apiKeyLastUsedAt || now - project.apiKeyLastUsedAt >= 60_000) {
+  // "Key last used" is rewritten at most once per interval; each write re-runs every dashboard query on the project.
+  if (shouldRecordKeyUse(project.apiKeyLastUsedAt, now)) {
     await convex.mutation(api.projects.markApiKeyUsed, {
       projectId: projectDocId,
       apiKeyHash,

@@ -644,10 +644,9 @@ export const markApiKeyUsed = mutation({
     if (!project || project._id !== args.projectId || project.apiKeyStatus !== "active") {
       throw new Error("Invalid API key");
     }
-    await ctx.db.patch(args.projectId, {
-      apiKeyLastUsedAt: args.lastUsedAt,
-      updatedAt: args.lastUsedAt,
-    });
+    // Skip the write when a recent one is stored, and leave updatedAt alone: it tracks edits to the project, not key traffic.
+    if (project.apiKeyLastUsedAt && args.lastUsedAt - project.apiKeyLastUsedAt < 10 * 60_000) return null;
+    await ctx.db.patch(args.projectId, { apiKeyLastUsedAt: args.lastUsedAt });
     return null;
   },
 });

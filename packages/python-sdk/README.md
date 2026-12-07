@@ -331,6 +331,18 @@ If no API key is set, the client prints one warning and records nothing; decorat
 
 Spans that report an error are kept even when their run was not sampled (`keep_errors=False` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, pass `redact={"pii": False}`.
 
+## Runtime policy, helpers and errors
+
+Names the package exports beyond the client and decorators:
+
+- `uncoil.RuntimePolicy` sets limits for a call: `max_cost_per_run`, `max_cost_per_day`, `fallback_chain`, `max_attempts`, `backoff_ms` and `latency_budget_ms`. It only blocks calls when `enforcement_mode="enforce"`; the default `"observe"` just records.
+- `uncoil.CostCeilingExceeded` is raised when a cost limit stops a call (`ceiling`, `current_cost` in USD, and `daily`). `uncoil.LatencyBudgetExceeded` is raised when a call goes over its latency budget.
+- `uncoil.CancellationToken` is handed to your call function so it can stop early: check `token.is_cancelled` or call `token.check()` in long loops.
+- `uncoil.current_run_id()` and `uncoil.current_span_id()` return the ids of the run and step you are inside, for logs and feedback.
+- `uncoil.build_redactor(pii=True, patterns=None, fn=None)` builds the same clean-up the client applies to prompts and answers.
+- `uncoil.sample_bucket(run_id)` returns a stable number from 0 to 1 for a run id; a run is kept when it is below `sample_rate`.
+- `uncoil.load_uncoil_env()` copies `UNCOIL_*` lines from `.env.local` and `.env` into the environment. Values already set win.
+
 ## Turn tracing off
 
 Set `UNCOIL_DISABLED=1` (also `true`, `yes` or `on`, any case) in staging, unit tests or CI to make the client a no-op. Your code still runs, but nothing is sent to Uncoil and no warnings are printed, even without an API key. Any other value, or no value, leaves tracing on.

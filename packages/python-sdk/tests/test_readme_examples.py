@@ -40,3 +40,15 @@ def test_readme_blocks_import_re_when_they_use_it():
         imported = {alias.asname or alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names}
         used = {node.value.id for node in ast.walk(tree) if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)}
         assert not ({"re"} & used) - imported, block
+
+
+def test_readme_mentions_every_public_name():
+    text = README.read_text(encoding="utf-8")
+    missing = [
+        name
+        for name, obj in vars(uncoil).items()
+        if not name.startswith("_")
+        and getattr(obj, "__module__", None) == "uncoil"
+        and not re.search(rf"\b{name}\b", text)
+    ]
+    assert missing == []

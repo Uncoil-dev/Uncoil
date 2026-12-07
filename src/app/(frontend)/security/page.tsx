@@ -13,20 +13,20 @@ export const metadata = pageMetadata({ title: "Security and EU data residency fo
 
 const faqs = [
   { q: "Where is Uncoil data stored?", a: "Account data and cache are stored in Ireland, backups in an EU bucket, and traces in a database we run ourselves in Frankfurt, Germany. Queued span events pass through Inngest in the United States, so Uncoil does not claim end-to-end EU residency. The table on this page lists every place." },
-  { q: "Are prompts and personal data redacted?", a: "Email, phone, card, SSN and API-key patterns are redacted before queued events leave the EU region." },
+  { q: "Are prompts and personal data redacted?", a: "Email, phone, card, SSN and API-key patterns are redacted by default before queued events leave the EU region. A project can turn redaction off." },
   { q: "How are API keys protected?", a: "Project keys are shown once at creation and only a hash is stored on our side." },
   { q: "Can one project see another project's traces?", a: "No. Telemetry is scoped to the project derived from the authenticated key, and there is no cross-project query path." },
   { q: "Will Uncoil slow down or break my production agent?", a: "Runtime policies are observe-first and cost ceilings fail open, so monitoring does not silently change or block production traffic." },
 ] as const;
 
 const controls = [
-  { title: "Encryption", icon: "lock", summary: "TLS 1.3 in transit and AES-256 at rest.", items: ["API keys are hashed before storage.", "Plaintext project keys are shown once."] },
+  { title: "Encryption", icon: "lock", summary: "Encrypted in transit and at rest.", items: ["API keys are hashed before storage.", "Plaintext project keys are shown once."] },
   { title: "Data isolation", icon: "layers", summary: "Telemetry is scoped to the project derived from the authenticated key.", items: ["No cross-project query path.", "Cost counters remain project-specific."] },
-  { title: "Data residency", icon: "globe", summary: "Account data and cache are stored in Ireland; Inngest Cloud currently processes queued span events in the United States.", items: ["Convex and Redis for the EU region are hosted in Ireland. Backups sit in an EU bucket.", "Traces are stored in our own ClickHouse database on a server in Frankfurt, Germany.", "Inngest receives queued span events in US infrastructure, so Uncoil does not claim end-to-end EU residency.", "Email, phone, card, SSN, and API-key redaction is applied before queued events leave the EU."] },
+  { title: "Data residency", icon: "globe", summary: "Account data and cache are stored in Ireland; Inngest Cloud currently processes queued span events in the United States.", items: ["Convex and Redis for the EU region are hosted in Ireland. Backups sit in an EU bucket.", "Traces are stored in our own ClickHouse database on a server in Frankfurt, Germany.", "Inngest receives queued span events in US infrastructure, so Uncoil does not claim end-to-end EU residency.", "Email, phone, card, SSN, and API-key redaction is on by default and applied before queued events leave the EU."] },
   { title: "Access control", icon: "user", summary: "Better Auth sessions and Convex authorization protect workspace data.", items: ["Encrypted OAuth tokens and CSRF protection.", "Organization roles are enforced at the data layer."] },
   { title: "Runtime enforcement", icon: "server", summary: "Observe-first policies keep monitoring from silently changing production behavior.", items: ["Cost ceilings are evaluated server-side.", "Fail-open behavior protects production traffic."] },
   { title: "Infrastructure", icon: "shield", summary: "Convex, ClickHouse, Inngest, and Redis have explicit jobs in the data path.", items: ["Durable event processing and retry semantics.", "Ephemeral cache and rate-limit state stay separate."] },
-  { title: "Incident response", icon: "siren", summary: "A documented response path governs investigation and customer notification.", items: ["Affected users are notified within 72 hours.", "Security reviews run on a recurring schedule."] },
+  { title: "Incident response", icon: "siren", summary: "A documented response path governs investigation and customer notification.", items: ["Affected users are notified within 72 hours.", "Reports are acknowledged within 5 working days."] },
 ] as const;
 
 const places = dataPlaceSummary();

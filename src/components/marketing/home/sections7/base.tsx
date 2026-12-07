@@ -15,9 +15,9 @@ export const TEXT = "font-sans text-[17px] leading-[1.6] md:text-lg md:leading-8
 /** Small mono label, used once per section for the figure caption. */
 export const LABEL = "font-mono text-[11px] uppercase tracking-[0.14em]";
 
-/** The yellow highlighter on the one or two words of a heading that carry the point. */
+/** Kept so headings can still tag a key word; it adds no styling. */
 export function Mark({ children }: { children: ReactNode }) {
-  return <mark className="bg-[#f4d44d] px-[0.15em] text-[#090909] [box-decoration-break:clone]">{children}</mark>;
+  return <>{children}</>;
 }
 
 export type On = "ink" | "cream";

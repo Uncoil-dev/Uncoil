@@ -278,13 +278,25 @@ jobs:
         working-directory: packages/ts-sdk
       - run: pip install -e ".[test]" && python -m pytest tests -q
         working-directory: packages/python-sdk
-      # Oldest supported runtimes: the built package must load and the
-      # Python package must install and import its core. The full test
+      # Oldest supported Node: the built package must load. The full test
       # suites need newer tooling than the declared minimums.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "20"
       - run: node -e "require('./packages/ts-sdk/dist/index.js')"
+
+  # Python 3.8 has no build on the latest runner image, so its install check
+  # runs on a pinned older image.
+  sdk-python-floor:
+    name: Python SDK installs on 3.8
+    needs: [precheck]
+    if: ${{ !contains(needs.precheck.outputs.skipped, ',sdks,') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.8"

@@ -136,6 +136,11 @@ test("getSpansForRun filters by run and project", async () => {
   assert.match(String(calls[0].init.body), /run''1/);
 });
 
+test("getSpansForRun returns one row per re-sent span but keeps distinct stream chunks", async () => {
+  await getSpansForRun("r", "p");
+  assert.match(String(calls[0].init.body), /LIMIT 1 BY spanId, streamSequence/);
+});
+
 test("deleteProjectAnalytics issues one delete per table and surfaces failures", async () => {
   await deleteProjectAnalytics("p'1");
   assert.equal(calls.length, 2);

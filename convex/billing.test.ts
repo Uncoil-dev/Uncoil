@@ -59,3 +59,26 @@ test("syncSubscription ignores a stale subscription event delivered after a newe
   await t.mutation(api.billing.syncSubscription, { ...base, status: "active", planTier: "pro", eventCreated: 3_000 });
   expect((await t.run((ctx) => ctx.db.get(projectId)))?.planTier).toBe("pro");
 });
+
+test("syncSubscription keeps ordering markers per subscription", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Replaced", clerkOrgId: "org", clerkUserId: "owner" }));
+  const base = { syncSecret: "sync-secret-for-tests", projectId, stripeCustomerId: "cus_3" };
+  const get = () => t.run((ctx) => ctx.db.get(projectId));
+  await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_old", status: "active", planTier: "pro", eventCreated: 1_000 });
+  // The replacement subscription starts, then the old one's cancel arrives late with a newer timestamp.
+  await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_new", status: "active", planTier: "team", eventCreated: 2_000 });
+  await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_old", status: "canceled", planTier: "pro", eventCreated: 3_000 });
+  let project = await get();
+  expect(project?.planTier).toBe("team");
+  expect(project?.stripeSubscriptionId).toBe("sub_new");
+  // An older update for the new subscription is still ignored, even though the old one saw a later event.
+  await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_new", status: "canceled", planTier: "team", eventCreated: 1_500 });
+  expect((await get())?.planTier).toBe("team");
+  // A newer cancel for the current subscription applies.
+  await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_new", status: "canceled", planTier: "team", eventCreated: 4_000 });
+  project = await get();
+  expect(project?.planTier).toBe("free");
+  expect(project?.stripeSubscriptionStatus).toBe("canceled");
+});

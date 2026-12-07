@@ -24,6 +24,8 @@ export default defineSchema({
     subscriptionCurrentPeriodEnd: v.optional(v.number()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
     lastStripeEventAt: v.optional(v.number()),
+    // Newest applied Stripe event time per subscription id, so events of one subscription never block another.
+    lastStripeEventBySubscription: v.optional(v.record(v.string(), v.number())),
     clientName: v.optional(v.string()),
     reportNotes: v.optional(v.string()),
     apiKeyPrefix: v.optional(v.string()),

@@ -63,7 +63,7 @@ topics and tail options:
   --host <url>      Custom host (default: UNCOIL_HOST)
   --json            Print the result as JSON
 
-check options: --release <tag> (or --since), --since <30m|2h|7d> (default 24h), --max-fail-rate <0-1>, --max-p95 <ms>, --max-avg-cost <usd>, --max-cost-per-run <usd>, --allow-empty (pass when no runs are found), plus --key, --region, --host and --json.
+check options: --release <tag> (or --since), --since <30m|2h|7d> (default 24h), --max-fail-rate <0-1>, --max-p95 <ms>, --max-avg-cost <usd>, --max-cost-per-run <usd>, --allow-empty (pass when no runs are found), --allow-missing (pass a limit when no run reported that value; by default it fails as "no data"), plus --key, --region, --host and --json.
 
 import options: --format gateway-json or usage-csv (required), --dry-run, plus --key, --region, --host and --json.
 
@@ -104,6 +104,7 @@ export function parseCheckArgs(args: string[]): { release?: string; sinceMinutes
     const arg = args[i];
     if (arg === "--json" || arg === "--key" || arg === "--region" || arg === "--host") { if (arg !== "--json") i++; continue; }
     if (arg === "--allow-empty") { thresholds.passWhenNoRuns = true; continue; }
+    if (arg === "--allow-missing") { thresholds.allowMissing = true; continue; }
     const value = args[++i];
     if (value === undefined || value.startsWith("--")) return { error: `Missing value for ${arg}.` };
     if (arg === "--release") release = value;
@@ -157,7 +158,7 @@ async function main(argv: string[]) {
     else if (arg === "--new" && command === "login") newProject = value();
     else if (arg === "--no-browser" && command === "login") options.browser = false;
     else if (arg === "--env-file" && command === "login") options.envFile = value();
-    else if (command === "check" && arg.startsWith("--") && !["--key", "--region", "--host", "--json"].includes(arg)) { if (arg !== "--allow-empty") i++; }
+    else if (command === "check" && arg.startsWith("--") && !["--key", "--region", "--host", "--json"].includes(arg)) { if (arg !== "--allow-empty" && arg !== "--allow-missing") i++; }
     else if (arg === "--print" && command === "open") print = true;
     else if (arg === "--format" && command === "import") format = value();
     else if (arg === "--dry-run" && command === "import") dryRun = true;

@@ -128,9 +128,6 @@ export function validatePayload(body: Record<string, unknown>):
   ) {
     return { ok: false, error: "metadata must be an object" };
   }
-  if (body.metadata !== undefined && Object.keys(body.metadata as object).length > MAX_METADATA_KEYS) {
-    return { ok: false, error: `metadata can have at most ${MAX_METADATA_KEYS} keys; group related values into one nested object or send them as input or output` };
-  }
 
   // Redaction and storage serialize these fields; nesting deep enough to overflow the stack would otherwise surface as a 500.
   for (const key of ["input", "output", "attachments", "metadata"] as const) {
@@ -138,6 +135,17 @@ export function validatePayload(body: Record<string, unknown>):
       JSON.stringify(body[key]);
     } catch {
       return { ok: false, error: `${key} is nested too deeply to store; flatten it or send it as a string` };
+    }
+  }
+
+  // Extra metadata keys are dropped (first keys kept) so an over-cap span is still stored; a marker records the trim.
+  if (body.metadata !== undefined) {
+    const entries = Object.entries(body.metadata as Record<string, unknown>);
+    if (entries.length > MAX_METADATA_KEYS) {
+      body.metadata = {
+        ...Object.fromEntries(entries.slice(0, MAX_METADATA_KEYS)),
+        "uncoil.metadata_truncated": entries.length - MAX_METADATA_KEYS,
+      };
     }
   }
 

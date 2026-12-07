@@ -143,7 +143,7 @@ export const processAlert = inngest.createFunction(
       });
     });
 
-    // alerts.create posts a new alert to the project's Discord, Slack and Teams channels; a repeat for the same run posts nothing.
+    // alerts.create posts a new alert to the project's Discord, Slack and Teams channels (a failed run after a 90-second retry wait); a repeat for the same run posts nothing.
     return { ok: true, duplicate: !logged.created };
   },
 );

@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
 import { paginationOptsValidator } from "convex/server";
 import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -28,10 +28,29 @@ function canAccessProject(
   return typeof project.clerkUserId === "string" && project.clerkUserId === identity.subject;
 }
 
-/** Tells any "a run fails" automation. Scheduled, so ingestion never waits on someone else's server. */
-async function announceFailure(ctx: MutationCtx, projectId: Id<"projects">, runId: string, environment?: string) {
-  await ctx.scheduler.runAfter(0, internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "A run failed", message: `Run ${runId} ended in an error${environment ? ` in ${environment}` : ""}.`, data: { runId, environment } });
+/**
+ * How long a failed run waits before "a run fails" automations hear about it. A retry in the same run
+ * often succeeds within seconds, so the run is checked again after this delay and only announced if it
+ * is still failed.
+ */
+export const FAILURE_ANNOUNCE_DELAY_MS = 90_000;
+
+/** Schedules the failure check, so ingestion never waits on someone else's server. */
+async function announceFailure(ctx: MutationCtx, runDocId: Id<"agentRuns">) {
+  await ctx.scheduler.runAfter(FAILURE_ANNOUNCE_DELAY_MS, internal.agentRuns.announceFailureIfStillFailed, { runDocId });
 }
+
+/** Tells any "a run fails" automation, unless a retry has completed the run since it failed. */
+export const announceFailureIfStillFailed = internalMutation({
+  args: { runDocId: v.id("agentRuns") },
+  handler: async (ctx, { runDocId }) => {
+    const run = await ctx.db.get(runDocId);
+    if (!run || run.status !== "failed") return false;
+    const { projectId, runId, environment } = run;
+    await ctx.scheduler.runAfter(0, internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "A run failed", message: `Run ${runId} ended in an error${environment ? ` in ${environment}` : ""}.`, data: { runId, environment } });
+    return true;
+  },
+});
 
 async function upsertRunSummary(
   ctx: MutationCtx,
@@ -87,7 +106,7 @@ async function upsertRunSummary(
       recentSpanIds,
       errorCount: isFailed ? 1 : undefined,
     });
-    if (status === "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment);
+    if (status === "failed") await announceFailure(ctx, id);
     return { id, created: true };
   }
 
@@ -107,8 +126,8 @@ async function upsertRunSummary(
 
   // Spans can be stored out of order, so the run's time range only ever widens.
   const isLater = args.createdAt >= (existing.lastSpanAt ?? "");
-  // Announce a failure once per run: only the first error that leaves the run failed.
-  if (nextStatus === "failed" && existing.status !== "failed" && priorErrors === 0) await announceFailure(ctx, args.projectId, args.runId, args.environment ?? existing.environment);
+  // Check for an announcement each time the run turns failed; the check skips it if a retry recovers the run first.
+  if (nextStatus === "failed" && existing.status !== "failed") await announceFailure(ctx, existing._id);
   await ctx.db.patch(existing._id, {
     status: nextStatus,
     spanCount: existing.spanCount + 1,

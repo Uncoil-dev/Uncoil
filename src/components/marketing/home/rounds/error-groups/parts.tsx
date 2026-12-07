@@ -25,7 +25,7 @@ export function Frame({ title, children, className = "" }: { title: string; chil
         <span>{title}</span>
         <span className="ml-auto text-[#eceae3]/55">Example data</span>
       </figcaption>
-      <div className="relative">{children}</div>
+      <div className="relative overflow-hidden">{children}</div>
     </figure>
   );
 }

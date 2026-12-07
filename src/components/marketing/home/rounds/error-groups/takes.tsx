@@ -1,212 +1,205 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Image from "next/image";
-import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, MousePointer2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { animate, motion, useInView, useMotionValue, useMotionValueEvent, type MotionValue } from "framer-motion";
+import { RotateCcw } from "lucide-react";
+import { ErrorGroupsPanel, type ErrorGroup } from "@/components/dashboard/tracing/error-groups";
+import { DissolveCanvas, textPoints } from "../../dissolve-canvas";
+import { Eyebrow } from "../../eyebrow";
+import { ease, hash } from "../../math";
 import { useCalm } from "../../use-calm";
-import { AFTER_HEADLINE, EASE, H3, LABEL, SECTION, WRAP } from "../../ui";
-import { GROUPS, RAW } from "./data";
-import { Frame, Head, Panel, RowCrop, rowBox } from "./parts";
+import { BODY, EASE, H2, LABEL, WRAP } from "../../ui";
+import { GROUPS } from "./data";
+import { Frame, Panel, RowCrop, rowBox } from "./parts";
 
 const EXAMPLE = "Example answer. Ask AI writes one for your own run.";
+const TOTAL = GROUPS.reduce((n, g) => n + g.runs, 0);
+const PLAIN = ["Search drops out", "Order not found", "Big model rate-limited", "Small model rate-limited"] as const;
+const FIX = ["Retry once", "Ask which", "Slow down", "Queue it"] as const;
+const SHELL = "text-[#090909] px-5 py-20 md:px-10 md:py-28";
 
-/** Steps `at` through 0..n-1 every `ms`, paused while held or for reduced motion. */
-function useCycle(n: number, ms: number, held = false) {
+/** Plays a 0..1 value once the element is in view; `replay` runs it again. Reduced motion jumps to the end. */
+function usePlay(seconds: number) {
+  const calm = useCalm();
+  const ref = useRef<HTMLDivElement>(null);
+  const seen = useInView(ref, { once: true, margin: "-25%" });
+  const t = useMotionValue(0);
+  const [run, setRun] = useState(0);
+  useEffect(() => {
+    if (calm) { t.set(1); return; }
+    if (!seen) return;
+    t.set(0);
+    const c = animate(t, 1, { duration: seconds, ease: "linear" });
+    return () => c.stop();
+  }, [calm, seen, run, seconds, t]);
+  return { ref, t, replay: () => setRun((n) => n + 1) };
+}
+
+/** A motion value as React state, rounded so a playthrough re-renders about 200 times. */
+function useValue(t: MotionValue<number>) {
+  const [v, setV] = useState(t.get());
+  useMotionValueEvent(t, "change", (x) => setV(Math.round(x * 200) / 200));
+  return v;
+}
+
+function Replay({ onClick }: { onClick: () => void }) {
+  return <button type="button" onClick={onClick} className={`inline-flex min-h-11 items-center gap-2 underline underline-offset-4 hover:text-black/60 ${LABEL}`}><RotateCcw className="size-3.5" aria-hidden="true" />Play again</button>;
+}
+
+/** 1 · Avalanche: a storm of single error lines falls into four giant counters, one per group. */
+export function TakeAvalanche() {
+  const { ref, t, replay } = usePlay(3.2);
+  const p = useValue(t);
+  const lines = useMemo(() => Array.from({ length: 140 }, (_, i) => {
+    const r = hash(i, 3) * TOTAL;
+    const g = r < 480 ? 0 : r < 659 ? 1 : r < 826 ? 2 : 3;
+    return { g, x: hash(i, 7) * 92, y: hash(i, 11) * 100, rot: (hash(i, 13) - 0.5) * 14, d: hash(i, 17) * 0.35, text: `${GROUPS[g].type} ${GROUPS[g].tool}` };
+  }), []);
+  return (
+    <section className={SHELL} aria-labelledby="eg1-title">
+      <div ref={ref} className={WRAP}>
+        <Eyebrow n="1" on="cream">Error groups</Eyebrow>
+        <h2 id="eg1-title" className="mt-10 font-pixel text-[clamp(3rem,9vw,9.5rem)] leading-[0.86] tracking-[-0.07em]">
+          {TOTAL} errors.<br /><span className="transition-opacity duration-700" style={{ opacity: p > 0.55 ? 1 : 0.12 }}>Four problems.</span>
+        </h2>
+        <div className="relative mt-10 h-[40rem] md:h-[28rem]">
+          {lines.map((l, i) => {
+            const k = ease((p - l.d) / 0.6);
+            const tx = 12.5 + l.g * 25;
+            return (
+              <span key={i} aria-hidden="true" className="absolute whitespace-nowrap font-mono text-[13px] text-[#c43b2e] will-change-transform"
+                style={{ left: `${l.x + (tx - l.x) * k}%`, top: `${l.y * 0.62 + (44 - l.y * 0.62) * k}%`, transform: `translateX(-${k * 50}%) rotate(${l.rot * (1 - k)}deg) scale(${1 - 0.6 * k})`, opacity: k >= 1 ? 0 : 1 - k * 0.5 }}>
+                ✕ {l.text}
+              </span>
+            );
+          })}
+          <ol className="absolute inset-x-0 bottom-0 grid grid-cols-2 gap-6 md:grid-cols-4">
+            {GROUPS.map((g, i) => {
+              const k = ease((p - 0.3 - i * 0.06) / 0.5);
+              return (
+                <li key={g.tool} style={{ opacity: Math.min(1, k * 1.6) }}>
+                  <p className="font-pixel text-[clamp(3.5rem,8vw,8rem)] leading-none tracking-[-0.06em] tabular-nums">{Math.round(g.runs * k)}</p>
+                  <p className="mt-2 text-xl font-medium">{PLAIN[i]}</p>
+                  <p className={`mt-1 text-black/55 ${LABEL}`}>{g.tool} · {g.type}</p>
+                  <div className="mt-4 border-2 border-[#090909] bg-[#090909]"><RowCrop i={i} alt={`${g.tool} ${g.type} in the Error groups panel.`} /></div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+        <div className="mt-8 flex items-center justify-between"><p className={`text-black/55 ${LABEL}`}>Demo project · example data</p><Replay onClick={replay} /></div>
+      </div>
+    </section>
+  );
+}
+
+const DW = 320;
+const DH = 64;
+
+/** 2 · The error becomes the fix: each group's error name dissolves into the fix, pixel by pixel. */
+export function TakeDissolve() {
+  const calm = useCalm();
+  const [at, setAt] = useState(0);
+  const t = useMotionValue(0);
+  const g = GROUPS[at];
+  const build = useMemo(() => (family: string) => ({ from: textPoints(GROUPS[at].type, DW, DH, family, 44), to: textPoints(FIX[at], DW, DH, family, 44) }), [at]);
+  useEffect(() => {
+    if (calm) { t.set(1); return; }
+    t.set(0);
+    const c = animate(t, [0, 0, 1, 1], { duration: 4.6, times: [0, 0.18, 0.7, 1], ease: "linear" });
+    const id = setTimeout(() => setAt((n) => (n + 1) % GROUPS.length), 5200);
+    return () => { c.stop(); clearTimeout(id); };
+  }, [at, calm, t]);
+  return (
+    <section className={SHELL} aria-labelledby="eg2-title">
+      <div className={WRAP}>
+        <Eyebrow n="2" on="cream">Error groups</Eyebrow>
+        <div className="mt-10 grid gap-8 md:grid-cols-[minmax(0,1fr)_22rem] md:items-end">
+          <h2 id="eg2-title" className={`max-w-[14ch] ${H2}`}>Every error comes with its way out.</h2>
+          <p className={`text-black/70 ${BODY}`}>Uncoil groups the same failure and names it. Suggest a fix tells you what to change.</p>
+        </div>
+        <div className="mt-14 border-y-2 border-[#090909] py-6">
+          <p className={`flex justify-between ${LABEL}`}><span>{g.tool} · {g.runs} runs</span><span>{at + 1} of {GROUPS.length}</span></p>
+          <DissolveCanvas key={at} width={DW} height={DH} build={build} progress={t} className="mt-2" label={`${g.type} turns into the fix: ${FIX[at]}.`} />
+        </div>
+        <div className="mt-8 grid items-start gap-8 md:grid-cols-2">
+          <Frame title="The group, in Uncoil"><RowCrop i={at} alt={`${g.tool} ${g.type} in the Error groups panel.`} /></Frame>
+          <motion.div key={at} initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: calm ? 0 : 1.4, duration: 0.5, ease: EASE }}>
+            <p className={LABEL}>Suggested fix</p>
+            <p className="mt-3 text-2xl leading-9 md:text-[1.7rem] md:leading-10">{g.fix}</p>
+            <p className={`mt-4 text-black/50 ${LABEL}`}>{EXAMPLE}</p>
+          </motion.div>
+        </div>
+        <div className="mt-8 flex gap-2">
+          {GROUPS.map((x, i) => <button key={x.tool} type="button" aria-label={`Show ${x.tool}`} aria-pressed={i === at} onClick={() => setAt(i)} className={`h-2 w-10 border border-[#090909] ${i === at ? "bg-[#090909]" : ""}`} />)}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** 3 · Spotlight: the real panel goes dark, a light walks row to row, and each row's count and plain name fill the left. */
+export function TakeSpotlight() {
   const calm = useCalm();
   const [at, setAt] = useState(0);
   useEffect(() => {
-    if (calm || held) return;
-    const id = setInterval(() => setAt((x) => (x + 1) % n), ms);
+    if (calm) return;
+    const id = setInterval(() => setAt((n) => (n + 1) % GROUPS.length), 3200);
     return () => clearInterval(id);
-  }, [calm, held, n, ms]);
-  return [at, setAt] as const;
-}
-
-/** 1 · Sorted: single log lines on the left light up with the one row they become on the real panel. */
-export function TakeSorted() {
-  const [held, setHeld] = useState(false);
-  const [at, setAt] = useCycle(GROUPS.length, 2800, held);
-  const box = rowBox(at);
-  return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="eg1-title">
-      <div className={WRAP}>
-        <Head id="eg1-title" n="1" eyebrow="Error groups" title="Hundreds of red lines. Four problems." line="Uncoil puts the same error in one row, whatever the ids and numbers say, busiest first." />
-        <div className={`${AFTER_HEADLINE} grid items-center gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]`} onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
-          <div>
-            <p className={`mb-3 text-black/55 ${LABEL}`}>Your log, as it arrives</p>
-            <ul className="border-y-2 border-[#090909] font-mono text-[12px] leading-5">
-              {RAW.map((r, i) => (
-                <li key={i} className={`truncate border-b border-black/10 py-1.5 transition-opacity duration-500 last:border-b-0 ${r.g === at ? "opacity-100" : "opacity-25"}`}>
-                  <span className="mr-2 text-[#c43b2e]">✕</span>{r.line}
-                </li>
-              ))}
-            </ul>
-            <div className="mt-5 flex flex-wrap gap-2">
-              {GROUPS.map((g, i) => (
-                <button key={g.tool} type="button" onClick={() => setAt(i)} aria-pressed={i === at}
-                  className={`border-2 border-[#090909] px-3 py-2 ${LABEL} ${i === at ? "bg-[#090909] text-[#eceae3]" : "hover:bg-black/5"}`}>{g.tool} · {g.runs}</button>
-              ))}
-            </div>
-          </div>
-          <Frame title="Tracing · Error groups">
-            <Panel />
-            <motion.div aria-hidden="true" className="pointer-events-none absolute inset-x-0 outline-[3px] -outline-offset-[3px] outline-[#f4d44d]"
-              initial={false} animate={{ top: `${box.top}%`, height: `${box.height}%` }} transition={{ duration: 0.6, ease: EASE }} />
-          </Frame>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/** 2 · Case file: pick a group, read what happened, why, and what to try. */
-export function TakeCaseFile() {
-  const [at, setAt] = useState(1);
+  }, [calm]);
+  const b = rowBox(at);
   const g = GROUPS[at];
   return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="eg2-title">
+    <section className={SHELL} aria-labelledby="eg3-title">
       <div className={WRAP}>
-        <Head id="eg2-title" n="2" eyebrow="Error groups" title="Every failure gets a name, a cause and a fix." line="Pick a group from the demo project. Each one is a real row from the Error groups panel." />
-        <div className={`${AFTER_HEADLINE} grid gap-8 lg:grid-cols-[18rem_minmax(0,1fr)]`}>
-          <ol className="flex flex-col">
-            {GROUPS.map((x, i) => (
-              <li key={x.tool}>
-                <button type="button" onClick={() => setAt(i)} aria-pressed={i === at}
-                  className={`flex w-full items-baseline gap-4 border-l-4 py-3 pl-4 text-left transition-colors ${i === at ? "border-[#090909]" : "border-black/15 text-black/45 hover:text-black/75"}`}>
-                  <span className="font-pixel text-[2rem] leading-none tracking-[-0.05em] tabular-nums">{x.runs}</span>
-                  <span><span className="block text-[15px] font-medium">{x.tool}</span><span className={LABEL}>{x.type}</span></span>
-                </button>
-              </li>
-            ))}
-          </ol>
-          <div className="border-2 border-[#090909] shadow-[10px_10px_0_0_#090909]">
-            <div className="bg-[#090909]"><RowCrop i={at} alt={`${g.tool} ${g.type}, ${g.runs} traces, as the Error groups panel shows it.`} /></div>
-            <AnimatePresence mode="wait">
-              <motion.dl key={at} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.3, ease: EASE }} className="grid gap-6 p-6 md:grid-cols-2 md:p-8">
-                <div><dt className={`text-black/55 ${LABEL}`}>Why it keeps failing</dt><dd className="mt-2 text-lg leading-7">{g.cause}</dd></div>
-                <div className="border-2 border-[#090909] bg-[#f4d44d] p-4"><dt className={LABEL}>Suggested fix</dt><dd className="mt-2 text-lg leading-7">{g.fix}</dd></div>
-                <p className={`text-black/50 md:col-span-2 ${LABEL}`}>{EXAMPLE}</p>
-              </motion.dl>
-            </AnimatePresence>
+        <Eyebrow n="3" on="cream">Error groups</Eyebrow>
+        <h2 id="eg3-title" className={`mt-10 max-w-[16ch] ${H2}`}>A thousand red lines. Read four.</h2>
+        <div className="mt-14 grid items-center gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+          <div className="min-h-[22rem]" aria-live="polite">
+            <motion.p key={`n${at}`} className="font-pixel text-[clamp(6rem,14vw,13rem)] leading-[0.8] tracking-[-0.07em] tabular-nums" initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: EASE }}>{g.runs}</motion.p>
+            <motion.p key={`p${at}`} className="mt-6 text-3xl font-medium md:text-4xl" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.15, duration: 0.4 }}>{PLAIN[at]}</motion.p>
+            <motion.p key={`c${at}`} className={`mt-3 max-w-md text-black/70 ${BODY}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3, duration: 0.4 }}>{g.cause}</motion.p>
           </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/** 3 · Three screens: the group row, the step it broke in that run, and the question Suggest a fix asks. */
-export function TakeThreeScreens() {
-  const g = GROUPS[1];
-  const cols = [
-    { k: "Grouped", t: "179 runs, one row", body: <RowCrop i={1} alt="lookup_order ValidationError, 179 traces, in the Error groups panel." /> },
-    { k: "Found", t: "The step that broke", body: <Image src="/images/product-screens/trace-tree-2.webp" alt="One of those runs in the trace view: lookup_order is red with a ValidationError." width={1263} height={691} sizes="(min-width: 1280px) 400px, 100vw" className="block h-auto w-full" /> },
-    { k: "Fixed", t: "Suggest a fix asks", body: <Image src="/images/product-screens/ask-fix-2.webp" alt="The question Suggest a fix sends to Ask AI: what is the likely cause, and what should I change to fix it?" width={1068} height={260} sizes="(min-width: 1280px) 400px, 100vw" className="block h-auto w-full" /> },
-  ];
-  return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="eg3-title">
-      <div className={WRAP}>
-        <Head id="eg3-title" n="3" eyebrow="Error groups" title="From a pile of errors to the line to change." line="One group from the demo project, followed from the list to the fix." />
-        <ol className={`${AFTER_HEADLINE} grid items-start gap-8 lg:grid-cols-3 lg:gap-6`}>
-          {cols.map((c, i) => (
-            <motion.li key={c.k} className="relative" initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-60px" }} transition={{ delay: i * 0.25, duration: 0.5, ease: EASE }}>
-              <p className={`mb-2 ${LABEL}`}>{i + 1} · {c.k}</p>
-              <p className={`mb-4 ${H3}`}>{c.t}</p>
-              <Frame title={i === 2 ? "Ask AI" : i === 1 ? "Trace view" : "Error groups"}>{c.body}</Frame>
-              {i < 2 ? <ArrowRight aria-hidden="true" className="absolute -right-5 top-28 hidden size-5 lg:block" /> : null}
-            </motion.li>
-          ))}
-        </ol>
-        <motion.div className="mt-10 grid gap-6 border-2 border-[#090909] bg-[#f4d44d] p-6 md:grid-cols-[12rem_1fr] md:p-8" initial={{ opacity: 0 }} whileInView={{ opacity: 1 }} viewport={{ once: true }} transition={{ delay: 0.8, duration: 0.5 }}>
-          <p className={LABEL}>The answer</p>
-          <div><p className="text-xl leading-8">{g.cause} {g.fix}</p><p className={`mt-3 text-black/60 ${LABEL}`}>{EXAMPLE}</p></div>
-        </motion.div>
-      </div>
-    </section>
-  );
-}
-
-/** 4 · Fix list: groups as a ranked to-do list; resolving one moves it down and says it will flag a comeback. */
-export function TakeFixList() {
-  const [done, setDone] = useState<number[]>([]);
-  const order = [...GROUPS.keys()].sort((a, b) => Number(done.includes(a)) - Number(done.includes(b)));
-  const max = GROUPS[0].runs;
-  return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="eg4-title">
-      <div className={WRAP}>
-        <Head id="eg4-title" n="4" eyebrow="Error groups" title="Your fix list, busiest first." line="Each group says what keeps breaking and what to try. Resolve one, and Uncoil tags it if it comes back." />
-        <div className={`${AFTER_HEADLINE} grid items-start gap-10 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]`}>
-          <ul className="border-t-2 border-[#090909]">
-            {order.map((i, rank) => {
-              const g = GROUPS[i];
-              const off = done.includes(i);
-              return (
-                <motion.li layout key={g.tool} transition={{ duration: 0.5, ease: EASE }} className={`grid grid-cols-[2.5rem_minmax(0,1fr)_auto] gap-x-4 gap-y-2 border-b-2 border-[#090909] py-5 ${off ? "text-black/40" : ""}`}>
-                  <span className="font-pixel text-[2rem] leading-none tabular-nums">{rank + 1}</span>
-                  <div>
-                    <p className="text-lg font-medium">{g.tool} <span className={`ml-1 text-black/55 ${LABEL}`}>{g.type}</span></p>
-                    <p className="mt-1 text-[15px] leading-6">{off ? "Resolved. If it errors again, it comes back tagged." : g.fix}</p>
-                    <div className="mt-3 h-2 bg-black/10"><div className={`h-full ${i === 0 && !off ? "bg-[#f4d44d] outline-2 outline-[#090909]" : "bg-[#090909]/70"}`} style={{ width: `${(g.runs / max) * 100}%` }} /></div>
-                  </div>
-                  <div className="flex flex-col items-end gap-2">
-                    <span className={`tabular-nums ${LABEL}`}>{g.runs} runs</span>
-                    <button type="button" onClick={() => setDone((d) => (off ? d.filter((x) => x !== i) : [...d, i]))}
-                      className={`min-h-9 border-2 border-[#090909] px-3 ${LABEL} hover:bg-[#090909] hover:text-[#eceae3]`}>{off ? "Undo" : "Resolve"}</button>
-                  </div>
-                </motion.li>
-              );
-            })}
-          </ul>
-          <div className="lg:sticky lg:top-24">
-            <Frame title="The same list in Uncoil"><Panel sizes="(min-width: 1280px) 520px, 100vw" /></Frame>
-            <p className={`mt-6 text-black/55 ${LABEL}`}>{EXAMPLE}</p>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/** 5 · Press the button: a pointer clicks Suggest a fix on the real panel, and the answer appears beside it. */
-export function TakeButton() {
-  const calm = useCalm();
-  const [step, setPhase] = useState(0);
-  const phase = calm ? 3 : step;
-  useEffect(() => {
-    if (calm) return;
-    if (phase >= 3) { const t = setTimeout(() => setPhase(0), 6000); return () => clearTimeout(t); }
-    const t = setTimeout(() => setPhase((p) => p + 1), [1200, 700, 900][phase]);
-    return () => clearTimeout(t);
-  }, [phase, calm]);
-  const g = GROUPS[1];
-  const row = rowBox(1);
-  const btn = { x: 12.8, y: row.top + row.height * 0.8 };
-  const text = `${g.cause} ${g.fix}`;
-  return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="eg5-title">
-      <div className={WRAP}>
-        <Head id="eg5-title" n="5" eyebrow="Error groups" title="One button between the error and the fix." line="Every group has Suggest a fix. It opens a failing run and asks what to change." />
-        <div className={`${AFTER_HEADLINE} grid items-start gap-10 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]`}>
           <Frame title="Tracing · Error groups">
-            <Panel />
-            {!calm ? (
-              <motion.span aria-hidden="true" className="pointer-events-none absolute" initial={false}
-                animate={{ left: phase === 0 ? "60%" : `${btn.x}%`, top: phase === 0 ? "90%" : `${btn.y}%`, scale: phase === 2 ? 0.85 : 1 }} transition={{ duration: phase === 1 ? 0.7 : 0.2, ease: EASE }}>
-                <MousePointer2 className="size-7 fill-[#eceae3] text-[#090909]" />
-              </motion.span>
-            ) : null}
+            <Panel sizes="(min-width: 1280px) 900px, 100vw" />
+            <motion.div aria-hidden="true" className="pointer-events-none absolute inset-x-0 outline-[3px] -outline-offset-[3px] outline-[#f4d44d] [box-shadow:0_0_0_200vmax_rgba(9,9,9,0.66)]"
+              initial={false} animate={{ top: `${b.top}%`, height: `${b.height}%` }} transition={{ duration: calm ? 0 : 0.7, ease: EASE }} />
           </Frame>
-          <div className="flex flex-col gap-5">
-            <p className={`text-black/55 ${LABEL}`}>Suggest a fix · lookup_order</p>
-            <div className={`border-2 border-[#090909] bg-[#090909] transition-opacity duration-500 ${phase >= 2 ? "opacity-100" : "opacity-20"}`}>
-              <Image src="/images/product-screens/ask-fix-2.webp" alt="The question Suggest a fix sends to Ask AI about the lookup_order group." width={1068} height={260} sizes="(min-width: 1280px) 480px, 100vw" className="block h-auto w-full" />
-            </div>
-            <div className={`border-2 border-[#090909] bg-[#f4d44d] p-5 shadow-[6px_6px_0_0_#090909] transition-opacity duration-500 ${phase >= 3 ? "opacity-100" : "opacity-0"}`} aria-live="polite">
-              <p className={LABEL}>Ask AI</p>
-              <p className="mt-2 text-lg leading-7">{phase >= 3 ? text : ""}</p>
-            </div>
-            <p className={`text-black/50 ${LABEL}`}>{EXAMPLE}</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const QUESTION = "What is the likely cause, and what should I change to fix it?";
+
+/** 4 · The question, huge: Suggest a fix's real question types itself across the screen, then the answer. */
+export function TakeQuestion() {
+  const { ref, t, replay } = usePlay(7);
+  const p = useValue(t);
+  const g = GROUPS[1];
+  const answer = `${g.cause} ${g.fix}`;
+  const q = QUESTION.slice(0, Math.round(QUESTION.length * Math.min(1, p / 0.45)));
+  const a = answer.slice(0, Math.round(answer.length * Math.max(0, Math.min(1, (p - 0.5) / 0.45))));
+  return (
+    <section className={SHELL} aria-labelledby="eg4-title">
+      <div ref={ref} className={WRAP}>
+        <Eyebrow n="4" on="cream">Error groups</Eyebrow>
+        <div className="mt-10 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-end">
+          <div>
+            <p className={`text-black/55 ${LABEL}`}>Press Suggest a fix on a group, and Uncoil asks</p>
+            <h2 id="eg4-title" className="sr-only">Suggest a fix asks the question for you</h2>
+            <p aria-label={QUESTION} className="mt-4 min-h-[3lh] text-[clamp(2.2rem,4.6vw,4.4rem)] font-medium leading-[1.02] tracking-[-0.035em]">
+              <span aria-hidden="true">{q}{p < 0.47 ? <span className="ml-1 inline-block h-[0.8em] w-[0.42em] translate-y-[0.08em] bg-[#f4d44d]" /> : null}</span>
+            </p>
+          </div>
+          <Frame title="lookup_order · 179 runs"><RowCrop i={1} alt="lookup_order ValidationError, 179 traces, with its Suggest a fix button." /></Frame>
+        </div>
+        <div className="mt-12 grid gap-6 border-t-2 border-[#090909] pt-8 md:grid-cols-[12rem_minmax(0,1fr)]">
+          <p className={LABEL}>Ask AI answers</p>
+          <div>
+            <p aria-label={answer} className="min-h-[3lh] font-pixel text-[clamp(1.9rem,3.4vw,3.1rem)] leading-[0.98] tracking-[-0.05em]"><span aria-hidden="true">{a}</span></p>
+            <div className="mt-6 flex items-center justify-between"><p className={`text-black/50 ${LABEL}`}>{EXAMPLE}</p><Replay onClick={replay} /></div>
           </div>
         </div>
       </div>
@@ -214,4 +207,41 @@ export function TakeButton() {
   );
 }
 
-export const TAKES = [TakeSorted, TakeCaseFile, TakeThreeScreens, TakeFixList, TakeButton] as const;
+const DAY = 86_400_000;
+const CLOCK = Date.UTC(2026, 11, 14, 9);
+
+/** 5 · Came back: resolve a group in the real panel, days roll by, the error returns and the group comes back tagged. */
+export function TakeCameBack() {
+  const { ref, t, replay } = usePlay(6.5);
+  const p = useValue(t);
+  const resolved = p > 0.2;
+  const back = p > 0.78;
+  const day = Math.min(7, Math.max(0, Math.floor((p - 0.3) / 0.06)));
+  const g = GROUPS[1];
+  const group: ErrorGroup = { id: "lookup", tool: g.tool, errorType: g.type, message: g.message, sample: g.message, count: back ? 180 : 179, traces: back ? 180 : 179,
+    firstSeen: new Date(CLOCK - 40 * DAY).toISOString(), lastSeen: new Date(back ? CLOCK - 60_000 : CLOCK - 8 * DAY).toISOString(), resolved: resolved && !back, cameBack: back };
+  const word = back ? "Came back." : resolved ? "Resolved." : "Fix it.";
+  return (
+    <section className={SHELL} aria-labelledby="eg5-title">
+      <div ref={ref} className={WRAP}>
+        <Eyebrow n="5" on="cream">Error groups</Eyebrow>
+        <h2 id="eg5-title" className="sr-only">Resolved groups come back tagged if they fail again</h2>
+        <div className="mt-10 flex flex-wrap items-end justify-between gap-6">
+          <motion.p key={word} aria-hidden="true" initial={{ scale: 1.25, opacity: 0, rotate: -3 }} animate={{ scale: 1, opacity: 1, rotate: back ? -2 : 0 }} transition={{ type: "spring", stiffness: 420, damping: 22 }}
+            className={`origin-left font-pixel text-[clamp(4rem,12vw,12rem)] leading-[0.82] tracking-[-0.07em] ${back ? "bg-[#f4d44d] px-4 outline-2 outline-[#090909]" : ""}`}>{word}</motion.p>
+          <div className="text-right">
+            <p className={`text-black/55 ${LABEL}`}>Days since you shipped the fix</p>
+            <p className="font-pixel text-[clamp(3rem,6vw,5.5rem)] leading-none tabular-nums">{resolved ? day : 0}</p>
+          </div>
+        </div>
+        <p className={`mt-6 max-w-xl text-black/70 ${BODY}`}>Resolve a group when you ship the fix. If the same error shows up again, the group comes back with a tag, so a fix that didn&apos;t hold can&apos;t hide.</p>
+        <div className="mt-10 overflow-hidden border-2 border-[#090909] bg-[#0B0D10] p-2 shadow-[10px_10px_0_0_#090909] [&_section]:mx-0 [&_section]:mt-0">
+          <ErrorGroupsPanel data={{ total: 1, groups: [group] }} open loading={false} clock={CLOCK} showResolved onToggle={() => {}} onSelect={() => {}} onResolve={() => {}} />
+        </div>
+        <div className="mt-6 flex items-center justify-between"><p className={`text-black/55 ${LABEL}`}>The real Error groups panel · example data</p><Replay onClick={replay} /></div>
+      </div>
+    </section>
+  );
+}
+
+export const TAKES = [TakeAvalanche, TakeDissolve, TakeSpotlight, TakeQuestion, TakeCameBack] as const;

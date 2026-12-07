@@ -146,14 +146,14 @@ export function FaqBoard() {
         <h2 id="faq2-title" className={`mt-8 max-w-[18ch] ${H2}`}>Every doubt, on one board.</h2>
         <div ref={ref} className="mt-10 border-2 border-[#090909] bg-[#090909] p-3 shadow-[12px_12px_0_0_#090909] md:p-5">
           <div className={`mb-3 grid grid-cols-[minmax(0,0.42fr)_minmax(0,1fr)] gap-4 text-[#eceae3]/55 ${LABEL}`}><span>Question</span><span>Answer</span></div>
-          {BOARD.map(([topic, ans], i) => (
+          {BOARD.map(([topic, answer], i) => (
             <button key={topic} type="button" onClick={() => pick(i)} aria-pressed={i === at}
               className={`grid w-full grid-cols-[minmax(0,0.42fr)_minmax(0,1fr)] items-center gap-4 py-1.5 text-left focus-visible:outline-2 focus-visible:outline-[#eceae3] ${i === at ? "" : "opacity-80 hover:opacity-100"}`}>
               <span className="flex items-center gap-3 text-[#eceae3]">
                 <Sprite rows={DOUBTS[i].icon} className="size-6 md:size-8" />
                 <span className={`${GIANT} text-[clamp(1.2rem,2.4vw,2.3rem)]`}>{topic}</span>
               </span>
-              <Flaps text={ans} run={seen ? runs[i] + 1 : 0} yellow={i === at} />
+              <Flaps text={answer} run={seen ? runs[i] + 1 : 0} yellow={i === at} />
             </button>
           ))}
         </div>

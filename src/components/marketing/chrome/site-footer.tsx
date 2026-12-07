@@ -12,8 +12,7 @@ import { TrailScene } from "./trail-scene";
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 
 /**
- * The site footer. The homepage's night path runs across it: the robot keeps walking, lighting
- * each stone it crosses, and the logo forms edge to edge in the dark ground underneath.
+ * The site footer. The homepage's night path runs across it: the logo forms edge to edge in the dark ground underneath.
  */
 export function SiteFooter() {
   return (
@@ -56,7 +55,7 @@ export function SiteFooter() {
           ))}
         </nav>
       </div>
-      <TrailScene loop flagAt={0.9} className="mt-10 h-[168px] md:h-[204px]" />
+      <TrailScene robot={false} flagAt={0.9} className="mt-10 h-[168px] md:h-[204px]" />
       <div className="px-2 pt-2 md:px-4">
         <LogoForm />
       </div>

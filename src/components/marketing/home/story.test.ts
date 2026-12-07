@@ -6,7 +6,7 @@ import { promptLines } from "./story.ts";
 import { RUN_A, RUN_B, PLAN_CALL, modelCalls, tokens, totalCost, type ExampleSpan } from "./run-data.ts";
 import { CASES, sparkTags, topSteps } from "./cases.ts";
 import { logLines } from "./logs.ts";
-import { BREAK_AT, FIXED_AT, HERO_LOOP, breakTarget, focusStep, heroState, scanAt, scanPath, type HeroPhase } from "./hero-clock.ts";
+import { BREAK_AT, FIXED_AT, HERO_LOOP, breakTarget, focusStep, heroState, scanAt, scanPath, sparkProgress, type HeroPhase } from "./hero-clock.ts";
 import { KIT, SPRITE, spritePaths } from "./kit.ts";
 import { promptFor } from "./prompt.ts";
 import { snapCell, targetCell } from "./grid.ts";
@@ -517,4 +517,18 @@ test("the hero's sparks name one failed step in red and its cause in yellow, wit
     assert.match(yellow[0].text, new RegExp(`${c.steps[(c.cause === 6 ? 4 : c.cause) - 1].name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
     for (const t of tags) assert.doesNotMatch(t.text, /\b0[1-6]\b/, `${c.id}: no step numbers in the hero`);
   }
+});
+
+test("hero sparks set off one after another, and the still frame shows them all", () => {
+  const starts = [0, 1, 2, 3, 4].map((i) => {
+    let t = 0;
+    while (sparkProgress(t, i, false) === null) t += 0.05;
+    return t;
+  });
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] > 1, `spark ${i} starts after spark ${i - 1}`);
+  const visible = [0, 1, 2, 3, 4].filter((i) => {
+    const p = sparkProgress(2.6, i, true);
+    return p !== null && p >= 0 && p <= 1;
+  });
+  assert.ok(visible.length >= 4);
 });

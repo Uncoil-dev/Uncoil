@@ -76,3 +76,17 @@ export function breakTarget(now: number) {
   if (t >= FIXED_AT) return now + (HERO_LOOP - t) + BREAK_AT;
   return -1;
 }
+
+/** Seconds between one hero spark setting off and the next one doing so. */
+export const SPARK_START_GAP = 1.4;
+
+/**
+ * How far spark `i` has climbed its streak at `t` seconds: -0.2..1.2, where 0..1 is on the streak.
+ * Each spark waits for its own start time, then loops at its own pace. The still frame (`calm`)
+ * skips the waits and spreads the sparks along their streaks so every tag is in view.
+ */
+export function sparkProgress(t: number, i: number, calm: boolean): number | null {
+  const since = calm ? t : t - i * SPARK_START_GAP;
+  if (since < 0) return null;
+  return ((since * (0.12 + i * 0.025) + (calm ? i * 0.37 : 0)) % 1.4) - 0.2;
+}

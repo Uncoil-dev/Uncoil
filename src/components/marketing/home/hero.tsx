@@ -9,6 +9,7 @@ import { UncoilMark } from "@/components/brand/uncoil-mark";
 import { CopyPromptButton } from "./copy-prompt";
 import { useCase } from "./case-state";
 import { sparkTags, type SparkTag as Tag } from "./cases";
+import { sparkProgress } from "./hero-clock";
 import { EASE, primary } from "./ui";
 import { useCalm } from "./use-calm";
 
@@ -71,7 +72,7 @@ function LiveDashboard() {
 }
 
 /** Draws the streaks and their sparks, each spark with its tag, for one frame. */
-function drawStreaks(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, tags: readonly Tag[]) {
+function drawStreaks(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, tags: readonly Tag[], calm: boolean) {
   ctx.clearRect(0, 0, w, h);
   const run = Math.min(h * 0.75, 560);
   const wide = w >= 1024;
@@ -93,9 +94,8 @@ function drawStreaks(ctx: CanvasRenderingContext2D, w: number, h: number, t: num
     ctx.lineTo(x1, y1);
     ctx.stroke();
 
-    // The spark loops at its own pace, so the tags never arrive in step.
-    const p = ((t * (0.12 + i * 0.025) + i * 0.37) % 1.4) - 0.2;
-    if (p < 0 || p > 1) continue;
+    const p = sparkProgress(t, i, calm);
+    if (p === null || p < 0 || p > 1) continue;
     const sx = x0 + (x1 - x0) * p;
     const sy = y0 + (y1 - y0) * p;
     const rgb = tags[i].color === "#ff4d3d" ? "255,77,61" : "255,244,181";
@@ -161,7 +161,7 @@ function useStreaks(ref: React.RefObject<HTMLCanvasElement | null>, tags: readon
     };
     // The still frame is chosen so that every spark, and so every tag, is in view.
     const frame = () => {
-      drawStreaks(ctx, w, h, calm ? 2.6 : (performance.now() - start) / 1000, tagsRef.current);
+      drawStreaks(ctx, w, h, calm ? 2.6 : (performance.now() - start) / 1000, tagsRef.current, calm);
       if (!calm) raf = requestAnimationFrame(frame);
     };
     size();

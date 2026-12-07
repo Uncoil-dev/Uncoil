@@ -1,7 +1,10 @@
 import { parseUncoilRegion, UNCOIL_REGIONS } from "@/lib/regions";
 
-export function register() {
+export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
+
+  const { init } = await import("@uncoil.dev/sdk");
+  init();
 
   // The managed local Playwright server runs the production bundle against the
   // local test origin. Keep the real cloud validation intact while allowing the

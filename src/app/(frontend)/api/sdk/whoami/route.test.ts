@@ -33,7 +33,7 @@ const call = (authorization?: string) =>
 describe("GET /api/sdk/whoami", () => {
   beforeEach(() => {
     state.limited = false;
-    state.project = { _id: "p1", name: "Support bot", planTier: "pro" };
+    state.project = { _id: "p1", name: "Support bot", planTier: "pro", apiKeyLastUsedAt: 1_700_000_000_000 };
     state.lookups = [];
     state.limits = [];
   });
@@ -74,7 +74,7 @@ describe("GET /api/sdk/whoami", () => {
     const res = await call("Bearer  uncoil_sk_live_eu_abc ");
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
-    expect(await res.json()).toEqual({ projectId: "p1", projectName: "Support bot", planTier: "pro" });
+    expect(await res.json()).toEqual({ projectId: "p1", projectName: "Support bot", planTier: "pro", lastUsedAt: 1_700_000_000_000 });
     expect(state.lookups[0]).toMatch(/^[0-9a-f]{64}$/);
   });
 });

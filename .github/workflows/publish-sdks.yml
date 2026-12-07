@@ -40,7 +40,7 @@ jobs:
           registry-url: "https://registry.npmjs.org"
       - name: Install dependencies
         working-directory: packages/ts-sdk
-        run: npm ci --legacy-peer-deps
+        run: npm ci
       - name: Build and test the SDK
         working-directory: packages/ts-sdk
         run: |

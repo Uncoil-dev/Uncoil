@@ -23,4 +23,14 @@ describe("TracingExplorer toolbar", () => {
     expect(params.get("range")).toBe("90d");
     expect(params.has("trace")).toBe(false);
   });
+
+  it("keeps paging controls at least 44px on phones", () => {
+    vi.stubGlobal("window", { location: { search: "", pathname: "/dashboard/p1/tracing" } });
+    const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
+    for (const label of ["Previous page", "Next page"]) {
+      const button = html.match(new RegExp(`<button [^>]*aria-label="${label}"[^>]*>`))![0];
+      expect(button).toContain("max-sm:h-11");
+      expect(button).toContain("max-sm:w-11");
+    }
+  });
 });

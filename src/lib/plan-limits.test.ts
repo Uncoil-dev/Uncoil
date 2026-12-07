@@ -6,17 +6,17 @@ import { trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJ
 
 test("free stops at its limit, Pro and Team at their limit plus 10%", () => {
   assert.equal(enforcedSpanLimit("free"), 10_000);
-  assert.equal(enforcedSpanLimit("pro"), 550_000);
-  assert.equal(enforcedSpanLimit("team"), 2_200_000);
+  assert.equal(enforcedSpanLimit("pro"), 220_000);
+  assert.equal(enforcedSpanLimit("team"), 1_100_000);
   for (const tier of ["enterprise", undefined, "unknown"]) assert.equal(enforcedSpanLimit(tier), null);
 });
 
 test("usage level walks ok, warn, over, blocked", () => {
-  assert.equal(usageLevel(399_999, "pro"), "ok");
-  assert.equal(usageLevel(400_000, "pro"), "warn");
-  assert.equal(usageLevel(500_000, "pro"), "over");
-  assert.equal(usageLevel(549_999, "pro"), "over");
-  assert.equal(usageLevel(550_000, "pro"), "blocked");
+  assert.equal(usageLevel(159_999, "pro"), "ok");
+  assert.equal(usageLevel(160_000, "pro"), "warn");
+  assert.equal(usageLevel(200_000, "pro"), "over");
+  assert.equal(usageLevel(219_999, "pro"), "over");
+  assert.equal(usageLevel(220_000, "pro"), "blocked");
   assert.equal(usageLevel(10_000, "free"), "blocked");
   assert.equal(usageLevel(9e9, "enterprise"), "ok");
 });

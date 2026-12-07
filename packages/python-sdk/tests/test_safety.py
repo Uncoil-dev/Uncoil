@@ -326,6 +326,23 @@ def test_templates_are_valid_python():
         py_compile.compile(str(file), doraise=True)
 
 
+def test_templates_import_only_names_the_package_exports():
+    import ast
+    import pathlib
+    import uncoil
+    folder = pathlib.Path(__file__).resolve().parent.parent / "templates"
+    problems = []
+    for file in sorted(folder.glob("*.py")):
+        tree = ast.parse(file.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] == "uncoil":
+                problems += [f"{file.name}: from {node.module} import {a.name}" for a in node.names if not hasattr(uncoil, a.name)]
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "uncoil":
+                if not hasattr(uncoil, node.attr):
+                    problems.append(f"{file.name}: uncoil.{node.attr}")
+    assert not problems, problems
+
+
 def test_templates_are_listed_in_the_readme():
     import pathlib
     folder = pathlib.Path(__file__).resolve().parent.parent / "templates"
@@ -385,11 +402,12 @@ class _StubHttp:
     def __init__(self, statuses):
         self.statuses = list(statuses)
         self.posts = 0
+        self.retry_after = "9"
 
     def post(self, url, headers=None, json=None):
         self.posts += 1
         response = FakeResponse(self.statuses.pop(0))
-        response.headers = {"Retry-After": "9"}
+        response.headers = {"Retry-After": self.retry_after}
         return response
 
 
@@ -417,6 +435,25 @@ def test_two_503s_report_one_server_error_and_stop(monkeypatch):
     assert len(waits) == 1
 
 
+def test_next_span_waits_out_a_429_retry_after(monkeypatch):
+    client, seen, waits = _client_with([429, 202], monkeypatch)
+    client._post_span({"spanId": "s1"})
+    assert client._http.posts == 1 and waits == []
+    client._post_span({"spanId": "s2"})
+    assert client._http.posts == 2
+    assert len(waits) == 1 and 0 < waits[0] <= 9
+
+
+def test_429_retry_after_can_be_an_http_date(monkeypatch):
+    from email.utils import formatdate
+    import time as real_time
+    client, seen, waits = _client_with([429, 202], monkeypatch)
+    client._http.retry_after = formatdate(real_time.time() + 8, usegmt=True)
+    client._post_span({"spanId": "s1"})
+    client._post_span({"spanId": "s2"})
+    assert len(waits) == 1 and 5 < waits[0] <= 8
+
+
 def test_negative_or_non_finite_numbers_are_cleaned_before_sending():
     seen = []
     client = Recorder(on_error=seen.append)
@@ -438,3 +475,73 @@ def test_negative_token_and_timing_counts_are_dropped_before_sending():
     assert "inputTokens" not in a and "outputTokens" not in a and "ttftMs" not in a
     assert a["retryCount"] == 2 and a["latencyMs"] == 10
     assert [e.code for e in seen] == ["bad_number"]
+
+
+class Wire:
+    """Real client with only the network call replaced, so nothing can leave the process."""
+    def __init__(self, monkeypatch):
+        self.sent = []
+        monkeypatch.setattr("uncoil._requests_fallback.post", lambda url, **kw: self.sent.append(url))
+
+
+@pytest.mark.parametrize("env,option,disabled", [("1", None, True), ("TRUE", None, True), (None, False, True), ("1", True, False), ("maybe", None, False)])
+def test_disabled_switch_sends_nothing_but_still_runs_the_code(monkeypatch, env, option, disabled):
+    wire = Wire(monkeypatch)
+    monkeypatch.delenv("UNCOIL_DISABLED", raising=False)
+    if env is not None:
+        monkeypatch.setenv("UNCOIL_DISABLED", env)
+    errors = []
+    client = UncoilClient(api_key=KEY, project_id="p", on_error=errors.append, **({} if option is None else {"enabled": option}))
+    client._http = None
+    with uncoil.span("agent", client=client):
+        result = 42
+    client.feedback("trace_1", True)
+    client.score("trace_1", "quality", 0.9)
+    assert client.flush(30)
+    assert result == 42
+    assert (wire.sent == []) is disabled
+    assert errors == []
+
+
+def test_disabled_client_without_a_key_does_not_warn(monkeypatch):
+    wire = Wire(monkeypatch)
+    monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
+    errors = []
+    client = UncoilClient(enabled=False, on_error=errors.append)
+    with uncoil.span("agent", client=client):
+        pass
+    assert wire.sent == [] and errors == []
+
+
+class PostingClient(UncoilClient):
+    def __init__(self, status, **options):
+        super().__init__(api_key=KEY, **options)
+        self.status = status
+        self._http = None
+
+    def _post_span(self, span):
+        self._http = type("Http", (), {"post": lambda _s, *a, **k: FakeResponse(self.status)})()
+        super()._post_span(span)
+
+
+def test_debug_prints_sent_dropped_and_status_without_the_key(monkeypatch, capsys):
+    monkeypatch.delenv("UNCOIL_DEBUG", raising=False)
+    quiet = PostingClient(200, on_error=lambda e: None)
+    quiet._post_span({"spanType": "tool", "toolName": "search", "input": "secret text"})
+    assert capsys.readouterr().err == ""
+
+    monkeypatch.setenv("UNCOIL_DEBUG", "1")
+    client = PostingClient(200, sample_rate=0.0, keep_errors=False, on_error=lambda e: None)
+    client._post_span({"spanType": "tool", "toolName": "search", "input": "secret text"})
+    client.ingest(spanType="tool", toolName="lookup", runId="r1", input="secret text")
+    err = capsys.readouterr().err
+    assert "dropped span 'lookup': run not kept by sampling" in err
+    assert 'Uncoil debug: ingest responded with status 200' in err
+    assert KEY not in err and "secret text" not in err
+
+
+def test_debug_option_overrides_the_environment(monkeypatch, capsys):
+    monkeypatch.setenv("UNCOIL_DEBUG", "1")
+    off = PostingClient(200, debug=False, on_error=lambda e: None)
+    off._post_span({"spanType": "tool", "toolName": "search"})
+    assert capsys.readouterr().err == ""

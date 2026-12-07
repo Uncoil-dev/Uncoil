@@ -1,8 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolveCaptureContent, stripFeedbackContent, stripSpanContent } from "./privacy";
+import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
+import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
+import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
+
+export { StepLimitError };
+export { GuardStopError, SAFE_GUARD, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
 
 export interface UncoilConfig {
   apiKey?: string;
@@ -17,6 +22,8 @@ export interface UncoilConfig {
   sessionId?: string;
   endUserId?: string;
   tags?: string[];
+  /** Metadata added to every span from this client. Metadata set on a span wins over these defaults for the same key. */
+  metadata?: Record<string, unknown>;
   /**
    * Share of runs to record, from 0 (none) to 1 (all, the default). The choice is made per run, so a kept
    * run is always complete and a dropped run leaves nothing behind. Spans that report an error are still
@@ -36,6 +43,12 @@ export interface UncoilConfig {
   failureLinks?: boolean;
   /** Send prompts, outputs, tool data, error messages and feedback text. Defaults to true unless UNCOIL_CAPTURE_CONTENT is false, 0, no or off. */
   captureContent?: boolean;
+  /** Print one line for each span sent, dropped or rejected, with HTTP status codes. Defaults to true when UNCOIL_DEBUG is 1, true, yes or on. */
+  debug?: boolean;
+  /** Send pending spans when a Node.js process runs out of work to do. On by default; set to false to manage it with flush() yourself. */
+  flushOnExit?: boolean;
+  /** Turn the client into a no-op: nothing is sent, no warnings are printed, your code runs as usual. Defaults to true unless UNCOIL_DISABLED is true, 1, yes or on. */
+  enabled?: boolean;
 }
 
 export interface RedactionOptions {
@@ -194,13 +207,15 @@ export interface OrchestrateOptions<T> {
  * The current run and step for this async call chain. AsyncLocalStorage keeps concurrent runs apart, so steps
  * from two agents running at once never land in each other's trace.
  */
-const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient }>();
+const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard }>();
 
 export function currentRunId() {
   return stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
 }
 
 export function currentTraceContext() { return stepContext.getStore(); }
+/** The Spend Guard of the run in progress, if it has one: use it to `checkpoint(state)` or pass `signal` to your own calls. */
+export function currentGuard() { return stepContext.getStore()?.guard; }
 export function integrationPayload(value: unknown) { return payload(value); }
 
 export function currentSpanId() {
@@ -269,6 +284,13 @@ const PII_PATTERNS: RegExp[] = [
   /(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b/g,
 ];
 
+/** Index where a run of trailing characters from `chars` begins; a single backwards scan, so it stays linear on any input. */
+function trailingEnd(text: string, chars: string): number {
+  let end = text.length;
+  while (end > 0 && chars.includes(text[end - 1])) end--;
+  return end;
+}
+
 const CARD_NUMBER = /\b(?:\d[ -]?){13,19}\b/g;
 
 /** Card-number check, so long ids and timestamps are left alone. */
@@ -296,7 +318,7 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
   }
   if (!patterns.length && !maskPii && !options.fn) return undefined;
   return (text: string) => {
-    if (maskPii) text = text.replace(CARD_NUMBER, (m) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(m.search(/[ -]*$/)) : m; });
+    if (maskPii) text = text.replace(CARD_NUMBER, (m) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; });
     for (const pattern of patterns) text = text.replace(pattern, replacement);
     return options!.fn ? options.fn(text) : text;
   };
@@ -395,6 +417,17 @@ export function flush(timeoutMs = 10_000): Promise<boolean> {
   return waitFor(pendingSends, timeoutMs);
 }
 
+let exitFlushInstalled = false;
+
+// Node.js emits beforeExit when the event loop empties, so a short script finishes its sends before it ends.
+function installExitFlush() {
+  if (exitFlushInstalled) return;
+  const proc = (globalThis as { process?: { on?: (event: string, listener: () => void) => unknown } }).process;
+  if (typeof proc?.on !== "function") return;
+  exitFlushInstalled = true;
+  proc.on("beforeExit", () => flush());
+}
+
 function isLatencyAbort(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
@@ -405,6 +438,7 @@ export class UncoilClient {
   protected ingestUrl: string;
   protected projectId?: string;
   private checkCostUrl: string;
+  private disabled = false;
   private _lastFailOpen: boolean = false;
   private promptCache = new Map<string, { value: PromptResolution; expiresAt: number }>();
   private release?: string;
@@ -413,6 +447,7 @@ export class UncoilClient {
   private sessionId?: string;
   private endUserId?: string;
   private tags?: string[];
+  private defaultMetadata?: Record<string, unknown>;
   private sampleRate = 1;
   private keepErrors = true;
   private redactor?: (text: string) => string;
@@ -420,23 +455,29 @@ export class UncoilClient {
   private warned = new Set<string>();
   private failureLinks: boolean;
   private captureContent: boolean;
+  private debug: boolean;
   private pending = new Set<Promise<unknown>>();
 
   constructor(config: UncoilConfig = {}) {
     const cwd = workingDirectory();
     if (!config.apiKey && !(readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) && cwd) loadUncoilEnv(cwd);
-    this.apiKey = (config.apiKey || (readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) || '').trim();
+    const enabled = resolveEnabled(config.enabled);
+    this.disabled = !enabled;
+    // A disabled client behaves like one without a key: every send path already returns early.
+    this.apiKey = enabled ? (config.apiKey || (readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) || '').trim() : '';
     this.onError = config.onError;
+    if (config.flushOnExit !== false) installExitFlush();
     this.captureContent = resolveCaptureContent(config.captureContent);
+    this.debug = config.debug ?? /^(1|true|yes|on)$/i.test((readEnv('UNCOIL_DEBUG') ?? '').trim());
     if (config.sampleRate !== undefined && !(typeof config.sampleRate === "number" && Number.isFinite(config.sampleRate) && config.sampleRate >= 0 && config.sampleRate <= 1)) {
       throw new UncoilError("bad_sample_rate", `sampleRate must be a number from 0 to 1, but got ${String(config.sampleRate)}.`, "Use 1 to record every run, 0.1 to record about one in ten.");
     }
     this.sampleRate = config.sampleRate ?? 1;
     this.keepErrors = config.keepErrors ?? true;
     this.redactor = buildRedactor(config.redact);
-    if (!this.apiKey) {
+    if (enabled && !this.apiKey) {
       this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", "Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard."));
-    } else if (!/^(uncoil|tracify)_sk_live_/.test(this.apiKey)) {
+    } else if (enabled && !/^(uncoil|tracify)_sk_live_/.test(this.apiKey)) {
       const stray = /^(["'`]|Bearer\s)/i.test(this.apiKey) ? " The value starts with a quote or \"Bearer \"; paste only the key itself." : "";
       this.report(new UncoilError("odd_key", "That API key does not look like an Uncoil key (they start with uncoil_sk_live_).", `Copy the key again from the API keys page of your dashboard; make sure no other service's key was pasted by mistake.${stray}`));
     }
@@ -447,7 +488,8 @@ export class UncoilClient {
       throw new UncoilError("bad_region", `The region ${JSON.stringify(requestedRegion)} is not one Uncoil offers.`, 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them)');
     }
     const configuredRegion = parseRegion(requestedRegion) ?? keyRegion ?? "eu";
-    this.host = (config.host?.trim() || (readEnv('UNCOIL_HOST') ?? readEnv('TRACIFY_HOST'))?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]).replace(/\/+$/, '');
+    const rawHost = (config.host?.trim() || (readEnv('UNCOIL_HOST') ?? readEnv('TRACIFY_HOST'))?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]);
+    this.host = rawHost.slice(0, trailingEnd(rawHost, '/'));
     const selectedHostRegion = Object.entries(UNCOIL_REGION_HOSTS).find(([, host]) => host === this.host)?.[0] as UncoilRegion | undefined;
     if (keyRegion && selectedHostRegion && keyRegion !== selectedHostRegion) {
       throw new UncoilError("region_mismatch", `Uncoil API key region mismatch: this key belongs to ${keyRegion.toUpperCase()}, but the client is configured for ${selectedHostRegion.toUpperCase()}.`, `Set region: "${keyRegion}" (or UNCOIL_REGION=${keyRegion}), or create a key in the ${selectedHostRegion.toUpperCase()} region.`);
@@ -459,6 +501,7 @@ export class UncoilClient {
     this.sessionId = config.sessionId;
     this.endUserId = config.endUserId;
     this.tags = config.tags;
+    this.defaultMetadata = config.metadata;
     this.failureLinks = config.failureLinks ?? (readEnv('NODE_ENV') !== 'production' && this.environment?.toLowerCase() !== 'production');
     let validHost = false;
     try { validHost = ['http:', 'https:'].includes(new URL(this.host).protocol); } catch { /* handled below */ }
@@ -466,7 +509,7 @@ export class UncoilClient {
       throw new UncoilError("bad_host", `The host "${this.host}" is not a valid web address.`, 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use region: "eu" or "us".');
     }
     const { protocol, hostname } = new URL(this.host);
-    if (protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname)) {
+    if (enabled && protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname)) {
       this.report(new UncoilError("insecure_host", `The host "${this.host}" uses http, so your API key is sent unencrypted.`, 'Use an https:// address. Plain http is only safe for local development on localhost.'));
     }
     this.ingestUrl = `${this.host}/api/ingest`;
@@ -476,6 +519,11 @@ export class UncoilClient {
   private clean(value: unknown) {
     const text = payload(value);
     return this.redactor && text ? this.redactor(text) : text;
+  }
+
+  /** One line to the console when `debug` is on; never prints span content. */
+  private log(message: string) {
+    if (this.debug) console.debug(`Uncoil debug: ${message}`);
   }
 
   /** Tell the app about a problem once per kind: through `onError` if given, otherwise as a console warning. */
@@ -522,7 +570,9 @@ export class UncoilClient {
     const status = response.status;
     if (status === 429) {
       // Every rejected request counts toward pausing the key, so wait out Retry-After (at most an hour) instead of sending more.
-      const retryAfter = Number(response.headers.get("Retry-After"));
+      const header = response.headers.get("Retry-After")?.trim();
+      let retryAfter = header ? Number(header) : NaN;
+      if (header && Number.isNaN(retryAfter)) retryAfter = (Date.parse(header) - Date.now()) / 1000;
       if (Number.isFinite(retryAfter) && retryAfter > 0) this.ingestPausedUntil = Date.now() + Math.min(retryAfter, 3600) * 1000;
     }
     // 4xx bodies carry `{ error }` saying what was wrong with the span; show it so the fix is obvious.
@@ -545,11 +595,11 @@ export class UncoilClient {
 
   async ingest(data: SpanData) {
     if (!this.apiKey) return;
-    if (Date.now() < this.ingestPausedUntil) return;
+    if (Date.now() < this.ingestPausedUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": sends are paused after a 429`); return; }
 
     const context = stepContext.getStore();
     const spanId = data.spanId || createId();
-    if (this.sampledOut(data.runId || currentRunId(), data)) return;
+    if (this.sampledOut(data.runId || currentRunId(), data)) { this.log(`dropped span "${data.toolName ?? data.spanType}": run not kept by sampling (sampleRate ${this.sampleRate})`); return; }
     // A span recorded under another run id never hangs from the active step, so the tree does not link across runs.
     const sameRun = !data.runId || data.runId === context?.runId;
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
@@ -560,7 +610,7 @@ export class UncoilClient {
       traceName: data.traceName ?? context?.traceName,
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
-      metadata: data.metadata && typeof data.metadata === 'object' ? capMetadata(data.metadata) : {},
+      metadata: capMetadata({ ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}) }),
       input: this.captureContent ? this.clean(data.input) : '',
       output: this.captureContent ? this.clean(data.output) : '',
       errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
@@ -574,10 +624,12 @@ export class UncoilClient {
     const span = this.captureContent ? built : stripSpanContent(built);
 
     if (this.pending.size >= MAX_IN_FLIGHT_SPANS) {
+      this.log(`dropped span "${span.toolName ?? span.spanType}": ${this.pending.size} sends already in flight`);
       this.report(new UncoilError("queue_full", `${MAX_IN_FLIGHT_SPANS} spans are still waiting to be sent to Uncoil.`, "Uncoil is slow or unreachable, so new spans are dropped until sends finish. Your app keeps running."));
       return;
     }
 
+    this.log(`sending span "${span.toolName ?? span.spanType}" to ${this.ingestUrl} (${this.pending.size} in flight)`);
     try {
       const doFetch = () => fetch(this.ingestUrl, {
         method: 'POST',
@@ -600,6 +652,7 @@ export class UncoilClient {
           await sleep(retryAfterMs(response.headers.get("Retry-After")));
           response = await doFetch();
         }
+        this.log(`ingest responded with status ${response.status}`);
         return this.checkIngestResponse(response);
       }).catch((err) => this.report(new UncoilError("network", `Could not reach Uncoil (${err?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped.")));
       this.pending.add(send);
@@ -666,6 +719,21 @@ export class UncoilClient {
   score(traceId: string, name: string, value: boolean | number | string, options: ScoreOptions = {}) {
     if (!this.validScoreValue(value) || !this.apiKey || !this.hasProjectForFeedback(options.projectId)) return;
     fetch(`${this.host}/api/feedback`, { method: 'POST', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(this.feedbackBody({ projectId: options.projectId || this.projectId, traceId, spanId: options.spanId, kind: 'text', name, value, dataType: options.dataType, comment: options.comment })) }).catch((error) => this.report(new UncoilError("score_failed", `Could not record score (${error?.message ?? error}).`, "Check your internet connection and the host setting. Your app keeps running; this score is dropped.")));
+  }
+
+  /**
+   * Whether the Spend Guard kill switch is on for this run, looked up run, then agent, then project.
+   * Throws when the answer cannot be read, so a guarded run stops rather than running unchecked.
+   */
+  async guardHalt(runId: string, agent?: string): Promise<{ halted: boolean; scope?: "run" | "agent" | "project"; reason?: string }> {
+    if (this.disabled) return { halted: false };
+    if (!this.apiKey) throw new UncoilError("missing_key", "The kill switch needs an Uncoil API key.", "Set UNCOIL_API_KEY, or turn remoteKillSwitch off.");
+    const query = new URLSearchParams({ runId, ...(agent ? { agent } : {}) });
+    const response = await fetch(`${this.host}/api/guard/halts?${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } });
+    if (!response.ok) throw new UncoilError("kill_switch_failed", `The kill switch check failed (${response.status}).`, "Check the API key and host.", response.status);
+    const body = await response.json() as { halted?: unknown; scope?: "run" | "agent" | "project"; reason?: unknown };
+    if (typeof body?.halted !== "boolean") throw new UncoilError("kill_switch_failed", "The kill switch answer was not readable.", "Check the host setting.");
+    return { halted: body.halted, scope: body.scope, reason: typeof body.reason === "string" ? body.reason : undefined };
   }
 
   /**
@@ -931,6 +999,10 @@ export interface StepOptions {
   runId?: string;
   /** Send this step as the run's end (run_end or error), which marks the run completed or failed. */
   root?: boolean;
+  /** With `root`: stop the run once it starts more than this many steps (nested steps count). */
+  maxSteps?: number;
+  /** With `root`: Spend Guard limits (cost cap, loop stop, kill switch) checked before every step of the run. `"safe"` uses the default limits. */
+  guard?: GuardPolicy | 'safe';
 }
 
 let defaultClientInstance: UncoilClient | undefined;
@@ -952,6 +1024,11 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const inheritedRun = options.runId || parent?.runId || currentRunId();
   const runId = inheritedRun === "unknown" ? createId() : inheritedRun;
   const started = Date.now();
+  const stepLimit = options.root ? createStepLimit(options.maxSteps) : parent?.runId === runId ? parent.stepLimit : undefined;
+  const guardPolicy = options.root ? resolveGuard(options.guard) : undefined;
+  const guard = options.root ? (guardPolicy ? startGuard(guardPolicy, runId, name, step.id, client) : undefined) : parent?.runId === runId ? parent.guard : undefined;
+  const guardStep = { name, type: step.type, input: options.input };
+  let reserved = 0;
   const finish = (error?: unknown) => {
     const failed = error !== undefined;
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
@@ -977,17 +1054,73 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       } : {}),
     });
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client }, async () => {
+  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard }, async () => {
+    if (!options.root) {
+      try { countStep(stepLimit); } catch (limitError) {
+        // Record why the run stopped before the error unwinds, so the trace shows the cause.
+        client.ingest({
+          spanId: createId(), runId, parentSpanId: parent?.spanId, spanType: 'error', toolName: 'loop_aborted',
+          output: (limitError as Error).message, latencyMs: 0, costUsd: 0, createdAt: new Date().toISOString(),
+          metadata: { reason: 'loop_aborted', maxSteps: stepLimit?.max, attemptedStep: name },
+          errorType: 'StepLimitError', errorMessage: (limitError as Error).message,
+        });
+        throw limitError;
+      }
+    }
+    // The guard checks before the step runs; a stop throws here, so the step's own code never starts.
+    if (guard && !options.root) {
+      try { reserved = guard.beforeStep(guardStep); } catch (stop) { markFailedStep(stop, name); throw stop; }
+    }
+    const deadline = guard && options.root && guardPolicy?.maxDurationMs !== undefined
+      ? setTimeout(() => guard.enforceDeadline(), guardPolicy!.maxDurationMs) : undefined;
+    (deadline as { unref?: () => void } | undefined)?.unref?.();
     try {
+      // A run whose agent was killed earlier refuses to start until someone resumes that agent.
+      if (guard && options.root) await guard.start();
+      if (guard?.stopped && options.root) throw new GuardStopError(guard.stopped);
       const result = await fn(step);
       if (step.output === undefined) step.setOutput(result);
+      if (guard && !options.root) guard.afterStep(guardStep, { ...step.fields, output: step.output }, reserved);
+      // A run stopped during its last step, or in a step that ignored the abort signal, still ends as stopped.
+      if (guard?.stopped && options.root) throw new GuardStopError(guard.stopped);
       finish();
       return result;
-    } catch (error) {
+    } catch (caught) {
+      // An abort caused by the guard surfaces as GuardStopError, so callers always get the receipt.
+      const error = guard?.stopped && !(caught instanceof GuardStopError) ? new GuardStopError(guard.stopped) : caught;
+      if (guard && !options.root) guard.afterStep(guardStep, { ...step.fields, error: caught ?? 'Unknown error' }, reserved);
       finish(error ?? new Error('Unknown error'));
       throw error;
+    } finally {
+      if (deadline) clearTimeout(deadline);
+      if (guard && options.root) guard.close();
     }
   });
+}
+
+/** Start a run's guard; when it trips, a `guard_stop` step with the receipt is added to the trace. */
+function startGuard(policy: GuardPolicy, runId: string, agent: string, rootSpanId: string, client: UncoilClient) {
+  const remote = policy.remoteKillSwitch;
+  return new SpendGuard({
+    ...policy,
+    ...(remote ? { remote: { ...(typeof remote === 'object' ? remote : {}), check: () => client.guardHalt(runId, agent) } } : {}),
+    onStop: (receipt: GuardReceipt) => {
+      client.ingest({
+        spanId: createId(), runId, parentSpanId: rootSpanId, spanType: receipt.dryRun ? 'tool' : 'error', toolName: 'guard_stop',
+        // Saved state and error text are content, so they go in the output, which follows captureContent and redaction.
+        output: { message: receipt.message, checkpoint: receipt.checkpoint, errors: receipt.trail.flatMap((e) => e.error ? [e.error] : []) },
+        latencyMs: 0, costUsd: 0, createdAt: receipt.stoppedAt,
+        metadata: {
+          reason: 'guard_stop', primitive: receipt.primitive, ...(receipt.dryRun ? { dry_run: true } : {}),
+          // The message can quote error text, so it stays out of metadata, which captureContent does not strip.
+          guardReceipt: { ...receipt, message: undefined, checkpoint: undefined, trail: receipt.trail.map(({ error: _error, ...entry }) => entry) },
+        },
+        ...(receipt.dryRun ? {} : { errorType: 'GuardStopError', errorMessage: receipt.message }),
+      });
+      if (receipt.dryRun) console.warn(`Uncoil Spend Guard dry run: would have stopped "${agent}" (${receipt.reason}). ${describeStop(receipt)}`);
+      policy.onStop?.(receipt);
+    },
+  }, { runId, agent });
 }
 
 // The innermost step that threw tags the error with its name, so the run's root can say where it failed.
@@ -1014,11 +1147,11 @@ export function observe<A extends any[], R>(fn: (...args: A) => R | Promise<R>, 
  */
 export function traceAgent<T extends (...args: any[]) => Promise<any>>(
   func: T,
-  config: UncoilConfig & { name?: string } = {}
+  config: UncoilConfig & { name?: string; maxSteps?: number; guard?: GuardPolicy | 'safe' } = {}
 ): T {
   const client = new UncoilClient(config);
   const name = config.name || func.name || 'agent';
-  return ((...args: any[]) => span(name, () => func(...args), { type: 'agent', client, runId: createId(), root: true })) as T;
+  return ((...args: any[]) => span(name, () => func(...args), { type: 'agent', client, runId: createId(), root: true, maxSteps: config.maxSteps, guard: config.guard })) as T;
 }
 
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */
@@ -1036,8 +1169,12 @@ export const decision = (data: Omit<SpanData, 'spanType'>) =>
   currentClient().ingest({ ...data, spanType: 'decision' });
 
 export { wrapOpenAI, wrapAnthropic, type IntegrationOptions } from "./integrations/providers";
+export { wrapGoogleGenAI } from "./integrations/google-genai";
 export { UncoilLangGraphHandler } from "./integrations/langgraph";
+export { UncoilMastraExporter } from "./integrations/mastra";
 export { uncoilMiddleware } from "./integrations/vercel-ai";
 export { traceTools } from "./integrations/tools";
+export { UncoilTracingProcessor } from "./integrations/openai-agents";
+export { UncoilClaudeAgent } from "./integrations/claude-agent";
 export { init, uninit } from "./integrations/auto";
 export { runDoctor, formatReport, maskKey, type DoctorReport, type DoctorCheck, type DoctorOptions } from "./doctor";

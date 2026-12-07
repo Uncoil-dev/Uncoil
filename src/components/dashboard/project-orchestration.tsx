@@ -221,10 +221,11 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="space-y-2">
-            <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
+            <label htmlFor="policy-max-cost-run" className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
               Max Cost Per Run (USD)
             </label>
             <Input
+            id="policy-max-cost-run"
               type="number"
               step="0.01"
               min="0"
@@ -240,10 +241,11 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
             </p>
           </div>
           <div className="space-y-2">
-            <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
+            <label htmlFor="policy-max-cost-day" className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
               Max Cost Per Day (USD)
             </label>
             <Input
+            id="policy-max-cost-day"
               type="number"
               step="0.01"
               min="0"
@@ -261,10 +263,11 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
         </div>
 
         <div className="space-y-2 pt-4 border-t border-black/15">
-          <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
+          <label htmlFor="policy-latency-budget" className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
             Latency Budget (ms)
           </label>
           <Input
+            id="policy-latency-budget"
             type="number"
             step="100"
             min="0"
@@ -306,6 +309,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
                 <button
                   type="button"
                   onClick={() => moveModel(i, -1)}
+                  aria-label={`Move ${model} up`}
                   disabled={i === 0}
                   className="text-[10px] font-mono text-black/55 hover:text-black disabled:opacity-30 disabled:cursor-not-allowed"
                 >
@@ -314,6 +318,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
                 <button
                   type="button"
                   onClick={() => moveModel(i, 1)}
+                  aria-label={`Move ${model} down`}
                   disabled={i === policy.fallbackChain.length - 1}
                   className="text-[10px] font-mono text-black/55 hover:text-black disabled:opacity-30 disabled:cursor-not-allowed"
                 >
@@ -322,6 +327,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
                 <button
                   type="button"
                   onClick={() => removeModelFromChain(i)}
+                  aria-label={`Remove ${model} from the fallback chain`}
                   className="text-black/55 hover:text-red-600 transition-colors"
                 >
                   <Trash2 className="size-3" />
@@ -337,6 +343,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
 
         <div className="flex gap-2 pt-2">
           <Input
+            aria-label="Fallback model"
             value={newModel}
             onChange={(e) => setNewModel(e.target.value)}
             onKeyDown={(e) => {
@@ -374,10 +381,11 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div className="space-y-2">
-            <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
+            <label htmlFor="policy-retry-attempts" className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
               Max Attempts
             </label>
             <Input
+            id="policy-retry-attempts"
               type="number"
               min="0"
               max="10"
@@ -395,10 +403,11 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
             />
           </div>
           <div className="space-y-2">
-            <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
+            <label htmlFor="policy-retry-backoff" className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
               Backoff (ms)
             </label>
             <Input
+            id="policy-retry-backoff"
               type="number"
               step="100"
               min="0"
@@ -416,10 +425,11 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
             />
           </div>
           <div className="space-y-2">
-            <label className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
+            <label htmlFor="policy-retry-multiplier" className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
               Backoff Multiplier
             </label>
             <Input
+            id="policy-retry-multiplier"
               type="number"
               step="0.5"
               min="1"

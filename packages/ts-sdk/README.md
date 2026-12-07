@@ -117,13 +117,74 @@ message. Concurrent runs stay in separate traces (Node's AsyncLocalStorage). Inp
 secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
 avoid sending anything else you would not want stored.
 
+### Stop runaway loops
+
+Pass `maxSteps` to `traceAgent` to cap how many steps one run may start (nested steps count). When the
+next step would go over, the SDK records a `loop_aborted` step with the reason, then throws a
+`StepLimitError` that fails the run, so the trace shows why it stopped. It is off unless you set it.
+
+```ts
+import { span, traceAgent, StepLimitError } from "@uncoil.dev/sdk";
+
+const agent = traceAgent(async () => {
+  while (true) await span("think", () => callModel());
+}, { maxSteps: 50 });
+
+try { await agent(); } catch (error) { if (!(error instanceof StepLimitError)) throw error; }
+```
+
+### Spend Guard: cost cap, loop stop, kill switch
+
+Pass `guard` to `traceAgent` and every step, wrapped model call and wrapped tool call in the run is checked
+in your code *before* it runs. The model never decides whether to stop.
+
+If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
+
+- **Cost cap:** `maxCostUsd`, `maxTokens`, `maxSteps` and `maxDurationMs`. Before each step the guard
+  reserves the cost of the most expensive model call so far (or your `estimateCostUsd`), so one more turn cannot
+  carry the run past the cap. Dollar costs come from `calculateCost` on the wrappers or `step.set({ costUsd })`.
+- **Loop stop:** trips when the same action keeps giving the same result (three times by default), when the
+  run cycles through the same two to four steps, or when it keeps hitting the same error. Ids, timestamps and
+  long numbers are ignored when comparing, so near-identical calls count as repeats.
+- **Kill switch:** `killRun(runId)`, `killAgent(name)` or `killAll()` stop runs at once and cancel wrapped
+  model calls in flight. A killed agent refuses new runs until you call `resumeAgent(name)` or `resumeAll()`.
+
+- **Remote kill switch:** add `remoteKillSwitch: true` to obey the kill switch on your Uncoil project. Flip it
+  for one run, one agent or the whole project with `POST /api/guard/halts` (body `{ "scope": "agent",
+  "target": "planner", "reason": "..." }`, your API key as the bearer token) and clear it with `DELETE` on the
+  same address. Guarded runs check before they start and every 2 seconds (`refreshMs`); a halt stays on until
+  it is cleared, so stopped agents do not restart on their own. If the switch cannot be reached for 10 seconds
+  (`maxStaleMs`), or at the start of a run, the run stops. Trouble sending traces never stops a run.
+
+If a check itself fails, the run stops (fail closed). A stopped run throws `GuardStopError`. The error carries `reason`, `primitive`, `limit`, `observed`, `scope` and `failedClosed`,
+and its message names the limit, the value reached, what was spent and links to the docs. Its `receipt`
+says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last
+state you saved with `currentGuard()?.checkpoint(state)`. The same receipt is added to the trace as a `guard_stop` step.
+
+To try limits on production traffic first, add `dryRun: true`. The guard never throws or aborts: the first time a limit would have stopped a run, it adds one `guard_stop` step with `dry_run: true`, calls `onStop` and logs one line, and the run carries on.
+
+```ts
+import { traceAgent, killAgent, GuardStopError } from "@uncoil.dev/sdk";
+
+const agent = traceAgent(runPlanner, {
+  name: "planner",
+  guard: { maxCostUsd: 2, maxDurationMs: 10 * 60_000, loop: { maxRepeats: 3 }, remoteKillSwitch: true },
+});
+
+try { await agent(task); } catch (error) {
+  if (error instanceof GuardStopError) console.log(error.receipt.primitive, error.receipt.message);
+  else throw error;
+}
+// From anywhere in the same process: killAgent("planner");
+```
+
 ## Features
 
 - **traceAgent Wrapper:** Automatically captures run lifecycle and errors.
 - **Granular Spans:** Manually record LLMs, tools, and custom decisions.
 - **Environment Aware:** Automatically picks up API keys from `process.env`.
 - **Lightweight:** Minimal dependencies. Runs on Node.js (it uses async context to keep concurrent runs apart), so use the Node.js runtime rather than the edge runtime.
-- **Session context:** Add `sessionId`, `endUserId`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each.
+- **Session context:** Add `sessionId`, `endUserId`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each. Set `metadata` on the client (for example `{ service: "checkout", customer_tier: "pro" }`) to add the same keys to every span; metadata on a span wins for the same key.
 - **Automatic release:** When `release` is not set, the client uses `UNCOIL_RELEASE`, then the commit variable of the deploy platform (Vercel, Railway, Render, Netlify, Cloudflare Pages, GitHub Actions, GitLab CI), then the short commit of the local git checkout. The local lookup runs once in Node, times out quickly and is skipped when git is missing or in edge and browser runtimes. It needs Node 20.16+ or 22.3+ (`process.getBuiltinModule`); on older Node it is skipped and the release stays empty.
 
 ## Feedback and evaluation scores
@@ -169,7 +230,9 @@ Provider packages are optional; install the providers you use. Node.js is requir
 ```ts
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
-import { wrapOpenAI, wrapAnthropic, UncoilLangGraphHandler, traceAgent } from "@uncoil.dev/sdk";
+import { wrapOpenAI, wrapAnthropic, UncoilLangGraphHandler, UncoilTracingProcessor, UncoilClaudeAgent, traceAgent } from "@uncoil.dev/sdk";
+import { addTraceProcessor } from "@openai/agents";
+import { query } from "@anthropic-ai/claude-agent-sdk";
 
 const openai = wrapOpenAI(new OpenAI());
 const anthropic = wrapAnthropic(new Anthropic());
@@ -183,13 +246,37 @@ for await (const event of stream) { /* existing handling */ }
 
 // For LangGraph, pass one reusable handler in the graph invocation config.
 await graph.invoke(input, { callbacks: [new UncoilLangGraphHandler()] });
+
+// For the OpenAI Agents SDK (@openai/agents), register one tracing processor.
+addTraceProcessor(new UncoilTracingProcessor());
+
+// For the Claude Agent SDK (@anthropic-ai/claude-agent-sdk), add the hooks and wrap the message stream (one instance per query).
+const claudeAgent = new UncoilClaudeAgent({ name: "my-agent" });
+for await (const message of claudeAgent.watch(query({ prompt: "Hello", options: { hooks: claudeAgent.hooks() as any } }), "Hello")) {
+  /* existing handling */
+}
+```
+
+For Mastra, add the exporter to the observability config. Agent runs, workflow steps, model calls and tool calls
+arrive as one trace; Mastra's internal chunk and processor spans are folded into their parent.
+
+```ts
+import { Mastra } from "@mastra/core";
+import { Observability } from "@mastra/observability";
+import { UncoilMastraExporter } from "@uncoil.dev/sdk";
+
+export const mastra = new Mastra({
+  observability: new Observability({
+    configs: { default: { serviceName: "my-app", exporters: [new UncoilMastraExporter()] } },
+  }),
+});
 ```
 
 Use `UNCOIL_API_KEY` and the existing region/host configuration. Pass `{ client }` for a custom
 `UncoilClient`. Calls inside `traceAgent`/`span` inherit the current run and parent; standalone provider
 calls get a completed root, so unrelated requests never share an `unknown` run. LangGraph callbacks
 record graph/node/tool/retriever/model parent relationships; retriever steps keep the query and the documents found. Use either framework model callbacks or a wrapped
-provider for each model call to avoid recording that call twice.
+provider for each model call to avoid recording that call twice. The OpenAI Agents processor records each trace as one run, with agent, function-tool, handoff and model-call steps and token usage; failed spans keep their error message.
 
 Supported APIs: OpenAI `chat.completions.create`, `responses.create`, their structured-output `.parse()` and `.stream()` helpers;
 Anthropic `messages.create`, `messages.stream`, and beta messages equivalents. Async iteration and
@@ -228,9 +315,21 @@ const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMid
 const tools = traceTools({ searchDocs, sendEmail });   // any functions or { execute } tool objects
 ```
 
-`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic` and `new UncoilLangGraphHandler` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
+`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic`, `wrapGoogleGenAI`, `new UncoilLangGraphHandler`, `new UncoilTracingProcessor` and `new UncoilClaudeAgent` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
 
-OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before. Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/ts-sdk/templates).
+OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before.
+
+For the Google Gen AI SDK (`@google/genai`), wrap the client once. `models.generateContent` and `models.generateContentStream` are then traced with model, input, output, latency, tokens (reasoning tokens count as output), tool calls and errors, and everything else on the client is untouched. `init()` does not patch it, so there is no double recording:
+
+```ts
+import { GoogleGenAI } from "@google/genai";
+import { wrapGoogleGenAI } from "@uncoil.dev/sdk";
+
+const ai = wrapGoogleGenAI(new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }));
+const reply = await ai.models.generateContent({ model: "gemini-2.5-flash", contents: "Hello" });
+```
+
+Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/ts-sdk/templates).
 
 ## Sampling, redaction and clearer errors
 
@@ -244,7 +343,24 @@ const uncoil = new UncoilClient({
 });
 ```
 
+### See why traces are missing
+
+Set `UNCOIL_DEBUG=1` (or pass `debug: true`) to print one `Uncoil debug:` line for each span that is sent, dropped by sampling or a full queue, and each HTTP status the ingest endpoint returns. Span content is never printed. `debug: false` overrides the variable.
+
 ### Keep message content out
+### Turn tracing off
+
+Set `UNCOIL_DISABLED=1` (also `true`, `yes` or `on`, any case) in staging, unit tests or CI to make the client a no-op. Your code still runs, but nothing is sent to Uncoil and no warnings are printed, even without an API key. Any other value, or no value, leaves tracing on.
+
+```ts
+import { UncoilClient } from "@uncoil.dev/sdk";
+
+const client = new UncoilClient({ enabled: false });
+```
+
+An explicit option wins over the environment variable, so `enabled: true` turns tracing on even when `UNCOIL_DISABLED` is set. The variable is read when the client is created.
+
+## Keep message content out
 
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status and the error type are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
@@ -270,7 +386,7 @@ export async function POST(request: Request) {
 }
 ```
 
-`flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`.
+`flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`. In Node.js the SDK also flushes when the process runs out of work to do, so a plain script needs no call at all; pass `flushOnExit: false` to turn that off. A process that calls `process.exit()` skips that step, so call `flush()` first.
 
 Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, set `redact: { pii: false }`.
 
@@ -292,6 +408,9 @@ Opens your browser so you can sign in (or create a free account), pick or create
 
 `npx @uncoil.dev/sdk <command>` runs the package's CLI directly. Once the package is installed, the same CLI is also available as `uncoil` and `uncoil-doctor`.
 
+`npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key. It warns, with the usual causes, when the key has not sent a trace in the last 24 hours; the warning is checked before the test trace is sent.
+`npx @uncoil.dev/sdk open [runId]` opens your dashboard in the default browser: the run in the trace viewer when you pass a run id, otherwise the project's runs list. The project comes from `UNCOIL_PROJECT_ID` (saved by `login`, read from `.env.local`/`.env`); without it the dashboard root opens. Use `--print` to print the address instead, and `--region` or `--host` to pick the host.
+
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
 
 ## Project check
@@ -302,10 +421,24 @@ npx @uncoil.dev/sdk init
 
 Looks at the `package.json` in the current folder and prints one line: the language, the framework (Next.js, Vite or plain Node), the package manager, the model libraries it found (OpenAI, Anthropic, Vercel AI SDK, LangChain) and the file where tracing should start, e.g. `Found: TypeScript · Next.js · pnpm · OpenAI · tracing goes in src/instrumentation.ts (new file)`. It does not change any file. Add `--json` for machine-readable output.
 
+Add `--write` to set the project up in one step, with no prompts: it appends an empty `UNCOIL_API_KEY=` line to `.env.local` (adding the file to `.gitignore` in a git repo) only when that file has no such line, and creates a small `uncoil.ts` (or `uncoil.js`) next to the startup file only when it does not exist. An existing key or file is never overwritten or printed. It then prints the next commands for your package manager: install the SDK, `npx @uncoil.dev/sdk login`, `npx @uncoil.dev/sdk doctor`. Running it again changes nothing.
+
 ### Topics
 
 `npx @uncoil.dev/sdk topics` lists what your traces are about: topic names, counts, error rates and sample trace ids. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`. The same data is available read-only over HTTP: `GET /api/sdk/topics` with `Authorization: Bearer <api key>` returns `{ total, sampled, topics }` and accepts the same filter query parameters as the trace list.
 
+`npx @uncoil.dev/sdk status` shows which project, API key prefix (never the full key) and host this folder uses, and whether the host accepts the key and has received traces in the last 24 hours. It accepts `--key`, `--region`, `--host` and `--json`, and exits 1 when the key is missing or rejected or the host cannot be reached.
+`npx @uncoil.dev/sdk test-trace` sends one small 3-step run (a model call, a tool call and a final answer, tagged `uncoil-test-trace`) with your key and prints the link to it in your dashboard. If sending fails it prints the same diagnosis as `doctor`. It accepts `--key`, `--region`, `--host` and `--json`, exits 1 on failure, and counts as one trace on your plan.
+`npx @uncoil.dev/sdk tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
+
+
+### Import a gateway log export
+
+`npx @uncoil.dev/sdk import export.json --format gateway-json` reads a request export from an LLM gateway (a JSON array, JSON lines, or a CSV with a header row) and sends each row to Uncoil as one run. Model, token counts, latency, cost, request and response bodies are kept; the user id becomes the end user, the session id becomes the session, and custom properties become run metadata. Imported runs are tagged `gateway-import`, and rows without a request id are skipped. Add `--dry-run` to count what would be imported without sending anything or needing a key. It accepts `--key`, `--region`, `--host` and `--json`.
+
+For a provider usage export with one row per period or request (a timestamp, model, input and output token counts and cost), use `--format usage-csv`. Each row becomes one LLM call tagged `usage-import`, with no request or response text. Rows without a model are skipped, and importing the same file twice sends the same run ids rather than new ones. Try it first with `--dry-run`.
+
+For an OTLP/JSON traces export (a file with `resourceSpans`), use `--format otlp-json`. Spans are posted to `/api/otel` in batches of 100, and `--dry-run` prints the span and trace counts. Protobuf exports are not supported; export as JSON.
 
 ## Setup checker
 
@@ -315,4 +448,4 @@ Not seeing traces? One command checks your key, region and network, then sends a
 npx @uncoil.dev/sdk doctor
 ```
 
-It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. You can also call `runDoctor()` from code. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. When the key's project is known, the report links straight to the test trace in your dashboard (`traceUrl` in `--json` output).
+It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. You can also call `runDoctor()` from code. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. If OpenTelemetry exporter variables are set, it also warns (without failing) when `OTEL_EXPORTER_OTLP_PROTOCOL` is `http/protobuf` or `grpc`, which Uncoil does not accept, or when `OTEL_EXPORTER_OTLP_ENDPOINT` points at another host without an `Authorization=Bearer ...` entry in `OTEL_EXPORTER_OTLP_HEADERS`. When the key's project is known, the report links straight to the test trace in your dashboard (`traceUrl` in `--json` output). The text report ends with a link to the troubleshooting guide for traces that do not appear.

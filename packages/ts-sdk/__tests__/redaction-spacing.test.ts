@@ -17,3 +17,14 @@ describe("card number masking keeps surrounding spacing", () => {
     expect(redact("id 1700000000000000 ok")).toBe("id 1700000000000000 ok");
   });
 });
+
+describe("trailing separator trimming stays linear", () => {
+  const redact = buildRedactor()!;
+
+  it("handles a long run of spaces and hyphens after a number", () => {
+    const text = `card 4111-1111-1111-1111${"- ".repeat(50_000)}x`;
+    const start = Date.now();
+    expect(redact(text)).toBe(`card [redacted]${"- ".repeat(50_000)}x`);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+});

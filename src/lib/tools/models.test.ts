@@ -124,3 +124,19 @@ test("Claude Fable 5.2 is priced at the published $8 / $40 rate with a $0.20 cac
   assert.equal(callCost(fable, 1_000_000, 1_000_000), 48);
   assert.equal(callCost(fable, 1_000_000, 0, 1_000_000), 0.2);
 });
+
+test("list prices match the providers' price pages checked on PRICES_CHECKED", () => {
+  const expected: Record<string, [number, number, number]> = {
+    "gpt-6.2-sol": [2, 10, 0.1],
+    "claude-fable-5": [10, 50, 1],
+    "claude-opus-5": [5, 25, 0.5],
+    "claude-sonnet-5": [2, 10, 0.2],
+    "claude-haiku-5-5": [0.1, 0.5, 0.01],
+  };
+  for (const [id, [input, output, cached]] of Object.entries(expected)) {
+    const m = getModel(id);
+    assert.ok(m, `${id} is in the table`);
+    assert.deepEqual([m.input, m.output, m.cached], [input, output, cached], id);
+  }
+  assert.match(getModel("claude-haiku-5-5")?.note ?? "", /100K/);
+});

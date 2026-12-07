@@ -24,7 +24,7 @@ process.env.CLICKHOUSE_URL = "https://ch.example.test/";
 process.env.CLICKHOUSE_USER = "reader";
 process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 
-const { sqlString, IS_ERROR, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings } =
+const { sqlString, IS_ERROR, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
   await import("./tinybird.ts");
 
 import { groupTraceTopics } from "./trace-topics.ts";
@@ -136,6 +136,11 @@ test("getSpansForRun filters by run and project", async () => {
   assert.match(String(calls[0].init.body), /run''1/);
 });
 
+test("getSpansForRun returns one row per re-sent span but keeps distinct stream chunks", async () => {
+  await getSpansForRun("r", "p");
+  assert.match(String(calls[0].init.body), /LIMIT 1 BY spanId, streamSequence/);
+});
+
 test("deleteProjectAnalytics issues one delete per table and surfaces failures", async () => {
   await deleteProjectAnalytics("p'1");
   assert.equal(calls.length, 2);
@@ -236,4 +241,19 @@ test("cost and savings queries escape the project id and clamp the day window", 
     await query("p", 100000);
     assert.ok(String(calls[0].init.body ?? decodeURIComponent(calls[0].url)).includes("INTERVAL 365 DAY"), `${query.name} caps the window`);
   }
+});
+
+test("costBreakdown groups spend by a metadata key and keeps an (unset) bucket", async () => {
+  const filters = { fromMs: Date.parse("2026-01-02"), toMs: Date.parse("2026-01-03") } as Parameters<typeof costBreakdown>[1];
+  reply = (call) => {
+    const sql = String(call.init.body);
+    return Response.json({ data: sql.includes("(unset)") ? [{ key: "acme", calls: 3, traces: 2, costUsd: 1.5, inputTokens: 10, outputTokens: 5, avgLatencyMs: 40 }, { key: "(unset)", calls: 1, traces: 1, costUsd: 0.25, inputTokens: 1, outputTokens: 1, avgLatencyMs: 10 }] : [] });
+  };
+  const withKey = await costBreakdown("proj_1", filters, "customer");
+  assert.equal(withKey.metadata?.key, "customer");
+  assert.deepEqual(withKey.metadata?.rows.map((row) => [row.key, row.costUsd]), [["acme", 1.5], ["(unset)", 0.25]]);
+  assert.ok(calls.some((call) => String(call.init.body).includes("JSONExtractRaw(metadata, 'customer')")));
+  calls.length = 0;
+  assert.equal((await costBreakdown("proj_1", filters, "bad'key")).metadata, null);
+  assert.ok(!calls.some((call) => String(call.init.body).includes("(unset)")));
 });

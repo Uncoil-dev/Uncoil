@@ -8,6 +8,10 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ## [Unreleased]
 
+### Plans
+- Plan allowances are updated: Pro includes 200,000 spans a month and up to 3 members, and Team includes 1,000,000 spans a month and up to 10 members. Prices, history and the Free plan stay the same.
+- Turning the remote kill switch on (from outside your code) is part of Pro and Team. On Free the request is refused with an upgrade link; checking and clearing a halt, and the SDK's cost caps and loop stops, work on every plan.
+
 ### Features
 - The region picker drops the world map for a server cabinet standing in a server room, a cream wall of racks over a dark floor: Europe is the live unit you connect to, and United States, Asia (Japan) and HIPAA are reserved bays marked coming soon. The connecting screen shows the same cabinet while it hands you over.
 - The privacy policy, terms of service and cookie policy are redrawn in the homepage's pixel world, with the wording unchanged. Each opens on a row of the three documents with the one being read marked, then the short version in three named points, the full text beside a contents list that follows the reader, and the other documents to read next. On the privacy policy the robot carries one span through the three places data goes.
@@ -60,6 +64,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
 
 ### Fixes
+- On the Tracing page the Columns button shows the same count whether its panel is open or closed. Metadata columns now count once you choose them, so the number no longer jumps when the panel finds metadata keys.
 - In the docs, the Next and Previous buttons now follow the sidebar order section by section, and each guide's number shows its place in that order.
 - The Send test button for Slack and Teams alerts now gives up after 10 seconds instead of waiting on a channel that does not answer, and no longer follows redirects.
 - Failed-run alerts now reach Slack and Microsoft Teams. Before, only the Send test button posted there; real alerts were dropped. Messages link to the run, and a run with several error steps posts once.
@@ -80,6 +85,8 @@ Every pull request description has a Changelog section: one ticked category and 
 ### SDK changes
 - TypeScript SDK: setting `UNCOIL_CAPTURE_CONTENT=false` (or `captureContent: false` on the client) keeps prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text out of everything the SDK sends. Names, timings, tokens, cost, status and error type are still recorded. Metadata you attach yourself is still sent.
 - Python SDK: setting `UNCOIL_CAPTURE_CONTENT=false` (or `capture_content=False` on the client) keeps prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text out of everything the SDK sends. Names, timings, tokens, cost, status and error type are still recorded. Metadata you attach yourself is still sent.
+- Python SDK: `uncoil tail` prints the runs from the last hour, then each new run as it arrives, with the first error under a failed run. It accepts `--key`, `--region`, `--host` and `--json`.
+- TypeScript and Python SDKs: setting `UNCOIL_DISABLED=1` (or `enabled: false` / `enabled=False` on the client) turns the client into a no-op for staging, tests and CI. Your code still runs; nothing is sent and no warnings are printed.
 
 ### Breaking changes
 - None.

@@ -89,8 +89,9 @@ export function LegalDocument({
         </div>
       </header>
 
-      <section className="py-14 md:py-20" aria-label="Key points">
+      <section className="py-14 md:py-20" aria-labelledby="key-points">
         <div className={WRAP}>
+          <h2 id="key-points" className="sr-only">Key points</h2>
           <Eyebrow on="cream">The short version</Eyebrow>
           <p className="mt-6 max-w-5xl text-balance font-pixel text-[clamp(1.6rem,2.7vw,2.5rem)] leading-[1.08] tracking-[-0.045em]">{summary}</p>
           <div className="mt-12">

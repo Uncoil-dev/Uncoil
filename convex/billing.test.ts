@@ -42,3 +42,20 @@ test("syncSubscription keeps the paid plan when the checkout event arrives after
   expect(project?.stripePriceId).toBe("price_pro");
   expect(project?.subscriptionCurrentPeriodEnd).toBe(1_800_000_000);
 });
+
+test("syncSubscription ignores a stale subscription event delivered after a newer one", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Ordered", clerkOrgId: "org", clerkUserId: "owner" }));
+  const base = { syncSecret: "sync-secret-for-tests", projectId, stripeCustomerId: "cus_2", stripeSubscriptionId: "sub_2" };
+  await t.mutation(api.billing.syncSubscription, { ...base, status: "canceled", planTier: "pro", eventCreated: 2_000 });
+  // The earlier "active" update arrives late and must not re-activate the plan.
+  await t.mutation(api.billing.syncSubscription, { ...base, status: "active", planTier: "pro", eventCreated: 1_000 });
+  const project = await t.run((ctx) => ctx.db.get(projectId));
+  expect(project?.planTier).toBe("free");
+  expect(project?.stripeSubscriptionStatus).toBe("canceled");
+  expect(project?.lastStripeEventAt).toBe(2_000);
+  // A newer event is still applied.
+  await t.mutation(api.billing.syncSubscription, { ...base, status: "active", planTier: "pro", eventCreated: 3_000 });
+  expect((await t.run((ctx) => ctx.db.get(projectId)))?.planTier).toBe("pro");
+});

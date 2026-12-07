@@ -23,6 +23,7 @@ export default defineSchema({
     stripePriceId: v.optional(v.string()),
     subscriptionCurrentPeriodEnd: v.optional(v.number()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
+    lastStripeEventAt: v.optional(v.number()),
     clientName: v.optional(v.string()),
     reportNotes: v.optional(v.string()),
     apiKeyPrefix: v.optional(v.string()),

@@ -33,6 +33,8 @@ export const syncSubscription = mutation({
     planTier: v.optional(v.union(v.literal("free"), v.literal("pro"), v.literal("team"))),
     currentPeriodEnd: v.optional(v.number()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
+    // Stripe event.created (seconds). Subscription updates older than the last applied one are ignored.
+    eventCreated: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     requireSyncSecret(args.syncSecret);
@@ -56,6 +58,14 @@ export const syncSubscription = mutation({
       return;
     }
 
+    if (
+      args.eventCreated !== undefined &&
+      project.lastStripeEventAt !== undefined &&
+      args.eventCreated < project.lastStripeEventAt
+    ) {
+      return;
+    }
+
     const active = args.status && ["active", "trialing", "past_due"].includes(args.status);
     await ctx.db.patch(project._id, {
       stripeCustomerId: args.stripeCustomerId,
@@ -65,6 +75,7 @@ export const syncSubscription = mutation({
       planTier: active ? (args.planTier ?? project.planTier ?? "free") : "free",
       subscriptionCurrentPeriodEnd: args.currentPeriodEnd,
       cancelAtPeriodEnd: args.cancelAtPeriodEnd,
+      ...(args.eventCreated !== undefined ? { lastStripeEventAt: args.eventCreated } : {}),
       updatedAt: Date.now(),
     });
   },

@@ -52,6 +52,7 @@ export async function POST(request: Request) {
       planTier: planForPrice(item?.price.id),
       currentPeriodEnd: item?.current_period_end ? item.current_period_end * 1000 : undefined,
       cancelAtPeriodEnd: subscription.cancel_at_period_end,
+      eventCreated: event.created,
     });
   }
   return NextResponse.json({ received: true });

@@ -65,6 +65,36 @@ test("a span without input, output or attachments is told which fields to add", 
   }
 });
 
+test("metadata over 100 keys is trimmed and marked, not rejected", () => {
+  const base = { spanId: "s1", runId: "r1", spanType: "llm", createdAt: "2026-01-01T00:00:00Z", latencyMs: 1, input: "x" };
+  const meta = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, i]));
+  const exact = validatePayload({ ...base, metadata: meta(100) });
+  assert.ok(exact.ok);
+  assert.equal(Object.keys(exact.ok ? exact.payload.metadata! : {}).length, 100);
+  const result = validatePayload({ ...base, metadata: meta(150) });
+  assert.ok(result.ok);
+  const kept = result.ok ? result.payload.metadata! : {};
+  assert.equal(Object.keys(kept).length, 101);
+  assert.equal(kept.k0, 0);
+  assert.equal(kept.k99, 99);
+  assert.equal(kept.k100, undefined);
+  assert.equal(kept["uncoil.metadata_truncated"], 50);
+});
+
+test("input nested too deeply to serialize is rejected, not thrown", () => {
+  const base = { spanId: "s1", runId: "r1", spanType: "llm", createdAt: "2026-01-01T00:00:00Z", latencyMs: 1 };
+  const deep: Record<string, unknown> = {};
+  let node = deep;
+  for (let i = 0; i < 200_000; i++) {
+    const next: Record<string, unknown> = {};
+    node.a = next;
+    node = next;
+  }
+  const result = validatePayload({ ...base, input: deep });
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? "" : result.error, /nested too deeply/);
+});
+
 test("createdAt is stored as a UTC instant so run start and end times order correctly as text", () => {
   const span = { spanId: "s", runId: "r", spanType: "llm", latencyMs: 5, input: "hi" };
   const offset = validatePayload({ ...span, createdAt: "2026-12-07T10:00:00+02:00" });

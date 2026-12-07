@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { UNCOIL_REGION_HOSTS, type SpanData, type UncoilRegion } from "./index";
 
-export type ImportFormat = "gateway-json" | "usage-csv";
+export type ImportFormat = "gateway-json" | "usage-csv" | "otlp-json";
 
 export interface ImportOptions {
   /** Export layout; defaults to a gateway log export. */
@@ -20,6 +20,8 @@ export interface ImportSummary {
   failed: number;
   skipped: number;
   dryRun: boolean;
+  /** Distinct trace ids, set for OTLP files. */
+  traces?: number;
 }
 
 type Row = Record<string, unknown>;
@@ -145,8 +147,75 @@ export function mapUsageRow(row: Row, index: number): SpanData | null {
   };
 }
 
+type OtlpDoc = { resourceSpans?: { resource?: unknown; scopeSpans?: { scope?: unknown; spans?: Row[] }[] }[] };
+
+/** Counts the spans and distinct trace ids in an OTLP/JSON traces export. */
+export function countOtlp(doc: OtlpDoc): { spans: number; traces: number } {
+  const traces = new Set<string>();
+  let spans = 0;
+  for (const rs of doc.resourceSpans ?? []) for (const ss of rs.scopeSpans ?? []) for (const span of ss.spans ?? []) { spans++; traces.add(String(span.traceId ?? "")); }
+  return { spans, traces: traces.size };
+}
+
+/** Splits an OTLP/JSON traces export into request bodies of at most `size` spans, keeping each span under its own resource and scope. */
+export function batchOtlp(doc: OtlpDoc, size = 100): OtlpDoc[] {
+  const batches: OtlpDoc[] = [];
+  let current: OtlpDoc = { resourceSpans: [] };
+  let count = 0;
+  for (const rs of doc.resourceSpans ?? []) for (const ss of rs.scopeSpans ?? []) {
+    const spans = ss.spans ?? [];
+    for (let i = 0; i < spans.length; i += size) {
+      let chunk = spans.slice(i, i + size);
+      while (chunk.length) {
+        if (count === size) { batches.push(current); current = { resourceSpans: [] }; count = 0; }
+        const take = chunk.slice(0, size - count);
+        current.resourceSpans!.push({ resource: rs.resource, scopeSpans: [{ scope: ss.scope, spans: take }] });
+        count += take.length;
+        chunk = chunk.slice(take.length);
+      }
+    }
+  }
+  if (count) batches.push(current);
+  return batches;
+}
+
+/** Reads an OTLP/JSON traces file and posts it to /api/otel in batches of 100 spans. Protobuf files are not supported. */
+async function runOtlpImport(file: string, options: ImportOptions): Promise<ImportSummary> {
+  let doc: OtlpDoc;
+  try { doc = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as OtlpDoc; }
+  catch (error) { throw new Error(`Could not read ${file} as OTLP JSON (protobuf files are not supported): ${(error as Error).message}`); }
+  const { spans, traces } = countOtlp(doc);
+  const summary: ImportSummary = { rows: spans, sent: 0, failed: 0, skipped: 0, dryRun: Boolean(options.dryRun), traces };
+  if (options.dryRun) return summary;
+  const apiKey = (options.apiKey || process.env.UNCOIL_API_KEY || "").trim();
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key. Use --dry-run to check the file without one.");
+  const region = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : "eu");
+  const host = (options.host || process.env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "");
+  for (const batch of batchOtlp(doc)) {
+    const size = countOtlp(batch).spans;
+    try {
+      const response = await fetch(`${host}/api/otel`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify(batch),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (response.ok) summary.sent += size;
+      else {
+        summary.failed += size;
+        if (response.status === 401 || response.status === 403) throw new Error(`Uncoil rejected the API key (HTTP ${response.status}). Nothing more was sent.`);
+      }
+    } catch (error) {
+      if ((error as Error).message.startsWith("Uncoil rejected")) throw error;
+      summary.failed += size;
+    }
+  }
+  return summary;
+}
+
 /** Reads an export file and sends each row to ingest as one run. With dryRun it only counts. Throws an Error with a plain message when the file or key is unusable. */
 export async function runImport(file: string, options: ImportOptions = {}): Promise<ImportSummary> {
+  if (options.format === "otlp-json") return runOtlpImport(file, options);
   let rows: Row[];
   try { rows = parseGatewayExport(readFileSync(file, "utf8")); }
   catch (error) { throw new Error(`Could not read ${file}: ${(error as Error).message}`); }
@@ -170,9 +239,11 @@ export async function runImport(file: string, options: ImportOptions = {}): Prom
       else {
         summary.failed++;
         if (response.status === 401 || response.status === 403) throw new Error(`Uncoil rejected the API key (HTTP ${response.status}). Nothing more was sent.`);
+        // Every rejected request counts toward pausing the key, so stop instead of sending the rest of the file.
+        if (response.status === 429) throw new Error(`Uncoil is rate limiting this key (HTTP 429). Stopped after ${summary.sent} rows; wait a minute and run the import again.`);
       }
     } catch (error) {
-      if ((error as Error).message.startsWith("Uncoil rejected")) throw error;
+      if (/^Uncoil (rejected|is rate limiting)/.test((error as Error).message)) throw error;
       summary.failed++;
     }
   }
@@ -180,6 +251,7 @@ export async function runImport(file: string, options: ImportOptions = {}): Prom
 }
 
 export function formatImportSummary(s: ImportSummary): string {
+  if (s.traces !== undefined) return s.dryRun ? `Dry run: ${s.rows} spans in ${s.traces} traces would be imported.` : `Imported ${s.sent} of ${s.rows} spans (${s.traces} traces)${s.failed ? `, ${s.failed} failed` : ""}.`;
   const head = s.dryRun ? `Dry run: ${s.rows - s.skipped} of ${s.rows} rows would be imported` : `Imported ${s.sent} of ${s.rows} rows`;
   return `${head}${s.skipped ? `, ${s.skipped} skipped (no request id or model)` : ""}${s.failed ? `, ${s.failed} failed` : ""}.`;
 }

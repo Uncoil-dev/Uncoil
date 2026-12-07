@@ -7,6 +7,7 @@ import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
+import { bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
 
 const runStatusValidator = v.union(
   v.literal("running"),
@@ -219,6 +220,38 @@ export const getRecentRunsByProject = query({
       .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
       .order("desc")
       .take(25);
+  },
+});
+
+/** Most runs the overview trend reads; past this the range shows its newest runs and says it is capped. */
+const RUN_TREND_LIMIT = 2000;
+
+/** Per-day run and failure counts plus p95 duration over the overview's whole date range. */
+export const getRunTrendByProject = query({
+  args: { projectId: v.id("projects"), days: v.number(), limit: v.optional(v.number()) },
+  handler: async (ctx, { projectId, days, limit }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return null;
+
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) return null;
+
+    const range = Math.min(Math.max(Math.floor(days) || 1, 1), 90);
+    const cap = Math.min(Math.max(Math.floor(limit ?? RUN_TREND_LIMIT), 1), RUN_TREND_LIMIT);
+    const now = new Date();
+    const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - (range - 1) * 86_400_000).toISOString();
+    const runs = await ctx.db
+      .query("agentRuns")
+      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gte("createdAt", since))
+      .order("desc")
+      .take(cap + 1);
+    const counted = runs.slice(0, cap);
+
+    return {
+      days: bucketRunsByDay(range, counted, now),
+      p95DurationMs: p95DurationMs(counted),
+      capped: runs.length > cap,
+    };
   },
 });
 

@@ -30,7 +30,7 @@ export function SpotlightTour() {
   const b = STOPS[at].box;
 
   return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="night-tour-title">
+    <section className={`text-[#090909] ${SECTION}`} aria-labelledby="night-tour-title">
       <div className={WRAP}>
         <Eyebrow n="A" on="cream">One failed run</Eyebrow>
         <div className={`${AFTER_EYEBROW} flex flex-col justify-between gap-6 md:flex-row md:items-end`}>

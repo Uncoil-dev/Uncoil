@@ -145,7 +145,8 @@ If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of 
   carry the run past the cap. Dollar costs come from `calculateCost` on the wrappers or `step.set({ costUsd })`.
 - **Per-user and per-session caps:** `maxCostPerUserUsd` (rolling `userWindowMs`, 24 hours by default) and
   `maxCostPerSessionUsd` stop new steps once the client's `endUserId` or `sessionId` has spent that much across
-  runs in this process (reason `user_cap` or `session_cap`). Runs without that id are not limited.
+  runs in this process (reason `user_cap` or `session_cap`). Runs without that id are not limited. Call
+  `resetGuardSpend()` to forget the tracked spend, for example between tests.
 - **Loop stop:** trips when the same action keeps giving the same result (three times by default), when the
   run cycles through the same two to four steps, or when it keeps hitting the same error. Ids, timestamps and
   long numbers are ignored when comparing, so near-identical calls count as repeats.

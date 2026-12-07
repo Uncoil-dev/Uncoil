@@ -18,6 +18,7 @@ const stubs: Record<string, string> = {
       return { created: true };
     };
     export const recordSessionSummary = async () => { calls.sessions++; };`,
+  "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};`,
   "@/lib/regions": `export const getUncoilRegion = () => ({ origin: "https://www.uncoil.dev" });`,
   "@/lib/retention-job": `export const runRetention = async () => ({});`,
   "@/lib/transactional-email": `export const sendTransactionalEmail = async () => {};`,
@@ -67,4 +68,34 @@ test("the online evaluation call to Convex is bounded by a timeout", async () =>
     process.env = env;
   }
   assert.ok(signal, "fetch was called with an abort signal");
+});
+
+async function runEvaluation(status: number, runId: string) {
+  const env = process.env;
+  const realFetch = globalThis.fetch;
+  const realError = console.error;
+  const logged: unknown[][] = [];
+  process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "fake-secret" };
+  globalThis.fetch = (async () => new Response("{}", { status })) as typeof fetch;
+  console.error = (...args: unknown[]) => { logged.push(args); };
+  try {
+    await processSpan.handler({ event: { data: { spanId: "s5", runId, projectDocId: `p-${runId}`, spanType: "llm_call", persisted: true } }, step });
+    return { threw: false, logged };
+  } catch {
+    return { threw: true, logged };
+  } finally {
+    globalThis.fetch = realFetch;
+    console.error = realError;
+    process.env = env;
+  }
+}
+
+test("a failed online evaluation is logged with the run id and retried only when the server failed", async () => {
+  const serverError = await runEvaluation(503, "run-503");
+  assert.equal(serverError.threw, true);
+  assert.match(JSON.stringify(serverError.logged), /run-503/);
+
+  const clientError = await runEvaluation(400, "run-400");
+  assert.equal(clientError.threw, false);
+  assert.match(JSON.stringify(clientError.logged), /run-400/);
 });

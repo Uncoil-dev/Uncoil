@@ -389,6 +389,8 @@ It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells yo
 
 `uncoil status` is the quick look: it shows which project, API key prefix (never the full key) and host this folder uses, and whether the host accepts the key and has received traces in the last 24 hours. It accepts `--key`, `--region`, `--host` and `--json`, and exits 1 when the key is missing or rejected or the host cannot be reached. It sends no trace.
 
+`uncoil topics` lists what your traces are about: topic names, counts and sample trace ids. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`.
+
 `uncoil tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 
 `uncoil open [run_id]` opens your dashboard in the default browser: the run in the trace viewer when you pass a run id, otherwise the project's runs list. The project comes from `UNCOIL_PROJECT_ID` (read from `.env.local`/`.env` too); without it the dashboard root opens. Use `--print` to print the address instead, and `--region` or `--host` to pick the host.

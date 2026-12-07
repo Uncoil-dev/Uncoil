@@ -10,8 +10,7 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
-Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph` and `claude-agent`), or install `openai` and the others yourself.
-Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph` and `openai-agents`), or install `openai` and the others yourself.
+Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph`, `openai-agents` and `claude-agent`), or install `openai` and the others yourself.
 
 ## Quickstart
 

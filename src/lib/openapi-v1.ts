@@ -62,7 +62,7 @@ export const openApiV1 = {
         summary: "One run's summary",
         parameters: [{ name: "runId", in: "path", required: true, schema: { type: "string", maxLength: 200 } }],
         responses: {
-          "200": { description: "The run.", content: { "application/json": { schema: { type: "object", properties: { run: { $ref: "#/components/schemas/Run" } }, required: ["run"] } } } },
+          "200": { description: "The run.", content: { "application/json": { schema: { type: "object", properties: { run: { $ref: "#/components/schemas/Run" }, failure: { oneOf: [{ $ref: "#/components/schemas/Failure" }, { type: "null" }], description: "The first failing step; null when the run did not fail." } }, required: ["run", "failure"] } } } },
           "401": { $ref: "#/components/responses/Error" },
           "404": { $ref: "#/components/responses/Error" },
           "503": { $ref: "#/components/responses/Error" },
@@ -102,11 +102,25 @@ export const openApiV1 = {
     securitySchemes: { apiKey: { type: "http", scheme: "bearer", description: "Project API key." } },
     responses: {
       Error: {
-        description: "Error.",
-        content: { "application/json": { schema: { type: "object", properties: { error: { type: "string" } }, required: ["error"] } } },
+        description: "Error. Every error response is JSON with an error message; a key sent to the wrong region also carries code, region and ingestUrl.",
+        content: { "application/json": { schema: { type: "object", properties: { error: { type: "string" }, code: { type: "string", description: "Machine-readable reason, for example wrong_region." }, region: { type: "string" }, ingestUrl: { type: "string" } }, required: ["error"] } } },
       },
     },
     schemas: {
+      Failure: {
+        type: "object",
+        description: "The first failing step of a run, with its error message trimmed to 500 characters and redacted. No payload bodies.",
+        properties: {
+          stepId: { type: "string" },
+          stepName: { type: "string", description: "Tool name, else model id, else span type." },
+          stepType: { type: "string" },
+          stepIndex: { type: "integer", description: "Zero-based position among the run's spans, oldest first." },
+          errorType: { type: ["string", "null"] },
+          errorMessage: { type: ["string", "null"], maxLength: 500 },
+          parentChain: { type: "array", items: { type: "string" }, description: "Names of the enclosing steps, outermost first." },
+        },
+        required: ["stepId", "stepName", "stepType", "stepIndex", "errorType", "errorMessage", "parentChain"],
+      },
       Run: {
         type: "object",
         properties: {

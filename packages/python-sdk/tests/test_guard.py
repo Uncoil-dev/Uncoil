@@ -187,6 +187,37 @@ class TestInTracedRun:
         assert (receipt["primitive"], receipt["reason"], receipt["threshold"]) == ("cost_cap", "max_cost_usd", 0.8)
         assert receipt["spent"]["costUsd"] == pytest.approx(0.6) and receipt["spent"]["steps"] == 2
 
+    def test_safe_guard_stops_at_100_steps_3_repeats_and_5_dollars(self):
+        def many():
+            for i in range(101):
+                with uncoil.span("step", type="tool", input=i, client=self.client):
+                    pass
+        with pytest.raises(GuardStopError) as steps:
+            self.agent("safe", many)
+        assert (steps.value.receipt["reason"], steps.value.receipt["threshold"]) == ("max_steps", 100)
+
+        def same():
+            for _ in range(4):
+                with uncoil.span("lookup", type="tool", input="q", client=self.client) as step:
+                    step.set_output("same")
+        with pytest.raises(GuardStopError) as repeats:
+            self.agent("safe", same)
+        assert (repeats.value.receipt["reason"], repeats.value.receipt["threshold"]) == ("repeated_action", 3)
+
+        def pricey():
+            with uncoil.span("big", type="llm", input="a", client=self.client) as step:
+                step.set(cost_usd=5)
+            with uncoil.span("next", type="tool", input="b", client=self.client):
+                pass
+        with pytest.raises(GuardStopError) as cost:
+            self.agent("safe", pricey)
+        assert (cost.value.receipt["reason"], cost.value.receipt["threshold"]) == ("max_cost_usd", 5)
+
+    def test_rejects_a_guard_value_that_is_neither_safe_nor_a_policy(self):
+        with pytest.raises(TypeError):
+            uncoil.guard.resolve_guard("strict")
+        assert uncoil.guard.resolve_guard(None) is None
+
     def test_stops_a_tool_loop_that_keeps_getting_the_same_answer(self):
         calls = []
 
@@ -371,3 +402,50 @@ def test_a_check_that_answers_after_the_run_ended_does_not_stop_it():
     time.sleep(0.1)
     assert guard.stopped is None
     assert len(calls) == 2
+
+
+class TestStopErrorFields:
+    def error_of(self, fn):
+        with pytest.raises(GuardStopError) as caught:
+            fn()
+        return caught.value
+
+    def test_names_the_cost_limit_the_value_reached_and_the_spend(self):
+        guard = SpendGuard(GuardPolicy(max_cost_usd=1))
+        run(guard, LLM, cost_usd=0.4, input_tokens=10, output_tokens=5, output="a")
+        run(guard, GuardStep("chat", "llm", "b"), cost_usd=0.3, output="b")
+        error = self.error_of(lambda: guard.before_step(GuardStep("chat", "llm", "c")))
+        assert (error.primitive, error.reason, error.limit, error.failed_closed) == ("cost_cap", "max_cost_usd", 1, False)
+        assert error.observed == pytest.approx(1.1)
+        assert "limit $1; reached $1.1" in str(error)
+        assert "spent $0.7, 15 tokens, 2 steps" in str(error)
+        assert "https://uncoil.dev/docs/spend-guard" in str(error)
+
+    def test_names_the_step_limit(self):
+        guard = SpendGuard(GuardPolicy(max_steps=1))
+        run(guard, tool("a"))
+        error = self.error_of(lambda: guard.before_step(tool("b")))
+        assert (error.reason, error.limit, error.observed) == ("max_steps", 1, 2)
+        assert "limit 1 steps; reached 2 steps" in str(error)
+
+    def test_names_a_loop_stop(self):
+        guard = SpendGuard(GuardPolicy(loop={"max_repeats": 2}))
+        def go():
+            for _ in range(5):
+                run(guard, tool("same"), output="same")
+        error = self.error_of(go)
+        assert (error.primitive, error.reason, error.limit, error.observed) == ("loop_stop", "repeated_action", 2, 2)
+
+    def test_names_the_kill_switch_scope_and_reason(self):
+        guard = SpendGuard(agent="planner")
+        guard.kill("Paused from the dashboard.", "agent")
+        error = self.error_of(lambda: guard.before_step(tool("x")))
+        assert (error.primitive, error.reason, error.scope, error.limit) == ("kill_switch", "killed", "agent", None)
+        assert "Paused from the dashboard. [reason killed; scope agent;" in str(error)
+
+    def test_marks_a_check_that_could_not_run_as_failed_closed(self):
+        def broken(_step):
+            raise RuntimeError("no price")
+        guard = SpendGuard(GuardPolicy(max_cost_usd=1, estimate_cost_usd=broken))
+        error = self.error_of(lambda: guard.before_step(GuardStep("chat", "llm", "x")))
+        assert (error.reason, error.failed_closed) == ("check_failed", True)

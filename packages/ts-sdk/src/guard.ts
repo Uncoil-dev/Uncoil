@@ -42,6 +42,16 @@ export interface GuardPolicy {
   remote?: RemoteKillSwitch;
 }
 
+/** What `guard: "safe"` turns on: $5 per run, 100 steps per run, and a stop after 3 identical repeats. */
+export const SAFE_GUARD: Readonly<GuardPolicy> = Object.freeze({ maxCostUsd: 5, maxSteps: 100, loop: Object.freeze({ maxRepeats: 3 }) });
+
+/** `"safe"` becomes the defaults above; a policy object is used as given. */
+export function resolveGuard(guard: GuardPolicy | "safe" | undefined): GuardPolicy | undefined {
+  if (guard === "safe") return { ...SAFE_GUARD, loop: { ...SAFE_GUARD.loop as object } };
+  if (guard !== undefined && (typeof guard !== "object" || guard === null)) throw new TypeError('guard must be "safe" or a policy object');
+  return guard;
+}
+
 export type KillScope = "run" | "agent" | "project" | "process";
 
 export interface RemoteKillSwitch {
@@ -75,13 +85,51 @@ export interface GuardReceipt {
   stoppedAt: string;
 }
 
+const GUARD_DOCS_URL = "https://uncoil.dev/docs/spend-guard";
+
+const UNITS: Record<string, (n: number) => string> = {
+  max_cost_usd: (n) => `$${Number(n.toFixed(4))}`,
+  max_duration_ms: (n) => `${Number(n.toFixed(0))} ms`,
+  max_tokens: (n) => `${n} tokens`,
+  max_steps: (n) => `${n} steps`,
+};
+
+/** One line naming the limit, the value seen, and what the run had spent when it was stopped. */
+export function describeStop(receipt: GuardReceipt): string {
+  const parts = [`reason ${receipt.reason}`];
+  if (receipt.threshold !== undefined && receipt.observed !== undefined) {
+    const fmt = UNITS[receipt.reason] ?? ((n: number) => String(n));
+    parts.push(`limit ${fmt(receipt.threshold)}`, `reached ${fmt(receipt.observed)}`);
+  }
+  if (receipt.scope) parts.push(`scope ${receipt.scope}`);
+  const s = receipt.spent;
+  parts.push(`spent $${Number(s.costUsd.toFixed(4))}, ${s.tokens} tokens, ${s.steps} steps`);
+  return parts.join("; ");
+}
+
 export class GuardStopError extends Error {
   readonly code = "guard_stopped";
   readonly receipt: GuardReceipt;
+  /** Which guard primitive stopped the run. */
+  readonly primitive: GuardPrimitive;
+  /** Machine-readable cause, such as "max_cost_usd" or "repeated_action". */
+  readonly reason: string;
+  /** The limit that fired, when the reason has one. */
+  readonly limit?: number;
+  /** The value that reached or would have crossed the limit. */
+  readonly observed?: number;
+  readonly scope?: KillScope;
+  readonly failedClosed: boolean;
   constructor(receipt: GuardReceipt) {
-    super(`Uncoil guard stopped the run (${receipt.primitive}): ${receipt.message}`);
+    super(`Uncoil guard stopped the run (${receipt.primitive}): ${receipt.message} [${describeStop(receipt)}] See ${GUARD_DOCS_URL}`);
     this.name = "GuardStopError";
     this.receipt = receipt;
+    this.primitive = receipt.primitive;
+    this.reason = receipt.reason;
+    this.limit = receipt.threshold;
+    this.observed = receipt.observed;
+    this.scope = receipt.scope;
+    this.failedClosed = receipt.failedClosed;
   }
 }
 

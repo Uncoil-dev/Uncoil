@@ -137,5 +137,6 @@ export function validatePayload(body: Record<string, unknown>):
     }
   }
 
-  return { ok: true, payload: body as SpanPayload };
+  // Run start and end times are compared as text downstream, which only orders instants correctly in one format.
+  return { ok: true, payload: { ...(body as SpanPayload), createdAt: new Date(body.createdAt as string).toISOString() } };
 }

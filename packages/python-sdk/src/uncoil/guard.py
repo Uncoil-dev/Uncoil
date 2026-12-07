@@ -46,12 +46,55 @@ class GuardPolicy:
     remote: Optional[RemoteKillSwitch] = None
 
 
+def safe_policy() -> "GuardPolicy":
+    """What `guard="safe"` turns on: $5 per run, 100 steps per run, and a stop after 3 identical repeats."""
+    return GuardPolicy(max_cost_usd=5, max_steps=100, loop={"max_repeats": 3})
+
+
+def resolve_guard(guard: Union[None, str, "GuardPolicy"]) -> Optional["GuardPolicy"]:
+    """`"safe"` becomes the defaults above; a GuardPolicy is used as given."""
+    if guard == "safe":
+        return safe_policy()
+    if guard is not None and not isinstance(guard, GuardPolicy):
+        raise TypeError('guard must be "safe" or a GuardPolicy')
+    return guard
+
+
+GUARD_DOCS_URL = "https://uncoil.dev/docs/spend-guard"
+
+_UNITS = {
+    "max_cost_usd": lambda n: f"${round(n, 4):g}",
+    "max_duration_ms": lambda n: f"{round(n):g} ms",
+    "max_tokens": lambda n: f"{n:g} tokens",
+    "max_steps": lambda n: f"{n:g} steps",
+}
+
+
+def describe_stop(receipt: Dict[str, Any]) -> str:
+    """One line naming the limit, the value seen, and what the run had spent when it was stopped."""
+    parts = [f"reason {receipt['reason']}"]
+    if receipt.get("threshold") is not None and receipt.get("observed") is not None:
+        fmt = _UNITS.get(receipt["reason"], lambda n: f"{n:g}")
+        parts += [f"limit {fmt(receipt['threshold'])}", f"reached {fmt(receipt['observed'])}"]
+    if receipt.get("scope"):
+        parts.append(f"scope {receipt['scope']}")
+    s = receipt["spent"]
+    parts.append(f"spent ${round(s['costUsd'], 4):g}, {s['tokens']} tokens, {s['steps']} steps")
+    return "; ".join(parts)
+
+
 class GuardStopError(Exception):
     code = "guard_stopped"
 
     def __init__(self, receipt: Dict[str, Any]):
-        super().__init__(f"Uncoil guard stopped the run ({receipt['primitive']}): {receipt['message']}")
+        super().__init__(f"Uncoil guard stopped the run ({receipt['primitive']}): {receipt['message']} [{describe_stop(receipt)}] See {GUARD_DOCS_URL}")
         self.receipt = receipt
+        self.primitive = receipt["primitive"]
+        self.reason = receipt["reason"]  # machine-readable cause, such as "max_cost_usd" or "repeated_action"
+        self.limit = receipt.get("threshold")  # the limit that fired, when the reason has one
+        self.observed = receipt.get("observed")  # the value that reached or would have crossed the limit
+        self.scope = receipt.get("scope")
+        self.failed_closed = receipt.get("failedClosed", False)
 
 
 def _hash(text: str) -> str:

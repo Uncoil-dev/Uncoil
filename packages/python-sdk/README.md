@@ -133,6 +133,8 @@ except uncoil.StepLimitError:
 Pass `guard` to `trace_agent` (or `span(..., root=True, guard=...)`) and every step, wrapped model call and
 wrapped tool call in the run is checked in your code *before* it runs. The model never decides whether to stop.
 
+If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
+
 - **Cost cap:** `max_cost_usd`, `max_tokens`, `max_steps` and `max_duration_ms`. Before each step the guard
   reserves the cost of the most expensive model call so far (or your `estimate_cost_usd`), so one more turn
   cannot carry the run past the cap. Dollar costs come from `calculate_cost` on the wrappers or `step.set(cost_usd=...)`.
@@ -149,7 +151,8 @@ wrapped tool call in the run is checked in your code *before* it runs. The model
   be reached for 10 seconds (`max_stale_ms`), or at the start of a run, the run stops. Trouble sending traces
   never stops a run. The check at the start of a run is a blocking request, also in async code.
 
-If a check itself fails, the run stops (fail closed). A stopped run raises `GuardStopError`; its `receipt`
+If a check itself fails, the run stops (fail closed). A stopped run raises `GuardStopError`. The error carries `reason`, `primitive`, `limit`, `observed`, `scope` and `failed_closed`,
+and its message names the limit, the value reached, what was spent and links to the docs. Its `receipt`
 says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last state
 you saved with `current_guard().checkpoint(state)`. The same receipt is added to the trace as a `guard_stop` step.
 
@@ -187,7 +190,8 @@ except GuardStopError as stop:
 | Spend Guard and kill switch | yes | yes |
 | Flush on exit, with an opt-out | `flush_on_exit=False` | `flushOnExit: false` |
 | Automatic release tag | yes | yes |
-| Per-span debug printing (`UNCOIL_DEBUG`) | not yet | `debug` |
+| Per-span debug printing (`UNCOIL_DEBUG`) | `debug=True` | `debug` |
+| `test-trace` command | `uncoil test-trace` | `npx @uncoil.dev/sdk test-trace` |
 
 ## Feedback and evaluation scores
 
@@ -364,9 +368,11 @@ When a project reaches its monthly or daily plan limit, `on_error` gets a `plan_
 
 When a run wrapped in `trace_agent` fails, the SDK prints one line to stderr with the step that failed and a link to the run, for example `Uncoil: run failed at step "search_docs" -> https://eu.cloud.uncoil.dev/dashboard/<project>/tracing/<run>`. The link needs the project id (`project_id=` or `UNCOIL_PROJECT_ID`); without it the line shows the run id instead. Passing runs print nothing. The line is off when `environment` or `UNCOIL_ENVIRONMENT` is `"production"`; pass `failure_links=False` (or `True`) to choose yourself.
 
+Set `UNCOIL_DEBUG=1` (or pass `debug=True`) to print one `Uncoil debug:` line to stderr for each span that is sent, dropped by sampling or a full queue, and each HTTP status the ingest endpoint returns. Span content and the API key are never printed. `debug=False` overrides the variable.
+
 ## Project setup helper
 
-`uncoil init` (or `python -m uncoil init [folder]`) reads `pyproject.toml` and `requirements*.txt`, notices OpenAI, Anthropic, LangChain, LangGraph and FastAPI/Flask/Django, and prints the install command for your package manager, the one line to add at startup (`uncoil.init()`) and the next commands. It is read-only and changes no files.
+`uncoil init` (or `python -m uncoil init [folder]`) reads `pyproject.toml` and `requirements*.txt`, notices OpenAI, Anthropic, LangChain, LangGraph and FastAPI/Flask/Django, and prints the install command for your package manager, the one line to add at startup (`uncoil.init()`) and the next commands. It is read-only and changes no files, never prints a key, and warns when `.gitignore` does not cover `.env` files before you save the key in one.
 
 ## Sign in from the terminal
 
@@ -388,6 +394,10 @@ uncoil doctor            # or: uncoil-doctor, or python -m uncoil doctor
 It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. If the key is missing from the environment, the check reads it from `.env.local` or `.env` in the current folder, the same as the client. It never prints the key. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. It also tells you which project traces will land in (`Traces will land in: <name>`). The text report ends with a link to the troubleshooting guide for traces that do not appear.
 
 `uncoil status` is the quick look: it shows which project, API key prefix (never the full key) and host this folder uses, and whether the host accepts the key and has received traces in the last 24 hours. It accepts `--key`, `--region`, `--host` and `--json`, and exits 1 when the key is missing or rejected or the host cannot be reached. It sends no trace.
+
+`uncoil topics` lists what your traces are about: topic names, counts and sample trace ids. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`.
+
+`uncoil test-trace` sends one small 3-step run (a model call, a tool call and a final answer, tagged `uncoil-test-trace`) with your key and prints the link to it in your dashboard. If sending fails it prints the same diagnosis as `doctor`. It accepts `--key`, `--region`, `--host` and `--json`, exits 1 on failure, and counts as one trace on your plan.
 
 `uncoil tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 

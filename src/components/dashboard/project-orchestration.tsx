@@ -309,6 +309,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
                 <button
                   type="button"
                   onClick={() => moveModel(i, -1)}
+                  aria-label={`Move ${model} up`}
                   disabled={i === 0}
                   className="text-[10px] font-mono text-black/55 hover:text-black disabled:opacity-30 disabled:cursor-not-allowed"
                 >
@@ -317,6 +318,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
                 <button
                   type="button"
                   onClick={() => moveModel(i, 1)}
+                  aria-label={`Move ${model} down`}
                   disabled={i === policy.fallbackChain.length - 1}
                   className="text-[10px] font-mono text-black/55 hover:text-black disabled:opacity-30 disabled:cursor-not-allowed"
                 >
@@ -325,6 +327,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
                 <button
                   type="button"
                   onClick={() => removeModelFromChain(i)}
+                  aria-label={`Remove ${model} from the fallback chain`}
                   className="text-black/55 hover:text-red-600 transition-colors"
                 >
                   <Trash2 className="size-3" />

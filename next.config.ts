@@ -25,6 +25,13 @@ const nextConfig: NextConfig = {
   // Create-form aliases resolve at the request layer so client navigation never
   // renders a page whose only job is to call redirect(). Query values on the
   // incoming request are passed through and merged with `view=create`.
+  // Files in /public are served with `max-age=0` by default, so a returning visitor re-asks the
+  // server about every image on every page. These folders hold images that are replaced by
+  // uploading a new file, so a day of caching plus a week of background refresh is safe.
+  async headers() {
+    const cache = [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }];
+    return ["/media", "/images", "/logos"].map((dir) => ({ source: `${dir}/:path*`, headers: cache }));
+  },
   async redirects() {
     return [
       // Search engines asked for /blog/<slug>.md and got 404s. Send them to the real page.

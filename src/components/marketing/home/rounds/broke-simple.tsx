@@ -16,7 +16,7 @@ export function BrokeSimple() {
     <section className="px-5 py-24 text-[#090909] md:px-10 md:py-32">
       <div className="mx-auto w-full max-w-[1200px]">
         <h2 className="max-w-[22ch] text-[clamp(2.25rem,4vw,3.25rem)] font-medium leading-[1.1] tracking-[-0.025em] text-balance">
-          See <span className="bg-[#f4d44d] px-1 box-decoration-clone">which step broke</span>, and why.
+          See which step broke, and why.
         </h2>
         <p className="mt-5 max-w-[56ch] text-lg leading-8 text-black/75">
           When an agent run fails, Uncoil opens it on the step that broke, with the error and the input that caused it.

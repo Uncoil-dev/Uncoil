@@ -8,6 +8,7 @@ PROVIDERS = {"openai": "OpenAI", "anthropic": "Anthropic", "langchain": "LangCha
 FRAMEWORKS = {"fastapi": "FastAPI", "flask": "Flask", "django": "Django"}
 PACKAGE_MANAGERS = [("uv.lock", "uv"), ("poetry.lock", "poetry"), ("Pipfile.lock", "pipenv")]
 STARTUP_FILES = ["main.py", "app.py", "server.py", "run.py", "manage.py", "src/main.py", "src/app.py"]
+ENV_IGNORE_PATTERNS = {".env", ".env.*", ".env*", ".env.local", "*.local", "/.env", "/.env.local"}
 _NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
 
@@ -42,6 +43,11 @@ def _dependency_names(directory: Path) -> set:
     return names
 
 
+def _env_ignored(directory: Path) -> bool:
+    """True when .gitignore in `directory` covers .env files, so a key put there is not committed."""
+    return any(line.strip() in ENV_IGNORE_PATTERNS for line in _read(directory / ".gitignore").splitlines())
+
+
 def detect_project(directory) -> Optional[Dict]:
     """Returns what was found in `directory`, or None when it has no Python dependency files. Never writes."""
     directory = Path(directory)
@@ -54,6 +60,7 @@ def detect_project(directory) -> Optional[Dict]:
         "packageManager": manager,
         "providers": [p for p in PROVIDERS if p in names],
         "frameworks": [f for f in FRAMEWORKS if f in names],
+        "envIgnored": _env_ignored(directory),
         "hasUncoil": "uncoil-sdk" in names,
         "startupFile": startup or "main.py",
         "startupFileExists": startup is not None,
@@ -87,7 +94,8 @@ def format_report(project: Dict) -> List[str]:
         lines.append("   LangGraph: init() traces it, or pass config={'callbacks': [uncoil.langgraph_callback()]} per invocation.")
     if "fastapi" in project["frameworks"] or "flask" in project["frameworks"]:
         lines.append("   Web app: call init() at module import, not inside a request handler.")
-    lines += ["", "Next:", "   export UNCOIL_API_KEY=uncoil_sk_live_...   # or put it in .env.local",
+    key_hint = "or put it in .env.local" if project["envIgnored"] else "keep it out of git: add .env.local to .gitignore before saving it in a file"
+    lines += ["", "Next:", "   export UNCOIL_API_KEY=uncoil_sk_live_...   # " + key_hint,
               "   python -m uncoil doctor    # sends a test trace and checks the key", "   uncoil init changes nothing; it only prints this."]
     return lines
 

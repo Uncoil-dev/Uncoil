@@ -191,6 +191,7 @@ except GuardStopError as stop:
 | Spend Guard and kill switch | yes | yes |
 | Flush on exit, with an opt-out | `flush_on_exit=False` | `flushOnExit: false` |
 | Automatic release tag | yes | yes |
+| `uncoil guard simulate` (replay recent runs against a cap) | yes | yes |
 | Per-span debug printing (`UNCOIL_DEBUG`) | `debug=True` | `debug` |
 | `test-trace` command | `uncoil test-trace` | `npx @uncoil.dev/sdk test-trace` |
 
@@ -405,6 +406,8 @@ It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells yo
 `uncoil test-trace` sends one small 3-step run (a model call, a tool call and a final answer, tagged `uncoil-test-trace`) with your key and prints the link to it in your dashboard. If sending fails it prints the same diagnosis as `doctor`. It accepts `--key`, `--region`, `--host` and `--json`, exits 1 on failure, and counts as one trace on your plan.
 
 `uncoil tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
+
+`uncoil guard simulate --max-cost 2 --max-steps 50` replays your most recent runs (100 by default, up to 500 with `--last`) against a cost cap and/or a step limit and prints how many runs the guard would have stopped, the estimated spend avoided and the three costliest stops. It is read-only: it only calls `GET /api/v1/runs` with your key and changes nothing. Run summaries hold totals, so the estimate assumes spend grows evenly across a run's steps. It accepts `--key`, `--region`, `--host` and `--json`.
 
 `uncoil runs` lists recent runs, newest first: date and time in UTC, status, duration, cost, run id and name, with the first error (trimmed) under a failed run. `--failed` keeps only failed runs, `--since 30m|24h|7d` sets the window (default 24h), `--limit` sets the count (1 to 20, default 20), and `--json` prints the runs as a JSON array. It also accepts `--key`, `--region` and `--host`, and uses `GET /api/v1/runs`.
 

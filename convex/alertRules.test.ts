@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { alertEmailBody } from "./alertRules";
@@ -195,4 +195,45 @@ test("pausing a firing rule resolves its open alerts", async () => {
   expect(alerts).toHaveLength(1);
   expect(alerts[0].state).toBe("resolved");
   expect(alerts[0].resolvedAt).toBeTypeOf("number");
+});
+
+afterEach(() => { vi.useRealTimers(); });
+
+test("a rule that flaps does not open a new alert until its cooldown has passed", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T10:00:00Z"));
+  const { t, projectId, owner } = await setup();
+  const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
+  const setStatus = (status: "failed" | "completed") => t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { status }); });
+  await addRuns(t, projectId as never, "failed", 3);
+  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true });
+
+  await setStatus("completed");
+  vi.setSystemTime(new Date("2026-01-01T10:05:00Z"));
+  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: false, resolved: expect.anything() });
+
+  await setStatus("failed");
+  vi.setSystemTime(new Date("2026-01-01T10:10:00Z"));
+  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { startedAt: new Date().toISOString() }); });
+  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toEqual({ fired: false });
+  expect(await t.run((ctx) => ctx.db.query("alerts").collect())).toHaveLength(1);
+
+  vi.setSystemTime(new Date("2026-01-01T10:31:00Z"));
+  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { startedAt: new Date().toISOString() }); });
+  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true });
+  expect(await t.run((ctx) => ctx.db.query("alerts").collect())).toHaveLength(2);
+});
+
+test("the scheduled check reaches every enabled rule, not just the first 500", async () => {
+  const { t, projectId } = await setup();
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("agentRuns", { runId: "failed-1", status: "failed", spanCount: 1, totalCostUsd: 0, startedAt: new Date(now - 60_000).toISOString(), projectId });
+    for (let i = 0; i < 520; i += 1) {
+      await ctx.db.insert("alertRules", { projectId, name: `Rule ${i}`, metric: "failed_runs", threshold: 0, windowMinutes: 60, emailTo: [], enabled: true, state: "ok", createdBy: "owner", createdAt: now, updatedAt: now });
+    }
+  });
+  await t.action(internal.alertRules.checkAll, {});
+  const firing = await t.run(async (ctx) => (await ctx.db.query("alertRules").collect()).filter((rule) => rule.state === "firing").length);
+  expect(firing).toBe(520);
 });

@@ -325,6 +325,14 @@ export function emptyTracesState({ filtered, range, rangeLabel, custom }: { filt
   return { kind: "range", title: `No traces in the ${rangeLabel.toLowerCase()}` };
 }
 
+/** Rough size of the tool definitions sent with a step (about four characters per token), or null when the input carries none. */
+export function toolSchemaEstimate(raw: string | null | undefined): { count: number; tokens: number } | null {
+  const parsed = parsePayload(raw);
+  const tools = typeof parsed === "object" && parsed !== null ? (parsed as { tools?: unknown }).tools : undefined;
+  if (!Array.isArray(tools) || tools.length === 0) return null;
+  return { count: tools.length, tokens: Math.ceil(JSON.stringify(tools).length / 4) };
+}
+
 export type ArgKeyDrift = { added: string[]; missing: string[] };
 
 /**

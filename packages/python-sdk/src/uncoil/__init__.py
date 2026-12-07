@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, close_limit, count_step
-from .guard import resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
+from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
 from .version import __version__
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -1000,7 +1000,12 @@ def _client(client: Optional[UncoilClient]) -> UncoilClient:
     if _current_client.get() is not None:
         return _current_client.get()
     if _default_client is None:
-        _default_client = UncoilClient()
+        try:
+            _default_client = UncoilClient()
+        except UncoilError as error:
+            # Bad environment settings (host, region, key region) must not crash an app that only used the shared client: print the problem once and record nothing.
+            print(f"Uncoil Warning: {error} Nothing will be recorded.")
+            _default_client = UncoilClient(enabled=False, region="eu", host=UncoilClient.REGION_HOSTS["eu"])
     return _default_client
 
 
@@ -1073,12 +1078,14 @@ def _start_guard(policy: GuardPolicy, run_id: str, agent: str, root_span_id: str
         structured = {key: value for key, value in receipt.items() if key not in ("message", "checkpoint")}
         structured["trail"] = [{key: value for key, value in entry.items() if key != "error"} for entry in receipt["trail"]]
         client.ingest(
-            spanId=str(uuid.uuid4()), runId=run_id, parentSpanId=root_span_id, spanType="error", toolName="guard_stop",
+            spanId=str(uuid.uuid4()), runId=run_id, parentSpanId=root_span_id, spanType="tool" if receipt.get("dryRun") else "error", toolName="guard_stop",
             output={"message": receipt["message"], "checkpoint": receipt.get("checkpoint"), "errors": errors},
             latencyMs=0, costUsd=0, createdAt=receipt["stoppedAt"],
-            metadata={"reason": "guard_stop", "primitive": receipt["primitive"], "guardReceipt": structured},
-            errorType="GuardStopError", errorMessage=receipt["message"],
+            metadata={"reason": "guard_stop", "primitive": receipt["primitive"], **({"dry_run": True} if receipt.get("dryRun") else {}), "guardReceipt": structured},
+            **({} if receipt.get("dryRun") else {"errorType": "GuardStopError", "errorMessage": receipt["message"]}),
         )
+        if receipt.get("dryRun"):
+            print(f'Uncoil Spend Guard dry run: would have stopped "{agent}" ({receipt["reason"]}). {describe_stop(receipt)}', file=sys.stderr)
         if original_on_stop: original_on_stop(receipt)
 
     return SpendGuard(dataclasses.replace(policy, on_stop=on_stop), run_id, agent)

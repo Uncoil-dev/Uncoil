@@ -4,7 +4,7 @@ export const openApiV1 = {
   info: {
     title: "Uncoil API",
     version: "1.0.0",
-    description: "Read-only endpoints for the project an API key belongs to.",
+    description: "Endpoints for the project an API key belongs to. Runs are read-only; fix notes can be saved.",
   },
   servers: [{ url: "https://www.uncoil.dev" }],
   security: [{ apiKey: [] }],
@@ -89,6 +89,38 @@ export const openApiV1 = {
         },
       },
     },
+    "/api/v1/fixes": {
+      get: {
+        operationId: "listFixes",
+        summary: "Fix notes for a failure fingerprint",
+        description: "Returns the key's own project notes for one fingerprint, newest first (up to 20).",
+        parameters: [{ name: "fingerprint", in: "query", required: true, schema: { type: "string", maxLength: 200 } }],
+        responses: {
+          "200": { description: "The notes.", content: { "application/json": { schema: { type: "object", properties: { fixes: { type: "array", items: { $ref: "#/components/schemas/Fix" } } }, required: ["fixes"] } } } },
+          "400": { $ref: "#/components/responses/Error" },
+          "401": { $ref: "#/components/responses/Error" },
+          "429": { $ref: "#/components/responses/Error" },
+          "503": { $ref: "#/components/responses/Error" },
+        },
+      },
+      post: {
+        operationId: "addFix",
+        summary: "Save a fix note under a failure fingerprint",
+        description: "Stores a short note about how a failure was fixed for the key's own project. Notes pass through the project's redaction rules.",
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", properties: { fingerprint: { type: "string", maxLength: 200 }, note: { type: "string", maxLength: 500 }, runId: { type: "string", maxLength: 200 }, release: { type: "string", maxLength: 200 } }, required: ["fingerprint", "note"] } } },
+        },
+        responses: {
+          "201": { description: "The saved note.", content: { "application/json": { schema: { type: "object", properties: { fix: { $ref: "#/components/schemas/Fix" } }, required: ["fix"] } } } },
+          "400": { $ref: "#/components/responses/Error" },
+          "401": { $ref: "#/components/responses/Error" },
+          "413": { $ref: "#/components/responses/Error" },
+          "429": { $ref: "#/components/responses/Error" },
+          "503": { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/openapi.json": {
       get: {
         operationId: "getOpenApiDocument",
@@ -107,6 +139,11 @@ export const openApiV1 = {
       },
     },
     schemas: {
+      Fix: {
+        type: "object",
+        properties: { id: { type: "string" }, fingerprint: { type: "string" }, note: { type: "string" }, runId: { type: ["string", "null"] }, release: { type: ["string", "null"] }, createdAt: { type: "string" } },
+        required: ["id", "fingerprint", "note", "runId", "release", "createdAt"],
+      },
       Run: {
         type: "object",
         properties: {

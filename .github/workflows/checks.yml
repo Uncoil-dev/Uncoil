@@ -278,6 +278,21 @@ jobs:
         working-directory: packages/ts-sdk
       - run: pip install -e ".[test]" && python -m pytest tests -q
         working-directory: packages/python-sdk
+      # Oldest supported runtimes: the built package must load and the
+      # Python package must install and import its core. The full test
+      # suites need newer tooling than the declared minimums.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+      - run: node -e "require('./packages/ts-sdk/dist/index.js')"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.8"
+      - run: python -m pip install "$GITHUB_WORKSPACE/packages/python-sdk"
+        working-directory: ${{ runner.temp }}
+      # Integration modules need their extras, so only the core is imported.
+      - run: python -c "import uncoil, uncoil.doctor, uncoil.__main__"
+        working-directory: ${{ runner.temp }}
 
   # Code changes need a test. Pull requests only; other events pass at once.
   # Add the no-tests-needed label (or write "No new test needed: <reason>" in

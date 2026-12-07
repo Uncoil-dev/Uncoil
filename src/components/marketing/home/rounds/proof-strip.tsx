@@ -85,6 +85,11 @@ const FACTS = [
   },
 ] as const;
 
+/** The strip's own ground: a fine dot grid with a small plus on every fifth dot, unlike the ruled paper of other sections. */
+const GROUND = {
+  backgroundImage: `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><g fill='%23090909'><g opacity='0.16'>${Array.from({ length: 25 }, (_, i) => `<rect x='${(i % 5) * 24 + 11}' y='${Math.floor(i / 5) * 24 + 11}' width='2' height='2'/>`).join("")}</g><g opacity='0.3'><rect x='7' y='11' width='10' height='2'/><rect x='11' y='7' width='2' height='10'/></g></g></svg>")`,
+} as const;
+
 function Icon({ icon }: { icon: readonly string[] }) {
   return (
     <svg
@@ -115,7 +120,8 @@ function Icon({ icon }: { icon: readonly string[] }) {
 export function ProofStrip() {
   return (
     <section
-      className="bg-[#eceae3] px-5 py-12 md:px-10 md:py-16"
+      style={GROUND}
+      className="bg-[#e7e5dd] px-5 py-16 md:px-10 md:py-24"
       aria-label="Uncoil in four facts"
     >
       <div

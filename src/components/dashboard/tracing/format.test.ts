@@ -9,6 +9,7 @@ import {
   compactNumber,
   costShareLabel,
   contentNotRecorded,
+  hiddenErrorReason,
   agentPrefixedName,
   downloadBody,
   firstProblemSpan,
@@ -236,6 +237,14 @@ test("emptyTracesState: setup guide only for the full 90 days, otherwise name th
   assert.deepEqual(emptyTracesState({ filtered: false, range: "7d", rangeLabel: "Last 7 days", custom: false }), { kind: "range", title: "No traces in the last 7 days" });
   assert.deepEqual(emptyTracesState({ filtered: false, range: "90d", rangeLabel: "Last 90 days", custom: true }), { kind: "range", title: "No traces in this time window" });
   assert.deepEqual(emptyTracesState({ filtered: true, range: "1h", rangeLabel: "Last hour", custom: false }), { kind: "filtered" });
+});
+
+test("hiddenErrorReason: a failed step with no message still says why", () => {
+  assert.deepEqual(hiddenErrorReason({ errorType: "RateLimitError", metadata: '{"contentRecorded":false,"errorCode":"429"}' }), { label: "RateLimitError 429", note: "Message hidden: content capture is off" });
+  assert.deepEqual(hiddenErrorReason({ errorType: "", metadata: { errorCode: "ECONNRESET" } }), { label: "Error ECONNRESET", note: "" });
+  assert.deepEqual(hiddenErrorReason({ errorType: "TypeError", metadata: '{"contentRecorded":false}' }), { label: "TypeError", note: "Message hidden: content capture is off" });
+  assert.deepEqual(hiddenErrorReason({ errorType: "TypeError", metadata: '{"errorCode":"<script>"}' }), { label: "TypeError", note: "" });
+  assert.equal(hiddenErrorReason({ errorType: "TypeError", errorMessage: "boom", metadata: '{"contentRecorded":false,"errorCode":"500"}' }), null);
 });
 
 test("contentNotRecorded: only spans the SDK marked with contentRecorded false", () => {

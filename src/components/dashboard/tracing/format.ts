@@ -166,6 +166,25 @@ export function contentNotRecorded(metadata: string | object | null | undefined)
   return typeof parsed === "object" && parsed !== null && (parsed as { contentRecorded?: unknown }).contentRecorded === false;
 }
 
+/** Error codes the SDKs keep when content capture is off: an HTTP status or a Node-style code such as ECONNRESET. */
+const SAFE_ERROR_CODE = /^(?:[1-5]\d\d|[A-Z][A-Z0-9_]{1,40})$/;
+
+/**
+ * For a failed step with no error message, the short reason to show instead:
+ * the error type plus the safe error code from span metadata, and a note when
+ * the SDK left the message out because content capture is off.
+ */
+export function hiddenErrorReason(span: { errorType?: string; errorMessage?: string; metadata?: string | object | null }): { label: string; note: string } | null {
+  if (span.errorMessage) return null;
+  const parsed = typeof span.metadata === "string" ? parsePayload(span.metadata) : span.metadata;
+  const raw = typeof parsed === "object" && parsed !== null ? (parsed as { errorCode?: unknown }).errorCode : undefined;
+  const code = typeof raw === "string" && SAFE_ERROR_CODE.test(raw) ? raw : "";
+  return {
+    label: [span.errorType || "Error", code].filter(Boolean).join(" "),
+    note: contentNotRecorded(parsed as object | null | undefined) ? "Message hidden: content capture is off" : "",
+  };
+}
+
 const AGENT_NAME_KEYS = ["gen_ai.agent.name", "agent.name", "agentName", "agent_name", "langgraph_node"];
 
 /** The agent or handoff name a span's metadata carries, or "" when it has none. */

@@ -1,6 +1,6 @@
 import { Hero } from "@/components/marketing/home/hero";
 import { SpotlightTour } from "@/components/marketing/home/rounds/spotlight-tour";
-import { ProofStrip } from "@/components/marketing/home/rounds/proof-strips";
+import { ProofBold } from "@/components/marketing/home/rounds/proof-bold";
 import { loadRepoProof } from "@/components/marketing/home/rounds/repo-proof";
 
 export const revalidate = 3600;
@@ -11,7 +11,7 @@ export default async function ProofPreviewPage({ searchParams }: { searchParams:
   return (
     <div className="overflow-x-clip bg-[#eceae3]">
       <Hero />
-      <ProofStrip v={Number(v) || 1} proof={proof} />
+      <ProofBold v={Number(v) || 1} proof={proof} />
       <SpotlightTour />
     </div>
   );

@@ -15,6 +15,9 @@ crons.weekly("weekly summary", { dayOfWeek: "monday", hourUTC: 8, minuteUTC: 0 }
 // Emails Free project owners once a month when they pass 80% of the monthly spans.
 crons.interval("usage notices", { hours: 6 }, internal.usageNotices.checkAll, {});
 
+// One setup reminder to owners whose project got no trace in its first day. Daily, 10:00 UTC.
+crons.daily("setup nudges", { hourUTC: 10, minuteUTC: 0 }, internal.setupNudge.sendAll, {});
+
 // Removes finished or expired terminal sign-in requests.
 crons.interval("clean device logins", { minutes: 10 }, internal.deviceLogins.cleanup, {});
 

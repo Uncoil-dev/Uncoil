@@ -64,6 +64,7 @@ import type * as modelPricing from "../modelPricing.js";
 import type * as scoreConfigRules from "../scoreConfigRules.js";
 import type * as scoreConfigs from "../scoreConfigs.js";
 import type * as settingsAccess from "../settingsAccess.js";
+import type * as setupNudge from "../setupNudge.js";
 import type * as spendMetrics from "../spendMetrics.js";
 import type * as usageNotices from "../usageNotices.js";
 import type * as weeklySummary from "../weeklySummary.js";
@@ -132,6 +133,7 @@ declare const fullApi: ApiFromModules<{
   scoreConfigRules: typeof scoreConfigRules;
   scoreConfigs: typeof scoreConfigs;
   settingsAccess: typeof settingsAccess;
+  setupNudge: typeof setupNudge;
   spendMetrics: typeof spendMetrics;
   usageNotices: typeof usageNotices;
   weeklySummary: typeof weeklySummary;

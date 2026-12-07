@@ -476,3 +476,14 @@ def test_check_percentile_uses_nearest_rank():
     assert percentile([], 95) is None
     assert percentile([10, 20, 30, 40], 95) == 40
     assert percentile([10, 20, 30, 40], 50) == 20
+
+
+def test_check_fails_a_limit_with_no_data_unless_missing_is_allowed():
+    from uncoil.check import evaluate_check
+
+    runs = [{"status": "succeeded"}, {"status": "succeeded"}]
+    strict = evaluate_check(runs, max_p95=1000, max_avg_cost=1)
+    assert strict["pass"] is False
+    assert [f["metric"] for f in strict["failures"]] == ["p95Latency", "avgCost"]
+    assert all(f["noData"] and f["actual"] is None for f in strict["failures"])
+    assert evaluate_check(runs, max_p95=1000, max_avg_cost=1, allow_missing=True)["pass"] is True

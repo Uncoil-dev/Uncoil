@@ -31,7 +31,7 @@ def _num(value: Any) -> bool:
 
 def evaluate_check(runs: List[Dict[str, Any]], max_fail_rate: Optional[float] = None, max_p95: Optional[float] = None,
                    max_avg_cost: Optional[float] = None, max_cost_per_run: Optional[float] = None,
-                   pass_when_no_runs: bool = False) -> Dict[str, Any]:
+                   pass_when_no_runs: bool = False, allow_missing: bool = False) -> Dict[str, Any]:
     """Each run is a dict with `status`, `durationMs` and `totalCostUsd`. Returns {"pass", "runs", "failures"}; failures hold plain-language reasons."""
     failures: List[Dict[str, Any]] = []
     if not runs:
@@ -43,12 +43,23 @@ def evaluate_check(runs: List[Dict[str, Any]], max_fail_rate: Optional[float] = 
     if max_fail_rate is not None and fail_rate > max_fail_rate:
         failures.append({"metric": "failRate", "actual": fail_rate, "limit": max_fail_rate, "reason": f"fail rate {fail_rate * 100:.1f}% is above {max_fail_rate * 100:.1f}%"})
 
+    def no_data(metric: str, limit: float, what: str) -> None:
+        if not allow_missing:
+            failures.append({"metric": metric, "actual": None, "limit": limit, "noData": True, "reason": f"no data: no run reported {what}, so {metric} could not be checked"})
+
     p95 = percentile([r["durationMs"] for r in runs if _num(r.get("durationMs"))], 95)
-    if max_p95 is not None and p95 is not None and p95 > max_p95:
+    if max_p95 is not None and p95 is None:
+        no_data("p95Latency", max_p95, "a duration")
+    elif max_p95 is not None and p95 is not None and p95 > max_p95:
         failures.append({"metric": "p95Latency", "actual": p95, "limit": max_p95, "reason": f"p95 latency {p95:g}ms is above {max_p95:g}ms"})
 
     costs = [r["totalCostUsd"] for r in runs if _num(r.get("totalCostUsd"))]
-    if costs:
+    if not costs:
+        if max_avg_cost is not None:
+            no_data("avgCost", max_avg_cost, "a cost")
+        if max_cost_per_run is not None:
+            no_data("costPerRun", max_cost_per_run, "a cost")
+    else:
         avg = sum(costs) / len(costs)
         if max_avg_cost is not None and avg > max_avg_cost:
             failures.append({"metric": "avgCost", "actual": avg, "limit": max_avg_cost, "reason": f"average cost ${avg:.4f} is above ${max_avg_cost:g}"})
@@ -131,6 +142,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--max-avg-cost", type=_limit(math.inf), help="Highest allowed average cost per run in USD")
     parser.add_argument("--max-cost-per-run", type=_limit(math.inf), help="Highest allowed cost of any single run in USD")
     parser.add_argument("--allow-empty", action="store_true", help="Pass when no runs are found")
+    parser.add_argument("--allow-missing", action="store_true", help="Pass a limit when no run reported that value (by default it fails as \"no data\")")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: UNCOIL_REGION, else from the key)")
     parser.add_argument("--host", help="Custom host (default: UNCOIL_HOST)")
@@ -141,7 +153,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         result = run_check(args.key, args.region, args.host, args.release, args.since or 1440, max_fail_rate=args.max_fail_rate,
                            max_p95=args.max_p95, max_avg_cost=args.max_avg_cost, max_cost_per_run=args.max_cost_per_run,
-                           pass_when_no_runs=args.allow_empty)
+                           pass_when_no_runs=args.allow_empty, allow_missing=args.allow_missing)
     except RuntimeError as error:
         print(str(error), file=sys.stderr)
         return 2

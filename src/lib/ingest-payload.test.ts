@@ -64,3 +64,26 @@ test("a span without input, output or attachments is told which fields to add", 
     assert.match(result.error, /none was sent/);
   }
 });
+
+test("metadata is limited to 100 keys", () => {
+  const base = { spanId: "s1", runId: "r1", spanType: "llm", createdAt: "2026-01-01T00:00:00Z", latencyMs: 1, input: "x" };
+  const meta = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, i]));
+  assert.ok(validatePayload({ ...base, metadata: meta(100) }).ok);
+  const result = validatePayload({ ...base, metadata: meta(101) });
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? "" : result.error, /at most 100 keys/);
+});
+
+test("input nested too deeply to serialize is rejected, not thrown", () => {
+  const base = { spanId: "s1", runId: "r1", spanType: "llm", createdAt: "2026-01-01T00:00:00Z", latencyMs: 1 };
+  const deep: Record<string, unknown> = {};
+  let node = deep;
+  for (let i = 0; i < 200_000; i++) {
+    const next: Record<string, unknown> = {};
+    node.a = next;
+    node = next;
+  }
+  const result = validatePayload({ ...base, input: deep });
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? "" : result.error, /nested too deeply/);
+});

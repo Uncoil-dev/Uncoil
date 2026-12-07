@@ -36,6 +36,7 @@ export type SpanPayload = {
 };
 
 const MAX_ID_LENGTH = 200;
+const MAX_METADATA_KEYS = 100;
 
 function isIsoString(value: string) {
   return !Number.isNaN(Date.parse(value));
@@ -126,6 +127,9 @@ export function validatePayload(body: Record<string, unknown>):
     (typeof body.metadata !== "object" || body.metadata === null || Array.isArray(body.metadata))
   ) {
     return { ok: false, error: "metadata must be an object" };
+  }
+  if (body.metadata !== undefined && Object.keys(body.metadata as object).length > MAX_METADATA_KEYS) {
+    return { ok: false, error: `metadata can have at most ${MAX_METADATA_KEYS} keys; group related values into one nested object or send them as input or output` };
   }
 
   // Redaction and storage serialize these fields; nesting deep enough to overflow the stack would otherwise surface as a 500.

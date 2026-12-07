@@ -118,8 +118,7 @@ function Index() {
   ];
   return (
     <>
-      <Kicker left="Contents of one failed run" right={RUN} />
-      <h2 className="mt-8 max-w-[14ch] font-pixel text-[clamp(3rem,6.4vw,6.5rem)] leading-[0.86] tracking-[-0.07em]">Five steps ran. One broke.</h2>
+      <h2 className="max-w-[14ch] font-pixel text-[clamp(3rem,6.4vw,6.5rem)] leading-[0.86] tracking-[-0.07em]">Five steps ran. One broke.</h2>
       <ol className="mt-12 border-t-2 border-[#090909]">
         {steps.map((s, i) =>
           s.n === "04" ? (

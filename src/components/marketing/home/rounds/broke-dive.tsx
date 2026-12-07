@@ -278,6 +278,53 @@ function Through() {
   );
 }
 
+/* ------------------------------------------------------------------------------------------ */
+/* Quiet: the whole run, dimmed; only step 4 and its error panel are left in full colour.      */
+/* ------------------------------------------------------------------------------------------ */
+
+function Window({ r, label }: { r: typeof ROW4; label: string }) {
+  return (
+    <div
+      role="img"
+      aria-label={label}
+      className="absolute outline outline-2 outline-offset-0 outline-[#090909]"
+      style={{
+        left: `${r.x * 100}%`,
+        top: `${r.y * 100}%`,
+        width: `${r.w * 100}%`,
+        height: `${r.h * 100}%`,
+        backgroundImage: `url(${SRC})`,
+        backgroundSize: `${100 / r.w}% auto`,
+        backgroundPosition: `${(r.x / (1 - r.w)) * 100}% ${(r.y / (1 - r.h)) * 100}%`,
+      }}
+    />
+  );
+}
+
+export function BrokeQuiet() {
+  return (
+    <section className="px-5 py-20 text-[#090909] md:px-10 md:py-28">
+      <div className="mx-auto grid w-full max-w-[1280px] items-end gap-10 lg:grid-cols-12">
+        <h2 className={`${PIXEL} text-[clamp(3rem,6vw,6rem)] leading-[0.86] lg:col-span-7`}>Five steps ran. Here is the one that broke.</h2>
+        <p className="max-w-[40ch] text-lg leading-8 lg:col-span-5 lg:pb-2">
+          A failed run opens on the step that broke. Here that is lookup_order: it was handed order ORD-69446, which belongs to another customer, and said so.
+        </p>
+        <motion.figure initial={{ opacity: 0, y: 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-80px" }} transition={{ duration: 0.8, ease: [0.23, 1, 0.32, 1] }} className="relative mt-6 lg:col-span-12">
+          <div className="relative">
+            <Image src={SRC} alt={ALT} width={2000} height={958} sizes="(min-width: 1280px) 1200px, 100vw" className="block h-auto w-full opacity-30 grayscale" />
+            <Window r={ROW4} label="Step 4, lookup_order, marked failed with a ValidationError." />
+            <Window r={PANEL} label="The ValidationError and the input that caused it." />
+          </div>
+          <figcaption className="mt-5 flex flex-wrap justify-between gap-4 text-base text-black/70">
+            <span>Left: the step that broke. Right: what it said, and what it was given.</span>
+            <span>The real trace, demo project</span>
+          </figcaption>
+        </motion.figure>
+      </div>
+    </section>
+  );
+}
+
 export function BrokeDive({ v = 7 }: { v?: 7 | 8 | 9 }) {
   return v === 7 ? <Dust /> : v === 8 ? <Loupe /> : <Through />;
 }

@@ -21,7 +21,7 @@ from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, close_limit, count_step
-from .guard import GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
+from .guard import resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
 from .version import __version__
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -1061,7 +1061,7 @@ def _start_guard(policy: GuardPolicy, run_id: str, agent: str, root_span_id: str
 
 @contextlib.contextmanager
 def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Dict[str, Any]] = None,
-         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, max_steps: Optional[int] = None, guard: Optional[GuardPolicy] = None, **fields: Any) -> Iterator[Any]:
+         client: Optional[UncoilClient] = None, run_id: Optional[str] = None, root: bool = False, max_steps: Optional[int] = None, guard: Union[None, str, GuardPolicy] = None, **fields: Any) -> Iterator[Any]:
     """
     Record one step of the agent. Steps opened inside it become its children, so the trace shows which step
     called which. `type` is what the step is: "agent", "llm", "tool", "retrieval" or "span".
@@ -1070,8 +1070,9 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             step.set_output(search(query))
 
     With `root`, `max_steps` caps how many steps the run may start (nested steps count), and `guard` (a GuardPolicy)
-    adds the Spend Guard: cost cap, loop stop and kill switch checked before every step of the run.
+    adds the Spend Guard (`guard="safe"` uses the default limits): cost cap, loop stop and kill switch checked before every step of the run.
     """
+    guard = resolve_guard(guard) if root else None
     if not root:
         try:
             count_step()
@@ -1248,7 +1249,7 @@ def _normalize_tags(tags: Any) -> List[str]:
     raise UncoilError("bad_tags", f"tags must be a list of strings, but got {tags!r}.", 'Use tags=["prod", "support-bot"].')
 
 
-def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None, max_steps: Optional[int] = None, guard: Optional[GuardPolicy] = None) -> Callable[[_F], _F]:
+def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None, max_steps: Optional[int] = None, guard: Union[None, str, GuardPolicy] = None) -> Callable[[_F], _F]:
     """
     Decorator to wrap an agent's main entry point. Each call is one trace: a new run id, and a root step that
     every step recorded inside it hangs from. The root is sent as run_end (or error) when the call returns.

@@ -133,6 +133,8 @@ except uncoil.StepLimitError:
 Pass `guard` to `trace_agent` (or `span(..., root=True, guard=...)`) and every step, wrapped model call and
 wrapped tool call in the run is checked in your code *before* it runs. The model never decides whether to stop.
 
+If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
+
 - **Cost cap:** `max_cost_usd`, `max_tokens`, `max_steps` and `max_duration_ms`. Before each step the guard
   reserves the cost of the most expensive model call so far (or your `estimate_cost_usd`), so one more turn
   cannot carry the run past the cap. Dollar costs come from `calculate_cost` on the wrappers or `step.set(cost_usd=...)`.

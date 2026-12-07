@@ -46,6 +46,20 @@ class GuardPolicy:
     remote: Optional[RemoteKillSwitch] = None
 
 
+def safe_policy() -> "GuardPolicy":
+    """What `guard="safe"` turns on: $5 per run, 100 steps per run, and a stop after 3 identical repeats."""
+    return GuardPolicy(max_cost_usd=5, max_steps=100, loop={"max_repeats": 3})
+
+
+def resolve_guard(guard: Union[None, str, "GuardPolicy"]) -> Optional["GuardPolicy"]:
+    """`"safe"` becomes the defaults above; a GuardPolicy is used as given."""
+    if guard == "safe":
+        return safe_policy()
+    if guard is not None and not isinstance(guard, GuardPolicy):
+        raise TypeError('guard must be "safe" or a GuardPolicy')
+    return guard
+
+
 GUARD_DOCS_URL = "https://uncoil.dev/docs/spend-guard"
 
 _UNITS = {

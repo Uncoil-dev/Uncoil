@@ -42,6 +42,16 @@ export interface GuardPolicy {
   remote?: RemoteKillSwitch;
 }
 
+/** What `guard: "safe"` turns on: $5 per run, 100 steps per run, and a stop after 3 identical repeats. */
+export const SAFE_GUARD: Readonly<GuardPolicy> = Object.freeze({ maxCostUsd: 5, maxSteps: 100, loop: Object.freeze({ maxRepeats: 3 }) });
+
+/** `"safe"` becomes the defaults above; a policy object is used as given. */
+export function resolveGuard(guard: GuardPolicy | "safe" | undefined): GuardPolicy | undefined {
+  if (guard === "safe") return { ...SAFE_GUARD, loop: { ...SAFE_GUARD.loop as object } };
+  if (guard !== undefined && (typeof guard !== "object" || guard === null)) throw new TypeError('guard must be "safe" or a policy object');
+  return guard;
+}
+
 export type KillScope = "run" | "agent" | "project" | "process";
 
 export interface RemoteKillSwitch {

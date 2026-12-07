@@ -29,6 +29,7 @@ import { ColumnVisibilityMenu, useColumnVisibility, type ColumnVisibilityDef } f
 import { EmptyState } from "./empty/empty-state";
 import { downloadFile, runsToCsv, parseRunStatusFilter } from"./tracing/format";
 import { SampleRuns } from "./empty/samples";
+import { RecoveredBadge, recoveredTries } from "./recovered-badge";
 
 const RUNS_TABLE_COLUMNS: ColumnVisibilityDef[] = [
   { id: "status", label: "Status", required: true },
@@ -621,7 +622,10 @@ export function RunsTable({ projectId }: RunsTableProps) {
                       <input type="checkbox" checked={selectedRunIds.has(run._id)} onChange={() => setSelectedRunIds((current) => { const next = new Set(current); if (next.has(run._id)) next.delete(run._id); else next.add(run._id); return next; })} aria-label={`Select run ${run.runId}`} className="size-3.5 accent-white" />
                     </TableCell>
                     <TableCell>
-                      <StatusBadge status={run.status} />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge status={run.status} />
+                        <RecoveredBadge tries={recoveredTries(run)} />
+                      </div>
                     </TableCell>
                     <TableCell>
                       <Link 

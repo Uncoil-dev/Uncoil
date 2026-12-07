@@ -1,6 +1,10 @@
 import { api } from "convex/_generated/api";
 import { getConvexClient } from "@/lib/convex";
+import { consumeRateLimit } from "@/lib/redis-cache";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
+
+/** Read requests allowed per API key per minute on the public v1 API. */
+export const V1_RATE_LIMIT_PER_MINUTE = 120;
 
 /** Resolves the project a Bearer API key belongs to. Returns an error response instead when the key is missing, invalid or paused. */
 export async function projectForApiKeyRequest(request: Request): Promise<{ projectId: string; projectName: string; redactionRules?: string[] } | { error: Response }> {
@@ -13,5 +17,25 @@ export async function projectForApiKeyRequest(request: Request): Promise<{ proje
   if (wrongRegion) return { error: wrongRegion };
 
   const project = await getConvexClient().query(api.projects.getProjectByApiKey, { apiKeyHash: hashApiKey(apiKey) });
-  return project ? { projectId: String(project._id), projectName: project.name, redactionRules: project.redactionEnabled === false ? undefined : project.redactionRules } : unauthorized;
+  if (!project) return unauthorized;
+
+  // Read-only API: if the limiter store is unreachable, serve the request rather than fail it.
+  const quota = await consumeRateLimit(`v1:${project._id}`, 1, V1_RATE_LIMIT_PER_MINUTE, 60).catch(() => null);
+  if (quota && !quota.allowed) {
+    return {
+      error: Response.json(
+        { error: `Rate limit exceeded. Wait ${quota.retryAfterSeconds} seconds before retrying.`, code: "rate_limit_exceeded", retryAfterSeconds: quota.retryAfterSeconds },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(quota.retryAfterSeconds),
+            "X-RateLimit-Limit": String(V1_RATE_LIMIT_PER_MINUTE),
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Reset": String(quota.retryAfterSeconds),
+          },
+        },
+      ),
+    };
+  }
+  return { projectId: String(project._id), projectName: project.name, redactionRules: project.redactionEnabled === false ? undefined : project.redactionRules };
 }

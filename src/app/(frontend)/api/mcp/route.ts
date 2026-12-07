@@ -4,6 +4,7 @@ import { hashApiKey } from "@/lib/api-keys";
 import { fingerprintOfFailure, summarizeFailure } from "@/lib/run-failure";
 import { reportHandledError } from "@/lib/crash-report";
 import { projectForApiKeyRequest } from "@/lib/api-key-auth";
+import { frameUntrusted } from "@/lib/mcp-untrusted";
 import { redactString } from "@/lib/redaction";
 import { toRunSummary } from "@/lib/run-summary";
 import { getRunSummary, getSpansForRun, listTraces } from "@/lib/tinybird";
@@ -48,7 +49,7 @@ function limitArg(value: unknown) {
 
 function runLine(run: ReturnType<typeof toRunSummary>) {
   const error = run.firstError ? ` | error: ${run.firstError.replace(/\s+/g, " ").slice(0, MAX_TEXT)}` : "";
-  return `${run.runId} | ${run.name} | ${run.status} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
+  return `${run.runId} | ${run.name.replace(/\s+/g, " ").slice(0, MAX_TEXT)} | ${run.status} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
 }
 
 async function recentRuns(projectId: string, rules: Rules, status: "all" | "error" | "healthy", limit: number) {
@@ -117,7 +118,7 @@ export async function POST(request: Request) {
       if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32601, "Unknown tool. Available tools: list_runs, get_run, find_failed_runs");
       try {
         const output = await callTool(request, auth.projectId, auth.redactionRules, name, (message.params?.arguments ?? {}) as Record<string, unknown>);
-        return output === null ? text(id, "Run not found.", true) : text(id, String(output));
+        return output === null ? text(id, "Run not found.", true) : text(id, frameUntrusted(String(output)));
       } catch (error) {
         await reportHandledError("POST /api/mcp", error);
         return text(id, "Run data is temporarily unavailable. Try again in a moment.", true);

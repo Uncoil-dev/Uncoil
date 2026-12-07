@@ -37,39 +37,41 @@ export function Costs() {
   const spot = NOTES[on].spot;
   return (
     <section className="overflow-x-clip py-24 text-[#090909] md:py-32" aria-labelledby="costs-title">
-      <div className="mx-auto grid w-full max-w-[1360px] items-center gap-12 px-5 md:px-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <div>
-          <h2 id="costs-title" className="font-pixel text-[clamp(3rem,5.6vw,5.5rem)] leading-[0.88] tracking-[-0.06em] text-balance">
-            See what every run costs.
-          </h2>
-          <p className="mt-6 max-w-[38ch] text-lg leading-8 text-black/75">Uncoil prices every model call as it happens. You see the cost of each run, each model and each agent.</p>
+      <div className="mx-auto w-full max-w-[1360px] px-5 md:px-10">
+        <h2 id="costs-title" className="font-pixel text-[clamp(3rem,6.4vw,6.5rem)] leading-[0.88] tracking-[-0.06em] text-balance">
+          See what every run costs.
+        </h2>
+        <div className="mt-7 flex flex-wrap items-center gap-x-10 gap-y-6">
+          <p className="max-w-[44ch] text-lg leading-8 text-black/75">Uncoil prices every model call as it happens. You see the cost of each run, each model and each agent.</p>
           <Link
             href="/demo/project"
-            className="mt-7 inline-flex min-h-12 items-center gap-2 bg-[#090909] px-6 text-[15px] text-[#eceae3] shadow-[5px_5px_0_0_#f4d44d] transition-transform duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-current"
+            className="inline-flex min-h-12 items-center gap-2 bg-[#090909] px-6 text-[15px] text-[#eceae3] shadow-[5px_5px_0_0_#f4d44d] transition-transform duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-current"
           >
             Open the demo <ArrowRight aria-hidden="true" className="size-4" />
           </Link>
-          <ol className="mt-12" onMouseLeave={() => setHeld(false)}>
-            {NOTES.map((n, i) => (
-              <li key={n.title}>
-                <button
-                  type="button"
-                  aria-pressed={on === i}
-                  onMouseEnter={() => { setOn(i); setHeld(true); }}
-                  onFocus={() => { setOn(i); setHeld(true); }}
-                  onClick={() => { setOn(i); setHeld(true); }}
-                  className={`grid w-full grid-cols-[2.25rem_1fr] gap-x-3 border-t-2 px-1 py-4 text-left transition-[opacity,border-color] duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${on === i ? "border-[#090909]" : "border-[#090909]/15 opacity-50"}`}
-                >
-                  <Pixels icon={n.icon} />
-                  <span>
-                    <span className="block text-lg font-medium">{n.title}</span>
-                    <span className="mt-0.5 block text-black/70">{n.text}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ol>
         </div>
+      </div>
+      <div className="mx-auto mt-14 grid w-full max-w-[1360px] items-end gap-10 px-5 md:px-10 lg:grid-cols-[minmax(0,3fr)_minmax(0,9fr)]">
+        <ol onMouseLeave={() => setHeld(false)}>
+          {NOTES.map((n, i) => (
+            <li key={n.title}>
+              <button
+                type="button"
+                aria-pressed={on === i}
+                onMouseEnter={() => { setOn(i); setHeld(true); }}
+                onFocus={() => { setOn(i); setHeld(true); }}
+                onClick={() => { setOn(i); setHeld(true); }}
+                className={`grid w-full grid-cols-[2.25rem_1fr] gap-x-3 border-t-2 px-1 py-5 text-left transition-[opacity,border-color] duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${on === i ? "border-[#090909]" : "border-[#090909]/15 opacity-50"}`}
+              >
+                <Pixels icon={n.icon} />
+                <span>
+                  <span className="block text-lg font-medium">{n.title}</span>
+                  <span className="mt-0.5 block text-black/70">{n.text}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ol>
         <motion.div
           initial={{ opacity: 0, x: 32 }}
           whileInView={{ opacity: 1, x: 0 }}
@@ -86,7 +88,7 @@ export function Costs() {
                 alt="The Costs screen: total cost, cost per trace, cost per day, and the spend split by model and by agent."
                 width={2000}
                 height={1101}
-                sizes="(min-width: 1024px) 60vw, 100vw"
+                sizes="(min-width: 1024px) 75vw, 100vw"
                 className="block h-auto w-full"
               />
               <motion.span
@@ -94,7 +96,7 @@ export function Costs() {
                 initial={false}
                 animate={{ left: `${spot.left}%`, top: `${spot.top}%`, width: `${spot.width}%`, height: `${spot.height}%` }}
                 transition={{ duration: 0.6, ease: EASE }}
-                className="absolute border-2 border-[#f4d44d] shadow-[0_0_0_9999px_rgba(9,9,9,0.5)]"
+                className="absolute border-2 border-[#f4d44d] shadow-[0_0_0_9999px_rgba(9,9,9,0.3)]"
               />
             </div>
           </div>

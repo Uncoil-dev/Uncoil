@@ -2,7 +2,10 @@
 
 export type AlertEvent = "alert.fired" | "alert.resolved" | "alert.test";
 
-type Info = { event: AlertEvent; ruleId?: string; ruleName: string; metric: string; threshold: number; value?: number; message: string; projectId: string; dashboardUrl: string; at: string };
+type Info = { event: AlertEvent; ruleId?: string; ruleName: string; metric: string; threshold: number; value?: number; message: string; projectId: string; dashboardUrl: string; at: string; runs?: AlertRun[] };
+
+/** A run behind a fired alert, with a link to its trace. */
+export type AlertRun = { runId: string; costUsd: number; status: string; url: string };
 
 const HEADINGS: Record<AlertEvent, { emoji: string; title: string }> = {
   "alert.fired": { emoji: ":rotating_light:", title: "Alert" },
@@ -31,10 +34,20 @@ function slackEscapeTrimmed(value: string, max: number) {
   return `${out}…`;
 }
 
+/** Slack lines linking each run's trace. `|` would end a link label early, so it is dropped from the run id; a line with an oversized link is left out so the list stays short. */
+function slackRunList(runs: AlertRun[] = []) {
+  if (runs.length === 0) return "";
+  const lines = runs
+    .map((run) => `• <${run.url}|${slackEscapeTrimmed(run.runId.replace(/\|/g, ""), 80)}> · $${run.costUsd.toFixed(2)} · ${slackEscape(run.status)}`)
+    .filter((line) => line.length <= 500);
+  return lines.length ? `\nRuns behind it:\n${lines.join("\n")}` : "";
+}
+
 export function slackPayload(info: Info) {
   const { emoji, title } = HEADINGS[info.event];
   const heading = `${emoji} ${title}: ${slackEscapeTrimmed(info.ruleName, 200)}`;
-  const sectionBody = slackEscapeTrimmed(info.message, SLACK_SECTION_LIMIT - heading.length - 3);
+  const runList = slackRunList(info.runs);
+  const sectionBody = slackEscapeTrimmed(info.message, SLACK_SECTION_LIMIT - heading.length - 3 - runList.length) + runList;
   return {
     text: `${heading}. ${slackEscape(info.message)}`,
     blocks: [
@@ -53,6 +66,7 @@ export function webhookPayload(info: Info) {
     projectId: info.projectId,
     dashboardUrl: info.dashboardUrl,
     firedAt: info.at,
+    runs: info.runs ?? [],
   };
 }
 

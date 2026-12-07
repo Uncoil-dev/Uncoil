@@ -427,7 +427,8 @@ export default defineSchema({
     costUsd: v.number(),
     updatedAt: v.number(),
   })
-    .index("by_projectId_and_period", ["projectId", "period"]),
+    .index("by_projectId_and_period", ["projectId", "period"])
+    .index("by_updatedAt", ["updatedAt"]),
 
   guardHalts: defineTable({
     projectId: v.id("projects"),

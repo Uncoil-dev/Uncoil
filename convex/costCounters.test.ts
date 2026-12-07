@@ -1,6 +1,6 @@
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
-import { api } from "./_generated/api";
+import { afterEach, expect, test, vi } from "vitest";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
@@ -165,5 +165,48 @@ test("resetDailyCostCounter is a no-op when no counter exists", async () => {
     day: "2025-01-15",
   });
 
+  expect(await readCounters(t, projectId)).toEqual([]);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function insertCounter(t: Harness, projectId: Id<"projects">, period: string, updatedAt: number) {
+  return t.run((ctx) => ctx.db.insert("costCounters", { projectId, period, costUsd: 1, updatedAt }));
+}
+
+test("pruneOld removes counters untouched for over 30 days and keeps recent ones", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-03-01T00:00:00Z"));
+  const { t, projectId } = await setup();
+  const now = Date.now();
+  await insertCounter(t, projectId, "day:2026-01-01", now - 31 * DAY_MS);
+  await insertCounter(t, projectId, "run:old", now - 45 * DAY_MS);
+  await insertCounter(t, projectId, "day:2026-02-01", now - 29 * DAY_MS);
+  await insertCounter(t, projectId, "day:2026-03-01", now);
+
+  expect(await t.mutation(internal.costCounters.pruneOld, {})).toBe(2);
+  const periods = (await readCounters(t, projectId)).map((row) => row.period).sort();
+  expect(periods).toEqual(["day:2026-02-01", "day:2026-03-01"]);
+});
+
+test("pruneOld deletes in batches and schedules itself until none are left", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-03-01T00:00:00Z"));
+  const { t, projectId } = await setup();
+  const old = Date.now() - 60 * DAY_MS;
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 205; i++) {
+      await ctx.db.insert("costCounters", { projectId, period: `run:${i}`, costUsd: 1, updatedAt: old });
+    }
+  });
+
+  expect(await t.mutation(internal.costCounters.pruneOld, {})).toBe(200);
+  expect(await readCounters(t, projectId)).toHaveLength(5);
+
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await readCounters(t, projectId)).toEqual([]);
 });

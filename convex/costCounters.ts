@@ -1,5 +1,6 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { internalMutation, mutation, query } from "./_generated/server";
 
 /**
  * Atomically check and increment a cost counter.
@@ -90,5 +91,30 @@ export const resetDailyCostCounter = mutation({
     if (existing) {
       await ctx.db.patch(existing._id, { costUsd: 0, updatedAt: Date.now() });
     }
+  },
+});
+
+// Counters are only read for the current day or a run in progress, so a row
+// nobody has written to for 30 days is never read again.
+const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const PRUNE_BATCH = 200;
+
+/**
+ * Deletes cost counters last written more than 30 days ago, 200 at a time.
+ * Schedules itself again while a full batch was removed. Run daily by crons.ts.
+ */
+export const pruneOld = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const cutoff = Date.now() - RETENTION_MS;
+    const old = await ctx.db
+      .query("costCounters")
+      .withIndex("by_updatedAt", (q) => q.lt("updatedAt", cutoff))
+      .take(PRUNE_BATCH);
+    for (const row of old) await ctx.db.delete(row._id);
+    if (old.length === PRUNE_BATCH) {
+      await ctx.scheduler.runAfter(0, internal.costCounters.pruneOld, {});
+    }
+    return old.length;
   },
 });

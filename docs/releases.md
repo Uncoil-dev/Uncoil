@@ -65,6 +65,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
 
 ### Fixes
+- Spend counters behind cost caps are deleted once nobody has written to them for 30 days, so they no longer pile up. Today's and in-progress caps are unaffected.
 - On the Tracing page the Columns button shows the same count whether its panel is open or closed. Metadata columns now count once you choose them, so the number no longer jumps when the panel finds metadata keys.
 - In the docs, the Next and Previous buttons now follow the sidebar order section by section, and each guide's number shows its place in that order.
 - The Send test button for Slack and Teams alerts now gives up after 10 seconds instead of waiting on a channel that does not answer, and no longer follows redirects.

@@ -1,4 +1,6 @@
 import asyncio
+import json
+import pathlib
 import time
 import pytest
 import uncoil
@@ -449,3 +451,55 @@ class TestStopErrorFields:
         guard = SpendGuard(GuardPolicy(max_cost_usd=1, estimate_cost_usd=broken))
         error = self.error_of(lambda: guard.before_step(GuardStep("chat", "llm", "x")))
         assert (error.reason, error.failed_closed) == ("check_failed", True)
+
+
+PARITY = json.loads((pathlib.Path(__file__).resolve().parents[2] / "guard-parity.json").read_text())
+
+
+@pytest.mark.parametrize("case", PARITY["fingerprints"])
+def test_fingerprints_match_the_shared_cases(case):
+    if "hash" in case:
+        assert fingerprint(case["value"]) == case["hash"]
+    if "same_as" in case:
+        assert fingerprint(case["value"]) == fingerprint(case["same_as"])
+
+
+def _policy(spec):
+    if spec == "safe":
+        return uncoil.resolve_guard("safe")
+    names = {"maxCostUsd": "max_cost_usd", "maxTokens": "max_tokens", "maxSteps": "max_steps", "maxDurationMs": "max_duration_ms"}
+    kwargs = {names[k]: v for k, v in spec.items() if k in names}
+    if "loop" in spec:
+        loop = spec["loop"]
+        kwargs["loop"] = loop if loop is False else {"max_repeats": loop["maxRepeats"]}
+    if "estimateCostUsd" in spec:
+        kwargs["estimate_cost_usd"] = lambda step, value=spec["estimateCostUsd"]: value
+    return GuardPolicy(**kwargs)
+
+
+@pytest.mark.parametrize("case", PARITY["cases"], ids=lambda c: c["name"])
+def test_stops_like_the_typescript_sdk(case):
+    guard = SpendGuard(_policy(case["policy"]))
+    if isinstance(case["policy"], dict) and case["policy"].get("killed"):
+        guard.kill(case["policy"]["killed"])
+    steps = [{"name": "s", "type": "tool", "input": i, "output": f"r{i}"} for i in range(101)] if case["steps"] == "repeat:101" else case["steps"]
+    stopped_at, receipt = None, None
+    for i, s in enumerate(steps):
+        step = GuardStep(s["name"], s["type"], s.get("input"))
+        try:
+            reserved = guard.before_step(step)
+            guard.after_step(step, {"cost_usd": s.get("costUsd"), "input_tokens": s.get("inputTokens"), "output_tokens": s.get("outputTokens"),
+                                    "output": s.get("output"), "error": Exception(s["error"]) if "error" in s else None}, reserved)
+        except GuardStopError as stop:
+            stopped_at, receipt = i, stop.receipt
+            break
+    assert stopped_at == case["stopAt"]
+    if case["stopAt"] is None:
+        return
+    assert receipt["primitive"] == case["primitive"] and receipt["reason"] == case["reason"]
+    assert receipt["failedClosed"] == case.get("failedClosed", False)
+    for key in ("threshold", "observed", "scope"):
+        if key in case:
+            assert receipt[key] == case[key]
+    for key, value in case.get("spent", {}).items():
+        assert receipt["spent"][key] == value

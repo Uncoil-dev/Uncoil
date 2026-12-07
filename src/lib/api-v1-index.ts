@@ -1,5 +1,5 @@
 export type ApiEndpoint = {
-  method: "GET";
+  method: "GET" | "POST";
   path: string;
   description: string;
   auth: "api-key";
@@ -19,5 +19,19 @@ export const V1_ENDPOINTS: readonly ApiEndpoint[] = [
       { name: "sinceMinutes", description: "Look-back window in minutes, 1-10080. Default 1440." },
       { name: "agentName", description: "Only runs from this agent name." },
     ],
+  },
+  {
+    method: "GET",
+    path: "/api/v1/fixes",
+    description: "List fix notes saved for a failure fingerprint, newest first.",
+    auth: "api-key",
+    query: [{ name: "fingerprint", description: "Required. The failure fingerprint." }],
+  },
+  {
+    method: "POST",
+    path: "/api/v1/fixes",
+    description: "Save a fix note (up to 500 characters) under a failure fingerprint. JSON body: fingerprint, note, optional runId and release.",
+    auth: "api-key",
+    query: [],
   },
 ];

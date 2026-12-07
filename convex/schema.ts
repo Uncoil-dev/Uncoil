@@ -438,6 +438,16 @@ export default defineSchema({
   })
     .index("by_projectId_and_scope_and_target", ["projectId", "scope", "target"]),
 
+  fixes: defineTable({
+    projectId: v.id("projects"),
+    fingerprint: v.string(),
+    note: v.string(),
+    runId: v.optional(v.string()),
+    release: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_projectId_and_fingerprint", ["projectId", "fingerprint"]),
+
   prompts: defineTable({
     projectId: v.id("projects"),
     name: v.string(),

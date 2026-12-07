@@ -1,3 +1,4 @@
+import { failureFingerprint } from "@/lib/failure-fingerprint";
 import { redactString } from "@/lib/redaction";
 import type { SpanRow } from "@/lib/tinybird";
 
@@ -34,4 +35,9 @@ export function summarizeFailure(spans: FailureSpan[], redactionRules?: string[]
     errorMessage: message,
     parentChain,
   };
+}
+
+/** Fingerprint of a run's failure, as stored with fix notes. Both saving and looking up a note go through here so they agree. */
+export function fingerprintOfFailure(failure: NonNullable<ReturnType<typeof summarizeFailure>>) {
+  return failureFingerprint({ message: failure.errorMessage ?? "", type: failure.errorType, tool: failure.stepName });
 }

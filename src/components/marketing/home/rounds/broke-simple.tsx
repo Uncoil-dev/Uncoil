@@ -1,9 +1,11 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
+import { useCalm } from "../use-calm";
 
 // The core promise, said plainly: a heading, one line of text, three short notes and the real
 // trace view, large, on a dark panel that runs off the right edge of the page.
@@ -48,38 +50,60 @@ export const DASHES = { backgroundImage: `url("data:image/svg+xml,<svg xmlns='ht
 
 export const EASE = [0.23, 1, 0.32, 1] as const;
 
+/** Where each note sits on the trace picture, in percent of the picture. */
+const SPOTS = [
+  { left: 0, top: 64.5, width: 53, height: 9 },
+  { left: 54.5, top: 38, width: 44, height: 24.5 },
+  { left: 54.5, top: 65, width: 44, height: 22 },
+];
+
 export function BrokeSimple() {
+  const [on, setOn] = useState(0);
+  const [held, setHeld] = useState(false);
+  const calm = useCalm();
+
+  // The notes take turns; each one moves the yellow frame to its part of the trace.
+  useEffect(() => {
+    if (held || calm) return;
+    const t = setInterval(() => setOn((i) => (i + 1) % NOTES.length), 3200);
+    return () => clearInterval(t);
+  }, [held, calm]);
+
+  const spot = SPOTS[on];
   return (
     <section className="overflow-x-clip py-24 text-[#090909] md:py-32">
       <div className="mx-auto grid w-full max-w-[1280px] items-center gap-12 px-5 md:px-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <div>
-          <h2 className="max-w-[14ch] font-pixel text-[clamp(2.6rem,4.8vw,4.5rem)] leading-[0.9] tracking-[-0.06em] text-balance">
+          <h2 className="max-w-[12ch] font-pixel text-[clamp(3rem,5.6vw,5.5rem)] leading-[0.86] tracking-[-0.06em] text-balance">
             See which step broke, and why.
           </h2>
-          <p className="mt-5 max-w-[44ch] text-lg leading-8 text-black/75">
+          <p className="mt-6 max-w-[44ch] text-lg leading-8 text-black/75">
             When an agent run fails, Uncoil opens it on the step that broke, with the error and the input that caused it.
           </p>
-          <ol className="mt-10 grid gap-5">
+          <ol className="mt-10 grid" onMouseLeave={() => setHeld(false)}>
             {NOTES.map((n, i) => (
-              <motion.li
-                key={n.title}
-                initial={{ opacity: 0, x: -12 }}
-                whileInView={{ opacity: 1, x: 0 }}
-                viewport={{ once: true, margin: "-80px" }}
-                transition={{ duration: 0.5, ease: EASE, delay: 0.35 + i * 0.12 }}
-                className="grid grid-cols-[2.25rem_1fr] gap-x-3"
-              >
-                <Pixels icon={n.icon} />
-                <div>
-                  <p className="font-medium">{n.title}</p>
-                  <p className="mt-0.5 text-black/70">{n.text}</p>
-                </div>
-              </motion.li>
+              <li key={n.title} className="border-t border-[#090909]/20 last:border-b">
+                <button
+                  type="button"
+                  aria-pressed={on === i}
+                  onMouseEnter={() => { setOn(i); setHeld(true); }}
+                  onFocus={() => { setOn(i); setHeld(true); }}
+                  onClick={() => { setOn(i); setHeld(true); }}
+                  className={`relative grid w-full grid-cols-[2.25rem_1fr] gap-x-3 py-4 pl-4 text-left transition-opacity duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${on === i ? "" : "opacity-45"}`}
+                >
+                  {on === i && <motion.span layoutId="broke-note" aria-hidden="true" className="absolute inset-y-0 left-0 w-1 bg-[#090909]" transition={{ duration: 0.45, ease: EASE }} />}
+                  <Pixels icon={n.icon} />
+                  <span>
+                    <span className="block font-medium">{n.title}</span>
+                    <span className="mt-0.5 block text-black/70">{n.text}</span>
+                  </span>
+                </button>
+              </li>
             ))}
           </ol>
           <Link
             href="/demo/project"
-            className="mt-10 inline-flex min-h-11 items-center gap-2 bg-[#090909] px-5 text-[15px] text-[#eceae3] transition-colors hover:bg-[#2a2a2a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]"
+            className="mt-10 inline-flex min-h-12 items-center gap-2 bg-[#090909] px-6 text-[15px] text-[#eceae3] shadow-[5px_5px_0_0_#f4d44d] transition-[transform,box-shadow] duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[8px_8px_0_0_#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]"
           >
             Open the demo <ArrowRight aria-hidden="true" className="size-4" />
           </Link>
@@ -90,60 +114,48 @@ export function BrokeSimple() {
           whileInView={{ opacity: 1, x: 0 }}
           viewport={{ once: true, margin: "-80px" }}
           transition={{ duration: 0.8, ease: EASE }}
-          className="relative mb-28 bg-[#090909] py-10 pl-10 lg:-mr-[max(2.5rem,calc((100vw-1280px)/2+2.5rem))] lg:py-14 lg:pl-14"
+          className="relative mb-24 bg-[#090909] py-12 pl-10 lg:-mr-[max(2.5rem,calc((100vw-1280px)/2+2.5rem))] lg:py-20 lg:pl-16"
         >
           <span aria-hidden="true" className="absolute inset-0" style={DASHES} />
           <Corners />
-          <div className="relative">
+          <div className="relative w-[106%] overflow-hidden border border-[#eceae3]/20 shadow-[0_30px_60px_-20px_rgba(0,0,0,0.6)]">
             <Image
               src="/images/product-screens/trace-2.webp"
               alt="The trace view of a failed order-status run, opened on step 4, lookup_order, with its ValidationError and the input that caused it."
               width={2000}
               height={958}
-              sizes="(min-width: 1024px) 60vw, 100vw"
-              className="h-auto w-full min-w-[720px] border border-[#eceae3]/20 shadow-[0_30px_60px_-20px_rgba(0,0,0,0.6)]"
+              sizes="(min-width: 1024px) 80vw, 130vw"
+              className="block h-auto w-full"
             />
-            {/* A thin outline drawn around the failed row once the picture is in view. */}
+            {/* The yellow frame: it sits on whichever part the active note is about. */}
             <motion.span
               aria-hidden="true"
-              initial={{ opacity: 0, scale: 1.08 }}
-              whileInView={{ opacity: 1, scale: 1 }}
-              viewport={{ once: true, margin: "-80px" }}
-              transition={{ duration: 0.5, ease: EASE, delay: 0.9 }}
-              className="absolute border-2 border-[#f4d44d]"
-              style={{ left: "0%", top: "64.5%", width: "53%", height: "9%" }}
+              initial={false}
+              animate={{ left: `${spot.left}%`, top: `${spot.top}%`, width: `${spot.width}%`, height: `${spot.height}%` }}
+              transition={{ duration: 0.6, ease: EASE }}
+              className="absolute border-2 border-[#f4d44d] shadow-[0_0_0_9999px_rgba(9,9,9,0.45)]"
             />
-            {/* A hairline from the failed row down to a card that says what the trace shows. */}
-            <motion.span
-              aria-hidden="true"
-              initial={{ scaleY: 0 }}
-              whileInView={{ scaleY: 1 }}
-              viewport={{ once: true, margin: "-80px" }}
-              transition={{ duration: 0.4, ease: EASE, delay: 1.2 }}
-              className="absolute w-px origin-top bg-[#f4d44d]"
-              style={{ left: "12%", top: "73.5%", height: "11%" }}
-            />
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, margin: "-80px" }}
-              transition={{ duration: 0.5, ease: EASE, delay: 1.45 }}
-              className="absolute left-[4%] top-[84.5%] w-[min(380px,46%)] border border-[#090909] bg-[#eceae3] p-5 text-[#090909] shadow-[6px_6px_0_0_#090909]"
-            >
-              <p className="flex items-center justify-between gap-4 text-sm">
-                <span className="font-medium">Why the run failed</span>
-                <span className="font-mono text-xs text-black/60">step 4 of 5</span>
-              </p>
-              <p className="mt-3 font-mono text-[13px]">lookup_order · ValidationError</p>
-              <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t border-[#090909]/20 pt-3 font-mono text-xs">
-                <dt className="text-black/55">order_id</dt>
-                <dd>ORD-69446</dd>
-                <dt className="text-black/55">customer_id</dt>
-                <dd>cust_97s1d</dd>
-              </dl>
-              <p className="mt-3 text-sm leading-6">The order id belongs to another customer, so the lookup found nothing.</p>
-            </motion.div>
           </div>
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, margin: "-80px" }}
+            transition={{ duration: 0.5, ease: EASE, delay: 0.8 }}
+            className="absolute -bottom-20 left-6 w-[min(380px,80%)] border border-[#090909] bg-[#eceae3] p-5 text-[#090909] shadow-[6px_6px_0_0_#090909] lg:left-10"
+          >
+            <p className="flex items-center justify-between gap-4 text-sm">
+              <span className="font-medium">Why the run failed</span>
+              <span className="font-mono text-xs text-black/60">step 4 of 5</span>
+            </p>
+            <p className="mt-3 font-mono text-[13px]">lookup_order · ValidationError</p>
+            <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t border-[#090909]/20 pt-3 font-mono text-xs">
+              <dt className="text-black/55">order_id</dt>
+              <dd>ORD-69446</dd>
+              <dt className="text-black/55">customer_id</dt>
+              <dd>cust_97s1d</dd>
+            </dl>
+            <p className="mt-3 text-sm leading-6">The order id belongs to another customer, so the lookup found nothing.</p>
+          </motion.div>
         </motion.figure>
       </div>
     </section>

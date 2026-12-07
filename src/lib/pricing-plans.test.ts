@@ -8,6 +8,7 @@ import {
   monthlyPrice,
   planById,
   planForSpans,
+  pricePerSpan,
   plans,
 } from "./pricing-plans.ts";
 
@@ -107,4 +108,9 @@ test("foundingPrice takes 40% off the monthly price, to the cent", () => {
   assert.equal(foundingPrice(planById("team")), 23.4);
   assert.equal(formatPrice(foundingPrice(planById("pro"))), "$11.40");
   assert.equal(foundingPrice(planById("free")), 0);
+});
+
+test("pricePerSpan spreads the monthly price over the full allowance", () => {
+  assert.equal(pricePerSpan(planById("pro")), 0.000095);
+  assert.equal(pricePerSpan(planById("free")), 0);
 });

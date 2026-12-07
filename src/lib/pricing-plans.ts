@@ -55,3 +55,8 @@ export const FOUNDING_CODE = "FOUNDING40";
 export function foundingPrice(plan: Plan) {
   return Math.round(plan.monthly * (1 - FOUNDING_DISCOUNT) * 100) / 100;
 }
+
+/** What one span costs on a paid plan used to its full monthly allowance ($19 / 200k = $0.000095). */
+export function pricePerSpan(plan: Plan) {
+  return plan.monthly / plan.spanLimit;
+}

@@ -135,6 +135,8 @@ wrapped tool call in the run is checked in your code *before* it runs. The model
 
 If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
 
+To try limits on production traffic first, set `dry_run=True` on the policy. The guard never raises: the first time a limit would have stopped a run, it adds one `guard_stop` step with `dry_run: true`, calls `on_stop` and prints one line to stderr, and the run carries on.
+
 - **Cost cap:** `max_cost_usd`, `max_tokens`, `max_steps` and `max_duration_ms`. Before each step the guard
   reserves the cost of the most expensive model call so far (or your `estimate_cost_usd`), so one more turn
   cannot carry the run past the cap. Dollar costs come from `calculate_cost` on the wrappers or `step.set(cost_usd=...)`.
@@ -190,7 +192,8 @@ except GuardStopError as stop:
 | Spend Guard and kill switch | yes | yes |
 | Flush on exit, with an opt-out | `flush_on_exit=False` | `flushOnExit: false` |
 | Automatic release tag | yes | yes |
-| Per-span debug printing (`UNCOIL_DEBUG`) | not yet | `debug` |
+| Per-span debug printing (`UNCOIL_DEBUG`) | `debug=True` | `debug` |
+| `test-trace` command | `uncoil test-trace` | `npx @uncoil.dev/sdk test-trace` |
 
 ## Feedback and evaluation scores
 
@@ -371,7 +374,7 @@ Set `UNCOIL_DEBUG=1` (or pass `debug=True`) to print one `Uncoil debug:` line to
 
 ## Project setup helper
 
-`uncoil init` (or `python -m uncoil init [folder]`) reads `pyproject.toml` and `requirements*.txt`, notices OpenAI, Anthropic, LangChain, LangGraph and FastAPI/Flask/Django, and prints the install command for your package manager, the one line to add at startup (`uncoil.init()`) and the next commands. It is read-only and changes no files.
+`uncoil init` (or `python -m uncoil init [folder]`) reads `pyproject.toml` and `requirements*.txt`, notices OpenAI, Anthropic, LangChain, LangGraph and FastAPI/Flask/Django, and prints the install command for your package manager, the one line to add at startup (`uncoil.init()`) and the next commands. It is read-only and changes no files, never prints a key, and warns when `.gitignore` does not cover `.env` files before you save the key in one.
 
 ## Sign in from the terminal
 
@@ -395,6 +398,8 @@ It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells yo
 `uncoil status` is the quick look: it shows which project, API key prefix (never the full key) and host this folder uses, and whether the host accepts the key and has received traces in the last 24 hours. It accepts `--key`, `--region`, `--host` and `--json`, and exits 1 when the key is missing or rejected or the host cannot be reached. It sends no trace.
 
 `uncoil topics` lists what your traces are about: topic names, counts and sample trace ids. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`.
+
+`uncoil test-trace` sends one small 3-step run (a model call, a tool call and a final answer, tagged `uncoil-test-trace`) with your key and prints the link to it in your dashboard. If sending fails it prints the same diagnosis as `doctor`. It accepts `--key`, `--region`, `--host` and `--json`, exits 1 on failure, and counts as one trace on your plan.
 
 `uncoil tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 

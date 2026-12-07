@@ -37,7 +37,12 @@ export interface GuardPolicy {
   estimateCostUsd?: (step: GuardStep) => number;
   /** Stop a run that repeats the same action with the same result, or keeps hitting the same error. `false` turns it off. */
   loop?: false | { maxRepeats?: number; window?: number };
-  /** Called once when the guard stops the run. */
+  /**
+   * Try limits without enforcing them: when a limit would stop the run, the guard records one receipt (marked
+   * `dryRun`), calls `onStop` and lets the run carry on. Nothing is thrown or aborted.
+   */
+  dryRun?: boolean;
+  /** Called once when the guard stops the run (or, with `dryRun`, would have stopped it). */
   onStop?: (receipt: GuardReceipt) => void;
   /**
    * With `traceAgent` or a root `span`: obey the run, agent and project kill switch on your Uncoil project.
@@ -88,6 +93,8 @@ export interface GuardReceipt {
   spent: { costUsd: number; tokens: number; steps: number; durationMs: number };
   trail: GuardTrailEntry[];
   checkpoint?: unknown;
+  /** True when the run was not actually stopped: the guard is in dry-run mode and this is what it would have done. */
+  dryRun?: boolean;
   stoppedAt: string;
 }
 
@@ -249,6 +256,8 @@ export class SpendGuard {
   private window: GuardTrailEntry[] = [];
   private lastCheckpoint?: unknown;
   private receipt?: GuardReceipt;
+  /** Dry run: the first stop the guard would have made. The run is never stopped. */
+  private wouldStop?: GuardReceipt;
   private remoteOkAt = 0;
   private remoteTimer?: ReturnType<typeof setInterval>;
   /** Set when the run ends: a check answering late, or the deadline timer, must not stop a finished run. */
@@ -324,6 +333,8 @@ export class SpendGuard {
   /** Aborted when the guard stops the run; pass it to calls that accept an AbortSignal so in-flight work is cancelled. */
   get signal(): AbortSignal { return this.controller.signal; }
   get stopped(): GuardReceipt | undefined { return this.receipt; }
+  /** In dry-run mode, the first stop the guard would have made, if any. */
+  get wouldHaveStopped(): GuardReceipt | undefined { return this.wouldStop; }
 
   /** Save the latest state worth keeping; it is attached to the receipt if the run is stopped. */
   checkpoint(state: unknown) { this.lastCheckpoint = state; }
@@ -371,7 +382,9 @@ export class SpendGuard {
       return reserve;
     } catch (error) {
       if (error instanceof GuardStopError) throw error;
-      throw this.trip({ primitive, reason: "check_failed", message: `A guard check failed, so the run was stopped to be safe: ${errorText(error)}`, failedClosed: true, attemptedStep: step });
+      const stop = this.trip({ primitive, reason: "check_failed", message: `A guard check failed, so the run was stopped to be safe: ${errorText(error)}`, failedClosed: true, attemptedStep: step });
+      if (this.policy.dryRun) { this.steps += 1; return 0; }
+      throw stop;
     }
   }
 
@@ -425,22 +438,31 @@ export class SpendGuard {
     }
   }
 
-  private limit(step: GuardStep, reason: string, threshold: number, observed: number, message: string, primitive: GuardPrimitive = "cost_cap"): never {
-    throw this.trip({ primitive, reason, message, threshold, observed, attemptedStep: step });
+  private limit(step: GuardStep, reason: string, threshold: number, observed: number, message: string, primitive: GuardPrimitive = "cost_cap"): void {
+    const stop = this.trip({ primitive, reason, message, threshold, observed, attemptedStep: step });
+    if (!this.policy.dryRun) throw stop;
   }
 
   private trip(info: Pick<GuardReceipt, "primitive" | "reason" | "message"> & Partial<Pick<GuardReceipt, "threshold" | "observed" | "failedClosed" | "scope">> & { attemptedStep?: GuardStep }): GuardStopError {
     if (this.receipt) return new GuardStopError(this.receipt);
+    if (this.policy.dryRun && this.wouldStop) return new GuardStopError(this.wouldStop);
     const { attemptedStep, ...rest } = info;
-    this.receipt = {
+    const receipt: GuardReceipt = {
       failedClosed: false, ...rest,
       runId: this.runId, agent: this.agent,
       ...(attemptedStep ? { attemptedStep: { name: attemptedStep.name, type: attemptedStep.type } } : {}),
       spent: { costUsd: this.costUsd, tokens: this.tokens, steps: this.steps, durationMs: Date.now() - this.startedAt },
       trail: this.trail,
       ...(this.lastCheckpoint !== undefined ? { checkpoint: this.lastCheckpoint } : {}),
+      ...(this.policy.dryRun ? { dryRun: true } : {}),
       stoppedAt: new Date().toISOString(),
     };
+    if (this.policy.dryRun) {
+      this.wouldStop = receipt;
+      try { this.policy.onStop?.(receipt); } catch { /* a failing listener cannot affect the run */ }
+      return new GuardStopError(receipt);
+    }
+    this.receipt = receipt;
     if (this.remoteTimer) clearInterval(this.remoteTimer);
     this.remoteTimer = undefined;
     const error = new GuardStopError(this.receipt);

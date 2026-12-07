@@ -1,12 +1,12 @@
 import sys
 from typing import List, Optional
 
-from . import doctor, init_cmd, login, open_command, status, tail, test_trace, topics
+from . import doctor, init_cmd, login, open_command, report, status, tail, test_trace, topics
 from .version import __version__
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """`uncoil --version` prints the SDK version; `uncoil topics` lists topics; `uncoil tail` streams new runs; `uncoil open` opens the dashboard; `uncoil status` shows the key, host and whether the host accepts it; `uncoil test-trace` sends one sample run and prints its link; `uncoil login` signs in with the browser; `uncoil doctor`, `uncoil` and `python -m uncoil` run the setup checker."""
+    """`uncoil --version` prints the SDK version; `uncoil topics` lists topics; `uncoil report <run_id>` prints a Markdown postmortem of one run; `uncoil tail` streams new runs; `uncoil open` opens the dashboard; `uncoil status` shows the key, host and whether the host accepts it; `uncoil test-trace` sends one sample run and prints its link; `uncoil login` signs in with the browser; `uncoil doctor`, `uncoil` and `python -m uncoil` run the setup checker."""
     args = sys.argv[1:] if argv is None else list(argv)
     if args[:1] in (["--version"], ["-V"]):
         print(__version__)
@@ -19,6 +19,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return status.main(args[1:])
     if args[:1] == ["test-trace"]:
         return test_trace.main(args[1:])
+    if args[:1] == ["report"]:
+        return report.main(args[1:])
     if args[:1] == ["tail"]:
         return tail.main(args[1:])
     if args[:1] == ["init"]:

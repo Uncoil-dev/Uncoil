@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatReport, runDoctor, type DoctorOptions } from "./doctor";
 import { runTail } from "./tail";
+import { fetchRuns, formatRuns } from "./runs";
 import { fetchTopics, formatTopics } from "./topics";
 import { formatStatus, runStatus } from "./status";
 import { detectProject, formatProject } from "./init/detect";
@@ -20,6 +21,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil status [options]
        uncoil test-trace [options]
        uncoil open [runId] [--print]
+       uncoil runs [--failed] [--since 24h] [--limit 20] [options]
        uncoil tail [options]
        uncoil report <runId> [--include-io] [options]
        uncoil import <file> --format gateway-json|usage-csv|otlp-json [options]
@@ -32,6 +34,7 @@ topics  List what your traces are about: topic names, counts and sample trace id
 status  Show the project, key prefix and host in use, and whether the host accepts the key.
 test-trace  Send one small 3-step run (model call, tool call, final answer) and print its dashboard link.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
+runs    List recent runs, or only failed ones, with cost, duration and the first error.
 report  Print a Markdown postmortem of one run (failed step, error, cost, duration, link) to paste into an issue or PR. No payloads unless --include-io.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
 import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
@@ -56,6 +59,8 @@ doctor options:
   --no-send         Skip the test trace
   --json            Print the result as JSON
 
+runs options: --failed (only failed runs), --since <30m|24h|7d> (default 24h), --limit <1-20> (default 20), plus --key, --region, --host and --json.
+
 topics and tail options:
   --key <key>       API key (default: UNCOIL_API_KEY)
   --region <eu|us>  Data region (default: from the key)
@@ -79,11 +84,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "tail" | "open" | "report" | "import" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "runs" | "tail" | "open" | "report" | "import" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "tail" || first === "open" || first === "report" || first === "import") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "open", "report" or "import".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "open" || first === "report" || first === "import") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "open", "report" or "import".` };
   return { command: "doctor", args: argv };
 }
 
@@ -107,6 +112,9 @@ async function main(argv: string[]) {
   let format: string | undefined;
   let dryRun = false;
   let includeIo = false;
+  let failed = false;
+  let since: string | undefined;
+  let limit: number | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = () => {
@@ -134,6 +142,9 @@ async function main(argv: string[]) {
     else if (command === "report" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
+    else if (arg === "--failed" && command === "runs") failed = true;
+    else if (arg === "--since" && command === "runs") since = value();
+    else if (arg === "--limit" && command === "runs") limit = Number(value());
     else if (arg === "--write" && command === "init") write = true;
     else if (arg === "--json") json = true;
     else { console.error(`Unknown option ${arg}.\n\n${HELP}`); return 2; }
@@ -193,6 +204,13 @@ async function main(argv: string[]) {
     return result.ok ? 0 : 1;
   }
 
+  if (command === "runs") {
+    try {
+      const runs = await fetchRuns({ ...options, failed, since, limit });
+      console.log(json ? JSON.stringify(runs, null, 2) : formatRuns(runs));
+      return 0;
+    } catch (error) { console.error((error as Error).message); return 1; }
+  }
   if (command === "tail") {
     const controller = new AbortController();
     process.once("SIGINT", () => controller.abort());

@@ -27,7 +27,7 @@ function Arrow() {
 /** How a run gets in and what it becomes: the three stops from your agent to the dashboard. */
 export function Plumbing() {
   return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="plumbing-title">
+    <section className={`text-[#090909] ${SECTION}`} aria-labelledby="plumbing-title">
       <div className={WRAP}>
         <Eyebrow n="02" on="cream">How it fits</Eyebrow>
         <div className={`${AFTER_EYEBROW} flex flex-col justify-between gap-6 md:flex-row md:items-end`}>

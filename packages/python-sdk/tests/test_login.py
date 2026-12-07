@@ -123,3 +123,22 @@ def test_cli_reports_failure_with_exit_code(monkeypatch, capsys):
 
 def test_upsert_env_keeps_line_endings_and_removes_unset():
     assert login.upsert_env("A=1\r\nB=2\r\n", {"A": "9", "B": None, "C": "3"}) == "A=9\r\nC=3\r\n"
+
+
+def test_gitignore_cover_matches_exact_and_broad_env_patterns_only():
+    covers = login._gitignore_covers
+    assert covers("node_modules\n/.env\n", ".env")
+    assert covers("# secrets\n.env*\n", ".env.local")
+    assert covers("*.local\n", ".env.local")
+    assert not covers("# .env\n!.env\n", ".env")
+    assert not covers(".env*\n", "config.json")
+    assert not covers("", ".env")
+
+
+def test_ensure_gitignored_appends_on_its_own_line_and_is_idempotent(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".gitignore").write_text("dist")
+    assert login.ensure_gitignored(str(tmp_path), ".env") is True
+    assert (tmp_path / ".gitignore").read_text() == "dist\n.env\n"
+    assert login.ensure_gitignored(str(tmp_path), ".env") is False
+    assert (tmp_path / ".gitignore").read_text() == "dist\n.env\n"

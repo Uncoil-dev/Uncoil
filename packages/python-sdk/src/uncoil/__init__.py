@@ -149,6 +149,24 @@ def _payload(value: Any) -> str:
     return value
 
 
+def _cap_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
+    """Cut metadata values longer than the payload cap so one oversized value cannot push the span past the server's body limit."""
+    capped: Dict[str, Any] = {}
+    for key, value in metadata.items():
+        text: Optional[str] = None
+        if isinstance(value, str):
+            text = value
+        elif isinstance(value, (dict, list, tuple)):
+            try:
+                text = json.dumps(value, default=str, separators=(",", ":"), ensure_ascii=False)
+            except Exception:
+                text = None
+        if text is not None and len(text) > MAX_PAYLOAD_CHARS:
+            value = text[:MAX_PAYLOAD_CHARS] + f"… [truncated {len(text) - MAX_PAYLOAD_CHARS} chars]"
+        capped[key] = value
+    return capped
+
+
 def current_run_id() -> str:
     return _current_run.get() or (os.environ.get("UNCOIL_CURRENT_RUN_ID") or os.environ.get("TRACIFY_CURRENT_RUN_ID")) or "unknown"
 
@@ -699,6 +717,8 @@ class UncoilClient:
             span = strip_span_content(span)
         if self.metadata:
             span["metadata"] = {**self.metadata, **(span.get("metadata") or {})}
+        if isinstance(span.get("metadata"), dict):
+            span["metadata"] = _cap_metadata(span["metadata"])
         for key, value in _trace_fields.get().items():
             span.setdefault(key, value)
         span.setdefault("release", self.release or (os.environ.get("UNCOIL_RELEASE") or os.environ.get("TRACIFY_RELEASE")))

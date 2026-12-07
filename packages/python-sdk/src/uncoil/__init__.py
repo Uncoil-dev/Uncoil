@@ -113,8 +113,12 @@ def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: O
         return None
 
     def _card(match: "re.Match[str]") -> str:
-        digits = re.sub(r"\D", "", match.group(0))
-        return replacement if len(digits) >= 13 and _passes_luhn(digits) else match.group(0)
+        text = match.group(0)
+        digits = re.sub(r"\D", "", text)
+        if len(digits) < 13 or not _passes_luhn(digits):
+            return text
+        # The pattern can end on a separator; keep it so the next word stays apart.
+        return replacement + text[len(text.rstrip(" -")):]
 
     def redact(text: str) -> str:
         if pii:

@@ -271,6 +271,13 @@ def test_masking_is_on_by_default():
     assert client.sent[0]["input"] == "[redacted] paid with [redacted]"
 
 
+def test_card_masking_keeps_the_space_after_the_number():
+    redact = build_redactor()
+    assert redact("card 4111 1111 1111 1111 expires") == "card [redacted] expires"
+    assert redact("card 4111-1111-1111-1111 - ok") == "card [redacted] - ok"
+    assert redact("card 4111 1111 1111 1111") == "card [redacted]"
+
+
 def test_long_numbers_that_are_not_cards_are_kept():
     assert build_redactor()("order 1761400000000 shipped") == "order 1761400000000 shipped"
 

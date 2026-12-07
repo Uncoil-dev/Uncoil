@@ -38,5 +38,6 @@ export const DAYS = ["Nov 23", "24", "25", "26", "27", "28", "29", "Nov 30", "De
 
 export const SHOTS = {
   compare: { src: "/images/product-screens/comparisons-2.webp", w: 2400, h: 946, alt: "The Comparisons page, this week against last: cost $3.07 against $3.96, failures 0.7% against 7.0%, median speed unchanged, with bar charts for each and a table of traces, tokens and the slowest 5%." },
-  groups: { src: "/images/product-screens/error-groups-2.webp", w: 1940, h: 522, alt: "Error groups: lookup_order ValidationError, 83 errors, marked Resolved and started in v1.4.0; below it a search_docs timeout still open." },
+  groupsBefore: { src: "/images/product-screens/error-groups-before-2.webp", w: 1936, h: 592, alt: "Error groups before the fix: lookup_order ValidationError, 83 errors, open, started in v1.4.0, with Suggest a fix and Resolve buttons." },
+  groupsAfter: { src: "/images/product-screens/error-groups-after-2.webp", w: 1936, h: 592, alt: "Error groups after v1.5.0: lookup_order ValidationError marked Resolved; two small new groups, a search_docs timeout and a get_customer not found." },
 } as const;

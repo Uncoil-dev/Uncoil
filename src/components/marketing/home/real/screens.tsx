@@ -28,7 +28,7 @@ export function RealScreens() {
     refs.current[next]?.focus();
   };
   return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="real-screens-title">
+    <section className={`text-[#090909] ${SECTION}`} aria-labelledby="real-screens-title">
       <div className={WRAP}>
         <Eyebrow n="01" on="cream">The product</Eyebrow>
         <div className={`${AFTER_EYEBROW} flex flex-col justify-between gap-6 md:flex-row md:items-end`}>

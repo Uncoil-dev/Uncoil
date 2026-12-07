@@ -1,13 +1,13 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { VerifyLedger } from "./take-ledger";
-import { VerifyNumber } from "./take-number";
-import { VerifyPrompt } from "./take-prompt";
-import { VerifyRuler } from "./take-ruler";
-import { VerifySteps } from "./take-steps";
+import { VerifyHeap } from "./take-heap";
+import { VerifyRoll } from "./take-roll";
+import { VerifySpot } from "./take-spot";
+import { VerifyWipe } from "./take-wipe";
+import { VerifyZero } from "./take-zero";
 
-const TAKES = [VerifySteps, VerifyNumber, VerifyRuler, VerifyPrompt, VerifyLedger];
+const TAKES = [VerifyHeap, VerifyZero, VerifySpot, VerifyWipe, VerifyRoll];
 
 /** `?fix=1..5` shows one take of the verify-the-fix section; `?fix=all` shows the five in a row. */
 export function VerifyTakes() {

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HELP, optionValue, parseCommand, sdkVersion } from "../src/cli";
+import { HELP, main, optionValue, parseCommand, sdkVersion } from "../src/cli";
 import { runTestTrace } from "../src/test-trace";
 
 describe("package bin", () => {
@@ -132,5 +132,43 @@ describe("test-trace", () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain("HTTP 401");
     expect(result.message).toContain("Uncoil setup check");
+  });
+});
+
+describe("--json output", () => {
+  const key = "uncoil_sk_live_eu_xxxxxxxxxxxx";
+  async function run(argv: string[]) {
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line) => { lines.push(String(line)); });
+    const err = vi.spyOn(console, "error").mockImplementation((line) => { errors.push(String(line)); });
+    try { const code = await main(argv); return { code, stdout: lines.join("\n"), stderr: errors.join("\n") }; }
+    finally { log.mockRestore(); err.mockRestore(); }
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("prints one error object and exits 2 for a usage mistake", async () => {
+    for (const argv of [["bogus", "--json"], ["status", "--json", "--nope"], ["status", "--json", "--region", "mars"], ["status", "--json", "--key"], ["import", "--json"]]) {
+      const { code, stdout, stderr } = await run(argv);
+      expect(code, argv.join(" ")).toBe(2);
+      expect(stderr).toBe("");
+      expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: { code: "usage", message: expect.any(String) } });
+    }
+  });
+
+  it("prints the shared error shape and exits 1 when a command fails", async () => {
+    vi.stubGlobal("fetch", async () => new Response("", { status: 401 }));
+    for (const argv of [["status", "--json", "--key", key], ["test-trace", "--json", "--key", key], ["topics", "--json", "--key", key]]) {
+      const { code, stdout } = await run(argv);
+      expect(code, argv.join(" ")).toBe(1);
+      expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: { message: expect.any(String) } });
+    }
+  });
+
+  it("keeps stdout to valid JSON when a command succeeds", async () => {
+    vi.stubGlobal("fetch", async (url: string) => url.endsWith("/api/sdk/whoami") ? Response.json({ projectId: "p1" }) : Response.json({ runsLast24h: 3 }));
+    const { code, stdout } = await run(["test-trace", "--json", "--key", key]);
+    expect(code).toBe(0);
+    expect(JSON.parse(stdout).ok).toBe(true);
   });
 });

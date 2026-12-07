@@ -1,12 +1,12 @@
 """`uncoil test-trace`: sends one small 3-step run and prints the link to it in the dashboard."""
 
-import argparse
 import json
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from ._cli import Parser, fail, with_error
 from .doctor import REGION_HOSTS, _get_json, _key_region, _request, format_report, run_doctor
 from .open_command import dashboard_url
 
@@ -60,12 +60,12 @@ def run_test_trace(api_key: Optional[str] = None, region: Optional[str] = None, 
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="uncoil test-trace", description="Sends one small 3-step run and prints its dashboard link.")
+    parser = Parser(argv=argv, prog="uncoil test-trace", description="Sends one small 3-step run and prints its dashboard link.")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: UNCOIL_REGION, else from the key)")
     parser.add_argument("--host", help="Custom host (default: UNCOIL_HOST)")
     parser.add_argument("--json", action="store_true", help="Print the result as JSON")
     args = parser.parse_args(argv)
     result = run_test_trace(args.key, args.region, args.host)
-    print(json.dumps(result, indent=2) if args.json else result["message"])
+    print(json.dumps(with_error(result, "test_trace_failed"), indent=2) if args.json else result["message"])
     return 0 if result["ok"] else 1

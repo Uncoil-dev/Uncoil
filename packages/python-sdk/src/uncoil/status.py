@@ -1,11 +1,11 @@
 """`uncoil status`: shows the project, key prefix and host in use, and whether the host accepts the key."""
 
-import argparse
 import json
 import os
 import re
 from typing import Any, Dict, List, Optional
 
+from ._cli import Parser, fail, with_error
 from .doctor import REGION_HOSTS, _key_region
 from .topics import _get
 
@@ -75,12 +75,12 @@ def format_status(report: Dict[str, Any]) -> str:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="uncoil status", description="Shows the project, key prefix and host in use, and whether the host accepts the key.")
+    parser = Parser(argv=argv, prog="uncoil status", description="Shows the project, key prefix and host in use, and whether the host accepts the key.")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: UNCOIL_REGION, else from the key)")
     parser.add_argument("--host", help="Custom host (default: UNCOIL_HOST)")
     parser.add_argument("--json", action="store_true", help="Print the result as JSON")
     args = parser.parse_args(argv)
     report = run_status(args.key, args.region, args.host)
-    print(json.dumps(report, indent=2) if args.json else format_status(report))
+    print(json.dumps(with_error(report, "status_failed"), indent=2) if args.json else format_status(report))
     return 0 if report["ok"] else 1

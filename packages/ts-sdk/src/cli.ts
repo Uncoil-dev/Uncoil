@@ -88,32 +88,47 @@ export function optionValue(args: string[], index: number): string | undefined {
   return next && !next.startsWith("--") ? next : undefined;
 }
 
-async function main(argv: string[]) {
+/** Reports a failure and returns the exit code: with --json one `{ ok: false, error: { code, message } }` line on stdout, otherwise the message on stderr. Exit codes: 1 failure, 2 usage. */
+export function fail(json: boolean, code: string, message: string, exit: 1 | 2 = 1): number {
+  if (json) console.log(JSON.stringify({ ok: false, error: { code, message } }));
+  else console.error(message);
+  return exit;
+}
+
+/** Prints a check result as JSON; a failed one also carries the shared `error` object. */
+function jsonResult(result: { ok: boolean; message?: string }, code: string, message = result.message): string {
+  return JSON.stringify(result.ok ? result : { ...result, error: { code, message: message ?? "Check failed." } }, null, 2);
+}
+
+class UsageError extends Error {}
+
+export async function main(argv: string[]) {
   const parsed = parseCommand(argv);
-  if ("error" in parsed) { console.error(parsed.error); return 2; }
+  if ("error" in parsed) return fail(argv.includes("--json"), "usage", parsed.error, 2);
   const { command, args } = parsed;
   if (command === "version") { console.log(sdkVersion()); return 0; }
   const options: DoctorOptions & LoginOptions = {};
-  let json = false;
+  const json = args.includes("--json");
   let write = false;
   let newProject: string | undefined;
   let print = false;
   let runId: string | undefined;
   let format: string | undefined;
   let dryRun = false;
+  try {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = () => {
       const next = optionValue(args, i);
       i++;
-      if (!next) { console.error(`Missing value for ${arg}.\n\n${HELP}`); process.exit(2); }
+      if (!next) throw new UsageError(`Missing value for ${arg}.\n\n${HELP}`);
       return next;
     };
     if (arg === "-h" || arg === "--help") { console.log(HELP); return 0; }
     else if (arg === "--key" && command !== "login") options.apiKey = value();
     else if (arg === "--region") {
       const region = value().toLowerCase();
-      if (region !== "eu" && region !== "us") { console.error('--region must be "eu" or "us".'); return 2; }
+      if (region !== "eu" && region !== "us") return fail(json, "usage", '--region must be "eu" or "us".', 2);
       options.region = region;
     }
     else if (arg === "--host") options.host = value();
@@ -127,17 +142,21 @@ async function main(argv: string[]) {
     else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (arg === "--write" && command === "init") write = true;
-    else if (arg === "--json") json = true;
-    else { console.error(`Unknown option ${arg}.\n\n${HELP}`); return 2; }
+    else if (arg === "--json") continue;
+    else return fail(json, "usage", `Unknown option ${arg}.\n\n${HELP}`, 2);
+  }
+  } catch (error) {
+    if (error instanceof UsageError) return fail(json, "usage", error.message, 2);
+    throw error;
   }
   if (command === "init") {
     const result = detectProject(process.cwd());
-    if (!result.ok) { console.error(json ? JSON.stringify({ ok: false, message: result.message }) : result.message); return 1; }
+    if (!result.ok) return fail(json, "no_project", result.message);
     const found = `Found: ${formatProject(result.project)}`;
     if (!write) { console.log(json ? JSON.stringify({ ok: true, ...result.project }) : found); return 0; }
     let done;
     try { done = writeStarter(process.cwd(), result.project); }
-    catch (error) { console.error(json ? JSON.stringify({ ok: false, message: (error as Error).message }) : (error as Error).message); return 1; }
+    catch (error) { return fail(json, "write_failed", (error as Error).message); }
     console.log(json ? JSON.stringify({ ok: true, ...result.project, ...done }) : `${found}\n${formatWrite(done, result.project)}`);
     return 0;
   }
@@ -148,34 +167,33 @@ async function main(argv: string[]) {
   }
   if (command === "login") {
     const result = await runLogin({ ...options, newProject, json });
-    if (!result.ok) console.error(json ? JSON.stringify({ event: "error", message: result.message }) : result.message);
-    return result.ok ? 0 : 1;
+    return result.ok ? 0 : fail(json, "login_failed", result.message);
   }
   loadUncoilEnv(process.cwd());
   if (command === "import") {
-    if (!runId || (format !== "gateway-json" && format !== "usage-csv")) { console.error(`Usage: uncoil import <file> --format gateway-json|usage-csv [--dry-run]\n\n${HELP}`); return 2; }
+    if (!runId || (format !== "gateway-json" && format !== "usage-csv")) return fail(json, "usage", `Usage: uncoil import <file> --format gateway-json|usage-csv [--dry-run]\n\n${HELP}`, 2);
     try {
       const summary = await runImport(runId, { ...options, dryRun, format });
       console.log(json ? JSON.stringify(summary) : formatImportSummary(summary));
       return summary.failed ? 1 : 0;
-    } catch (error) { console.error((error as Error).message); return 1; }
+    } catch (error) { return fail(json, "import_failed", (error as Error).message); }
   }
   if (command === "topics") {
     try {
       const result = await fetchTopics(options);
       console.log(json ? JSON.stringify(result, null, 2) : formatTopics(result));
       return 0;
-    } catch (error) { console.error((error as Error).message); return 1; }
+    } catch (error) { return fail(json, "topics_failed", (error as Error).message); }
   }
   if (command === "status") {
     const status = await runStatus(options);
-    console.log(json ? JSON.stringify(status, null, 2) : formatStatus(status));
+    console.log(json ? jsonResult(status, "status_failed") : formatStatus(status));
     return status.ok ? 0 : 1;
   }
 
   if (command === "test-trace") {
     const result = await runTestTrace(options);
-    console.log(json ? JSON.stringify(result, null, 2) : result.message);
+    console.log(json ? jsonResult(result, "test_trace_failed") : result.message);
     return result.ok ? 0 : 1;
   }
 
@@ -187,10 +205,10 @@ async function main(argv: string[]) {
       controller.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
     });
     try { await runTail({ ...options, json }, { out: (line) => console.log(line), sleep, signal: controller.signal }); return 0; }
-    catch (error) { console.error((error as Error).message); return 1; }
+    catch (error) { return fail(json, "tail_failed", (error as Error).message); }
   }
   const report = await runDoctor(options);
-  console.log(json ? JSON.stringify(report, null, 2) : formatReport(report));
+  console.log(json ? jsonResult(report, "doctor_failed", report.checks.find((c) => c.status === "fail")?.message) : formatReport(report));
   return report.ok ? 0 : 1;
 }
 

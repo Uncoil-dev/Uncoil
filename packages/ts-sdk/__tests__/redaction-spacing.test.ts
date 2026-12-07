@@ -28,3 +28,15 @@ describe("trailing separator trimming stays linear", () => {
     expect(Date.now() - start).toBeLessThan(1000);
   });
 });
+
+describe("email masking stays linear", () => {
+  const redact = buildRedactor()!;
+
+  it("masks an address and handles a long run of address characters without an @", () => {
+    expect(redact("mail jane.doe@example.com now")).toBe("mail [redacted] now");
+    const text = "%".repeat(100_000);
+    const start = Date.now();
+    expect(redact(text)).toBe(text);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+});

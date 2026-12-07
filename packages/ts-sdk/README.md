@@ -161,6 +161,8 @@ and its message names the limit, the value reached, what was spent and links to 
 says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last
 state you saved with `currentGuard()?.checkpoint(state)`. The same receipt is added to the trace as a `guard_stop` step.
 
+To try limits on production traffic first, add `dryRun: true`. The guard never throws or aborts: the first time a limit would have stopped a run, it adds one `guard_stop` step with `dry_run: true`, calls `onStop` and logs one line, and the run carries on.
+
 ```ts
 import { traceAgent, killAgent, GuardStopError } from "@uncoil.dev/sdk";
 
@@ -215,6 +217,24 @@ await client.ingest({ spanType: "llm_call", input: question, output, promptVersi
 ```
 
 Prompt responses are cached for 60 seconds by default. Pass `{ cacheTtlMs: 0, fallback }` for development or guaranteed-availability behavior.
+
+## Exports not covered above
+
+| Name | What it is |
+| --- | --- |
+| `SpendGuard`, `SAFE_GUARD` | The guard class behind `guard` options, and the ready-made safe preset. |
+| `fingerprint` | Stable hash of a call's name and arguments, used by the repeated-call rule. |
+| `UncoilError` | Error the SDK reports through `onError`; `code` and `hint` say how to fix it. |
+| `CostCeilingError` | Thrown when a per-run or daily cost ceiling stops a call. |
+| `UNCOIL_REGION_HOSTS` | Ingest host for each data region (`eu`, `us`). |
+| `currentTraceContext()`, `currentSpanId()` | Read the run and step in progress, for correlating logs. |
+| `defaultClient()`, `uninit()` | The shared client created by `init()`, and a way to turn it off again. |
+| `integrationPayload()` | Trim and clean a value the way built-in integrations do before sending. |
+| `buildRedactor()` | Build the `redact` clean-up function from `RedactionOptions`. |
+| `sampleBucket()` | The stable 0 to 1 number behind the per-run `sampleRate` decision. |
+| `Step` | The step handle passed to `step()` callbacks. |
+| `formatReport()`, `maskKey()` | Format a doctor report, and show an API key as a safe fragment. |
+| `MAX_PAYLOAD_CHARS`, `MAX_STACK_TRACE_CHARS`, `MAX_IN_FLIGHT_SPANS` | Size limits: payload text, stack traces, spans kept in flight per client. |
 
 ## License
 
@@ -427,6 +447,7 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 
 `npx @uncoil.dev/sdk status` shows which project, API key prefix (never the full key) and host this folder uses, and whether the host accepts the key and has received traces in the last 24 hours. It accepts `--key`, `--region`, `--host` and `--json`, and exits 1 when the key is missing or rejected or the host cannot be reached.
 `npx @uncoil.dev/sdk test-trace` sends one small 3-step run (a model call, a tool call and a final answer, tagged `uncoil-test-trace`) with your key and prints the link to it in your dashboard. If sending fails it prints the same diagnosis as `doctor`. It accepts `--key`, `--region`, `--host` and `--json`, exits 1 on failure, and counts as one trace on your plan.
+`npx @uncoil.dev/sdk runs` lists recent runs, newest first: date and time in UTC, status, duration, cost, run id and name, with the first error (trimmed) under a failed run. `--failed` keeps only failed runs, `--since 30m|24h|7d` sets the window (default 24h), `--limit` sets the count (1 to 20, default 20), and `--json` prints the runs as a JSON array. It also accepts `--key`, `--region` and `--host`, and uses `GET /api/v1/runs`.
 `npx @uncoil.dev/sdk tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 
 
@@ -439,6 +460,8 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 `npx @uncoil.dev/sdk import export.json --format gateway-json` reads a request export from an LLM gateway (a JSON array, JSON lines, or a CSV with a header row) and sends each row to Uncoil as one run. Model, token counts, latency, cost, request and response bodies are kept; the user id becomes the end user, the session id becomes the session, and custom properties become run metadata. Imported runs are tagged `gateway-import`, and rows without a request id are skipped. Add `--dry-run` to count what would be imported without sending anything or needing a key. It accepts `--key`, `--region`, `--host` and `--json`.
 
 For a provider usage export with one row per period or request (a timestamp, model, input and output token counts and cost), use `--format usage-csv`. Each row becomes one LLM call tagged `usage-import`, with no request or response text. Rows without a model are skipped, and importing the same file twice sends the same run ids rather than new ones. Try it first with `--dry-run`.
+
+For an OTLP/JSON traces export (a file with `resourceSpans`), use `--format otlp-json`. Spans are posted to `/api/otel` in batches of 100, and `--dry-run` prints the span and trace counts. Protobuf exports are not supported; export as JSON.
 
 ## Setup checker
 

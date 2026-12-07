@@ -44,8 +44,31 @@ def _dependency_names(directory: Path) -> set:
 
 
 def _env_ignored(directory: Path) -> bool:
-    """True when .gitignore in `directory` covers .env files, so a key put there is not committed."""
-    return any(line.strip() in ENV_IGNORE_PATTERNS for line in _read(directory / ".gitignore").splitlines())
+    """True when .gitignore covers .env files, so a key put there is not committed.
+
+    Reads .gitignore in `directory` and in each parent up to the git root (the first folder holding .git),
+    outermost first, so a nearer file wins. The last matching line wins and `!` lines un-ignore.
+    Anchored patterns (/.env) only count in `directory` itself.
+    """
+    directory = directory.resolve()
+    chain = [directory]
+    for parent in directory.parents:
+        if (chain[-1] / ".git").exists():
+            break
+        chain.append(parent)
+    if not any((f / ".git").exists() for f in chain):
+        chain = [directory]
+    ignored = False
+    for folder in reversed(chain):
+        for raw in _read(folder / ".gitignore").splitlines():
+            line = raw.strip()
+            negated = line.startswith("!")
+            pattern = line[1:] if negated else line
+            if folder != directory and pattern.startswith("/"):
+                continue
+            if pattern in ENV_IGNORE_PATTERNS:
+                ignored = not negated
+    return ignored
 
 
 def detect_project(directory) -> Optional[Dict]:

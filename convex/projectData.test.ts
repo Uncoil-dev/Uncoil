@@ -73,3 +73,12 @@ test("export and delete touch only the given project's rows", async () => {
   const left = await t.run((ctx) => ctx.db.query("comments").collect());
   expect(left.map((c) => c.content)).toEqual(["keep"]);
 });
+
+test("stored model keys are deleted with the project and never exported", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run((ctx) => ctx.db.insert("llmConnections", { projectId, label: "Main", provider: "openai", baseUrl: "https://api.example.com/v1", ciphertext: "v1.aaaa.bbbb", keyLast4: "xxxx", isDefault: true, createdBy: "owner", createdAt: 0 }));
+  await expect(owner.query(api.projectData.exportPage, { projectId, table: "llmConnections", cursor: null })).rejects.toThrow("Unknown table");
+  await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Acme", confirmationWord: "DELETE" });
+  await t.finishAllScheduledFunctions(() => {});
+  expect(await t.run((ctx) => ctx.db.query("llmConnections").collect())).toHaveLength(0);
+});

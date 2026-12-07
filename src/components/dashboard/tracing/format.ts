@@ -129,6 +129,48 @@ export function parseRunStatusFilter(value: string | null | undefined): RunStatu
   return RUN_STATUS_FILTERS.find((status) => status === value) ?? "all";
 }
 
+export type RunStatusCounts = Record<RunStatusFilter, number> & {
+  cappedByStatus?: Record<RunStatusFilter, boolean>;
+};
+
+/** Runs table filters other than status. Days defaults to "30". */
+export type RunsNarrowingFilters = {
+  q?: string;
+  days?: string;
+  model?: string;
+  session?: string;
+  environment?: string;
+  release?: string;
+  minCost?: string;
+  minSpans?: string;
+};
+
+/** True when any filter other than status narrows the runs list. */
+export function hasRunsNarrowingFilter({ days, ...rest }: RunsNarrowingFilters) {
+  if (days !== undefined && days !== "30") return true;
+  return Object.values(rest).some((value) => Boolean(value?.trim()));
+}
+
+/**
+ * The " of N" part of the runs table pager. Counts cover the whole project per
+ * status, so the total is left out once another filter narrows the list.
+ */
+export function runsPageTotalLabel({
+  counts,
+  status,
+  pageSize,
+  filters,
+}: {
+  counts: RunStatusCounts | null | undefined;
+  status: RunStatusFilter;
+  pageSize: number;
+  filters: RunsNarrowingFilters;
+}) {
+  if (!counts || hasRunsNarrowingFilter(filters)) return "";
+  const totalPages = Math.max(1, Math.ceil(counts[status] / pageSize));
+  return ` of ${totalPages}${counts.cappedByStatus?.[status] ? "+" : ""}`;
+}
+
 /** CSV for the runs table export, with formula-safe cells. */
 export function runsToCsv(runs: RunCsvInput[]) {
   return toCsv(

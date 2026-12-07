@@ -18,7 +18,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil status [options]
        uncoil open [runId] [--print]
        uncoil tail [options]
-       uncoil import <file> --format gateway-json [options]
+       uncoil import <file> --format gateway-json|usage-csv [options]
        uncoil --version
 
 init    Look at this project and say where tracing goes. Changes no files unless you pass --write.
@@ -28,7 +28,7 @@ topics  List what your traces are about: topic names, counts and sample trace id
 status  Show the project, key prefix and host in use, and whether the host accepts the key.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
-import  Send a gateway log export (JSON, JSON lines or CSV) to Uncoil as runs. --dry-run only counts.
+import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
 
 init options:
   --write             Add an empty UNCOIL_API_KEY line to .env.local and a starter uncoil file, only where missing
@@ -56,7 +56,7 @@ topics and tail options:
   --host <url>      Custom host (default: UNCOIL_HOST)
   --json            Print the result as JSON
 
-import options: --format gateway-json (required), --dry-run, plus --key, --region, --host and --json.
+import options: --format gateway-json or usage-csv (required), --dry-run, plus --key, --region, --host and --json.
 
 status options: --key, --region, --host and --json, as for topics. The full key is never printed.
 
@@ -150,9 +150,9 @@ async function main(argv: string[]) {
   }
   loadUncoilEnv(process.cwd());
   if (command === "import") {
-    if (!runId || format !== "gateway-json") { console.error(`Usage: uncoil import <file> --format gateway-json [--dry-run]\n\n${HELP}`); return 2; }
+    if (!runId || (format !== "gateway-json" && format !== "usage-csv")) { console.error(`Usage: uncoil import <file> --format gateway-json|usage-csv [--dry-run]\n\n${HELP}`); return 2; }
     try {
-      const summary = await runImport(runId, { ...options, dryRun });
+      const summary = await runImport(runId, { ...options, dryRun, format });
       console.log(json ? JSON.stringify(summary) : formatImportSummary(summary));
       return summary.failed ? 1 : 0;
     } catch (error) { console.error((error as Error).message); return 1; }

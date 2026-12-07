@@ -1,7 +1,12 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { UNCOIL_REGION_HOSTS, type SpanData, type UncoilRegion } from "./index";
 
+export type ImportFormat = "gateway-json" | "usage-csv";
+
 export interface ImportOptions {
+  /** Export layout; defaults to a gateway log export. */
+  format?: ImportFormat;
   apiKey?: string;
   region?: UncoilRegion;
   host?: string;
@@ -119,12 +124,33 @@ export function mapGatewayRow(row: Row): SpanData | null {
   };
 }
 
+/** Turns one row of a provider usage CSV (timestamp, model, token counts, cost) into an Uncoil span, or null when it has no model. Usage rows have no request id, so the id comes from the row content plus its position, which keeps a re-import of the same file from creating duplicates. */
+export function mapUsageRow(row: Row, index: number): SpanData | null {
+  const modelId = text(pick(row, "model", "model_id", "model_name"));
+  if (!modelId) return null;
+  const when = text(pick(row, "timestamp", "date", "time", "created_at", "start_time"));
+  const id = createHash("sha1").update(JSON.stringify([index, Object.values(row)])).digest("hex").slice(0, 16);
+  return {
+    spanId: `import_usage_${id}`,
+    runId: `import_usage_${id}`,
+    spanType: "llm_call",
+    traceName: "Imported usage row",
+    modelId,
+    inputTokens: num(pick(row, "input_tokens", "prompt_tokens", "tokens_in")),
+    outputTokens: num(pick(row, "output_tokens", "completion_tokens", "tokens_out")),
+    costUsd: num(pick(row, "cost", "cost_usd", "total_cost")),
+    createdAt: when && !Number.isNaN(Date.parse(when)) ? new Date(when).toISOString() : undefined,
+    tags: ["usage-import"],
+    metadata: { source: "usage-csv" },
+  };
+}
+
 /** Reads an export file and sends each row to ingest as one run. With dryRun it only counts. Throws an Error with a plain message when the file or key is unusable. */
 export async function runImport(file: string, options: ImportOptions = {}): Promise<ImportSummary> {
   let rows: Row[];
   try { rows = parseGatewayExport(readFileSync(file, "utf8")); }
   catch (error) { throw new Error(`Could not read ${file}: ${(error as Error).message}`); }
-  const spans = rows.map(mapGatewayRow);
+  const spans = options.format === "usage-csv" ? rows.map(mapUsageRow) : rows.map((row) => mapGatewayRow(row));
   const valid = spans.filter((span): span is SpanData => span !== null);
   const summary: ImportSummary = { rows: rows.length, sent: 0, failed: 0, skipped: spans.length - valid.length, dryRun: Boolean(options.dryRun) };
   if (options.dryRun) return summary;
@@ -155,5 +181,5 @@ export async function runImport(file: string, options: ImportOptions = {}): Prom
 
 export function formatImportSummary(s: ImportSummary): string {
   const head = s.dryRun ? `Dry run: ${s.rows - s.skipped} of ${s.rows} rows would be imported` : `Imported ${s.sent} of ${s.rows} rows`;
-  return `${head}${s.skipped ? `, ${s.skipped} skipped (no request id)` : ""}${s.failed ? `, ${s.failed} failed` : ""}.`;
+  return `${head}${s.skipped ? `, ${s.skipped} skipped (no request id or model)` : ""}${s.failed ? `, ${s.failed} failed` : ""}.`;
 }

@@ -1,3 +1,4 @@
+import { PaperGround } from "@/components/marketing/home/paper";
 import { Hero } from "@/components/marketing/home/hero";
 import { SpotlightTour } from "@/components/marketing/home/rounds/spotlight-tour";
 import { ProofBold } from "@/components/marketing/home/rounds/proof-bold";
@@ -11,8 +12,10 @@ export default async function ProofPreviewPage({ searchParams }: { searchParams:
   return (
     <div className="overflow-x-clip bg-[#eceae3]">
       <Hero />
-      <ProofBold v={Number(v) || 1} proof={proof} />
-      <SpotlightTour />
+      <PaperGround>
+        <ProofBold v={Number(v) || 1} proof={proof} />
+        <SpotlightTour />
+      </PaperGround>
     </div>
   );
 }

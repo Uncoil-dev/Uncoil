@@ -23,12 +23,11 @@ const SIGN_UP = appHref("/sign-up");
 const FREE = plans.find((p) => p.id === "free");
 const fmt = (n: number) => n.toLocaleString("en-US");
 
-/** The off-white ground: a faint grid with one hatched block, so the page has a texture. */
-function Ground({ children, label, hatch = "right" }: { children: React.ReactNode; label: string; hatch?: "left" | "right" }) {
+/** The section frame; the patterned paper ground around it comes from the page. */
+function Ground({ children, label }: { children: React.ReactNode; label: string }) {
   return (
-    <section aria-label={label} className="relative overflow-hidden bg-[#e6e4dc] px-5 py-20 text-[#090909] md:px-10 md:py-28 [background-image:linear-gradient(rgba(9,9,9,0.05)_1px,transparent_1px),linear-gradient(90deg,rgba(9,9,9,0.05)_1px,transparent_1px)] [background-size:24px_24px]">
-      <div aria-hidden="true" className={`pointer-events-none absolute top-0 h-[70%] w-[22%] [background-image:repeating-linear-gradient(135deg,rgba(9,9,9,0.07)_0_1px,transparent_1px_7px)] ${hatch === "right" ? "right-[8%] [clip-path:polygon(0_0,100%_0,100%_100%,40%_70%,0_70%)]" : "left-[6%] [clip-path:polygon(0_0,100%_0,100%_70%,60%_70%,0_100%)]"}`} />
-      <div className="relative">{children}</div>
+    <section data-proof aria-label={label} className="relative px-5 py-20 text-[#090909] md:px-10 md:py-28">
+      {children}
     </section>
   );
 }
@@ -154,7 +153,7 @@ function Lanes() {
         <ul className="relative flex flex-col gap-3">
           {LANES.map((name, i) => (
             <li key={name} className="relative flex items-center">
-              <Link href={TOOL_LINKS[name]} className={`relative z-10 bg-[#e6e4dc] pr-4 font-pixel text-[clamp(1.9rem,3.6vw,3.4rem)] leading-none tracking-[-0.06em] transition-colors duration-300 ${i === at ? "text-[#090909]" : "text-black/25 hover:text-black/60"}`}>{name}</Link>
+              <Link href={TOOL_LINKS[name]} className={`relative z-10 pr-4 font-pixel text-[clamp(1.9rem,3.6vw,3.4rem)] leading-none tracking-[-0.06em] transition-colors duration-300 ${i === at ? "text-[#090909]" : "text-black/25 hover:text-black/60"}`}>{name}</Link>
               <span aria-hidden="true" className={`hidden h-[2px] flex-1 lg:block ${i === at ? "bg-[#090909]" : "bg-[#090909]/10"}`} />
               {i === at && !calm && (
                 <motion.span key={`p-${at}`} aria-hidden="true" className="absolute top-1/2 z-20 hidden size-3 -translate-y-1/2 bg-[#f4d44d] outline-2 outline-[#090909] lg:block" initial={{ left: "45%", opacity: 0 }} animate={{ left: "100%", opacity: [0, 1, 1, 0] }} transition={{ duration: 1.1, ease: "easeIn" }} />
@@ -257,11 +256,11 @@ function OpenWall({ proof }: { proof: RepoProof }) {
 }
 
 export const TAKES = [
-  { id: 1, name: "Release odometer", label: "Latest release", Take: ({ proof }: { proof: RepoProof }) => <Odometer proof={proof} />, hatch: "right" },
-  { id: 2, name: "Paste one prompt", label: "Set up from your coding agent", Take: () => <PromptToTrace />, hatch: "left" },
-  { id: 3, name: "Every call lands here", label: "Works with your model provider", Take: () => <Lanes />, hatch: "right" },
-  { id: 4, name: "$0, no card", label: "Free to start", Take: () => <ZeroCard />, hatch: "left" },
-  { id: 5, name: "Built in the open", label: "Open source", Take: ({ proof }: { proof: RepoProof }) => <OpenWall proof={proof} />, hatch: "right" },
+  { id: 1, name: "Release odometer", label: "Latest release", Take: ({ proof }: { proof: RepoProof }) => <Odometer proof={proof} /> },
+  { id: 2, name: "Paste one prompt", label: "Set up from your coding agent", Take: () => <PromptToTrace /> },
+  { id: 3, name: "Every call lands here", label: "Works with your model provider", Take: () => <Lanes /> },
+  { id: 4, name: "$0, no card", label: "Free to start", Take: () => <ZeroCard /> },
+  { id: 5, name: "Built in the open", label: "Open source", Take: ({ proof }: { proof: RepoProof }) => <OpenWall proof={proof} /> },
 ] as const;
 
 /** One take of the proof section, right under the hero. */
@@ -269,7 +268,7 @@ export function ProofBold({ v, proof }: { v: number; proof: RepoProof }) {
   const t = TAKES.find((x) => x.id === v) ?? TAKES[0];
   return (
     <MotionConfig reducedMotion="user">
-      <Ground label={t.label} hatch={t.hatch}>
+      <Ground label={t.label}>
         {t.Take({ proof })}
       </Ground>
     </MotionConfig>

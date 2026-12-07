@@ -178,7 +178,9 @@ export function hiddenErrorReason(span: { errorType?: string; errorMessage?: str
   if (span.errorMessage) return null;
   const parsed = typeof span.metadata === "string" ? parsePayload(span.metadata) : span.metadata;
   const raw = typeof parsed === "object" && parsed !== null ? (parsed as { errorCode?: unknown }).errorCode : undefined;
-  const code = typeof raw === "string" && SAFE_ERROR_CODE.test(raw) ? raw : "";
+  // The Python SDK sends HTTP statuses as integers, the TypeScript SDK as strings.
+  const text = typeof raw === "number" && Number.isInteger(raw) ? String(raw) : raw;
+  const code = typeof text === "string" && SAFE_ERROR_CODE.test(text) ? text : "";
   return {
     label: [span.errorType || "Error", code].filter(Boolean).join(" "),
     note: contentNotRecorded(parsed as object | null | undefined) ? "Message hidden: content capture is off" : "",

@@ -245,6 +245,9 @@ test("hiddenErrorReason: a failed step with no message still says why", () => {
   assert.deepEqual(hiddenErrorReason({ errorType: "", metadata: { errorCode: "ECONNRESET" } }), { label: "Error ECONNRESET", note: "" });
   assert.deepEqual(hiddenErrorReason({ errorType: "TypeError", metadata: '{"contentRecorded":false}' }), { label: "TypeError", note: "Message hidden: content capture is off" });
   assert.deepEqual(hiddenErrorReason({ errorType: "TypeError", metadata: '{"errorCode":"<script>"}' }), { label: "TypeError", note: "" });
+  assert.deepEqual(hiddenErrorReason({ errorType: "RateLimitError", metadata: '{"errorCode":429}' }), { label: "RateLimitError 429", note: "" });
+  assert.deepEqual(hiddenErrorReason({ errorType: "RateLimitError", metadata: { errorCode: 42.9 } }), { label: "RateLimitError", note: "" });
+  assert.deepEqual(hiddenErrorReason({ errorType: "RateLimitError", metadata: { errorCode: 700 } }), { label: "RateLimitError", note: "" });
   assert.equal(hiddenErrorReason({ errorType: "TypeError", errorMessage: "boom", metadata: '{"contentRecorded":false,"errorCode":"500"}' }), null);
 });
 

@@ -3,6 +3,7 @@
 import argparse
 import csv
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -15,6 +16,16 @@ from typing import Any, Dict, List, Optional
 from .doctor import REGION_HOSTS, _key_region
 
 Row = Dict[str, str]
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Keeps the API key from following a redirect to another host; a redirect counts as a failed row."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_open = urllib.request.build_opener(_NoRedirect).open
 
 
 def parse_csv_file(path: str) -> List[Row]:
@@ -35,7 +46,7 @@ def _pick(row: Row, *keys: str) -> Optional[str]:
 
 def _num(value: Optional[str]) -> Optional[float]:
     try:
-        n = float(value or "nan")
+        n = float("nan" if not value or "_" in value else value)
     except ValueError:
         return None
     return (int(n) if n.is_integer() else n) if math.isfinite(n) else None
@@ -46,9 +57,9 @@ def _iso(value: Optional[str]) -> Optional[str]:
         return None
     try:
         when = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except ValueError:
+        when = when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
         return None
-    when = when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when.astimezone(timezone.utc)
     return when.strftime("%Y-%m-%dT%H:%M:%S.") + f"{when.microsecond // 1000:03d}Z"
 
 
@@ -100,12 +111,13 @@ def run_import(path: str, api_key: Optional[str] = None, region: Optional[str] =
         request = urllib.request.Request(f"{target}/api/ingest", data=json.dumps(_with_required_fields(span)).encode(), method="POST",
                                          headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
         try:
-            urllib.request.urlopen(request, timeout=15).close()
+            _open(request, timeout=15).close()
             summary["sent"] += 1
             continue
         except urllib.error.HTTPError as error:
             status = error.code
-        except OSError:
+            error.close()
+        except (OSError, http.client.HTTPException):
             status = 0
         summary["failed"] += 1
         if status in (401, 403):

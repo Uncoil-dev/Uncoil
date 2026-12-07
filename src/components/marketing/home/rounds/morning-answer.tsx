@@ -41,7 +41,7 @@ export function MorningAnswer() {
   const done = useMotionValue(1);
 
   return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="morning-answer-title">
+    <section className={`text-[#090909] ${SECTION}`} aria-labelledby="morning-answer-title">
       <div className={WRAP}>
         <Eyebrow n="B" on="cream">Ask the run</Eyebrow>
         <div className={`${AFTER_EYEBROW} grid gap-10 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-14`}>

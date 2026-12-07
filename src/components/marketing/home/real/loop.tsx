@@ -26,7 +26,7 @@ export function Loop() {
     return () => clearInterval(id);
   }, [calm, held]);
   return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="loop-title">
+    <section className={`text-[#090909] ${SECTION}`} aria-labelledby="loop-title">
       <div className={WRAP}>
         <Eyebrow n="03" on="cream">How a fix gets proven</Eyebrow>
         <h2 id="loop-title" className={`${AFTER_EYEBROW} max-w-[16ch] ${H2}`}>From a failed run to a checked fix.</h2>

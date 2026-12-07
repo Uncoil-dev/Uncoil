@@ -376,6 +376,10 @@ When a run wrapped in `trace_agent` fails, the SDK prints one line to stderr wit
 
 Set `UNCOIL_DEBUG=1` (or pass `debug=True`) to print one `Uncoil debug:` line to stderr for each span that is sent, dropped by sampling or a full queue, and each HTTP status the ingest endpoint returns. Span content and the API key are never printed. `debug=False` overrides the variable.
 
+## Command list
+
+Run `uncoil` with `--help` (or `-h`) to list every command with one line on what it does. A mistyped command prints `Unknown command "..."` and exits with code 2 instead of running the setup checker; `uncoil` on its own still runs it.
+
 ## Project setup helper
 
 `uncoil init` (or `python -m uncoil init [folder]`) reads `pyproject.toml` and `requirements*.txt`, notices OpenAI, Anthropic, LangChain, LangGraph and FastAPI/Flask/Django, and prints the install command for your package manager, the one line to add at startup (`uncoil.init()`) and the next commands. It is read-only and changes no files, never prints a key, and warns when no `.gitignore` (in the project or a parent folder up to the git root) covers `.env` files before you save the key in one.

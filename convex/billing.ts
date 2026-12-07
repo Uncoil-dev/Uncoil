@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { canAccessProject } from "./projects";
 import { trialDaysFor } from "../src/lib/checkout-trial";
+import { nextPastDueSince } from "../src/lib/past-due-grace";
 
 function requireSyncSecret(value: string) {
   const expected = process.env.STRIPE_SYNC_SECRET;
@@ -61,6 +62,7 @@ export const syncSubscription = mutation({
       stripeCustomerId: args.stripeCustomerId,
       stripeSubscriptionId: args.stripeSubscriptionId,
       stripeSubscriptionStatus: args.status,
+      pastDueSince: nextPastDueSince(args.status, project.pastDueSince, Date.now()),
       stripePriceId: args.stripePriceId,
       planTier: active ? (args.planTier ?? project.planTier ?? "free") : "free",
       subscriptionCurrentPeriodEnd: args.currentPeriodEnd,

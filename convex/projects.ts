@@ -7,6 +7,7 @@ import { api, components, internal } from "./_generated/api";
 import { action, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { effectivePlanTier } from "../src/lib/past-due-grace";
 
 type DeploymentRegion = "eu" | "us";
 
@@ -598,7 +599,7 @@ export const getProjectByApiKey = query({
       redactionEnabled: project.redactionEnabled ?? true,
       redactionRules: project.redactionRules ?? [],
       retentionDays: project.retentionDays ?? 365,
-      planTier: project.planTier ?? "free",
+      planTier: effectivePlanTier(project.planTier, project.pastDueSince, Date.now()),
       apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
       modelPrices: project.modelPrices ?? [],
     };

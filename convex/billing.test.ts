@@ -42,3 +42,18 @@ test("syncSubscription keeps the paid plan when the checkout event arrives after
   expect(project?.stripePriceId).toBe("price_pro");
   expect(project?.subscriptionCurrentPeriodEnd).toBe(1_800_000_000);
 });
+
+test("syncSubscription starts the past-due clock once and clears it after payment recovers", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Late", clerkOrgId: "org", clerkUserId: "owner" }));
+  const sync = (status: string) =>
+    t.mutation(api.billing.syncSubscription, { syncSecret: "sync-secret-for-tests", projectId, stripeCustomerId: "cus_2", stripeSubscriptionId: "sub_2", status, planTier: "pro" });
+  await sync("past_due");
+  const first = (await t.run((ctx) => ctx.db.get(projectId)))?.pastDueSince;
+  expect(first).toBeTypeOf("number");
+  await sync("past_due");
+  expect((await t.run((ctx) => ctx.db.get(projectId)))?.pastDueSince).toBe(first);
+  await sync("active");
+  expect((await t.run((ctx) => ctx.db.get(projectId)))?.pastDueSince).toBeUndefined();
+});

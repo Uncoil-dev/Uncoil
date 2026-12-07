@@ -1,0 +1,17 @@
+/** Days a paid project keeps paid limits after its first failed payment. */
+export const PAST_DUE_GRACE_DAYS = 7;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Timestamp to store for `pastDueSince`: kept while the subscription stays past due, cleared otherwise. */
+export function nextPastDueSince(status: string, previous: number | undefined, now: number): number | undefined {
+  if (status !== "past_due") return undefined;
+  return previous ?? now;
+}
+
+/** The plan whose limits apply right now: free once the grace period after a failed payment is over. */
+export function effectivePlanTier<T extends string>(planTier: T | undefined, pastDueSince: number | undefined, now: number): T | "free" {
+  const tier = planTier ?? "free";
+  if (tier === "free" || pastDueSince === undefined) return tier;
+  return now - pastDueSince >= PAST_DUE_GRACE_DAYS * DAY_MS ? "free" : tier;
+}

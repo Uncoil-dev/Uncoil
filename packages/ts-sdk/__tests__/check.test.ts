@@ -37,9 +37,20 @@ describe("evaluateCheck", () => {
     expect(evaluateCheck([], { maxFailRate: 0.1, passWhenNoRuns: true })).toEqual({ pass: true, runs: 0, failures: [] });
   });
 
-  it("skips latency and cost limits when runs carry no such data", () => {
+  it("fails a limit with no data behind it, with a reason per metric", () => {
     const result = evaluateCheck([{ status: "success" }], { maxP95Latency: 1, maxAvgCost: 0, maxCostPerRun: 0 });
-    expect(result.pass).toBe(true);
+    expect(result.pass).toBe(false);
+    expect(result.failures.map((f) => [f.metric, f.noData, f.actual])).toEqual([["p95Latency", true, null], ["avgCost", true, null], ["costPerRun", true, null]]);
+    expect(result.failures[0].reason).toMatch(/^no data: no run reported a duration/);
+  });
+
+  it("passes limits with no data when allowMissing is set", () => {
+    expect(evaluateCheck([{ status: "success" }], { maxP95Latency: 1, maxAvgCost: 0, allowMissing: true }).pass).toBe(true);
+  });
+
+  it("only flags the metric that is missing", () => {
+    const result = evaluateCheck([{ status: "success", durationMs: 5 }], { maxP95Latency: 10, maxAvgCost: 1 });
+    expect(result.failures.map((f) => f.metric)).toEqual(["avgCost"]);
   });
 
   it("ignores limits that are not set", () => {

@@ -1,9 +1,9 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import OpenAI from "openai";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { validatePayload } from "../../../src/lib/ingest-payload";
-import { span, traceAgent, wrapOpenAI } from "../src/index";
+import { span, traceAgent, wrapOpenAI, type UncoilError } from "../src/index";
 
 // A local stand-in for POST /api/ingest that applies the app's own payload validation to every span the SDK sends.
 const KEY = "uncoil_sk_live_xxxxxxxxxxxx";
@@ -32,6 +32,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   host = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
+afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
 const chatCompletion = {
   id: "chat-1", object: "chat.completion", created: 1, model: "test-model",
@@ -72,6 +73,22 @@ describe("SDK to ingest wire format", () => {
     expect(new Set(received.map((s) => s.spanId)).size).toBe(received.length);
     const llm = received.find((s) => s.spanType === "llm_call");
     expect(llm).toMatchObject({ inputTokens: 12, outputTokens: 4, costUsd: 0.002, parentSpanId: root.spanId });
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it("trims tags over the ingest limits so spans still arrive, and warns once", async () => {
+    received.length = 0;
+    const errors: UncoilError[] = [];
+    const tags = ["x".repeat(70), ...Array.from({ length: 24 }, (_, i) => `tag-${i}`)];
+    const agent = traceAgent(async () => "ok", { apiKey: KEY, host, name: "tagged-agent", tags, onError: (e) => errors.push(e) });
+    await agent();
+    await agent();
+    const { flush } = await import("../src/index");
+    await flush();
+
+    expect(rejected).toEqual([]);
+    const tagged = received.filter((s) => s.traceName === "tagged-agent");
+    expect(tagged.length).toBe(2);
+    for (const s of tagged) expect(s.tags).toEqual(["x".repeat(64), ...tags.slice(1, 20)]);
+    expect(errors.map((e) => e.code)).toEqual(["bad_tags"]);
   });
 });

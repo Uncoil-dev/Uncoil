@@ -346,6 +346,9 @@ function createId() {
 const REQUEST_TIMEOUT_MS = 10_000;
 /** Most spans one client keeps in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
 export const MAX_IN_FLIGHT_SPANS = 1_000;
+/** Most tags, and longest tag, the ingest route accepts on one span. */
+const MAX_TAGS = 20;
+const MAX_TAG_LENGTH = 64;
 
 /** Delay before the single ingest retry: Retry-After as seconds or an HTTP date, defaulting to 1s and capped at 5s. */
 function retryAfterMs(header: string | null): number {
@@ -526,6 +529,13 @@ export class UncoilClient {
     if (this.debug) console.debug(`Uncoil debug: ${message}`);
   }
 
+  /** Ingest rejects a span with more than 20 tags or a tag over 64 characters, so trim them here and say so once. */
+  private limitTags(tags: string[] | undefined) {
+    if (!Array.isArray(tags) || (tags.length <= MAX_TAGS && tags.every((tag) => typeof tag !== "string" || tag.length <= MAX_TAG_LENGTH))) return tags;
+    this.report(new UncoilError("bad_tags", `Some tags were over Uncoil's limits (${MAX_TAGS} tags of up to ${MAX_TAG_LENGTH} characters), so only the first ${MAX_TAGS} are sent and longer ones are cut.`, "Use fewer, shorter tags; put longer values in metadata instead."));
+    return tags.slice(0, MAX_TAGS).map((tag) => (typeof tag === "string" ? tag.slice(0, MAX_TAG_LENGTH) : tag));
+  }
+
   /** Tell the app about a problem once per kind: through `onError` if given, otherwise as a console warning. */
   report(error: UncoilError) {
     if (this.warned.has(error.code)) return;
@@ -619,7 +629,7 @@ export class UncoilClient {
       deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,
       sessionId: data.sessionId ?? this.sessionId,
       endUserId: data.endUserId ?? this.endUserId,
-      tags: data.tags ?? this.tags,
+      tags: this.limitTags(data.tags ?? this.tags),
     };
     const span = this.captureContent ? built : stripSpanContent(built);
 

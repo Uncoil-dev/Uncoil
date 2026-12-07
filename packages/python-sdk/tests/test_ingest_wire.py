@@ -30,6 +30,8 @@ def problem(body):
             return f"{key} must be a string"
     if "tags" in body and (not isinstance(body["tags"], list) or not all(isinstance(t, str) for t in body["tags"])):
         return "tags must be an array of strings"
+    if "tags" in body and (len(body["tags"]) > 20 or any(len(t) > 64 for t in body["tags"])):
+        return "tags must have at most 20 entries of up to 64 characters"
     if "metadata" in body and not isinstance(body["metadata"], dict):
         return "metadata must be an object"
     return None
@@ -93,3 +95,24 @@ def test_traced_run_reaches_ingest_in_the_expected_shape(ingest_server):
     assert llm["parentSpanId"] == root["spanId"]
     tool = next(s for s in received if s.get("toolName") == "get_weather")
     assert tool["parentSpanId"] == root["spanId"]
+
+
+def test_tags_over_the_ingest_limits_are_trimmed_with_one_warning(ingest_server):
+    host, received, rejected, _ = ingest_server
+    codes = []
+    tags = ["x" * 70] + [f"tag-{i}" for i in range(24)]
+    client = UncoilClient(api_key=KEY, host=host, tags=tags, on_error=lambda e: codes.append(e.code))
+
+    @uncoil.trace_agent(client=client, name="tagged-agent", tags=tags)
+    def agent():
+        uncoil.tool_call("lookup", {}, {}, 5, client=client)
+
+    agent()
+    agent()
+    assert client.flush(10)
+
+    assert rejected == []
+    assert len(received) == 4
+    for span in received:
+        assert span["tags"] == ["x" * 64] + tags[1:20]
+    assert codes == ["bad_tags"]

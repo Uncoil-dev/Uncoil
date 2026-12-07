@@ -54,6 +54,9 @@ _trace_fields: "contextvars.ContextVar[Dict[str, Any]]" = contextvars.ContextVar
 _F = TypeVar("_F", bound=Callable[..., Any])
 
 MAX_PAYLOAD_CHARS = 10_000
+# Most tags, and longest tag, the ingest route accepts on one span.
+MAX_TAGS = 20
+MAX_TAG_LENGTH = 64
 _SECRET_PATTERNS = [
     re.compile(r"(?i)\bbearer\s+[a-z0-9._~+/=-]{12,}"),
     re.compile(r"\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"),
@@ -485,6 +488,13 @@ class UncoilClient:
             return "eu"
         return None
 
+    def _limit_tags(self, tags: Any) -> Any:
+        """Ingest rejects a span with more than 20 tags or a tag over 64 characters, so trim them here and say so once."""
+        if not isinstance(tags, (list, tuple)) or (len(tags) <= MAX_TAGS and all(not isinstance(t, str) or len(t) <= MAX_TAG_LENGTH for t in tags)):
+            return tags
+        self._report(UncoilError("bad_tags", f"Some tags were over Uncoil's limits ({MAX_TAGS} tags of up to {MAX_TAG_LENGTH} characters), so only the first {MAX_TAGS} are sent and longer ones are cut.", "Use fewer, shorter tags; put longer values in metadata instead."))
+        return [t[:MAX_TAG_LENGTH] if isinstance(t, str) else t for t in list(tags)[:MAX_TAGS]]
+
     def _report(self, error: "UncoilError"):
         """Tell the app about a problem once per kind: through on_error if given, otherwise as a printed warning."""
         if error.code in self._warned:
@@ -707,6 +717,7 @@ class UncoilClient:
         span.setdefault("sessionId", self.session_id)
         span.setdefault("endUserId", self.end_user_id)
         span.setdefault("tags", self.tags)
+        span["tags"] = self._limit_tags(span["tags"])
         # Optional unset fields must be omitted: ingestion rejects JSON null for strings.
         span = {key: value for key, value in span.items() if value is not None}
         if self._sampled_out(span):

@@ -46,8 +46,8 @@ _current_run: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("
 _last_run: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("uncoil_last_run", default=None)
 _current_span: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("uncoil_span", default=None)
 
-_current_client = contextvars.ContextVar("uncoil_client", default=None)
-_current_trace = contextvars.ContextVar("uncoil_trace", default=None)
+_current_client: "contextvars.ContextVar[Optional[UncoilClient]]" = contextvars.ContextVar("uncoil_client", default=None)
+_current_trace: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("uncoil_trace", default=None)
 # Identity fields (sessionId, endUserId, ...) given to trace_agent for the current call; they apply to every step in it.
 _trace_fields: "contextvars.ContextVar[Dict[str, Any]]" = contextvars.ContextVar("uncoil_trace_fields", default={})
 
@@ -630,6 +630,7 @@ class UncoilClient:
                 "Content-Type": "application/json"
             }
             for attempt in range(2):
+                response: Any
                 if self._http:
                     response = self._http.post(self.ingest_url, headers=headers, json=span)
                 else:
@@ -792,6 +793,7 @@ class UncoilClient:
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json"
             }
+            resp: Any
             if self._http:
                 resp = self._http.post(
                     self.check_cost_url,
@@ -909,10 +911,10 @@ class UncoilClient:
                 # Latency budget enforcement via cooperative cancellation
                 try:
                     timeout = policy.latency_budget_ms if policy.enforcement_mode == "enforce" else None
-                    result = _run_with_timeout(
-                        lambda token, m=current_model: call(m, token),
-                        timeout,
-                    )
+                    def attempt_call(token: CancellationToken, m: str = current_model) -> Any:
+                        return call(m, token)
+
+                    result = _run_with_timeout(attempt_call, timeout)
                     latency_ms = int((time.time() - start_time) * 1000)
                     cost_usd = calculate_cost(result, current_model) if calculate_cost else 0
 
@@ -997,8 +999,9 @@ def _client(client: Optional[UncoilClient]) -> UncoilClient:
     global _default_client
     if client is not None:
         return client
-    if _current_client.get() is not None:
-        return _current_client.get()
+    current = _current_client.get()
+    if current is not None:
+        return current
     if _default_client is None:
         _default_client = UncoilClient()
     return _default_client
@@ -1129,7 +1132,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             raise
     guard_token = _current_guard.set(guard_state) if root else None
     deadline = None
-    if guard_state and root and guard.max_duration_ms is not None:
+    if guard_state and root and guard and not isinstance(guard, str) and guard.max_duration_ms is not None:
         deadline = threading.Timer(guard.max_duration_ms / 1000, guard_state.enforce_deadline)
         deadline.daemon = True
         deadline.start()

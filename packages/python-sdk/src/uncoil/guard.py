@@ -282,6 +282,8 @@ class SpendGuard:
 
     def _refresh(self, first: bool = False) -> None:
         remote = self.policy.remote
+        if remote is None:
+            return
         began = _now_ms()
         try:
             answer = remote.check()

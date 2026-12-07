@@ -3,7 +3,7 @@
 import argparse
 import os
 import webbrowser
-from typing import Dict, List, Optional
+from typing import Dict, List, Mapping, Optional
 from urllib.parse import quote
 
 from .doctor import REGION_HOSTS
@@ -11,11 +11,11 @@ from .doctor import REGION_HOSTS
 
 def dashboard_url(run_id: Optional[str] = None, region: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, env: Optional[Dict[str, str]] = None) -> str:
     """The run's address, the project's runs list, or the dashboard root when no project is known."""
-    env = os.environ if env is None else env
-    env_region = (env.get("UNCOIL_REGION") or env.get("TRACIFY_REGION") or "").strip().lower()
+    env_map: Mapping[str, str] = os.environ if env is None else env
+    env_region = (env_map.get("UNCOIL_REGION") or env_map.get("TRACIFY_REGION") or "").strip().lower()
     chosen = region or (env_region if env_region in REGION_HOSTS else "eu")
-    base_host = (host or env.get("UNCOIL_HOST") or env.get("TRACIFY_HOST") or REGION_HOSTS[chosen]).rstrip("/")
-    project = (project_id if project_id is not None else env.get("UNCOIL_PROJECT_ID", "")).strip()
+    base_host = (host or env_map.get("UNCOIL_HOST") or env_map.get("TRACIFY_HOST") or REGION_HOSTS[chosen]).rstrip("/")
+    project = (project_id if project_id is not None else env_map.get("UNCOIL_PROJECT_ID", "")).strip()
     if not project:
         return f"{base_host}/dashboard"
     runs = f"{base_host}/dashboard/{quote(project, safe='')}/runs"

@@ -276,7 +276,7 @@ jobs:
           cache-dependency-path: packages/python-sdk/pyproject.toml
       - run: npm ci && npm run build && npm test
         working-directory: packages/ts-sdk
-      - run: pip install -e ".[test]" && python -m pytest tests -q
+      - run: pip install -e ".[test]" && python -m mypy && python -m pytest tests -q
         working-directory: packages/python-sdk
 
   # Code changes need a test. Pull requests only; other events pass at once.

@@ -74,6 +74,7 @@ def ensure_gitignored(directory: str, env_file: str) -> bool:
 
 def _post(url: str, body: Dict[str, Any]):
     """Returns (status, parsed JSON or None, Retry-After seconds or None). Raises on network trouble."""
+    response: Any
     try:
         import httpx
         response = httpx.post(url, json=body, timeout=15.0, follow_redirects=False)
@@ -85,8 +86,8 @@ def _post(url: str, body: Dict[str, Any]):
     except ValueError:
         data = None
     try:
-        retry = float(response.headers.get("Retry-After", ""))
-        retry = retry if retry >= 0 else None
+        seconds = float(response.headers.get("Retry-After", ""))
+        retry: Optional[float] = seconds if seconds >= 0 else None
     except ValueError:
         retry = None
     return response.status_code, data if isinstance(data, dict) else {}, retry

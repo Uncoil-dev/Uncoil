@@ -14,7 +14,7 @@ _TARGETS = [
     ("anthropic", "anthropic.resources.beta.messages", ["Messages", "AsyncMessages"], "beta.messages", ["create", "stream"]),
 ]
 
-_undo = []
+_undo: List[Any] = []
 _langchain_handler = None
 
 

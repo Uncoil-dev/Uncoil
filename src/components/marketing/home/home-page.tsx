@@ -11,6 +11,10 @@ import { Faq } from "./faq";
 import { Fix } from "./fix";
 import { FounderNote } from "./founder";
 import { Hero } from "./hero";
+import { PaperGround } from "./paper";
+import { CostsNight } from "./rounds/costs-night";
+import { ProofStrip } from "./rounds/proof-strip";
+import { Security } from "./rounds/security";
 import { CasePicker } from "./case-picker";
 import { Inventory } from "./inventory";
 import { Price } from "./price";
@@ -48,6 +52,9 @@ export function HomePage() {
         <SmoothScroll />
         <CaseAnnouncer />
         <Hero />
+        <PaperGround marks="facts">
+          <ProofStrip />
+        </PaperGround>
         <Tools />
         <div className="bg-[#090909] pt-6 text-[#eceae3]">
           <CasePicker />
@@ -56,10 +63,16 @@ export function HomePage() {
         <Product />
         <Dawn />
         <Fix />
+        <PaperGround marks="costs">
+          <CostsNight />
+        </PaperGround>
         <AfterSignup />
         <Inventory />
         <Setup />
         <ForMe />
+        <PaperGround marks="secure">
+          <Security />
+        </PaperGround>
         <Price />
         <Faq />
         <FounderNote />

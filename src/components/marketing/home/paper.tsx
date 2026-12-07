@@ -53,6 +53,11 @@ const SETS = {
     { kind: "frames", top: "-6%", left: "88%", w: 240 },
     { kind: "arcs", top: "78%", left: "40%", w: 220 },
   ],
+  secure: [
+    { kind: "notch", top: "4%", left: "86%", w: 200 },
+    { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
+    { kind: "band", top: "88%", left: "60%", w: 280 },
+  ],
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";

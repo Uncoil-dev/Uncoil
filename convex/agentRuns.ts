@@ -360,6 +360,13 @@ export const getRunCountsByProject = query({
         completed.length > MAX_COUNTABLE_RUNS ||
         failed.length > MAX_COUNTABLE_RUNS ||
         cancelled.length > MAX_COUNTABLE_RUNS,
+      cappedByStatus: {
+        all: all.length > MAX_COUNTABLE_RUNS,
+        running: running.length > MAX_COUNTABLE_RUNS,
+        completed: completed.length > MAX_COUNTABLE_RUNS,
+        failed: failed.length > MAX_COUNTABLE_RUNS,
+        cancelled: cancelled.length > MAX_COUNTABLE_RUNS,
+      },
     };
   },
 });

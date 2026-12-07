@@ -1,8 +1,9 @@
 import { v } from "convex/values";
-import { internalQuery, mutation, query } from "./_generated/server";
+import { internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
+import { components } from "./_generated/api";
 import { canAccessProject } from "./projects";
 import { trialDaysFor } from "../src/lib/checkout-trial";
-import { memberLimit } from "../src/lib/plan-limits";
+import { memberLimit, memberLimitMessage } from "../src/lib/plan-limits";
 
 function requireSyncSecret(value: string) {
   const expected = process.env.STRIPE_SYNC_SECRET;
@@ -95,13 +96,36 @@ export const getMonthlyUsage = query({
 });
 
 /** Member limit for a workspace, from the best plan among its projects (null = unlimited). Read by the invitation check in auth. */
+async function orgMemberLimit(ctx: QueryCtx, organizationId: string) {
+  const projects = await ctx.db
+    .query("projects")
+    .withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId))
+    .take(200);
+  return memberLimit(projects.map((project) => project.planTier));
+}
+
 export const memberLimitForOrg = internalQuery({
   args: { organizationId: v.string() },
+  handler: (ctx, { organizationId }) => orgMemberLimit(ctx, organizationId),
+});
+
+/** Refusal for a new invitation, or null when there is room: members plus open, unexpired invitations must stay within the plan. */
+export const inviteRefusalForOrg = internalQuery({
+  args: { organizationId: v.string() },
   handler: async (ctx, { organizationId }) => {
-    const projects = await ctx.db
-      .query("projects")
-      .withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId))
-      .take(200);
-    return memberLimit(projects.map((project) => project.planTier));
+    const limit = await orgMemberLimit(ctx, organizationId);
+    if (limit === null) return null;
+    const rows = async (model: "member" | "invitation") =>
+      ((await ctx.runQuery(components.betterAuth.adapter.findMany, {
+        model,
+        where: [{ field: "organizationId", value: organizationId }],
+        paginationOpts: { cursor: null, numItems: 200 },
+      })) as { page: { status?: string; expiresAt?: number }[] }).page;
+    const members = (await rows("member")).length;
+    const now = Date.now();
+    const openInvites = (await rows("invitation")).filter(
+      (invite) => invite.status === "pending" && (invite.expiresAt === undefined || invite.expiresAt > now),
+    ).length;
+    return memberLimitMessage(limit, members + openInvites);
   },
 });

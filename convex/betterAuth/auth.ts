@@ -6,7 +6,6 @@ import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { organization } from "better-auth/plugins";
 import { APIError } from "better-auth/api";
 import { components, internal } from "../_generated/api";
-import { memberLimitMessage } from "../../src/lib/plan-limits";
 import type { DataModel } from "../_generated/dataModel";
 import authConfig from "../auth.config";
 import schema from "./schema";
@@ -170,20 +169,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       organizationHooks: {
         // An invitation takes a seat while it is open, so members plus open invitations must stay within the plan.
         beforeCreateInvitation: async ({ organization: org }) => {
-          const limit = await ctx.runQuery(internal.billing.memberLimitForOrg, { organizationId: org.id });
-          if (limit === null) return;
-          const rows = async (model: "member" | "invitation") =>
-            ((await ctx.runQuery(components.betterAuth.adapter.findMany, {
-              model,
-              where: [{ field: "organizationId", value: org.id }],
-              paginationOpts: { cursor: null, numItems: 200 },
-            })) as { page: { status?: string; expiresAt?: number | string }[] }).page;
-          const members = (await rows("member")).length;
-          const now = Date.now();
-          const openInvites = (await rows("invitation"))
-            .filter((invite) => invite.status === "pending")
-            .filter((invite) => invite.expiresAt === undefined || new Date(invite.expiresAt).getTime() > now).length;
-          const message = memberLimitMessage(limit, members + openInvites);
+          const message = await ctx.runQuery(internal.billing.inviteRefusalForOrg, { organizationId: org.id });
           if (message) throw new APIError("FORBIDDEN", { message });
         },
       },

@@ -5,7 +5,7 @@ vi.mock("@/lib/project-route-access", () => ({ denyProjectAccess: async () => nu
 vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => true }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query: async () => null }) }));
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query: async () => ({ _id: "proj_A" }) }) }));
-vi.mock("@/lib/redis-cache", () => ({ peekRateLimit: async () => ({ used: 1, limit: 10, remaining: 9, resetSeconds: 5 }) }));
+vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: async () => ({ allowed: true, remaining: 119, retryAfterSeconds: 60 }), peekRateLimit: async () => ({ used: 1, limit: 10, remaining: 9, resetSeconds: 5 }) }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
 vi.mock("@/lib/tinybird", () => ({
   listTraces: async () => ({ rows: [], total: 0, page: 0, pageSize: 10 }),

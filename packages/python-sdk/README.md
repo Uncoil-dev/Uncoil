@@ -210,6 +210,10 @@ client.score(run_id, "answer_quality", 0.92, data_type="numeric")
 
 Feedback and scores use the same API key as ingestion and do not interrupt the agent when delivery fails.
 
+## Overhead
+
+Recording a step adds about 0.08 ms on a laptop-class machine (10,000 steps, instant transport), and a dead network never blocks your code: sends happen on a background thread and are dropped when too many are waiting. A test keeps this under 0.5 ms per step.
+
 ## Prompt deployment
 
 Resolve a deployed prompt without shipping a new application build:

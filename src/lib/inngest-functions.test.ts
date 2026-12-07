@@ -34,7 +34,7 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 type Handler = (ctx: { event: { data: unknown }; step: { run: (id: string, fn: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown>;
-const { processSpan } = (await import("./inngest-functions.ts")) as unknown as { processSpan: { handler: Handler } };
+const { processSpan } = (await import("./inngest-functions.ts")) as unknown as { processSpan: { handler: Handler; config: { id: string; concurrency?: { limit: number; key: string } } } };
 const spanWrites = (globalThis as unknown as { __spanWrites: { rows: number; runs: number; sessions: number; failRunOnce: boolean } }).__spanWrites;
 const step = { run: (_id: string, fn: () => Promise<unknown>) => fn() };
 
@@ -52,4 +52,9 @@ test("retrying a span after the Convex write failed does not store the ClickHous
   await processSpan.handler({ event, step: durableStep });
 
   assert.deepEqual({ rows: spanWrites.rows, runs: spanWrites.runs, sessions: spanWrites.sessions }, { rows: 1, runs: 1, sessions: 1 });
+});
+
+test("processSpan limits concurrent runs per project and keeps its id", () => {
+  assert.equal(processSpan.config.id, "process-span");
+  assert.deepEqual(processSpan.config.concurrency, { limit: 10, key: "event.data.projectDocId" });
 });

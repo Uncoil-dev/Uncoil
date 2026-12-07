@@ -1,7 +1,8 @@
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { internal } from "./_generated/api";
 import schema from "./schema";
+import { createUnsubscribeToken, verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { selectNudgeDue, setupNudgeEmail } from "./setupNudge";
 const modules = import.meta.glob("./**/*.ts");
 
@@ -56,4 +57,21 @@ test("due picks only quiet, unnudged projects in the window, and a claim works o
   expect(await t.mutation(internal.setupNudge.claim, { projectId: quiet, now })).toBe(true);
   expect(await t.mutation(internal.setupNudge.claim, { projectId: quiet, now })).toBe(false);
   expect(await t.query(internal.setupNudge.due, { now })).toEqual([]);
+});
+
+test("an owner who unsubscribed through a signed link is never selected", async () => {
+  vi.stubEnv("UNCOIL_API_KEY_HASH_SECRET", "test-secret-not-real");
+  const now = Date.now();
+  const t = convexTest(schema, modules);
+  const mk = (name: string) => t.run((ctx) => ctx.db.insert("projects", { name, ownerId: `o-${name}`, createdAt: now - 30 * HOUR }));
+  await mk("stays");
+  await mk("leaves");
+  const token = await createUnsubscribeToken("setup", "o-leaves");
+  const parsed = await verifyUnsubscribeToken(token);
+  expect(parsed).toEqual({ scope: "setup", id: "o-leaves" });
+  await t.mutation(internal.setupNudge.optOut, { ownerId: parsed!.id });
+  await t.mutation(internal.setupNudge.optOut, { ownerId: parsed!.id });
+  expect((await t.query(internal.setupNudge.due, { now })).map((item) => item.name)).toEqual(["stays"]);
+  expect(setupNudgeEmail({ name: "x", projectId: "p" }, "https://api.example.com/email/unsubscribe?t=abc").text).toContain("email/unsubscribe?t=abc");
+  vi.unstubAllEnvs();
 });

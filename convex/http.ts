@@ -29,8 +29,9 @@ http.route({
   method: "GET",
   handler: httpAction(async (_ctx, request) => {
     const token = new URL(request.url).searchParams.get("t") ?? "";
-    if (!(await verifyUnsubscribeToken(token))) return page("This unsubscribe link is not valid.");
-    return page("Stop the weekly Uncoil summary email?", `<form method="post" action="/email/unsubscribe?t=${encodeURIComponent(token)}"><button type="submit" style="padding:8px 16px">Unsubscribe</button></form>`);
+    const parsed = await verifyUnsubscribeToken(token);
+    if (!parsed) return page("This unsubscribe link is not valid.");
+    return page(parsed?.scope === "setup" ? "Stop setup reminder emails from Uncoil?" : "Stop the weekly Uncoil summary email?", `<form method="post" action="/email/unsubscribe?t=${encodeURIComponent(token)}"><button type="submit" style="padding:8px 16px">Unsubscribe</button></form>`);
   }),
 });
 
@@ -41,6 +42,10 @@ http.route({
   handler: httpAction(async (ctx, request) => {
     const parsed = await verifyUnsubscribeToken(new URL(request.url).searchParams.get("t") ?? "");
     if (!parsed) return page("This unsubscribe link is not valid.");
+    if (parsed.scope === "setup") {
+      await ctx.runMutation(internal.setupNudge.optOut, { ownerId: parsed.id });
+      return page("Done. You will not get setup reminder emails from Uncoil anymore.");
+    }
     await ctx.runMutation(internal.weeklySummary.optOut, { summaryId: parsed.id as Id<"weeklySummaries"> });
     return page("Done. You will not get the weekly summary email anymore. You can turn it back on from Alerts in your dashboard.");
   }),

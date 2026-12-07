@@ -410,6 +410,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_enabled", ["enabled"]),
 
+  // Owners who unsubscribed from an email kind. A row means "do not send"; the id is the Better Auth user id.
+  emailOptOuts: defineTable({
+    ownerId: v.string(),
+    scope: v.literal("setup"),
+    createdAt: v.number(),
+  }).index("by_ownerId_scope", ["ownerId", "scope"]),
+
   // One weekly email (and optional Slack post) per project, sent Monday morning UTC.
   weeklySummaries: defineTable({
     projectId: v.id("projects"),

@@ -62,7 +62,11 @@ function sdkVersion() {
 /** Supported model libraries that resolve from the folder the check runs in. */
 function foundLibraries() {
   return MODEL_LIBRARIES.filter((name) => {
-    try { require.resolve(`${name}/package.json`, { paths: [process.cwd()] }); return true; } catch { return false; }
+    // Packages with an exports map often hide package.json, so fall back to the package's own entry point.
+    for (const request of [`${name}/package.json`, name]) {
+      try { require.resolve(request, { paths: [process.cwd()] }); return true; } catch { /* try the next form */ }
+    }
+    return false;
   });
 }
 

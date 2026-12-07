@@ -46,3 +46,12 @@ export function planById(id: PlanId) {
 export function planForSpans(spans: number): Plan | null {
   return plans.find((plan) => spans <= plan.spanLimit) ?? null;
 }
+
+/** The founding deal: the first 20 paying teams get this much off for as long as they stay. */
+export const FOUNDING_DISCOUNT = 0.4;
+export const FOUNDING_CODE = "FOUNDING40";
+
+/** Monthly price after the founding deal, in dollars and cents ($19 -> $11.40). */
+export function foundingPrice(plan: Plan) {
+  return Math.round(plan.monthly * (1 - FOUNDING_DISCOUNT) * 100) / 100;
+}

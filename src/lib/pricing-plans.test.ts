@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   ANNUAL_DISCOUNT,
   formatPrice,
+  foundingPrice,
   monthlyPrice,
   planById,
   planForSpans,
@@ -99,4 +100,11 @@ test("limit rows match what ingest enforces and how long the retention job keeps
   assert.deepEqual(rows.map((row) => row.stopsAt), [10_000, 220_000, 1_100_000]);
   assert.deepEqual(rows.map((row) => row.daily), [2_000, null, null]);
   assert.deepEqual(rows.map((row) => row.retentionDays), [7, 30, 90]);
+});
+
+test("foundingPrice takes 40% off the monthly price, to the cent", () => {
+  assert.equal(foundingPrice(planById("pro")), 11.4);
+  assert.equal(foundingPrice(planById("team")), 23.4);
+  assert.equal(formatPrice(foundingPrice(planById("pro"))), "$11.40");
+  assert.equal(foundingPrice(planById("free")), 0);
 });

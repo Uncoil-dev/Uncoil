@@ -11,7 +11,7 @@ import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
 import { formatImportSummary, runImport } from "./import";
 
-const HELP = `Usage: uncoil init [options]
+export const HELP = `Usage: uncoil init [options]
        uncoil login [options]
        uncoil doctor [options]
        uncoil topics [options]

@@ -402,7 +402,7 @@ class UncoilClient:
         "us": "https://us.cloud.uncoil.dev",
     }
 
-    def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None, enabled: Optional[bool] = None, metadata: Optional[Dict[str, Any]] = None, flush_on_exit: bool = True):
+    def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None, enabled: Optional[bool] = None, metadata: Optional[Dict[str, Any]] = None, flush_on_exit: bool = True, debug: Optional[bool] = None):
         self.on_error = on_error
         # When False, spans still queued at interpreter exit are left for the caller's own flush().
         self.flush_on_exit = flush_on_exit
@@ -458,6 +458,8 @@ class UncoilClient:
         # One line with a run link when a traced run fails; off by default in production.
         env = (environment or os.environ.get("UNCOIL_ENVIRONMENT") or "").strip().lower()
         self.failure_links = failure_links if failure_links is not None else env != "production"
+        # One stderr line per span sent, dropped or rejected; never prints span content or the API key.
+        self.debug = debug if debug is not None else (os.environ.get("UNCOIL_DEBUG") or "").strip().lower() in ("1", "true", "yes", "on")
         self.ingest_url = f"{self.host}/api/ingest"
         self.check_cost_url = f"{self.host}/api/orchestration/check-cost"
         self._http = httpx.Client(timeout=10) if _HAS_HTTPX else None
@@ -559,6 +561,13 @@ class UncoilClient:
             return False
         return sample_bucket(span.get("runId") or "") >= self.sample_rate
 
+    def _log(self, message: str):
+        if self.debug:
+            try:
+                print(f"Uncoil debug: {message}", file=sys.stderr)
+            except Exception:
+                pass
+
     def _send_span(self, span: Dict[str, Any]):
         """Hand the span to the background sender so tracing never waits on the network."""
         with self._sender_lock:
@@ -572,6 +581,7 @@ class UncoilClient:
                 return
             except queue.Full:
                 pass
+        self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: {self._queue.maxsize} spans already waiting")
         self._report(UncoilError("queue_full", "Too many spans are waiting to be sent to Uncoil, so new ones are dropped.", "Check your network and the host setting, or lower the volume with sample_rate."))
 
     def _send_queued(self):
@@ -616,6 +626,7 @@ class UncoilClient:
                 else:
                     response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=2)
                 status = getattr(response, "status_code", 200)
+                self._log(f"ingest responded with status {status}")
                 if status == 503 and attempt == 0:
                     time.sleep(_retry_after_seconds(response))
                     continue
@@ -687,7 +698,9 @@ class UncoilClient:
         # Optional unset fields must be omitted: ingestion rejects JSON null for strings.
         span = {key: value for key, value in span.items() if value is not None}
         if self._sampled_out(span):
+            self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: run not kept by sampling (sample_rate {self.sample_rate})")
             return
+        self._log(f"sending span {span.get('toolName') or span.get('spanType')!r} to {self.ingest_url}")
         self._send_span(span)
 
     def guard_halt(self, run_id: str, agent: Optional[str] = None) -> Dict[str, Any]:

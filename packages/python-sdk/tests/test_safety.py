@@ -491,3 +491,37 @@ def test_disabled_client_without_a_key_does_not_warn(monkeypatch):
     with uncoil.span("agent", client=client):
         pass
     assert wire.sent == [] and errors == []
+
+
+class PostingClient(UncoilClient):
+    def __init__(self, status, **options):
+        super().__init__(api_key=KEY, **options)
+        self.status = status
+        self._http = None
+
+    def _post_span(self, span):
+        self._http = type("Http", (), {"post": lambda _s, *a, **k: FakeResponse(self.status)})()
+        super()._post_span(span)
+
+
+def test_debug_prints_sent_dropped_and_status_without_the_key(monkeypatch, capsys):
+    monkeypatch.delenv("UNCOIL_DEBUG", raising=False)
+    quiet = PostingClient(200, on_error=lambda e: None)
+    quiet._post_span({"spanType": "tool", "toolName": "search", "input": "secret text"})
+    assert capsys.readouterr().err == ""
+
+    monkeypatch.setenv("UNCOIL_DEBUG", "1")
+    client = PostingClient(200, sample_rate=0.0, keep_errors=False, on_error=lambda e: None)
+    client._post_span({"spanType": "tool", "toolName": "search", "input": "secret text"})
+    client.ingest(spanType="tool", toolName="lookup", runId="r1", input="secret text")
+    err = capsys.readouterr().err
+    assert "dropped span 'lookup': run not kept by sampling" in err
+    assert 'Uncoil debug: ingest responded with status 200' in err
+    assert KEY not in err and "secret text" not in err
+
+
+def test_debug_option_overrides_the_environment(monkeypatch, capsys):
+    monkeypatch.setenv("UNCOIL_DEBUG", "1")
+    off = PostingClient(200, debug=False, on_error=lambda e: None)
+    off._post_span({"spanType": "tool", "toolName": "search"})
+    assert capsys.readouterr().err == ""

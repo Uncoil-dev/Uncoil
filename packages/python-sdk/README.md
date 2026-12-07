@@ -28,7 +28,7 @@ On Windows PowerShell:
 $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 ```
 
-The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch`. To send to a custom endpoint, such as a proxy or self-hosted gateway, set `host` (or `UNCOIL_HOST`); it overrides the region.
+The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch` when you create a `UncoilClient` yourself. The shared client used by `@observe` and `span` never raises into your code: it prints one warning and records nothing. To send to a custom endpoint, such as a proxy or self-hosted gateway, set `host` (or `UNCOIL_HOST`); it overrides the region.
 
 3. Install the provider library you call (the SDK does not install it; this example uses OpenAI, so run `pip install openai`, or `pip install 'uncoil-sdk[openai]'` to add it with the SDK). Then call `uncoil.init()` once at startup and make a model call as usual. Every OpenAI, Anthropic and LangChain / LangGraph call is traced, sync and async, with no client wrapping:
 

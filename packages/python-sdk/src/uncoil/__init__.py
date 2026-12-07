@@ -1000,7 +1000,12 @@ def _client(client: Optional[UncoilClient]) -> UncoilClient:
     if _current_client.get() is not None:
         return _current_client.get()
     if _default_client is None:
-        _default_client = UncoilClient()
+        try:
+            _default_client = UncoilClient()
+        except UncoilError as error:
+            # Bad environment settings (host, region, key region) must not crash an app that only used the shared client: print the problem once and record nothing.
+            print(f"Uncoil Warning: {error} Nothing will be recorded.")
+            _default_client = UncoilClient(enabled=False, region="eu", host=UncoilClient.REGION_HOSTS["eu"])
     return _default_client
 
 

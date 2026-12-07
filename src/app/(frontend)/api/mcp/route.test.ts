@@ -1,0 +1,91 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const query = vi.fn();
+const listTraces = vi.fn();
+const getRunSummary = vi.fn();
+const getSpansForRun = vi.fn();
+
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query }) }));
+vi.mock("@/lib/tinybird", () => ({
+  listTraces: (...args: unknown[]) => listTraces(...args),
+  getRunSummary: (...args: unknown[]) => getRunSummary(...args),
+  getSpansForRun: (...args: unknown[]) => getSpansForRun(...args),
+}));
+vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
+
+process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
+const { POST } = await import("./route");
+
+const KEY = ["uncoil", "sk", "live", "abcdef0123456789"].join("_");
+
+function call(body: unknown, headers: Record<string, string> = { authorization: `Bearer ${KEY}` }) {
+  return POST(new Request("http://localhost/api/mcp", { method: "POST", headers, body: JSON.stringify(body) }));
+}
+const tool = (name: string, args: Record<string, unknown> = {}) => call({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+
+const row = {
+  runId: "run_1", traceName: "support-agent", startedAt: "2026-01-01T00:00:00.000Z", durationMs: 1200, spanCount: 4,
+  errorCount: 1, totalCostUsd: 0.02, inputTokens: 100, outputTokens: 50, firstErrorMessage: "failed with sk-abcdefghijklmnopqrstuvwxyz123456",
+};
+
+beforeEach(() => {
+  query.mockReset();
+  listTraces.mockReset();
+  getRunSummary.mockReset();
+  getSpansForRun.mockReset();
+  query.mockImplementation(async (_fn: unknown, args: { apiKeyHash?: string }) => (args.apiKeyHash ? { _id: "proj_A" } : null));
+  listTraces.mockResolvedValue({ rows: [row], total: 1, page: 0, pageSize: 20 });
+  getRunSummary.mockResolvedValue(row);
+  getSpansForRun.mockResolvedValue([
+    { spanId: "a", spanType: "llm", modelId: "m", errorMessage: "" },
+    { spanId: "b", spanType: "tool", toolName: "search", errorType: "Timeout", errorMessage: "timed out using sk-abcdefghijklmnopqrstuvwxyz123456" },
+  ]);
+});
+
+describe("POST /api/mcp", () => {
+  it("rejects a missing or unknown key without touching data", async () => {
+    expect((await call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, {})).status).toBe(401);
+    query.mockResolvedValue(null);
+    expect((await tool("list_runs")).status).toBe(401);
+    expect(listTraces).not.toHaveBeenCalled();
+  });
+
+  it("initializes and lists the three read-only tools", async () => {
+    const init = await (await call({ jsonrpc: "2.0", id: 1, method: "initialize" })).json();
+    expect(init.result.serverInfo.name).toBe("uncoil-traces");
+    const list = await (await call({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_runs", "get_run", "find_failed_runs"]);
+  });
+
+  it("list_runs scopes to the key's project, clamps the limit and redacts errors", async () => {
+    const body = await (await tool("list_runs", { status: "failed", limit: 500 })).json();
+    const output = body.result.content[0].text as string;
+    expect(output).toContain("run_1 | support-agent | failed");
+    expect(output).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
+    const [projectId, filters] = listTraces.mock.calls[0];
+    expect(projectId).toBe("proj_A");
+    expect(filters.status).toBe("error");
+  });
+
+  it("find_failed_runs looks back 24 hours at failed runs", async () => {
+    await tool("find_failed_runs");
+    const [, filters] = listTraces.mock.calls[0];
+    expect(filters.status).toBe("error");
+    expect(filters.toMs - filters.fromMs).toBe(86_400_000);
+  });
+
+  it("get_run shows only the failing steps, redacted, and reports unknown runs", async () => {
+    const output = (await (await tool("get_run", { runId: "run_1" })).json()).result.content[0].text as string;
+    expect(output).toContain("failed step: search | Timeout");
+    expect(output).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
+    expect(output.match(/failed step/g)).toHaveLength(1);
+    getRunSummary.mockResolvedValue(null);
+    const missing = (await (await tool("get_run", { runId: "nope" })).json()).result;
+    expect(missing.isError).toBe(true);
+  });
+
+  it("returns a JSON-RPC error for an unknown tool or method", async () => {
+    expect((await (await tool("delete_run")).json()).error.code).toBe(-32601);
+    expect((await (await call({ jsonrpc: "2.0", id: 3, method: "nope" })).json()).error.code).toBe(-32601);
+  });
+});

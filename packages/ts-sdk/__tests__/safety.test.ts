@@ -296,6 +296,30 @@ describe("in-flight limit", () => {
   });
 });
 
+describe("in-flight limit", () => {
+  it("keeps memory bounded when 200,000 spans meet a host that never answers", async () => {
+    const release: Array<() => void> = [];
+    const calls = vi.fn(() => new Promise<Response>((resolve) => { release.push(() => resolve(new Response("{}", { status: 200 }))); }));
+    vi.stubGlobal("fetch", calls);
+    const seen: UncoilError[] = [];
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", onRejection);
+    global.gc?.();
+    const before = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 200_000; i++) await client.ingest({ spanType: "llm_call", runId: "r", input: "x" });
+    await flush();
+    process.off("unhandledRejection", onRejection);
+    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS);
+    expect(seen.filter((e) => e.code === "queue_full").length).toBeGreaterThan(0);
+    expect(rejections).toEqual([]);
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(150 * 1024 * 1024);
+    release.forEach((r) => r());
+    expect(await client.flush()).toBe(true);
+  }, 60_000);
+});
+
 describe("redaction", () => {
   it("masks emails, phone numbers and card numbers", () => {
     const redact = buildRedactor({ pii: true })!;

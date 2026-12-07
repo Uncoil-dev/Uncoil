@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
+const serverSecret = "server-secret-for-tests";
+process.env.EVALUATION_INTERNAL_SECRET = serverSecret;
 
 const saved = process.env.UNCOIL_RETENTION_SECRET;
 beforeEach(() => {
@@ -30,7 +32,7 @@ test("a span that arrives after a later one does not move the run's timestamps b
     ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }),
   );
   const span = (createdAt: string, costUsd: number) => ({
-    runId: "r1", projectId, costUsd, spanType: "llm", createdAt,
+    serverSecret, runId: "r1", projectId, costUsd, spanType: "llm", createdAt,
   });
 
   await t.mutation(api.agentRuns.upsertRunFromSpan, span("2026-01-01T00:00:10.000Z", 0.2));

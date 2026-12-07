@@ -5,15 +5,10 @@ import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
+import { requireServer } from "./serverAuth";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
 
-const runStatusValidator = v.union(
-  v.literal("running"),
-  v.literal("completed"),
-  v.literal("failed"),
-  v.literal("cancelled"),
-);
 const MAX_COUNTABLE_RUNS = 1000;
 /** How many recent span ids a run remembers to recognise a span that is delivered again. */
 export const RECENT_SPAN_ID_LIMIT = 100;
@@ -120,6 +115,7 @@ async function upsertRunSummary(
 
 export const upsertRunFromSpan = mutation({
   args: {
+    serverSecret: v.string(),
     runId: v.string(),
     projectId: v.id("projects"),
     costUsd: v.number(),
@@ -131,60 +127,9 @@ export const upsertRunFromSpan = mutation({
     release: v.optional(v.string()),
     spanId: v.optional(v.string()),
   },
-  handler: async (ctx, args) => {
+  handler: async (ctx, { serverSecret, ...args }) => {
+    requireServer(serverSecret);
     return await upsertRunSummary(ctx, args);
-  },
-});
-
-export const upsertRun = mutation({
-  args: {
-    runId: v.string(),
-    projectId: v.id("projects"),
-    costUsd: v.number(),
-    startedAt: v.string(),
-    lastSpanAt: v.string(),
-    status: runStatusValidator,
-    finishedAt: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    return await upsertRunSummary(ctx, {
-      runId: args.runId,
-      projectId: args.projectId,
-      costUsd: args.costUsd,
-      spanType:
-        args.status === "failed"
-          ? "error"
-          : args.status === "completed"
-            ? "run_end"
-            : "custom",
-      createdAt: args.lastSpanAt,
-    });
-  },
-});
-
-export const upsert = mutation({
-  args: {
-    runId: v.string(),
-    projectId: v.id("projects"),
-    costUsd: v.number(),
-    startedAt: v.string(),
-    lastSpanAt: v.optional(v.string()),
-    status: v.optional(v.string()),
-    finishedAt: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    return await upsertRunSummary(ctx, {
-      runId: args.runId,
-      projectId: args.projectId,
-      costUsd: args.costUsd,
-      spanType:
-        args.status === "failed"
-          ? "error"
-          : args.status === "completed"
-            ? "run_end"
-            : "custom",
-      createdAt: args.lastSpanAt ?? args.startedAt,
-    });
   },
 });
 

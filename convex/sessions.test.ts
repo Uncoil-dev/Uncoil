@@ -5,6 +5,8 @@ import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
+const serverSecret = "server-secret-for-tests";
+process.env.EVALUATION_INTERNAL_SECRET = serverSecret;
 
 async function setup() {
   const t = convexTest(schema, modules);
@@ -25,6 +27,7 @@ async function setup() {
 
 function span(projectId: Id<"projects">, overrides: Record<string, unknown> = {}) {
   return {
+    serverSecret,
     projectId,
     sessionId: "s1",
     tags: [] as string[],
@@ -134,7 +137,7 @@ test("queries are scoped to project members and ordered by last activity", async
 
 test("a span delivered twice is counted once in the session and its run", async () => {
   const { t, owner, projectId } = await setup();
-  const run = { runId: "r1", projectId, costUsd: 0.4, spanType: "llm_call", createdAt: "2026-01-01T00:00:00.000Z", spanId: "span-1" };
+  const run = { serverSecret, runId: "r1", projectId, costUsd: 0.4, spanType: "llm_call", createdAt: "2026-01-01T00:00:00.000Z", spanId: "span-1" };
   const deliver = async (spanId: string) => {
     await t.mutation(api.agentRuns.upsertRunFromSpan, { ...run, spanId });
     await t.mutation(api.sessions.upsertFromSpan, span(projectId, { costUsd: 0.4, spanId, isNewTrace: false }));
@@ -162,4 +165,16 @@ test("spans arriving out of order keep the earliest first-seen and latest last-s
     firstSeenAt: "2026-01-01T00:01:00.000Z",
     lastSeenAt: "2026-01-01T00:05:00.000Z",
   });
+});
+
+test("run and session writes are rejected without the server secret, and nothing is stored", async () => {
+  const { t, projectId } = await setup();
+  const run = { runId: "r1", projectId, costUsd: 5, spanType: "llm_call", createdAt: "2026-01-01T00:00:00.000Z" };
+  const unsigned = span(projectId);
+  for (const secret of ["", "wrong-secret"]) {
+    await expect(t.mutation(api.agentRuns.upsertRunFromSpan, { ...run, serverSecret: secret })).rejects.toThrow("Unauthorized");
+    await expect(t.mutation(api.sessions.upsertFromSpan, { ...unsigned, serverSecret: secret })).rejects.toThrow("Unauthorized");
+  }
+  expect(await t.run((ctx) => ctx.db.query("agentRuns").collect())).toEqual([]);
+  expect(await t.run((ctx) => ctx.db.query("sessions").collect())).toEqual([]);
 });

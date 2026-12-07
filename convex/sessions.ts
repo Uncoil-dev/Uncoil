@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { RECENT_SPAN_ID_LIMIT } from "./agentRuns";
+import { requireServer } from "./serverAuth";
 
 const sessionStatus = v.union(
   v.literal("running"),
@@ -28,6 +29,7 @@ function isEarlier(a: string, b: string) {
 
 export const upsertFromSpan = mutation({
   args: {
+    serverSecret: v.string(),
     projectId: v.id("projects"),
     sessionId: v.string(),
     endUserId: v.optional(v.string()),
@@ -41,7 +43,8 @@ export const upsertFromSpan = mutation({
     isNewTrace: v.boolean(),
     spanId: v.optional(v.string()),
   },
-  handler: async (ctx, args) => {
+  handler: async (ctx, { serverSecret, ...args }) => {
+    requireServer(serverSecret);
     const existing = await ctx.db
       .query("sessions")
       .withIndex("by_projectId_and_sessionId", (q) =>

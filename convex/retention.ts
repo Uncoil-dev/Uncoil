@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
 /** Purges cached Convex records older than the requested cutoff.
  * Tinybird retention should be configured separately at the datasource level;
@@ -21,7 +22,7 @@ export const listProjectsForRetention = query({
     if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
     const page = await ctx.db.query("projects").paginate({ numItems: 200, cursor: cursor ?? null });
     return {
-      projects: page.page.map((project) => ({ projectId: project._id, planTier: project.planTier ?? "free", retentionDays: project.retentionDays })),
+      projects: page.page.map((project) => ({ projectId: project._id, planTier: projectPlanTier(project, Date.now()), retentionDays: project.retentionDays })),
       continueCursor: page.isDone ? null : page.continueCursor,
     };
   },

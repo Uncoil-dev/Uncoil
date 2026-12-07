@@ -7,7 +7,7 @@ import { api, components, internal } from "./_generated/api";
 import { action, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { effectivePlanTier } from "../src/lib/past-due-grace";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
 type DeploymentRegion = "eu" | "us";
 
@@ -338,7 +338,7 @@ function publicProject(project: Doc<"projects">) {
     clerkOrgId: project.clerkOrgId ?? null,
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
-    planTier: project.planTier,
+    planTier: projectPlanTier(project, Date.now()),
     stripeCustomerId: project.stripeCustomerId ?? null,
     stripeSubscriptionId: project.stripeSubscriptionId ?? null,
     stripeSubscriptionStatus: project.stripeSubscriptionStatus ?? null,
@@ -599,7 +599,7 @@ export const getProjectByApiKey = query({
       redactionEnabled: project.redactionEnabled ?? true,
       redactionRules: project.redactionRules ?? [],
       retentionDays: project.retentionDays ?? 365,
-      planTier: effectivePlanTier(project.planTier, project.pastDueSince, Date.now()),
+      planTier: projectPlanTier(project, Date.now()),
       apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
       modelPrices: project.modelPrices ?? [],
     };
@@ -620,7 +620,7 @@ export const pauseApiKeyForAbuse = mutation({
   args: { projectId: v.id("projects"), apiKeyHash: v.string(), reason: v.string() },
   handler: async (ctx, args) => {
     const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", args.apiKeyHash)).unique();
-    if (!project || project._id !== args.projectId || project.apiKeyStatus !== "active" || (project.planTier ?? "free") !== "free") return null;
+    if (!project || project._id !== args.projectId || project.apiKeyStatus !== "active" || projectPlanTier(project, Date.now()) !== "free") return null;
     const now = Date.now();
     await ctx.db.patch(project._id, { apiKeyStatus: "paused", apiKeyPausedAt: now, apiKeyPauseReason: args.reason, updatedAt: now });
     await ctx.db.insert("auditLogs", {
@@ -955,7 +955,7 @@ export const updateProject = mutation({
     const updates = Object.fromEntries(
       Object.entries(validateProjectSettings(rawUpdates)).filter(([key]) => key in rawUpdates),
     ) as Partial<ReturnType<typeof validateProjectSettings>>;
-    const planDays = planRetentionDays(project.planTier);
+    const planDays = planRetentionDays(projectPlanTier(project, Date.now()));
     if (updates.retentionDays !== undefined && planDays !== null && updates.retentionDays > planDays) {
       throw new Error(`Your plan keeps data for ${planDays} days. Upgrade to keep it longer.`);
     }

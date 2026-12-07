@@ -15,3 +15,8 @@ export function effectivePlanTier<T extends string>(planTier: T | undefined, pas
   if (tier === "free" || pastDueSince === undefined) return tier;
   return now - pastDueSince >= PAST_DUE_GRACE_DAYS * DAY_MS ? "free" : tier;
 }
+
+/** Single reader for a project's plan: every limit, gate and display goes through this so the grace rule applies everywhere. */
+export function projectPlanTier<T extends string>(project: { planTier?: T; pastDueSince?: number }, now: number): T | "free" {
+  return effectivePlanTier(project.planTier, project.pastDueSince, now);
+}

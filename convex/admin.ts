@@ -1,6 +1,7 @@
 import { query, type QueryCtx } from "./_generated/server";
 import { components } from "./_generated/api";
 import { isAllowedAdminEmail } from "./adminAccess";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
 // Who may enter: see adminAccess.ts. More admins come from the same environment variables
 // the lead inbox already uses (UNCOIL_LIBRARY_ADMIN_EMAILS, UNCOIL_ADMIN_USER_IDS).
@@ -77,7 +78,7 @@ export const overview = query({
     const projects = projectDocs.map((p) => ({
       id: p._id,
       name: p.name,
-      plan: p.planTier ?? "free",
+      plan: projectPlanTier(p, Date.now()),
       subscription: p.stripeSubscriptionStatus ?? null,
       hasApiKey: p.apiKeyStatus === "active",
       lastKeyUseAt: p.apiKeyLastUsedAt ?? null,

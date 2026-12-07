@@ -7,6 +7,7 @@ import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
 const runStatusValidator = v.union(
   v.literal("running"),
@@ -261,7 +262,7 @@ export const getRunsPageByProject = query({
     }
 
     // Runs past the plan's history window stay hidden even before the daily purge removes them.
-    const days = effectiveRetentionDays(project.planTier, project.retentionDays);
+    const days = effectiveRetentionDays(projectPlanTier(project, Date.now()), project.retentionDays);
     const now = Date.now();
     const withinWindow = <T extends { page: { createdAt?: string; startedAt: string }[] }>(result: T): T => ({
       ...result,

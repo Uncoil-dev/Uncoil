@@ -15,6 +15,18 @@ test("getMonthlyUsage only reports a trial for projects that never subscribed", 
   expect((await owner.query(api.billing.getMonthlyUsage, { projectId: cancelled }))?.trialAvailable).toBe(false);
 });
 
+test("getMonthlyUsage and getProject report the free plan once the past-due grace period is over", async () => {
+  const t = convexTest(schema, modules);
+  const day = 24 * 60 * 60 * 1000;
+  const mk = (pastDueSince: number) =>
+    t.run((ctx) => ctx.db.insert("projects", { name: "Late", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro", stripeSubscriptionStatus: "past_due", pastDueSince }));
+  const inGrace = await mk(Date.now() - 2 * day);
+  const expired = await mk(Date.now() - 8 * day);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  expect((await owner.query(api.billing.getMonthlyUsage, { projectId: inGrace }))?.planTier).toBe("pro");
+  expect((await owner.query(api.billing.getMonthlyUsage, { projectId: expired }))?.planTier).toBe("free");
+});
+
 test("syncSubscription keeps the paid plan when the checkout event arrives after the subscription event", async () => {
   process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
   const t = convexTest(schema, modules);

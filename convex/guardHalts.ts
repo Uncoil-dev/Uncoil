@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
 /**
  * Kill switch flags for the SDK's Spend Guard. A halt stops matching runs and stays until it is cleared:
@@ -50,7 +51,7 @@ export const set = mutation({
   handler: async (ctx, args) => {
     const project = await projectFor(ctx, args.apiKeyHash);
     if (!project) return null;
-    if ((project.planTier ?? "free") === "free") return { upgradeRequired: true as const };
+    if (projectPlanTier(project, Date.now()) === "free") return { upgradeRequired: true as const };
     const target = targetFor(args.scope, args.target);
     const reason = (args.reason ?? "").trim().slice(0, MAX_REASON) || "Stopped by kill switch.";
     const existing = await ctx.db.query("guardHalts")

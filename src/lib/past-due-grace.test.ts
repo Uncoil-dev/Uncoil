@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effectivePlanTier, nextPastDueSince, PAST_DUE_GRACE_DAYS } from "./past-due-grace";
+import { effectivePlanTier, projectPlanTier, nextPastDueSince, PAST_DUE_GRACE_DAYS } from "./past-due-grace";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -19,5 +19,12 @@ describe("past due grace", () => {
     expect(nextPastDueSince("past_due", undefined, 500)).toBe(500);
     expect(nextPastDueSince("past_due", 100, 500)).toBe(100);
     expect(nextPastDueSince("active", 100, 500)).toBeUndefined();
+  });
+
+  it("reads the plan of a whole project row", () => {
+    const row = { planTier: "pro" as const, pastDueSince: 0 };
+    expect(projectPlanTier(row, DAY)).toBe("pro");
+    expect(projectPlanTier(row, PAST_DUE_GRACE_DAYS * DAY)).toBe("free");
+    expect(projectPlanTier({}, 0)).toBe("free");
   });
 });

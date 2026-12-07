@@ -19,10 +19,10 @@ export function VerifyWipe() {
   useMotionValueEvent(x, "change", (v) => setPos(v));
   useEffect(() => {
     if (calm || held || !seen) return;
-    const run = animate(x, [88, 12, 50], { duration: 3.2, ease: [0.65, 0, 0.35, 1], times: [0, 0.65, 1], delay: 0.4 });
+    const run = animate(x, [88, 8, 16], { duration: 3.2, ease: [0.65, 0, 0.35, 1], times: [0, 0.65, 1], delay: 0.4 });
     return () => run.stop();
   }, [calm, held, seen, x]);
-  const at = calm && !held ? 50 : pos;
+  const at = calm && !held ? 16 : pos;
 
   return (
     <>

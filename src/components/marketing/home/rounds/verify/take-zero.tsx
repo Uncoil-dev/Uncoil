@@ -43,7 +43,7 @@ export function VerifyZero() {
           <div className={`${AFTER_HEADLINE} grid gap-10 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] lg:items-center lg:gap-14`}>
             <div ref={card} className="min-w-0 border-2 border-[#090909] bg-[#090909] text-[#eceae3] shadow-[10px_10px_0_0_#090909]">
               <p className={`flex items-center justify-between border-b border-[#eceae3]/20 px-4 py-3 ${LABEL}`}><span>Copy fix prompt · pasted into your coding agent</span><span className="text-[#eceae3]/60">Example</span></p>
-              <pre aria-label={PROMPT} className="h-[25rem] overflow-hidden whitespace-pre-wrap break-words px-4 py-4 font-mono text-[12px] leading-[1.65] text-[#eceae3]/85">
+              <pre aria-label={PROMPT} className="h-[27rem] overflow-hidden whitespace-pre-wrap break-words px-4 py-4 font-mono text-[12px] leading-[1.65] text-[#eceae3]/85">
                 <span aria-hidden="true">{typed}<span className={typed.length < PROMPT.length ? "ml-0.5 inline-block h-3.5 w-2 translate-y-0.5 bg-[#f4d44d]" : "hidden"} /></span>
               </pre>
             </div>

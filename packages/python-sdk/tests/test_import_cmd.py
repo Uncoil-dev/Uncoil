@@ -43,7 +43,7 @@ def server():
 
 
 def test_maps_usage_rows_like_the_typescript_cli(usage_csv):
-    rows = import_cmd.parse_csv_file(usage_csv)
+    rows = import_cmd.parse_gateway_export(open(usage_csv, encoding="utf-8").read())
     spans = [import_cmd.map_usage_row(row, i) for i, row in enumerate(rows)]
     first = spans[0]
     # Same id as the TypeScript CLI for this row, so importing a file with either CLI does not duplicate runs.
@@ -80,3 +80,46 @@ def test_stops_on_a_rejected_or_rate_limited_key(usage_csv, server, capsys, stat
 def test_other_formats_point_to_the_typescript_cli(usage_csv, capsys):
     assert main(["import", usage_csv, "--format", "otlp-json"]) == 2
     assert "not supported yet in Python" in capsys.readouterr().err
+
+
+GATEWAY_ROWS = [
+    {"request_id": "req_1", "model": "gpt-4o", "prompt_tokens": 12, "completion_tokens": 4, "latency": 830, "cost": 0.002, "status": 500,
+     "created_at": "2026-12-01T10:00:00Z", "user_id": "u_9", "properties": {"Session-Id": "s_1", "team": "search"},
+     "request_body": {"messages": [{"role": "user", "content": "hi"}]}, "response_body": {"error": "boom"}},
+    {"id": "req_2", "request_body": '{"model": "gpt-4o-mini"}', "response_body": "ok", "prompt_tokens": "3"},
+    {"model": "gpt-4o", "prompt_tokens": 1},
+]
+
+
+@pytest.mark.parametrize("text", [
+    json.dumps(GATEWAY_ROWS),
+    json.dumps({"data": GATEWAY_ROWS}),
+    json.dumps({"rows": GATEWAY_ROWS}),
+    "\n".join(json.dumps(row) for row in GATEWAY_ROWS) + "\n",
+])
+def test_reads_every_gateway_json_shape(text):
+    assert import_cmd.parse_gateway_export("\ufeff" + text) == GATEWAY_ROWS
+
+
+def test_reads_a_gateway_csv_with_bodies_as_json_text():
+    text = 'request_id,model,prompt_tokens,request_body\nreq_3,gpt-4o,7,"{""messages"": []}"\n'
+    span = import_cmd.map_gateway_row(import_cmd.parse_gateway_export(text)[0])
+    assert span["spanId"] == "import_req_3" and span["inputTokens"] == 7 and span["input"] == {"messages": []}
+
+
+def test_maps_gateway_rows_like_the_typescript_cli():
+    first, second, third = (import_cmd.map_gateway_row(row) for row in GATEWAY_ROWS)
+    assert first["runId"] == "import_req_1" and first["modelId"] == "gpt-4o" and first["latencyMs"] == 830
+    assert first["sessionId"] == "s_1" and first["endUserId"] == "u_9" and first["createdAt"] == "2026-12-01T10:00:00.000Z"
+    assert first["metadata"] == {"team": "search", "source": "gateway-import"}
+    assert first["errorType"] == "http_error" and first["errorMessage"] == "Request failed with status 500"
+    assert second["modelId"] == "gpt-4o-mini" and second["inputTokens"] == 3 and "errorType" not in second
+    assert third is None
+
+
+def test_gateway_json_is_the_default_format(tmp_path, server, capsys):
+    host, received, _ = server
+    (tmp_path / "export.json").write_text(json.dumps(GATEWAY_ROWS), encoding="utf-8")
+    assert main(["import", str(tmp_path / "export.json"), "--key", KEY, "--host", host]) == 0
+    assert capsys.readouterr().out.strip() == "Imported 2 of 3 rows, 1 skipped (no request id or model)."
+    assert [s["spanId"] for s in received] == ["import_req_1", "import_req_2"]

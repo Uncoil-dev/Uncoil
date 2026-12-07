@@ -578,3 +578,32 @@ def test_memory_stays_bounded_when_the_host_never_answers():
     release.set()
     assert client.flush(timeout=30)
     assert threading.active_count() <= threads_before + 1
+
+@pytest.mark.parametrize("env", [
+    {"UNCOIL_HOST": "not a url"},
+    {"UNCOIL_REGION": "us"},
+    {"UNCOIL_REGION": "mars"},
+])
+def test_shared_client_with_a_bad_setup_keeps_the_app_running_and_warns_once(monkeypatch, capsys, env):
+    monkeypatch.setattr(uncoil, "_default_client", None)
+    monkeypatch.delenv("UNCOIL_REGION", raising=False)
+    monkeypatch.delenv("UNCOIL_HOST", raising=False)
+    monkeypatch.delenv("TRACIFY_HOST", raising=False)
+    monkeypatch.delenv("TRACIFY_REGION", raising=False)
+    monkeypatch.setenv("UNCOIL_API_KEY", KEY)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    sent = []
+    monkeypatch.setattr(UncoilClient, "_send_span", lambda self, span: sent.append(span))
+
+    @uncoil.observe(name="a")
+    def work():
+        return 7
+
+    assert work() == 7
+    assert work() == 7
+    warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("Uncoil Warning:")]
+    assert len(warnings) == 1
+    assert KEY not in warnings[0]
+    assert "Nothing will be recorded" in warnings[0]
+    assert sent == []

@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from . import _client, _current_trace, current_run_id, current_span_id, _payload
 from .guard import GuardStep, _current as _current_guard
+from .privacy import with_error_code
 
 
 def _dict(value):
@@ -126,6 +127,8 @@ class Observation:
         if error is not None or cancelled:
             self.data["errorType"] = "AbortError" if cancelled else error.__class__.__name__
             self.data["errorMessage"] = _payload("Stream cancelled before completion" if cancelled else str(error) or error.__class__.__name__)
+            if error is not None:
+                self.data["metadata"] = with_error_code(self.data["metadata"], error)
         if self.guard:
             self.guard.after_step(self.guard_step, dict(cost_usd=self.data.get("costUsd"), input_tokens=self.data.get("inputTokens"), output_tokens=self.data.get("outputTokens"),
                                                          output=self.data["output"], error=error if error is not None else RuntimeError("cancelled") if cancelled else None), self.reserved)
@@ -135,6 +138,7 @@ class Observation:
         if self.implicit:
             root = dict(self.data, spanId=self.root_id, spanType="error" if error is not None or cancelled else "run_end", toolName=self.options.get("name") or self.data["metadata"]["provider"], parentSpanId=None, costUsd=0, inputTokens=0, outputTokens=0)
             root["metadata"] = dict(provider=self.data["metadata"]["provider"], implicitRoot=True)
+            if "errorCode" in self.data["metadata"]: root["metadata"]["errorCode"] = self.data["metadata"]["errorCode"]
             try: self.client.ingest(**root)
             except Exception: pass
 

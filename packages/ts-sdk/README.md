@@ -161,6 +161,8 @@ and its message names the limit, the value reached, what was spent and links to 
 says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last
 state you saved with `currentGuard()?.checkpoint(state)`. The same receipt is added to the trace as a `guard_stop` step.
 
+To try limits on production traffic first, add `dryRun: true`. The guard never throws or aborts: the first time a limit would have stopped a run, it adds one `guard_stop` step with `dry_run: true`, calls `onStop` and logs one line, and the run carries on.
+
 ```ts
 import { traceAgent, killAgent, GuardStopError } from "@uncoil.dev/sdk";
 

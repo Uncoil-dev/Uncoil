@@ -216,6 +216,24 @@ describe("in a traced run", () => {
     })).rejects.toMatchObject({ receipt: { reason: "max_cost_usd", threshold: 5 } });
   });
 
+  it("dryRun records the would-have-stopped span once and lets the run finish", async () => {
+    const { client, sent } = setup();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const onStop = vi.fn();
+    const result = await span("planner", async () => {
+      for (let i = 0; i < 5; i++) await span("step", () => i, { type: "tool", input: i });
+      return "done";
+    }, { type: "agent", client, runId: "run-dry", root: true, guard: { maxSteps: 2, dryRun: true, onStop } });
+    expect(result).toBe("done");
+    const stops = sent.filter((s) => s.toolName === "guard_stop");
+    expect(stops).toHaveLength(1);
+    expect(stops[0].metadata).toMatchObject({ dry_run: true, guardReceipt: { reason: "max_steps", dryRun: true } });
+    expect(stops[0].errorType).toBeUndefined();
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it("rejects a guard value that is neither safe nor a policy", () => {
     expect(() => resolveGuard("strict" as never)).toThrow(TypeError);
     expect(resolveGuard(undefined)).toBeUndefined();

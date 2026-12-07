@@ -213,6 +213,21 @@ class TestInTracedRun:
             self.agent("safe", pricey)
         assert (cost.value.receipt["reason"], cost.value.receipt["threshold"]) == ("max_cost_usd", 5)
 
+    def test_dry_run_records_the_would_have_stopped_span_once_and_lets_the_run_finish(self, capsys):
+        seen = []
+
+        def body():
+            for i in range(5):
+                with uncoil.span("step", type="tool", input=i, client=self.client):
+                    pass
+            return "done"
+        assert self.agent(GuardPolicy(max_steps=2, dry_run=True, on_stop=seen.append), body) == "done"
+        stops = [s for s in self.client.sent if s.get("toolName") == "guard_stop"]
+        assert len(stops) == 1 and len(seen) == 1
+        assert stops[0]["metadata"]["dry_run"] is True and stops[0]["metadata"]["guardReceipt"]["reason"] == "max_steps"
+        assert "errorType" not in stops[0]
+        assert capsys.readouterr().err.count("dry run") == 1
+
     def test_rejects_a_guard_value_that_is_neither_safe_nor_a_policy(self):
         with pytest.raises(TypeError):
             uncoil.guard.resolve_guard("strict")

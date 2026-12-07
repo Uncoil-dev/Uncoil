@@ -131,7 +131,8 @@ export default defineSchema({
     .index("by_projectId_and_runId", ["projectId", "runId"])
     .index("by_projectId_createdAt", ["projectId", "createdAt"])
     .index("by_projectId_status", ["projectId", "status"])
-    .index("by_projectId_and_sessionId", ["projectId", "sessionId"]),
+    .index("by_projectId_and_sessionId", ["projectId", "sessionId"])
+    .index("by_projectId_environment_createdAt", ["projectId", "environment", "createdAt"]),
 
   sessions: defineTable({
     projectId: v.id("projects"),

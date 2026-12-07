@@ -287,13 +287,17 @@ export const getRunsPageByProject = query({
         .paginate(paginationOpts));
     }
 
-    return withinWindow(await ctx.db
-      .query("agentRuns")
-      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
+    // Pick the narrowest index for the equality filters so the page does not scan every run in the project.
+    const base = ctx.db.query("agentRuns");
+    const indexed = sessionId
+      ? base.withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId))
+      : environment
+        ? base.withIndex("by_projectId_environment_createdAt", (q) => q.eq("projectId", projectId).eq("environment", environment))
+        : base.withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId));
+    return withinWindow(await indexed
       .filter((q) => q.and(
         ...(primaryModel ? [q.eq(q.field("primaryModel"), primaryModel)] : []),
-        ...(sessionId ? [q.eq(q.field("sessionId"), sessionId)] : []),
-        ...(environment ? [q.eq(q.field("environment"), environment)] : []),
+        ...(sessionId && environment ? [q.eq(q.field("environment"), environment)] : []),
         ...(release ? [q.eq(q.field("release"), release)] : []),
         ...(startedAtAfter ? [q.gte(q.field("startedAt"), startedAtAfter)] : []),
         ...(minCostUsd !== undefined ? [q.gte(q.field("totalCostUsd"), minCostUsd)] : []),

@@ -96,8 +96,16 @@ export const results = query({
     if (!identity) return [];
     const project = await ctx.db.get(args.projectId);
     if (!project || !canAccess(project, identity)) return [];
-    const rows = await ctx.db.query("evaluationResults").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).order("desc").take(500);
-    return rows.filter((row) => (!args.jobId || row.jobId === args.jobId) && (!args.traceId || row.traceId === args.traceId));
+    const { jobId, traceId } = args;
+    const table = ctx.db.query("evaluationResults");
+    const indexed = traceId
+      ? table.withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", args.projectId).eq("traceId", traceId))
+      : jobId
+        ? table.withIndex("by_jobId", (q) => q.eq("jobId", jobId))
+        : table.withIndex("by_projectId", (q) => q.eq("projectId", args.projectId));
+    const rows = await indexed.order("desc").take(500);
+    // The job index is not project-scoped, so keep the project check on every row.
+    return rows.filter((row) => row.projectId === args.projectId && (!jobId || row.jobId === jobId));
   },
 });
 

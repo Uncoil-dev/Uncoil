@@ -45,3 +45,23 @@ test("a span that arrives after a later one does not move the run's timestamps b
   });
   expect(run?.totalCostUsd).toBeCloseTo(0.5);
 });
+
+test("the runs list narrows by environment and session through indexes without mixing in other runs", async () => {
+  const t = convexTest(schema, modules);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  const otherId = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "org", clerkUserId: "owner" }));
+  const at = new Date().toISOString();
+  const add = (pid: typeof projectId, runId: string, extra: { environment?: string; sessionId?: string }) =>
+    t.run((ctx) => ctx.db.insert("agentRuns", { runId, status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: at, createdAt: at, projectId: pid, ...extra }));
+  await add(projectId, "prod-a", { environment: "prod", sessionId: "s1" });
+  await add(projectId, "prod-b", { environment: "prod" });
+  await add(projectId, "dev-a", { environment: "dev", sessionId: "s1" });
+  await add(otherId, "other-prod", { environment: "prod", sessionId: "s1" });
+  const list = async (filters: { environment?: string; sessionId?: string }) =>
+    (await owner.query(api.agentRuns.getRunsPageByProject, { projectId, status: "all", ...filters, paginationOpts: { numItems: 10, cursor: null } })).page.map((r) => r.runId).sort();
+
+  expect(await list({ environment: "prod" })).toEqual(["prod-a", "prod-b"]);
+  expect(await list({ sessionId: "s1" })).toEqual(["dev-a", "prod-a"]);
+  expect(await list({ sessionId: "s1", environment: "prod" })).toEqual(["prod-a"]);
+});

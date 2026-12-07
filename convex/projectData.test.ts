@@ -73,3 +73,26 @@ test("export and delete touch only the given project's rows", async () => {
   const left = await t.run((ctx) => ctx.db.query("comments").collect());
   expect(left.map((c) => c.content)).toEqual(["keep"]);
 });
+
+test("delete also clears share links, alert history, budgets, halts, summaries, topics and score configs", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => {
+    const ruleId = await ctx.db.insert("alertRules", { projectId, name: "r", metric: "failed_runs", threshold: 1, windowMinutes: 5, emailTo: [], enabled: true, state: "ok", createdBy: "owner", createdAt: 0, updatedAt: 0 });
+    await ctx.db.insert("sharedTraces", { projectId, runId: "r1", token: "tok", createdBy: "owner", createdAt: 0 });
+    await ctx.db.insert("alertDeliveries", { projectId, ruleId, channel: "slack", kind: "test", ok: true, at: 0 });
+    await ctx.db.insert("alertQuietHours", { projectId, enabled: true, startMinute: 0, endMinute: 60, timezone: "UTC", updatedAt: 0 });
+    await ctx.db.insert("costBudgets", { projectId, name: "b", period: "month", limitUsd: 1, warnAtPercent: 80, emailTo: [], enabled: true, createdBy: "owner", createdAt: 0, updatedAt: 0 });
+    await ctx.db.insert("guardHalts", { projectId, scope: "project", target: "", reason: "x", createdAt: 0 });
+    await ctx.db.insert("weeklySummaries", { projectId, enabled: true, emailTo: [], updatedAt: 0 });
+    await ctx.db.insert("topicMaps", { projectId, filters: {}, facets: [], sampleRate: 1, status: "ready", builtAt: 0 });
+    await ctx.db.insert("topics", { projectId, facet: "f", name: "n", description: "d", count: 1, share: 1, sampleRunIds: [] });
+    await ctx.db.insert("traceSummaries", { projectId, runId: "r1", intent: "i", sentiment: "s", outcome: "o", issues: [] });
+    await ctx.db.insert("scoreConfigs", { projectId, name: "q", dataType: "numeric", createdBy: "owner", createdAt: 0, updatedAt: 0 });
+    await ctx.db.insert("resolvedErrorGroups", { projectId, signature: "sig", resolvedAt: 0, resolvedBy: "owner" });
+  });
+  await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Acme", confirmationWord: "DELETE" });
+  await t.finishAllScheduledFunctions(() => {});
+  for (const table of ["sharedTraces", "alertDeliveries", "alertQuietHours", "costBudgets", "guardHalts", "weeklySummaries", "topicMaps", "topics", "traceSummaries", "scoreConfigs", "resolvedErrorGroups"] as const) {
+    expect(await t.run((ctx) => ctx.db.query(table).collect()), table).toHaveLength(0);
+  }
+});

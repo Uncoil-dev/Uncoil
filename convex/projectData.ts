@@ -43,8 +43,29 @@ const PROJECT_TABLES = {
   costCounters: "by_projectId_and_period",
 } as const;
 
-type ProjectTable = keyof typeof PROJECT_TABLES;
-const TABLE_NAMES = Object.keys(PROJECT_TABLES) as ProjectTable[];
+/**
+ * Tables removed on delete but never exported: they hold share tokens, webhook addresses, or
+ * derived model output rather than the customer's own records.
+ */
+const PURGE_ONLY_TABLES = {
+  sharedTraces: "by_projectId_and_runId",
+  alertDeliveries: "by_projectId",
+  alertQuietHours: "by_projectId",
+  costBudgets: "by_projectId",
+  guardHalts: "by_projectId_and_scope_and_target",
+  weeklySummaries: "by_projectId",
+  topicMaps: "by_projectId",
+  topics: "by_projectId",
+  traceSummaries: "by_projectId_and_runId",
+  scoreConfigs: "by_projectId",
+  resolvedErrorGroups: "by_projectId_and_signature",
+} as const;
+
+type ExportableTable = keyof typeof PROJECT_TABLES;
+type ProjectTable = ExportableTable | keyof typeof PURGE_ONLY_TABLES;
+const TABLE_INDEXES: Record<ProjectTable, string> = { ...PROJECT_TABLES, ...PURGE_ONLY_TABLES };
+const TABLE_NAMES = Object.keys(PROJECT_TABLES) as ExportableTable[];
+const PURGE_NAMES = Object.keys(TABLE_INDEXES) as ProjectTable[];
 const EXPORT_TABLES = TABLE_NAMES.filter(
   (name) => name !== "analyticsStatsCache" && name !== "runSpanCache",
 );
@@ -66,7 +87,7 @@ function projectRows(ctx: { db: DatabaseReader }, table: ProjectTable, projectId
   const rows = ctx.db.query(table) as unknown as {
     withIndex(index: string, range: (q: { eq(field: "projectId", value: string): unknown }) => unknown): ProjectRowQuery;
   };
-  return rows.withIndex(PROJECT_TABLES[table], (q) => q.eq("projectId", projectId));
+  return rows.withIndex(TABLE_INDEXES[table], (q) => q.eq("projectId", projectId));
 }
 
 /** One page of one table for the data export. Admins only. */
@@ -83,7 +104,7 @@ export const exportPage = query({
     if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
     if (!canAdminProject(project, identity)) throw new Error("Admin access required");
     if (!(EXPORT_TABLES as string[]).includes(table)) throw new Error("Unknown table");
-    const result = await projectRows(ctx, table as ProjectTable, projectId).paginate({ numItems: 200, cursor });
+    const result = await projectRows(ctx, table as ExportableTable, projectId).paginate({ numItems: 200, cursor });
     return { rows: result.page as unknown[], isDone: result.isDone as boolean, cursor: result.continueCursor as string };
   },
 });
@@ -112,7 +133,7 @@ export const purgeBatch = internalMutation({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
     let budget = WRITE_BUDGET;
-    for (const table of TABLE_NAMES) {
+    for (const table of PURGE_NAMES) {
       if (budget <= 0) break;
       const rows = await projectRows(ctx, table, projectId).take(budget);
       for (const row of rows) await ctx.db.delete(row._id);

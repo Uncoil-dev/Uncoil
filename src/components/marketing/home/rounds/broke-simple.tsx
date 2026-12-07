@@ -53,7 +53,7 @@ export function BrokeSimple() {
     <section className="overflow-x-clip py-24 text-[#090909] md:py-32">
       <div className="mx-auto grid w-full max-w-[1280px] items-center gap-12 px-5 md:px-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <div>
-          <h2 className="max-w-[16ch] text-[clamp(2.25rem,4vw,3.25rem)] font-medium leading-[1.08] tracking-[-0.025em] text-balance">
+          <h2 className="max-w-[14ch] font-pixel text-[clamp(2.6rem,4.8vw,4.5rem)] leading-[0.9] tracking-[-0.06em] text-balance">
             See which step broke, and why.
           </h2>
           <p className="mt-5 max-w-[44ch] text-lg leading-8 text-black/75">

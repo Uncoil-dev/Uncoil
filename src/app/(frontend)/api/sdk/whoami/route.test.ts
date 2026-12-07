@@ -26,12 +26,14 @@ process.env.NEXT_PUBLIC_UNCOIL_REGION = "eu";
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 
 const { GET } = await import("./route");
+const { apiKeyProjectCache } = await import("@/lib/ingest-cache");
 
 const call = (authorization?: string) =>
   GET({ headers: { get: () => authorization ?? null } } as never) as Promise<Response>;
 
 describe("GET /api/sdk/whoami", () => {
   beforeEach(() => {
+    apiKeyProjectCache.clear();
     state.limited = false;
     state.project = { _id: "p1", name: "Support bot", planTier: "pro", apiKeyLastUsedAt: 1_700_000_000_000 };
     state.lookups = [];
@@ -67,6 +69,12 @@ describe("GET /api/sdk/whoami", () => {
   it("returns 401 when no project owns the key", async () => {
     state.project = null;
     expect((await call("Bearer uncoil_sk_live_eu_abc")).status).toBe(401);
+    expect(state.lookups).toHaveLength(1);
+  });
+
+  it("looks a repeated key up once through the shared key cache", async () => {
+    await call("Bearer uncoil_sk_live_eu_abc");
+    await call("Bearer uncoil_sk_live_eu_abc");
     expect(state.lookups).toHaveLength(1);
   });
 

@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { api } from "convex/_generated/api";
 import { hashApiKey } from "@/lib/api-keys";
-import { getConvexClient } from "@/lib/convex";
+import { lookupProjectByKeyHash } from "@/lib/api-key-auth";
 import { denyFailOpenAccess } from "@/lib/fail-open-access";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { getFailOpenRate } from "@/lib/tinybird";
@@ -16,9 +15,7 @@ export async function GET(req: NextRequest) {
 
   const denied = await denyFailOpenAccess(req.headers.get("authorization"), projectId, {
     projectIdForKey: async (apiKey) => {
-      const project = await getConvexClient().query(api.projects.getProjectByApiKey, {
-        apiKeyHash: hashApiKey(apiKey),
-      });
+      const project = await lookupProjectByKeyHash(hashApiKey(apiKey));
       return project ? String(project._id) : null;
     },
     denySession: () => denyProjectAccess(req, projectId),

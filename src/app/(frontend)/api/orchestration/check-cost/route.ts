@@ -1,6 +1,7 @@
 import { type NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
+import { lookupProjectByKeyHash } from "@/lib/api-key-auth";
 import { getConvexClient } from "@/lib/convex";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 
@@ -41,7 +42,7 @@ export async function POST(request: NextRequest) {
 
   const convex = getConvexClient();
   const apiKeyHash = hashApiKey(apiKey);
-  const project = await convex.query(api.projects.getProjectByApiKey, { apiKeyHash });
+  const project = await lookupProjectByKeyHash(apiKeyHash);
 
   if (!project) {
     return Response.json({ error: "Invalid API key" }, { status: 401 });

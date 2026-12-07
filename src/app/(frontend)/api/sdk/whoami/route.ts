@@ -1,8 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { api } from "convex/_generated/api";
 
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { getConvexClient } from "@/lib/convex";
+import { lookupProjectByKeyHash } from "@/lib/api-key-auth";
 import { overLimit, requestIp } from "@/lib/cli-login";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +16,7 @@ export async function GET(request: NextRequest) {
   if (await overLimit(`sdk-whoami:${requestIp(request)}`, 30, 60)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429, headers: { "Retry-After": "60" } });
   }
-  const project = await getConvexClient().query(api.projects.getProjectByApiKey, { apiKeyHash: hashApiKey(apiKey) });
+  const project = await lookupProjectByKeyHash(hashApiKey(apiKey));
   if (!project) return NextResponse.json({ error: "Invalid API key" }, { status: 401 });
   return NextResponse.json({ projectId: String(project._id), projectName: project.name, planTier: project.planTier, lastUsedAt: project.apiKeyLastUsedAt ?? null }, { headers: { "Cache-Control": "no-store" } });
 }

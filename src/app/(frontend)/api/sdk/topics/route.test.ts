@@ -41,6 +41,7 @@ vi.mock("@/lib/tinybird", () => ({
 }));
 
 const { GET } = await import("./route");
+const { apiKeyProjectCache } = await import("@/lib/ingest-cache");
 
 const refunds = Array.from({ length: 4 }, (_, i) => ({ runId: `r${i}`, input: "Refund my order please", hasError: i === 0 }));
 const call = (key?: string) =>
@@ -51,6 +52,7 @@ const call = (key?: string) =>
 
 describe("GET /api/sdk/topics", () => {
   beforeEach(() => {
+    apiKeyProjectCache.clear();
     state.current = { limited: "", limits: [], project: { _id: "p1" }, fail: false, lookups: [], calls: [], inputs: { total: 4, traces: refunds } };
   });
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { getFunctionName, type FunctionReference } from "convex/server";
 
@@ -9,6 +9,7 @@ const mutation = vi.fn();
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query, mutation }) }));
 
 const { POST } = await import("./route");
+const { apiKeyProjectCache } = await import("@/lib/ingest-cache");
 
 function post(body: string) {
   return POST(
@@ -21,6 +22,18 @@ function post(body: string) {
 }
 
 describe("POST /api/orchestration/check-cost", () => {
+  beforeEach(() => apiKeyProjectCache.clear());
+
+  it("resolves a repeated key once through the shared key cache", async () => {
+    query.mockReset();
+    query.mockResolvedValue({ _id: "p1" });
+    mutation.mockResolvedValue({ allowed: true, currentCost: 0 });
+    await post(JSON.stringify({ runId: "r1", incrementUsd: 0.1 }));
+    await post(JSON.stringify({ runId: "r1", incrementUsd: 0.1 }));
+    const keyLookups = query.mock.calls.filter(([ref]) => getFunctionName(ref as FunctionReference<"query">) === "projects:getProjectByApiKey");
+    expect(keyLookups).toHaveLength(1);
+  });
+
   it("rejects an infinite increment before calling Convex", async () => {
     const response = await post('{"runId":"r1","incrementUsd":1e999}');
     expect(response.status).toBe(422);

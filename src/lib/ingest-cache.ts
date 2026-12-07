@@ -37,6 +37,10 @@ export class TtlCache<V> {
   delete(key: string) {
     this.entries.delete(key);
   }
+
+  clear() {
+    this.entries.clear();
+  }
 }
 
 /** Only valid keys are cached: a brand-new key works at once, a deleted key keeps working for up to 5 minutes. */

@@ -136,7 +136,7 @@ try { await agent(); } catch (error) { if (!(error instanceof StepLimitError)) t
 ### Spend Guard: cost cap, loop stop, kill switch
 
 Pass `guard` to `traceAgent` and every step, wrapped model call and wrapped tool call in the run is checked
-in your code *before* it runs. The model never decides whether to stop.
+in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph, Mastra and Claude Agent integrations count too; for LangGraph the stop is raised to your caller.
 
 If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
 

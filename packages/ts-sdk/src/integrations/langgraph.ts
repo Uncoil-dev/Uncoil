@@ -8,7 +8,8 @@ import {
 export class UncoilLangGraphHandler {
   name = "uncoil";
   lc_serializable = false;
-  raiseError = false;
+  /** LangChain swallows handler errors unless this is set; inside a guarded run a stop must reach the caller. */
+  get raiseError() { return currentTraceContext()?.guard !== undefined; }
   awaitHandlers = true;
   private runs = new Map<string, Observation>();
   constructor(private options: IntegrationOptions = {}) {}

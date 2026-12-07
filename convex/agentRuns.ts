@@ -7,7 +7,7 @@ import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
-import { bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
+import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
 
 const runStatusValidator = v.union(
   v.literal("running"),
@@ -222,9 +222,6 @@ export const getRecentRunsByProject = query({
       .take(25);
   },
 });
-
-/** Most runs the overview trend reads; past this the range shows its newest runs and says it is capped. */
-const RUN_TREND_LIMIT = 2000;
 
 /** Per-day run and failure counts plus p95 duration over the overview's whole date range. */
 export const getRunTrendByProject = query({

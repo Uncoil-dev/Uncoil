@@ -398,3 +398,81 @@ def test_readme_commands_match_the_cli():
     assert len(commands) >= 7
     assert commands - documented == set()
     assert documented - commands == set()
+
+
+@pytest.fixture
+def check_server():
+    """A local stand-in for /api/v1/runs with two pages for release v2; records each request path."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    def run(status, ms, cost):
+        return {"status": status, "durationMs": ms, "totalCostUsd": cost}
+
+    pages = {None: {"runs": [run("succeeded", 100, 0.01), run("failed", 200, 0.02)], "next_cursor": "p2"},
+             "p2": {"runs": [run("succeeded", 300, 0.30), run("succeeded", 400, 0.01)], "next_cursor": None}}
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            from urllib.parse import parse_qs, urlparse
+            seen.append(self.path)
+            query = parse_qs(urlparse(self.path).query)
+            ok = self.headers.get("Authorization") == "Bearer uncoil_sk_live_good"
+            empty = query.get("release") == ["none"]
+            body = json.dumps({"runs": [], "next_cursor": None} if empty else pages[query.get("cursor", [None])[0]] if ok else {"error": "Invalid API key."}).encode()
+            self.send_response(200 if ok else 401)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}", seen
+    server.shutdown()
+
+
+def test_check_reads_every_page_of_the_release_and_fails_on_a_broken_limit(monkeypatch, capsys, check_server):
+    host, seen = check_server
+    code = run_module(monkeypatch, "check", "--release", "v2", "--max-fail-rate", "0.1", "--max-p95", "1000", "--key", "uncoil_sk_live_good", "--host", host)
+    assert code == 1
+    assert capsys.readouterr().out.splitlines() == ["FAIL  4 runs checked", "  - fail rate 25.0% is above 10.0%"]
+    assert "release=v2" in seen[0] and "cursor=p2" in seen[1]
+
+
+def test_check_passes_within_limits_and_prints_json(monkeypatch, capsys, check_server):
+    import json
+    host, _ = check_server
+    code = run_module(monkeypatch, "check", "--release", "v2", "--max-fail-rate", "0.5", "--max-cost-per-run", "0.5", "--json", "--key", "uncoil_sk_live_good", "--host", host)
+    assert code == 0
+    assert json.loads(capsys.readouterr().out) == {"pass": True, "runs": 4, "failures": []}
+
+
+def test_check_with_no_runs_fails_unless_allowed(monkeypatch, capsys, check_server):
+    host, _ = check_server
+    args = ["check", "--release", "none", "--key", "uncoil_sk_live_good", "--host", host]
+    assert run_module(monkeypatch, *args) == 1
+    assert "no runs found to check" in capsys.readouterr().out
+    assert run_module(monkeypatch, *args, "--allow-empty") == 0
+
+
+@pytest.mark.parametrize("args", [[], ["--release", "v2", "--max-fail-rate", "2"], ["--since", "9d"], ["--release", "v2", "--max-p95", "-1"]])
+def test_check_bad_usage_exits_2(monkeypatch, capsys, args):
+    assert run_module(monkeypatch, "check", *args) == 2
+
+
+def test_check_rejected_key_exits_2_with_the_api_message(monkeypatch, capsys, check_server):
+    host, _ = check_server
+    assert run_module(monkeypatch, "check", "--release", "v2", "--key", "uncoil_sk_live_bad", "--host", host) == 2
+    assert "Invalid API key." in capsys.readouterr().err
+
+
+def test_check_percentile_uses_nearest_rank():
+    from uncoil.check import percentile
+    assert percentile([], 95) is None
+    assert percentile([10, 20, 30, 40], 95) == 40
+    assert percentile([10, 20, 30, 40], 50) == 20

@@ -431,7 +431,7 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 
 ### Try the Spend Guard on your own runs
 
-`npx @uncoil.dev/sdk guard simulate --max-cost 2 --max-steps 50` replays your most recent runs (100 by default, up to 500 with `--last`) against a cost cap and/or a step limit and prints how many runs the guard would have stopped, the estimated spend avoided and the three costliest stops. It is read-only: it only calls `GET /api/v1/runs` with your key and changes nothing. Run summaries hold totals, so the estimate assumes spend grows evenly across a run's steps. It accepts `--key`, `--region`, `--host` and `--json`.
+`npx @uncoil.dev/sdk guard simulate --max-cost 2 --max-steps 50 --max-repeat 3` replays your most recent runs (100 by default, up to 500 with `--last`) against a cost cap, a step limit and/or a repeated-call rule and prints how many runs the guard would have stopped, the estimated spend avoided and the three costliest stops. It is read-only: it only calls `GET /api/v1/runs` with your key and changes nothing. Run summaries hold totals, so the estimate assumes spend grows evenly across a run's steps. `--max-repeat 3` stops a run on its fourth identical tool call (same tool, same arguments); it reads the spans of up to 100 runs that are long enough, 5 at a time, through `GET /api/v1/runs/{runId}/spans`. It accepts `--key`, `--region`, `--host` and `--json`.
 
 ### Import a gateway log export
 

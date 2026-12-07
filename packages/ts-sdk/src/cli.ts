@@ -59,7 +59,7 @@ topics and tail options:
   --host <url>      Custom host (default: UNCOIL_HOST)
   --json            Print the result as JSON
 
-guard simulate options: --max-cost <usd> and/or --max-steps <n> (at least one), --last <n> runs (default 100, max 500), plus --key, --region, --host and --json.
+guard simulate options: --max-cost <usd>, --max-steps <n> and/or --max-repeat <n> (at least one; repeat counts identical tool calls and reads up to 100 runs' spans), --last <n> runs (default 100, max 500), plus --key, --region, --host and --json.
 
 import options: --format gateway-json or usage-csv (required), --dry-run, plus --key, --region, --host and --json.
 
@@ -105,6 +105,7 @@ async function main(argv: string[]) {
   let dryRun = false;
   let maxCost: number | undefined;
   let maxSteps: number | undefined;
+  let maxRepeat: number | undefined;
   let last: number | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -130,6 +131,7 @@ async function main(argv: string[]) {
     else if (arg === "--format" && command === "import") format = value();
     else if (arg === "--max-cost" && command === "guard") { maxCost = Number(value()); if (!Number.isFinite(maxCost) || maxCost < 0) { console.error("--max-cost must be a number of dollars, 0 or more."); return 2; } }
     else if (arg === "--max-steps" && command === "guard") { maxSteps = Number(value()); if (!Number.isInteger(maxSteps) || maxSteps < 1) { console.error("--max-steps must be a whole number, 1 or more."); return 2; } }
+    else if (arg === "--max-repeat" && command === "guard") { maxRepeat = Number(value()); if (!Number.isInteger(maxRepeat) || maxRepeat < 1) { console.error("--max-repeat must be a whole number, 1 or more."); return 2; } }
     else if (arg === "--last" && command === "guard") { last = Number(value()); if (!Number.isInteger(last) || last < 1 || last > 500) { console.error("--last must be a whole number from 1 to 500."); return 2; } }
     else if (command === "guard" && arg === "simulate" && runId === undefined) runId = arg;
     else if (arg === "--dry-run" && command === "import") dryRun = true;
@@ -162,9 +164,9 @@ async function main(argv: string[]) {
   }
   loadUncoilEnv(process.cwd());
   if (command === "guard") {
-    if (runId !== "simulate") { console.error(`Usage: uncoil guard simulate --max-cost <usd> [--max-steps <n>] [--last <n>]\n\n${HELP}`); return 2; }
+    if (runId !== "simulate") { console.error(`Usage: uncoil guard simulate --max-cost <usd> [--max-steps <n>] [--max-repeat <n>] [--last <n>]\n\n${HELP}`); return 2; }
     try {
-      const result = await runGuardSimulate({ ...options, maxCostUsd: maxCost, maxSteps, last });
+      const result = await runGuardSimulate({ ...options, maxCostUsd: maxCost, maxSteps, maxRepeat, last });
       console.log(json ? JSON.stringify(result, null, 2) : formatSimulation(result));
       return 0;
     } catch (error) { console.error((error as Error).message); return 1; }

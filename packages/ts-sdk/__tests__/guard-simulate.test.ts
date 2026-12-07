@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCommand } from "../src/cli";
-import { formatSimulation, runGuardSimulate, simulateGuard } from "../src/guard-simulate";
+import { formatSimulation, repeatStopShare, runGuardSimulate, simulateGuard } from "../src/guard-simulate";
 import type { TailRun } from "../src/tail";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -48,5 +48,21 @@ describe("guard simulate", () => {
     await expect(runGuardSimulate({ apiKey: "uncoil_sk_live_xxxxxxxxxxxx" })).rejects.toThrow("Give at least one rule");
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Invalid API key" }), { status: 401 })));
     await expect(runGuardSimulate({ apiKey: "uncoil_sk_live_xxxxxxxxxxxx", maxSteps: 5 })).rejects.toThrow("Invalid API key");
+  });
+
+  it("stops a run on the call after the allowed repeats, ignoring key order and spacing", () => {
+    const call = (input: string, toolName: string | null = "search") => ({ toolName, input });
+    const spans = [call('{"q":"a","n":1}'), call('{"n":1,  "q":"a"}'), call('{"q":"b"}'), call("model reply", null), call('{"q":"a","n":1}'), call('{"q":"a","n":1}')];
+    expect(repeatStopShare(spans, 3)).toBe(5 / 6);
+    expect(repeatStopShare(spans, 4)).toBe(1);
+  });
+
+  it("reads spans for long runs and counts avoided spend from the repeating call", async () => {
+    const spans = Array.from({ length: 10 }, () => ({ toolName: "search", input: '{"q":"same"}' }));
+    const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(url.includes("/spans") ? { spans } : { runs: [run("long", 10, 10), run("short", 10, 2)], next_cursor: null })));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await runGuardSimulate({ apiKey: "uncoil_sk_live_xxxxxxxxxxxx", host: "https://example.test", maxRepeat: 3 });
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/spans"))).toHaveLength(1);
+    expect(result.costliest).toMatchObject([{ runId: "long", reason: "repeat", avoidedUsd: 7 }]);
   });
 });

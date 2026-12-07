@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { formatReport, runDoctor, type DoctorOptions } from "./doctor";
 import { runTail } from "./tail";
 import { fetchTopics, formatTopics } from "./topics";
+import { fetchCost, formatCost } from "./cost";
 import { formatStatus, runStatus } from "./status";
 import { detectProject, formatProject } from "./init/detect";
 import { formatWrite, writeStarter } from "./init/write";
@@ -17,6 +18,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil doctor [options]
        uncoil topics [options]
        uncoil status [options]
+       uncoil cost <runId> [options]
        uncoil test-trace [options]
        uncoil open [runId] [--print]
        uncoil tail [options]
@@ -27,6 +29,7 @@ init    Look at this project and say where tracing goes. Changes no files unless
 login   Sign in through your browser and save the API key for this folder.
 doctor  Check your API key, region and network, then send one test trace.
 topics  List what your traces are about: topic names, counts and sample trace ids.
+cost    Show what each step of one run cost and how much repeated identical calls wasted.
 status  Show the project, key prefix and host in use, and whether the host accepts the key.
 test-trace  Send one small 3-step run (model call, tool call, final answer) and print its dashboard link.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
@@ -74,11 +77,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "tail" | "open" | "import" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "cost" | "status" | "test-trace" | "tail" | "open" | "import" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "tail" || first === "open" || first === "import") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "open" or "import".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "cost" || first === "status" || first === "test-trace" || first === "tail" || first === "open" || first === "import") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "tail", "open" or "import".` };
   return { command: "doctor", args: argv };
 }
 
@@ -125,7 +128,7 @@ async function main(argv: string[]) {
     else if (arg === "--format" && command === "import") format = value();
     else if (arg === "--dry-run" && command === "import") dryRun = true;
     else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
-    else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
+    else if ((command === "open" || command === "cost") && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (arg === "--write" && command === "init") write = true;
     else if (arg === "--json") json = true;
     else { console.error(`Unknown option ${arg}.\n\n${HELP}`); return 2; }
@@ -164,6 +167,14 @@ async function main(argv: string[]) {
     try {
       const result = await fetchTopics(options);
       console.log(json ? JSON.stringify(result, null, 2) : formatTopics(result));
+      return 0;
+    } catch (error) { console.error((error as Error).message); return 1; }
+  }
+  if (command === "cost") {
+    if (!runId) { console.error(`Usage: uncoil cost <runId> [--json]\n\n${HELP}`); return 2; }
+    try {
+      const result = await fetchCost(runId, options);
+      console.log(json ? JSON.stringify(result, null, 2) : formatCost(result));
       return 0;
     } catch (error) { console.error((error as Error).message); return 1; }
   }

@@ -3,20 +3,26 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatReport, runDoctor, type DoctorOptions } from "./doctor";
 import { runTail } from "./tail";
+import { fetchRuns, formatRuns } from "./runs";
 import { fetchTopics, formatTopics } from "./topics";
 import { formatStatus, runStatus } from "./status";
 import { detectProject, formatProject } from "./init/detect";
 import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
+import { runTestTrace } from "./test-trace";
+import { formatImportSummary, runImport } from "./import";
 
-const HELP = `Usage: uncoil init [options]
+export const HELP = `Usage: uncoil init [options]
        uncoil login [options]
        uncoil doctor [options]
        uncoil topics [options]
        uncoil status [options]
+       uncoil test-trace [options]
        uncoil open [runId] [--print]
+       uncoil runs [--failed] [--since 24h] [--limit 20] [options]
        uncoil tail [options]
+       uncoil import <file> --format gateway-json|usage-csv|otlp-json [options]
        uncoil --version
 
 init    Look at this project and say where tracing goes. Changes no files unless you pass --write.
@@ -24,8 +30,11 @@ login   Sign in through your browser and save the API key for this folder.
 doctor  Check your API key, region and network, then send one test trace.
 topics  List what your traces are about: topic names, counts and sample trace ids.
 status  Show the project, key prefix and host in use, and whether the host accepts the key.
+test-trace  Send one small 3-step run (model call, tool call, final answer) and print its dashboard link.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
+runs    List recent runs, or only failed ones, with cost, duration and the first error.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
+import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
 
 init options:
   --write             Add an empty UNCOIL_API_KEY line to .env.local and a starter uncoil file, only where missing
@@ -47,13 +56,17 @@ doctor options:
   --no-send         Skip the test trace
   --json            Print the result as JSON
 
+runs options: --failed (only failed runs), --since <30m|24h|7d> (default 24h), --limit <1-20> (default 20), plus --key, --region, --host and --json.
+
 topics and tail options:
   --key <key>       API key (default: UNCOIL_API_KEY)
   --region <eu|us>  Data region (default: from the key)
   --host <url>      Custom host (default: UNCOIL_HOST)
   --json            Print the result as JSON
 
-status options: --key, --region, --host and --json, as for topics. The full key is never printed.
+import options: --format gateway-json, usage-csv or otlp-json (required; otlp-json reads an OTLP/JSON traces export, protobuf files are not supported), --dry-run, plus --key, --region, --host and --json.
+
+status and test-trace options: --key, --region, --host and --json, as for topics. The full key is never printed.
 
   -h, --help        Show this help
   -v, --version     Print the SDK version
@@ -66,11 +79,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "tail" | "open" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "runs" | "tail" | "open" | "import" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "tail" || first === "open") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "tail" or "open".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "open" || first === "import") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "open" or "import".` };
   return { command: "doctor", args: argv };
 }
 
@@ -91,6 +104,11 @@ async function main(argv: string[]) {
   let newProject: string | undefined;
   let print = false;
   let runId: string | undefined;
+  let format: string | undefined;
+  let dryRun = false;
+  let failed = false;
+  let since: string | undefined;
+  let limit: number | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = () => {
@@ -112,7 +130,13 @@ async function main(argv: string[]) {
     else if (arg === "--no-browser" && command === "login") options.browser = false;
     else if (arg === "--env-file" && command === "login") options.envFile = value();
     else if (arg === "--print" && command === "open") print = true;
+    else if (arg === "--format" && command === "import") format = value();
+    else if (arg === "--dry-run" && command === "import") dryRun = true;
+    else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
+    else if (arg === "--failed" && command === "runs") failed = true;
+    else if (arg === "--since" && command === "runs") since = value();
+    else if (arg === "--limit" && command === "runs") limit = Number(value());
     else if (arg === "--write" && command === "init") write = true;
     else if (arg === "--json") json = true;
     else { console.error(`Unknown option ${arg}.\n\n${HELP}`); return 2; }
@@ -139,6 +163,14 @@ async function main(argv: string[]) {
     return result.ok ? 0 : 1;
   }
   loadUncoilEnv(process.cwd());
+  if (command === "import") {
+    if (!runId || (format !== "gateway-json" && format !== "usage-csv" && format !== "otlp-json")) { console.error(`Usage: uncoil import <file> --format gateway-json|usage-csv|otlp-json [--dry-run]\n\n${HELP}`); return 2; }
+    try {
+      const summary = await runImport(runId, { ...options, dryRun, format });
+      console.log(json ? JSON.stringify(summary) : formatImportSummary(summary));
+      return summary.failed ? 1 : 0;
+    } catch (error) { console.error((error as Error).message); return 1; }
+  }
   if (command === "topics") {
     try {
       const result = await fetchTopics(options);
@@ -152,6 +184,19 @@ async function main(argv: string[]) {
     return status.ok ? 0 : 1;
   }
 
+  if (command === "test-trace") {
+    const result = await runTestTrace(options);
+    console.log(json ? JSON.stringify(result, null, 2) : result.message);
+    return result.ok ? 0 : 1;
+  }
+
+  if (command === "runs") {
+    try {
+      const runs = await fetchRuns({ ...options, failed, since, limit });
+      console.log(json ? JSON.stringify(runs, null, 2) : formatRuns(runs));
+      return 0;
+    } catch (error) { console.error((error as Error).message); return 1; }
+  }
   if (command === "tail") {
     const controller = new AbortController();
     process.once("SIGINT", () => controller.abort());

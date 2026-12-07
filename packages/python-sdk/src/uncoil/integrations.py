@@ -7,6 +7,7 @@ import uuid
 from typing import Any
 from urllib.parse import urlsplit
 from . import _client, _current_trace, current_run_id, current_span_id, _payload
+from .guard import GuardStep, _current as _current_guard
 
 
 def _dict(value):
@@ -36,6 +37,10 @@ class Observation:
                          createdAt=__import__("datetime").datetime.fromtimestamp(self.started, __import__("datetime").timezone.utc).isoformat(),
                          metadata=dict(provider=provider, costKnown=False))
         self.root = scope.get("root", False)
+        # Calls observed before they run (no scope) are checked by the run's guard first; a stop raises before the call.
+        self.guard = None if scope else _current_guard.get()
+        self.guard_step = GuardStep("%s.%s" % (provider, model or "call"), "llm", input_data)
+        self.reserved = self.guard.before_step(self.guard_step) if self.guard else 0
 
     def usage(self, raw, model=None):
         usage = _dict(raw)
@@ -121,6 +126,9 @@ class Observation:
         if error is not None or cancelled:
             self.data["errorType"] = "AbortError" if cancelled else error.__class__.__name__
             self.data["errorMessage"] = _payload("Stream cancelled before completion" if cancelled else str(error) or error.__class__.__name__)
+        if self.guard:
+            self.guard.after_step(self.guard_step, dict(cost_usd=self.data.get("costUsd"), input_tokens=self.data.get("inputTokens"), output_tokens=self.data.get("outputTokens"),
+                                                         output=self.data["output"], error=error if error is not None else RuntimeError("cancelled") if cancelled else None), self.reserved)
         if self.root: self.data["spanType"] = "error" if error is not None or cancelled else "run_end"
         try: self.client.ingest(**self.data)
         except Exception: pass

@@ -1,4 +1,4 @@
-import { traced, isInsideWrapped, providerFromBaseURL } from "./providers";
+import { traced, isInsideWrapped, providerFromBaseURL, withGuardSignal } from "./providers";
 import type { IntegrationOptions } from "./observation";
 
 type Target = { provider: string; endpoint: string; module: string; exportName: string };
@@ -20,7 +20,7 @@ function patch(cls: any, target: Target, options: IntegrationOptions): boolean {
   if (original.__uncoil) return true;
   const patched = function (this: unknown, ...args: any[]) {
     if (isInsideWrapped()) return original.apply(this, args);
-    return traced(target.provider, target.endpoint, (params) => original.apply(this, [params, ...args.slice(1)]), args[0], options, false, target.provider === "openai" ? providerFromBaseURL((this as any)?._client?.baseURL) : target.provider);
+    return traced(target.provider, target.endpoint, (params) => original.apply(this, [params, ...withGuardSignal(args.slice(1))]), args[0], options, false, target.provider === "openai" ? providerFromBaseURL((this as any)?._client?.baseURL) : target.provider);
   };
   (patched as any).__uncoil = true;
   cls.prototype.create = patched;

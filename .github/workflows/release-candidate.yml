@@ -57,7 +57,7 @@ jobs:
       - name: Verify TypeScript SDK
         working-directory: packages/ts-sdk
         run: |
-          npm ci --legacy-peer-deps
+          npm ci
           npm run build
           npm test
           npm pack --pack-destination ../../release-artifacts

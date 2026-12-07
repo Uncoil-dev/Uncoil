@@ -123,3 +123,17 @@ test("runtime cards on the integrations page name only runtimes the SDKs and gui
   expect(card("Next.js")).not.toBe("");
   if (/middleware/i.test(card("Next.js"))) expect(shipped).toMatch(/Next\.js middleware/i);
 });
+
+test("compare pages describe Uncoil as open source, matching the MIT license", () => {
+  const license = readFileSync("LICENSE", "utf8");
+  expect(license).toMatch(/^MIT License/);
+  const sections = readFileSync("src/components/marketing/compare/compare-sections.tsx", "utf8");
+  for (const text of [JSON.stringify(comparisons), sections]) {
+    expect(text).not.toMatch(/not open source|managed only|No; SDKs and docs are public/i);
+  }
+  for (const c of comparisons) {
+    for (const [label, , ours] of c.rows) {
+      if (/^(open source|source)$/i.test(label)) expect(ours).toMatch(/MIT/);
+    }
+  }
+});

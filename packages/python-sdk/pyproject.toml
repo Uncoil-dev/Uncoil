@@ -1,15 +1,16 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "uncoil-sdk"
-version = "0.6.0"
+version = "0.7.0"
 authors = [
   { name="Uncoil Team", email="hello@uncoil.dev" },
 ]
 description = "Observability, runtime enforcement, and tracing for AI agents."
 license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["ai", "agents", "observability", "tracing", "llm", "llm-observability", "agent-tracing", "opentelemetry", "cost-tracking", "langchain", "openai", "anthropic"]
 readme = "README.md"
 requires-python = ">=3.8"

@@ -1,0 +1,78 @@
+import { v } from "convex/values";
+import { mutation, query, type QueryCtx } from "./_generated/server";
+
+/**
+ * Kill switch flags for the SDK's Spend Guard. A halt stops matching runs and stays until it is cleared:
+ * scope "run" matches one run id, "agent" every run of that agent name, "project" every run in the project.
+ * Functions take the API key's hash, which only the server can compute, so callers act on their own project.
+ */
+const scope = v.union(v.literal("run"), v.literal("agent"), v.literal("project"));
+const MAX_TARGET = 200;
+const MAX_REASON = 500;
+
+async function projectFor(ctx: QueryCtx, apiKeyHash: string) {
+  const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
+  return project && project.apiKeyStatus === "active" ? project : null;
+}
+
+function targetFor(kind: "run" | "agent" | "project", target: string | undefined) {
+  const value = kind === "project" ? "" : (target ?? "").trim();
+  if (kind !== "project" && !value) throw new Error(`A ${kind} halt needs a target.`);
+  if (value.length > MAX_TARGET) throw new Error("The target is too long.");
+  return value;
+}
+
+/** The halt that applies to a run, checked run, then agent, then project. `halt` is null when the run may go on; the result is null for an unknown key. */
+export const check = query({
+  args: { apiKeyHash: v.string(), runId: v.optional(v.string()), agent: v.optional(v.string()) },
+  handler: async (ctx, { apiKeyHash, runId, agent }) => {
+    const project = await projectFor(ctx, apiKeyHash);
+    if (!project) return null;
+    const lookups: ["run" | "agent" | "project", string | undefined][] = [["run", runId], ["agent", agent], ["project", ""]];
+    for (const [kind, target] of lookups) {
+      if (target === undefined || (kind !== "project" && !target)) continue;
+      const halt = await ctx.db.query("guardHalts")
+        .withIndex("by_projectId_and_scope_and_target", (q) => q.eq("projectId", project._id).eq("scope", kind).eq("target", target))
+        .first();
+      if (halt) return { halt: { scope: halt.scope, target: halt.target, reason: halt.reason, createdAt: halt.createdAt } };
+    }
+    return { halt: null };
+  },
+});
+
+/**
+ * Turn the kill switch on for a run, an agent or the whole project. Setting it twice keeps one flag.
+ * The remote kill switch is part of the paid plans; a Free project gets `upgradeRequired` and nothing is set.
+ * Checking and clearing stay open to every plan, so a project that moves back to Free can still lift a halt.
+ */
+export const set = mutation({
+  args: { apiKeyHash: v.string(), scope, target: v.optional(v.string()), reason: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const project = await projectFor(ctx, args.apiKeyHash);
+    if (!project) return null;
+    if ((project.planTier ?? "free") === "free") return { upgradeRequired: true as const };
+    const target = targetFor(args.scope, args.target);
+    const reason = (args.reason ?? "").trim().slice(0, MAX_REASON) || "Stopped by kill switch.";
+    const existing = await ctx.db.query("guardHalts")
+      .withIndex("by_projectId_and_scope_and_target", (q) => q.eq("projectId", project._id).eq("scope", args.scope).eq("target", target))
+      .first();
+    if (existing) await ctx.db.patch(existing._id, { reason });
+    else await ctx.db.insert("guardHalts", { projectId: project._id, scope: args.scope, target, reason, createdAt: Date.now() });
+    return { scope: args.scope, target, reason };
+  },
+});
+
+/** Turn the kill switch off again, so new runs may start. Runs it already stopped stay stopped. */
+export const clear = mutation({
+  args: { apiKeyHash: v.string(), scope, target: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const project = await projectFor(ctx, args.apiKeyHash);
+    if (!project) return null;
+    const target = targetFor(args.scope, args.target);
+    const halts = await ctx.db.query("guardHalts")
+      .withIndex("by_projectId_and_scope_and_target", (q) => q.eq("projectId", project._id).eq("scope", args.scope).eq("target", target))
+      .take(10);
+    for (const halt of halts) await ctx.db.delete(halt._id);
+    return { cleared: halts.length };
+  },
+});

@@ -117,7 +117,7 @@ export const no: Copy = {
     compareLede: "Tydelige grenser, ingen liten skrift. Trenger du mer enn Team? Enterprise er skreddersydd.",
     compareGroups: [
       { title: "Grenser du kan stole på", rows: [
-        ["Spans per måned", "10 000", "500 000", "2 000 000", "En span er ett steg agenten din tar. Tellerne nullstilles hver måned (UTC)."],
+        ["Spans per måned", "10 000", "200 000", "1 000 000", "En span er ett steg agenten din tar. Tellerne nullstilles hver måned (UTC)."],
         ["Spans per dag", "2 000", "Ingen dagsgrense", "Ingen dagsgrense", "På Gratis kan én løkke som går løpsk ikke bruke opp hele måneden på én dag."],
         ["Ved månedsgrensen", "Nye data stopper til neste måned", "10 % buffer, så stopp", "10 % buffer, så stopp", "Du får aldri ekstra regning. Data som allerede er lagret blir liggende."],
         ["Forespørsler per minutt", "300", "6 000", "6 000", "Per prosjekt."],
@@ -125,7 +125,7 @@ export const no: Copy = {
       ] },
       { title: "Folk og data", rows: [
         ["Prosjekter", "2", "3", "Ubegrenset", "På Gratis gjelder det per konto. En betalt plan dekker det ene prosjektet du velger."],
-        ["Medlemmer", "1", "5", "20", ""],
+        ["Medlemmer", "1", "3", "10", ""],
         ["Lagring", "7 dager", "30 dager", "90 dager", "Hvor lenge spor lagres."]
       ] },
       { title: "Hva du kan gjøre", rows: [
@@ -133,6 +133,7 @@ export const no: Copy = {
         ["SDK-er, OpenTelemetry, HTTP", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Kostnadsanalyse", "Enkel", "Full", "Full", ""],
         ["Evalueringer + datasett", "—", "Inkludert", "Inkludert", ""],
+        ["Ekstern nødbryter", "—", "Inkludert", "Inkludert", "Stopp en kjøring, en agent eller et helt prosjekt utenfra koden din. Kostnadstak og løkkestopp i SDK-en fungerer på alle planer."],
         ["Prompt-versjoner", "—", "Inkludert", "Inkludert", ""],
         ["Varsler (e-post + Slack)", "—", "Inkludert", "Inkludert", ""],
         ["Ask AI", "Ferdige spørsmål", "Alle spørsmål", "Alle spørsmål", ""],

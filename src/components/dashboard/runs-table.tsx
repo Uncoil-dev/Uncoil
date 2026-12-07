@@ -423,6 +423,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-black/55" />
           <Input 
             placeholder="Search run ID..."
+            aria-label="Search run ID"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);

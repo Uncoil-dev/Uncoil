@@ -34,7 +34,7 @@ export function metricAt(runs: Run[], metric: AlertMetric, windowMinutes: number
 /** `points` evenly spaced values across the last `spanMinutes`, oldest first. */
 export function metricSeries(runs: Run[], metric: AlertMetric, windowMinutes: number, now: number, environment?: string, points = 30, spanMinutes = 24 * 60) {
   return Array.from({ length: points }, (_, index) => {
-    const at = now - ((points - 1 - index) * spanMinutes * MINUTE) / (points - 1);
+    const at = points > 1 ? now - ((points - 1 - index) * spanMinutes * MINUTE) / (points - 1) : now;
     return metricAt(runs, metric, windowMinutes, at, environment);
   });
 }

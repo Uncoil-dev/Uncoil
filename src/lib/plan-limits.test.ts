@@ -2,21 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { plans } from "./pricing-plans.ts";
-import { trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage } from "./plan-limits.ts";
+import { trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE } from "./plan-limits.ts";
 
 test("free stops at its limit, Pro and Team at their limit plus 10%", () => {
   assert.equal(enforcedSpanLimit("free"), 10_000);
-  assert.equal(enforcedSpanLimit("pro"), 550_000);
-  assert.equal(enforcedSpanLimit("team"), 2_200_000);
+  assert.equal(enforcedSpanLimit("pro"), 220_000);
+  assert.equal(enforcedSpanLimit("team"), 1_100_000);
   for (const tier of ["enterprise", undefined, "unknown"]) assert.equal(enforcedSpanLimit(tier), null);
 });
 
 test("usage level walks ok, warn, over, blocked", () => {
-  assert.equal(usageLevel(399_999, "pro"), "ok");
-  assert.equal(usageLevel(400_000, "pro"), "warn");
-  assert.equal(usageLevel(500_000, "pro"), "over");
-  assert.equal(usageLevel(549_999, "pro"), "over");
-  assert.equal(usageLevel(550_000, "pro"), "blocked");
+  assert.equal(usageLevel(159_999, "pro"), "ok");
+  assert.equal(usageLevel(160_000, "pro"), "warn");
+  assert.equal(usageLevel(200_000, "pro"), "over");
+  assert.equal(usageLevel(219_999, "pro"), "over");
+  assert.equal(usageLevel(220_000, "pro"), "blocked");
   assert.equal(usageLevel(10_000, "free"), "blocked");
   assert.equal(usageLevel(9e9, "enterprise"), "ok");
 });
@@ -88,4 +88,36 @@ test("the plans-and-limits docs table quotes the numbers the code enforces", () 
   assert.deepEqual(row("History"), plans.map((plan) => plan.retention));
 
   assert.equal(String(FREE_MAX_PROJECTS), free.projects);
+});
+
+test("every 'N spans a month' in the shipped copy names a real plan limit", () => {
+  const allowed = new Set(plans.flatMap((plan) => [plan.spanLimit.toLocaleString("en-US"), plan.spans]));
+  const files = [
+    "../../README.md",
+    "./seo.ts",
+    "./i18n/en.ts",
+    "../app/(frontend)/startups/page.tsx",
+    "../components/marketing/feature/feature-page.tsx",
+    "../components/marketing/pricing/pricing-closing.tsx",
+    "../components/marketing/pricing/pricing-setup.tsx",
+  ];
+  let found = 0;
+  for (const file of files) {
+    const text = readFileSync(new URL(file, import.meta.url), "utf8");
+    for (const match of text.matchAll(/(\d[\d,]*k?)\s+(?:free\s+)?spans (?:a|per) month/gi)) {
+      found++;
+      assert.ok(allowed.has(match[1]), `${file} says "${match[0]}", which is not a plan limit`);
+    }
+  }
+  assert.ok(found >= 5);
+});
+
+test("the pricing compare table agrees with the enforced daily cap, request rate and buffer", () => {
+  const text = readFileSync(new URL("./i18n/en.ts", import.meta.url), "utf8");
+  const fmt = (n: number) => n.toLocaleString("en-US");
+  assert.ok(text.includes(`["Spans per day", "${fmt(FREE_DAILY_SPAN_LIMIT)}"`));
+  assert.ok(text.includes(`["Requests per minute", "${ingestLimitPerMinute("free", 6_000)}", "6,000"`));
+  const buffer = `${Math.round(PAID_GRACE * 100)}% buffer`;
+  assert.ok(text.includes(`"${buffer}, then stops", "${buffer}, then stops"`));
+  assert.ok(text.includes(`Free stops saving new data at ${fmt(plans[0].spanLimit)} spans a month, or ${fmt(FREE_DAILY_SPAN_LIMIT)} in one day. Pro and Team get a ${buffer}`));
 });

@@ -10,7 +10,7 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
-Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph`, `openai-agents` and `claude-agent`), or install `openai` and the others yourself.
+Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `google-genai`, `langgraph`, `openai-agents`, `claude-agent`, and `login` for `uncoil login`), or install `openai` and the others yourself.
 
 ## Quickstart
 
@@ -273,8 +273,9 @@ Tool hooks record each tool call; each assistant turn is a model call with its t
 
 Wrap sync or async clients once. Supported: OpenAI chat completions and Responses `create` APIs,
 including streams; OpenAI `embeddings.create` as a retrieval step (token usage and the number of vectors, not the vectors); Anthropic messages `create`/`stream` and beta equivalents, including sync/async
-context managers, text streams and final messages. Close streams when stopping early. Raw response
-resources and unsupported convenience methods are passed through without instrumentation. A model call that stopped at its token limit (OpenAI `finish_reason="length"`, Anthropic `stop_reason="max_tokens"`) gets the tag `truncated`.
+context managers, text streams and final messages. Close streams when stopping early. Raw-response
+calls (`with_raw_response.create` for OpenAI chat, Responses and embeddings, and for Anthropic messages) are
+traced too, and you still get the raw response back. Other convenience methods are passed through without instrumentation. A model call that stopped at its token limit (OpenAI `finish_reason="length"`, Anthropic `stop_reason="max_tokens"`) gets the tag `truncated`.
 
 Calls inside `trace_agent`/`span` inherit their run/parent and custom client. Standalone calls receive
 an independent completed root. LangGraph callbacks preserve graph/node/tool/retriever/model parent IDs and
@@ -383,7 +384,7 @@ Set `UNCOIL_DEBUG=1` (or pass `debug=True`) to print one `Uncoil debug:` line to
 ## Sign in from the terminal
 
 ```bash
-pip install "uncoil[login]"
+pip install "uncoil-sdk[login]"
 uncoil login
 ```
 

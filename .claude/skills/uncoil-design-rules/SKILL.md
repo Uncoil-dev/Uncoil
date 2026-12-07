@@ -24,6 +24,19 @@ Read `docs/design-quality-bar.md` and `docs/dashboard-page-standard.md` too. The
 - Logo is the Dissolve pixel bar. Never redraw it.
 - Never name inspiration sites or brands in code, comments, branches, files, commits or PR text.
 
+## Sections (one cohesive pattern for every page)
+Why: the calm, readable product sites all do the same few things. Copy the habits, never their look or text.
+- **One doubt per section.** Order the page from cheapest doubt to costliest: what is it, who uses it, show me, how does it fit my stack, can I leave or own my data, is it safe, price, FAQ, go. No two sections answer the same thing.
+- **A section is about one screen.** 550-900px tall at 1440px wide. Heading (max ~8 words), one paragraph of 2-3 sentences (max ~35 words, 17-18px, full contrast, ~520px wide), one picture, one link. Bigger pictures need less text, never more.
+- **One heading size.** Every section heading is the same sans size (about 44px, 28px on phone). Only the hero and the closing line go bigger and use the pixel font. Headings can be questions in the buyer's own words.
+- **The picture is the proof.** Show the real product (trace, cause card, cost chart, alert) or a clearly labelled pixel scene made from the shared grid. The picture covers at least half the section. Never a decoration with no point.
+- **One frame for every picture:** 2px cream box, hard offset shadow, 0 radius, same padding. Layout may change section to section (side by side, tabs, grid of 3-4 cells, table, big number, copy-box); the frame, type and spacing never do.
+- **Yellow is a highlighter.** On one or two key words of a heading, on the one primary button, on the one thing to look at. Never a fill behind body text, never more than one yellow thing per screen.
+- **Hand-offs are quiet.** Same dark background top to bottom, about 120px of space between sections, a plain hard edge. The next heading answers the question the last picture raised. No dividers, ornaments or scenes between sections.
+- **Mono is for data.** Geist Mono only inside pictures, code and one small label at most per section. Body text is always sans.
+- **Calm motion.** One thing moves per screen. Sections fade in and rise a few pixels. Honour reduced motion.
+- **Self-test before a section ships:** can a stranger say its one point in five seconds? Is the picture bigger than the text? Is there only one yellow thing? Does it look like the section above it? If any answer is no, fix it first.
+
 ## Tools (vendored in the private notes repo; use if present)
 - `impeccable`: shape, critique, audit, polish. Its output is advice, not permission to grow scope.
 - `ui-ux-pro-max`: use for accessibility, spacing, type scale, chart and UX checks. Ignore its palettes and style picks; the brand colors above win.

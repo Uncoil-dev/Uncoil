@@ -80,6 +80,17 @@ describe("import command", () => {
   });
 });
 
+describe("rate limiting", () => {
+  it("stops sending after a 429 instead of hitting the key again", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "import-")), "export.json");
+    writeFileSync(path, JSON.stringify([row, { ...row, request_id: "req-2" }, { ...row, request_id: "req-3" }]));
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 429 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(runImport(path, { apiKey: "uncoil_sk_live_xxxxxxxxxxxx", host: "https://example.test" })).rejects.toThrow(/rate limiting/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("usage CSV import", () => {
   const csv = "timestamp,model,input_tokens,output_tokens,cost\n2026-12-01T10:00:00Z,gpt-4o,1200,300,0.0105\n2026-12-01T10:00:00Z,gpt-4o,1200,300,0.0105\n,,,,\nnot-a-date,claude-x,5,6,\n";
 

@@ -36,6 +36,7 @@ export type SpanPayload = {
 };
 
 const MAX_ID_LENGTH = 200;
+const MAX_METADATA_KEYS = 100;
 
 function isIsoString(value: string) {
   return !Number.isNaN(Date.parse(value));
@@ -134,6 +135,17 @@ export function validatePayload(body: Record<string, unknown>):
       JSON.stringify(body[key]);
     } catch {
       return { ok: false, error: `${key} is nested too deeply to store; flatten it or send it as a string` };
+    }
+  }
+
+  // Extra metadata keys are dropped (first keys kept) so an over-cap span is still stored; a marker records the trim.
+  if (body.metadata !== undefined) {
+    const entries = Object.entries(body.metadata as Record<string, unknown>);
+    if (entries.length > MAX_METADATA_KEYS) {
+      body.metadata = {
+        ...Object.fromEntries(entries.slice(0, MAX_METADATA_KEYS)),
+        "uncoil.metadata_truncated": entries.length - MAX_METADATA_KEYS,
+      };
     }
   }
 

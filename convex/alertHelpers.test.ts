@@ -179,7 +179,7 @@ test("metricSeries with a single point returns the current value instead of NaN 
   assert.deepEqual(metricSeries(runs, "failed_runs", 60, AT, undefined, 1), [1]);
 });
 
-test("metricAt handles window edges, future runs and unparseable times", () => {
+test("metricAt handles window edges, future runs and unparsable times", () => {
   const runs = [
     run({ status: "failed", startedAt: minutesAgo(60) }),
     run({ status: "failed", startedAt: minutesAgo(59) }),

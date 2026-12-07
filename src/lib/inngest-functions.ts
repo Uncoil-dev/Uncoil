@@ -10,6 +10,8 @@ import { runRetention } from "@/lib/retention-job";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
 import { renderNoTraceEmail, renderNoTraceFollowUpEmail } from "@/lib/email-templates";
 
+type EvaluationAlert = { projectId: string; runId: string; type: string; message: string; triggeredAt: string };
+
 /**
  * Milestone 2 activation pipeline:
  * write the span to Tinybird, then update Convex so onboarding can react.
@@ -36,12 +38,13 @@ export const processSpan = inngest.createFunction(
       });
     }
 
-    await step.run("online-evaluation", async () => {
+    const evaluation = await step.run("online-evaluation", async () => {
       const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
       const evaluationSecret = process.env.EVALUATION_INTERNAL_SECRET;
       if (!convexUrl || !evaluationSecret || !span.spanId) return { skipped: true };
       // Projects with no online evaluators are remembered for a minute, so most spans never call Convex here.
       if (noEvaluatorsCache.get(span.projectDocId)) return { skipped: true, reason: "no-evaluators" };
+      let alerts: EvaluationAlert[] = [];
       try {
         const response = await fetch(`${convexUrl.replace(/\/$/, "")}/evaluation/online`, {
           method: "POST",
@@ -59,9 +62,9 @@ export const processSpan = inngest.createFunction(
         });
         if (!response.ok) console.warn("Online evaluation returned", response.status);
         if (response.ok) {
-          const body = await response.json().catch(() => null) as { noEvaluators?: boolean; results?: Array<{ resultId?: string; evaluatorId?: string; scoreName?: string; value?: number | boolean | string; status?: string }>; alerts?: Array<{ projectId: string; runId: string; type: string; message: string; triggeredAt: string }> } | null;
+          const body = await response.json().catch(() => null) as { noEvaluators?: boolean; results?: Array<{ resultId?: string; evaluatorId?: string; scoreName?: string; value?: number | boolean | string; status?: string }>; alerts?: EvaluationAlert[] } | null;
           if (body?.noEvaluators) noEvaluatorsCache.set(span.projectDocId, true);
-          for (const alert of body?.alerts ?? []) await inngest.send({ name: "uncoil/alert.triggered", data: alert });
+          alerts = body?.alerts ?? [];
           const tinybird = await import("@/lib/tinybird");
           for (const result of body?.results ?? []) {
             if (!result.resultId || !result.evaluatorId || !result.scoreName || result.value === undefined) continue;
@@ -69,12 +72,20 @@ export const processSpan = inngest.createFunction(
             await tinybird.ingestEvaluationScore({ scoreId: result.resultId, projectId: span.projectDocId, traceId: span.runId, evaluatorId: result.evaluatorId, scoreName: result.scoreName, dataType, valueNumeric: typeof result.value === "number" ? result.value : 0, valueBoolean: typeof result.value === "boolean" ? result.value : false, valueCategorical: typeof result.value === "string" ? result.value : "", status: result.status ?? "passed", modelId: span.modelId ?? "", environment: span.environment ?? "", createdAt: new Date().toISOString() }).catch((error) => console.warn("Tinybird score ingest failed without blocking ingestion", error));
           }
         }
-        return { skipped: false, status: response.status };
+        return { skipped: false, status: response.status, alerts };
       } catch (error) {
         console.warn("Online evaluation failed without blocking ingestion", error);
-        return { skipped: false, error: error instanceof Error ? error.message : "Online evaluation failed" };
+        return { skipped: false, error: error instanceof Error ? error.message : "Online evaluation failed", alerts };
       }
     });
+
+    // Sending is its own step: if it fails, Inngest retries only the send and does not repeat the evaluation call.
+    const evaluationAlerts = "alerts" in evaluation ? evaluation.alerts ?? [] : [];
+    if (evaluationAlerts.length > 0) {
+      await step.run("send-evaluation-alerts", async () => {
+        for (const alert of evaluationAlerts) await inngest.send({ name: "uncoil/alert.triggered", data: alert });
+      });
+    }
 
     await step.run("check-thresholds", async () => {
       // The per-run cost limit used to be checked here with two Convex reads per span. Those reads ran

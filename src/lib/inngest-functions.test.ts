@@ -7,7 +7,12 @@ import test from "node:test";
 const stubs: Record<string, string> = {
   "convex/_generated/api": `export const api = { alerts: { create: "alerts.create" } };`,
   "@/lib/convex": `export const getConvexClient = () => ({});`,
-  "@/lib/inngest": `export const inngest = { createFunction: (config, handler) => ({ config, handler }), send: async () => {} };`,
+  "@/lib/inngest": `export const inngest = { createFunction: (config, handler) => ({ config, handler }), send: async (event) => {
+    const sends = (globalThis.__sends ??= { sent: [], failNext: false });
+    if (sends.failNext) { sends.failNext = false; throw new Error("inngest unavailable"); }
+    sends.sent.push(event);
+  } };`,
+  "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};`,
   "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
   "@/lib/span-pipeline": `
     const calls = (globalThis.__spanWrites ??= { rows: 0, runs: 0, sessions: 0, failRunOnce: false });
@@ -52,4 +57,28 @@ test("retrying a span after the Convex write failed does not store the ClickHous
   await processSpan.handler({ event, step: durableStep });
 
   assert.deepEqual({ rows: spanWrites.rows, runs: spanWrites.runs, sessions: spanWrites.sessions }, { rows: 1, runs: 1, sessions: 1 });
+});
+
+test("a failed alert send is retried without calling the evaluation endpoint again", async () => {
+  const sends = (globalThis as unknown as { __sends: { sent: unknown[]; failNext: boolean } }).__sends ??= { sent: [], failNext: false };
+  Object.assign(sends, { sent: [], failNext: true });
+  Object.assign(process.env, { NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" });
+  const alert = { projectId: "p1", runId: "run-4", type: "evaluation_failed", message: "Score too low", triggeredAt: "2026-01-01T00:00:00.000Z" };
+  let evaluationCalls = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => { evaluationCalls++; return Response.json({ alerts: [alert], results: [] }); }) as typeof fetch;
+  const memo = new Map<string, unknown>();
+  const durableStep = { run: async (id: string, fn: () => Promise<unknown>) => {
+    if (!memo.has(id)) memo.set(id, await fn());
+    return memo.get(id);
+  } };
+  const event = { data: { spanId: "s2", runId: "run-4", projectDocId: "p1", spanType: "llm_call", persisted: true } };
+  try {
+    await assert.rejects(processSpan.handler({ event, step: durableStep }), /inngest unavailable/);
+    await processSpan.handler({ event, step: durableStep });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(evaluationCalls, 1);
+  assert.equal(sends.sent.length, 1);
 });

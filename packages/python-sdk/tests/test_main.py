@@ -394,8 +394,8 @@ def test_readme_commands_match_the_cli():
     root = Path(__file__).resolve().parents[1]
     source = (root / "src" / "uncoil" / "__main__.py").read_text(encoding="utf-8")
     readme = (root / "README.md").read_text(encoding="utf-8")
-    commands = set(re.findall(r'args\[:1\] == \["([a-z]+)"\]', source)) | {"doctor"}
-    documented = set(re.findall(r"(?:`|^)uncoil ([a-z]+)\b", readme, re.M)) | set(re.findall(r"python -m uncoil ([a-z]+)\b", readme))
+    commands = set(re.findall(r'args\[:1\] == \["([a-z-]+)"\]', source)) | {"doctor"}
+    documented = set(re.findall(r"(?:`|^)uncoil ([a-z-]+)\b", readme, re.M)) | set(re.findall(r"python -m uncoil ([a-z-]+)\b", readme))
     assert len(commands) >= 7
     assert commands - documented == set()
     assert documented - commands == set()
@@ -428,3 +428,52 @@ def test_tail_without_any_key_raises_a_plain_message(monkeypatch):
     monkeypatch.setattr("uncoil.load_uncoil_env", lambda: None)
     with pytest.raises(RuntimeError, match="No API key"):
         tail.run_tail()
+
+@pytest.fixture
+def ingest_server():
+    """A local stand-in for ingest and whoami: records spans, answers with the status in `state`."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    state = {"status": 200, "spans": []}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            state["spans"].append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(state["status"])
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def do_GET(self):
+            body = json.dumps({"projectId": "p1"}).encode()
+            self.send_response(200 if self.path.startswith("/api/sdk/whoami") else 404)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    state["host"] = f"http://127.0.0.1:{server.server_port}"
+    yield state
+    server.shutdown()
+
+
+def test_test_trace_sends_a_three_step_run_and_prints_its_link(monkeypatch, capsys, ingest_server):
+    assert run_module(monkeypatch, "test-trace", "--json", "--key", "uncoil_sk_live_xxxxxxxxxxxx", "--host", ingest_server["host"]) == 0
+    import json
+    result = json.loads(capsys.readouterr().out)
+    spans = ingest_server["spans"]
+    assert [s["spanType"] for s in spans] == ["llm_call", "tool_call", "run_end"]
+    assert {s["runId"] for s in spans} == {result["runId"]}
+    assert result["url"] == f"{ingest_server['host']}/dashboard/p1/runs/{result['runId']}"
+
+
+def test_test_trace_explains_a_rejected_key_like_doctor(monkeypatch, capsys, ingest_server):
+    ingest_server["status"] = 401
+    assert run_module(monkeypatch, "test-trace", "--key", "uncoil_sk_live_xxxxxxxxxxxx", "--host", ingest_server["host"]) == 1
+    out = capsys.readouterr().out
+    assert "HTTP 401" in out and "Uncoil setup check" in out

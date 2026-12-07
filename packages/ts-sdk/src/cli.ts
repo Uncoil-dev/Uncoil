@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatReport, runDoctor, type DoctorOptions } from "./doctor";
 import { runTail } from "./tail";
+import { formatCheck, runCheck } from "./check-command";
+import type { CheckThresholds } from "./check";
 import { fetchTopics, formatTopics } from "./topics";
 import { formatStatus, runStatus } from "./status";
 import { detectProject, formatProject } from "./init/detect";
@@ -20,6 +22,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil test-trace [options]
        uncoil open [runId] [--print]
        uncoil tail [options]
+       uncoil check --release <tag> [limits] [options]
        uncoil import <file> --format gateway-json|usage-csv [options]
        uncoil --version
 
@@ -31,6 +34,7 @@ status  Show the project, key prefix and host in use, and whether the host accep
 test-trace  Send one small 3-step run (model call, tool call, final answer) and print its dashboard link.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
+check   Pass or fail a release against limits on fail rate, p95 latency and cost. Exit code 1 on fail, 2 on bad usage.
 import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
 
 init options:
@@ -59,6 +63,8 @@ topics and tail options:
   --host <url>      Custom host (default: UNCOIL_HOST)
   --json            Print the result as JSON
 
+check options: --release <tag> (or --since), --since <30m|2h|7d> (default 24h), --max-fail-rate <0-1>, --max-p95 <ms>, --max-avg-cost <usd>, --max-cost-per-run <usd>, --allow-empty (pass when no runs are found), plus --key, --region, --host and --json.
+
 import options: --format gateway-json or usage-csv (required), --dry-run, plus --key, --region, --host and --json.
 
 status and test-trace options: --key, --region, --host and --json, as for topics. The full key is never printed.
@@ -74,11 +80,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "tail" | "open" | "import" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "tail" | "check" | "open" | "import" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "tail" || first === "open" || first === "import") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "open" or "import".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "tail" || first === "check" || first === "open" || first === "import") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "check", "open" or "import".` };
   return { command: "doctor", args: argv };
 }
 
@@ -88,12 +94,42 @@ export function optionValue(args: string[], index: number): string | undefined {
   return next && !next.startsWith("--") ? next : undefined;
 }
 
+/** Reads the check command's own options; anything else is a usage error. */
+export function parseCheckArgs(args: string[]): { release?: string; sinceMinutes: number; thresholds: CheckThresholds } | { error: string } {
+  let release: string | undefined;
+  let sinceMinutes: number | undefined;
+  const thresholds: CheckThresholds = {};
+  const numbers: Record<string, [keyof CheckThresholds, number]> = { "--max-fail-rate": ["maxFailRate", 1], "--max-p95": ["maxP95Latency", Infinity], "--max-avg-cost": ["maxAvgCost", Infinity], "--max-cost-per-run": ["maxCostPerRun", Infinity] };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--json" || arg === "--key" || arg === "--region" || arg === "--host") { if (arg !== "--json") i++; continue; }
+    if (arg === "--allow-empty") { thresholds.passWhenNoRuns = true; continue; }
+    const value = args[++i];
+    if (value === undefined || value.startsWith("--")) return { error: `Missing value for ${arg}.` };
+    if (arg === "--release") release = value;
+    else if (arg === "--since") {
+      const match = /^(\d+)([mhd])$/.exec(value);
+      const minutes = match ? Number(match[1]) * { m: 1, h: 60, d: 1440 }[match[2] as "m" | "h" | "d"] : 0;
+      if (!minutes || minutes > 10080) return { error: "--since must look like 30m, 2h or 7d, and be at most 7d." };
+      sinceMinutes = minutes;
+    } else if (numbers[arg]) {
+      const [key, max] = numbers[arg];
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < 0 || n > max) return { error: `${arg} must be a number${max === 1 ? " from 0 to 1" : " of 0 or more"}.` };
+      (thresholds as Record<string, number>)[key] = n;
+    } else return { error: `Unknown option ${arg}.` };
+  }
+  if (!release && sinceMinutes === undefined) return { error: "Pass --release <tag> or --since <window>." };
+  return { release, sinceMinutes: sinceMinutes ?? 1440, thresholds };
+}
+
 async function main(argv: string[]) {
   const parsed = parseCommand(argv);
   if ("error" in parsed) { console.error(parsed.error); return 2; }
   const { command, args } = parsed;
   if (command === "version") { console.log(sdkVersion()); return 0; }
   const options: DoctorOptions & LoginOptions = {};
+  if (command === "check" && (args.includes("-h") || args.includes("--help"))) { console.log(HELP); return 0; }
   let json = false;
   let write = false;
   let newProject: string | undefined;
@@ -121,6 +157,7 @@ async function main(argv: string[]) {
     else if (arg === "--new" && command === "login") newProject = value();
     else if (arg === "--no-browser" && command === "login") options.browser = false;
     else if (arg === "--env-file" && command === "login") options.envFile = value();
+    else if (command === "check" && arg.startsWith("--") && !["--key", "--region", "--host", "--json"].includes(arg)) { if (arg !== "--allow-empty") i++; }
     else if (arg === "--print" && command === "open") print = true;
     else if (arg === "--format" && command === "import") format = value();
     else if (arg === "--dry-run" && command === "import") dryRun = true;
@@ -159,6 +196,15 @@ async function main(argv: string[]) {
       console.log(json ? JSON.stringify(summary) : formatImportSummary(summary));
       return summary.failed ? 1 : 0;
     } catch (error) { console.error((error as Error).message); return 1; }
+  }
+  if (command === "check") {
+    const parsedCheck = parseCheckArgs(args);
+    if ("error" in parsedCheck) { console.error(`${parsedCheck.error}\n\n${HELP}`); return 2; }
+    try {
+      const result = await runCheck({ ...options, ...parsedCheck });
+      console.log(json ? JSON.stringify(result, null, 2) : formatCheck(result));
+      return result.pass ? 0 : 1;
+    } catch (error) { console.error((error as Error).message); return 2; }
   }
   if (command === "topics") {
     try {

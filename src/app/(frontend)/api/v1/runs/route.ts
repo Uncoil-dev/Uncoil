@@ -37,11 +37,12 @@ export async function GET(request: Request) {
   const minCostUsd = numberParam(search.get("minCostUsd"));
   const minDurationMs = numberParam(search.get("minDurationMs"));
   const model = search.get("model")?.trim().slice(0, 200);
+  const release = search.get("release")?.trim().slice(0, 200);
   const cursorParam = search.get("cursor");
   const cursor = cursorParam === null ? undefined : decodeCursor(cursorParam);
   if (!(status in STATUSES) || limit === null || sinceMinutes === null || minCostUsd === null || minDurationMs === null || cursor === null) {
     return privateJson(
-      { error: "Invalid query. status: any|failed|succeeded, limit: 1-20, sinceMinutes: 1-10080, minCostUsd: number >= 0, minDurationMs: number >= 0, model: text, cursor: value from next_cursor." },
+      { error: "Invalid query. status: any|failed|succeeded, limit: 1-20, sinceMinutes: 1-10080, minCostUsd: number >= 0, minDurationMs: number >= 0, model: text, release: text, cursor: value from next_cursor." },
       { status: 400 },
     );
   }
@@ -54,7 +55,7 @@ export async function GET(request: Request) {
       fromMs,
       toMs,
       status: STATUSES[status as keyof typeof STATUSES],
-      facets: agentName || model ? { ...(agentName ? { traceName: [agentName] } : {}), ...(model ? { modelId: [model] } : {}) } : undefined,
+      facets: agentName || model || release ? { ...(agentName ? { traceName: [agentName] } : {}), ...(model ? { modelId: [model] } : {}), ...(release ? { release: [release] } : {}) } : undefined,
       minCostUsd,
       minLatencyMs: minDurationMs,
       sort: "startedAt",

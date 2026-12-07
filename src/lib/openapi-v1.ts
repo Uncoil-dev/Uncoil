@@ -22,6 +22,7 @@ export const openApiV1 = {
           { name: "minCostUsd", in: "query", schema: { type: "number", minimum: 0 } },
           { name: "minDurationMs", in: "query", schema: { type: "number", minimum: 0 } },
           { name: "model", in: "query", schema: { type: "string" } },
+          { name: "release", in: "query", description: "Only runs tagged with this release.", schema: { type: "string", maxLength: 200 } },
           { name: "cursor", in: "query", description: "The next_cursor value from the previous page.", schema: { type: "string" } },
         ],
         responses: {

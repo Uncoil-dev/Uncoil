@@ -312,7 +312,7 @@ client = uncoil.wrap_google_genai(genai.Client())   # reads GEMINI_API_KEY
 reply = client.models.generate_content(model="gemini-2.5-flash", contents="Hello")
 ```
 
-Copy-paste starters live in [`templates/`](./templates).
+Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/python-sdk/templates).
 
 ## Sampling, redaction and clearer errors
 

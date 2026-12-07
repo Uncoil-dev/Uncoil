@@ -297,10 +297,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The package metadata needs a recent build tool, so the wheel is built
+      # on a current Python and installed on the oldest supported one.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip wheel --no-deps -w "$RUNNER_TEMP/dist" "$GITHUB_WORKSPACE/packages/python-sdk"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.8"
-      - run: python -m pip install "$GITHUB_WORKSPACE/packages/python-sdk"
+      - run: python -m pip install "$RUNNER_TEMP"/dist/*.whl
         working-directory: ${{ runner.temp }}
       # Integration modules need their extras, so only the core is imported.
       - run: python -c "import uncoil, uncoil.doctor, uncoil.__main__"

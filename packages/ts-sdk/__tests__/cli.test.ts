@@ -26,7 +26,7 @@ describe("CLI command parsing", () => {
   });
 
   it("rejects an unknown command instead of treating it as an option", () => {
-    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "open" or "import".' });
+    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "open", "report" or "import".' });
   });
 
   it("runs doctor with no arguments or only options", () => {
@@ -132,5 +132,43 @@ describe("test-trace", () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain("HTTP 401");
     expect(result.message).toContain("Uncoil setup check");
+  });
+});
+
+describe("uncoil report", () => {
+  const run = { runId: "r1", name: "support-agent", status: "failed" as const, durationMs: 4200, spanCount: 6, totalCostUsd: 0.01234, firstError: "boom" };
+  const failure = { stepId: "s3", stepName: "search_orders", stepType: "tool", stepIndex: 2, errorType: "TimeoutError", errorMessage: "upstream timed out", parentChain: ["agent"] };
+  const link = "https://eu.cloud.uncoil.dev/dashboard/p1/runs/r1";
+
+  it("names the failed step, error, cost, duration and link without payloads", async () => {
+    const { formatReport } = await import("../src/report");
+    const md = formatReport(run, { ...failure, known_fix: "Raise the tool timeout." }, link);
+    expect(md).toContain("# Postmortem: support-agent");
+    expect(md).toContain(`[r1](${link})`);
+    expect(md).toContain("Step 3 (tool): `agent › search_orders`");
+    expect(md).toContain("TimeoutError\nupstream timed out");
+    expect(md).toContain("$0.0123");
+    expect(md).toContain("4.2s");
+    expect(md).toContain("## Known fix\n\nRaise the tool timeout.");
+    expect(md).not.toContain("input");
+  });
+
+  it("adds trimmed step input and output only with --include-io", async () => {
+    const { runReport } = await import("../src/report");
+    const spans = { spans: [{ spanId: "s3", errorType: "TimeoutError", input: "q".repeat(5000), output: "out" }] };
+    const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(String(url).includes("/spans") ? spans : { run, failure }), { status: 200 }));
+    const base = { runId: "r1", apiKey: "uncoil_sk_live_eu_xxxxxxxxxxxx", projectId: "p1", fetch: fetchMock as unknown as typeof fetch, env: {} };
+    expect(await runReport(base)).not.toContain("Failing step input");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const withIo = await runReport({ ...base, includeIo: true });
+    expect(withIo).toContain("## Failing step input");
+    expect(withIo).toContain("(trimmed)");
+    expect(withIo).not.toContain("q".repeat(2100));
+  });
+
+  it("parses the command and says when a run did not fail", async () => {
+    const { formatReport } = await import("../src/report");
+    expect(parseCommand(["report", "r1"])).toEqual({ command: "report", args: ["r1"] });
+    expect(formatReport({ ...run, status: "succeeded" }, null, link)).toContain("did not fail");
   });
 });

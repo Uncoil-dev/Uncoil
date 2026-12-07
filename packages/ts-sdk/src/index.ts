@@ -4,7 +4,7 @@ import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
-import { GuardStopError, SpendGuard, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
+import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
 export { GuardStopError, SAFE_GUARD, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
@@ -1008,7 +1008,14 @@ export interface StepOptions {
 let defaultClientInstance: UncoilClient | undefined;
 /** The shared client used when no client is passed and no trace is active, so setup warnings print once. */
 export function defaultClient() {
-  return (defaultClientInstance ??= new UncoilClient());
+  if (defaultClientInstance) return defaultClientInstance;
+  try {
+    return (defaultClientInstance = new UncoilClient());
+  } catch (error) {
+    // Bad environment settings (host, region, key region) must not crash the app that only called span(): print the problem once and record nothing.
+    console.warn(`Uncoil Warning: ${error instanceof Error ? error.message : String(error)} Nothing will be recorded.`);
+    return (defaultClientInstance = new UncoilClient({ enabled: false, region: "eu", host: UNCOIL_REGION_HOSTS.eu }));
+  }
 }
 
 /**
@@ -1106,17 +1113,18 @@ function startGuard(policy: GuardPolicy, runId: string, agent: string, rootSpanI
     ...(remote ? { remote: { ...(typeof remote === 'object' ? remote : {}), check: () => client.guardHalt(runId, agent) } } : {}),
     onStop: (receipt: GuardReceipt) => {
       client.ingest({
-        spanId: createId(), runId, parentSpanId: rootSpanId, spanType: 'error', toolName: 'guard_stop',
+        spanId: createId(), runId, parentSpanId: rootSpanId, spanType: receipt.dryRun ? 'tool' : 'error', toolName: 'guard_stop',
         // Saved state and error text are content, so they go in the output, which follows captureContent and redaction.
         output: { message: receipt.message, checkpoint: receipt.checkpoint, errors: receipt.trail.flatMap((e) => e.error ? [e.error] : []) },
         latencyMs: 0, costUsd: 0, createdAt: receipt.stoppedAt,
         metadata: {
-          reason: 'guard_stop', primitive: receipt.primitive,
+          reason: 'guard_stop', primitive: receipt.primitive, ...(receipt.dryRun ? { dry_run: true } : {}),
           // The message can quote error text, so it stays out of metadata, which captureContent does not strip.
           guardReceipt: { ...receipt, message: undefined, checkpoint: undefined, trail: receipt.trail.map(({ error: _error, ...entry }) => entry) },
         },
-        errorType: 'GuardStopError', errorMessage: receipt.message,
+        ...(receipt.dryRun ? {} : { errorType: 'GuardStopError', errorMessage: receipt.message }),
       });
+      if (receipt.dryRun) console.warn(`Uncoil Spend Guard dry run: would have stopped "${agent}" (${receipt.reason}). ${describeStop(receipt)}`);
       policy.onStop?.(receipt);
     },
   }, { runId, agent });

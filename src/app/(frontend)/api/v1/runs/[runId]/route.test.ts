@@ -59,6 +59,15 @@ describe("GET /api/v1/runs/[runId]", () => {
     expect(getSpansForRun).not.toHaveBeenCalled();
   });
 
+  it("still returns the run with failure null when the spans read fails", async () => {
+    getSpansForRun.mockRejectedValue(new Error("spans down"));
+    const response = await get();
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.run).toMatchObject({ runId: "run_1", status: "failed" });
+    expect(body.failure).toBeNull();
+  });
+
   it("returns 404 when the run is not in the key's project", async () => {
     getRunSummary.mockResolvedValue(null);
     expect((await get("run_other")).status).toBe(404);

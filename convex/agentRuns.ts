@@ -85,28 +85,38 @@ async function upsertRunSummary(
       environment: args.environment,
       release: args.release,
       recentSpanIds,
+      errorCount: isFailed ? 1 : undefined,
     });
     if (status === "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment);
     return { id, created: true };
   }
 
+  // A run's status follows its latest terminal span by time, so a retry that succeeds after an
+  // error completes the run, and spans that arrive out of order cannot undo a later outcome.
+  // Runs stored before errorCount existed count their earlier failure as one error.
+  const priorErrors = existing.errorCount ?? (existing.status === "failed" ? 1 : 0);
+  const errorCount = isFailed ? priorErrors + 1 : existing.errorCount;
+  const isLaterTerminal =
+    finishedAt !== undefined && (existing.finishedAt === undefined || finishedAt > existing.finishedAt);
   const nextStatus =
-    existing.status === "failed" ||
-    existing.status === "completed" ||
     existing.status === "cancelled"
       ? existing.status
-      : status;
+      : existing.status === "running" || isLaterTerminal
+        ? status
+        : existing.status;
 
   // Spans can be stored out of order, so the run's time range only ever widens.
   const isLater = args.createdAt >= (existing.lastSpanAt ?? "");
-  if (nextStatus === "failed" && existing.status !== "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment ?? existing.environment);
+  // Announce a failure once per run: only the first error that leaves the run failed.
+  if (nextStatus === "failed" && existing.status !== "failed" && priorErrors === 0) await announceFailure(ctx, args.projectId, args.runId, args.environment ?? existing.environment);
   await ctx.db.patch(existing._id, {
     status: nextStatus,
     spanCount: existing.spanCount + 1,
     totalCostUsd: existing.totalCostUsd + args.costUsd,
     startedAt: args.createdAt < existing.startedAt ? args.createdAt : existing.startedAt,
     lastSpanAt: isLater ? args.createdAt : existing.lastSpanAt,
-    finishedAt: finishedAt ?? existing.finishedAt,
+    finishedAt: isLaterTerminal ? finishedAt : existing.finishedAt,
+    errorCount,
     primaryModel: existing.primaryModel ?? args.modelId ?? undefined,
     sessionId: existing.sessionId || sessionId,
     environment: existing.environment ?? args.environment,

@@ -22,12 +22,10 @@ const BIG = "font-pixel normal-case leading-[0.82] tracking-[-0.08em]";
 const plainPrimary = primary("cream").replace("bg-[#f4d44d]", "bg-[#eceae3]");
 const arrow = <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />;
 
-/** The light patterned ground: a slightly darker off-white, a faint ruled grid and one hatched slab. */
+/** One price take: the shared paper ground shows through, so the section keeps no fill of its own. */
 function Ground({ n, label, children, id }: { n: string; label: string; children: React.ReactNode; id: string }) {
   return (
-    <section aria-labelledby={id} className="relative isolate overflow-hidden bg-[#e6e4dc] px-5 py-16 text-[#090909] md:px-10 md:py-24">
-      <div aria-hidden="true" className="absolute inset-0 -z-10 bg-[linear-gradient(rgba(9,9,9,0.045)_1px,transparent_1px),linear-gradient(90deg,rgba(9,9,9,0.045)_1px,transparent_1px)] bg-[size:24px_24px]" />
-      <div aria-hidden="true" className="absolute right-[8%] top-0 -z-10 h-[70%] w-[22%] bg-[repeating-linear-gradient(135deg,rgba(9,9,9,0.06)_0_1px,transparent_1px_7px)] [clip-path:polygon(0_0,100%_0,100%_100%,0_78%)]" />
+    <section aria-labelledby={id} className="px-5 py-16 text-[#090909] md:px-10 md:py-24">
       <div className={WRAP}>
         <Eyebrow n={n} on="cream">{label}</Eyebrow>
         {children}

@@ -1,9 +1,11 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
+import { useCalm } from "../use-calm";
 import { Corners, DASHES, EASE, NOTES, Pixels } from "./broke-simple";
 
 // Five different layouts for one section: which step of a failed run broke, and why.
@@ -50,8 +52,27 @@ function Demo({ on = "cream", className = "" }: { on?: "cream" | "ink"; classNam
   );
 }
 
+/** Where each note sits on the trace picture, in percent of the picture. */
+const SPOTS = [
+  { left: 0, top: 64.5, width: 53, height: 9 },
+  { left: 54.5, top: 38, width: 44, height: 24.5 },
+  { left: 54.5, top: 65, width: 44, height: 22 },
+];
+
 /** 1 · Night panel: one big dark panel holds the heading; the trace hangs out of its bottom edge. */
 function Night() {
+  const [on, setOn] = useState(0);
+  const [held, setHeld] = useState(false);
+  const calm = useCalm();
+
+  // The notes take turns; each one moves the yellow frame to its part of the trace.
+  useEffect(() => {
+    if (held || calm) return;
+    const t = setInterval(() => setOn((i) => (i + 1) % NOTES.length), 3200);
+    return () => clearInterval(t);
+  }, [held, calm]);
+
+  const spot = SPOTS[on];
   return (
     <section className="px-5 py-24 md:px-10 md:py-32">
       <div className="relative mx-auto w-full max-w-[1360px] bg-[#090909] px-6 pt-16 text-[#eceae3] md:px-16 md:pt-24">
@@ -64,18 +85,36 @@ function Night() {
             <Demo on="ink" className="mt-6" />
           </div>
         </div>
-        <motion.div {...rise(0.1)} className="relative mt-14 translate-y-16 md:mt-20">
-          <Image src={SRC} alt={ALT} width={2000} height={958} sizes="(min-width: 1360px) 1230px, 100vw" className="h-auto w-full border border-[#eceae3]/25 shadow-[10px_10px_0_0_#f4d44d]" />
+        <motion.div {...rise(0.1)} className="relative mt-14 translate-y-16 shadow-[10px_10px_0_0_#f4d44d] md:mt-20">
+          <div className="relative overflow-hidden border border-[#eceae3]/25">
+            <Image src={SRC} alt={ALT} width={2000} height={958} sizes="(min-width: 1360px) 1230px, 100vw" className="block h-auto w-full" />
+            <motion.span
+              aria-hidden="true"
+              initial={false}
+              animate={{ left: `${spot.left}%`, top: `${spot.top}%`, width: `${spot.width}%`, height: `${spot.height}%` }}
+              transition={{ duration: 0.6, ease: EASE }}
+              className="absolute border-2 border-[#f4d44d] shadow-[0_0_0_9999px_rgba(9,9,9,0.5)]"
+            />
+          </div>
         </motion.div>
       </div>
-      <ol className={`${WRAP} mt-32 grid gap-8 text-[#090909] md:grid-cols-3`}>
-        {NOTES.map((n) => (
-          <li key={n.title} className="grid grid-cols-[2.25rem_1fr] gap-x-3">
-            <Pixels icon={n.icon} />
-            <div>
-              <p className="font-medium">{n.title}</p>
-              <p className="mt-0.5 text-black/70">{n.text}</p>
-            </div>
+      <ol className={`${WRAP} mt-32 grid text-[#090909] md:grid-cols-3`} onMouseLeave={() => setHeld(false)}>
+        {NOTES.map((n, i) => (
+          <li key={n.title}>
+            <button
+              type="button"
+              aria-pressed={on === i}
+              onMouseEnter={() => { setOn(i); setHeld(true); }}
+              onFocus={() => { setOn(i); setHeld(true); }}
+              onClick={() => { setOn(i); setHeld(true); }}
+              className={`relative grid h-full w-full grid-cols-[2.25rem_1fr] gap-x-3 border-t-2 px-1 pb-2 pt-5 text-left transition-[opacity,border-color] duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] md:pr-8 ${on === i ? "border-[#090909]" : "border-[#090909]/15 opacity-50"}`}
+            >
+              <Pixels icon={n.icon} />
+              <span>
+                <span className="block text-lg font-medium">{n.title}</span>
+                <span className="mt-0.5 block text-black/70">{n.text}</span>
+              </span>
+            </button>
           </li>
         ))}
       </ol>

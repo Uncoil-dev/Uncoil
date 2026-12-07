@@ -239,9 +239,11 @@ export async function runImport(file: string, options: ImportOptions = {}): Prom
       else {
         summary.failed++;
         if (response.status === 401 || response.status === 403) throw new Error(`Uncoil rejected the API key (HTTP ${response.status}). Nothing more was sent.`);
+        // Every rejected request counts toward pausing the key, so stop instead of sending the rest of the file.
+        if (response.status === 429) throw new Error(`Uncoil is rate limiting this key (HTTP 429). Stopped after ${summary.sent} rows; wait a minute and run the import again.`);
       }
     } catch (error) {
-      if ((error as Error).message.startsWith("Uncoil rejected")) throw error;
+      if (/^Uncoil (rejected|is rate limiting)/.test((error as Error).message)) throw error;
       summary.failed++;
     }
   }

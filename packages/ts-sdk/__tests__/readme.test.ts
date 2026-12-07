@@ -26,4 +26,9 @@ describe("README examples", () => {
       expect(sdkImports(code), code.slice(0, 60)).toContain("UncoilClient");
     }
   });
+
+  it("mentions every runtime export", () => {
+    const missing = Object.keys(sdk).filter((name) => !new RegExp(`\\b${name}\\b`).test(readme));
+    expect(missing).toEqual([]);
+  });
 });

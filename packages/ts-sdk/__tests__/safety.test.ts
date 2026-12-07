@@ -296,6 +296,30 @@ describe("in-flight limit", () => {
   });
 });
 
+describe("in-flight limit", () => {
+  it("keeps memory bounded when 200,000 spans meet a host that never answers", async () => {
+    const release: Array<() => void> = [];
+    const calls = vi.fn(() => new Promise<Response>((resolve) => { release.push(() => resolve(new Response("{}", { status: 200 }))); }));
+    vi.stubGlobal("fetch", calls);
+    const seen: UncoilError[] = [];
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", onRejection);
+    global.gc?.();
+    const before = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 200_000; i++) await client.ingest({ spanType: "llm_call", runId: "r", input: "x" });
+    await flush();
+    process.off("unhandledRejection", onRejection);
+    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS);
+    expect(seen.filter((e) => e.code === "queue_full").length).toBeGreaterThan(0);
+    expect(rejections).toEqual([]);
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(150 * 1024 * 1024);
+    release.forEach((r) => r());
+    expect(await client.flush()).toBe(true);
+  }, 60_000);
+});
+
 describe("redaction", () => {
   it("masks emails, phone numbers and card numbers", () => {
     const redact = buildRedactor({ pii: true })!;
@@ -606,5 +630,26 @@ describe("UNCOIL_DISABLED", () => {
     process.env.UNCOIL_DISABLED = "maybe";
     await useEverything(new UncoilClient({ apiKey: KEY, projectId: "p" }));
     expect(sent.length).toBeGreaterThan(0);
+  });
+});
+
+describe("shared client with a bad setup", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it.each([
+    ["an invalid host", { UNCOIL_HOST: "not a url", UNCOIL_API_KEY: KEY }],
+    ["a key from the other region", { UNCOIL_REGION: "us", UNCOIL_API_KEY: KEY }],
+    ["an unknown region", { UNCOIL_REGION: "mars", UNCOIL_API_KEY: KEY }],
+  ])("keeps the app running and warns once for %s", async (_name, env) => {
+    vi.resetModules();
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockFetch();
+    const sdk = await import("../src/index");
+    expect(await sdk.span("a", () => 1)).toBe(1);
+    expect(await sdk.span("b", () => 2)).toBe(2);
+    await flush();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).not.toContain(KEY);
+    expect(sent).toEqual([]);
   });
 });

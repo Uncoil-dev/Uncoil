@@ -207,6 +207,10 @@ client.score(runId, "answer_quality", 0.92, { dataType: "numeric" });
 
 These helpers use the project API key, deduplicate when given a `dedupeKey`, and never throw into the agent process. A `NaN` or infinite number is not sent; it is reported once through `onError` as `bad_score_value`.
 
+## Overhead
+
+Recording a step adds about 0.02 ms on a laptop-class machine (10,000 steps, instant transport), and a dead network never blocks your code: sends happen in the background and are dropped when too many are waiting. A test keeps this under 0.2 ms per step.
+
 ## Prompt deployment
 
 Resolve a deployed prompt without shipping a new application build:
@@ -217,6 +221,24 @@ await client.ingest({ spanType: "llm_call", input: question, output, promptVersi
 ```
 
 Prompt responses are cached for 60 seconds by default. Pass `{ cacheTtlMs: 0, fallback }` for development or guaranteed-availability behavior.
+
+## Exports not covered above
+
+| Name | What it is |
+| --- | --- |
+| `SpendGuard`, `SAFE_GUARD` | The guard class behind `guard` options, and the ready-made safe preset. |
+| `fingerprint` | Stable hash of a call's name and arguments, used by the repeated-call rule. |
+| `UncoilError` | Error the SDK reports through `onError`; `code` and `hint` say how to fix it. |
+| `CostCeilingError` | Thrown when a per-run or daily cost ceiling stops a call. |
+| `UNCOIL_REGION_HOSTS` | Ingest host for each data region (`eu`, `us`). |
+| `currentTraceContext()`, `currentSpanId()` | Read the run and step in progress, for correlating logs. |
+| `defaultClient()`, `uninit()` | The shared client created by `init()`, and a way to turn it off again. |
+| `integrationPayload()` | Trim and clean a value the way built-in integrations do before sending. |
+| `buildRedactor()` | Build the `redact` clean-up function from `RedactionOptions`. |
+| `sampleBucket()` | The stable 0 to 1 number behind the per-run `sampleRate` decision. |
+| `Step` | The step handle passed to `step()` callbacks. |
+| `formatReport()`, `maskKey()` | Format a doctor report, and show an API key as a safe fragment. |
+| `MAX_PAYLOAD_CHARS`, `MAX_STACK_TRACE_CHARS`, `MAX_IN_FLIGHT_SPANS` | Size limits: payload text, stack traces, spans kept in flight per client. |
 
 ## License
 
@@ -429,6 +451,7 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 
 `npx @uncoil.dev/sdk status` shows which project, API key prefix (never the full key) and host this folder uses, and whether the host accepts the key and has received traces in the last 24 hours. It accepts `--key`, `--region`, `--host` and `--json`, and exits 1 when the key is missing or rejected or the host cannot be reached.
 `npx @uncoil.dev/sdk test-trace` sends one small 3-step run (a model call, a tool call and a final answer, tagged `uncoil-test-trace`) with your key and prints the link to it in your dashboard. If sending fails it prints the same diagnosis as `doctor`. It accepts `--key`, `--region`, `--host` and `--json`, exits 1 on failure, and counts as one trace on your plan.
+`npx @uncoil.dev/sdk runs` lists recent runs, newest first: date and time in UTC, status, duration, cost, run id and name, with the first error (trimmed) under a failed run. `--failed` keeps only failed runs, `--since 30m|24h|7d` sets the window (default 24h), `--limit` sets the count (1 to 20, default 20), and `--json` prints the runs as a JSON array. It also accepts `--key`, `--region` and `--host`, and uses `GET /api/v1/runs`.
 `npx @uncoil.dev/sdk tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 
 

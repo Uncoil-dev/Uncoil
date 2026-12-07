@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { GuardStopError, SpendGuard, resolveGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
 import { UncoilClient, span } from "../src/index";
@@ -358,5 +359,43 @@ describe("stop error fields", () => {
     const guard = new SpendGuard({ estimateCostUsd: () => { throw new Error("no price"); }, maxCostUsd: 1 });
     const error = errorOf(() => guard.beforeStep(llm));
     expect(error).toMatchObject({ reason: "check_failed", failedClosed: true });
+  });
+});
+
+interface ParityCase {
+  name: string; policy: GuardPolicy | "safe" | { killed?: string; estimateCostUsd?: number; [key: string]: unknown };
+  steps: string | Array<{ name: string; type: string; input?: unknown; output?: unknown; error?: string; costUsd?: number; inputTokens?: number; outputTokens?: number }>;
+  stopAt: number | null; primitive?: string; reason?: string; threshold?: number; observed?: number; scope?: string; failedClosed?: boolean; spent?: { tokens: number; steps: number };
+}
+const parity = JSON.parse(readFileSync(new URL("../../guard-parity.json", import.meta.url), "utf8")) as {
+  fingerprints: Array<{ value: unknown; hash?: string; same_as?: unknown }>; cases: ParityCase[];
+};
+
+describe("parity with the Python SDK (shared cases in packages/guard-parity.json)", () => {
+  it.each(parity.fingerprints)("fingerprints $value the same as Python", ({ value, hash, same_as }) => {
+    if (hash) expect(fingerprint(value)).toBe(hash);
+    if (same_as !== undefined) expect(fingerprint(value)).toBe(fingerprint(same_as));
+  });
+
+  it.each(parity.cases)("$name", (c) => {
+    const policy = resolveGuard(c.policy as GuardPolicy | "safe")!;
+    const { killed, estimateCostUsd, ...limits } = policy as GuardPolicy & { killed?: string; estimateCostUsd?: unknown };
+    const guard = new SpendGuard({ ...limits, ...(estimateCostUsd !== undefined ? { estimateCostUsd: () => estimateCostUsd as number } : {}) });
+    if (killed) guard.kill(killed);
+    const steps = c.steps === "repeat:101" ? Array.from({ length: 101 }, (_, i) => ({ name: "s", type: "tool", input: i, output: `r${i}` })) : c.steps as Exclude<ParityCase["steps"], string>;
+    let stoppedAt: number | null = null;
+    let receipt: GuardStopError["receipt"] | undefined;
+    for (const [i, s] of steps.entries()) {
+      const step: GuardStep = { name: s.name, type: s.type, input: s.input };
+      try {
+        const reserved = guard.beforeStep(step);
+        guard.afterStep(step, { costUsd: s.costUsd, inputTokens: s.inputTokens, outputTokens: s.outputTokens, output: s.output, error: s.error === undefined ? undefined : new Error(s.error) }, reserved);
+      } catch (error) { stoppedAt = i; receipt = (error as GuardStopError).receipt; break; }
+    }
+    expect(stoppedAt).toBe(c.stopAt);
+    if (c.stopAt === null) return;
+    expect(receipt).toMatchObject({ primitive: c.primitive, reason: c.reason, failedClosed: c.failedClosed ?? false });
+    for (const key of ["threshold", "observed", "scope"] as const) if (c[key] !== undefined) expect(receipt![key]).toBe(c[key]);
+    if (c.spent) expect(receipt!.spent).toMatchObject(c.spent);
   });
 });

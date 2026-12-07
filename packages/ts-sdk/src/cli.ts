@@ -10,6 +10,7 @@ import { detectProject, formatProject } from "./init/detect";
 import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
+import { runReport } from "./report";
 import { runTestTrace } from "./test-trace";
 import { formatImportSummary, runImport } from "./import";
 
@@ -22,6 +23,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil open [runId] [--print]
        uncoil runs [--failed] [--since 24h] [--limit 20] [options]
        uncoil tail [options]
+       uncoil report <runId> [--include-io] [options]
        uncoil import <file> --format gateway-json|usage-csv|otlp-json [options]
        uncoil --version
 
@@ -33,6 +35,7 @@ status  Show the project, key prefix and host in use, and whether the host accep
 test-trace  Send one small 3-step run (model call, tool call, final answer) and print its dashboard link.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
 runs    List recent runs, or only failed ones, with cost, duration and the first error.
+report  Print a Markdown postmortem of one run (failed step, error, cost, duration, link) to paste into an issue or PR. No payloads unless --include-io.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
 import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
 
@@ -64,6 +67,8 @@ topics and tail options:
   --host <url>      Custom host (default: UNCOIL_HOST)
   --json            Print the result as JSON
 
+report options: --include-io adds the failing step's input and output, each trimmed to 2 KB, plus --key, --region, --host.
+
 import options: --format gateway-json, usage-csv or otlp-json (required; otlp-json reads an OTLP/JSON traces export, protobuf files are not supported), --dry-run, plus --key, --region, --host and --json.
 
 status and test-trace options: --key, --region, --host and --json, as for topics. The full key is never printed.
@@ -79,11 +84,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "runs" | "tail" | "open" | "import" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "runs" | "tail" | "open" | "report" | "import" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "open" || first === "import") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "open" or "import".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "open" || first === "report" || first === "import") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "open", "report" or "import".` };
   return { command: "doctor", args: argv };
 }
 
@@ -106,6 +111,7 @@ async function main(argv: string[]) {
   let runId: string | undefined;
   let format: string | undefined;
   let dryRun = false;
+  let includeIo = false;
   let failed = false;
   let since: string | undefined;
   let limit: number | undefined;
@@ -132,6 +138,8 @@ async function main(argv: string[]) {
     else if (arg === "--print" && command === "open") print = true;
     else if (arg === "--format" && command === "import") format = value();
     else if (arg === "--dry-run" && command === "import") dryRun = true;
+    else if (arg === "--include-io" && command === "report") includeIo = true;
+    else if (command === "report" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (arg === "--failed" && command === "runs") failed = true;
@@ -156,6 +164,12 @@ async function main(argv: string[]) {
     loadUncoilEnv(process.cwd());
     console.log(runOpen({ ...options, runId, print }));
     return 0;
+  }
+  if (command === "report") {
+    if (!runId) { console.error(`Missing run id.\n\n${HELP}`); return 2; }
+    loadUncoilEnv(process.cwd());
+    try { console.log(await runReport({ ...options, runId, includeIo })); return 0; }
+    catch (error) { console.error((error as Error).message); return 1; }
   }
   if (command === "login") {
     const result = await runLogin({ ...options, newProject, json });

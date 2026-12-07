@@ -70,18 +70,18 @@ def test_failed_span_records_its_error_and_the_run_still_ends(run):
     assert by_type(recorder, "run_end") and processor.steps == {}
 
 
-def test_model_spans_count_toward_the_cost_cap_and_the_stop_reaches_the_caller():
+def test_model_spans_count_toward_the_cost_cap_and_the_run_ends_as_stopped():
+    # The Agents SDK logs processor errors instead of raising them, so the stop is raised when the guarded run ends.
     recorder = Recorder()
     processor = uncoil.openai_agents_processor(client=recorder, calculate_cost=lambda usage: 0.4)
     agents_tracing.set_trace_processors([processor])
-    started = 0
     try:
-        with uncoil.span("planner", type="agent", client=recorder, run_id="run-guard", root=True, guard=uncoil.GuardPolicy(max_cost_usd=1)):
-            with pytest.raises(uncoil.GuardStopError):
+        with pytest.raises(uncoil.GuardStopError):
+            with uncoil.span("planner", type="agent", client=recorder, run_id="run-guard", root=True, guard=uncoil.GuardPolicy(max_cost_usd=1)):
                 with agents_tracing.trace("support"):
                     for _ in range(5):
                         with agents_tracing.generation_span(input=[], output=[], model="m-1", usage={"input_tokens": 1, "output_tokens": 1}):
-                            started += 1
+                            pass
     finally:
         agents_tracing.set_trace_processors([])
-    assert started == 2
+    assert any(s.get("toolName") == "guard_stop" for s in recorder.sent)

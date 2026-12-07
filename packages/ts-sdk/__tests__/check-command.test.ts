@@ -12,8 +12,8 @@ describe("check command", () => {
   });
 
   it("reads thresholds and filters from the arguments", () => {
-    expect(parseCheckArgs(["--release", "v1", "--since", "2h", "--max-fail-rate", "0.1", "--max-p95", "5000", "--max-avg-cost", "0.05", "--max-cost-per-run", "1", "--allow-empty"])).toEqual({
-      release: "v1", sinceMinutes: 120, thresholds: { maxFailRate: 0.1, maxP95Latency: 5000, maxAvgCost: 0.05, maxCostPerRun: 1, passWhenNoRuns: true },
+    expect(parseCheckArgs(["--release", "v1", "--since", "2h", "--max-fail-rate", "0.1", "--max-p95", "5000", "--max-avg-cost", "0.05", "--max-cost-per-run", "1", "--allow-empty", "--allow-missing"])).toEqual({
+      release: "v1", sinceMinutes: 120, thresholds: { maxFailRate: 0.1, maxP95Latency: 5000, maxAvgCost: 0.05, maxCostPerRun: 1, passWhenNoRuns: true, allowMissing: true },
     });
   });
 
@@ -44,6 +44,15 @@ describe("check command", () => {
     const result = await runCheck({ apiKey: "uncoil_sk_live_xxxxxxxxxxxx", release: "v1", sinceMinutes: 60, thresholds: { maxFailRate: 0.5 } });
     expect(result.pass).toBe(true);
     expect(formatCheck(result)).toContain("PASS");
+  });
+
+  it("fails a latency limit when the runs carry no duration, and passes with allowMissing", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ runs: [apiRun({ durationMs: null })], next_cursor: null })));
+    const base = { apiKey: "uncoil_sk_live_xxxxxxxxxxxx", release: "v1", sinceMinutes: 60 };
+    const failed = await runCheck({ ...base, thresholds: { maxP95Latency: 100 } });
+    expect(failed.pass).toBe(false);
+    expect(formatCheck(failed)).toContain("no data");
+    expect((await runCheck({ ...base, thresholds: { maxP95Latency: 100, allowMissing: true } })).pass).toBe(true);
   });
 
   it("throws the server's message when the key is rejected", async () => {

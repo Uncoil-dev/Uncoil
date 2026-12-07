@@ -10,7 +10,7 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
-Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph`, `openai-agents` and `claude-agent`), or install `openai` and the others yourself.
+Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph`, `smolagents`, `claude-agent` and `openai-agents`), or install `openai` and the others yourself.
 
 ## Quickstart
 
@@ -255,6 +255,8 @@ with anthropic.messages.stream(model=MODEL, max_tokens=100,
 # Add a callback to a compiled LangGraph invocation.
 graph.invoke(inputs, config={"callbacks": [uncoil.langgraph_callback()]})
 
+# Trace a smolagents agent through its step callbacks (pip install 'uncoil-sdk[smolagents]').
+agent = ToolCallingAgent(tools=tools, model=model, step_callbacks=uncoil.smolagents_callback().step_callbacks)
 # Trace OpenAI Agents SDK runs: each trace becomes one run with agent, tool, handoff and model steps.
 from agents import add_trace_processor
 add_trace_processor(uncoil.openai_agents_processor())
@@ -278,7 +280,7 @@ resources and unsupported convenience methods are passed through without instrum
 
 Calls inside `trace_agent`/`span` inherit their run/parent and custom client. Standalone calls receive
 an independent completed root. LangGraph callbacks preserve graph/node/tool/retriever/model parent IDs and
-concurrent runs, and record retriever calls as retrieval steps with the query and returned documents. A LangGraph `interrupt()` ends the run as paused (`metadata.interrupted`), not failed. The OpenAI Agents processor (`pip install 'uncoil-sdk[openai-agents]'`) records agent, function-tool, handoff and model-call spans with token usage; model errors on a span are recorded as that step's error. Avoid using both framework model callbacks and a provider wrapper (or `uncoil.init()`) for the same call.
+concurrent runs, and record retriever calls as retrieval steps with the query and returned documents. A LangGraph `interrupt()` ends the run as paused (`metadata.interrupted`), not failed. The smolagents callback records one run per agent run, a model step for each action or planning step, and a tool step for each tool call; reaching the step limit ends the run as failed. Pass `step_callbacks` as the dict the callback provides, so planning steps and the final answer are seen too. The OpenAI Agents processor (`pip install 'uncoil-sdk[openai-agents]'`) records agent, function-tool, handoff and model-call spans with token usage; model errors on a span are recorded as that step's error. Avoid using both framework model callbacks and a provider wrapper (or `uncoil.init()`) for the same call.
 Provider packages remain optional; newer framework extras may require a newer Python than the core SDK.
 
 Options: `client=custom_client`, `name="my-agent"`, `capture_input=False`, `capture_output=False`.
@@ -338,6 +340,18 @@ If no API key is set, the client prints one warning and records nothing; decorat
 
 Spans that report an error are kept even when their run was not sampled (`keep_errors=False` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, pass `redact={"pii": False}`.
 
+## Runtime policy, helpers and errors
+
+Names the package exports beyond the client and decorators:
+
+- `uncoil.RuntimePolicy` sets limits for a call: `max_cost_per_run`, `max_cost_per_day`, `fallback_chain`, `max_attempts`, `backoff_ms` and `latency_budget_ms`. It only blocks calls when `enforcement_mode="enforce"`; the default `"observe"` just records.
+- `uncoil.CostCeilingExceeded` is raised when a cost limit stops a call (`ceiling`, `current_cost` in USD, and `daily`). `uncoil.LatencyBudgetExceeded` is raised when a call goes over its latency budget.
+- `uncoil.CancellationToken` is handed to your call function so it can stop early: check `token.is_cancelled` or call `token.check()` in long loops.
+- `uncoil.current_run_id()` and `uncoil.current_span_id()` return the ids of the run and step you are inside, for logs and feedback.
+- `uncoil.build_redactor(pii=True, patterns=None, fn=None)` builds the same clean-up the client applies to prompts and answers.
+- `uncoil.sample_bucket(run_id)` returns a stable number from 0 to 1 for a run id; a run is kept when it is below `sample_rate`.
+- `uncoil.load_uncoil_env()` copies `UNCOIL_*` lines from `.env.local` and `.env` into the environment. Values already set win.
+
 ## Turn tracing off
 
 Set `UNCOIL_DISABLED=1` (also `true`, `yes` or `on`, any case) in staging, unit tests or CI to make the client a no-op. Your code still runs, but nothing is sent to Uncoil and no warnings are printed, even without an API key. Any other value, or no value, leaves tracing on.
@@ -350,7 +364,7 @@ An explicit option wins over the environment variable, so `enabled=True` turns t
 
 ## Keep message content out
 
-Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status and the error type are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
+Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status, the error type and a safe error code (`metadata.errorCode`: an HTTP status such as `429`, or a short code such as `ECONNRESET`, never message text) are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
 ```python
 client = uncoil.UncoilClient(capture_content=False)  # overrides the environment variable

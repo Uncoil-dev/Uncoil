@@ -5,7 +5,8 @@ import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate } from "./format";
+
 
 import { MessageMarkdown } from "./message-markdown";
 import { detectRetries } from "@/lib/trace-retries";
@@ -449,6 +450,7 @@ function StepDetail({ span, drift, previousInput }: { span: Span; drift?: ArgKey
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = span.spanType === "error" || Boolean(span.errorType);
   const withheld = contentNotRecorded(span.metadata);
+  const schemas = toolSchemaEstimate(span.input);
   const finish = finishReason(span.metadata);
   const tps = tokensPerSecond(span.outputTokens, span.latencyMs);
   const usage = contextUsage(span.modelId, span.inputTokens);
@@ -456,6 +458,7 @@ function StepDetail({ span, drift, previousInput }: { span: Span; drift?: ArgKey
   const attributes: Array<[string, string]> = [
     ["Type", span.spanType], ["Started", formatTime(span.createdAt)], ["Latency", formatDuration(span.latencyMs)],
     ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Finish reason", finish?.reason ?? ""], ["Tool", span.toolName ?? ""],
+    ["Tool definitions", schemas ? `~${schemas.tokens.toLocaleString("en-US")} tokens (${schemas.count} ${schemas.count === 1 ? "tool" : "tools"}, estimated)` : ""],
     ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
     ["Cost", Number(span.costUsd) ? formatCost(Number(span.costUsd)) : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],

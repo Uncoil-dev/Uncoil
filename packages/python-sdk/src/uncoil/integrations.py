@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from . import _client, _current_trace, current_run_id, current_span_id, _payload
 from .guard import GuardStep, _current as _current_guard
+from .privacy import with_error_code
 
 
 def _dict(value):
@@ -113,10 +114,10 @@ class Observation:
             self.finish(error=RuntimeError(message or (event["message"] if isinstance(event.get("message"), str) else None) or "Provider stream failed"))
         return text
 
-    def finish(self, output=None, error=None, cancelled=False):
+    def finish(self, output=None, error=None, cancelled=False, ended_at=None):
         if self.ended: return
         self.ended = True
-        self.data["latencyMs"] = int((time.time() - self.started) * 1000)
+        self.data["latencyMs"] = int(((ended_at or time.time()) - self.started) * 1000)
         streamed = [dict(message=dict(role="assistant", content=self.text or None, tool_calls=[self.tool_calls[key] for key in sorted(self.tool_calls)]))] if self.tool_calls else self.text
         self.data["output"] = "[not captured]" if self.options.get("capture_output") is False else output if output is not None else self.calls if self.calls is not None else streamed
         self.data["metadata"]["cancelled"] = cancelled
@@ -126,6 +127,8 @@ class Observation:
         if error is not None or cancelled:
             self.data["errorType"] = "AbortError" if cancelled else error.__class__.__name__
             self.data["errorMessage"] = _payload("Stream cancelled before completion" if cancelled else str(error) or error.__class__.__name__)
+            if error is not None:
+                self.data["metadata"] = with_error_code(self.data["metadata"], error)
         if self.guard:
             self.guard.after_step(self.guard_step, dict(cost_usd=self.data.get("costUsd"), input_tokens=self.data.get("inputTokens"), output_tokens=self.data.get("outputTokens"),
                                                          output=self.data["output"], error=error if error is not None else RuntimeError("cancelled") if cancelled else None), self.reserved)
@@ -135,6 +138,7 @@ class Observation:
         if self.implicit:
             root = dict(self.data, spanId=self.root_id, spanType="error" if error is not None or cancelled else "run_end", toolName=self.options.get("name") or self.data["metadata"]["provider"], parentSpanId=None, costUsd=0, inputTokens=0, outputTokens=0)
             root["metadata"] = dict(provider=self.data["metadata"]["provider"], implicitRoot=True)
+            if "errorCode" in self.data["metadata"]: root["metadata"]["errorCode"] = self.data["metadata"]["errorCode"]
             try: self.client.ingest(**root)
             except Exception: pass
 

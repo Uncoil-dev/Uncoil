@@ -36,7 +36,7 @@ except ImportError:
 
 import requests as _requests_fallback
 
-from .privacy import resolve_capture_content, resolve_enabled, strip_feedback_content, strip_span_content
+from .privacy import resolve_capture_content, resolve_enabled, strip_feedback_content, strip_span_content, with_error_code
 
 
 
@@ -1184,6 +1184,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         if error is not None:
             payload["errorType"] = error.__class__.__name__
             payload["errorMessage"] = _payload(str(error))
+            payload["metadata"] = with_error_code(payload["metadata"], error)
             if root:
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)
             else:
@@ -1399,6 +1400,10 @@ def langgraph_callback(**options: Any) -> Any:
     """Create a LangGraph callback; install uncoil-sdk[langgraph] first."""
     from .langgraph import UncoilCallbackHandler
     return UncoilCallbackHandler(**options)
+def smolagents_callback(**options: Any) -> Any:
+    """Create a smolagents step callback; install uncoil-sdk[smolagents] first."""
+    from .smolagents import UncoilStepCallback
+    return UncoilStepCallback(**options)
 
 def claude_agent_tracer(**options: Any) -> Any:
     """Create a Claude Agent SDK tracer; install uncoil-sdk[claude-agent] first."""

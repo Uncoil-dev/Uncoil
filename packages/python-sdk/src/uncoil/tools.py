@@ -20,12 +20,22 @@ def _mcp_error(value: Any) -> Optional[Exception]:
 
 def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
     from . import _client, _payload  # imported late: this module is loaded from the package itself
+    from .guard import GuardStep, current_guard
 
-    def record(args, kwargs, output, started, error=None):
+    def describe(args, kwargs):
+        return {"args": list(args), "kwargs": kwargs} if kwargs or len(args) != 1 else args[0]
+
+    def check(args, kwargs):
+        """Ask the run's guard before the tool runs; a stop raises and the tool never starts."""
+        guard = current_guard()
+        step = GuardStep(name, "tool", describe(args, kwargs))
+        return (guard, step, guard.before_step(step)) if guard else (None, step, 0)
+
+    def record(args, kwargs, output, started, error=None, guarded=(None, None, 0)):
         data = {
             "spanType": "tool_call",
             "toolName": name,
-            "input": {"args": list(args), "kwargs": kwargs} if kwargs or len(args) != 1 else args[0],
+            "input": describe(args, kwargs),
             "output": output,
             "latencyMs": int((time.time() - started) * 1000),
         }
@@ -34,6 +44,9 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
         if error is not None:
             data["errorType"] = type(error).__name__
             data["errorMessage"] = _payload(str(error))
+        guard, step, reserved = guarded
+        if guard:
+            guard.after_step(step, {"output": output, "error": error}, reserved)
         try:
             _client(client).ingest(**data)
         except Exception:
@@ -42,24 +55,26 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
     if inspect.iscoroutinefunction(fn):
         @functools.wraps(fn)
         async def async_wrapper(*args, **kwargs):
+            guarded = check(args, kwargs)
             started = time.time()
             try:
                 result = await fn(*args, **kwargs)
             except (Exception, asyncio.CancelledError) as error:
                 # A tool cut off by a timeout or a cancelled task raises CancelledError, which is not an Exception.
-                record(args, kwargs, None, started, error)
+                record(args, kwargs, None, started, error, guarded)
                 raise
-            record(args, kwargs, result, started)
+            record(args, kwargs, result, started, guarded=guarded)
             return result
         return async_wrapper
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
+        guarded = check(args, kwargs)
         started = time.time()
         try:
             result = fn(*args, **kwargs)
         except Exception as error:
-            record(args, kwargs, None, started, error)
+            record(args, kwargs, None, started, error, guarded)
             raise
         if inspect.isawaitable(result):
             # A callable object with an async __call__ looks synchronous but returns a coroutine: record once it is awaited.
@@ -67,12 +82,12 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
                 try:
                     value = await result
                 except Exception as error:
-                    record(args, kwargs, None, started, error)
+                    record(args, kwargs, None, started, error, guarded)
                     raise
-                record(args, kwargs, value, started)
+                record(args, kwargs, value, started, guarded=guarded)
                 return value
             return finish()
-        record(args, kwargs, result, started)
+        record(args, kwargs, result, started, guarded=guarded)
         return result
     return wrapper
 

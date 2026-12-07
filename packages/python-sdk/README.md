@@ -128,6 +128,46 @@ except uncoil.StepLimitError:
     pass
 ```
 
+### Spend Guard: cost cap, loop stop, kill switch
+
+Pass `guard` to `trace_agent` (or `span(..., root=True, guard=...)`) and every step, wrapped model call and
+wrapped tool call in the run is checked in your code *before* it runs. The model never decides whether to stop.
+
+- **Cost cap:** `max_cost_usd`, `max_tokens`, `max_steps` and `max_duration_ms`. Before each step the guard
+  reserves the cost of the most expensive model call so far (or your `estimate_cost_usd`), so one more turn
+  cannot carry the run past the cap. Dollar costs come from `calculate_cost` on the wrappers or `step.set(cost_usd=...)`.
+- **Loop stop:** trips when the same action keeps giving the same result (three times by default), when the
+  run cycles through the same two to four steps, or when it keeps hitting the same error. Ids, timestamps and
+  long numbers are ignored when comparing, so near-identical calls count as repeats.
+- **Kill switch:** `kill_run(run_id)`, `kill_agent(name)` or `kill_all()` stop runs at once; a killed agent
+  refuses new runs until you call `resume_agent(name)` or `resume_all()`. A step already running cannot be
+  interrupted, so watch `current_guard().stopped_event` in long calls; the run ends as stopped when the step returns.
+- **Remote kill switch:** add `remote_kill_switch=True` to obey the kill switch on your Uncoil project. Flip it
+  for one run, one agent or the whole project with `POST /api/guard/halts` (body `{"scope": "agent",
+  "target": "planner", "reason": "..."}`, your API key as the bearer token) and clear it with `DELETE` on the
+  same address. Guarded runs check before they start and every 2 seconds (`refresh_ms`). If the switch cannot
+  be reached for 10 seconds (`max_stale_ms`), or at the start of a run, the run stops. Trouble sending traces
+  never stops a run. The check at the start of a run is a blocking request, also in async code.
+
+If a check itself fails, the run stops (fail closed). A stopped run raises `GuardStopError`; its `receipt`
+says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last state
+you saved with `current_guard().checkpoint(state)`. The same receipt is added to the trace as a `guard_stop` step.
+
+```python
+import uncoil
+from uncoil import GuardPolicy, GuardStopError
+
+@uncoil.trace_agent(name="planner", guard=GuardPolicy(
+    max_cost_usd=2, max_duration_ms=10 * 60_000, loop={"max_repeats": 3}, remote_kill_switch=True))
+def run_planner(task): ...
+
+try:
+    run_planner(task)
+except GuardStopError as stop:
+    print(stop.receipt["primitive"], stop.receipt["message"])
+# From anywhere in the same process: uncoil.kill_agent("planner")
+```
+
 ## Features
 
 - **@trace_agent Decorator:** Automatically captures run lifecycle and errors.
@@ -137,6 +177,17 @@ except uncoil.StepLimitError:
 - **Session context:** Attach `session_id`, `end_user_id`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each. Pass `metadata` to the client (for example `metadata={"service": "checkout", "customer_tier": "pro"}`) to add the same keys to every span; metadata on a span wins for the same key.
 - **Environment default:** When `environment` is not set, spans use `UNCOIL_ENVIRONMENT`.
 - **Automatic release:** When `release` is not set, the client uses `UNCOIL_RELEASE`, then the commit variable of the deploy platform (Vercel, Railway, Render, Netlify, Cloudflare Pages, GitHub Actions, GitLab CI), then the short commit of the local git checkout. The local lookup runs once, times out quickly and is skipped when git is missing.
+
+### Parity with the TypeScript SDK
+
+| Feature | Python | TypeScript |
+| --- | --- | --- |
+| Init options (`api_key`, `host`, `region`, `release`, `environment`, `tags`, `sample_rate`, `redact`, `on_error`, `capture_content`, `enabled`) | yes | yes |
+| Default `metadata` on every span | `metadata=` | `metadata` |
+| Spend Guard and kill switch | yes | yes |
+| Flush on exit, with an opt-out | `flush_on_exit=False` | `flushOnExit: false` |
+| Automatic release tag | yes | yes |
+| Per-span debug printing (`UNCOIL_DEBUG`) | not yet | `debug` |
 
 ## Feedback and evaluation scores
 
@@ -299,7 +350,7 @@ The variable is read when the client is created. Spans sent this way carry `cont
 
 ## Sending spans in the background
 
-Spans are queued and sent from a background thread, so tracing never waits on the network. Spans still queued when the program exits get up to two seconds to send. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
+Spans are queued and sent from a background thread, so tracing never waits on the network. Spans still queued when the program exits get up to two seconds to send; pass `flush_on_exit=False` to the client to skip that and manage it with `flush()` yourself. In short scripts, serverless handlers or workers that are frozen between requests, call `flush()` before returning:
 
 ```python
 uncoil.flush()  # waits up to 10 seconds by default for every client; client.flush() waits for one. Returns False if spans were still waiting.

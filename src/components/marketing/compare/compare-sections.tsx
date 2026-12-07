@@ -58,7 +58,7 @@ export function Checks() {
         <div>
           <Eyebrow on="cream">The four checks</Eyebrow>
           <h2 id="checks" className={`mt-6 ${H2}`}>What Uncoil covers.</h2>
-          <p className={`mt-6 max-w-md opacity-75 ${BODY}`}>Teams compare on these four. Uncoil is a managed product, not open source: its SDKs and docs are public.</p>
+          <p className={`mt-6 max-w-md opacity-75 ${BODY}`}>Teams compare on these four. Uncoil is open source under the MIT license: use the managed cloud or host it yourself.</p>
         </div>
         <dl className={`bg-[#eceae3] ${inkBox}`}>
           {CHECKS.map(([k, v], i) => (

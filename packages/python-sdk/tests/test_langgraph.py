@@ -267,3 +267,13 @@ def test_model_calls_count_toward_the_step_limit_and_the_stop_reaches_the_caller
                 started += 1
                 handler.on_llm_end({"generations": [[{"text": "ok"}]]}, run_id=run_id)
     assert started == 2
+
+
+def test_ordinary_handler_errors_are_logged_not_raised_inside_a_guarded_run(module, capsys):
+    recorder = Recorder()
+    handler = module.UncoilCallbackHandler(client=recorder)
+    with uncoil.span("planner", type="agent", client=recorder, run_id="run-guard-errors", root=True, guard=uncoil.GuardPolicy(max_steps=5, loop=False)):
+        run_id = uuid.uuid4()
+        handler.on_llm_start({}, ["hi"], run_id=run_id, invocation_params={"model": "m"})
+        handler.on_llm_end({"generations": ["malformed"]}, run_id=run_id)
+    assert "on_llm_end failed" in capsys.readouterr().out

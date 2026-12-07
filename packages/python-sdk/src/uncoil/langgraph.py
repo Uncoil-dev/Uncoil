@@ -5,7 +5,7 @@ try:
 except ImportError as error:
     raise ImportError("Install uncoil-sdk[langgraph] to use LangGraph tracing") from error
 from .integrations import Observation, _dict
-from .guard import _current as _current_guard
+from .guard import GuardStopError, _current as _current_guard
 from . import current_run_id, current_span_id
 
 
@@ -17,9 +17,25 @@ class UncoilCallbackHandler(BaseCallbackHandler):
         # LangChain swallows handler errors unless this is set; inside a guarded run a stop must reach the caller.
         return _current_guard.get() is not None
     def __init__(self, **options):
+        # raise_error makes LangChain re-raise every handler error, so only guard stops may escape; any other error
+        # is printed and dropped so a tracing bug never breaks the user's graph.
+        for name in dir(type(self)):
+            method = getattr(self, name)
+            if name.startswith("on_") and callable(method):
+                setattr(self, name, self._only_guard_stops(name, method))
         self.options = options
         self.runs = {}
         self.lock = threading.RLock()
+    @staticmethod
+    def _only_guard_stops(name, method):
+        def call(*args, **kwargs):
+            try:
+                return method(*args, **kwargs)
+            except GuardStopError:
+                raise
+            except Exception as error:
+                print(f"Uncoil Warning: {name} failed: {error}")
+        return call
     def _start(self, kind, name, inputs, run_id, parent_run_id=None, model=""):
         with self.lock:
             if not self.enabled or run_id in self.runs: return

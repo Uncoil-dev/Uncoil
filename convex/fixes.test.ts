@@ -3,6 +3,7 @@ import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
+import { MAX_PER_FINGERPRINT, MAX_PER_PROJECT } from "./fixes";
 const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
@@ -36,4 +37,25 @@ test("empty and oversized input is rejected", async () => {
   const t = await setup();
   await expect(t.mutation(api.fixes.add, { apiKeyHash: "mine", fingerprint: "abc", note: "   " })).rejects.toThrow("note is required");
   await expect(t.mutation(api.fixes.add, { apiKeyHash: "mine", fingerprint: "abc", note: "x".repeat(501) })).rejects.toThrow("too long");
+});
+
+test("a fingerprint keeps only its newest notes and a full project refuses more", async () => {
+  const t = await setup();
+  for (let i = 0; i < MAX_PER_FINGERPRINT + 3; i++) {
+    await t.mutation(api.fixes.add, { apiKeyHash: "mine", fingerprint: "abc", note: `note ${i}` });
+  }
+  const rows = await t.run((ctx) => ctx.db.query("fixes").collect());
+  expect(rows).toHaveLength(MAX_PER_FINGERPRINT);
+  expect(rows.some((r) => r.note === "note 0")).toBe(false);
+  expect(rows.some((r) => r.note === `note ${MAX_PER_FINGERPRINT + 2}`)).toBe(true);
+
+  const project = await t.run((ctx) => ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", "mine")).unique());
+  await t.run(async (ctx) => {
+    for (let i = 0; i < MAX_PER_PROJECT - MAX_PER_FINGERPRINT; i++) {
+      await ctx.db.insert("fixes", { projectId: project!._id, fingerprint: `fp${i}`, note: "n", createdAt: 1 });
+    }
+  });
+  await expect(t.mutation(api.fixes.add, { apiKeyHash: "mine", fingerprint: "new", note: "x" })).rejects.toThrow("limit");
+  // Another fingerprint's notes are untouched, and a full fingerprint can still rotate.
+  await expect(t.mutation(api.fixes.add, { apiKeyHash: "mine", fingerprint: "abc", note: "rotate" })).resolves.toBeTruthy();
 });

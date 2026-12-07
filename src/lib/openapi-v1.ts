@@ -143,7 +143,7 @@ export const openApiV1 = {
         type: "object",
         properties: { id: { type: "string" }, fingerprint: { type: "string" }, note: { type: "string" }, runId: { type: ["string", "null"] }, release: { type: ["string", "null"] }, createdAt: { type: "string" } },
         required: ["id", "fingerprint", "note", "runId", "release", "createdAt"],
-        },
+      },
       Failure: {
         type: "object",
         description: "The first failing step of a run, with its error message trimmed to 500 characters and redacted. No payload bodies.",

@@ -1,32 +1,31 @@
 import type { CSSProperties, ReactNode } from "react";
 
-// The page ground below the hero: a slightly darker cream with a faint drafting grid and a few
-// soft hatched shapes behind the sections. Colours stay in the cream and ink family.
+// The page ground below the hero: a slightly darker cream with a faint drafting grid, two column
+// guides on the edges of the text column and a few hatched shapes that fade out at their edges.
+// Colours stay in the cream and ink family.
 
-/** Fine 8px grid with a stronger line every 40px, drawn in ink at very low strength. */
+/** A 12px grid with a stronger line every 96px, in ink at very low strength. */
 const GRID: CSSProperties = {
-  backgroundColor: "#e6e4dc",
+  backgroundColor: "#e7e5dd",
   backgroundImage: [
-    "linear-gradient(rgba(9,9,9,0.045) 1px, transparent 1px)",
-    "linear-gradient(90deg, rgba(9,9,9,0.045) 1px, transparent 1px)",
-    "linear-gradient(rgba(9,9,9,0.022) 1px, transparent 1px)",
-    "linear-gradient(90deg, rgba(9,9,9,0.022) 1px, transparent 1px)",
+    "linear-gradient(rgba(9,9,9,0.042) 1px, transparent 1px)",
+    "linear-gradient(90deg, rgba(9,9,9,0.042) 1px, transparent 1px)",
+    "linear-gradient(rgba(9,9,9,0.018) 1px, transparent 1px)",
+    "linear-gradient(90deg, rgba(9,9,9,0.018) 1px, transparent 1px)",
   ].join(","),
-  backgroundSize: "40px 40px, 40px 40px, 8px 8px, 8px 8px",
+  backgroundSize: "96px 96px, 96px 96px, 12px 12px, 12px 12px",
+  backgroundPosition: "center top",
 };
 
-const HATCH = "repeating-linear-gradient(135deg, rgba(9,9,9,0.075) 0 1px, transparent 1px 7px)";
+const HATCH = "repeating-linear-gradient(135deg, rgba(9,9,9,0.06) 0 1px, transparent 1px 6px)";
+const FADE = "linear-gradient(180deg, transparent, #000 22%, #000 70%, transparent)";
 
-/** Hatched shapes, placed down the page in percent of its height; each one leans a little differently. */
+/** Hatched shapes, placed down the page in percent of its height. */
 const SHAPES: readonly { top: string; left: string; w: string; h: string; clip: string }[] = [
-  { top: "2%", left: "8%", w: "26vw", h: "34rem", clip: "polygon(0 0, 100% 0, 100% 62%, 58% 100%, 0 100%)" },
-  { top: "9%", left: "71%", w: "14vw", h: "40rem", clip: "polygon(0 0, 100% 0, 100% 100%, 0 78%)" },
-  { top: "24%", left: "-4%", w: "18vw", h: "30rem", clip: "polygon(0 18%, 100% 0, 100% 100%, 0 100%)" },
-  { top: "33%", left: "58%", w: "30vw", h: "26rem", clip: "polygon(22% 0, 100% 0, 100% 100%, 0 100%, 0 40%)" },
-  { top: "48%", left: "20%", w: "16vw", h: "38rem", clip: "polygon(0 0, 100% 12%, 100% 100%, 0 88%)" },
-  { top: "60%", left: "78%", w: "22vw", h: "32rem", clip: "polygon(0 0, 100% 0, 100% 100%, 40% 100%, 0 70%)" },
-  { top: "72%", left: "2%", w: "24vw", h: "30rem", clip: "polygon(0 0, 70% 0, 100% 30%, 100% 100%, 0 100%)" },
-  { top: "86%", left: "52%", w: "18vw", h: "28rem", clip: "polygon(0 20%, 100% 0, 100% 100%, 0 100%)" },
+  { top: "3%", left: "62%", w: "22vw", h: "34rem", clip: "polygon(0 0, 100% 0, 100% 100%, 0 74%)" },
+  { top: "27%", left: "-3%", w: "17vw", h: "30rem", clip: "polygon(0 14%, 100% 0, 100% 100%, 0 100%)" },
+  { top: "54%", left: "74%", w: "19vw", h: "32rem", clip: "polygon(0 0, 100% 0, 100% 100%, 36% 100%, 0 66%)" },
+  { top: "80%", left: "10%", w: "21vw", h: "28rem", clip: "polygon(0 0, 72% 0, 100% 26%, 100% 100%, 0 100%)" },
 ];
 
 /**
@@ -38,8 +37,10 @@ export function PaperGround({ children, className = "" }: { children: ReactNode;
     <div className={`relative isolate overflow-x-clip text-[#090909] ${className}`} style={GRID}>
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 hidden md:block">
         {SHAPES.map((s, i) => (
-          <span key={i} className="absolute" style={{ top: s.top, left: s.left, width: s.w, height: s.h, clipPath: s.clip, backgroundImage: HATCH }} />
+          <span key={i} className="absolute" style={{ top: s.top, left: s.left, width: s.w, height: s.h, clipPath: s.clip, backgroundImage: HATCH, maskImage: FADE, WebkitMaskImage: FADE }} />
         ))}
+        <span className="absolute inset-y-0 left-1/2 w-full max-w-[calc(1280px+2px)] -translate-x-1/2 border-x border-[#090909]/[0.07]" />
+        <span className="absolute inset-x-0 top-0 h-px bg-[#090909]/20" />
       </div>
       {children}
     </div>

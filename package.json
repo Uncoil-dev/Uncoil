@@ -93,10 +93,10 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "convex-test": "^0.0.75",
-    "eslint": "^10",
+    "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.4",
-    "typescript": "^7",
+    "typescript": "^5",
     "vite": "^8.3.8",
     "vitest": "^5.1.1"
   }

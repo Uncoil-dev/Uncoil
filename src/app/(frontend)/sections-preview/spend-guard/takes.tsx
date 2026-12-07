@@ -2,6 +2,7 @@
 
 import { MotionConfig } from "framer-motion";
 import { Hero } from "@/components/marketing/home/hero";
+import { PaperGround } from "@/components/marketing/home/paper";
 import { SPEND_TAKES } from "@/components/marketing/home/rounds/spend-guard";
 
 export function SpendTakes({ only }: { only?: number }) {
@@ -10,7 +11,7 @@ export function SpendTakes({ only }: { only?: number }) {
     <MotionConfig reducedMotion="user">
       <div className="overflow-x-clip bg-[#eceae3]">
         <Hero />
-        {takes.map((Take, i) => <div key={i} id={`take-${only ?? i + 1}`}><Take /></div>)}
+        <PaperGround>{takes.map((Take, i) => <div key={i} id={`take-${only ?? i + 1}`}><Take /></div>)}</PaperGround>
       </div>
     </MotionConfig>
   );

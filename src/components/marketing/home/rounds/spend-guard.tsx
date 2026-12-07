@@ -1,303 +1,322 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import Image from "next/image";
 import Link from "next/link";
-import { motion, useInView } from "framer-motion";
+import { motion, useInView, useMotionValue, useMotionValueEvent, useScroll, useTransform, type MotionValue } from "framer-motion";
 import { ArrowRight } from "lucide-react";
-import { Eyebrow } from "../eyebrow";
-import { Screen } from "../real/window";
+import { DissolveCanvas, textPoints } from "../dissolve-canvas";
+import { segment } from "../math";
 import { useCalm } from "../use-calm";
 import { CAP_STOP, KILL_STOP, LOOP_STOP } from "./spend-guard-data";
-import { AFTER_EYEBROW, AFTER_HEADLINE, BODY, DUR, EASE, H2, H3, LABEL, SECTION, WRAP } from "../ui";
+import { BODY, DUR, EASE, LABEL, WRAP } from "../ui";
 
-const INK_PANEL = "border-2 border-[#090909] bg-[#090909] text-[#eceae3]";
+const BIG = "font-pixel normal-case text-[clamp(3rem,7.4vw,7.5rem)] leading-[0.86] tracking-[-0.07em] text-balance";
 const LINK = `inline-flex min-h-11 items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`;
+const INK = "bg-[#090909] text-[#eceae3]";
 
-function DocsLink() {
+function More() {
   return <Link href="/product/runtime-control" className={LINK}>How Spend Guard works <ArrowRight className="size-3.5" aria-hidden="true" /></Link>;
 }
 
-function Shell({ id, take, children }: { id: string; take: string; children: ReactNode }) {
+/** One take; it sits on the shared paper ground, so it has no background of its own. */
+function Shell({ id, children, className = "" }: { id: string; children: ReactNode; className?: string }) {
   return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby={id}>
-      <div className={WRAP}>
-        <Eyebrow n={take} on="cream">Spend Guard</Eyebrow>
-        {children}
-      </div>
+    <section aria-labelledby={id} className={`relative overflow-hidden py-16 text-[#090909] md:py-24 ${className || "px-5 md:px-10"}`}>
+      {children}
     </section>
   );
 }
 
-/** Counts up to `to` once the element is in view; the still end state when motion is reduced. */
-function useStepper(to: number, every: number, start: boolean, calm: boolean) {
+/** Scroll progress through a section: 0 as it enters, 1 once its top is halfway up the screen. */
+function useEntry(ref: React.RefObject<HTMLElement | null>) {
+  const calm = useCalm();
+  const { scrollYProgress } = useScroll({ target: ref, offset: ["start 0.95", "start 0.5"] });
+  const done = useMotionValue(1);
+  return calm ? done : scrollYProgress;
+}
+
+function useLive(v: MotionValue<number>) {
+  const [n, setN] = useState(v.get());
+  useMotionValueEvent(v, "change", setN);
+  return n;
+}
+
+function useTyped(text: string, start: boolean) {
+  const calm = useCalm();
   const [n, setN] = useState(0);
   useEffect(() => {
     if (!start || calm) return;
-    const id = setInterval(() => setN((v) => (v >= to ? v : v + 1)), every);
+    const id = setInterval(() => setN((v) => (v >= text.length ? v : v + 3)), 16);
     return () => clearInterval(id);
-  }, [start, calm, to, every]);
-  return calm ? to : n;
+  }, [start, calm, text]);
+  return calm ? text : text.slice(0, n);
 }
 
-/* ---------- 1 · Loop stop: the run log, line by line ---------- */
-
-const LOOP_ROWS = [
-  { name: "gpt-4.1-mini", note: "asks for search_docs" },
-  { name: "search_docs", note: "0 results" },
-  { name: "search_docs", note: "0 results, same as before" },
-  { name: "search_docs", note: "0 results, same as before" },
-] as const;
-
-export function SpendLoopLog() {
-  const calm = useCalm();
-  const ref = useRef<HTMLDivElement>(null);
-  const seen = useInView(ref, { once: true, margin: "-120px" });
-  const n = useStepper(LOOP_ROWS.length + 1, 650, seen, calm);
+function StopLine({ text, start, light }: { text: string; start: boolean; light?: boolean }) {
+  const typed = useTyped(text, start);
   return (
-    <Shell id="spend-1" take="1">
-      <div className={`${AFTER_EYEBROW} grid gap-10 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-14`}>
+    <p aria-label={text} className={`min-h-[3.75rem] font-mono text-[13px] leading-5 ${light ? "text-[#eceae3]/85" : "text-black/80"}`}>
+      <span aria-hidden="true">{typed}{typed.length < text.length && start ? <span className="ml-0.5 inline-block h-3.5 w-2 translate-y-0.5 bg-[#f4d44d]" /> : null}</span>
+    </p>
+  );
+}
+
+/* ---------- 1 · The call that keeps coming back dissolves into "Stopped." ---------- */
+
+const W1 = 640;
+const H1 = 120;
+const build1 = (family: string) => ({ from: textPoints("search_docs", W1, H1, family, 104), to: textPoints("Stopped.", W1, H1, family, 104) });
+
+export function SpendDissolve() {
+  const ref = useRef<HTMLDivElement>(null);
+  const p = useEntry(ref);
+  const tries = useTransform(p, (v) => Math.floor(segment(v, 0.05, 0.6) * 4.01));
+  const morph = useTransform(p, (v) => segment(v, 0.62, 1));
+  const n = useLive(tries);
+  const ended = useLive(morph) >= 1;
+  return (
+    <Shell id="spend-1">
+      <div ref={ref} className={`${WRAP} grid gap-12 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:items-center`}>
         <div>
-          <h2 id="spend-1" className={H2}>The loop stops on try four, not try four hundred.</h2>
-          <p className={`mt-6 max-w-lg text-black/75 ${BODY}`}>Spend Guard checks every step in your code before it starts. Same call, same result, three times in a row: the next one never goes out.</p>
-          <p className={`mt-6 w-fit border-2 border-black px-3 py-2 font-mono text-[13px]`}>traceAgent(run, {"{"} guard: &quot;safe&quot; {"}"})</p>
-          <div className="mt-6"><DocsLink /></div>
+          <p className={`text-black/60 ${LABEL}`}>Spend Guard · loop stop</p>
+          <h2 id="spend-1" className={`mt-6 ${BIG}`}>Same call, three times. No fourth.</h2>
+          <p className={`mt-8 max-w-md text-black/75 ${BODY}`}>The guard checks each step in your code before it runs. A step that keeps getting the same answer is refused, so the model never gets to try again.</p>
+          <div className="mt-8"><More /></div>
         </div>
-        <div ref={ref} className={`${INK_PANEL} self-start shadow-[12px_12px_0_0_#090909]`}>
-          <p className={`flex justify-between border-b border-[#eceae3]/20 px-4 py-3 text-[#eceae3]/60 ${LABEL}`}><span>support-agent · one run, step by step</span><span>Example run</span></p>
-          <ol className="px-4 py-3 font-mono text-[13px] leading-6">
-            {LOOP_ROWS.map((r, i) => (
-              <li key={i} className={`grid grid-cols-[2rem_9rem_1fr] gap-2 py-1.5 transition-opacity duration-300 ${i < n ? "opacity-100" : "opacity-0"}`}>
-                <span className="text-[#eceae3]/45">{String(i + 1).padStart(2, "0")}</span><span>{r.name}</span><span className="text-[#eceae3]/55">{r.note}</span>
+        <div>
+          <ol className="grid grid-cols-4 gap-2" aria-label="Four tries of the same search">
+            {[1, 2, 3, 4].map((t) => (
+              <li key={t} className={`border-2 border-[#090909] px-3 py-2 font-mono text-[12px] transition-colors duration-300 ${t > n ? "text-black/30" : t === 4 ? "bg-[#f4d44d]" : INK}`}>
+                <span className={`block ${LABEL}`}>Try {t}</span>{t === 4 ? "refused" : "0 results"}
               </li>
             ))}
-            <li className={`-mx-2 mt-1 grid grid-cols-[2rem_9rem_1fr] gap-2 bg-[#f4d44d] px-2 py-1.5 text-black transition-opacity duration-300 ${n > LOOP_ROWS.length ? "opacity-100" : "opacity-0"}`}>
-              <span>05</span><span>search_docs</span><span>refused before it ran</span>
-            </li>
           </ol>
-          <p className={`border-t border-[#eceae3]/20 px-4 py-4 font-mono text-[12px] leading-5 text-[#eceae3]/80 transition-opacity duration-500 ${n > LOOP_ROWS.length ? "opacity-100" : "opacity-0"}`}>{LOOP_STOP}</p>
-          <p className={`px-4 pb-3 text-[#eceae3]/45 ${LABEL}`}>What the SDK prints when the guard stops the run</p>
+          <div className="mt-8"><DissolveCanvas width={W1} height={H1} build={build1} progress={morph} label="The repeated search_docs call turns into the word Stopped." /></div>
+          <div className={`mt-8 border-2 border-[#090909] p-5 shadow-[10px_10px_0_0_#090909] ${INK}`}>
+            <p className={`mb-3 text-[#eceae3]/55 ${LABEL}`}>What the SDK prints · example run</p>
+            <StopLine text={LOOP_STOP} start={ended} light />
+          </div>
         </div>
       </div>
     </Shell>
   );
 }
 
-/* ---------- 2 · Cost cap: the meter that refuses the fifth call ---------- */
+/* ---------- 2 · Three rows of the same call race by; the fourth never moves ---------- */
+
+const LOOP_TEXT = "search_docs → 0 results · ";
+
+function Row({ label, dir, still }: { label: string; dir: 1 | -1; still?: boolean }) {
+  const calm = useCalm();
+  const text = LOOP_TEXT.repeat(4);
+  return (
+    <div className="relative flex items-center border-t-2 border-[#090909]">
+      <span className={`absolute left-0 z-10 bg-[#090909] px-3 py-2 text-[#eceae3] ${LABEL}`}>{label}</span>
+      <div className="overflow-hidden whitespace-nowrap py-3">
+        <motion.p aria-hidden="true" className={`inline-block font-pixel text-[clamp(2.75rem,7vw,7rem)] leading-none tracking-[-0.06em] ${still ? "text-transparent opacity-40 [-webkit-text-stroke:1.5px_#090909]" : ""}`}
+          animate={still || calm ? { x: "-12%" } : { x: dir === 1 ? ["-50%", "0%"] : ["0%", "-50%"] }}
+          transition={still || calm ? { duration: 0 } : { duration: 14, ease: "linear", repeat: Infinity }}>
+          {text}{text}
+        </motion.p>
+      </div>
+    </div>
+  );
+}
+
+export function SpendMarquee() {
+  const ref = useRef<HTMLDivElement>(null);
+  const seen = useInView(ref, { once: true, margin: "-100px" });
+  return (
+    <Shell id="spend-2" className="px-0">
+      <div className={`${WRAP} px-5 md:px-10`}>
+        <p className={`text-black/60 ${LABEL}`}>Spend Guard · loop stop</p>
+        <h2 id="spend-2" className={`mt-6 max-w-[16ch] ${BIG}`}>Your agent would do this all night.</h2>
+      </div>
+      <div ref={ref} className="mt-12 border-b-2 border-[#090909]" role="img" aria-label="The same search_docs call with zero results, three times over; the fourth time it is refused.">
+        <Row label="Try 1" dir={1} />
+        <Row label="Try 2" dir={-1} />
+        <Row label="Try 3" dir={1} />
+        <div className="relative">
+          <Row label="Try 4" dir={-1} still />
+          <motion.p className="absolute right-5 top-1/2 -translate-y-1/2 border-2 border-[#090909] bg-[#f4d44d] px-5 py-3 font-mono text-[13px] uppercase tracking-[0.14em] shadow-[6px_6px_0_0_#090909] md:right-10"
+            initial={{ opacity: 0, scale: 1.3 }} animate={seen ? { opacity: 1, scale: 1 } : {}} transition={{ delay: 0.6, duration: DUR.fast, ease: EASE }}>
+            Refused before it ran
+          </motion.p>
+        </div>
+      </div>
+      <div className={`${WRAP} mt-10 grid gap-8 px-5 md:grid-cols-[1fr_1fr] md:px-10`}>
+        <p className={`max-w-md text-black/75 ${BODY}`}>Spend Guard stops it on the fourth try. The check runs in your code, so it works even when the model is sure it is close.</p>
+        <div><StopLine text={LOOP_STOP} start={seen} /><div className="mt-4"><More /></div></div>
+      </div>
+    </Shell>
+  );
+}
+
+/* ---------- 3 · A fuse burns along the run's calls and goes out at the cap ---------- */
 
 const CALL = 1.18;
-const CAP = 5;
 const SCALE = 6;
+const STOP_AT = 4 * CALL;
 
-export function SpendCostMeter() {
-  const calm = useCalm();
+export function SpendFuse() {
   const ref = useRef<HTMLDivElement>(null);
-  const seen = useInView(ref, { once: true, margin: "-120px" });
-  const n = useStepper(5, 700, seen, calm);
-  const spent = Math.min(n, 4) * CALL;
+  const p = useEntry(ref);
+  const spent = useLive(useTransform(p, (v) => segment(v, 0.05, 0.85) * STOP_AT));
+  const out = spent >= STOP_AT - 0.001;
+  const x = (spent / SCALE) * 100;
   return (
-    <Shell id="spend-2" take="2">
-      <div className={`${AFTER_EYEBROW} flex flex-col justify-between gap-6 md:flex-row md:items-end`}>
-        <h2 id="spend-2" className={`max-w-[14ch] ${H2}`}>A five dollar cap means five dollars.</h2>
-        <p className={`max-w-md text-black/75 ${BODY}`}>Before each model call, the guard sets aside what the priciest call so far cost. If that would cross your cap, the call is never sent.</p>
-      </div>
-      <div ref={ref} className={`${AFTER_HEADLINE} ${INK_PANEL} p-5 shadow-[12px_12px_0_0_#090909] md:p-8`}>
-        <div className="flex flex-wrap items-end justify-between gap-6">
+    <Shell id="spend-3">
+      <div ref={ref} className={WRAP}>
+        <div className="flex flex-col justify-between gap-8 md:flex-row md:items-end">
           <div>
-            <p className={`text-[#eceae3]/55 ${LABEL}`}>research-agent · spent this run</p>
-            <p className="mt-2 font-pixel text-[clamp(3rem,7vw,6rem)] leading-none tracking-[-0.06em] tabular-nums">${spent.toFixed(2)}</p>
+            <p className={`text-black/60 ${LABEL}`}>Spend Guard · cost cap</p>
+            <h2 id="spend-3" className={`mt-6 max-w-[13ch] ${BIG}`}>It burns up to the cap. Not one call past it.</h2>
           </div>
-          <p className={`text-right text-[#eceae3]/55 ${LABEL}`}>Each block is one gpt-4.1 call, $1.18<br />Example run</p>
-        </div>
-        <div className="relative mt-10 h-24 border-b-2 border-[#eceae3]/40">
-          {[0, 1, 2, 3].map((i) => (
-            <motion.div key={i} className="absolute bottom-0 h-16 border-2 border-[#090909] bg-[#eceae3]" style={{ left: `${(i * CALL / SCALE) * 100}%`, width: `${(CALL / SCALE) * 100}%` }}
-              initial={false} animate={{ opacity: i < n ? 1 : 0, y: i < n ? 0 : 12 }} transition={{ duration: calm ? 0 : DUR.fast, ease: EASE }}>
-              <span className={`absolute left-2 top-2 text-black/60 ${LABEL}`}>Call {i + 1}</span>
-            </motion.div>
-          ))}
-          <motion.div className="absolute bottom-0 h-16 border-2 border-[#f4d44d] text-[#f4d44d]" style={{ left: `${(4 * CALL / SCALE) * 100}%`, width: `${(CALL / SCALE) * 100}%` }}
-            initial={false} animate={{ opacity: n >= 5 ? 1 : 0 }} transition={{ duration: calm ? 0 : DUR.base, ease: EASE }}>
-            <span className={`absolute bottom-2 right-2 text-right ${LABEL}`}>Call 5<br />refused</span>
-          </motion.div>
-          <div className="absolute -top-2 bottom-0 w-0.5 bg-[#eceae3]" style={{ left: `${(CAP / SCALE) * 100}%` }}>
-            <span className={`absolute -top-5 left-2 whitespace-nowrap ${LABEL}`}>Your cap · $5</span>
+          <div className="text-right">
+            <p className={`text-black/60 ${LABEL}`}>Spent this run</p>
+            <p className="font-pixel text-[clamp(4.5rem,12vw,11rem)] leading-[0.85] tracking-[-0.07em] tabular-nums">${spent.toFixed(2)}</p>
           </div>
-          {[0, 1, 2, 3, 4, 6].map((d) => (
-            <span key={d} className={`absolute -bottom-6 -translate-x-1/2 text-[#eceae3]/45 ${LABEL}`} style={{ left: `${(d / SCALE) * 100}%` }}>${d}</span>
-          ))}
         </div>
-        <p className={`mt-12 border-t border-[#eceae3]/20 pt-4 font-mono text-[12px] leading-5 text-[#eceae3]/80 transition-opacity duration-500 ${n >= 5 ? "opacity-100" : "opacity-0"}`}>{CAP_STOP}</p>
+        <div className="relative mt-16 h-28" role="img" aria-label="Four gpt-4.1 calls at $1.18 each burn along a line; the fifth would cross the $5 cap and is refused.">
+          <div className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 bg-black/25" />
+          <div className="absolute left-0 top-1/2 h-3 -translate-y-1/2 bg-[#090909]" style={{ width: `${x}%` }} />
+          {[1, 2, 3, 4, 5].map((c) => (
+            <span key={c} className={`absolute top-0 -translate-x-1/2 whitespace-nowrap ${LABEL} ${c === 5 || spent < c * CALL - 0.01 ? "text-black/40" : ""}`} style={c === 5 ? { left: `calc(${(5 / SCALE) * 100}% + 4.5rem)` } : { left: `${((c - 0.5) * CALL / SCALE) * 100}%` }}>
+              Call {c}{c === 5 ? " · refused" : ""}
+            </span>
+          ))}
+          <div className="absolute inset-y-0 w-1 bg-[#090909]" style={{ left: `${(5 / SCALE) * 100}%` }}>
+            <span className={`absolute -bottom-1 left-3 whitespace-nowrap ${LABEL}`}>Your cap · $5</span>
+          </div>
+          <motion.span aria-hidden="true" className="absolute top-1/2 grid -translate-x-1/2 -translate-y-1/2 grid-cols-3 gap-0.5" style={{ left: `${x}%` }}
+            animate={out ? { opacity: 0, y: -40 } : { opacity: 1, y: 0 }} transition={{ duration: DUR.slow, ease: EASE }}>
+            {[0, 1, 0, 1, 1, 1, 0, 1, 0].map((on, i) => <i key={i} className={`size-2 ${on ? "bg-[#f4d44d]" : ""}`} />)}
+          </motion.span>
+          {out ? [0, 1, 2, 3, 4].map((i) => (
+            <motion.i key={i} aria-hidden="true" className="absolute size-2 bg-black/50" style={{ left: `calc(${x}% + ${(i - 2) * 6}px)`, top: "45%" }}
+              initial={{ opacity: 0.8, y: 0 }} animate={{ opacity: 0, y: -50 - i * 8 }} transition={{ duration: 1.4, delay: i * 0.08, ease: EASE }} />
+          )) : null}
+          {[0, 1, 2, 3, 4, 6].map((d) => <span key={d} className={`absolute bottom-0 -translate-x-1/2 text-black/45 ${LABEL}`} style={{ left: `${(d / SCALE) * 100}%` }}>${d}</span>)}
+        </div>
+        <div className="mt-12 grid gap-8 md:grid-cols-[1fr_1fr]">
+          <p className={`max-w-md text-black/75 ${BODY}`}>Before each model call, the guard sets aside what the priciest call so far cost. If that would cross your cap, the call is never sent.</p>
+          <div><StopLine text={CAP_STOP} start={out} /><div className="mt-4"><More /></div></div>
+        </div>
       </div>
-      <div className="mt-8"><DocsLink /></div>
     </Shell>
   );
 }
 
-/* ---------- 3 · Three switches: cost cap, loop stop, kill switch ---------- */
-
-// Small pixel pictures, one per limit, drawn on an 8 by 8 grid ("#" is a filled cell).
-const ICONS = {
-  coins: ["..####..", ".#....#.", "..####..", ".#....#.", "..####..", ".#....#.", "..####..", "........"],
-  loop: ["..####..", ".#....#.", "#......#", "#...#..#", "#....#.#", ".#..###.", "..##....", "........"],
-  switch: ["...##...", "...##...", ".#.##.#.", "#..##..#", "#......#", "#......#", ".#....#.", "..####.."],
-} as const;
-
-function PixelIcon({ cells, label }: { cells: readonly string[]; label: string }) {
-  return (
-    <figure className="flex items-center gap-3">
-      <svg viewBox="0 0 8 8" className="size-10 [shape-rendering:crispEdges]" aria-hidden="true">
-        {cells.flatMap((row, y) => [...row].map((c, x) => (c === "#" ? <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill="#eceae3" /> : null)))}
-      </svg>
-      <figcaption className={`text-[#eceae3]/70 ${LABEL}`}>{label}</figcaption>
-    </figure>
-  );
-}
-
-const SWITCHES = [
-  { icon: ICONS.coins, name: "Cost cap", line: "A ceiling in dollars, tokens, steps or minutes for one run.", stop: "The next step could take the run over its cost cap." },
-  { icon: ICONS.loop, name: "Loop stop", line: "Same action, same result, again and again. Or the same error.", stop: "\"search_docs\" already ran 3 times in a row with the same result." },
-  { icon: ICONS.switch, name: "Kill switch", line: "Stop one run, one agent or the whole project, from anywhere.", stop: "Agent \"support-agent\" stopped by kill switch." },
-] as const;
-
-export function SpendThreeSwitches() {
-  return (
-    <Shell id="spend-3" take="3">
-      <div className={`${AFTER_EYEBROW} flex flex-col justify-between gap-6 md:flex-row md:items-end`}>
-        <h2 id="spend-3" className={`max-w-[15ch] ${H2}`}>Three ways a runaway run gets stopped.</h2>
-        <div className="max-w-md">
-          <p className={`text-black/75 ${BODY}`}>All three are checked in your code before each step, so the model never gets a vote. One line turns on safe defaults:</p>
-          <p className="mt-4 w-fit border-2 border-black bg-[#f4d44d] px-3 py-2 font-mono text-[13px] shadow-[4px_4px_0_0_#090909]">guard: &quot;safe&quot; · $5 a run · 100 steps · 3 repeats</p>
-        </div>
-      </div>
-      <ul className={`${AFTER_HEADLINE} grid gap-6 md:grid-cols-3`}>
-        {SWITCHES.map((s, i) => (
-          <motion.li key={s.name} className="flex flex-col border-2 border-[#090909] shadow-[6px_6px_0_0_#090909]"
-            initial={{ opacity: 0, y: 16 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-80px" }} transition={{ delay: i * 0.12, duration: DUR.base, ease: EASE }}>
-            <div className="bg-[#090909] p-5">
-              <PixelIcon cells={s.icon} label={s.name} />
-              <p className="mt-6 min-h-[4.5rem] border-l-2 border-[#eceae3]/40 pl-3 font-mono text-[12px] leading-5 text-[#eceae3]/85">{s.stop}</p>
-              <p className={`mt-3 text-[#eceae3]/45 ${LABEL}`}>The stop message, word for word</p>
-            </div>
-            <div className="flex-1 p-5">
-              <h3 className={H3}>{s.name}</h3>
-              <p className="mt-3 text-[15px] leading-6 text-black/75">{s.line}</p>
-            </div>
-          </motion.li>
-        ))}
-      </ul>
-      <div className="mt-8"><DocsLink /></div>
-    </Shell>
-  );
-}
-
-/* ---------- 4 · Kill switch: stop a whole agent at once ---------- */
-
-const SCOPES = [
-  { key: "run", label: "One run", target: "run_7f3a", body: '{ "scope": "run", "target": "run_7f3a" }', hits: [0] },
-  { key: "agent", label: "One agent", target: "support-agent", body: '{ "scope": "agent", "target": "support-agent" }', hits: [0, 1, 2] },
-  { key: "project", label: "Everything", target: "the project", body: '{ "scope": "project" }', hits: [0, 1, 2, 3] },
-] as const;
+/* ---------- 4 · Lights out: one switch, every run of one agent goes dark ---------- */
 
 const RUNS = [
-  { id: "run_7f3a", agent: "support-agent" },
-  { id: "run_7f3b", agent: "support-agent" },
-  { id: "run_7f3c", agent: "support-agent" },
-  { id: "run_91e0", agent: "refund-agent" },
+  ["run_7f3a", "support-agent"], ["run_91e0", "refund-agent"], ["run_7f3b", "support-agent"], ["run_7f3c", "support-agent"],
+  ["run_91e1", "refund-agent"], ["run_7f3d", "support-agent"], ["run_7f3e", "support-agent"],
 ] as const;
+const SUPPORT_ORDER = RUNS.filter(([, a]) => a === "support-agent").map(([id]) => id);
 
-export function SpendKillSwitch() {
+export function SpendLightsOut() {
   const calm = useCalm();
   const ref = useRef<HTMLDivElement>(null);
   const seen = useInView(ref, { once: true, margin: "-120px" });
-  const [scope, setScope] = useState<0 | 1 | 2>(1);
   const [off, setOff] = useState(false);
   useEffect(() => {
     if (!seen) return;
-    const id = setTimeout(() => setOff(true), calm ? 0 : 1600);
+    const id = setTimeout(() => setOff(true), calm ? 0 : 1400);
     return () => clearTimeout(id);
   }, [seen, calm]);
-  const s = SCOPES[scope];
   return (
-    <Shell id="spend-4" take="4">
-      <div className={`${AFTER_EYEBROW} grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-14`}>
+    <Shell id="spend-4">
+      <div ref={ref} className={`${WRAP} grid gap-12 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-center`}>
         <div>
-          <h2 id="spend-4" className={H2}>One switch stops every run of an agent.</h2>
-          <p className={`mt-6 max-w-lg text-black/75 ${BODY}`}>Flip it for one run, one agent or the whole project. Guarded runs check it every two seconds and stop, and the agent stays stopped until you clear it.</p>
-          <div className="mt-8 flex flex-wrap gap-2" role="group" aria-label="What to stop">
-            {SCOPES.map((o, i) => (
-              <button key={o.key} type="button" aria-pressed={i === scope} onClick={() => { setScope(i as 0 | 1 | 2); setOff(false); }}
-                className={`min-h-11 border-2 border-black px-4 font-mono text-[12px] uppercase tracking-[0.12em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${i === scope ? "bg-[#090909] text-[#eceae3]" : "hover:bg-black/5"}`}>{o.label}</button>
-            ))}
-          </div>
-          <button type="button" onClick={() => setOff((v) => !v)} aria-pressed={off}
-            className="mt-6 flex min-h-14 items-center gap-4 border-2 border-black bg-[#f4d44d] px-5 font-mono text-[12px] uppercase tracking-[0.14em] shadow-[5px_5px_0_0_#090909] transition-transform hover:-translate-x-0.5 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]">
-            <span aria-hidden="true" className="relative h-6 w-11 border-2 border-black bg-[#eceae3]"><span className={`absolute top-0.5 size-4 bg-black transition-[left] duration-300 ${off ? "left-[1.4rem]" : "left-0.5"}`} /></span>
-            {off ? `Stopped: ${s.target}` : `Stop ${s.target}`}
+          <p className={`text-black/60 ${LABEL}`}>Spend Guard · kill switch</p>
+          <h2 id="spend-4" className={`mt-6 ${BIG}`}>Lights out for one agent.</h2>
+          <button type="button" onClick={() => setOff((v) => !v)} aria-pressed={off} aria-label={off ? "Turn support-agent back on" : "Stop every support-agent run"}
+            className="mt-10 flex items-center gap-6 focus-visible:outline-2 focus-visible:outline-offset-8 focus-visible:outline-[#090909]">
+            <span aria-hidden="true" className="relative block h-36 w-20 border-4 border-[#090909] bg-[#eceae3] shadow-[8px_8px_0_0_#090909]">
+              <span className={`absolute inset-x-2 h-14 border-4 border-[#090909] bg-[#f4d44d] transition-[top] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] ${off ? "top-[4.6rem]" : "top-2"}`} />
+            </span>
+            <span className="text-left">
+              <span className={`block text-black/60 ${LABEL}`}>Kill switch</span>
+              <span className="mt-1 block font-mono text-[15px]">{off ? "support-agent · stopped" : "support-agent · on"}</span>
+            </span>
           </button>
-          <p className={`mt-6 text-black/55 ${LABEL}`}>Remote switch on Pro and Team · in code on every plan</p>
+          <p className={`mt-10 max-w-md text-black/75 ${BODY}`}>Flip it for one run, one agent or the whole project. Guarded runs check every two seconds, and a stopped agent stays stopped until you clear it.</p>
+          <div className="mt-6"><More /></div>
         </div>
-        <div ref={ref} className={`${INK_PANEL} self-start shadow-[12px_12px_0_0_#090909]`}>
-          <p className={`flex justify-between border-b border-[#eceae3]/20 px-4 py-3 text-[#eceae3]/60 ${LABEL}`}><span>Runs in progress</span><span>Example runs</span></p>
-          <ul className="px-4 py-2 font-mono text-[13px]">
-            {RUNS.map((r, i) => {
-              const hit = off && (s.hits as readonly number[]).includes(i);
+        <div className={`border-2 border-[#090909] shadow-[12px_12px_0_0_#090909] ${INK}`}>
+          <p className={`flex justify-between border-b border-[#eceae3]/20 px-5 py-3 text-[#eceae3]/55 ${LABEL}`}><span>Runs in progress</span><span>Example runs</span></p>
+          <ul className="px-5 py-2">
+            {RUNS.map(([id, agent]) => {
+              const order = SUPPORT_ORDER.indexOf(id);
+              const dark = off && order >= 0;
               return (
-                <li key={r.id} className="grid grid-cols-[6rem_9rem_1fr] items-center gap-2 border-b border-[#eceae3]/10 py-3 last:border-0">
-                  <span>{r.id}</span><span className="text-[#eceae3]/60">{r.agent}</span>
-                  <span className={`justify-self-end ${LABEL} ${hit ? "text-[#eceae3]" : "text-[#eceae3]/55"}`}>
-                    {hit ? "■ stopped" : <><span className={`mr-2 inline-block size-2 bg-[#eceae3]/70 ${calm ? "" : "animate-pulse"}`} />running</>}
+                <li key={id} className="grid grid-cols-[1fr_auto] items-center gap-4 border-b border-[#eceae3]/10 py-3 last:border-0"
+                  style={{ transition: "opacity 400ms", transitionDelay: dark ? `${order * 140}ms` : "0ms", opacity: dark ? 0.28 : 1 }}>
+                  <span className="font-pixel text-[clamp(1.5rem,2.6vw,2.4rem)] leading-none tracking-[-0.05em]">{id} <span className="text-[#eceae3]/50">{agent}</span></span>
+                  <span className={`flex items-center gap-2 ${LABEL}`}>
+                    <i className={`size-2.5 ${dark ? "outline outline-1 outline-[#eceae3]/50" : `bg-[#f4d44d] ${calm ? "" : "animate-pulse"}`}`} />{dark ? "stopped" : "running"}
                   </span>
                 </li>
               );
             })}
           </ul>
-          <div className="border-t border-[#eceae3]/20 px-4 py-4 font-mono text-[12px] leading-5 text-[#eceae3]/80">
-            <p className="text-[#eceae3]/50">POST /api/guard/halts</p>
-            <p>{s.body}</p>
-            <p className={`mt-3 transition-opacity duration-500 ${off && scope === 1 ? "opacity-100" : "opacity-0"}`}>{KILL_STOP}</p>
-          </div>
+          <div className="border-t border-[#eceae3]/20 px-5 py-4"><StopLine text={KILL_STOP} start={off} light /></div>
         </div>
       </div>
-      <div className="mt-8"><DocsLink /></div>
     </Shell>
   );
 }
 
-/* ---------- 5 · Watch first: try the cap on real spend before it stops anything ---------- */
+/* ---------- 5 · A spotlight walks the real cost screen to where the cap belongs ---------- */
 
-const MODES = [
-  { key: "watch", label: "Watch", line: "dryRun: true", result: "The run carries on. One guard_stop step marked dry_run lands in the trace, at the call that would have crossed $5." },
-  { key: "enforce", label: "Enforce", line: "dryRun: false", result: "The call that would cross $5 is never sent. The run stops and the trace shows why, with what it had spent." },
+const STOPS = [
+  { title: "A normal day", line: "What one agent costs on an ordinary day.", box: { x: 40.4, y: 10.2, w: 19.4, h: 13.2 } },
+  { title: "Your worst day", line: "The tallest day of the month. Set the cap above it, not above the average.", box: { x: 81.8, y: 31.5, w: 16.3, h: 22.5 } },
+  { title: "Who spends it", line: "Cap the agent with the biggest bill first.", box: { x: 50.7, y: 62.8, w: 47.9, h: 9.6 } },
 ] as const;
 
-export function SpendWatchFirst() {
-  const [mode, setMode] = useState(0);
-  const m = MODES[mode];
+export function SpendSpotlight() {
+  const calm = useCalm();
+  const [at, setAt] = useState(0);
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (calm || held) return;
+    const id = setInterval(() => setAt((n) => (n + 1) % STOPS.length), 3200);
+    return () => clearInterval(id);
+  }, [calm, held]);
+  const b = STOPS[at].box;
   return (
-    <Shell id="spend-5" take="5">
-      <div className={`${AFTER_EYEBROW} flex flex-col justify-between gap-6 md:flex-row md:items-end`}>
-        <h2 id="spend-5" className={`max-w-[15ch] ${H2}`}>Pick the cap from what you really spend.</h2>
-        <p className={`max-w-md text-black/75 ${BODY}`}>Look at a normal month first. Then watch what the cap would do on live runs before you let it stop one.</p>
-      </div>
-      <div className={`${AFTER_HEADLINE} grid gap-10 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:gap-12`}>
-        <Screen src="/images/product-screens/costs-2.webp" width={2000} height={1101} title="Costs · support-agent · 30 days"
-          alt="The cost dashboard for one agent over 30 days: total cost, cost per trace and per day, a bar for each day, and spend by model and by agent." />
-        <div className="self-center">
-          <div className="flex border-2 border-black" role="group" aria-label="Guard mode">
-            {MODES.map((o, i) => (
-              <button key={o.key} type="button" aria-pressed={i === mode} onClick={() => setMode(i)}
-                className={`min-h-12 flex-1 font-mono text-[12px] uppercase tracking-[0.14em] focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#090909] ${i === mode ? "bg-[#090909] text-[#eceae3]" : "hover:bg-black/5"}`}>{o.label}</button>
+    <Shell id="spend-5">
+      <div className={WRAP}>
+        <p className={`text-black/60 ${LABEL}`}>Spend Guard · cost cap</p>
+        <div className="mt-6 flex flex-col justify-between gap-6 md:flex-row md:items-end">
+          <h2 id="spend-5" className={`max-w-[12ch] ${BIG}`}>Set the cap from your own bill.</h2>
+          <ol className="flex gap-2 md:w-[26rem] md:flex-col" onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
+            {STOPS.map((s, i) => (
+              <li key={s.title}>
+                <button type="button" onClick={() => setAt(i)} aria-pressed={i === at}
+                  className={`w-full border-l-4 py-2 pl-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${i === at ? "border-[#090909]" : "border-black/15 text-black/40 hover:text-black/70"}`}>
+                  <span className="block font-pixel text-[clamp(1.4rem,2vw,1.9rem)] leading-none tracking-[-0.05em]">{s.title}</span>
+                  <span className={`mt-1 text-[15px] leading-6 ${i === at ? "block" : "hidden"}`}>{s.line}</span>
+                </button>
+              </li>
             ))}
-          </div>
-          <div className="mt-6 border-l-4 border-black pl-5">
-            <p className="font-mono text-[13px]">guard: {"{"} maxCostUsd: 5, {m.line} {"}"}</p>
-            <motion.p key={m.key} className="mt-4 text-[17px] leading-7" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: DUR.fast, ease: EASE }}>{m.result}</motion.p>
-          </div>
-          <div className="mt-8"><DocsLink /></div>
+          </ol>
         </div>
+        <figure className="relative mt-12 border-2 border-[#090909] bg-[#090909] shadow-[14px_14px_0_0_#f4d44d,14px_14px_0_2px_#090909]">
+          <div className="relative overflow-hidden">
+            <Image src="/images/product-screens/costs-2.webp" alt="The cost dashboard for support-agent over 30 days: total cost, cost per day, a bar for each day, and spend by model and by agent." width={2000} height={1101} sizes="(min-width: 1280px) 1200px, 100vw" className="block h-auto w-full" />
+            <motion.div aria-hidden="true" className="pointer-events-none absolute outline-2 outline-[#f4d44d] [box-shadow:0_0_0_200vmax_rgba(9,9,9,0.66)]"
+              initial={false} animate={{ left: `${b.x}%`, top: `${b.y}%`, width: `${b.w}%`, height: `${b.h}%` }} transition={{ duration: calm ? 0 : 0.7, ease: EASE }} />
+          </div>
+          <figcaption className={`flex flex-wrap justify-between gap-2 px-4 py-3 text-[#eceae3]/60 ${LABEL}`}><span>Costs · support-agent · 30 days</span><span className="font-mono text-[12px] normal-case tracking-normal text-[#eceae3]/85">guard: {"{"} maxCostUsd: 5, dryRun: true {"}"} · watch first, then enforce</span><span>Example data</span></figcaption>
+        </figure>
+        <div className="mt-10"><More /></div>
       </div>
     </Shell>
   );
 }
 
-export const SPEND_TAKES = [SpendLoopLog, SpendCostMeter, SpendThreeSwitches, SpendKillSwitch, SpendWatchFirst] as const;
+export const SPEND_TAKES = [SpendDissolve, SpendMarquee, SpendFuse, SpendLightsOut, SpendSpotlight] as const;

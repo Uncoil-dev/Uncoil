@@ -1,9 +1,11 @@
 """Switch that keeps message content out of everything the SDK sends.
 
-With content capture off, spans keep names, timings, token counts, cost, status and the error type;
+With content capture off, spans keep names, timings, token counts, cost, status, the error type and a safe error code;
 prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text are left out. Metadata you attach yourself is still sent.
 """
+import errno
 import os
+import re
 from typing import Any, Dict, Optional
 
 _FALSE_VALUES = {"false", "0", "no", "off"}
@@ -31,6 +33,34 @@ def resolve_enabled(option: Optional[bool] = None) -> bool:
     if option is not None:
         return bool(option)
     return (os.environ.get("UNCOIL_DISABLED") or "").strip().lower() not in _TRUE_VALUES
+
+
+_CODE = re.compile(r"^[A-Z][A-Z0-9_]{1,40}$")
+
+
+def error_code(error: BaseException) -> Optional[Any]:
+    """A content-free code for a failure: an HTTP status (100-599) or a short uppercase code such as ECONNRESET.
+
+    Only numbers and fixed-shape names are returned, never message text, so the code is safe to send with capture off.
+    """
+    response = getattr(error, "response", None)
+    for status in (getattr(error, "status_code", None), getattr(error, "status", None), getattr(response, "status_code", None)):
+        if isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
+            return status
+    number = getattr(error, "errno", None)
+    for code in (errno.errorcode.get(number) if isinstance(number, int) else None, getattr(error, "code", None)):
+        if isinstance(code, str) and _CODE.match(code):
+            return code
+    return None
+
+
+def with_error_code(metadata: Optional[Dict[str, Any]], error: BaseException) -> Dict[str, Any]:
+    """Metadata with errorCode added when the error has one; metadata is kept when content capture is off."""
+    try:
+        code = error_code(error)
+    except Exception:  # an error class with a broken attribute must not replace the error being recorded
+        code = None
+    return {**(metadata or {}), "errorCode": code} if code is not None else dict(metadata or {})
 
 
 def strip_span_content(span: Dict[str, Any]) -> Dict[str, Any]:

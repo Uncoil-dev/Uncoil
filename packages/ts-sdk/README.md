@@ -161,6 +161,8 @@ and its message names the limit, the value reached, what was spent and links to 
 says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last
 state you saved with `currentGuard()?.checkpoint(state)`. The same receipt is added to the trace as a `guard_stop` step.
 
+To try limits on production traffic first, add `dryRun: true`. The guard never throws or aborts: the first time a limit would have stopped a run, it adds one `guard_stop` step with `dry_run: true`, calls `onStop` and logs one line, and the run carries on.
+
 ```ts
 import { traceAgent, killAgent, GuardStopError } from "@uncoil.dev/sdk";
 
@@ -435,6 +437,8 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 `npx @uncoil.dev/sdk import export.json --format gateway-json` reads a request export from an LLM gateway (a JSON array, JSON lines, or a CSV with a header row) and sends each row to Uncoil as one run. Model, token counts, latency, cost, request and response bodies are kept; the user id becomes the end user, the session id becomes the session, and custom properties become run metadata. Imported runs are tagged `gateway-import`, and rows without a request id are skipped. Add `--dry-run` to count what would be imported without sending anything or needing a key. It accepts `--key`, `--region`, `--host` and `--json`.
 
 For a provider usage export with one row per period or request (a timestamp, model, input and output token counts and cost), use `--format usage-csv`. Each row becomes one LLM call tagged `usage-import`, with no request or response text. Rows without a model are skipped, and importing the same file twice sends the same run ids rather than new ones. Try it first with `--dry-run`.
+
+For an OTLP/JSON traces export (a file with `resourceSpans`), use `--format otlp-json`. Spans are posted to `/api/otel` in batches of 100, and `--dry-run` prints the span and trace counts. Protobuf exports are not supported; export as JSON.
 
 ## Setup checker
 

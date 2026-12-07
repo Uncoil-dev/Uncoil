@@ -138,6 +138,9 @@ If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of s
 - **Cost cap:** `max_cost_usd`, `max_tokens`, `max_steps` and `max_duration_ms`. Before each step the guard
   reserves the cost of the most expensive model call so far (or your `estimate_cost_usd`), so one more turn
   cannot carry the run past the cap. Dollar costs come from `calculate_cost` on the wrappers or `step.set(cost_usd=...)`.
+- **Per-user and per-session caps:** `max_cost_per_user_usd` (rolling `user_window_ms`, 24 hours by default) and
+  `max_cost_per_session_usd` stop new steps once the client's `end_user_id` or `session_id` has spent that much across
+  runs in this process (reason `user_cap` or `session_cap`). Runs without that id are not limited.
 - **Loop stop:** trips when the same action keeps giving the same result (three times by default), when the
   run cycles through the same two to four steps, or when it keeps hitting the same error. Ids, timestamps and
   long numbers are ignored when comparing, so near-identical calls count as repeats.

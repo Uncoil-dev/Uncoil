@@ -449,3 +449,54 @@ class TestStopErrorFields:
         guard = SpendGuard(GuardPolicy(max_cost_usd=1, estimate_cost_usd=broken))
         error = self.error_of(lambda: guard.before_step(GuardStep("chat", "llm", "x")))
         assert (error.reason, error.failed_closed) == ("check_failed", True)
+
+
+class TestPerUserAndSessionCaps:
+    @pytest.fixture(autouse=True)
+    def fresh_ledgers(self):
+        uncoil.reset_guard_spend()
+        yield
+        uncoil.reset_guard_spend()
+
+    def test_stops_a_user_across_runs_until_the_window_passes(self, monkeypatch):
+        now = [1_000_000.0]
+        monkeypatch.setattr(guard_module, "_now_ms", lambda: now[0])
+        policy = GuardPolicy(max_cost_per_user_usd=1, user_window_ms=60_000)
+        first = SpendGuard(policy, user_id="u1")
+        run(first, LLM, cost_usd=0.6, output="a")
+        run(first, tool(2), cost_usd=0.5, output="b")
+        receipt = stop_of(lambda: SpendGuard(policy, user_id="u1").before_step(tool(3)))
+        assert (receipt["primitive"], receipt["reason"], receipt["threshold"]) == ("cost_cap", "user_cap", 1)
+        assert receipt["observed"] == pytest.approx(1.1)
+        # Another user and a run with no user id are unaffected.
+        SpendGuard(policy, user_id="u2").before_step(tool(4))
+        SpendGuard(policy).before_step(tool(5))
+        now[0] += 60_001
+        SpendGuard(policy, user_id="u1").before_step(tool(6))
+
+    def test_caps_a_session_without_a_window(self):
+        policy = GuardPolicy(max_cost_per_session_usd=0.5)
+        run(SpendGuard(policy, session_id="s1"), LLM, cost_usd=0.5, output="a")
+        assert stop_of(lambda: SpendGuard(policy, session_id="s1").before_step(tool(2)))["reason"] == "session_cap"
+        SpendGuard(policy, session_id="s2").before_step(tool(2))
+
+    def test_tracks_at_most_1000_users_forgetting_the_least_recently_used(self):
+        policy = GuardPolicy(max_cost_per_user_usd=1)
+        for i in range(1001):
+            run(SpendGuard(policy, user_id=f"user-{i}"), tool(i), cost_usd=2, output=i)
+        SpendGuard(policy, user_id="user-0").before_step(tool(0))
+        assert stop_of(lambda: SpendGuard(policy, user_id="user-1000").before_step(tool(0)))["reason"] == "user_cap"
+
+    def test_trace_agent_keys_caps_by_the_clients_end_user_id(self):
+        client = uncoil.UncoilClient(api_key="uncoil_sk_live_xxxxxxxxxxxx", end_user_id="user-9", enabled=False)
+        policy = GuardPolicy(max_cost_per_user_usd=0.5)
+
+        def chat():
+            with uncoil.span("planner", type="agent", client=client, root=True, guard=policy):
+                with uncoil.span("llm", type="llm") as step:
+                    step.set(cost_usd=0.6)
+
+        chat()
+        with pytest.raises(GuardStopError) as caught:
+            chat()
+        assert caught.value.reason == "user_cap"

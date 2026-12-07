@@ -93,3 +93,22 @@ def test_traced_run_reaches_ingest_in_the_expected_shape(ingest_server):
     assert llm["parentSpanId"] == root["spanId"]
     tool = next(s for s in received if s.get("toolName") == "get_weather")
     assert tool["parentSpanId"] == root["spanId"]
+
+
+def test_requests_fallback_waits_as_long_as_the_httpx_path(ingest_server, monkeypatch):
+    host, received, rejected, _ = ingest_server
+    client = UncoilClient(api_key=KEY, host=host)
+    client._http = None  # as when httpx is not installed
+    timeouts = []
+    real_post = uncoil._requests_fallback.post
+
+    def post(*args, **kwargs):
+        timeouts.append(kwargs.get("timeout"))
+        return real_post(*args, **kwargs)
+
+    monkeypatch.setattr(uncoil._requests_fallback, "post", post)
+    uncoil.llm_call("hi", "hello", "test-model", 0.001, 50, client=client)
+    assert client.flush(10)
+
+    assert len(received) == 1 and rejected == []
+    assert timeouts == [uncoil.INGEST_TIMEOUT_SECONDS] and uncoil.INGEST_TIMEOUT_SECONDS == 10

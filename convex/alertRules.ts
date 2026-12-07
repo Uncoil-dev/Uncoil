@@ -282,6 +282,9 @@ export const enabledRuleIds = internalQuery({
   handler: async (ctx) => (await ctx.db.query("alertRules").withIndex("by_enabled", (q) => q.eq("enabled", true)).take(500)).map((rule) => rule._id),
 });
 
+/** After a rule fires it cannot open another alert for this long. */
+export const ALERT_COOLDOWN_MS = 30 * 60_000;
+
 /** Checks one rule. Opens an alert when it first goes over its limit and closes it when it recovers. */
 export const evaluate = internalMutation({
   args: { ruleId: v.id("alertRules") },
@@ -295,7 +298,9 @@ export const evaluate = internalMutation({
     await ctx.db.patch(ruleId, { lastValue: value, lastCheckedAt: now });
     const quiet = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", rule.projectId)).unique();
     const silenced = rule.snoozedUntil !== undefined && rule.snoozedUntil > now ? ("snoozed" as const) : inQuietHours(quiet, now) ? ("quiet_hours" as const) : undefined;
-    if (over && rule.state === "ok") {
+    // A rule that keeps crossing its limit and recovering opens one alert per cooldown, not one per crossing.
+    const coolingDown = rule.lastFiredAt !== undefined && now - rule.lastFiredAt < ALERT_COOLDOWN_MS;
+    if (over && rule.state === "ok" && !coolingDown) {
       const message = describeBreach(rule, value);
       await ctx.db.patch(ruleId, { state: "firing", lastFiredAt: now });
       await ctx.db.insert("alerts", { projectId: rule.projectId, ruleId, runId: `rule:${ruleId}:${now}`, type: rule.metric, message, triggeredAt: new Date(now).toISOString(), state: "active", silencedBy: silenced });

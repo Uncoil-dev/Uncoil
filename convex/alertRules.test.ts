@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { alertEmailBody } from "./alertRules";
@@ -195,4 +195,31 @@ test("pausing a firing rule resolves its open alerts", async () => {
   expect(alerts).toHaveLength(1);
   expect(alerts[0].state).toBe("resolved");
   expect(alerts[0].resolvedAt).toBeTypeOf("number");
+});
+
+afterEach(() => { vi.useRealTimers(); });
+
+test("a rule that flaps does not open a new alert until its cooldown has passed", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T10:00:00Z"));
+  const { t, projectId, owner } = await setup();
+  const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
+  const setStatus = (status: "failed" | "completed") => t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { status }); });
+  await addRuns(t, projectId as never, "failed", 3);
+  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true });
+
+  await setStatus("completed");
+  vi.setSystemTime(new Date("2026-01-01T10:05:00Z"));
+  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: false, resolved: expect.anything() });
+
+  await setStatus("failed");
+  vi.setSystemTime(new Date("2026-01-01T10:10:00Z"));
+  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { startedAt: new Date().toISOString() }); });
+  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toEqual({ fired: false });
+  expect(await t.run((ctx) => ctx.db.query("alerts").collect())).toHaveLength(1);
+
+  vi.setSystemTime(new Date("2026-01-01T10:31:00Z"));
+  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { startedAt: new Date().toISOString() }); });
+  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true });
+  expect(await t.run((ctx) => ctx.db.query("alerts").collect())).toHaveLength(2);
 });

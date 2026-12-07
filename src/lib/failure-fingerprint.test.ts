@@ -52,3 +52,10 @@ test("only the first line counts and the id is short and stable", () => {
   expect(one).toBe(two);
   expect(one).toMatch(/^[0-9a-f]{12}$/);
 });
+
+test("apostrophes inside words do not pair up and hide the text between them", () => {
+  const a = fp("can't find the user's account 42");
+  const b = fp("can't find the user's invoice 42");
+  expect(a).not.toBe(b);
+  expect(normalizeFailure({ message: "can't find the user's account" })).toContain("can't find the user's account");
+});

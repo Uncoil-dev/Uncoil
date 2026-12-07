@@ -1,9 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { BODY, H2, LABEL, primary } from "../ui";
 import { copyText } from "../copy-prompt";
-import { Fig, Go, Ground, boxClass } from "./base";
+import { Fig, Frame, Mark, Section } from "./base";
 
 const RELEASES = ["v1.12.1", "v1.12.3", "v1.13.0", "v1.14.0", "v1.14.1", "v1.14.2"] as const;
 
@@ -30,7 +29,7 @@ const GROUPS = [
 ] as const;
 
 /** What keeps breaking: every failed step folded into a short list, with the cause and a fix for the picked group. */
-export function GroupsSection({ n = "02" }: { n?: string }) {
+export function GroupsSection() {
   const [open, setOpen] = useState(0);
   const [copied, setCopied] = useState(false);
   const g = GROUPS[open];
@@ -40,61 +39,47 @@ export function GroupsSection({ n = "02" }: { n?: string }) {
     window.setTimeout(() => setCopied(false), 1600);
   }
   return (
-    <Ground id="groups" on="ink" n={n} label="What keeps breaking">
-      <div className="grid gap-10 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.3fr)] lg:gap-14">
-        <div>
-          <h2 id="groups-title" className={`max-w-[11ch] ${H2}`}>831 errors. Three causes.</h2>
-          <p className={`mt-6 max-w-[30rem] ${BODY}`}>Uncoil ignores ids, emails, links and numbers, so hundreds of timeouts land in one row with a count, the release it started in and a fix you can paste.</p>
-          <Go href="/demo/project/tracing" on="ink">Open the groups in the live demo</Go>
-        </div>
-        <div>
-          <div className={`grid bg-[#090909] lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] ${boxClass("ink", true)}`}>
-            <ul aria-label="Error groups" className="grid grid-rows-3 divide-y-2 divide-[#eceae3] border-b-2 border-[#eceae3] lg:border-b-0 lg:border-r-2">
-              {GROUPS.map((x, i) => {
-                const on = i === open;
-                return (
-                  <li key={x.step}>
-                    <button
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => setOpen(i)}
-                      className={`flex h-full w-full items-start gap-4 px-4 py-5 text-left transition-colors duration-200 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#f4d44d] ${on ? "bg-[#f4d44d] text-[#090909]" : "hover:bg-[#eceae3]/10"}`}
-                    >
-                      <span className="w-[4.5rem] shrink-0 font-pixel text-4xl leading-none tabular-nums">{x.count}</span>
-                      <span className="min-w-0">
-                        <span className="block font-mono text-[13px]">{x.step}</span>
-                        <span className={`mt-1 block font-mono text-[11px] ${on ? "text-[#090909]/75" : "text-[#eceae3]/65"}`}>{x.type}</span>
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            <div className="p-4 md:p-5" aria-live="polite">
-              <p className={LABEL}>The same error, {g.count} times</p>
-              <p className="mt-3 text-[15px] leading-6">{g.message}</p>
-              <ul className="mt-3 space-y-1 font-mono text-[11px] text-[#eceae3]/65">
-                {g.raw.map((r) => <li key={r} className="truncate">{r}</li>)}
-              </ul>
-              <p className={`mt-5 ${LABEL}`}>First seen</p>
-              <ol className="mt-2 grid grid-cols-6 gap-[3px]" aria-label={`First seen in ${RELEASES[g.since]}, still happening in ${RELEASES[RELEASES.length - 1]}`}>
-                {RELEASES.map((r, i) => (
-                  <li key={r} className="min-w-0">
-                    <span className={`block h-3 ${i >= g.since ? "bg-[#f4d44d]" : "bg-[#eceae3]/15"}`} />
-                    <span className={`mt-1 block truncate font-mono text-[9px] ${i === g.since ? "text-[#f4d44d]" : "text-[#eceae3]/50"}`}>{r}</span>
-                  </li>
-                ))}
-              </ol>
-              <p className={`mt-5 ${LABEL}`}>Suggested fix</p>
-              <p className="mt-2 border-l-4 border-[#f4d44d] pl-3 text-[15px] leading-6">{g.fix}</p>
-              <button type="button" onClick={copy} className={`${primary("ink")} mt-5 min-h-11 px-4`}>
-                {copied ? "Copied" : "Copy for my coding agent"}
-              </button>
-            </div>
+    <Section
+      id="groups"
+      title={<>831 errors. <Mark>Three</Mark> causes.</>}
+      text="Ids, emails and numbers are ignored, so hundreds of timeouts land in one row with a count, the release it started in and a fix you can paste."
+      href="/demo/project/tracing"
+      link="Open the groups in the live demo"
+    >
+      <Frame title="Error groups" meta="Demo project" className="[&>div]:p-0">
+        <div className="grid lg:grid-cols-2">
+          <ul aria-label="Error groups" className="grid grid-rows-3 divide-y-2 divide-[#eceae3] border-b-2 border-[#eceae3] lg:border-b-0 lg:border-r-2">
+            {GROUPS.map((x, i) => {
+              const on = i === open;
+              return (
+                <li key={x.step}>
+                  <button type="button" aria-pressed={on} onClick={() => setOpen(i)} className={`flex h-full w-full items-start gap-4 px-4 py-5 text-left transition-colors duration-200 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#eceae3] ${on ? "bg-[#eceae3] text-[#090909]" : "hover:bg-[#eceae3]/10"}`}>
+                    <span className="w-[4.5rem] shrink-0 font-mono text-3xl tabular-nums">{x.count}</span>
+                    <span className="min-w-0 font-mono text-[12px]"><span className="block text-[13px]">{x.step}</span><span className={`mt-1 block ${on ? "text-[#090909]/75" : "text-[#eceae3]/65"}`}>{x.type}</span></span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="p-4 md:p-5" aria-live="polite">
+            <p className="font-sans text-[15px] leading-6">{g.message}</p>
+            <ul className="mt-3 space-y-1 font-mono text-[11px] text-[#eceae3]/65">{g.raw.map((r) => <li key={r} className="truncate">{r}</li>)}</ul>
+            <ol className="mt-5 grid grid-cols-6 gap-[3px]" aria-label={`First seen in ${RELEASES[g.since]}, still happening in ${RELEASES[RELEASES.length - 1]}`}>
+              {RELEASES.map((r, i) => (
+                <li key={r} className="min-w-0">
+                  <span className={`block h-3 ${i >= g.since ? "bg-[#eceae3]" : "bg-[#eceae3]/15"}`} />
+                  <span className={`mt-1 block truncate font-mono text-[9px] ${i === g.since ? "" : "text-[#eceae3]/50"}`}>{r}</span>
+                </li>
+              ))}
+            </ol>
+            <p className="mt-5 border-l-4 border-[#eceae3] pl-3 font-sans text-[15px] leading-6">{g.fix}</p>
+            <button type="button" onClick={copy} className="mt-5 min-h-11 border-2 border-[#eceae3] px-4 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors hover:bg-[#eceae3] hover:text-[#090909] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#eceae3]">
+              {copied ? "Copied" : "Copy for my coding agent"}
+            </button>
           </div>
-          <Fig n={2} on="ink">Three groups from the demo project</Fig>
         </div>
-      </div>
-    </Ground>
+      </Frame>
+      <Fig>Three groups, first seen strip under each</Fig>
+    </Section>
   );
 }

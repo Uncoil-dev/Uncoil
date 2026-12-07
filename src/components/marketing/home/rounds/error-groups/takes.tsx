@@ -227,8 +227,8 @@ export function TakeCameBack() {
         <Eyebrow n="5" on="cream">Error groups</Eyebrow>
         <h2 id="eg5-title" className="sr-only">Resolved groups come back tagged if they fail again</h2>
         <div className="mt-10 flex flex-wrap items-end justify-between gap-6">
-          <motion.p key={word} aria-hidden="true" initial={{ scale: 1.25, opacity: 0, rotate: -3 }} animate={{ scale: 1, opacity: 1, rotate: back ? -2 : 0 }} transition={{ type: "spring", stiffness: 420, damping: 22 }}
-            className={`origin-left font-pixel text-[clamp(4rem,12vw,12rem)] leading-[0.82] tracking-[-0.07em] ${back ? "bg-[#f4d44d] px-4 outline-2 outline-[#090909]" : ""}`}>{word}</motion.p>
+          <motion.p key={word} aria-hidden="true" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: EASE }}
+            className="font-pixel text-[clamp(4rem,12vw,12rem)] leading-[0.82] tracking-[-0.07em]">{word}</motion.p>
           <div className="text-right">
             <p className={`text-black/55 ${LABEL}`}>Days since you shipped the fix</p>
             <p className="font-pixel text-[clamp(3rem,6vw,5.5rem)] leading-none tabular-nums">{resolved ? day : 0}</p>

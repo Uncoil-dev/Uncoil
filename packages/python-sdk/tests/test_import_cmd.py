@@ -27,8 +27,9 @@ def server():
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            status = statuses.pop(0) if statuses else (400 if problem(body) or self.headers.get("Authorization") != f"Bearer {KEY}" else 200)
-            received.append(body)
+            invalid = self.path == "/api/ingest" and problem(body)
+            status = statuses.pop(0) if statuses else (400 if invalid or self.headers.get("Authorization") != f"Bearer {KEY}" else 200)
+            received.append(body if self.path == "/api/ingest" else (self.path, body))
             self.send_response(status)
             self.send_header("Content-Length", "2")
             self.end_headers()
@@ -77,9 +78,9 @@ def test_stops_on_a_rejected_or_rate_limited_key(usage_csv, server, capsys, stat
     assert len(received) == 1
 
 
-def test_other_formats_point_to_the_typescript_cli(usage_csv, capsys):
-    assert main(["import", usage_csv, "--format", "otlp-json"]) == 2
-    assert "not supported yet in Python" in capsys.readouterr().err
+def test_unknown_formats_are_refused(usage_csv, capsys):
+    assert main(["import", usage_csv, "--format", "parquet"]) == 2
+    assert "--format parquet is not supported" in capsys.readouterr().err
 
 
 GATEWAY_ROWS = [
@@ -123,3 +124,49 @@ def test_gateway_json_is_the_default_format(tmp_path, server, capsys):
     assert main(["import", str(tmp_path / "export.json"), "--key", KEY, "--host", host]) == 0
     assert capsys.readouterr().out.strip() == "Imported 2 of 3 rows, 1 skipped (no request id or model)."
     assert [s["spanId"] for s in received] == ["import_req_1", "import_req_2"]
+
+
+def _otlp(spans_per_trace):
+    spans = [{"traceId": f"t{t}", "spanId": f"s{t}_{i}", "name": "step"} for t, n in enumerate(spans_per_trace) for i in range(n)]
+    return {"resourceSpans": [{"resource": {"attributes": []}, "scopeSpans": [{"scope": {"name": "app"}, "spans": spans}]}]}
+
+
+@pytest.fixture
+def otlp_file(tmp_path):
+    (tmp_path / "traces.json").write_text(json.dumps(_otlp([150, 3])), encoding="utf-8")
+    return str(tmp_path / "traces.json")
+
+
+def test_counts_and_batches_otlp_like_the_typescript_cli():
+    doc = _otlp([150, 3])
+    assert import_cmd.count_otlp(doc) == (153, 2)
+    batches = import_cmd.batch_otlp(doc)
+    assert [import_cmd.count_otlp(b)[0] for b in batches] == [100, 53]
+    assert batches[1]["resourceSpans"][0]["scopeSpans"][0]["scope"] == {"name": "app"}
+
+
+def test_otlp_dry_run_counts_spans_and_traces(otlp_file, monkeypatch, capsys):
+    monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
+    assert main(["import", otlp_file, "--format", "otlp-json", "--dry-run"]) == 0
+    assert capsys.readouterr().out.strip() == "Dry run: 153 spans in 2 traces would be imported."
+
+
+def test_otlp_posts_batches_to_the_otel_endpoint(otlp_file, server, capsys):
+    host, received, _ = server
+    assert main(["import", otlp_file, "--format", "otlp-json", "--key", KEY, "--host", host]) == 0
+    assert capsys.readouterr().out.strip() == "Imported 153 of 153 spans (2 traces)."
+    assert [(path, import_cmd.count_otlp(body)[0]) for path, body in received] == [("/api/otel", 100), ("/api/otel", 53)]
+
+
+def test_otlp_stops_on_a_rejected_key(otlp_file, server, capsys):
+    host, received, statuses = server
+    statuses.append(403)
+    assert main(["import", otlp_file, "--format", "otlp-json", "--key", KEY, "--host", host]) == 1
+    assert "rejected the API key (HTTP 403)" in capsys.readouterr().err
+    assert len(received) == 1
+
+
+def test_otlp_protobuf_files_get_a_clear_error(tmp_path, capsys):
+    (tmp_path / "traces.pb").write_bytes(b"\x0a\x8f\x01\xff\xfe")
+    assert main(["import", str(tmp_path / "traces.pb"), "--format", "otlp-json", "--dry-run"]) == 1
+    assert "protobuf files are not supported" in capsys.readouterr().err

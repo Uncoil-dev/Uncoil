@@ -6,7 +6,7 @@ from .version import __version__
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """`uncoil --version` prints the SDK version; `uncoil topics` lists topics; `uncoil report <run_id>` prints a Markdown postmortem of one run; `uncoil tail` streams new runs; `uncoil guard simulate` replays recent runs against a cost cap or step limit; `uncoil open` opens the dashboard; `uncoil status` shows the key, host and whether the host accepts it; `uncoil test-trace` sends one sample run and prints its link; `uncoil login` signs in with the browser; `uncoil import <file>` imports a gateway export or usage CSV; `uncoil doctor`, `uncoil` and `python -m uncoil` run the setup checker."""
+    """`uncoil --version` prints the SDK version; `uncoil topics` lists topics; `uncoil report <run_id>` prints a Markdown postmortem of one run; `uncoil tail` streams new runs; `uncoil guard simulate` replays recent runs against a cost cap or step limit; `uncoil open` opens the dashboard; `uncoil status` shows the key, host and whether the host accepts it; `uncoil test-trace` sends one sample run and prints its link; `uncoil login` signs in with the browser; `uncoil import <file>` imports a gateway export, usage CSV or OTLP/JSON traces file; `uncoil doctor`, `uncoil` and `python -m uncoil` run the setup checker."""
     args = sys.argv[1:] if argv is None else list(argv)
     if args[:1] in (["--version"], ["-V"]):
         print(__version__)

@@ -12,7 +12,7 @@ import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from .doctor import REGION_HOSTS, _key_region
 
@@ -179,6 +179,81 @@ def _with_required_fields(span: Dict[str, Any]) -> Dict[str, Any]:
     return filled
 
 
+def count_otlp(doc: Any) -> Tuple[int, int]:
+    """Counts the spans and distinct trace ids in an OTLP/JSON traces export."""
+    spans = [span for _, _, chunk in _otlp_groups(doc) for span in chunk]
+    return len(spans), len({str(span.get("traceId", "")) if isinstance(span, dict) else "" for span in spans})
+
+
+def _otlp_groups(doc: Any) -> Iterator[Tuple[Any, Any, List[Any]]]:
+    for rs in (doc.get("resourceSpans") or [] if isinstance(doc, dict) else []):
+        for ss in (rs.get("scopeSpans") or [] if isinstance(rs, dict) else []):
+            if isinstance(ss, dict):
+                yield rs.get("resource"), ss.get("scope"), list(ss.get("spans") or [])
+
+
+def batch_otlp(doc: Any, size: int = 100) -> List[Dict[str, Any]]:
+    """Splits an OTLP/JSON traces export into request bodies of at most `size` spans, keeping each span under its own resource and scope."""
+    batches: List[Dict[str, Any]] = []
+    current: List[Dict[str, Any]] = []
+    count = 0
+    for resource, scope, spans in _otlp_groups(doc):
+        while spans:
+            if count == size:
+                batches.append({"resourceSpans": current})
+                current, count = [], 0
+            take, spans = spans[: size - count], spans[size - count:]
+            current.append({"resource": resource, "scopeSpans": [{"scope": scope, "spans": take}]})
+            count += len(take)
+    if count:
+        batches.append({"resourceSpans": current})
+    return batches
+
+
+def _key_and_host(api_key: Optional[str], region: Optional[str], host: Optional[str]) -> Tuple[str, str]:
+    key = (api_key or os.environ.get("UNCOIL_API_KEY") or "").strip()
+    if not key:
+        raise ValueError("No API key was found. Set UNCOIL_API_KEY, run `uncoil login`, or pass --key. Use --dry-run to check the file without one.")
+    return key, (host or os.environ.get("UNCOIL_HOST") or REGION_HOSTS[region or _key_region(key) or "eu"]).rstrip("/")
+
+
+def _post(url: str, key: str, body: Any, timeout: int) -> int:
+    """Posts JSON and returns the HTTP status, or 0 when the request never got an answer."""
+    request = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    try:
+        _open(request, timeout=timeout).close()
+        return 200
+    except urllib.error.HTTPError as error:
+        error.close()
+        return error.code
+    except (OSError, http.client.HTTPException):
+        return 0
+
+
+def run_otlp_import(path: str, api_key: Optional[str] = None, region: Optional[str] = None, host: Optional[str] = None, dry_run: bool = False) -> Dict[str, Any]:
+    """Reads an OTLP/JSON traces file and posts it to /api/otel in batches of 100 spans. Protobuf files are not supported."""
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            doc = json.loads(handle.read())
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        raise ValueError(f"Could not read {path} as OTLP JSON (protobuf files are not supported): {error}")
+    spans, traces = count_otlp(doc)
+    summary = {"rows": spans, "sent": 0, "failed": 0, "skipped": 0, "dryRun": dry_run, "traces": traces}
+    if dry_run:
+        return summary
+    key, target = _key_and_host(api_key, region, host)
+    for batch in batch_otlp(doc):
+        size = count_otlp(batch)[0]
+        status = _post(f"{target}/api/otel", key, batch, 30)
+        if 200 <= status < 300:
+            summary["sent"] += size
+            continue
+        summary["failed"] += size
+        if status in (401, 403):
+            raise ValueError(f"Uncoil rejected the API key (HTTP {status}). Nothing more was sent.")
+    return summary
+
+
 def run_import(path: str, api_key: Optional[str] = None, region: Optional[str] = None, host: Optional[str] = None, dry_run: bool = False, fmt: str = "gateway-json") -> Dict[str, Any]:
     """Reads a gateway export or usage CSV and posts each row to /api/ingest. Raises ValueError with a plain message when the file or key is unusable."""
     try:
@@ -191,22 +266,12 @@ def run_import(path: str, api_key: Optional[str] = None, region: Optional[str] =
     summary = {"rows": len(rows), "sent": 0, "failed": 0, "skipped": len(rows) - len(spans), "dryRun": dry_run}
     if dry_run:
         return summary
-    key = (api_key or os.environ.get("UNCOIL_API_KEY") or "").strip()
-    if not key:
-        raise ValueError("No API key was found. Set UNCOIL_API_KEY, run `uncoil login`, or pass --key. Use --dry-run to check the file without one.")
-    target = (host or os.environ.get("UNCOIL_HOST") or REGION_HOSTS[region or _key_region(key) or "eu"]).rstrip("/")
+    key, target = _key_and_host(api_key, region, host)
     for span in spans:
-        request = urllib.request.Request(f"{target}/api/ingest", data=json.dumps(_with_required_fields(span)).encode(), method="POST",
-                                         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-        try:
-            _open(request, timeout=15).close()
+        status = _post(f"{target}/api/ingest", key, _with_required_fields(span), 15)
+        if 200 <= status < 300:
             summary["sent"] += 1
             continue
-        except urllib.error.HTTPError as error:
-            status = error.code
-            error.close()
-        except (OSError, http.client.HTTPException):
-            status = 0
         summary["failed"] += 1
         if status in (401, 403):
             raise ValueError(f"Uncoil rejected the API key (HTTP {status}). Nothing more was sent.")
@@ -217,6 +282,9 @@ def run_import(path: str, api_key: Optional[str] = None, region: Optional[str] =
 
 
 def format_summary(s: Dict[str, Any]) -> str:
+    if "traces" in s:
+        failed = f", {s['failed']} failed" if s["failed"] else ""
+        return f"Dry run: {s['rows']} spans in {s['traces']} traces would be imported." if s["dryRun"] else f"Imported {s['sent']} of {s['rows']} spans ({s['traces']} traces){failed}."
     head = f"Dry run: {s['rows'] - s['skipped']} of {s['rows']} rows would be imported" if s["dryRun"] else f"Imported {s['sent']} of {s['rows']} rows"
     skipped = f", {s['skipped']} skipped (no request id or model)" if s["skipped"] else ""
     failed = f", {s['failed']} failed" if s["failed"] else ""
@@ -224,23 +292,26 @@ def format_summary(s: Dict[str, Any]) -> str:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="uncoil import", description="Imports a gateway log export or a provider usage CSV into Uncoil, one run per row.")
+    parser = argparse.ArgumentParser(prog="uncoil import", description="Imports a gateway log export or a provider usage CSV into Uncoil, one run per row, or an OTLP/JSON traces file as-is.")
     parser.add_argument("file")
-    parser.add_argument("--format", default="gateway-json", help="gateway-json (default) or usage-csv (otlp-json needs the TypeScript CLI for now)")
+    parser.add_argument("--format", default="gateway-json", help="gateway-json (default), usage-csv or otlp-json")
     parser.add_argument("--dry-run", action="store_true", help="Count and map rows without sending anything")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: from the key)")
     parser.add_argument("--host", help="Override the ingest host")
     parser.add_argument("--json", action="store_true", help="Print the summary as JSON")
     args = parser.parse_args(argv)
-    if args.format not in ("gateway-json", "usage-csv"):
-        print(f"--format {args.format} is not supported yet in Python, use the TypeScript CLI: npx @uncoil.dev/sdk import {args.file} --format {args.format}", file=sys.stderr)
+    if args.format not in ("gateway-json", "usage-csv", "otlp-json"):
+        print(f"--format {args.format} is not supported. Use gateway-json, usage-csv or otlp-json.", file=sys.stderr)
         return 2
     if not args.key:
         from . import load_uncoil_env
         load_uncoil_env()
     try:
-        summary = run_import(args.file, args.key, args.region, args.host, args.dry_run, args.format)
+        if args.format == "otlp-json":
+            summary = run_otlp_import(args.file, args.key, args.region, args.host, args.dry_run)
+        else:
+            summary = run_import(args.file, args.key, args.region, args.host, args.dry_run, args.format)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1

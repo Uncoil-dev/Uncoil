@@ -218,6 +218,24 @@ await client.ingest({ spanType: "llm_call", input: question, output, promptVersi
 
 Prompt responses are cached for 60 seconds by default. Pass `{ cacheTtlMs: 0, fallback }` for development or guaranteed-availability behavior.
 
+## Exports not covered above
+
+| Name | What it is |
+| --- | --- |
+| `SpendGuard`, `SAFE_GUARD` | The guard class behind `guard` options, and the ready-made safe preset. |
+| `fingerprint` | Stable hash of a call's name and arguments, used by the repeated-call rule. |
+| `UncoilError` | Error the SDK reports through `onError`; `code` and `hint` say how to fix it. |
+| `CostCeilingError` | Thrown when a per-run or daily cost ceiling stops a call. |
+| `UNCOIL_REGION_HOSTS` | Ingest host for each data region (`eu`, `us`). |
+| `currentTraceContext()`, `currentSpanId()` | Read the run and step in progress, for correlating logs. |
+| `defaultClient()`, `uninit()` | The shared client created by `init()`, and a way to turn it off again. |
+| `integrationPayload()` | Trim and clean a value the way built-in integrations do before sending. |
+| `buildRedactor()` | Build the `redact` clean-up function from `RedactionOptions`. |
+| `sampleBucket()` | The stable 0 to 1 number behind the per-run `sampleRate` decision. |
+| `Step` | The step handle passed to `step()` callbacks. |
+| `formatReport()`, `maskKey()` | Format a doctor report, and show an API key as a safe fragment. |
+| `MAX_PAYLOAD_CHARS`, `MAX_STACK_TRACE_CHARS`, `MAX_IN_FLIGHT_SPANS` | Size limits: payload text, stack traces, spans kept in flight per client. |
+
 ## License
 
 MIT

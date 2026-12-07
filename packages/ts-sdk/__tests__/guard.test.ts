@@ -399,4 +399,17 @@ describe("framework integrations", () => {
     })).rejects.toBeInstanceOf(GuardStopError);
     expect(started).toBe(2);
   });
+
+  it("LangGraph handler swallows ordinary handler errors inside a guarded run", async () => {
+    const { client, calculateCost, agent } = setup();
+    const handler = new UncoilLangGraphHandler({ client, calculateCost });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const malformed = { get generations(): never { throw new Error("malformed output"); } };
+    await agent({ maxSteps: 5, loop: false }, async () => {
+      handler.handleLLMStart({}, ["hi"], "r0", undefined, undefined, undefined, undefined, undefined);
+      expect(() => handler.handleLLMEnd(malformed, "r0")).not.toThrow();
+    });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
 });

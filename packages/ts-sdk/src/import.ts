@@ -145,6 +145,12 @@ export function mapUsageRow(row: Row, index: number): SpanData | null {
   };
 }
 
+/** Ingest rejects a span without a timestamp, a latency, or an input or output; exports often lack them (usage CSVs never have a body), so fill them in before sending. */
+function withRequiredFields(span: SpanData): SpanData {
+  const hasBody = span.input !== undefined || span.output !== undefined;
+  return { ...span, createdAt: span.createdAt ?? new Date().toISOString(), latencyMs: span.latencyMs ?? 0, ...(hasBody ? {} : { input: "" }) };
+}
+
 /** Reads an export file and sends each row to ingest as one run. With dryRun it only counts. Throws an Error with a plain message when the file or key is unusable. */
 export async function runImport(file: string, options: ImportOptions = {}): Promise<ImportSummary> {
   let rows: Row[];
@@ -163,7 +169,7 @@ export async function runImport(file: string, options: ImportOptions = {}): Prom
       const response = await fetch(`${host}/api/ingest`, {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify(span),
+        body: JSON.stringify(withRequiredFields(span)),
         signal: AbortSignal.timeout(15_000),
       });
       if (response.ok) summary.sent++;

@@ -80,6 +80,20 @@ describe("import command", () => {
   });
 });
 
+describe("rows without a timestamp, latency or body", () => {
+  it("are sent with the fields ingest requires", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "usage-")), "usage.csv");
+    writeFileSync(path, "model,input_tokens,output_tokens,cost\ngpt-4o,10,5,0.001\n");
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await runImport(path, { format: "usage-csv", apiKey: "uncoil_sk_live_xxxxxxxxxxxx", host: "https://example.test" });
+    const sent = JSON.parse(((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1]).body as string);
+    expect(Number.isNaN(Date.parse(sent.createdAt))).toBe(false);
+    expect(sent.latencyMs).toBe(0);
+    expect(sent.input).toBe("");
+  });
+});
+
 describe("usage CSV import", () => {
   const csv = "timestamp,model,input_tokens,output_tokens,cost\n2026-12-01T10:00:00Z,gpt-4o,1200,300,0.0105\n2026-12-01T10:00:00Z,gpt-4o,1200,300,0.0105\n,,,,\nnot-a-date,claude-x,5,6,\n";
 

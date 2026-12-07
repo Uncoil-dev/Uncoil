@@ -153,4 +153,24 @@ describe("a failed run waits for a retry before automations hear about it", () =
     await waitOut(FAILURE_ANNOUNCE_DELAY_MS);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  test("a run that fails, recovers and fails again inside the grace period is announced once", async () => {
+    const { send, waitOut, fetchMock } = await setup();
+    await send("error", 1);
+    await send("run_end", 2);
+    vi.advanceTimersByTime(30_000);
+    await send("error", 3);
+    await waitOut(FAILURE_ANNOUNCE_DELAY_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("a run that stays failed through more errors is announced once", async () => {
+    const { send, waitOut, fetchMock } = await setup();
+    await send("error", 1);
+    await send("error", 2);
+    await waitOut(FAILURE_ANNOUNCE_DELAY_MS);
+    await send("error", 3);
+    await waitOut(FAILURE_ANNOUNCE_DELAY_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

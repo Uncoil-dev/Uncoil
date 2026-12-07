@@ -4,6 +4,7 @@ const query = vi.fn();
 const listTraces = vi.fn();
 const getRunSummary = vi.fn();
 const getSpansForRun = vi.fn();
+const consumeRateLimit = vi.fn();
 
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query }) }));
 vi.mock("@/lib/tinybird", () => ({
@@ -11,6 +12,7 @@ vi.mock("@/lib/tinybird", () => ({
   getRunSummary: (...args: unknown[]) => getRunSummary(...args),
   getSpansForRun: (...args: unknown[]) => getSpansForRun(...args),
 }));
+vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
@@ -33,6 +35,8 @@ beforeEach(() => {
   listTraces.mockReset();
   getRunSummary.mockReset();
   getSpansForRun.mockReset();
+  consumeRateLimit.mockReset();
+  consumeRateLimit.mockResolvedValue({ allowed: true, remaining: 119, retryAfterSeconds: 60 });
   query.mockImplementation(async (_fn: unknown, args: { apiKeyHash?: string }) => (args.apiKeyHash ? { _id: "proj_A" } : null));
   listTraces.mockResolvedValue({ rows: [row], total: 1, page: 0, pageSize: 20 });
   getRunSummary.mockResolvedValue(row);
@@ -87,5 +91,26 @@ describe("POST /api/mcp", () => {
   it("returns a JSON-RPC error for an unknown tool or method", async () => {
     expect((await (await tool("delete_run")).json()).error.code).toBe(-32601);
     expect((await (await call({ jsonrpc: "2.0", id: 3, method: "nope" })).json()).error.code).toBe(-32601);
+  });
+
+  it("answers 429 with Retry-After once the key is over its limit, without touching data", async () => {
+    consumeRateLimit.mockResolvedValue({ allowed: false, remaining: 0, retryAfterSeconds: 30 });
+    const response = await tool("list_runs");
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("30");
+    expect(listTraces).not.toHaveBeenCalled();
+  });
+
+  it("truncates tool output past 20 KB and marks it", async () => {
+    getSpansForRun.mockResolvedValue(Array.from({ length: 5 }, (_, i) => ({ spanId: String(i), spanType: "tool", toolName: "t".repeat(9000), errorType: "E" })));
+    const output = (await (await tool("get_run", { runId: "run_1" })).json()).result.content[0].text as string;
+    expect(output).toContain("[truncated: output limited to 20 KB]");
+    expect(Buffer.byteLength(output)).toBeLessThan(20_600);
+  });
+
+  it("rejects oversized bodies and malformed tool params", async () => {
+    expect((await call({ jsonrpc: "2.0", id: 1, method: "tools/list", pad: "x".repeat(20_000) })).status).toBe(413);
+    expect((await (await tool("list_runs", { limit: "lots" })).json()).error.code).toBe(-32602);
+    expect((await (await tool("get_run", { runId: 42 })).json()).error.code).toBe(-32602);
   });
 });

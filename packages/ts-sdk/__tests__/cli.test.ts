@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HELP, optionValue, parseCommand, sdkVersion } from "../src/cli";
+import { runTestTrace } from "../src/test-trace";
 
 describe("package bin", () => {
   it("names a bin after the unscoped package name, so `npx @uncoil.dev/sdk <command>` can pick it", () => {
@@ -25,7 +26,7 @@ describe("CLI command parsing", () => {
   });
 
   it("rejects an unknown command instead of treating it as an option", () => {
-    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "status", "tail", "open" or "import".' });
+    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "open" or "import".' });
   });
 
   it("runs doctor with no arguments or only options", () => {
@@ -90,8 +91,8 @@ describe("uncoil open", () => {
 
 describe("README commands", () => {
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
-  const helpCommands = [...HELP.matchAll(/^(\w+) {2,}\S/gm)].map((match) => match[1]);
-  const readmeCommands = new Set([...readme.matchAll(/npx @uncoil\.dev\/sdk ([a-z]+)\b/g)].map((match) => match[1]));
+  const helpCommands = [...HELP.matchAll(/^([\w-]+) {2,}\S/gm)].map((match) => match[1]);
+  const readmeCommands = new Set([...readme.matchAll(/npx @uncoil\.dev\/sdk ([a-z-]+)\b/g)].map((match) => match[1]));
 
   it("accepts every command the help lists", () => {
     expect(helpCommands.length).toBeGreaterThan(5);
@@ -104,5 +105,32 @@ describe("README commands", () => {
 
   it("documents only commands that exist", () => {
     for (const command of readmeCommands) expect(parseCommand([command]), command).not.toHaveProperty("error");
+  });
+});
+
+describe("test-trace", () => {
+  const key = "uncoil_sk_live_eu_xxxxxxxxxxxx";
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends a 3-step run and returns its dashboard link", async () => {
+    const sent: any[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/ingest")) { sent.push(JSON.parse(String(init?.body))); return new Response("{}", { status: 200 }); }
+      if (url.endsWith("/api/sdk/whoami")) return Response.json({ projectId: "p1" });
+      return new Response("", { status: 200 });
+    });
+    const result = await runTestTrace({ apiKey: key });
+    expect(result.ok).toBe(true);
+    expect(sent.map((s) => s.spanType)).toEqual(["llm_call", "tool_call", "run_end"]);
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(1);
+    expect(result.url).toBe(`https://eu.cloud.uncoil.dev/dashboard/p1/runs/${result.runId}`);
+  });
+
+  it("explains a rejected key like doctor does", async () => {
+    vi.stubGlobal("fetch", async (url: string) => new Response("", { status: url.endsWith("/api/ingest") ? 401 : 200 }));
+    const result = await runTestTrace({ apiKey: key });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("HTTP 401");
+    expect(result.message).toContain("Uncoil setup check");
   });
 });

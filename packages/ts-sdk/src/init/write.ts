@@ -70,7 +70,7 @@ export function writeStarter(dir: string, project: ProjectInfo): WriteResult {
     written.push(starter);
   }
 
-  const next = [INSTALL[project.packageManager], "npx @uncoil.dev/sdk login", "npx @uncoil.dev/sdk doctor"];
+  const next = [INSTALL[project.packageManager], "npx @uncoil.dev/sdk login", "npx @uncoil.dev/sdk doctor", "npx @uncoil.dev/sdk test-trace"];
   return { written, skipped, next };
 }
 

@@ -35,7 +35,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       provider: preset.id,
       baseUrl: address.url,
       defaultModel: body.defaultModel?.trim().slice(0, 120) || preset.defaultModel || undefined,
-      ciphertext: await encryptIntegrationSecret(apiKey, secretKey),
+      ciphertext: await encryptIntegrationSecret(apiKey, secretKey, projectId),
       keyLast4: lastFour(apiKey),
     });
     return NextResponse.json({ id });

@@ -52,7 +52,7 @@ export const create = mutation({
   },
   handler: async (ctx, args) => {
     const { identity } = await requireAdmin(ctx, args.projectId);
-    if (!args.ciphertext.startsWith("v1.")) throw new Error("The key must be encrypted before it is stored.");
+    if (!/^v[12]\./.test(args.ciphertext)) throw new Error("The key must be encrypted before it is stored.");
     const label = args.label.trim();
     if (!label || label.length > 60) throw new Error("Give the connection a name of up to 60 characters.");
     const rows = await ctx.db.query("llmConnections").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(MAX_CONNECTIONS + 1);

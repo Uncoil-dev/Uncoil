@@ -17,7 +17,7 @@ export async function getProjectLlm(convex: ConvexHttpClient, projectId: string)
   try {
     const secret = await convex.query(api.llmConnections.getDefaultSecret, { projectId: projectId as Id<"projects"> });
     if (!secret) return null;
-    return { apiKey: await decryptIntegrationSecret(secret.ciphertext, key), baseUrl: secret.baseUrl, model: secret.defaultModel, provider: secret.provider };
+    return { apiKey: await decryptIntegrationSecret(secret.ciphertext, key, projectId), baseUrl: secret.baseUrl, model: secret.defaultModel, provider: secret.provider };
   } catch (error) {
     console.warn("Project model connection could not be used:", error instanceof Error ? error.message : error);
     return null;

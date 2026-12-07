@@ -15,22 +15,30 @@ function keyBytes(key: string) {
   return bytes;
 }
 
-export async function encryptIntegrationSecret(value: string, base64Key: string) {
+/**
+ * Encrypts a secret. With a `context` (the owning project id) the envelope is v2 and the context is
+ * authenticated as AES-GCM associated data, so the ciphertext only opens for that same context.
+ */
+export async function encryptIntegrationSecret(value: string, base64Key: string, context?: string) {
   if (!value) throw new Error("Integration secret cannot be empty");
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await crypto.subtle.importKey("raw", keyBytes(base64Key), "AES-GCM", false, ["encrypt"]);
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(value));
-  return `v1.${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ciphertext))}`;
+  const params: AesGcmParams = context ? { name: "AES-GCM", iv, additionalData: encoder.encode(context) } : { name: "AES-GCM", iv };
+  const ciphertext = await crypto.subtle.encrypt(params, key, encoder.encode(value));
+  return `${context ? "v2" : "v1"}.${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ciphertext))}`;
 }
 
-export async function decryptIntegrationSecret(envelope: string, base64Key: string) {
+/** Opens a v2 envelope only with the context it was sealed for; v1 envelopes (no binding) still open. */
+export async function decryptIntegrationSecret(envelope: string, base64Key: string, context?: string) {
   const [version, ivValue, ciphertextValue] = envelope.split(".");
-  if (version !== "v1" || !ivValue || !ciphertextValue) throw new Error("Invalid integration secret envelope");
+  if ((version !== "v1" && version !== "v2") || !ivValue || !ciphertextValue) throw new Error("Invalid integration secret envelope");
   const iv = base64ToBytes(ivValue);
   if (iv.byteLength !== 12) throw new Error("Invalid integration secret IV");
+  if (version === "v2" && !context) throw new Error("Unable to decrypt integration secret");
   const key = await crypto.subtle.importKey("raw", keyBytes(base64Key), "AES-GCM", false, ["decrypt"]);
+  const params: AesGcmParams = version === "v2" ? { name: "AES-GCM", iv, additionalData: encoder.encode(context) } : { name: "AES-GCM", iv };
   try {
-    const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, base64ToBytes(ciphertextValue));
+    const plaintext = await crypto.subtle.decrypt(params, key, base64ToBytes(ciphertextValue));
     return decoder.decode(plaintext);
   } catch {
     throw new Error("Unable to decrypt integration secret");
@@ -38,5 +46,10 @@ export async function decryptIntegrationSecret(envelope: string, base64Key: stri
 }
 
 export function isEncryptedIntegrationSecret(value: string) {
-  return /^v1\.[A-Za-z0-9+/]+=*\.[A-Za-z0-9+/]+=*$/.test(value);
+  return /^v[12]\.[A-Za-z0-9+/]+=*\.[A-Za-z0-9+/]+=*$/.test(value);
+}
+
+/** True for envelopes sealed without a context; re-encrypt them on the next save. */
+export function isLegacyIntegrationSecret(value: string) {
+  return value.startsWith("v1.");
 }

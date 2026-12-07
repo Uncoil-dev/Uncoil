@@ -25,7 +25,7 @@ async function projectModel(projectId: Id<"projects">, secret: string): Promise<
   if (!key) return undefined;
   const connection = await getConvexClient().query(api.topics.jobGetConnection, { jobSecret: secret, projectId });
   if (!connection) return undefined;
-  const apiKey = await decryptIntegrationSecret(connection.ciphertext, key);
+  const apiKey = await decryptIntegrationSecret(connection.ciphertext, key, projectId);
   return async (prompt) => {
     let response: Response;
     try {

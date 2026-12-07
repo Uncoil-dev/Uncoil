@@ -24,7 +24,7 @@ export async function POST(_request: NextRequest, { params }: { params: Promise<
   if (!address.ok) message = address.reason;
   else {
     try {
-      const response = await fetch(`${address.url}/models`, { headers: { authorization: `Bearer ${await decryptIntegrationSecret(secret.ciphertext, secretKey)}` }, signal: AbortSignal.timeout(10_000), redirect: "error" });
+      const response = await fetch(`${address.url}/models`, { headers: { authorization: `Bearer ${await decryptIntegrationSecret(secret.ciphertext, secretKey, projectId)}` }, signal: AbortSignal.timeout(10_000), redirect: "error" });
       ok = response.ok;
       message = ok ? "The provider accepted the key." : response.status === 401 || response.status === 403 ? "The provider rejected this key." : `The provider answered with status ${response.status}.`;
     } catch (error) {

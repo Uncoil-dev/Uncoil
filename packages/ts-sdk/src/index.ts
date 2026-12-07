@@ -4,7 +4,7 @@ import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
-import { GuardStopError, SpendGuard, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
+import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
 export { GuardStopError, SAFE_GUARD, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
@@ -1106,17 +1106,18 @@ function startGuard(policy: GuardPolicy, runId: string, agent: string, rootSpanI
     ...(remote ? { remote: { ...(typeof remote === 'object' ? remote : {}), check: () => client.guardHalt(runId, agent) } } : {}),
     onStop: (receipt: GuardReceipt) => {
       client.ingest({
-        spanId: createId(), runId, parentSpanId: rootSpanId, spanType: 'error', toolName: 'guard_stop',
+        spanId: createId(), runId, parentSpanId: rootSpanId, spanType: receipt.dryRun ? 'tool' : 'error', toolName: 'guard_stop',
         // Saved state and error text are content, so they go in the output, which follows captureContent and redaction.
         output: { message: receipt.message, checkpoint: receipt.checkpoint, errors: receipt.trail.flatMap((e) => e.error ? [e.error] : []) },
         latencyMs: 0, costUsd: 0, createdAt: receipt.stoppedAt,
         metadata: {
-          reason: 'guard_stop', primitive: receipt.primitive,
+          reason: 'guard_stop', primitive: receipt.primitive, ...(receipt.dryRun ? { dry_run: true } : {}),
           // The message can quote error text, so it stays out of metadata, which captureContent does not strip.
           guardReceipt: { ...receipt, message: undefined, checkpoint: undefined, trail: receipt.trail.map(({ error: _error, ...entry }) => entry) },
         },
-        errorType: 'GuardStopError', errorMessage: receipt.message,
+        ...(receipt.dryRun ? {} : { errorType: 'GuardStopError', errorMessage: receipt.message }),
       });
+      if (receipt.dryRun) console.warn(`Uncoil Spend Guard dry run: would have stopped "${agent}" (${receipt.reason}). ${describeStop(receipt)}`);
       policy.onStop?.(receipt);
     },
   }, { runId, agent });

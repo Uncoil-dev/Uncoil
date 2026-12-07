@@ -22,7 +22,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil open [runId] [--print]
        uncoil tail [options]
        uncoil report <runId> [--include-io] [options]
-       uncoil import <file> --format gateway-json|usage-csv [options]
+       uncoil import <file> --format gateway-json|usage-csv|otlp-json [options]
        uncoil --version
 
 init    Look at this project and say where tracing goes. Changes no files unless you pass --write.
@@ -64,7 +64,7 @@ topics and tail options:
 
 report options: --include-io adds the failing step's input and output, each trimmed to 2 KB, plus --key, --region, --host.
 
-import options: --format gateway-json or usage-csv (required), --dry-run, plus --key, --region, --host and --json.
+import options: --format gateway-json, usage-csv or otlp-json (required; otlp-json reads an OTLP/JSON traces export, protobuf files are not supported), --dry-run, plus --key, --region, --host and --json.
 
 status and test-trace options: --key, --region, --host and --json, as for topics. The full key is never printed.
 
@@ -167,7 +167,7 @@ async function main(argv: string[]) {
   }
   loadUncoilEnv(process.cwd());
   if (command === "import") {
-    if (!runId || (format !== "gateway-json" && format !== "usage-csv")) { console.error(`Usage: uncoil import <file> --format gateway-json|usage-csv [--dry-run]\n\n${HELP}`); return 2; }
+    if (!runId || (format !== "gateway-json" && format !== "usage-csv" && format !== "otlp-json")) { console.error(`Usage: uncoil import <file> --format gateway-json|usage-csv|otlp-json [--dry-run]\n\n${HELP}`); return 2; }
     try {
       const summary = await runImport(runId, { ...options, dryRun, format });
       console.log(json ? JSON.stringify(summary) : formatImportSummary(summary));

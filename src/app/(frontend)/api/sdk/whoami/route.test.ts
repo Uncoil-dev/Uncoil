@@ -85,4 +85,19 @@ describe("GET /api/sdk/whoami", () => {
     expect(await res.json()).toEqual({ projectId: "p1", projectName: "Support bot", planTier: "pro", lastUsedAt: 1_700_000_000_000 });
     expect(state.lookups[0]).toMatch(/^[0-9a-f]{64}$/);
   });
+
+  it("stops honouring a revoked key once the 30 second cache window ends", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_800_000_000_000);
+      expect((await call("Bearer uncoil_sk_live_eu_abc")).status).toBe(200);
+      state.project = null; // key rotated or paused
+      vi.advanceTimersByTime(29_000);
+      expect((await call("Bearer uncoil_sk_live_eu_abc")).status).toBe(200);
+      vi.advanceTimersByTime(1_000);
+      expect((await call("Bearer uncoil_sk_live_eu_abc")).status).toBe(401);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -68,14 +68,14 @@ const FACTS = [
   {
     icon: CODE,
     big: "MIT",
-    text: "The code is open on GitHub. Host it yourself if you like.",
+    text: "The code is open on GitHub.",
     href: "https://github.com/Uncoil-dev/Uncoil",
   },
   {
     icon: PIN,
-    big: "Frankfurt",
-    text: "Your traces are stored in Germany.",
-    href: "/security",
+    big: "Self-host",
+    text: "Run it on your own servers, or use our cloud.",
+    href: "/docs",
   },
   {
     icon: LINES,

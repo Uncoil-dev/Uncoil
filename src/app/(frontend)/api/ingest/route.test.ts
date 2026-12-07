@@ -133,12 +133,19 @@ describe("POST /api/ingest rejections", () => {
     expect(res.headers.get("X-RateLimit-Reset")).toBe("33");
   });
 
-  it("still accepts the span when recording the key's last-used time fails", async () => {
+  it("rejects with 401 when the last-used write reports the key is revoked", async () => {
     state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: 0 };
     state.markUsed.mockRejectedValueOnce(new Error("Invalid API key"));
+    const res = await call(JSON.stringify(span));
+    expect(res.status).toBe(401);
+    expect(inngest.send).not.toHaveBeenCalled();
+  });
+
+  it("still accepts the span when the last-used write fails for another reason", async () => {
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: 0 };
+    state.markUsed.mockRejectedValueOnce(new Error("Convex unavailable"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const res = await call(JSON.stringify(span));
-    expect(state.markUsed).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(202);
     warn.mockRestore();
   });

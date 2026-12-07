@@ -1,5 +1,5 @@
 import { gunzipSync } from "node:zlib";
-import { shouldRecordKeyUse } from "@/lib/api-key-last-used";
+import { recordKeyUse } from "@/lib/api-key-last-used";
 import { withRequestId } from "@/lib/request-id";
 import { type NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
@@ -474,20 +474,14 @@ async function handlePost(request: NextRequest) {
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
 
-  // "Key last used" is rewritten at most once per interval; each write re-runs every dashboard query on the project.
-  if (shouldRecordKeyUse(project.apiKeyLastUsedAt, now)) {
-    // Best effort: a failed write (for example a key rotated a moment ago) must not fail the request.
-    try {
-      await convex.mutation(api.projects.markApiKeyUsed, {
-        projectId: projectDocId,
-        apiKeyHash,
-        lastUsedAt: now,
-      });
-      project.apiKeyLastUsedAt = now;
-    } catch (error) {
-      console.warn("Could not record API key last-used time", error);
-    }
-  }
+  // "Key last used" is rewritten at most once per interval; the write also confirms the key is still active.
+  const keyUse = await recordKeyUse(
+    project,
+    now,
+    () => convex.mutation(api.projects.markApiKeyUsed, { projectId: projectDocId, apiKeyHash, lastUsedAt: now }),
+    () => apiKeyProjectCache.delete(apiKeyHash),
+  );
+  if (keyUse === "revoked") return Response.json({ error: "Invalid API key" }, { status: 401 });
 
   // Map OTel spans → internal span payloads and enqueue
   const enqueued: string[] = [];

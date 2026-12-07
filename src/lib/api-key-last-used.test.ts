@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { KEY_LAST_USED_INTERVAL_MS, shouldRecordKeyUse } from "./api-key-last-used";
+import { describe, expect, it, vi } from "vitest";
+import { KEY_LAST_USED_INTERVAL_MS, KEY_USE_RETRY_MS, recordKeyUse, shouldRecordKeyUse } from "./api-key-last-used";
 
 describe("shouldRecordKeyUse", () => {
   it("records the first use of a key", () => {
@@ -26,5 +26,24 @@ describe("shouldRecordKeyUse", () => {
     const last = 5_000_000;
     expect(shouldRecordKeyUse(last, last + KEY_LAST_USED_INTERVAL_MS - 1)).toBe(false);
     expect(shouldRecordKeyUse(last, last + KEY_LAST_USED_INTERVAL_MS)).toBe(true);
+  });
+});
+
+describe("recordKeyUse", () => {
+  it("reports a revoked key even though the write failed, and drops the cached project", async () => {
+    const onRevoked = vi.fn();
+    const result = await recordKeyUse({}, 5_000_000, async () => { throw new Error("Invalid API key"); }, onRevoked);
+    expect(result).toBe("revoked");
+    expect(onRevoked).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the key valid on other failures and retries after a short pause", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const project: { apiKeyLastUsedAt?: number } = {};
+    const now = 5_000_000;
+    expect(await recordKeyUse(project, now, async () => { throw new Error("down"); }, vi.fn())).toBe("ok");
+    expect(shouldRecordKeyUse(project.apiKeyLastUsedAt, now + KEY_USE_RETRY_MS - 1)).toBe(false);
+    expect(shouldRecordKeyUse(project.apiKeyLastUsedAt, now + KEY_USE_RETRY_MS)).toBe(true);
+    warn.mockRestore();
   });
 });

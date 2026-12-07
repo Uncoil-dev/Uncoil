@@ -1,5 +1,5 @@
 import { after, type NextRequest } from "next/server";
-import { shouldRecordKeyUse } from "@/lib/api-key-last-used";
+import { recordKeyUse } from "@/lib/api-key-last-used";
 import { reportHandledError } from "@/lib/crash-report";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -144,20 +144,14 @@ async function handlePost(request: NextRequest) {
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
 
-  // "Key last used" is rewritten at most once per interval; each write re-runs every dashboard query on the project.
-  if (shouldRecordKeyUse(project.apiKeyLastUsedAt, now)) {
-    // Best effort: a failed write (for example a key rotated a moment ago) must not fail the request.
-    try {
-      await convex.mutation(api.projects.markApiKeyUsed, {
-        projectId: projectDocId,
-        apiKeyHash,
-        lastUsedAt: now,
-      });
-      project.apiKeyLastUsedAt = now;
-    } catch (error) {
-      console.warn("Could not record API key last-used time", error);
-    }
-  }
+  // "Key last used" is rewritten at most once per interval; the write also confirms the key is still active.
+  const keyUse = await recordKeyUse(
+    project,
+    now,
+    () => convex.mutation(api.projects.markApiKeyUsed, { projectId: projectDocId, apiKeyHash, lastUsedAt: now }),
+    () => apiKeyProjectCache.delete(apiKeyHash),
+  );
+  if (keyUse === "revoked") return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
 
   const spanEvent: SpanEvent = {
         spanId: payload.spanId,

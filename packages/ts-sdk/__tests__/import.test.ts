@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCommand } from "../src/cli";
-import { formatImportSummary, mapGatewayRow, mapUsageRow, parseGatewayExport, runImport } from "../src/import";
+import { batchOtlp, countOtlp, formatImportSummary, mapGatewayRow, mapUsageRow, parseGatewayExport, runImport } from "../src/import";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -80,6 +80,17 @@ describe("import command", () => {
   });
 });
 
+describe("rate limiting", () => {
+  it("stops sending after a 429 instead of hitting the key again", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "import-")), "export.json");
+    writeFileSync(path, JSON.stringify([row, { ...row, request_id: "req-2" }, { ...row, request_id: "req-3" }]));
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 429 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(runImport(path, { apiKey: "uncoil_sk_live_xxxxxxxxxxxx", host: "https://example.test" })).rejects.toThrow(/rate limiting/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("usage CSV import", () => {
   const csv = "timestamp,model,input_tokens,output_tokens,cost\n2026-12-01T10:00:00Z,gpt-4o,1200,300,0.0105\n2026-12-01T10:00:00Z,gpt-4o,1200,300,0.0105\n,,,,\nnot-a-date,claude-x,5,6,\n";
 
@@ -106,5 +117,37 @@ describe("usage CSV import", () => {
     const summary = await runImport(path, { dryRun: true, format: "usage-csv" });
     expect(summary).toMatchObject({ rows: 3, skipped: 0, dryRun: true });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("OTLP file import", () => {
+  const span = (traceId: string, n: number) => ({ traceId, spanId: `s${n}`, name: "step" });
+  const doc = {
+    resourceSpans: [{ resource: { attributes: [] }, scopeSpans: [{ scope: { name: "x" }, spans: Array.from({ length: 250 }, (_, i) => span(i < 150 ? "t1" : "t2", i)) }] }],
+  };
+
+  it("counts spans and distinct traces", () => {
+    expect(countOtlp(doc)).toEqual({ spans: 250, traces: 2 });
+  });
+
+  it("batches at 100 spans and keeps resource and scope", () => {
+    const batches = batchOtlp(doc);
+    expect(batches.map((b) => countOtlp(b).spans)).toEqual([100, 100, 50]);
+    expect(batches[0].resourceSpans[0]).toMatchObject({ resource: { attributes: [] }, scopeSpans: [{ scope: { name: "x" } }] });
+  });
+
+  it("posts batches to /api/otel and dry run sends nothing", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "otlp-")), "t.json");
+    writeFileSync(path, JSON.stringify(doc));
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal("fetch", fetchMock);
+    const dry = await runImport(path, { format: "otlp-json", dryRun: true });
+    expect(dry).toMatchObject({ rows: 250, traces: 2, sent: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    const done = await runImport(path, { format: "otlp-json", apiKey: "uncoil_sk_live_xxxxxxxxxxxx", host: "https://h.test" });
+    expect(done.sent).toBe(250);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[0][0]).toBe("https://h.test/api/otel");
+    expect(formatImportSummary(dry)).toBe("Dry run: 250 spans in 2 traces would be imported.");
   });
 });

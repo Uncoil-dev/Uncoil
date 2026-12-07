@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
-import { alertEmailBody } from "./alertRules";
+import { alertEmailBody, cleanWebhookUrl } from "./alertRules";
 const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
@@ -195,4 +195,19 @@ test("pausing a firing rule resolves its open alerts", async () => {
   expect(alerts).toHaveLength(1);
   expect(alerts[0].state).toBe("resolved");
   expect(alerts[0].resolvedAt).toBeTypeOf("number");
+});
+
+test("webhook links reject addresses that point at internal hosts", () => {
+  const blocked = [
+    "https://127.0.0.1.nip.io/hook",
+    "https://10-0-0-5.sslip.io/hook",
+    "https://app.localtest.me/hook",
+    "https://printer.lan/hook",
+    "https://wiki.corp/hook",
+    "https://router.home.arpa/hook",
+    "https://db.intranet/hook",
+    "https://svc.cluster.local/hook",
+  ];
+  for (const url of blocked) expect(() => cleanWebhookUrl(url), url).toThrow("public https");
+  expect(cleanWebhookUrl("https://hooks.example.com/alerts")).toBe("https://hooks.example.com/alerts");
 });

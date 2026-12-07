@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, stripSpanContent } from "./privacy";
+import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
@@ -1052,7 +1052,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
-      metadata: options.root ? { ...step.metadata, stepType: step.type } : step.metadata,
+      metadata: withErrorCode(options.root ? { ...step.metadata, stepType: step.type } : step.metadata, failed ? error : undefined),
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',

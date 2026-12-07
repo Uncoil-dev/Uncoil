@@ -384,7 +384,7 @@ An explicit option wins over the environment variable, so `enabled: true` turns 
 
 ## Keep message content out
 
-Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status and the error type are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
+Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status, the error type and a safe error code are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
 ```ts
 import { UncoilClient } from "@uncoil.dev/sdk";
@@ -392,7 +392,7 @@ import { UncoilClient } from "@uncoil.dev/sdk";
 const client = new UncoilClient({ captureContent: false }); // overrides the environment variable
 ```
 
-The variable is read when the client is created. Spans sent this way carry `contentRecorded: false` in their metadata. The run page labels their input and output "Content not recorded".
+The variable is read when the client is created. A failed step keeps a short reason in `metadata.errorCode`, whether capture is on or off: the HTTP status (such as `429`) or a Node-style code (such as `ECONNRESET`). Nothing else from the error is copied. Spans sent this way carry `contentRecorded: false` in their metadata. The run page labels their input and output "Content not recorded".
 
 ### Short scripts and serverless functions
 

@@ -226,8 +226,9 @@ Provider packages are optional; install the providers you use. Node.js is requir
 ```ts
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
-import { wrapOpenAI, wrapAnthropic, UncoilLangGraphHandler, UncoilTracingProcessor, traceAgent } from "@uncoil.dev/sdk";
+import { wrapOpenAI, wrapAnthropic, UncoilLangGraphHandler, UncoilTracingProcessor, UncoilClaudeAgent, traceAgent } from "@uncoil.dev/sdk";
 import { addTraceProcessor } from "@openai/agents";
+import { query } from "@anthropic-ai/claude-agent-sdk";
 
 const openai = wrapOpenAI(new OpenAI());
 const anthropic = wrapAnthropic(new Anthropic());
@@ -244,6 +245,12 @@ await graph.invoke(input, { callbacks: [new UncoilLangGraphHandler()] });
 
 // For the OpenAI Agents SDK (@openai/agents), register one tracing processor.
 addTraceProcessor(new UncoilTracingProcessor());
+
+// For the Claude Agent SDK (@anthropic-ai/claude-agent-sdk), add the hooks and wrap the message stream (one instance per query).
+const claudeAgent = new UncoilClaudeAgent({ name: "my-agent" });
+for await (const message of claudeAgent.watch(query({ prompt: "Hello", options: { hooks: claudeAgent.hooks() as any } }), "Hello")) {
+  /* existing handling */
+}
 ```
 
 For Mastra, add the exporter to the observability config. Agent runs, workflow steps, model calls and tool calls
@@ -304,7 +311,7 @@ const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMid
 const tools = traceTools({ searchDocs, sendEmail });   // any functions or { execute } tool objects
 ```
 
-`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic`, `wrapGoogleGenAI`, `new UncoilLangGraphHandler` and `new UncoilTracingProcessor` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
+`init`, `uncoilMiddleware`, `traceTools`, `wrapOpenAI`, `wrapAnthropic`, `wrapGoogleGenAI`, `new UncoilLangGraphHandler`, `new UncoilTracingProcessor` and `new UncoilClaudeAgent` all take the same options object (`client`, `name`, `captureInput`, `captureOutput`, `calculateCost`), for example `uncoilMiddleware({ captureInput: false })`. The `IntegrationOptions` type is exported.
 
 OpenAI (`wrapOpenAI`), Anthropic (`wrapAnthropic`) and LangGraph (`UncoilLangGraphHandler`) work as before.
 

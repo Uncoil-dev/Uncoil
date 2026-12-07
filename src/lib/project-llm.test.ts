@@ -7,8 +7,8 @@ import test, { beforeEach, afterEach } from "node:test";
 const stubs: Record<string, string> = {
   "convex/_generated/api": `export const api = { llmConnections: { getDefaultSecret: "getDefaultSecret" } };`,
   "@/lib/integration-crypto": `
-    export const decryptIntegrationSecret = async (cipher, key) => {
-      globalThis.__decrypts.push([cipher, key]);
+    export const decryptIntegrationSecret = async (cipher, key, ctx, strict) => {
+      globalThis.__decrypts.push([cipher, key, ctx, strict]);
       if (globalThis.__decryptError) throw globalThis.__decryptError;
       return "plain:" + cipher;
     };`,
@@ -78,10 +78,11 @@ test("getProjectLlm returns null when the project has no default connection", as
 
 test("getProjectLlm decrypts the secret and maps the connection", async () => {
   const args: unknown[][] = [];
+  process.env.UNCOIL_RETENTION_SECRET = "job-secret-xxxx";
   const result = await getProjectLlm(fakeClient(async (...a) => { args.push(a); return secret; }), "p1");
   assert.deepEqual(result, { apiKey: "plain:ct", baseUrl: secret.baseUrl, model: "m-1", provider: "custom" });
-  assert.deepEqual(args[0], ["getDefaultSecret", { projectId: "p1" }]);
-  assert.deepEqual(g.__decrypts[0], ["ct", "key"]);
+  assert.deepEqual(args[0], ["getDefaultSecret", { projectId: "p1", jobSecret: "job-secret-xxxx" }]);
+  assert.deepEqual(g.__decrypts[0], ["ct", "key", "p1", true]);
 });
 
 test("getProjectLlm keeps a null default model", async () => {

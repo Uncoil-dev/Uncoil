@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { isJobAuthorized } from "./retention";
 import { readProject, recordAudit, requireAdmin } from "./settingsAccess";
 
 const MAX_CONNECTIONS = 10;
@@ -16,12 +17,13 @@ export const list = query({
 });
 
 /**
- * The encrypted default key for the web server to open. Members can run evaluations, so they can fetch it;
- * the envelope is useless without the web server's own key, which Convex never sees.
+ * The encrypted default key for the web server to open. It needs the server job secret on top of project
+ * membership, so no member can read a stored value through their own session.
  */
 export const getDefaultSecret = query({
-  args: { projectId: v.id("projects") },
-  handler: async (ctx, { projectId }) => {
+  args: { projectId: v.id("projects"), jobSecret: v.string() },
+  handler: async (ctx, { projectId, jobSecret }) => {
+    if (!isJobAuthorized(jobSecret)) return null;
     const found = await readProject(ctx, projectId);
     if (!found) return null;
     const rows = await ctx.db.query("llmConnections").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(MAX_CONNECTIONS);
@@ -31,8 +33,9 @@ export const getDefaultSecret = query({
 });
 
 export const getSecret = query({
-  args: { projectId: v.id("projects"), connectionId: v.id("llmConnections") },
-  handler: async (ctx, { projectId, connectionId }) => {
+  args: { projectId: v.id("projects"), connectionId: v.id("llmConnections"), jobSecret: v.string() },
+  handler: async (ctx, { projectId, connectionId, jobSecret }) => {
+    if (!isJobAuthorized(jobSecret)) return null;
     const found = await readProject(ctx, projectId);
     if (!found) return null;
     const row = await ctx.db.get(connectionId);
@@ -52,7 +55,7 @@ export const create = mutation({
   },
   handler: async (ctx, args) => {
     const { identity } = await requireAdmin(ctx, args.projectId);
-    if (!/^v[12]\./.test(args.ciphertext)) throw new Error("The key must be encrypted before it is stored.");
+    if (!/^v2\./.test(args.ciphertext)) throw new Error("The key must be encrypted and bound to this project before it is stored.");
     const label = args.label.trim();
     if (!label || label.length > 60) throw new Error("Give the connection a name of up to 60 characters.");
     const rows = await ctx.db.query("llmConnections").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(MAX_CONNECTIONS + 1);

@@ -39,11 +39,16 @@ test("saved model prices reach the ingest lookup", async () => {
 test("connection list never returns the encrypted key", async () => {
   const { owner, projectId } = await setup();
   await expect(owner.mutation(api.llmConnections.create, { projectId, label: "x", provider: "openai", baseUrl: "https://api.openai.com/v1", ciphertext: "plain-key", keyLast4: "1234" })).rejects.toThrow(/encrypted/);
-  await owner.mutation(api.llmConnections.create, { projectId, label: "Mine", provider: "openai", baseUrl: "https://api.openai.com/v1", ciphertext: "v1.aa.bb", keyLast4: "1234" });
+  await owner.mutation(api.llmConnections.create, { projectId, label: "Mine", provider: "openai", baseUrl: "https://api.openai.com/v1", ciphertext: "v2.aa.bb", keyLast4: "1234" });
+  await expect(owner.mutation(api.llmConnections.create, { projectId, label: "Old", provider: "openai", baseUrl: "https://api.openai.com/v1", ciphertext: "v1.aa.bb", keyLast4: "1234" })).rejects.toThrow(/bound/);
   const rows = await owner.query(api.llmConnections.list, { projectId });
   expect(rows).toHaveLength(1);
-  expect(JSON.stringify(rows)).not.toContain("v1.aa.bb");
+  expect(JSON.stringify(rows)).not.toContain("v2.aa.bb");
   expect(rows?.[0].isDefault).toBe(true);
+  // A member session alone, or with a wrong secret, never reads the stored value.
+  process.env.UNCOIL_RETENTION_SECRET = "job-secret-xxxx";
+  expect(await owner.query(api.llmConnections.getDefaultSecret, { projectId, jobSecret: "wrong" })).toBeNull();
+  expect((await owner.query(api.llmConnections.getDefaultSecret, { projectId, jobSecret: "job-secret-xxxx" }))?.ciphertext).toBe("v2.aa.bb");
 });
 
 test("bulk close only touches old running runs and writes an audit entry", async () => {

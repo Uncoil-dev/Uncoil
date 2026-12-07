@@ -28,12 +28,16 @@ export async function encryptIntegrationSecret(value: string, base64Key: string,
   return `${context ? "v2" : "v1"}.${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ciphertext))}`;
 }
 
-/** Opens a v2 envelope only with the context it was sealed for; v1 envelopes (no binding) still open. */
-export async function decryptIntegrationSecret(envelope: string, base64Key: string, context?: string) {
+/**
+ * Opens a v2 envelope only with the context it was sealed for. Unbound v1 envelopes are refused when a
+ * context is required (`requireContext`), which is how stored keys are opened.
+ */
+export async function decryptIntegrationSecret(envelope: string, base64Key: string, context?: string, requireContext = false) {
   const [version, ivValue, ciphertextValue] = envelope.split(".");
   if ((version !== "v1" && version !== "v2") || !ivValue || !ciphertextValue) throw new Error("Invalid integration secret envelope");
   const iv = base64ToBytes(ivValue);
   if (iv.byteLength !== 12) throw new Error("Invalid integration secret IV");
+  if (requireContext && version !== "v2") throw new Error("Unbound integration secret; save the key again");
   if (version === "v2" && !context) throw new Error("Unable to decrypt integration secret");
   const key = await crypto.subtle.importKey("raw", keyBytes(base64Key), "AES-GCM", false, ["decrypt"]);
   const params: AesGcmParams = version === "v2" ? { name: "AES-GCM", iv, additionalData: encoder.encode(context) } : { name: "AES-GCM", iv };
@@ -49,7 +53,7 @@ export function isEncryptedIntegrationSecret(value: string) {
   return /^v[12]\.[A-Za-z0-9+/]+=*\.[A-Za-z0-9+/]+=*$/.test(value);
 }
 
-/** True for envelopes sealed without a context; re-encrypt them on the next save. */
+/** True for envelopes sealed without a context; they are no longer accepted for use and need the key saved again. */
 export function isLegacyIntegrationSecret(value: string) {
   return value.startsWith("v1.");
 }

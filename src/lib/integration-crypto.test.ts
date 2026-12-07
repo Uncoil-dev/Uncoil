@@ -33,7 +33,14 @@ describe("context-bound envelopes", () => {
     await expect(decryptIntegrationSecret(envelope, key)).rejects.toThrow("Unable to decrypt");
   });
 
-  test("legacy unbound envelopes still open and are flagged", async () => {
+  test("unbound envelopes are refused when a stored key is opened", async () => {
+    const legacy = await encryptIntegrationSecret("sk-xxxxxxxxxxxx", key);
+    await expect(decryptIntegrationSecret(legacy, key, "project-a", true)).rejects.toThrow("Unbound");
+    const bound = await encryptIntegrationSecret("sk-xxxxxxxxxxxx", key, "project-a");
+    expect(await decryptIntegrationSecret(bound, key, "project-a", true)).toBe("sk-xxxxxxxxxxxx");
+  });
+
+  test("legacy unbound envelopes still open for other uses and are flagged", async () => {
     const legacy = await encryptIntegrationSecret("sk-xxxxxxxxxxxx", key);
     expect(isLegacyIntegrationSecret(legacy)).toBe(true);
     expect(await decryptIntegrationSecret(legacy, key, "project-a")).toBe("sk-xxxxxxxxxxxx");

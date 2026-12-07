@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCommand } from "../src/cli";
+<<<<<<< HEAD
 import { formatImportSummary, mapGatewayRow, mapUsageRow, parseGatewayExport, runImport } from "../src/import";
+=======
+import { formatImportSummary, mapGatewayRow, parseGatewayExport, runImport } from "../src/import";
+>>>>>>> origin/main
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -61,7 +65,11 @@ describe("import command", () => {
     const summary = await runImport(file(), { dryRun: true });
     expect(summary).toEqual({ rows: 3, sent: 0, failed: 0, skipped: 1, dryRun: true });
     expect(fetchMock).not.toHaveBeenCalled();
+<<<<<<< HEAD
     expect(formatImportSummary(summary)).toBe("Dry run: 2 of 3 rows would be imported, 1 skipped (no request id or model).");
+=======
+    expect(formatImportSummary(summary)).toBe("Dry run: 2 of 3 rows would be imported, 1 skipped (no request id).");
+>>>>>>> origin/main
   });
 
   it("posts one span per valid row with the key", async () => {
@@ -79,6 +87,7 @@ describe("import command", () => {
     await expect(runImport(file(), { apiKey: "uncoil_sk_live_xxxxxxxxxxxx", host: "https://example.test" })).rejects.toThrow(/rejected the API key/);
   });
 });
+<<<<<<< HEAD
 
 describe("usage CSV import", () => {
   const csv = "timestamp,model,input_tokens,output_tokens,cost\n2026-12-01T10:00:00Z,gpt-4o,1200,300,0.0105\n2026-12-01T10:00:00Z,gpt-4o,1200,300,0.0105\n,,,,\nnot-a-date,claude-x,5,6,\n";
@@ -108,3 +117,5 @@ describe("usage CSV import", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+=======
+>>>>>>> origin/main

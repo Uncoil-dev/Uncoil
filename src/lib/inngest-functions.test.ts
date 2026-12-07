@@ -53,3 +53,18 @@ test("retrying a span after the Convex write failed does not store the ClickHous
 
   assert.deepEqual({ rows: spanWrites.rows, runs: spanWrites.runs, sessions: spanWrites.sessions }, { rows: 1, runs: 1, sessions: 1 });
 });
+
+test("the online evaluation call to Convex is bounded by a timeout", async () => {
+  const env = process.env;
+  const realFetch = globalThis.fetch;
+  let signal: AbortSignal | null | undefined;
+  process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "fake-secret" };
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => { signal = init?.signal; return new Response(JSON.stringify({ noEvaluators: false }), { status: 200 }); }) as typeof fetch;
+  try {
+    await processSpan.handler({ event: { data: { spanId: "s2", runId: "run-4", projectDocId: "p-timeout", spanType: "llm_call", persisted: true } }, step });
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+  assert.ok(signal, "fetch was called with an abort signal");
+});

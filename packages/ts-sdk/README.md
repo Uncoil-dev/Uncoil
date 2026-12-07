@@ -156,7 +156,8 @@ If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of 
   it is cleared, so stopped agents do not restart on their own. If the switch cannot be reached for 10 seconds
   (`maxStaleMs`), or at the start of a run, the run stops. Trouble sending traces never stops a run.
 
-If a check itself fails, the run stops (fail closed). A stopped run throws `GuardStopError`; its `receipt`
+If a check itself fails, the run stops (fail closed). A stopped run throws `GuardStopError`. The error carries `reason`, `primitive`, `limit`, `observed`, `scope` and `failedClosed`,
+and its message names the limit, the value reached, what was spent and links to the docs. Its `receipt`
 says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last
 state you saved with `currentGuard()?.checkpoint(state)`. The same receipt is added to the trace as a `guard_stop` step.
 
@@ -420,6 +421,10 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 `npx @uncoil.dev/sdk status` shows which project, API key prefix (never the full key) and host this folder uses, and whether the host accepts the key and has received traces in the last 24 hours. It accepts `--key`, `--region`, `--host` and `--json`, and exits 1 when the key is missing or rejected or the host cannot be reached.
 `npx @uncoil.dev/sdk tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 
+
+### Import a gateway log export
+
+`npx @uncoil.dev/sdk import export.json --format gateway-json` reads a request export from an LLM gateway (a JSON array, JSON lines, or a CSV with a header row) and sends each row to Uncoil as one run. Model, token counts, latency, cost, request and response bodies are kept; the user id becomes the end user, the session id becomes the session, and custom properties become run metadata. Imported runs are tagged `gateway-import`, and rows without a request id are skipped. Add `--dry-run` to count what would be imported without sending anything or needing a key. It accepts `--key`, `--region`, `--host` and `--json`.
 
 ## Setup checker
 

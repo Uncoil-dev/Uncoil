@@ -23,5 +23,5 @@ export function Screen({ src, alt, title, priority, wide, children }: { src: str
 
 /** A yellow marker word, as the page marks the one phrase that matters. */
 export function Mark({ children }: { children: ReactNode }) {
-  return <mark className="bg-[#f4d44d] px-[0.08em] text-inherit">{children}</mark>;
+  return <mark className="bg-transparent bg-[linear-gradient(transparent_36%,#f4d44d_36%,#f4d44d_92%,transparent_92%)] px-[0.08em] text-inherit">{children}</mark>;
 }

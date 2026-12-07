@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { optionValue, parseCommand, sdkVersion } from "../src/cli";
+import { HELP, optionValue, parseCommand, sdkVersion } from "../src/cli";
 
 describe("package bin", () => {
   it("names a bin after the unscoped package name, so `npx @uncoil.dev/sdk <command>` can pick it", () => {
@@ -85,5 +85,24 @@ describe("uncoil open", () => {
     runOpen(base);
     expect(opened).toEqual(["https://eu.cloud.uncoil.dev/dashboard/p1/runs"]);
     expect(parseCommand(["open", "r1", "--print"])).toEqual({ command: "open", args: ["r1", "--print"] });
+  });
+});
+
+describe("README commands", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const helpCommands = [...HELP.matchAll(/^(\w+) {2,}\S/gm)].map((match) => match[1]);
+  const readmeCommands = new Set([...readme.matchAll(/npx @uncoil\.dev\/sdk ([a-z]+)\b/g)].map((match) => match[1]));
+
+  it("accepts every command the help lists", () => {
+    expect(helpCommands.length).toBeGreaterThan(5);
+    for (const command of helpCommands) expect(parseCommand([command]), command).toMatchObject({ command });
+  });
+
+  it("documents every command the help lists", () => {
+    for (const command of helpCommands) expect(readmeCommands, command).toContain(command);
+  });
+
+  it("documents only commands that exist", () => {
+    for (const command of readmeCommands) expect(parseCommand([command]), command).not.toHaveProperty("error");
   });
 });

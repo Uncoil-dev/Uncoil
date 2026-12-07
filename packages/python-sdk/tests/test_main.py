@@ -384,3 +384,17 @@ def test_status_json_and_exit_codes_for_rejected_missing_and_unreachable(monkeyp
     assert "No API key was found" in capsys.readouterr().out
     assert run_module(monkeypatch, "status", "--key", "uncoil_sk_live_x", "--host", "http://127.0.0.1:1") == 1
     assert "Could not reach" in capsys.readouterr().out
+
+
+def test_readme_commands_match_the_cli():
+    from pathlib import Path
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "src" / "uncoil" / "__main__.py").read_text(encoding="utf-8")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    commands = set(re.findall(r'args\[:1\] == \["([a-z]+)"\]', source)) | {"doctor"}
+    documented = set(re.findall(r"(?:`|^)uncoil ([a-z]+)\b", readme, re.M)) | set(re.findall(r"python -m uncoil ([a-z]+)\b", readme))
+    assert len(commands) >= 7
+    assert commands - documented == set()
+    assert documented - commands == set()

@@ -51,6 +51,13 @@ describe("/api/v1/fixes", () => {
     expect(fix).toMatchObject({ id: "f2", runId: null, release: "v3", createdAt: "1970-01-01T00:00:01.000Z" });
   });
 
+  it("answers 429 when the project's stored notes are full", async () => {
+    mutation.mockRejectedValueOnce(new Error("Fix note limit reached (2000 per project)."));
+    const response = await post({ fingerprint: "abc123", note: "one more" });
+    expect(response.status).toBe(429);
+    expect((await response.json()).error).toContain("limit");
+  });
+
   it("rejects bad bodies", async () => {
     for (const body of ["not json", {}, { fingerprint: "a" }, { fingerprint: "a", note: "x".repeat(501) }, { fingerprint: "a", note: "ok", runId: 5 }]) {
       expect((await post(body)).status, JSON.stringify(body)).toBe(400);

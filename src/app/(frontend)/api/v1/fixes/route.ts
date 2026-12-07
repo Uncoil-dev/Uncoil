@@ -65,6 +65,9 @@ export async function POST(request: Request) {
     if (!saved) return privateJson({ error: "Invalid API key" }, { status: 401 });
     return privateJson({ fix: present(saved, redact) }, { status: 201 });
   } catch (error) {
+    if (error instanceof Error && error.message.includes("Fix note limit reached")) {
+      return privateJson({ error: "This project has reached its fix note limit (2,000). Fix notes for one failure keep the newest 20." }, { status: 429 });
+    }
     await reportHandledError("POST /api/v1/fixes", error);
     return privateJson({ error: "Fix notes are temporarily unavailable. Try again in a moment." }, { status: 503 });
   }

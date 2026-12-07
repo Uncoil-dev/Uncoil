@@ -251,3 +251,19 @@ def test_llm_end_records_served_model_and_tolerates_null_message(module):
     served, plain = spans(recorder, "llm_call")
     assert (served["modelId"], served["inputTokens"], served["outputTokens"]) == ("m-2024", 4, 1)
     assert plain["modelId"] == "model" and handler.runs == {}
+
+
+def test_model_calls_count_toward_the_step_limit_and_the_stop_reaches_the_caller(module):
+    recorder = Recorder()
+    handler = module.UncoilCallbackHandler(client=recorder)
+    assert handler.raise_error is False
+    started = 0
+    with pytest.raises(uncoil.GuardStopError):
+        with uncoil.span("planner", type="agent", client=recorder, run_id="run-guard", root=True, guard=uncoil.GuardPolicy(max_steps=2, loop=False)):
+            assert handler.raise_error is True
+            for _ in range(5):
+                run_id = uuid.uuid4()
+                handler.on_llm_start({}, ["hi"], run_id=run_id, invocation_params={"model": "m"})
+                started += 1
+                handler.on_llm_end({"generations": [[{"text": "ok"}]]}, run_id=run_id)
+    assert started == 2

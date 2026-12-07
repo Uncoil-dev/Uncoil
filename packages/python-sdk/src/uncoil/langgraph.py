@@ -5,13 +5,17 @@ try:
 except ImportError as error:
     raise ImportError("Install uncoil-sdk[langgraph] to use LangGraph tracing") from error
 from .integrations import Observation, _dict
+from .guard import _current as _current_guard
 from . import current_run_id, current_span_id
 
 
 class UncoilCallbackHandler(BaseCallbackHandler):
     run_inline = True
     enabled = True
-    raise_error = False
+    @property
+    def raise_error(self):
+        # LangChain swallows handler errors unless this is set; inside a guarded run a stop must reach the caller.
+        return _current_guard.get() is not None
     def __init__(self, **options):
         self.options = options
         self.runs = {}

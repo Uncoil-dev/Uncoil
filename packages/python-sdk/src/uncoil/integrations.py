@@ -38,8 +38,12 @@ class Observation:
                          metadata=dict(provider=provider, costKnown=False))
         self.root = scope.get("root", False)
         # Calls observed before they run (no scope) are checked by the run's guard first; a stop raises before the call.
-        self.guard = None if scope else _current_guard.get()
-        self.guard_step = GuardStep("%s.%s" % (provider, model or "call"), "llm", input_data)
+        # Model and tool steps reported by a framework's callbacks (scoped) are checked and counted the same way; the
+        # enclosing agent, trace and chain spans are not steps.
+        counts_as_step = not scope or (not scope.get("root") and scope.get("type", "llm_call") in ("llm_call", "tool_call"))
+        self.guard = _current_guard.get() if counts_as_step else None
+        is_tool = scope.get("type") == "tool_call"
+        self.guard_step = GuardStep(scope.get("name") if is_tool and scope.get("name") else "%s.%s" % (provider, model or "call"), "tool" if is_tool else "llm", input_data)
         self.reserved = self.guard.before_step(self.guard_step) if self.guard else 0
 
     def usage(self, raw, model=None):

@@ -138,8 +138,9 @@ function fitHeadline(headline: string) {
   return (cut > 0 ? head.slice(0, cut) : head).replace(/[\s,:;-]+$/, "");
 }
 
-/** Article markup for blog posts and docs pages (Google and Ahrefs both expect `Article`). */
-export function articleJsonLd({ headline, description, path, image, datePublished, dateModified, author }: {
+/** Article markup for blog posts (`Article`) and docs pages (`TechArticle`). Google and Ahrefs both expect one of them. */
+export function articleJsonLd({ headline, description, path, image, datePublished, dateModified, author, type = "Article" }: {
+  type?: "Article" | "TechArticle";
   headline: string;
   description: string;
   path: string;
@@ -152,7 +153,7 @@ export function articleJsonLd({ headline, description, path, image, datePublishe
   const picture = image ? (image.startsWith("http") ? image : `${SITE_URL}${image}`) : `${SITE_URL}${ogImageUrl({ title: headline, kicker: kickerForPath(path) })}`;
   return {
     "@context": "https://schema.org",
-    "@type": "Article",
+    "@type": type,
     headline: fitHeadline(headline),
     description,
     mainEntityOfPage: { "@type": "WebPage", "@id": url },

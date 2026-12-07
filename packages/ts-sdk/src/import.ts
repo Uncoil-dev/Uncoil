@@ -158,9 +158,9 @@ export function countOtlp(doc: OtlpDoc): { spans: number; traces: number } {
 }
 
 /** Splits an OTLP/JSON traces export into request bodies of at most `size` spans, keeping each span under its own resource and scope. */
-export function batchOtlp(doc: OtlpDoc, size = 100): { resourceSpans: unknown[] }[] {
-  const batches: { resourceSpans: unknown[] }[] = [];
-  let current: { resourceSpans: unknown[] } = { resourceSpans: [] };
+export function batchOtlp(doc: OtlpDoc, size = 100): OtlpDoc[] {
+  const batches: OtlpDoc[] = [];
+  let current: OtlpDoc = { resourceSpans: [] };
   let count = 0;
   for (const rs of doc.resourceSpans ?? []) for (const ss of rs.scopeSpans ?? []) {
     const spans = ss.spans ?? [];
@@ -169,7 +169,7 @@ export function batchOtlp(doc: OtlpDoc, size = 100): { resourceSpans: unknown[] 
       while (chunk.length) {
         if (count === size) { batches.push(current); current = { resourceSpans: [] }; count = 0; }
         const take = chunk.slice(0, size - count);
-        current.resourceSpans.push({ resource: rs.resource, scopeSpans: [{ scope: ss.scope, spans: take }] });
+        current.resourceSpans!.push({ resource: rs.resource, scopeSpans: [{ scope: ss.scope, spans: take }] });
         count += take.length;
         chunk = chunk.slice(take.length);
       }

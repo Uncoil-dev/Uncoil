@@ -37,6 +37,8 @@ export default defineSchema({
     // Month for which the owner was already emailed that new data is paused at the Free span limit.
     usagePausedMonth: v.optional(v.string()),
     apiKeyLastUsedAt: v.optional(v.number()),
+    // When the owner was sent the one setup reminder for a project that had received no trace.
+    nudgedAt: v.optional(v.number()),
     onboardingStep: v.optional(v.union(v.literal("project"), v.literal("api-key"), v.literal("install"), v.literal("waiting"), v.literal("success"))),
     onboardingDismissedAt: v.optional(v.number()),
     onboardingSdk: v.optional(v.union(v.literal("python"), v.literal("typescript"))),

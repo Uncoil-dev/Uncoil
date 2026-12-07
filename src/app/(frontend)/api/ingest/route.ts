@@ -146,12 +146,17 @@ async function handlePost(request: NextRequest) {
 
   // "Key last used" is rewritten at most once per interval; each write re-runs every dashboard query on the project.
   if (shouldRecordKeyUse(project.apiKeyLastUsedAt, now)) {
-    await convex.mutation(api.projects.markApiKeyUsed, {
-      projectId: projectDocId,
-      apiKeyHash,
-      lastUsedAt: now,
-    });
-    project.apiKeyLastUsedAt = now;
+    // Best effort: a failed write (for example a key rotated a moment ago) must not fail the request.
+    try {
+      await convex.mutation(api.projects.markApiKeyUsed, {
+        projectId: projectDocId,
+        apiKeyHash,
+        lastUsedAt: now,
+      });
+      project.apiKeyLastUsedAt = now;
+    } catch (error) {
+      console.warn("Could not record API key last-used time", error);
+    }
   }
 
   const spanEvent: SpanEvent = {

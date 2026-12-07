@@ -570,7 +570,9 @@ export class UncoilClient {
     const status = response.status;
     if (status === 429) {
       // Every rejected request counts toward pausing the key, so wait out Retry-After (at most an hour) instead of sending more.
-      const retryAfter = Number(response.headers.get("Retry-After"));
+      const header = response.headers.get("Retry-After")?.trim();
+      let retryAfter = header ? Number(header) : NaN;
+      if (header && Number.isNaN(retryAfter)) retryAfter = (Date.parse(header) - Date.now()) / 1000;
       if (Number.isFinite(retryAfter) && retryAfter > 0) this.ingestPausedUntil = Date.now() + Math.min(retryAfter, 3600) * 1000;
     }
     // 4xx bodies carry `{ error }` saying what was wrong with the span; show it so the fix is obvious.

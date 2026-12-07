@@ -6,7 +6,6 @@ import { ArrowRight } from "lucide-react";
 import { Eyebrow } from "../eyebrow";
 import { AFTER_EYEBROW, AFTER_HEADLINE, H2, LABEL, SECTION, WRAP } from "../ui";
 import { useCalm } from "../use-calm";
-import { Mark } from "./window";
 
 const STEPS = [
   { name: "Run", line: "Your agent runs. Every step is recorded.", tags: "steps, inputs, outputs", href: "/product/llm-calls" },
@@ -30,11 +29,11 @@ export function Loop() {
     <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="loop-title">
       <div className={WRAP}>
         <Eyebrow n="03" on="cream">How a fix gets proven</Eyebrow>
-        <h2 id="loop-title" className={`${AFTER_EYEBROW} max-w-[16ch] ${H2}`}>From a failed run to a <Mark>checked</Mark> fix.</h2>
+        <h2 id="loop-title" className={`${AFTER_EYEBROW} max-w-[16ch] ${H2}`}>From a failed run to a checked fix.</h2>
         <div className={AFTER_HEADLINE}>
           <div aria-hidden="true" className={`mb-3 hidden grid-cols-5 gap-x-8 lg:grid ${LABEL}`}>
-            <p className="col-span-3 border-b-2 border-[#090909] pb-2"><Mark>In production</Mark></p>
-            <p className="col-span-2 border-b-2 border-[#090909] pb-2"><Mark>Before you ship</Mark></p>
+            <p className="col-span-3 border-b-2 border-[#090909] pb-2">In production</p>
+            <p className="col-span-2 border-b-2 border-[#090909] pb-2">Before you ship</p>
           </div>
           <ol className="grid gap-4 lg:grid-cols-5 lg:gap-x-8" onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
             {STEPS.map((s, i) => (

@@ -1,4 +1,27 @@
 /** OpenAPI 3.1 description of the public, API-key authenticated /api/v1 endpoints. */
+
+const exampleRun = {
+  runId: "run_01example",
+  name: "support-agent",
+  status: "failed",
+  startedAt: "2026-01-15T09:30:00.000Z",
+  durationMs: 4200,
+  spanCount: 7,
+  totalCostUsd: 0.0132,
+  totalTokens: 2410,
+  firstError: "Tool search_orders timed out after 10000ms",
+};
+
+const exampleFailure = {
+  stepId: "span_01example",
+  stepName: "search_orders",
+  stepType: "tool",
+  stepIndex: 3,
+  errorType: "TimeoutError",
+  errorMessage: "Tool search_orders timed out after 10000ms",
+  parentChain: ["support-agent", "plan"],
+};
+
 export const openApiV1 = {
   openapi: "3.1.0",
   info: {
@@ -27,7 +50,7 @@ export const openApiV1 = {
         responses: {
           "200": {
             description: "Runs for the project.",
-            content: { "application/json": { schema: { type: "object", properties: { runs: { type: "array", items: { $ref: "#/components/schemas/Run" } }, next_cursor: { type: ["string", "null"] } }, required: ["runs", "next_cursor"] } } },
+            content: { "application/json": { schema: { type: "object", properties: { runs: { type: "array", items: { $ref: "#/components/schemas/Run" } }, next_cursor: { type: ["string", "null"] } }, required: ["runs", "next_cursor"] }, example: { runs: [exampleRun], next_cursor: null } } },
           },
           "400": { $ref: "#/components/responses/Error" },
           "401": { $ref: "#/components/responses/Error" },
@@ -50,7 +73,7 @@ export const openApiV1 = {
         responses: {
           "200": {
             description: "The key's project.",
-            content: { "application/json": { schema: { type: "object", properties: { project: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } }, required: ["id", "name"] } }, required: ["project"] } } },
+            content: { "application/json": { schema: { type: "object", properties: { project: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } }, required: ["id", "name"] } }, required: ["project"] }, example: { project: { id: "project_01example", name: "Support agent" } } } },
           },
           "401": { $ref: "#/components/responses/Error" },
         },
@@ -62,7 +85,7 @@ export const openApiV1 = {
         summary: "One run's summary",
         parameters: [{ name: "runId", in: "path", required: true, schema: { type: "string", maxLength: 200 } }],
         responses: {
-          "200": { description: "The run.", content: { "application/json": { schema: { type: "object", properties: { run: { $ref: "#/components/schemas/Run" }, failure: { oneOf: [{ $ref: "#/components/schemas/Failure" }, { type: "null" }], description: "The first failing step; null when the run did not fail." } }, required: ["run", "failure"] } } } },
+          "200": { description: "The run.", content: { "application/json": { schema: { type: "object", properties: { run: { $ref: "#/components/schemas/Run" }, failure: { oneOf: [{ $ref: "#/components/schemas/Failure" }, { type: "null" }], description: "The first failing step; null when the run did not fail." } }, required: ["run", "failure"] }, example: { run: exampleRun, failure: exampleFailure } } } },
           "401": { $ref: "#/components/responses/Error" },
           "404": { $ref: "#/components/responses/Error" },
           "503": { $ref: "#/components/responses/Error" },
@@ -80,7 +103,7 @@ export const openApiV1 = {
         responses: {
           "200": {
             description: "The run's spans.",
-            content: { "application/json": { schema: { type: "object", properties: { runId: { type: "string" }, total: { type: "integer" }, spans: { type: "array", items: { type: "object" } } }, required: ["runId", "total", "spans"] } } },
+            content: { "application/json": { schema: { type: "object", properties: { runId: { type: "string" }, total: { type: "integer" }, spans: { type: "array", items: { type: "object" } } }, required: ["runId", "total", "spans"] }, example: { runId: "run_01example", total: 1, spans: [{ spanId: "span_01example", name: "search_orders" }] } } },
           },
           "400": { $ref: "#/components/responses/Error" },
           "401": { $ref: "#/components/responses/Error" },
@@ -103,7 +126,7 @@ export const openApiV1 = {
     responses: {
       Error: {
         description: "Error. Every error response is JSON with an error message; a key sent to the wrong region also carries code, region and ingestUrl.",
-        content: { "application/json": { schema: { type: "object", properties: { error: { type: "string" }, code: { type: "string", description: "Machine-readable reason, for example wrong_region." }, region: { type: "string" }, ingestUrl: { type: "string" } }, required: ["error"] } } },
+        content: { "application/json": { schema: { type: "object", properties: { error: { type: "string" }, code: { type: "string", description: "Machine-readable reason, for example wrong_region." }, region: { type: "string" }, ingestUrl: { type: "string" } }, required: ["error"] }, example: { error: "Invalid API key" } } },
       },
     },
     schemas: {

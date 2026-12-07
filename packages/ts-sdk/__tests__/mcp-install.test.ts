@@ -1,0 +1,69 @@
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { mcpServerEntry, mergeMcpConfig, runMcpInstall } from "../src/mcp-install";
+import { parseCommand } from "../src/cli";
+
+describe("mcpServerEntry", () => {
+  it("points at the region host and references the key by variable name", () => {
+    const claude = mcpServerEntry("claude-code", "https://us.cloud.uncoil.dev/");
+    expect(claude).toEqual({ type: "http", url: "https://us.cloud.uncoil.dev/api/mcp", headers: { Authorization: "Bearer ${UNCOIL_API_KEY}" } });
+    expect(mcpServerEntry("cursor", "https://eu.cloud.uncoil.dev").headers.Authorization).toBe("Bearer ${env:UNCOIL_API_KEY}");
+  });
+});
+
+describe("mergeMcpConfig", () => {
+  const entry = mcpServerEntry("claude-code", "https://eu.cloud.uncoil.dev");
+
+  it("creates the file content when there is none", () => {
+    const result = mergeMcpConfig(undefined, entry);
+    expect(result).toMatchObject({ ok: true, changed: true });
+    expect(JSON.parse((result as { text: string }).text)).toEqual({ mcpServers: { uncoil: entry } });
+  });
+
+  it("keeps other servers and other top-level keys", () => {
+    const existing = JSON.stringify({ other: 1, mcpServers: { files: { command: "x" } } });
+    const result = mergeMcpConfig(existing, entry) as { text: string };
+    expect(JSON.parse(result.text)).toEqual({ other: 1, mcpServers: { files: { command: "x" }, uncoil: entry } });
+  });
+
+  it("is idempotent", () => {
+    const first = mergeMcpConfig(undefined, entry) as { text: string };
+    expect(mergeMcpConfig(first.text, entry)).toMatchObject({ ok: true, changed: false, text: first.text });
+  });
+
+  it("refuses invalid JSON and non-object shapes", () => {
+    expect(mergeMcpConfig("{ nope", entry)).toMatchObject({ ok: false });
+    expect(mergeMcpConfig("[]", entry)).toMatchObject({ ok: false });
+    expect(mergeMcpConfig('{"mcpServers": []}', entry)).toMatchObject({ ok: false });
+  });
+});
+
+describe("runMcpInstall", () => {
+  const dir = () => mkdtempSync(join(tmpdir(), "uncoil-mcp-"));
+
+  it("writes .mcp.json for Claude Code and .cursor/mcp.json for Cursor", () => {
+    const a = dir();
+    expect(runMcpInstall({ cwd: a, client: "claude-code" })).toMatchObject({ ok: true, wrote: true });
+    expect(JSON.parse(readFileSync(join(a, ".mcp.json"), "utf8")).mcpServers.uncoil.url).toBe("https://eu.cloud.uncoil.dev/api/mcp");
+    const b = dir();
+    runMcpInstall({ cwd: b, client: "cursor", region: "us" });
+    expect(JSON.parse(readFileSync(join(b, ".cursor", "mcp.json"), "utf8")).mcpServers.uncoil.url).toBe("https://us.cloud.uncoil.dev/api/mcp");
+  });
+
+  it("changes nothing on --dry-run and never overwrites invalid JSON", () => {
+    const a = dir();
+    expect(runMcpInstall({ cwd: a, dryRun: true })).toMatchObject({ ok: true, wrote: false });
+    expect(existsSync(join(a, ".mcp.json"))).toBe(false);
+    const b = dir();
+    mkdirSync(join(b, ".cursor"));
+    writeFileSync(join(b, ".cursor", "mcp.json"), "{ broken");
+    expect(runMcpInstall({ cwd: b, client: "cursor" })).toMatchObject({ ok: false });
+    expect(readFileSync(join(b, ".cursor", "mcp.json"), "utf8")).toBe("{ broken");
+  });
+
+  it("parses as a command", () => {
+    expect(parseCommand(["mcp", "install"])).toEqual({ command: "mcp", args: ["install"] });
+  });
+});

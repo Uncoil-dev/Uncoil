@@ -9,6 +9,7 @@ import { detectProject, formatProject } from "./init/detect";
 import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
+import { formatMcpInstall, runMcpInstall, type McpClient } from "./mcp-install";
 import { runTestTrace } from "./test-trace";
 import { formatImportSummary, runImport } from "./import";
 
@@ -19,6 +20,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil status [options]
        uncoil test-trace [options]
        uncoil open [runId] [--print]
+       uncoil mcp install [--client claude-code|cursor] [--dry-run]
        uncoil tail [options]
        uncoil import <file> --format gateway-json|usage-csv [options]
        uncoil --version
@@ -30,6 +32,7 @@ topics  List what your traces are about: topic names, counts and sample trace id
 status  Show the project, key prefix and host in use, and whether the host accepts the key.
 test-trace  Send one small 3-step run (model call, tool call, final answer) and print its dashboard link.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
+mcp     Add the Uncoil trace MCP server to this project's Claude Code (.mcp.json) or Cursor (.cursor/mcp.json) config. The key is referenced by name, never written.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
 import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
 
@@ -74,11 +77,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "tail" | "open" | "import" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "tail" | "open" | "mcp" | "import" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "tail" || first === "open" || first === "import") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "open" or "import".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "tail" || first === "open" || first === "mcp" || first === "import") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "open", "mcp" or "import".` };
   return { command: "doctor", args: argv };
 }
 
@@ -101,6 +104,7 @@ async function main(argv: string[]) {
   let runId: string | undefined;
   let format: string | undefined;
   let dryRun = false;
+  let client: McpClient | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = () => {
@@ -123,7 +127,13 @@ async function main(argv: string[]) {
     else if (arg === "--env-file" && command === "login") options.envFile = value();
     else if (arg === "--print" && command === "open") print = true;
     else if (arg === "--format" && command === "import") format = value();
-    else if (arg === "--dry-run" && command === "import") dryRun = true;
+    else if (arg === "--dry-run" && (command === "import" || command === "mcp")) dryRun = true;
+    else if (arg === "--client" && command === "mcp") {
+      const picked = value();
+      if (picked !== "claude-code" && picked !== "cursor") { console.error('--client must be "claude-code" or "cursor".'); return 2; }
+      client = picked;
+    }
+    else if (command === "mcp" && arg === "install") continue;
     else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (arg === "--write" && command === "init") write = true;
@@ -144,6 +154,13 @@ async function main(argv: string[]) {
   if (command === "open") {
     loadUncoilEnv(process.cwd());
     console.log(runOpen({ ...options, runId, print }));
+    return 0;
+  }
+  if (command === "mcp") {
+    if (args[0] !== "install") { console.error(`Usage: uncoil mcp install [--client claude-code|cursor] [--dry-run]\n\n${HELP}`); return 2; }
+    const result = runMcpInstall({ client, region: options.region, host: options.host, dryRun });
+    if (!result.ok) { console.error(json ? JSON.stringify(result) : result.message); return 1; }
+    console.log(json ? JSON.stringify(result) : formatMcpInstall(result));
     return 0;
   }
   if (command === "login") {

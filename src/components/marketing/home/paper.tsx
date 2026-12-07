@@ -22,9 +22,10 @@ export const SHADE: CSSProperties = {
   backgroundImage: "repeating-linear-gradient(135deg, rgba(9,9,9,0.08) 0 1px, transparent 1px 6px)",
 };
 
-type Kind = "steps" | "arcs" | "band" | "notch" | "ruler";
+type Kind = "steps" | "arcs" | "band" | "notch" | "ruler" | "fan" | "frames";
+type Mark = { kind: Kind; top: string; left: string; w: number; flip?: boolean };
 /** Placed down the page: top in percent of its height, left in percent of its width, width in px. */
-const SHAPES: readonly { kind: Kind; top: string; left: string; w: number; flip?: boolean }[] = [
+const SHAPES: readonly Mark[] = [
   { kind: "steps", top: "3%", left: "78%", w: 300 },
   { kind: "ruler", top: "12%", left: "2%", w: 180 },
   { kind: "arcs", top: "24%", left: "-6%", w: 340 },
@@ -34,8 +35,22 @@ const SHAPES: readonly { kind: Kind; top: string; left: string; w: number; flip?
   { kind: "steps", top: "88%", left: "8%", w: 220, flip: true },
 ];
 
+/**
+ * Other sets of marks on the same ground, so no two sections share a backdrop. `facts` suits a
+ * short strip: a fan of lines top left, nested frames bottom right and a band behind the middle.
+ */
+const SETS: Record<string, readonly Mark[]> = {
+  page: SHAPES,
+  facts: [
+    { kind: "fan", top: "-18%", left: "-3%", w: 380 },
+    { kind: "band", top: "6%", left: "38%", w: 300, flip: true },
+    { kind: "frames", top: "52%", left: "84%", w: 300 },
+    { kind: "ruler", top: "92%", left: "24%", w: 220 },
+  ],
+};
+
 const LINE = "rgba(9,9,9,0.14)";
-const H: Record<Kind, number> = { steps: 100, arcs: 100, band: 40, notch: 130, ruler: 12 };
+const H: Record<Kind, number> = { steps: 100, arcs: 100, band: 40, notch: 130, ruler: 12, fan: 70, frames: 80 };
 
 function Shape({ kind, w, flip }: { kind: Kind; w: number; flip?: boolean }) {
   const id = `hatch-${kind}-${w}`;
@@ -52,6 +67,8 @@ function Shape({ kind, w, flip }: { kind: Kind; w: number; flip?: boolean }) {
         {kind === "arcs" && [30, 55, 80, 99].map((r, i) => <path key={r} d={`M0 ${r} A${r} ${r} 0 0 0 ${r} 0`} transform="translate(0 100) scale(1 -1)" fill={i === 1 ? fill : "none"} />)}
         {kind === "band" && <path d="M12 0 H100 L88 40 H0 Z" fill={fill} stroke="none" />}
         {kind === "notch" && <path d="M0 0 H72 L100 28 V130 H0 Z" fill={fill} stroke="none" />}
+        {kind === "fan" && Array.from({ length: 9 }, (_, i) => <path key={i} d={`M0 0 L${100 * Math.cos((i * Math.PI) / 16)} ${100 * Math.sin((i * Math.PI) / 16)}`} />)}
+        {kind === "frames" && [0, 10, 20].map((d, i) => <path key={d} d={`M${d} ${d} H${100 - d} V${80 - d} H${d} Z`} fill={i === 2 ? fill : "none"} />)}
         {kind === "ruler" && (
           <>
             <path d="M0 12 H100" />
@@ -65,13 +82,14 @@ function Shape({ kind, w, flip }: { kind: Kind; w: number; flip?: boolean }) {
 
 /**
  * Wrap the sections below the hero in this. Sections inside should leave their own background
- * transparent so the ground shows; cards and product panels keep their own fills.
+ * transparent so the ground shows; cards and product panels keep their own fills. `marks` picks
+ * which set of drafting marks is drawn, so neighbouring sections never share a backdrop.
  */
-export function PaperGround({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function PaperGround({ children, className = "", marks = "page" }: { children: ReactNode; className?: string; marks?: keyof typeof SETS }) {
   return (
     <div className={`relative isolate overflow-x-clip text-[#090909] ${className}`} style={GRID}>
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 hidden md:block">
-        {SHAPES.map((s, i) => (
+        {SETS[marks].map((s, i) => (
           <span key={i} className="absolute" style={{ top: s.top, left: s.left }}>
             <Shape kind={s.kind} w={s.w} flip={s.flip} />
           </span>

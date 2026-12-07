@@ -7,7 +7,7 @@ export default function ProofPreview() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
       <Hero />
-      <PaperGround>
+      <PaperGround marks="facts">
         <ProofStrip />
       </PaperGround>
     </div>

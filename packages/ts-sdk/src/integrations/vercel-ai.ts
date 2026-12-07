@@ -46,8 +46,11 @@ function textOf(result: Value): string {
  * Every `generateText`, `streamText` or `generateObject` call made with that model becomes an Uncoil step.
  */
 export function uncoilMiddleware(options: IntegrationOptions = {}) {
-  const start = (model: Value | undefined, params: unknown) =>
-    observation(model?.provider?.split?.(".")[0] ?? "vercel-ai", model?.modelId ?? "unknown", params, options);
+  // Request headers (authorization, cookies, API keys) belong to the HTTP call, not the prompt, so they are never recorded.
+  const start = (model: Value | undefined, params: unknown) => {
+    const { headers: _headers, ...recorded } = (params && typeof params === "object" ? params : {}) as Value;
+    return observation(model?.provider?.split?.(".")[0] ?? "vercel-ai", model?.modelId ?? "unknown", params && typeof params === "object" ? recorded : params, options);
+  };
   return {
     async wrapGenerate({ doGenerate, params, model }: { doGenerate: () => Promise<Value>; params: unknown; model?: Value }) {
       const obs = start(model, params);

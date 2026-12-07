@@ -7,7 +7,7 @@ import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./st
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
-export { GuardStopError, SAFE_GUARD, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
+export { GuardStopError, SAFE_GUARD, resetGuardSpend, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
 
 export interface UncoilConfig {
   apiKey?: string;
@@ -709,6 +709,9 @@ export class UncoilClient {
     return false;
   }
 
+  /** The end user and session ids this client stamps on spans; Spend Guard per-user and per-session caps are keyed by them. */
+  identity() { return { userId: this.endUserId, sessionId: this.sessionId }; }
+
   /** Attach end-user feedback to a trace or span. The request is fire-and-forget like span ingestion. */
   feedback(traceId: string, value: boolean | number | string, options: FeedbackOptions = {}) {
     if (!this.validScoreValue(value) || !this.apiKey || !this.hasProjectForFeedback(options.projectId)) return;
@@ -1127,7 +1130,7 @@ function startGuard(policy: GuardPolicy, runId: string, agent: string, rootSpanI
       if (receipt.dryRun) console.warn(`Uncoil Spend Guard dry run: would have stopped "${agent}" (${receipt.reason}). ${describeStop(receipt)}`);
       policy.onStop?.(receipt);
     },
-  }, { runId, agent });
+  }, { runId, agent, ...client.identity() });
 }
 
 // The innermost step that threw tags the error with its name, so the run's root can say where it failed.

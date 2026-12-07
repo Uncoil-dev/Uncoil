@@ -1,3 +1,4 @@
+import json
 import runpy
 import sys
 
@@ -399,6 +400,34 @@ def test_readme_commands_match_the_cli():
     assert commands - documented == set()
     assert documented - commands == set()
 
+
+def test_tail_keeps_polling_after_a_dropped_connection_and_a_garbled_body(monkeypatch):
+    import uncoil.tail as tail
+
+    replies = [OSError("reset"), (200, "not json"), (200, json.dumps({"runs": [{"runId": "r1", "startedAt": "2026-01-01T10:00:00Z", "durationMs": 1500, "status": "ok", "name": "agent", "totalCostUsd": 0.01}]})), KeyboardInterrupt()]
+
+    def fake_get(url, key, timeout):
+        reply = replies.pop(0)
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(tail, "_get", fake_get)
+    monkeypatch.setattr(tail.time, "sleep", lambda s: None)
+    lines = []
+    with pytest.raises(KeyboardInterrupt):
+        tail.run_tail(api_key="uncoil_sk_live_good", out=lines.append)
+    assert len(lines) == 1 and "r1" in lines[0] and "1.5s" in lines[0]
+
+
+def test_tail_without_any_key_raises_a_plain_message(monkeypatch):
+    import uncoil.tail as tail
+
+    monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
+    monkeypatch.delenv("TRACIFY_API_KEY", raising=False)
+    monkeypatch.setattr("uncoil.load_uncoil_env", lambda: None)
+    with pytest.raises(RuntimeError, match="No API key"):
+        tail.run_tail()
 
 @pytest.fixture
 def ingest_server():

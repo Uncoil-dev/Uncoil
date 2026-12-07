@@ -402,11 +402,12 @@ class _StubHttp:
     def __init__(self, statuses):
         self.statuses = list(statuses)
         self.posts = 0
+        self.retry_after = "9"
 
     def post(self, url, headers=None, json=None):
         self.posts += 1
         response = FakeResponse(self.statuses.pop(0))
-        response.headers = {"Retry-After": "9"}
+        response.headers = {"Retry-After": self.retry_after}
         return response
 
 
@@ -432,6 +433,25 @@ def test_two_503s_report_one_server_error_and_stop(monkeypatch):
     assert client._http.posts == 2
     assert [e.code for e in seen] == ["server_error"]
     assert len(waits) == 1
+
+
+def test_next_span_waits_out_a_429_retry_after(monkeypatch):
+    client, seen, waits = _client_with([429, 202], monkeypatch)
+    client._post_span({"spanId": "s1"})
+    assert client._http.posts == 1 and waits == []
+    client._post_span({"spanId": "s2"})
+    assert client._http.posts == 2
+    assert len(waits) == 1 and 0 < waits[0] <= 9
+
+
+def test_429_retry_after_can_be_an_http_date(monkeypatch):
+    from email.utils import formatdate
+    import time as real_time
+    client, seen, waits = _client_with([429, 202], monkeypatch)
+    client._http.retry_after = formatdate(real_time.time() + 8, usegmt=True)
+    client._post_span({"spanId": "s1"})
+    client._post_span({"spanId": "s2"})
+    assert len(waits) == 1 and 5 < waits[0] <= 8
 
 
 def test_negative_or_non_finite_numbers_are_cleaned_before_sending():

@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const query = vi.fn();
 const getRunSummary = vi.fn();
+const getSpansForRun = vi.fn();
 
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query }) }));
-vi.mock("@/lib/tinybird", () => ({ getRunSummary: (...args: unknown[]) => getRunSummary(...args) }));
+vi.mock("@/lib/tinybird", () => ({ getRunSummary: (...args: unknown[]) => getRunSummary(...args), getSpansForRun: (...args: unknown[]) => getSpansForRun(...args) }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
@@ -24,6 +25,11 @@ const row = {
 beforeEach(() => {
   query.mockReset();
   getRunSummary.mockReset();
+  getSpansForRun.mockReset();
+  getSpansForRun.mockResolvedValue([
+    { spanId: "s1", parentSpanId: "", spanType: "agent", toolName: "support-agent", modelId: "", errorType: "", errorMessage: "" },
+    { spanId: "s2", parentSpanId: "s1", spanType: "tool", toolName: "search_orders", modelId: "", errorType: "TimeoutError", errorMessage: "timed out" },
+  ]);
   query.mockImplementation(async (_fn: unknown, args: { apiKeyHash?: string }) => (args.apiKeyHash ? { _id: "proj_A" } : null));
   getRunSummary.mockResolvedValue(row);
 });
@@ -41,6 +47,16 @@ describe("GET /api/v1/runs/[runId]", () => {
     expect(run).toMatchObject({ runId: "run_1", name: "support-agent", status: "failed", totalTokens: 150 });
     expect(run.firstError).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
     expect(getRunSummary.mock.calls[0].slice(0, 2)).toEqual(["proj_A", "run_1"]);
+  });
+
+  it("names the first failing step for a failed run and none for a clean one", async () => {
+    const { failure } = await (await get()).json();
+    expect(failure).toMatchObject({ stepId: "s2", stepName: "search_orders", stepIndex: 1, parentChain: ["support-agent"] });
+    expect(getSpansForRun).toHaveBeenCalledWith("run_1", "proj_A");
+    getSpansForRun.mockClear();
+    getRunSummary.mockResolvedValue({ ...row, errorCount: 0 });
+    expect((await (await get()).json()).failure).toBeNull();
+    expect(getSpansForRun).not.toHaveBeenCalled();
   });
 
   it("returns 404 when the run is not in the key's project", async () => {

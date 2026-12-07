@@ -227,6 +227,18 @@ client.ingest(spanType="llm", input=question, output=answer, promptVersionId=dep
 
 Prompt responses are cached for 60 seconds by default. Use `cache_ttl_seconds=0` or provide a `fallback` for development and guaranteed-availability behavior. When a prompt cannot be resolved and there is no cached copy or fallback, `get_prompt` raises `UncoilError` with `code` (`prompt_not_found` for a 404, `prompt_failed` otherwise), `status` and a `hint`.
 
+## Running the tests
+
+Install the SDK with its `test` extra before running pytest, from `packages/python-sdk`:
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e ".[test]"
+python -m pytest tests -q
+```
+
+This is what CI runs. Running pytest against a Python that does not have the SDK installed fails with `ModuleNotFoundError` (for example `No module named 'httpx'`), because the tests import the SDK's own dependencies.
+
 ## License
 
 MIT

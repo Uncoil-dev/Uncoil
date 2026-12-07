@@ -1,3 +1,5 @@
+import { webhookBlockReason, type Resolver } from "./webhookGuard";
+
 /** Sending helpers shared by alert rules, cost budgets and the weekly summary. */
 
 export function escapeHtml(value: string) {
@@ -28,7 +30,11 @@ export function explainFailure(kind: string, status: number | undefined, body: s
  * Posts JSON once and says how it went. Never throws, so one failed destination cannot stop the others.
  * Retries one time on network errors and 5xx. Slack answers 200 with an error word in the body for some problems, so the body is checked too.
  */
-export async function postJson(kind: string, url: string, body: unknown): Promise<DeliveryResult> {
+export async function postJson(kind: string, url: string, body: unknown, resolve?: Resolver): Promise<DeliveryResult> {
+  if (kind === "webhook") {
+    const blocked = await webhookBlockReason(url, resolve);
+    if (blocked) return { ok: false, error: blocked };
+  }
   let last: DeliveryResult = { ok: false, error: "Not sent" };
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {

@@ -1,9 +1,11 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { explainFailure, postJson, sendEmail } from "./notify";
+import { isBlockedIp, webhookBlockReason } from "./webhookGuard";
 import { siteBase, slackEscape, slackPayload, webhookPayload } from "./alertMessages";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
+const publicDns = async () => ["93.184.216.34"];
 const reply = (status: number, body = "") => new Response(status === 204 ? null : body, { status });
 
 test("a good Slack post says ok", async () => {
@@ -27,7 +29,7 @@ test("a dead Slack link (404 no_service) is explained", async () => {
 
 test("server errors are retried once, then reported", async () => {
   const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply(503));
-  const result = await postJson("webhook", "https://example.com/hook", {});
+  const result = await postJson("webhook", "https://example.com/hook", {}, publicDns);
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(result).toMatchObject({ ok: false, status: 503 });
   expect(result.error).toMatch(/server error/);
@@ -35,14 +37,14 @@ test("server errors are retried once, then reported", async () => {
 
 test("a retry that works counts as delivered", async () => {
   const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply(502)).mockResolvedValueOnce(reply(204));
-  expect(await postJson("webhook", "https://example.com/hook", {})).toEqual({ ok: true, status: 204 });
+  expect(await postJson("webhook", "https://example.com/hook", {}, publicDns)).toEqual({ ok: true, status: 204 });
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 test("network errors never throw", async () => {
   vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("boom"));
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const result = await postJson("webhook", "https://example.com/hook", {});
+  const result = await postJson("webhook", "https://example.com/hook", {}, publicDns);
   expect(result.ok).toBe(false);
   expect(result.error).toMatch(/Could not reach/);
 });
@@ -111,4 +113,31 @@ test("links in outgoing messages use the canonical host and never a doubled slas
   expect(siteBase(" https://app.example.com// ")).toBe("https://app.example.com");
   expect(siteBase("")).toBe("https://www.uncoil.dev");
   expect(siteBase(undefined)).toBe("https://www.uncoil.dev");
+});
+
+const fakeDns = (map: Record<string, string[]>) => async (host: string) => map[host] ?? [];
+
+test("a webhook whose name now resolves to an internal address is not called", async () => {
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply(200, "ok"));
+  const result = await postJson("webhook", "https://hooks.example.com/x", {}, fakeDns({ "hooks.example.com": ["93.184.216.34", "169.254.169.254"] }));
+  expect(result.ok).toBe(false);
+  expect(result.error).toMatch(/private network/);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test("a webhook that resolves to public addresses is sent", async () => {
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply(204));
+  const result = await postJson("webhook", "https://hooks.example.com/x", {}, fakeDns({ "hooks.example.com": ["93.184.216.34", "2606:2800:220:1::1"] }));
+  expect(result).toEqual({ ok: true, status: 204 });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test("failed lookups block the send instead of skipping the check", async () => {
+  expect(await webhookBlockReason("https://nowhere.example.com/x", fakeDns({}))).toMatch(/nothing was sent/);
+  expect(await webhookBlockReason("https://x.example.com/", async () => { throw new Error("down"); })).toMatch(/nothing was sent/);
+});
+
+test("private, loopback, metadata and mapped addresses are blocked, public ones are not", () => {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "::", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:a9fe:a9fe"]) expect(isBlockedIp(ip), ip).toBe(true);
+  for (const ip of ["93.184.216.34", "8.8.8.8", "2606:2800:220:1::1", "::ffff:5db8:d822"]) expect(isBlockedIp(ip), ip).toBe(false);
 });

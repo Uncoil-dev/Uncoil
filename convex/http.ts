@@ -2,6 +2,8 @@ import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { DEFAULT_JUDGE_MODEL, judgeCost, judgeModel, startOfUtcDay, stepMatches } from "./autoScoring";
+import { verifyUnsubscribeToken } from "./emailUnsubscribe";
+import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
 
 const http = httpRouter();
@@ -16,6 +18,32 @@ http.route({
     region: (process.env.UNCOIL_REGION ?? process.env.TRACIFY_REGION) ?? "unknown",
     checkedAt: new Date().toISOString(),
   }, { headers: { "Cache-Control": "no-store" } })),
+});
+
+const HTML = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" };
+const page = (message: string, button = "") => new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Uncoil emails</title><body style="font-family:Arial,sans-serif;max-width:420px;margin:15vh auto;padding:0 16px"><p>${message}</p>${button}</body>`, { headers: HTML });
+
+// GET only shows a confirm button, so mail scanners that open links cannot unsubscribe anyone by accident.
+http.route({
+  path: "/email/unsubscribe",
+  method: "GET",
+  handler: httpAction(async (_ctx, request) => {
+    const token = new URL(request.url).searchParams.get("t") ?? "";
+    if (!(await verifyUnsubscribeToken(token))) return page("This unsubscribe link is not valid.");
+    return page("Stop the weekly Uncoil summary email?", `<form method="post" action="/email/unsubscribe?t=${encodeURIComponent(token)}"><button type="submit" style="padding:8px 16px">Unsubscribe</button></form>`);
+  }),
+});
+
+// POST also serves the one-click unsubscribe sent by mail apps.
+http.route({
+  path: "/email/unsubscribe",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const parsed = await verifyUnsubscribeToken(new URL(request.url).searchParams.get("t") ?? "");
+    if (!parsed) return page("This unsubscribe link is not valid.");
+    await ctx.runMutation(internal.weeklySummary.optOut, { summaryId: parsed.id as Id<"weeklySummaries"> });
+    return page("Done. You will not get the weekly summary email anymore. You can turn it back on from Alerts in your dashboard.");
+  }),
 });
 
 type ExecutionBody = {

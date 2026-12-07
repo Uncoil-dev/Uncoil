@@ -34,6 +34,7 @@ import type * as discordAlert from "../discordAlert.js";
 import type * as discordAlerts from "../discordAlerts.js";
 import type * as errorGroups from "../errorGroups.js";
 import type * as evaluation from "../evaluation.js";
+import type * as emailUnsubscribe from "../emailUnsubscribe.js";
 import type * as evaluationEngine from "../evaluationEngine.js";
 import type * as evaluators from "../evaluators.js";
 import type * as experiments from "../experiments.js";
@@ -102,6 +103,7 @@ declare const fullApi: ApiFromModules<{
   discordAlerts: typeof discordAlerts;
   errorGroups: typeof errorGroups;
   evaluation: typeof evaluation;
+  emailUnsubscribe: typeof emailUnsubscribe;
   evaluationEngine: typeof evaluationEngine;
   evaluators: typeof evaluators;
   experiments: typeof experiments;

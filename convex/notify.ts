@@ -51,14 +51,14 @@ export async function postJson(kind: string, url: string, body: unknown): Promis
  * Sends through Resend, with replies going to the founder, and says how it went. Never throws.
  * Without RESEND_API_KEY it logs and skips, so nothing breaks before the key is added.
  */
-export async function sendEmail(args: { to: string[]; subject: string; text: string; html: string; idempotencyKey: string }): Promise<DeliveryResult> {
+export async function sendEmail(args: { to: string[]; subject: string; text: string; html: string; idempotencyKey: string; headers?: Record<string, string> }): Promise<DeliveryResult> {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) { console.info("[alerts] no RESEND_API_KEY set, email skipped:", args.subject); return { ok: false, error: "Email is not set up" }; }
   try {
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "Idempotency-Key": args.idempotencyKey },
-      body: JSON.stringify({ from: process.env.EMAIL_FROM || "Uncoil <alerts@uncoil.dev>", reply_to: process.env.EMAIL_REPLY_TO || "kb@uncoil.dev", to: args.to, subject: args.subject, text: args.text, html: args.html }),
+      body: JSON.stringify({ from: process.env.EMAIL_FROM || "Uncoil <alerts@uncoil.dev>", reply_to: process.env.EMAIL_REPLY_TO || "kb@uncoil.dev", to: args.to, subject: args.subject, text: args.text, html: args.html, ...(args.headers ? { headers: args.headers } : {}) }),
       signal: AbortSignal.timeout(10_000),
     });
     if (response.ok) return { ok: true, status: response.status };

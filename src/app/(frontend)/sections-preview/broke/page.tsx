@@ -3,6 +3,7 @@ import { Hero } from "@/components/marketing/home/hero";
 import { PaperGround } from "@/components/marketing/home/paper";
 import { BrokeBold } from "@/components/marketing/home/rounds/broke-bold";
 import { BrokeDive, BrokeQuiet } from "@/components/marketing/home/rounds/broke-dive";
+import { BrokeFive } from "@/components/marketing/home/rounds/broke-five";
 import { BrokeSimple } from "@/components/marketing/home/rounds/broke-simple";
 import { BrokeEditorial } from "@/components/marketing/home/rounds/broke-editorial";
 
@@ -30,13 +31,19 @@ const LEVELS: Record<string, ReactNode> = {
 
 /**
  * Hidden, not indexed: the step-that-broke section under the live hero.
- * ?level=1..5 picks a boldness level; ?v=1..9 shows the earlier takes.
+ * ?take=1..5 picks a take on the chosen layout; ?level=1..5 a boldness level; ?v=1..9 shows the earlier takes.
  */
-export default async function BrokePreview({ searchParams }: { searchParams: Promise<{ v?: string; level?: string }> }) {
-  const { v, level } = await searchParams;
+export default async function BrokePreview({ searchParams }: { searchParams: Promise<{ v?: string; level?: string; take?: string }> }) {
+  const { v, level, take } = await searchParams;
   const n = Number(v);
   let body: ReactNode;
-  if (level && LEVELS[level]) body = LEVELS[level];
+  if (take)
+    body = (
+      <PaperGround>
+        <BrokeFive v={Number(take)} />
+      </PaperGround>
+    );
+  else if (level && LEVELS[level]) body = LEVELS[level];
   else if (n === 7 || n === 8 || n === 9) body = <BrokeDive v={n} />;
   else
     body = (

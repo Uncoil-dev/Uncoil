@@ -14,7 +14,7 @@ const STEP = ["............", ".####.......", ".#..#.......", ".####.......", ".
 const ERROR = [".....##.....", ".....##.....", "....#..#....", "....#yy#....", "...#.yy.#...", "...#.yy.#...", "..#..yy..#..", "..#......#..", ".#...yy...#.", ".#...yy...#.", "############", "............"];
 const INPUT = ["............", "..##....##..", ".#........#.", ".#........#.", ".#..yyyy..#.", "#...yyyy...#", ".#........#.", ".#..yy....#.", ".#........#.", "..##....##..", "............", "............"];
 
-function Pixels({ icon }: { icon: readonly string[] }) {
+export function Pixels({ icon }: { icon: readonly string[] }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 12 12" className="size-6 shrink-0" shapeRendering="crispEdges">
       {icon.flatMap((row, y) =>
@@ -24,14 +24,14 @@ function Pixels({ icon }: { icon: readonly string[] }) {
   );
 }
 
-const NOTES = [
+export const NOTES = [
   { icon: STEP, title: "The step", text: "lookup_order, step 4 of 5, is marked failed." },
   { icon: ERROR, title: "The error", text: "Order ORD-69446 was not found for this customer." },
   { icon: INPUT, title: "The input", text: "The order id the model passed belongs to someone else." },
 ];
 
 /** Small corner ticks on the dark panel, like a drafting frame. */
-function Corners() {
+export function Corners() {
   const c = "absolute size-4 border-[#eceae3]/60";
   return (
     <span aria-hidden="true">
@@ -44,9 +44,9 @@ function Corners() {
 }
 
 /** Rows of short cream dashes, the panel's texture. */
-const DASHES = { backgroundImage: `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='64' height='14'><g fill='%23eceae3'><rect x='0' y='0' width='22' height='2' opacity='0.14'/><rect x='30' y='0' width='10' height='2' opacity='0.1'/><rect x='12' y='7' width='34' height='2' opacity='0.08'/></g></svg>")` } as const;
+export const DASHES = { backgroundImage: `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='64' height='14'><g fill='%23eceae3'><rect x='0' y='0' width='22' height='2' opacity='0.14'/><rect x='30' y='0' width='10' height='2' opacity='0.1'/><rect x='12' y='7' width='34' height='2' opacity='0.08'/></g></svg>")` } as const;
 
-const EASE = [0.23, 1, 0.32, 1] as const;
+export const EASE = [0.23, 1, 0.32, 1] as const;
 
 export function BrokeSimple() {
   return (

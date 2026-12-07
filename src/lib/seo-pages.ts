@@ -40,7 +40,7 @@ const [free, pro, team] = plans;
 export const uncoilPlans = [
   { name: free.name, price: "$0", includes: `${free.spans} spans a month, ${free.retention} of history, ${free.members} member, ${free.projects} projects` },
   { name: pro.name, price: `$${pro.monthly} a month`, includes: `${pro.spans} spans a month, ${pro.retention} of history, ${pro.members} members, evaluations, Slack alerts` },
-  { name: team.name, price: `$${team.monthly} a month`, includes: `${team.spans} spans a month, ${team.retention} of history, ${team.members} members, unlimited projects, release gates` },
+  { name: team.name, price: `$${team.monthly} a month`, includes: `${team.spans} spans a month, ${team.retention} of history, ${team.members} members, release gates` },
 ] as const;
 
 /** FAQ on the /switch page. */

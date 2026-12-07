@@ -87,7 +87,7 @@ const SPAN = `{
     "email": "jane.doe@example.com",
     "phone": "+1 415 555 0134",
     "card": "4242 4242 4242 4242",
-    "note": "used key sk_live_9fA2kLm3Qx7Zp"
+    "note": "used api_key_EXAMPLE_ONLY_000"
   }
 }`;
 

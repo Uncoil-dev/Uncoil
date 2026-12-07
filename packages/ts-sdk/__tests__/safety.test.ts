@@ -108,6 +108,22 @@ describe("clear errors", () => {
     await flush();
     expect(calls).toHaveBeenCalledTimes(2);
   });
+  it("pauses sends after a 429 whose Retry-After is an HTTP date", async () => {
+    const calls = vi.fn(async () => Response.json({ error: "Ingestion rate limit exceeded." }, { status: 429, headers: { "Retry-After": "Thu, 01 Jan 2026 00:00:30 GMT" } }));
+    vi.stubGlobal("fetch", calls);
+    const now = vi.spyOn(Date, "now");
+    now.mockReturnValue(Date.parse("2026-01-01T00:00:00Z"));
+    const client = new UncoilClient({ apiKey: KEY, onError: () => {} });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    expect(calls).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(Date.parse("2026-01-01T00:00:31Z"));
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    expect(calls).toHaveBeenCalledTimes(2);
+  });
   it("explains a paused key and how to replace it", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "This API key was paused.", code: "key_paused" }, { status: 403 })));
     const seen: UncoilError[] = [];

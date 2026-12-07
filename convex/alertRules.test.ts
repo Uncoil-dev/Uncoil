@@ -223,3 +223,17 @@ test("a rule that flaps does not open a new alert until its cooldown has passed"
   expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true });
   expect(await t.run((ctx) => ctx.db.query("alerts").collect())).toHaveLength(2);
 });
+
+test("the scheduled check reaches every enabled rule, not just the first 500", async () => {
+  const { t, projectId } = await setup();
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("agentRuns", { runId: "failed-1", status: "failed", spanCount: 1, totalCostUsd: 0, startedAt: new Date(now - 60_000).toISOString(), projectId });
+    for (let i = 0; i < 520; i += 1) {
+      await ctx.db.insert("alertRules", { projectId, name: `Rule ${i}`, metric: "failed_runs", threshold: 0, windowMinutes: 60, emailTo: [], enabled: true, state: "ok", createdBy: "owner", createdAt: now, updatedAt: now });
+    }
+  });
+  await t.action(internal.alertRules.checkAll, {});
+  const firing = await t.run(async (ctx) => (await ctx.db.query("alertRules").collect()).filter((rule) => rule.state === "firing").length);
+  expect(firing).toBe(520);
+});

@@ -40,7 +40,10 @@ class GuardPolicy:
     estimate_cost_usd: Optional[Callable[[GuardStep], float]] = None
     # None or a dict (max_repeats, window) keeps loop stop on; False turns it off.
     loop: Union[None, bool, Dict[str, int]] = None
-    on_stop: Optional[Callable[[Dict[str, Any]], None]] = None  # called once when the guard stops the run
+    on_stop: Optional[Callable[[Dict[str, Any]], None]] = None  # called once when the guard stops the run (or would, with dry_run)
+    # Try limits without enforcing them: a limit that would stop the run records one receipt (dryRun: True),
+    # calls on_stop and lets the run carry on. Nothing is raised.
+    dry_run: bool = False
     # With trace_agent or a root span: obey the run, agent and project kill switch on your Uncoil project.
     remote_kill_switch: Union[bool, Dict[str, float]] = False
     remote: Optional[RemoteKillSwitch] = None
@@ -226,6 +229,7 @@ class SpendGuard:
         self._window: List[Dict[str, Any]] = []
         self._checkpoint: Any = None
         self._receipt: Optional[Dict[str, Any]] = None
+        self._would_stop: Optional[Dict[str, Any]] = None  # dry run: the first stop the guard would have made
         self._remote_ok_at = 0.0
         self._timer: Optional[threading.Timer] = None
         # Set when the run ends: background checks and the deadline timer must not stop a finished run.
@@ -352,7 +356,11 @@ class SpendGuard:
             except GuardStopError:
                 raise
             except Exception as error:
-                raise self._trip(primitive, "check_failed", f"A guard check failed, so the run was stopped to be safe: {_error_text(error)}", failed_closed=True, step=step) from error
+                stop = self._trip(primitive, "check_failed", f"A guard check failed, so the run was stopped to be safe: {_error_text(error)}", failed_closed=True, step=step)
+                if self.policy.dry_run:
+                    self._steps += 1
+                    return 0
+                raise stop from error
 
     def after_step(self, step: GuardStep, result: Optional[Dict[str, Any]] = None, reserved: float = 0) -> None:
         """Record what a step cost and returned (keys: cost_usd, input_tokens, output_tokens, output, error).
@@ -403,13 +411,17 @@ class SpendGuard:
             self._limit(step, "repeated_error", repeats, repeats, f"The run hit the same error {repeats} times: {last[0]['error']}", "loop_stop")
 
     def _limit(self, step: GuardStep, reason: str, threshold: float, observed: float, message: str, primitive: str = "cost_cap"):
-        raise self._trip(primitive, reason, message, threshold=threshold, observed=observed, step=step)
+        stop = self._trip(primitive, reason, message, threshold=threshold, observed=observed, step=step)
+        if not self.policy.dry_run:
+            raise stop
 
     def _trip(self, primitive: str, reason: str, message: str, threshold: Optional[float] = None, observed: Optional[float] = None,
               failed_closed: bool = False, scope: Optional[str] = None, step: Optional[GuardStep] = None) -> GuardStopError:
         with self._lock:
             if self._receipt:
                 return GuardStopError(self._receipt)
+            if self.policy.dry_run and self._would_stop:
+                return GuardStopError(self._would_stop)
             receipt: Dict[str, Any] = {"primitive": primitive, "reason": reason, "message": message, "failedClosed": failed_closed}
             if scope is not None: receipt["scope"] = scope
             if threshold is not None: receipt["threshold"] = threshold
@@ -419,8 +431,18 @@ class SpendGuard:
             receipt["spent"] = {"costUsd": self._cost, "tokens": self._tokens, "steps": self._steps, "durationMs": _now_ms() - self._started_at}
             receipt["trail"] = list(self._trail)
             if self._checkpoint is not None: receipt["checkpoint"] = self._checkpoint
+            if self.policy.dry_run: receipt["dryRun"] = True
             receipt["stoppedAt"] = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-            self._receipt = receipt
+            if self.policy.dry_run:
+                self._would_stop = receipt
+            else:
+                self._receipt = receipt
+        if self.policy.dry_run:
+            try:
+                if self.policy.on_stop: self.policy.on_stop(receipt)
+            except Exception:
+                pass
+            return GuardStopError(receipt)
         self._cancel_timer()
         self.stopped_event.set()
         try:

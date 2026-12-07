@@ -35,7 +35,7 @@ function useShown(total: number) {
 }
 
 /** The run panel: steps tick in, the spend bar climbs to the yellow cap line, then the next step is refused. */
-function RunMeter() {
+export function RunMeter() {
   const { ref, shown } = useShown(STEPS.length + 1);
   const visible = STEPS.slice(0, Math.min(shown, STEPS.length));
   const spent = visible.reduce((sum, s) => sum + s.cost, 0);

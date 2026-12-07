@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import OpenAI from "openai";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { validatePayload } from "../../../src/lib/ingest-payload";
 import { span, traceAgent, wrapOpenAI, type UncoilError } from "../src/index";
 
@@ -32,7 +32,6 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   host = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
 const chatCompletion = {
   id: "chat-1", object: "chat.completion", created: 1, model: "test-model",
@@ -90,5 +89,6 @@ describe("SDK to ingest wire format", () => {
     expect(tagged.length).toBe(2);
     for (const s of tagged) expect(s.tags).toEqual(["x".repeat(64), ...tags.slice(1, 20)]);
     expect(errors.map((e) => e.code)).toEqual(["bad_tags"]);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 });

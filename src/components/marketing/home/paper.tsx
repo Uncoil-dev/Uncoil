@@ -1,17 +1,17 @@
 import type { CSSProperties, ReactNode } from "react";
 
-// The page ground below the hero: a slightly darker cream with a drafting grid, column guides
-// on the edges of the text column and a set of hard-edged drafting shapes (squares, triangles,
-// triangles standing on squares), some hatched and some drawn in outline. Ink only.
+// The page ground below the hero: a slightly darker cream with a faint drafting grid, column
+// guides on the edges of the text column and a few quiet drafting marks: a hatched staircase,
+// quarter-circle arcs, a slanted band, a cut corner and a ruler. Ink only, at low strength.
 
-/** A 12px grid with a stronger line every 96px. */
+/** A 12px grid with a stronger line every 96px, in ink at very low strength. */
 const GRID: CSSProperties = {
-  backgroundColor: "#e6e4dc",
+  backgroundColor: "#e7e5dd",
   backgroundImage: [
-    "linear-gradient(rgba(9,9,9,0.055) 1px, transparent 1px)",
-    "linear-gradient(90deg, rgba(9,9,9,0.055) 1px, transparent 1px)",
-    "linear-gradient(rgba(9,9,9,0.022) 1px, transparent 1px)",
-    "linear-gradient(90deg, rgba(9,9,9,0.022) 1px, transparent 1px)",
+    "linear-gradient(rgba(9,9,9,0.042) 1px, transparent 1px)",
+    "linear-gradient(90deg, rgba(9,9,9,0.042) 1px, transparent 1px)",
+    "linear-gradient(rgba(9,9,9,0.018) 1px, transparent 1px)",
+    "linear-gradient(90deg, rgba(9,9,9,0.018) 1px, transparent 1px)",
   ].join(","),
   backgroundSize: "96px 96px, 96px 96px, 12px 12px, 12px 12px",
   backgroundPosition: "center top",
@@ -19,52 +19,43 @@ const GRID: CSSProperties = {
 
 /** Diagonal line shading. Put it behind a block of text with `style={SHADE}`. */
 export const SHADE: CSSProperties = {
-  backgroundImage: "repeating-linear-gradient(135deg, rgba(9,9,9,0.11) 0 1px, transparent 1px 5px)",
+  backgroundImage: "repeating-linear-gradient(135deg, rgba(9,9,9,0.08) 0 1px, transparent 1px 6px)",
 };
 
-type Kind = "square" | "tri" | "house" | "mark";
-/** Placed down the page: top in percent of its height, left in percent of its width, size in px. */
-const SHAPES: readonly { kind: Kind; top: string; left: string; size: number; flip?: boolean }[] = [
-  { kind: "house", top: "2%", left: "80%", size: 240 },
-  { kind: "mark", top: "9%", left: "6%", size: 12 },
-  { kind: "tri", top: "20%", left: "-4%", size: 260, flip: true },
-  { kind: "square", top: "34%", left: "88%", size: 168 },
-  { kind: "mark", top: "46%", left: "93%", size: 12 },
-  { kind: "house", top: "58%", left: "2%", size: 200, flip: true },
-  { kind: "tri", top: "72%", left: "84%", size: 220 },
-  { kind: "square", top: "86%", left: "12%", size: 120 },
+type Kind = "steps" | "arcs" | "band" | "notch" | "ruler";
+/** Placed down the page: top in percent of its height, left in percent of its width, width in px. */
+const SHAPES: readonly { kind: Kind; top: string; left: string; w: number; flip?: boolean }[] = [
+  { kind: "steps", top: "3%", left: "78%", w: 300 },
+  { kind: "ruler", top: "12%", left: "2%", w: 180 },
+  { kind: "arcs", top: "24%", left: "-6%", w: 340 },
+  { kind: "band", top: "42%", left: "82%", w: 360 },
+  { kind: "notch", top: "60%", left: "1%", w: 240, flip: true },
+  { kind: "arcs", top: "74%", left: "86%", w: 280, flip: true },
+  { kind: "steps", top: "88%", left: "8%", w: 220, flip: true },
 ];
 
-const INK = "rgba(9,9,9,0.34)";
+const LINE = "rgba(9,9,9,0.14)";
+const H: Record<Kind, number> = { steps: 100, arcs: 100, band: 40, notch: 130, ruler: 12 };
 
-function Shape({ kind, size, flip }: { kind: Kind; size: number; flip?: boolean }) {
-  if (kind === "mark") return <span className="block bg-[#090909]" style={{ width: size, height: size }} />;
-  const h = kind === "house" ? size * 1.5 : size;
-  const id = `hatch-${kind}-${size}`;
+function Shape({ kind, w, flip }: { kind: Kind; w: number; flip?: boolean }) {
+  const id = `hatch-${kind}-${w}`;
+  const fill = `url(#${id})`;
   return (
-    <svg width={size} height={h} viewBox={`0 0 100 ${kind === "house" ? 150 : 100}`} style={flip ? { transform: "scaleX(-1)" } : undefined}>
+    <svg width={w} height={(w * H[kind]) / 100} viewBox={`0 0 100 ${H[kind]}`} style={flip ? { transform: "scaleX(-1)" } : undefined}>
       <defs>
-        <pattern id={id} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <line x1="0" y1="0" x2="0" y2="5" stroke="rgba(9,9,9,0.16)" strokeWidth="1.2" />
+        <pattern id={id} width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <line x1="0" y1="0" x2="0" y2="3" stroke="rgba(9,9,9,0.075)" strokeWidth="0.6" />
         </pattern>
       </defs>
-      <g fill="none" stroke={INK} strokeWidth="0.6" vectorEffect="non-scaling-stroke">
-        {kind === "square" && (
+      <g fill="none" stroke={LINE} strokeWidth={100 / w}>
+        {kind === "steps" && <path d="M0 100 V75 H25 V50 H50 V25 H75 V0 H100 V100 Z" fill={fill} stroke="none" />}
+        {kind === "arcs" && [30, 55, 80, 99].map((r, i) => <path key={r} d={`M0 ${r} A${r} ${r} 0 0 0 ${r} 0`} transform="translate(0 100) scale(1 -1)" fill={i === 1 ? fill : "none"} />)}
+        {kind === "band" && <path d="M12 0 H100 L88 40 H0 Z" fill={fill} stroke="none" />}
+        {kind === "notch" && <path d="M0 0 H72 L100 28 V130 H0 Z" fill={fill} stroke="none" />}
+        {kind === "ruler" && (
           <>
-            <rect x="0.5" y="0.5" width="99" height="99" fill={`url(#${id})`} />
-            <rect x="24" y="24" width="52" height="52" fill="#e6e4dc" />
-          </>
-        )}
-        {kind === "tri" && (
-          <>
-            <path d="M0.5 99.5 L99.5 99.5 L0.5 0.5 Z" fill={`url(#${id})`} />
-            <line x1="0.5" y1="99.5" x2="99.5" y2="0.5" />
-          </>
-        )}
-        {kind === "house" && (
-          <>
-            <path d="M0.5 50 L99.5 50 L50 0.5 Z" fill={`url(#${id})`} />
-            <rect x="0.5" y="50" width="99" height="99.5" />
+            <path d="M0 12 H100" />
+            {Array.from({ length: 11 }, (_, i) => <path key={i} d={`M${i * 10} 12 V${i % 5 === 0 ? 0 : 6}`} />)}
           </>
         )}
       </g>
@@ -82,11 +73,11 @@ export function PaperGround({ children, className = "" }: { children: ReactNode;
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 hidden md:block">
         {SHAPES.map((s, i) => (
           <span key={i} className="absolute" style={{ top: s.top, left: s.left }}>
-            <Shape kind={s.kind} size={s.size} flip={s.flip} />
+            <Shape kind={s.kind} w={s.w} flip={s.flip} />
           </span>
         ))}
-        <span className="absolute inset-y-0 left-1/2 w-full max-w-[calc(1280px+2px)] -translate-x-1/2 border-x border-[#090909]/[0.1]" />
-        <span className="absolute inset-x-0 top-0 h-px bg-[#090909]/25" />
+        <span className="absolute inset-y-0 left-1/2 w-full max-w-[calc(1280px+2px)] -translate-x-1/2 border-x border-[#090909]/[0.07]" />
+        <span className="absolute inset-x-0 top-0 h-px bg-[#090909]/20" />
       </div>
       {children}
     </div>

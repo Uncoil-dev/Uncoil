@@ -1,4 +1,6 @@
 import asyncio
+import threading
+import tracemalloc
 import pytest
 import uncoil
 from uncoil import UncoilClient, UncoilError, build_redactor, sample_bucket, trace_tools
@@ -545,3 +547,63 @@ def test_debug_option_overrides_the_environment(monkeypatch, capsys):
     off = PostingClient(200, debug=False, on_error=lambda e: None)
     off._post_span({"spanType": "tool", "toolName": "search"})
     assert capsys.readouterr().err == ""
+
+
+def test_memory_stays_bounded_when_the_host_never_answers():
+    release = threading.Event()
+    posts = []
+
+    class Hanging:
+        def post(self, *a, **k):
+            posts.append(1)
+            release.wait(30)
+            return FakeResponse(200)
+
+    seen = []
+    client = UncoilClient(api_key=KEY, on_error=seen.append)
+    client._http = Hanging()
+    threads_before = threading.active_count()
+    tracemalloc.start()
+    before = tracemalloc.get_traced_memory()[0]
+    try:
+        for _ in range(200_000):
+            client.ingest(spanType="llm_call", runId="r", input="x")
+        grown = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        tracemalloc.stop()
+    assert client._queue.qsize() <= client.MAX_QUEUED_SPANS
+    assert len(posts) <= 1
+    assert any(e.code == "queue_full" for e in seen)
+    assert grown < 50 * 1024 * 1024
+    release.set()
+    assert client.flush(timeout=30)
+    assert threading.active_count() <= threads_before + 1
+
+@pytest.mark.parametrize("env", [
+    {"UNCOIL_HOST": "not a url"},
+    {"UNCOIL_REGION": "us"},
+    {"UNCOIL_REGION": "mars"},
+])
+def test_shared_client_with_a_bad_setup_keeps_the_app_running_and_warns_once(monkeypatch, capsys, env):
+    monkeypatch.setattr(uncoil, "_default_client", None)
+    monkeypatch.delenv("UNCOIL_REGION", raising=False)
+    monkeypatch.delenv("UNCOIL_HOST", raising=False)
+    monkeypatch.delenv("TRACIFY_HOST", raising=False)
+    monkeypatch.delenv("TRACIFY_REGION", raising=False)
+    monkeypatch.setenv("UNCOIL_API_KEY", KEY)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    sent = []
+    monkeypatch.setattr(UncoilClient, "_send_span", lambda self, span: sent.append(span))
+
+    @uncoil.observe(name="a")
+    def work():
+        return 7
+
+    assert work() == 7
+    assert work() == 7
+    warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("Uncoil Warning:")]
+    assert len(warnings) == 1
+    assert KEY not in warnings[0]
+    assert "Nothing will be recorded" in warnings[0]
+    assert sent == []

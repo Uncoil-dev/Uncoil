@@ -1008,7 +1008,14 @@ export interface StepOptions {
 let defaultClientInstance: UncoilClient | undefined;
 /** The shared client used when no client is passed and no trace is active, so setup warnings print once. */
 export function defaultClient() {
-  return (defaultClientInstance ??= new UncoilClient());
+  if (defaultClientInstance) return defaultClientInstance;
+  try {
+    return (defaultClientInstance = new UncoilClient());
+  } catch (error) {
+    // Bad environment settings (host, region, key region) must not crash the app that only called span(): print the problem once and record nothing.
+    console.warn(`Uncoil Warning: ${error instanceof Error ? error.message : String(error)} Nothing will be recorded.`);
+    return (defaultClientInstance = new UncoilClient({ enabled: false, region: "eu", host: UNCOIL_REGION_HOSTS.eu }));
+  }
 }
 
 /**

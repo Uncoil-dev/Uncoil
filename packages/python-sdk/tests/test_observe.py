@@ -176,3 +176,74 @@ def test_decorator_factories_keep_the_decorated_signature_for_type_checkers(fact
     (params, result) = typing.get_args(returned)
     assert len(params) == 1 and isinstance(params[0], typing.TypeVar)
     assert result is params[0]
+
+
+class _InstantHttp:
+    def __init__(self):
+        self.posted = 0
+
+    def post(self, *args, **kwargs):
+        self.posted += 1
+        return type("Response", (), {"status_code": 200, "headers": {}})()
+
+
+class _DeadHttp:
+    """A transport that hangs until the test releases it."""
+
+    def __init__(self):
+        self.release = threading.Event()
+
+    def post(self, *args, **kwargs):
+        self.release.wait(30)
+        raise ConnectionError("dead network")
+
+
+def _time_calls(fn, count):
+    import time
+    start = time.perf_counter()
+    for i in range(count):
+        fn(i)
+    return (time.perf_counter() - start) * 1000
+
+
+def test_overhead_per_span_stays_under_budget():
+    spans, budget_ms = 10_000, 0.5
+    client = UncoilClient(api_key="uncoil_sk_live_xxxxxxxxxxxx")
+    client._http = _InstantHttp()
+
+    def work(n):
+        return n + 1
+
+    wrapped = uncoil.observe(client=client)(work)
+    _time_calls(wrapped, 500)  # warm up
+    client.flush(timeout=30)
+    bare = _time_calls(work, spans)
+    with_spans = _time_calls(wrapped, spans)
+    added = (with_spans - bare) / spans
+    print(f"python overhead: {added:.4f} ms/span over {spans} spans (budget {budget_ms})")
+    assert added < budget_ms
+    assert client.flush(timeout=60)
+    # The bounded queue may drop spans when the sender falls behind, so only require that sending works.
+    assert client._http.posted > 0
+
+
+def test_dead_network_never_blocks_the_caller():
+    client = UncoilClient(api_key="uncoil_sk_live_xxxxxxxxxxxx")
+    dead = client._http = _DeadHttp()
+    client._report = lambda error: None
+    wrapped = uncoil.observe(client=client)(lambda n: n * 2)
+    try:
+        per_span = _time_calls(wrapped, 2_000) / 2_000
+        print(f"python dead-network: {per_span:.4f} ms/span")
+        assert wrapped(21) == 42
+        assert per_span < 2.5
+    finally:
+        # Free the sender and drop the queued spans so later tests that flush are not held up.
+        dead.release.set()
+        while not client._queue.empty():
+            try:
+                client._queue.get_nowait()
+                client._queue.task_done()
+            except Exception:
+                break
+        client.flush(timeout=5)

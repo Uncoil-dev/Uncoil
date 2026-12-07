@@ -168,3 +168,78 @@ def test_links_the_test_trace_and_shows_the_sdk_version(calls, monkeypatch):
     sdk = next(c for c in result["checks"] if c["id"] == "sdk")
     assert sdk["status"] == "ok" and "9.8.7" in sdk["message"]
     assert "uncoil-sdk 9.8.7" in doctor.format_report(result)
+
+
+@pytest.fixture
+def local_server():
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _reply(self, status, body=b"", headers=None):
+            self.send_response(status)
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            seen.append(("GET", self.path, self.headers.get("Authorization")))
+            if self.path == "/json":
+                self._reply(200, json.dumps({"projectId": "p1"}).encode())
+            elif self.path == "/list":
+                self._reply(200, b"[1, 2]")
+            elif self.path == "/redirect":
+                self._reply(302, headers={"Location": "/json"})
+            else:
+                self._reply(500, b"{}")
+
+        def do_POST(self):
+            seen.append(("POST", self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            self._reply(202)
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}", seen
+    server.shutdown()
+    server.server_close()
+
+
+def test_request_sends_the_json_body_and_returns_the_status(local_server):
+    base, seen = local_server
+    assert doctor._request("POST", f"{base}/api/ingest", 5, {"Authorization": "Bearer k"}, {"a": 1}) == 202
+    assert seen == [("POST", "/api/ingest", {"a": 1})]
+
+
+def test_request_does_not_follow_redirects(local_server):
+    base, _ = local_server
+    assert doctor._request("GET", f"{base}/redirect", 5) == 302
+
+
+def test_get_json_returns_an_object_and_sends_the_key(local_server):
+    base, seen = local_server
+    assert doctor._get_json(f"{base}/json", 5, {"Authorization": "Bearer k"}) == {"projectId": "p1"}
+    assert seen == [("GET", "/json", "Bearer k")]
+
+
+def test_get_json_gives_none_for_errors_redirects_and_non_objects(local_server):
+    base, _ = local_server
+    for path in ("/boom", "/redirect", "/list"):
+        assert doctor._get_json(f"{base}{path}", 5) is None
+    assert doctor._get_json("http://127.0.0.1:1/json", 1) is None
+
+
+def test_key_region_and_masking():
+    assert doctor._key_region("uncoil_sk_live_us_abc") == "us"
+    assert doctor._key_region("uncoil_sk_live_eu_abc") == "eu"
+    assert doctor._key_region("uncoil_sk_live_abc") == "eu"
+    assert doctor._key_region("sk-other") is None
+    assert doctor.mask_key("short") == "***"
+    assert "abcdefghijkl" not in doctor.mask_key("uncoil_sk_live_eu_abcdefghijklmnop")

@@ -152,10 +152,12 @@ export async function getEvaluationScoreTimeseries(projectId: string, scoreName:
 
 /**
  * Query spans for a specific run from ClickHouse.
+ * The spans table is a plain MergeTree, so a span the SDK re-sent after a timeout is stored twice;
+ * LIMIT 1 BY keeps one row per span (and per stream chunk) so the trace shows it once.
  */
 export async function getSpansForRun(runId: string, projectId: string) {
   const sql =
-    `SELECT * FROM spans WHERE runId = '${sqlString(runId)}' AND projectId = '${sqlString(projectId)}' ORDER BY createdAt ASC`
+    `SELECT * FROM spans WHERE runId = '${sqlString(runId)}' AND projectId = '${sqlString(projectId)}' ORDER BY createdAt ASC LIMIT 1 BY spanId, streamSequence`
   const res = await analyticsSql(sql);
   if (!res.ok) {
     const body = await res.text();

@@ -64,3 +64,13 @@ test("a span without input, output or attachments is told which fields to add", 
     assert.match(result.error, /none was sent/);
   }
 });
+
+test("createdAt is stored as a UTC instant so run start and end times order correctly as text", () => {
+  const span = { spanId: "s", runId: "r", spanType: "llm", latencyMs: 5, input: "hi" };
+  const offset = validatePayload({ ...span, createdAt: "2026-12-07T10:00:00+02:00" });
+  assert.ok(offset.ok);
+  assert.equal(offset.payload.createdAt, "2026-12-07T08:00:00.000Z");
+  const utc = validatePayload({ ...span, createdAt: "2026-12-07T09:00:00Z" });
+  assert.ok(utc.ok);
+  assert.ok(offset.payload.createdAt < utc.payload.createdAt);
+});

@@ -97,3 +97,21 @@ test("end user costs say when the scan was cut short and refuse long ranges", as
     projectId, from: "2026-01-01T00:00:00.000Z", to: "2026-06-01T00:00:00.000Z",
   })).rejects.toThrow("92 days");
 });
+
+test("end user costs by API key skip runs older than the plan keeps and refuse unknown keys", async () => {
+  const t = convexTest(schema, modules);
+  const day = 24 * 60 * 60_000;
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    const id = await ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash_live", apiKeyStatus: "active", planTier: "free" });
+    for (const [runId, ageDays] of [["fresh", 1], ["stale", 20]] as const) {
+      const createdAt = new Date(now - ageDays * day).toISOString();
+      await ctx.db.insert("agentRuns", { runId, status: "completed", spanCount: 1, totalCostUsd: 1, startedAt: createdAt, createdAt, projectId: id });
+    }
+  });
+  const range = { from: new Date(now - 30 * day).toISOString(), to: new Date(now + day).toISOString() };
+
+  const result = await t.query(api.agentRuns.endUserCostsByApiKey, { apiKeyHash: "hash_live", ...range });
+  expect(result).toMatchObject({ truncated: false, users: [{ endUserId: null, runs: 1, costUsd: 1 }] });
+  expect(await t.query(api.agentRuns.endUserCostsByApiKey, { apiKeyHash: "hash_other", ...range })).toBeNull();
+});

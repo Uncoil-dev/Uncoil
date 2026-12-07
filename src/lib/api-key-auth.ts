@@ -20,7 +20,7 @@ export async function projectForApiKeyRequest(request: Request): Promise<{ proje
   if (!project) return unauthorized;
 
   // Read-only API: if the limiter store is unreachable, serve the request rather than fail it.
-  const quota = await consumeRateLimit(`v1:${hashApiKey(apiKey)}`, 1, V1_RATE_LIMIT_PER_MINUTE, 60).catch(() => null);
+  const quota = await consumeRateLimit(`v1:${project._id}`, 1, V1_RATE_LIMIT_PER_MINUTE, 60).catch(() => null);
   if (quota && !quota.allowed) {
     return {
       error: Response.json(

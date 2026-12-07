@@ -53,7 +53,10 @@ export function observation(
     rootId = implicit ? randomUUID() : undefined;
   const client = options.client ?? context?.client ?? defaultClient();
   // Calls observed before they run (no scope) are checked by the run's guard first; a stop throws before the call.
-  const guard = scope ? undefined : context?.guard;
+  // Model and tool steps reported by a framework's callbacks (scoped) are checked and counted the same way; the
+  // enclosing agent, trace and chain spans are not steps.
+  const countsAsStep = !scope || (!scope.root && (scope.type === "llm_call" || scope.type === "tool_call"));
+  const guard = countsAsStep ? context?.guard : undefined;
   const guardStep = { name: provider === "tool" ? model : `${provider}.${model || "call"}`, type: provider === "tool" ? "tool" : "llm", input };
   const reserved = guard ? guard.beforeStep(guardStep) : 0;
   const start = Date.now();

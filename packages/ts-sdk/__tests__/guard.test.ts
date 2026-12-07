@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { GuardStopError, SpendGuard, resetGuardSpend, resolveGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
-import { UncoilClient, span } from "../src/index";
+import { UncoilClient, UncoilLangGraphHandler, UncoilTracingProcessor, span } from "../src/index";
 import { wrapOpenAI } from "../src/integrations/providers";
 
 const llm: GuardStep = { name: "chat", type: "llm", input: "plan the trip" };
@@ -416,6 +416,46 @@ describe("per-user and per-session caps", () => {
     for (let i = 0; i <= 1000; i++) run(new SpendGuard(policy, { userId: `user-${i}` }), ask(i), { costUsd: 2, output: i });
     expect(() => new SpendGuard(policy, { userId: "user-0" }).beforeStep(ask(0))).not.toThrow();
     expect(stopOf(() => new SpendGuard(policy, { userId: "user-1000" }).beforeStep(ask(0))).reason).toBe("user_cap");
+  });
+});
+
+describe("framework integrations", () => {
+  function setup() {
+    const client = new UncoilClient({ apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", failureLinks: false });
+    client.ingest = vi.fn(async () => {}) as any;
+    const calculateCost = () => 0.4;
+    const agent = (guard: GuardPolicy, body: () => Promise<unknown>) => span("agent", body, { type: "agent", client, runId: `run-${Math.random()}`, root: true, guard });
+    return { client, calculateCost, agent };
+  }
+
+  it("OpenAI Agents processor spans count toward the cost cap and a stop reaches the caller", async () => {
+    const { client, calculateCost, agent } = setup();
+    const processor = new UncoilTracingProcessor({ client, calculateCost });
+    let started = 0;
+    await expect(agent({ maxCostUsd: 1 }, async () => {
+      for (let i = 0; i < 5; i++) {
+        const s = { spanId: `m${i}`, traceId: "t", parentId: null, spanData: { type: "response", _response: { model: "m", usage: { input_tokens: 1, output_tokens: 1 }, output: [] } }, error: null };
+        await processor.onSpanStart(s);
+        started++;
+        await processor.onSpanEnd(s);
+      }
+    })).rejects.toBeInstanceOf(GuardStopError);
+    expect(started).toBe(2);
+  });
+
+  it("LangGraph handler model calls count toward the step limit and surface the stop", async () => {
+    const { client, calculateCost, agent } = setup();
+    const handler = new UncoilLangGraphHandler({ client, calculateCost });
+    let started = 0;
+    await expect(agent({ maxSteps: 2, loop: false }, async () => {
+      expect(handler.raiseError).toBe(true);
+      for (let i = 0; i < 5; i++) {
+        await handler.handleLLMStart({}, ["hi"], `r${i}`, undefined, undefined, undefined, undefined, undefined);
+        started++;
+        await handler.handleLLMEnd({ generations: [[{ text: "ok" }]] }, `r${i}`);
+      }
+    })).rejects.toBeInstanceOf(GuardStopError);
+    expect(started).toBe(2);
   });
 });
 

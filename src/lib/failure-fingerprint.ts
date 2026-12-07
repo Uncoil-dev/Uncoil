@@ -17,13 +17,15 @@ export type FailureInput = {
  * usually a stack trace that differs between runs.
  *
  * What is removed from the message, because it changes between runs without
- * changing the cause: quoted values, uuids, ISO timestamps, file paths, long
+ * changing the cause: quoted values (single quotes only when they wrap a
+ * value, so apostrophes in words like "can't" stay), uuids, ISO timestamps, file paths, long
  * hex/token-like ids, and every remaining number. Whitespace is collapsed.
  */
 export function normalizeFailure({ message, type, tool }: FailureInput): string {
   const firstLine = (message ?? "").split(/\r?\n/).find((l) => l.trim()) ?? "";
   const cleaned = firstLine
-    .replace(/(["'`])(?:(?!\1).)*\1/g, "<q>")
+    .replace(/(["`])(?:(?!\1).)*\1/g, "<q>")
+    .replace(/(?<![\p{L}\p{N}])'[^']*'(?![\p{L}\p{N}])/gu, "<q>")
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>")
     .replace(/\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?z?/gi, "<ts>")
     .replace(/https?:\/\/\S+/gi, "<url>")

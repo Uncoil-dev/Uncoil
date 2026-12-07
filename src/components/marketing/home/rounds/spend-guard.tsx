@@ -139,8 +139,8 @@ export function SpendMarquee() {
         <Row label="Try 3" dir={1} />
         <div className="relative">
           <Row label="Try 4" dir={-1} still />
-          <motion.p className="absolute right-5 top-1/2 -translate-y-1/2 border-2 border-[#090909] bg-[#f4d44d] px-5 py-3 font-mono text-[13px] uppercase tracking-[0.14em] shadow-[6px_6px_0_0_#090909] md:right-10"
-            initial={{ opacity: 0, scale: 1.3 }} animate={seen ? { opacity: 1, scale: 1 } : {}} transition={{ delay: 0.6, duration: DUR.fast, ease: EASE }}>
+          <motion.p className="absolute right-5 top-1/2 -translate-y-1/2 bg-[#090909] px-5 py-3 font-mono text-[13px] uppercase tracking-[0.14em] text-[#eceae3] md:right-10"
+            initial={{ opacity: 0 }} animate={seen ? { opacity: 1 } : {}} transition={{ delay: 0.6, duration: DUR.fast, ease: EASE }}>
             Refused before it ran
           </motion.p>
         </div>

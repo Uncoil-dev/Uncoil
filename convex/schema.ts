@@ -125,6 +125,8 @@ export default defineSchema({
     release: v.optional(v.string()),
     // Most recent span ids counted into this run, so a span delivered twice is counted once.
     recentSpanIds: v.optional(v.array(v.string())),
+    // True for runs sent by the SDK `test-trace` command; they stay listed but are left out of usage and totals.
+    testTrace: v.optional(v.boolean()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])

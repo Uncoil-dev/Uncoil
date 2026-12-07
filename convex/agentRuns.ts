@@ -46,6 +46,7 @@ async function upsertRunSummary(
     environment?: string;
     release?: string;
     spanId?: string;
+    testTrace?: boolean;
   },
 ) {
   const sessionId = args.sessionId?.trim() || undefined;
@@ -85,6 +86,7 @@ async function upsertRunSummary(
       environment: args.environment,
       release: args.release,
       recentSpanIds,
+      testTrace: args.testTrace || undefined,
     });
     if (status === "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment);
     return { id, created: true };
@@ -130,6 +132,7 @@ export const upsertRunFromSpan = mutation({
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
     spanId: v.optional(v.string()),
+    testTrace: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     return await upsertRunSummary(ctx, args);

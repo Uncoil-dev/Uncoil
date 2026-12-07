@@ -842,8 +842,10 @@ export const getProjectManagementSummary = query({
     const activeRuns = filteredRuns.filter((run) => run.status === "running").length;
     const failedRuns = filteredRuns.filter((run) => run.status === "failed").length;
     const completedRuns = filteredRuns.filter((run) => run.status === "completed").length;
-    const totalSpans = filteredRuns.reduce((sum, run) => sum + run.spanCount, 0);
-    const totalCostUsd = filteredRuns.reduce((sum, run) => sum + run.totalCostUsd, 0);
+    // Test-trace runs stay in the list but do not count toward totals.
+    const countedRuns = filteredRuns.filter((run) => !run.testTrace);
+    const totalSpans = countedRuns.reduce((sum, run) => sum + run.spanCount, 0);
+    const totalCostUsd = countedRuns.reduce((sum, run) => sum + run.totalCostUsd, 0);
     const lastRun = filteredRuns[0] ?? null;
 
     return {

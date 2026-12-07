@@ -19,6 +19,7 @@ import dataclasses
 import inspect
 from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, close_limit, count_step
 from .guard import resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
@@ -384,13 +385,17 @@ def load_uncoil_env(cwd: Optional[str] = None) -> None:
                 os.environ[match.group(1)] = value[1:-1] if re.match(r"^([\"']).*\1$", value) else re.sub(r"\s+#.*$", "", value)
 
 
-def _retry_after_seconds(response: Any) -> float:
-    """Seconds to wait before retrying, from the Retry-After header: default 1, capped at 5."""
+def _retry_after_seconds(response: Any, cap: float = 5.0) -> float:
+    """Seconds to wait before retrying, from the Retry-After header (a number or an HTTP date): default 1, at most ``cap``."""
+    raw = (getattr(response, "headers", None) or {}).get("Retry-After", 1)
     try:
-        value = float((getattr(response, "headers", None) or {}).get("Retry-After", 1))
+        value = float(raw)
     except (TypeError, ValueError):
-        value = 1.0
-    return min(max(value, 0.0), 5.0) if value == value else 1.0
+        try:
+            value = parsedate_to_datetime(str(raw)).timestamp() - time.time()
+        except (TypeError, ValueError, IndexError):
+            value = 1.0
+    return min(max(value, 0.0), cap) if value == value else 1.0
 
 
 class UncoilClient:
@@ -467,6 +472,7 @@ class UncoilClient:
         self._prompt_cache: Dict[str, Any] = {}
         self._queue: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
         self._sender: Optional[threading.Thread] = None
+        self._paused_until = 0.0  # monotonic time before which the sender holds back after a 429
         self._sender_lock = threading.Lock()
 
     @staticmethod
@@ -616,6 +622,9 @@ class UncoilClient:
     def _post_span(self, span: Dict[str, Any]):
         """Send one span from the background sender; a 503 is retried once after Retry-After (default 1s, at most 5s)."""
         try:
+            wait = self._paused_until - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)  # runs on the sender thread, so the app is never held up
             headers = {
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json"
@@ -631,8 +640,11 @@ class UncoilClient:
                     time.sleep(_retry_after_seconds(response))
                     continue
                 break
-            if status == 429 and self._report_plan_limit(response):
-                return
+            if status == 429:
+                if self._report_plan_limit(response):
+                    return
+                # Repeated 429s pause the key, so hold the next send until Retry-After has passed.
+                self._paused_until = time.monotonic() + _retry_after_seconds(response, 30.0)
             self._check_response(status, response)
         except Exception as e:
             self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", "Check your internet connection and the host setting. Your app keeps running; these spans are dropped."))

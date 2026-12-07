@@ -377,7 +377,8 @@ export default defineSchema({
     source: v.string(),
     lastManualRefreshAt: v.optional(v.number()),
   })
-    .index("by_projectId_and_runId", ["projectId", "runId"]),
+    .index("by_projectId_and_runId", ["projectId", "runId"])
+    .index("by_projectId_and_updatedAt", ["projectId", "updatedAt"]),
 
   tinybirdReadBudget: defineTable({
     day: v.string(),

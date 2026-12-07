@@ -137,18 +137,32 @@ test("a full batch of 500 reports hasMore, and repeated calls drain the table an
   expect(await count(t, "runSpanCache")).toBe(0);
 });
 
-test("a full batch of newer records still reports hasMore without deleting them", async () => {
+test("old records behind a full page of newer ones are still purged, in all three tables", async () => {
   const { t, projectId } = await setup();
+  // Newer records are inserted first, so they come first in insertion order; the old ones sit behind them.
   await t.run(async (ctx) => {
     for (let i = 0; i < 500; i++) {
-      await ctx.db.insert("runSpanCache", { projectId, runId: `r${i}`, spans: [], updatedAt: CUTOFF + 1, source: "test" });
+      await ctx.db.insert("runSpanCache", { projectId, runId: `n${i}`, spans: [], updatedAt: CUTOFF + 1, source: "test" });
+      await ctx.db.insert("sessions", {
+        projectId, sessionId: `n${i}`, tags: [], firstSeenAt: iso(CUTOFF + 1), lastSeenAt: iso(CUTOFF + 1),
+        traceCount: 1, spanCount: 1, totalCostUsd: 0, latestStatus: "completed",
+      });
+      await ctx.db.insert("agentRuns", {
+        runId: `n${i}`, status: "completed", spanCount: 1, totalCostUsd: 0, projectId,
+        createdAt: iso(CUTOFF + 1), startedAt: iso(CUTOFF + 1),
+      });
     }
   });
+  await addCache(t, projectId, "old", CUTOFF - 1);
+  await addSession(t, projectId, "s-old", iso(CUTOFF - 1));
+  await addRun(t, projectId, "old", { createdAt: iso(CUTOFF - 1), startedAt: iso(CUTOFF - 1) });
 
   const result = await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
 
-  expect(result).toEqual({ deleted: 0, hasMore: true });
+  expect(result).toEqual({ deleted: 3, hasMore: false });
   expect(await count(t, "runSpanCache")).toBe(500);
+  expect(await count(t, "sessions")).toBe(500);
+  expect(await count(t, "agentRuns")).toBe(500);
 });
 
 test("purge rejects callers without a login or the job secret, and unknown projects", async () => {

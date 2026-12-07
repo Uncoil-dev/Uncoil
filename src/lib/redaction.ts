@@ -3,7 +3,7 @@ export const DEFAULT_REDACTION_RULES = ["email", "phone", "credit_card", "api_ke
 export type RedactionRule = (typeof DEFAULT_REDACTION_RULES)[number];
 
 const PATTERNS: Record<RedactionRule, { pattern: RegExp; replacement: string }> = {
-  email: { pattern: /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, replacement: "[REDACTED_EMAIL]" },
+  email: { pattern: /[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,255}\.[A-Z]{2,}/gi, replacement: "[REDACTED_EMAIL]" },
   phone: { pattern: /(?:\+?\d[\d .()\-]{7,}\d)/g, replacement: "[REDACTED_PHONE]" },
   credit_card: { pattern: /(?:\d[ -]?){12,18}\d/g, replacement: "[REDACTED_CARD]" },
   api_key: {
@@ -19,6 +19,7 @@ function normalizeRules(rules: string[] | undefined): RedactionRule[] {
 }
 
 function applyRule(value: string, rule: RedactionRule) {
+  if (rule === "email" && !value.includes("@")) return value;
   const { pattern, replacement } = PATTERNS[rule];
   return value.replace(pattern, replacement);
 }
@@ -68,6 +69,8 @@ export function redactPayload(value: unknown, rules?: string[]) {
   return redactString(typeof value === "string" ? value : JSON.stringify(value ?? ""), rules);
 }
 
+// Name affixes are capped at 40 characters so a long run of word characters cannot
+// cause quadratic backtracking.
 // Stricter pass for public share pages. Specific secret shapes are masked first so
 // the broad default rules (phone, card) never see or half-mask them.
 const SHARE_MAX_DEPTH = 8;
@@ -87,12 +90,12 @@ const SHARE_PATTERNS: { pattern: RegExp; replacement: string }[] = [
     replacement: "[REDACTED_API_KEY]",
   },
   {
-    pattern: /([?&](?:[\w-]*(?:token|password|passwd|secret|key|sig|signature)[\w-]*)=)[^&\s"'#]+/gi,
+    pattern: /([?&](?:[\w-]{0,40}(?:token|password|passwd|secret|key|sig|signature)[\w-]{0,40})=)[^&\s"'#]+/gi,
     replacement: `$1${SECRET_MASK}`,
   },
   {
     // Plain-text "name: value" or "name=value" where the name looks like a credential.
-    pattern: /\b((?:[\w-]*(?:secret|password|passwd|api[_-]?key|auth[_-]?token|access[_-]?token)[\w-]*)\s*[:=]\s*)(?!\[REDACTED)[^\s"',;&]+/gi,
+    pattern: /((?:secret|password|passwd|api[_-]?key|auth[_-]?token|access[_-]?token)[\w-]{0,40}\s*[:=]\s*)(?!\[REDACTED)[^\s"',;&]+/gi,
     replacement: `$1${SECRET_MASK}`,
   },
   { pattern: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, replacement: "[REDACTED_IP]" },

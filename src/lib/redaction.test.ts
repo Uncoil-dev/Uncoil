@@ -168,3 +168,19 @@ test("redactForShare masks secrets written as plain text key-value pairs", () =>
   assert.equal(redactForShare("token count: 120"), "token count: 120");
   assert.equal(redactForShare("whsec_abcdefghijklmnop12345"), "[REDACTED_API_KEY]");
 });
+
+test("redactForShare handles long adversarial tokens in linear time", () => {
+  const inputs = [
+    "secret".repeat(170_000),
+    "x-secret".repeat(125_000),
+    `?${"token".repeat(200_000)}`,
+    `${"password-".repeat(110_000)} = `,
+  ];
+  for (const input of inputs) {
+    const start = performance.now();
+    redactForShare(input);
+    assert.ok(performance.now() - start < 100, `took ${Math.round(performance.now() - start)}ms`);
+  }
+  assert.equal(redactForShare("db_password: hunter2"), "db_password: [REDACTED_SECRET]");
+  assert.equal(redactForShare("https://x.test/?my_token=abc"), "https://x.test/?my_token=[REDACTED_SECRET]");
+});

@@ -407,6 +407,8 @@ Opens your browser so you can sign in (or create a free account), pick or create
 `npx @uncoil.dev/sdk <command>` runs the package's CLI directly. Once the package is installed, the same CLI is also available as `uncoil` and `uncoil-doctor`.
 
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key. It warns, with the usual causes, when the key has not sent a trace in the last 24 hours; the warning is checked before the test trace is sent.
+`npx @uncoil.dev/sdk fix <runId> "what fixed it"` saves a short note (up to 500 characters) on a failed run. Uncoil groups failures by cause, so the next run that fails the same way shows the note as `known_fix` in `GET /api/v1/runs/{runId}`. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`.
+
 `npx @uncoil.dev/sdk open [runId]` opens your dashboard in the default browser: the run in the trace viewer when you pass a run id, otherwise the project's runs list. The project comes from `UNCOIL_PROJECT_ID` (saved by `login`, read from `.env.local`/`.env`); without it the dashboard root opens. Use `--print` to print the address instead, and `--region` or `--host` to pick the host.
 
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.

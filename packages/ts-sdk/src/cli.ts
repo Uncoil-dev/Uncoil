@@ -9,6 +9,7 @@ import { detectProject, formatProject } from "./init/detect";
 import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
+import { formatFix, runFix } from "./fix";
 import { formatImportSummary, runImport } from "./import";
 
 export const HELP = `Usage: uncoil init [options]
@@ -18,6 +19,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil status [options]
        uncoil open [runId] [--print]
        uncoil tail [options]
+       uncoil fix <runId> "note" [options]
        uncoil import <file> --format gateway-json|usage-csv [options]
        uncoil --version
 
@@ -26,6 +28,7 @@ login   Sign in through your browser and save the API key for this folder.
 doctor  Check your API key, region and network, then send one test trace.
 topics  List what your traces are about: topic names, counts and sample trace ids.
 status  Show the project, key prefix and host in use, and whether the host accepts the key.
+fix     Save a note on what fixed a failed run; later runs that fail the same way show it.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
 import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
@@ -58,6 +61,8 @@ topics and tail options:
 
 import options: --format gateway-json or usage-csv (required), --dry-run, plus --key, --region, --host and --json.
 
+fix options: --key, --region, --host and --json, as for topics. Put the note in quotes.
+
 status options: --key, --region, --host and --json, as for topics. The full key is never printed.
 
   -h, --help        Show this help
@@ -71,11 +76,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "tail" | "open" | "import" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "tail" | "open" | "import" | "fix" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "tail" || first === "open" || first === "import") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "tail", "open" or "import".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "tail" || first === "open" || first === "import" || first === "fix") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "tail", "open", "import" or "fix".` };
   return { command: "doctor", args: argv };
 }
 
@@ -98,6 +103,7 @@ async function main(argv: string[]) {
   let runId: string | undefined;
   let format: string | undefined;
   let dryRun = false;
+  let note: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = () => {
@@ -123,6 +129,8 @@ async function main(argv: string[]) {
     else if (arg === "--dry-run" && command === "import") dryRun = true;
     else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
+    else if (command === "fix" && !arg.startsWith("-") && runId === undefined) runId = arg;
+    else if (command === "fix" && !arg.startsWith("-") && note === undefined) note = arg;
     else if (arg === "--write" && command === "init") write = true;
     else if (arg === "--json") json = true;
     else { console.error(`Unknown option ${arg}.\n\n${HELP}`); return 2; }
@@ -155,6 +163,14 @@ async function main(argv: string[]) {
       const summary = await runImport(runId, { ...options, dryRun, format });
       console.log(json ? JSON.stringify(summary) : formatImportSummary(summary));
       return summary.failed ? 1 : 0;
+    } catch (error) { console.error((error as Error).message); return 1; }
+  }
+  if (command === "fix") {
+    if (!runId || !note) { console.error(`Usage: uncoil fix <runId> "what fixed it"\n\n${HELP}`); return 2; }
+    try {
+      const result = await runFix(runId, note, options);
+      console.log(json ? JSON.stringify(result) : formatFix(result));
+      return 0;
     } catch (error) { console.error((error as Error).message); return 1; }
   }
   if (command === "topics") {

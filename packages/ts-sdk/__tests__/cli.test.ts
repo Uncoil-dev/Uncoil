@@ -25,7 +25,7 @@ describe("CLI command parsing", () => {
   });
 
   it("rejects an unknown command instead of treating it as an option", () => {
-    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "status", "tail", "open" or "import".' });
+    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "status", "tail", "open", "import" or "fix".' });
   });
 
   it("runs doctor with no arguments or only options", () => {
@@ -85,6 +85,42 @@ describe("uncoil open", () => {
     runOpen(base);
     expect(opened).toEqual(["https://eu.cloud.uncoil.dev/dashboard/p1/runs"]);
     expect(parseCommand(["open", "r1", "--print"])).toEqual({ command: "open", args: ["r1", "--print"] });
+  });
+});
+
+describe("uncoil fix", () => {
+  const key = "uncoil_sk_live_xxxxxxxxxxxx";
+  const reply = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status });
+
+  it("sends the run id and note and reports the saved fingerprint", async () => {
+    const { runFix, formatFix } = await import("../src/fix");
+    const calls: { url: string; init: RequestInit }[] = [];
+    const result = await runFix("run_1", "  raise the timeout to 30s  ", {
+      apiKey: key, host: "https://example.test/",
+      fetch: (async (url: string, init: RequestInit) => { calls.push({ url, init }); return new Response(JSON.stringify({ fingerprint: "abc123def456" }), { status: 201 }); }) as typeof fetch,
+    });
+    expect(calls[0].url).toBe("https://example.test/api/v1/fixes");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ runId: "run_1", note: "raise the timeout to 30s" });
+    expect((calls[0].init.headers as Record<string, string>).Authorization).toBe(`Bearer ${key}`);
+    expect(formatFix(result)).toContain("abc123def456");
+  });
+
+  it("rejects an empty or too long note before calling the host", async () => {
+    const { runFix } = await import("../src/fix");
+    const fetchSpy = (async () => { throw new Error("should not be called"); }) as typeof fetch;
+    await expect(runFix("r", "   ", { apiKey: key, fetch: fetchSpy })).rejects.toThrow("empty");
+    await expect(runFix("r", "x".repeat(501), { apiKey: key, fetch: fetchSpy })).rejects.toThrow("limit is 500");
+    await expect(runFix("r", "note", { env: {}, fetch: fetchSpy })).rejects.toThrow("No API key");
+  });
+
+  it("explains a missing run and a rejected key", async () => {
+    const { runFix } = await import("../src/fix");
+    await expect(runFix("nope", "n", { apiKey: key, fetch: reply(404, { error: "Run not found." }) as typeof fetch })).rejects.toThrow("Run not found.");
+    await expect(runFix("r", "n", { apiKey: key, fetch: reply(401, {}) as typeof fetch })).rejects.toThrow("rejected this API key");
+  });
+
+  it("reads the run id and the quoted note from the command line", () => {
+    expect(parseCommand(["fix", "r1", "bump timeout"])).toEqual({ command: "fix", args: ["r1", "bump timeout"] });
   });
 });
 

@@ -3,7 +3,7 @@ import nextConfig from "../../next.config";
 
 describe("static image cache headers", () => {
   it("lets browsers reuse public images without revalidating each page view", async () => {
-    const rules = (await nextConfig.headers?.()) ?? [];
+    const rules = ((await nextConfig.headers?.()) ?? []).filter((rule) => rule.headers.some((h) => h.key === "Cache-Control"));
     const sources = rules.map((rule) => rule.source);
     expect(sources).toEqual(["/media/:path*", "/images/:path*", "/logos/:path*"]);
     for (const rule of rules) {

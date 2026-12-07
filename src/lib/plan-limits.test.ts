@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { plans } from "./pricing-plans.ts";
-import { trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE } from "./plan-limits.ts";
+import { memberLimit, memberLimitMessage, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE } from "./plan-limits.ts";
 
 test("free stops at its limit, Pro and Team at their limit plus 10%", () => {
   assert.equal(enforcedSpanLimit("free"), 10_000);
@@ -120,4 +120,18 @@ test("the pricing compare table agrees with the enforced daily cap, request rate
   const buffer = `${Math.round(PAID_GRACE * 100)}% buffer`;
   assert.ok(text.includes(`"${buffer}, then stops", "${buffer}, then stops"`));
   assert.ok(text.includes(`Free stops saving new data at ${fmt(plans[0].spanLimit)} spans a month, or ${fmt(FREE_DAILY_SPAN_LIMIT)} in one day. Pro and Team get a ${buffer}`));
+});
+
+test("member limits follow the best plan in the workspace and count open invitations", () => {
+  assert.equal(memberLimit([]), 1);
+  assert.equal(memberLimit(["free", undefined]), 1);
+  assert.equal(memberLimit(["free", "pro"]), 3);
+  assert.equal(memberLimit(["pro", "team"]), 10);
+  assert.equal(memberLimit(["free", "enterprise"]), null);
+  for (const plan of plans) assert.equal(memberLimit([plan.id]), Number(plan.members));
+  // Free with only its owner cannot invite; Pro with two seats taken can.
+  assert.equal(memberLimitMessage(1, 1), "Your plan allows 1 member. Upgrade to invite more people.");
+  assert.equal(memberLimitMessage(3, 2), null);
+  assert.equal(memberLimitMessage(3, 3), "Your plan allows 3 members. Upgrade to invite more people.");
+  assert.equal(memberLimitMessage(null, 500), null);
 });

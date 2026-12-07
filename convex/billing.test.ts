@@ -1,6 +1,6 @@
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
 
@@ -41,4 +41,15 @@ test("syncSubscription keeps the paid plan when the checkout event arrives after
   expect(project?.stripeSubscriptionStatus).toBe("trialing");
   expect(project?.stripePriceId).toBe("price_pro");
   expect(project?.subscriptionCurrentPeriodEnd).toBe(1_800_000_000);
+});
+
+test("memberLimitForOrg uses the best plan among the workspace's projects", async () => {
+  const t = convexTest(schema, modules);
+  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "empty" })).toBe(1);
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", planTier: "free" }));
+  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "org" })).toBe(1);
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", planTier: "pro" }));
+  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "org" })).toBe(3);
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Big", clerkOrgId: "big", planTier: "enterprise" }));
+  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "big" })).toBeNull();
 });

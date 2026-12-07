@@ -1171,5 +1171,6 @@ export { UncoilMastraExporter } from "./integrations/mastra";
 export { uncoilMiddleware } from "./integrations/vercel-ai";
 export { traceTools } from "./integrations/tools";
 export { UncoilTracingProcessor } from "./integrations/openai-agents";
+export { UncoilClaudeAgent } from "./integrations/claude-agent";
 export { init, uninit } from "./integrations/auto";
 export { runDoctor, formatReport, maskKey, type DoctorReport, type DoctorCheck, type DoctorOptions } from "./doctor";

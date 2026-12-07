@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { NextRequest } from "next/server";
 
 import { consumeRateLimit } from "@/lib/redis-cache";
+import { getClientIp } from "@/lib/client-ip";
 
 /** The terminal keeps the raw device code; only this hash is ever stored or sent to the database. */
 export function hashDeviceCode(deviceCode: string) {
@@ -17,7 +18,7 @@ export function isDeviceCode(value: unknown): value is string {
 }
 
 export function requestIp(request: NextRequest) {
-  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  return getClientIp(request.headers);
 }
 
 /** The address the person should open, taken from the host the terminal actually reached. */

@@ -71,14 +71,13 @@ test("hashDeviceCode is deterministic hex sha256 and differs from the input", ()
   assert.equal(hashDeviceCode(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
 });
 
-test("requestIp takes the first forwarded address, trimmed", () => {
-  assert.equal(requestIp(fakeRequest({ "x-forwarded-for": " 203.0.113.7 , 10.0.0.1" })), "203.0.113.7");
+test("requestIp takes the address the proxy appended, not one the client sent first", () => {
+  assert.equal(requestIp(fakeRequest({ "x-forwarded-for": "6.6.6.6 , 203.0.113.7 " })), "203.0.113.7");
 });
 
 test("requestIp falls back to unknown for missing or empty header", () => {
   assert.equal(requestIp(fakeRequest({})), "unknown");
   assert.equal(requestIp(fakeRequest({ "x-forwarded-for": "" })), "unknown");
-  assert.equal(requestIp(fakeRequest({ "x-forwarded-for": " , 10.0.0.1" })), "unknown");
 });
 
 test("requestOrigin prefers the forwarded host and forces https for public hosts", () => {

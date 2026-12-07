@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { reportCrash } from "@/lib/crash-report";
+import { getClientIp } from "@/lib/client-ip";
 
 // Browser error boundaries post here so a broken page reaches us before a customer does.
 export async function POST(request: NextRequest) {
@@ -11,7 +12,7 @@ export async function POST(request: NextRequest) {
   try { body = JSON.parse(text); } catch { return new Response(null, { status: 204 }); }
   if (typeof body.message !== "string" || !body.message) return new Response(null, { status: 204 });
 
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = getClientIp(request.headers);
   try {
     const limit = await consumeRateLimit(`crash-intake:${ip}`, 1, 10, 60);
     if (!limit.allowed) return new Response(null, { status: 204 });

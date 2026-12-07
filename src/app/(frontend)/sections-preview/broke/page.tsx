@@ -3,10 +3,16 @@ import { Hero } from "@/components/marketing/home/hero";
 import { PaperGround } from "@/components/marketing/home/paper";
 import { BrokeBold } from "@/components/marketing/home/rounds/broke-bold";
 import { BrokeDive, BrokeQuiet } from "@/components/marketing/home/rounds/broke-dive";
+import { BrokeSimple } from "@/components/marketing/home/rounds/broke-simple";
 import { BrokeEditorial } from "@/components/marketing/home/rounds/broke-editorial";
 
 /** The same section at five levels of boldness, 1 the calmest. Each sits on its own ground. */
 const LEVELS: Record<string, ReactNode> = {
+  simple: (
+    <PaperGround>
+      <BrokeSimple />
+    </PaperGround>
+  ),
   "1": (
     <PaperGround>
       <BrokeQuiet />

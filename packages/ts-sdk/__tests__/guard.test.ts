@@ -303,6 +303,31 @@ describe("remote kill switch", () => {
   });
 });
 
+describe("project cost cap from the remote check", () => {
+  it("applies the lower of the project cap and the local cap, and keeps the last cap when a check fails", async () => {
+    let answer: () => Promise<{ halted: boolean; maxCostUsd?: number | null }> = async () => ({ halted: false, maxCostUsd: 1 });
+    const guard = new SpendGuard({ maxCostUsd: 5, remote: { check: () => answer(), refreshMs: 5 } });
+    await guard.start();
+    run(guard, { name: "a", type: "llm" }, { costUsd: 0.6 });
+    answer = async () => { throw new Error("offline"); };
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const receipt = stopOf(() => { run(guard, { name: "b", type: "llm" }, { costUsd: 0.6 }); guard.beforeStep({ name: "c", type: "llm" }); });
+    expect(receipt).toMatchObject({ reason: "max_cost_usd", threshold: 1 });
+    guard.close();
+  });
+
+  it("uses the local cap when the project has none, even if it had one earlier", async () => {
+    let cap: number | null = 0.5;
+    const guard = new SpendGuard({ maxCostUsd: 5, remote: { check: async () => ({ halted: false, maxCostUsd: cap }), refreshMs: 5 } });
+    await guard.start();
+    cap = null;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    run(guard, { name: "a", type: "llm" }, { costUsd: 0.6 });
+    expect(() => guard.beforeStep({ name: "b", type: "llm" })).not.toThrow();
+    guard.close();
+  });
+});
+
 describe("after the run ends", () => {
   it("ignores a kill switch answer that arrives once the run has closed", async () => {
     let answer!: (value: { halted: boolean }) => void;

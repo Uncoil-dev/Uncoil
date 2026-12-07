@@ -56,7 +56,8 @@ export type KillScope = "run" | "agent" | "project" | "process";
 
 export interface RemoteKillSwitch {
   /** Asks whether this run is halted. A throw or a reply slower than `maxStaleMs` counts as a failed check. */
-  check: () => Promise<{ halted: boolean; scope?: KillScope; reason?: string }>;
+  check: () => Promise<{ halted: boolean; scope?: KillScope; reason?: string; maxCostUsd?: number | null }>;
+  /** The check may also return `maxCostUsd`, a project-wide cost cap per run; the run applies the lower of it and its own `maxCostUsd`. If the cap cannot be read, the last one seen (or the local one) stays in force. */
   /** How often to ask, in milliseconds. Defaults to 2000. */
   refreshMs?: number;
   /** Stop the run when no check has succeeded for this long (fail closed). Defaults to 10000. */
@@ -212,6 +213,7 @@ export class SpendGuard {
   private lastCheckpoint?: unknown;
   private receipt?: GuardReceipt;
   private remoteOkAt = 0;
+  private remoteCapUsd?: number;
   private remoteTimer?: ReturnType<typeof setInterval>;
   /** Set when the run ends: a check answering late, or the deadline timer, must not stop a finished run. */
   private closed = false;
@@ -258,6 +260,7 @@ export class SpendGuard {
       ]);
       this.remoteOkAt = Date.now();
       if (this.closed) return;
+      this.remoteCapUsd = typeof answer?.maxCostUsd === "number" && answer.maxCostUsd > 0 ? answer.maxCostUsd : undefined;
       if (answer?.halted) this.kill(answer.reason || "Stopped by kill switch.", answer.scope);
     } catch (error) {
       if (!this.closed && (first || Date.now() - this.remoteOkAt >= maxStale)) this.staleRemote(error);
@@ -311,9 +314,10 @@ export class SpendGuard {
       if (p.maxSteps !== undefined && this.steps + 1 > p.maxSteps) this.limit(step, "max_steps", p.maxSteps, this.steps + 1, "The run would start more steps than allowed.");
       const reserve = p.estimateCostUsd ? p.estimateCostUsd(step) : step.type === "llm" ? this.maxStepCost : 0;
       if (!(Number.isFinite(reserve) && reserve >= 0)) throw new Error(`estimateCostUsd returned ${reserve}`);
-      if (p.maxCostUsd !== undefined) {
+      const maxCost = this.remoteCapUsd === undefined ? p.maxCostUsd : Math.min(p.maxCostUsd ?? Infinity, this.remoteCapUsd);
+      if (maxCost !== undefined) {
         const projected = this.costUsd + this.reservedUsd + reserve;
-        if (this.costUsd >= p.maxCostUsd || (reserve > 0 && projected > p.maxCostUsd)) this.limit(step, "max_cost_usd", p.maxCostUsd, projected, "The next step could take the run over its cost cap.");
+        if (this.costUsd >= maxCost || (reserve > 0 && projected > maxCost)) this.limit(step, "max_cost_usd", maxCost, projected, "The next step could take the run over its cost cap.");
       }
       if (p.maxTokens !== undefined && this.tokens >= p.maxTokens) this.limit(step, "max_tokens", p.maxTokens, this.tokens, "The run has used its token budget.");
       primitive = "loop_stop";

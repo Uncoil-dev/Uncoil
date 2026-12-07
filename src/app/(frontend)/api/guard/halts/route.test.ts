@@ -24,16 +24,16 @@ describe("/api/guard/halts", () => {
   });
 
   it("reports the halt that applies to a run", async () => {
-    query.mockResolvedValueOnce({ halt: { scope: "agent", target: "planner", reason: "runaway" } });
+    query.mockResolvedValueOnce({ halt: { scope: "agent", target: "planner", reason: "runaway" }, maxCostUsd: 2 });
     const response = await GET(new NextRequest(`${url}?runId=r1&agent=planner`, { headers: auth }));
-    expect(await response.json()).toEqual({ halted: true, scope: "agent", target: "planner", reason: "runaway" });
+    expect(await response.json()).toEqual({ halted: true, maxCostUsd: 2, scope: "agent", target: "planner", reason: "runaway" });
     expect(query.mock.calls[0][1]).toMatchObject({ runId: "r1", agent: "planner" });
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
   it("says not halted when nothing applies, and 401 for an unknown key", async () => {
-    query.mockResolvedValueOnce({ halt: null }).mockResolvedValueOnce(null);
-    expect(await (await GET(new NextRequest(url, { headers: auth }))).json()).toEqual({ halted: false });
+    query.mockResolvedValueOnce({ halt: null, maxCostUsd: null }).mockResolvedValueOnce(null);
+    expect(await (await GET(new NextRequest(url, { headers: auth }))).json()).toEqual({ halted: false, maxCostUsd: null });
     expect((await GET(new NextRequest(url, { headers: auth }))).status).toBe(401);
   });
 

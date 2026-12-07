@@ -10,6 +10,7 @@ import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
 import { runTestTrace } from "./test-trace";
+import { runSetCap } from "./guard-cap";
 import { formatImportSummary, runImport } from "./import";
 
 export const HELP = `Usage: uncoil init [options]
@@ -32,6 +33,7 @@ test-trace  Send one small 3-step run (model call, tool call, final answer) and 
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
 import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
+guard   "guard set-cap <dollars|off>" sets a project-wide cost cap per run that guarded runs apply (Pro and Team).
 
 init options:
   --write             Add an empty UNCOIL_API_KEY line to .env.local and a starter uncoil file, only where missing
@@ -74,11 +76,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "tail" | "open" | "import" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "tail" | "open" | "import" | "guard" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "tail" || first === "open" || first === "import") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "open" or "import".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "tail" || first === "open" || first === "import" || first === "guard") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "open", "import" or "guard".` };
   return { command: "doctor", args: argv };
 }
 
@@ -101,6 +103,7 @@ async function main(argv: string[]) {
   let runId: string | undefined;
   let format: string | undefined;
   let dryRun = false;
+  const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = () => {
@@ -125,6 +128,7 @@ async function main(argv: string[]) {
     else if (arg === "--format" && command === "import") format = value();
     else if (arg === "--dry-run" && command === "import") dryRun = true;
     else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
+    else if (command === "guard" && !arg.startsWith("-")) positional.push(arg);
     else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (arg === "--write" && command === "init") write = true;
     else if (arg === "--json") json = true;
@@ -171,6 +175,13 @@ async function main(argv: string[]) {
     const status = await runStatus(options);
     console.log(json ? JSON.stringify(status, null, 2) : formatStatus(status));
     return status.ok ? 0 : 1;
+  }
+
+  if (command === "guard") {
+    if (positional[0] !== "set-cap") { console.error("Usage: uncoil guard set-cap <dollars per run | off>"); return 2; }
+    const result = await runSetCap(positional[1], options);
+    console.log(json ? JSON.stringify(result) : result.message);
+    return result.ok ? 0 : 1;
   }
 
   if (command === "test-trace") {

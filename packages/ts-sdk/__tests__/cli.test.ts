@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HELP, optionValue, parseCommand, sdkVersion } from "../src/cli";
 import { runTestTrace } from "../src/test-trace";
+import { parseCap, runSetCap } from "../src/guard-cap";
 
 describe("package bin", () => {
   it("names a bin after the unscoped package name, so `npx @uncoil.dev/sdk <command>` can pick it", () => {
@@ -26,7 +27,7 @@ describe("CLI command parsing", () => {
   });
 
   it("rejects an unknown command instead of treating it as an option", () => {
-    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "open" or "import".' });
+    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "status", "test-trace", "tail", "open", "import" or "guard".' });
   });
 
   it("runs doctor with no arguments or only options", () => {
@@ -132,5 +133,28 @@ describe("test-trace", () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain("HTTP 401");
     expect(result.message).toContain("Uncoil setup check");
+  });
+});
+
+describe("guard set-cap", () => {
+  it("parses dollars and off, and rejects anything else", () => {
+    expect(parseCap("5")).toBe(5);
+    expect(parseCap("$0.25")).toBe(0.25);
+    expect(parseCap("off")).toBeNull();
+    for (const bad of [undefined, "", "0", "abc", "Infinity"]) expect(typeof parseCap(bad)).toBe("string");
+    expect(parseCommand(["guard", "set-cap", "5"])).toEqual({ command: "guard", args: ["set-cap", "5"] });
+  });
+
+  it("sends the cap to the region host with the key, and reports a plan upgrade message", async () => {
+    const env = { UNCOIL_API_KEY: "uncoil_sk_live_xxxxxxxxxxxx" } as NodeJS.ProcessEnv;
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ maxCostUsd: 5 })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "A project cost cap is part of Pro and Team." }), { status: 402 }));
+    const ok = await runSetCap("5", { env, fetch: fetchMock });
+    expect(ok).toMatchObject({ ok: true });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/\/api\/guard\/cap$/);
+    expect(init).toMatchObject({ method: "PUT", body: JSON.stringify({ maxCostUsd: 5 }) });
+    expect(await runSetCap("5", { env, fetch: fetchMock })).toEqual({ ok: false, message: "A project cost cap is part of Pro and Team." });
   });
 });

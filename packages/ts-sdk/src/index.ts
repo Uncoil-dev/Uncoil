@@ -725,15 +725,15 @@ export class UncoilClient {
    * Whether the Spend Guard kill switch is on for this run, looked up run, then agent, then project.
    * Throws when the answer cannot be read, so a guarded run stops rather than running unchecked.
    */
-  async guardHalt(runId: string, agent?: string): Promise<{ halted: boolean; scope?: "run" | "agent" | "project"; reason?: string }> {
+  async guardHalt(runId: string, agent?: string): Promise<{ halted: boolean; scope?: "run" | "agent" | "project"; reason?: string; maxCostUsd?: number | null }> {
     if (this.disabled) return { halted: false };
     if (!this.apiKey) throw new UncoilError("missing_key", "The kill switch needs an Uncoil API key.", "Set UNCOIL_API_KEY, or turn remoteKillSwitch off.");
     const query = new URLSearchParams({ runId, ...(agent ? { agent } : {}) });
     const response = await fetch(`${this.host}/api/guard/halts?${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } });
     if (!response.ok) throw new UncoilError("kill_switch_failed", `The kill switch check failed (${response.status}).`, "Check the API key and host.", response.status);
-    const body = await response.json() as { halted?: unknown; scope?: "run" | "agent" | "project"; reason?: unknown };
+    const body = await response.json() as { halted?: unknown; scope?: "run" | "agent" | "project"; reason?: unknown; maxCostUsd?: unknown };
     if (typeof body?.halted !== "boolean") throw new UncoilError("kill_switch_failed", "The kill switch answer was not readable.", "Check the host setting.");
-    return { halted: body.halted, scope: body.scope, reason: typeof body.reason === "string" ? body.reason : undefined };
+    return { halted: body.halted, scope: body.scope, reason: typeof body.reason === "string" ? body.reason : undefined, maxCostUsd: typeof body.maxCostUsd === "number" ? body.maxCostUsd : null };
   }
 
   /**

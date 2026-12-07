@@ -28,8 +28,8 @@ export async function GET(request: NextRequest) {
   }
   const result = await getConvexClient().query(api.guardHalts.check, { apiKeyHash, runId, agent });
   if (!result) return Response.json({ error: "Invalid API key" }, { status: 401 });
-  const { halt } = result;
-  return Response.json({ halted: halt !== null, ...(halt ? { scope: halt.scope, target: halt.target, reason: halt.reason } : {}) }, {
+  const { halt, maxCostUsd } = result;
+  return Response.json({ halted: halt !== null, maxCostUsd, ...(halt ? { scope: halt.scope, target: halt.target, reason: halt.reason } : {}) }, {
     headers: { "Cache-Control": "no-store" },
   });
 }

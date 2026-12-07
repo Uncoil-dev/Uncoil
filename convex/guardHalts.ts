@@ -22,21 +22,22 @@ function targetFor(kind: "run" | "agent" | "project", target: string | undefined
   return value;
 }
 
-/** The halt that applies to a run, checked run, then agent, then project. `halt` is null when the run may go on; the result is null for an unknown key. */
+/** The halt that applies to a run, checked run, then agent, then project. `halt` is null when the run may go on; `maxCostUsd` is the project cost cap per run, or null when none is set. The result is null for an unknown key. */
 export const check = query({
   args: { apiKeyHash: v.string(), runId: v.optional(v.string()), agent: v.optional(v.string()) },
   handler: async (ctx, { apiKeyHash, runId, agent }) => {
     const project = await projectFor(ctx, apiKeyHash);
     if (!project) return null;
+    const maxCostUsd = project.guardMaxCostUsd ?? null;
     const lookups: ["run" | "agent" | "project", string | undefined][] = [["run", runId], ["agent", agent], ["project", ""]];
     for (const [kind, target] of lookups) {
       if (target === undefined || (kind !== "project" && !target)) continue;
       const halt = await ctx.db.query("guardHalts")
         .withIndex("by_projectId_and_scope_and_target", (q) => q.eq("projectId", project._id).eq("scope", kind).eq("target", target))
         .first();
-      if (halt) return { halt: { scope: halt.scope, target: halt.target, reason: halt.reason, createdAt: halt.createdAt } };
+      if (halt) return { halt: { scope: halt.scope, target: halt.target, reason: halt.reason, createdAt: halt.createdAt }, maxCostUsd };
     }
-    return { halt: null };
+    return { halt: null, maxCostUsd };
   },
 });
 
@@ -74,5 +75,25 @@ export const clear = mutation({
       .take(10);
     for (const halt of halts) await ctx.db.delete(halt._id);
     return { cleared: halts.length };
+  },
+});
+
+/**
+ * Set the project-wide cost cap per run that guarded runs fetch and apply next to their own limit (the lower one wins).
+ * `null` removes it. Like the kill switch, setting a cap is part of the paid plans; removing one stays open to every plan.
+ */
+export const setCap = mutation({
+  args: { apiKeyHash: v.string(), maxCostUsd: v.union(v.number(), v.null()) },
+  handler: async (ctx, { apiKeyHash, maxCostUsd }) => {
+    const project = await projectFor(ctx, apiKeyHash);
+    if (!project) return null;
+    if (maxCostUsd === null) {
+      await ctx.db.patch(project._id, { guardMaxCostUsd: undefined });
+      return { maxCostUsd: null };
+    }
+    if (!(Number.isFinite(maxCostUsd) && maxCostUsd > 0)) throw new Error("The cap must be a number above 0.");
+    if ((project.planTier ?? "free") === "free") return { upgradeRequired: true as const };
+    await ctx.db.patch(project._id, { guardMaxCostUsd: maxCostUsd });
+    return { maxCostUsd };
   },
 });

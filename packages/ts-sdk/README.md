@@ -156,6 +156,11 @@ If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of 
   it is cleared, so stopped agents do not restart on their own. If the switch cannot be reached for 10 seconds
   (`maxStaleMs`), or at the start of a run, the run stops. Trouble sending traces never stops a run.
 
+- **Project cost cap (Pro and Team):** `npx @uncoil.dev/sdk guard set-cap 5` sets a cost cap per run for the
+  whole project (`guard set-cap off` removes it; over HTTP it is `PUT /api/guard/cap` with `{ "maxCostUsd": 5 }`).
+  Runs with `remoteKillSwitch` on fetch it with the kill switch check and apply the lower of it and their own
+  `maxCostUsd`. If the cap cannot be fetched, the last cap seen (or your own) stays in force.
+
 If a check itself fails, the run stops (fail closed). A stopped run throws `GuardStopError`. The error carries `reason`, `primitive`, `limit`, `observed`, `scope` and `failedClosed`,
 and its message names the limit, the value reached, what was spent and links to the docs. Its `receipt`
 says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last

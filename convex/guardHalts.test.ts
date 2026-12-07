@@ -14,7 +14,7 @@ async function setup() {
 test("a halt applies by run, then agent, then project, and clearing it lets runs go on", async () => {
   const t = await setup();
   const check = (runId?: string, agent?: string) => t.query(api.guardHalts.check, { apiKeyHash: "mine", runId, agent });
-  expect(await check("r1", "planner")).toEqual({ halt: null });
+  expect(await check("r1", "planner")).toEqual({ halt: null, maxCostUsd: null });
 
   await t.mutation(api.guardHalts.set, { apiKeyHash: "mine", scope: "agent", target: "planner", reason: "runaway" });
   expect((await check("r1", "planner"))?.halt).toMatchObject({ scope: "agent", target: "planner", reason: "runaway" });
@@ -49,4 +49,21 @@ test("a Free project cannot turn the kill switch on", async () => {
   await t.run((ctx) => ctx.db.insert("projects", { name: "Free", clerkOrgId: "org3", clerkUserId: "free", apiKeyHash: "free", apiKeyStatus: "active" }));
   expect(await t.mutation(api.guardHalts.set, { apiKeyHash: "free", scope: "project" })).toEqual({ upgradeRequired: true });
   expect(await t.run((ctx) => ctx.db.query("guardHalts").collect())).toHaveLength(0);
+});
+
+test("a paid project's cost cap is returned by the check, and removing it leaves none", async () => {
+  const t = await setup();
+  expect((await t.query(api.guardHalts.check, { apiKeyHash: "mine" }))?.maxCostUsd).toBeNull();
+  expect(await t.mutation(api.guardHalts.setCap, { apiKeyHash: "mine", maxCostUsd: 2.5 })).toEqual({ maxCostUsd: 2.5 });
+  expect(await t.query(api.guardHalts.check, { apiKeyHash: "mine", agent: "planner" })).toEqual({ halt: null, maxCostUsd: 2.5 });
+  expect((await t.query(api.guardHalts.check, { apiKeyHash: "other" }))?.maxCostUsd).toBeNull();
+  await expect(t.mutation(api.guardHalts.setCap, { apiKeyHash: "mine", maxCostUsd: -1 })).rejects.toThrow("above 0");
+  await t.mutation(api.guardHalts.setCap, { apiKeyHash: "mine", maxCostUsd: null });
+  expect((await t.query(api.guardHalts.check, { apiKeyHash: "mine" }))?.maxCostUsd).toBeNull();
+});
+
+test("a Free project cannot set a cost cap but can always remove one", async () => {
+  const t = await setup();
+  expect(await t.mutation(api.guardHalts.setCap, { apiKeyHash: "other", maxCostUsd: 1 })).toEqual({ upgradeRequired: true });
+  expect(await t.mutation(api.guardHalts.setCap, { apiKeyHash: "other", maxCostUsd: null })).toEqual({ maxCostUsd: null });
 });

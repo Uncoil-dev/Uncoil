@@ -17,6 +17,7 @@ export default defineSchema({
       v.literal("team"),
       v.literal("enterprise"),
     )),
+    guardMaxCostUsd: v.optional(v.number()), // project-wide cost cap per run, fetched by the SDK Spend Guard
     stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),
     stripeSubscriptionStatus: v.optional(v.string()),

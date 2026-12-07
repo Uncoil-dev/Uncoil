@@ -3,6 +3,7 @@ import json
 import pytest
 
 from uncoil.__main__ import main as cli_main
+from uncoil.init_cmd import detect_project
 
 KEY = "uncoil_sk_live_eu_xxxxxxxxxxxx"
 
@@ -54,3 +55,31 @@ def test_failed_fetch_commands_use_the_shared_error_shape(monkeypatch, capsys):
     code, out, err = run(capsys, "topics", "--json")
     assert code == 1 and err == ""
     assert json.loads(out) == {"ok": False, "error": {"code": "topics_failed", "message": "Could not reach the host."}}
+
+
+def test_init_json_prints_the_detected_project_or_the_error_shape(tmp_path, capsys):
+    code, out, err = run(capsys, "init", str(tmp_path), "--json")
+    assert code == 1 and err == ""
+    assert json.loads(out)["error"]["code"] == "no_project"
+
+    (tmp_path / "requirements.txt").write_text("openai\n")
+    code, out, err = run(capsys, "init", str(tmp_path), "--json")
+    assert code == 0 and err == ""
+    assert json.loads(out) == {"ok": True, **detect_project(tmp_path)}
+
+
+def test_login_json_keeps_progress_off_stdout(monkeypatch, tmp_path, capsys):
+    pytest.importorskip("cryptography")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("uncoil.login.time.sleep", lambda s: None)
+
+    def post(url, body):
+        if url.endswith("/start"):
+            return 200, {"deviceCode": "d", "userCode": "ABCD", "verificationUrl": "https://example.test/cli", "expiresAt": 9e15, "interval": 0}, None
+        return 200, {"status": "denied"}, None
+
+    monkeypatch.setattr("uncoil.login._post", post)
+    code, out, err = run(capsys, "login", "--json", "--no-browser")
+    assert code == 1
+    assert json.loads(out)["error"]["code"] == "login_failed"
+    assert json.loads(err.splitlines()[0])["event"] == "waiting"

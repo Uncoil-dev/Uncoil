@@ -43,7 +43,7 @@ login options:
   --no-browser        Only print the address and code; do not open a browser
   --env-file <path>   Where to save the key (default: .env.local)
   --host <url>        Custom host (default: UNCOIL_HOST)
-  --json              Print machine-readable lines
+  --json              Progress lines go to stderr; stdout is one JSON result
 
 doctor options:
 
@@ -166,8 +166,11 @@ export async function main(argv: string[]) {
     return 0;
   }
   if (command === "login") {
-    const result = await runLogin({ ...options, newProject, json });
-    return result.ok ? 0 : fail(json, "login_failed", result.message);
+    // With --json the progress events go to stderr so stdout holds only the final result.
+    const result = await runLogin({ ...options, newProject, json, ...(json ? { out: (line: string) => console.error(line) } : {}) });
+    if (!result.ok) return fail(json, "login_failed", result.message);
+    if (json) console.log(JSON.stringify(result));
+    return 0;
   }
   loadUncoilEnv(process.cwd());
   if (command === "import") {

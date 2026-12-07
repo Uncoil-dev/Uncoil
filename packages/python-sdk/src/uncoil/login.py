@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import re
+import sys
 import time
 import webbrowser
 from typing import Any, Callable, Dict, List, Optional
@@ -99,7 +100,7 @@ def run_login(
     env_file: str = ".env.local",
     cwd: Optional[str] = None,
     as_json: bool = False,
-    out: Callable[[str], None] = print,
+    out: Optional[Callable[[str], None]] = None,
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], float] = time.time,
     open_url: Callable[[str], Any] = webbrowser.open,
@@ -114,6 +115,10 @@ def run_login(
     env_region = (os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION") or "").strip().lower()
     chosen = region or (env_region if env_region in REGION_HOSTS else "eu")
     base = (host or os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or REGION_HOSTS[chosen]).rstrip("/")
+
+    if out is None:
+        # With --json, progress goes to stderr so stdout holds only the final result.
+        out = (lambda line: print(line, file=sys.stderr)) if as_json else print
 
     def say(event: str, text: str, **extra: Any) -> None:
         out(json.dumps({"event": event, **extra, "message": text}) if as_json else text)
@@ -208,4 +213,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     result = run_login(args.region, args.host, args.new_project, not args.no_browser, args.env_file, as_json=args.json)
     if not result["ok"]:
         return fail(args.json, "login_failed", result["message"])
+    if args.json:
+        print(json.dumps(result))
     return 0

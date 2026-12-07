@@ -1,8 +1,10 @@
 """`uncoil init`: look at a Python project (read-only) and print the setup line to add."""
+import json
 import re
-import sys
 from pathlib import Path
 from typing import Dict, List, Optional
+
+from ._cli import fail
 
 PROVIDERS = {"openai": "OpenAI", "anthropic": "Anthropic", "langchain": "LangChain", "langgraph": "LangGraph"}
 FRAMEWORKS = {"fastapi": "FastAPI", "flask": "Flask", "django": "Django"}
@@ -101,10 +103,11 @@ def format_report(project: Dict) -> List[str]:
 
 
 def main(argv: List[str]) -> int:
-    directory = Path(argv[0]) if argv else Path.cwd()
+    as_json = "--json" in argv
+    rest = [a for a in argv if a != "--json"]
+    directory = Path(rest[0]) if rest else Path.cwd()
     project = detect_project(directory)
     if project is None:
-        print("No pyproject.toml or requirements.txt found here. Run this in your project folder.", file=sys.stderr)
-        return 1
-    print("\n".join(format_report(project)))
+        return fail(as_json, "no_project", "No pyproject.toml or requirements.txt found here. Run this in your project folder.")
+    print(json.dumps({"ok": True, **project}) if as_json else "\n".join(format_report(project)))
     return 0

@@ -24,6 +24,12 @@ export interface GuardPolicy {
   maxSteps?: number;
   /** Hard ceiling on wall-clock time for one run, in milliseconds. */
   maxDurationMs?: number;
+  /** Dollars one end user (the client's `endUserId`) may spend across runs in this process within `userWindowMs`. Runs without a user id are not limited. */
+  maxCostPerUserUsd?: number;
+  /** Rolling window for `maxCostPerUserUsd`, in milliseconds. Defaults to 24 hours. */
+  userWindowMs?: number;
+  /** Dollars one session (the client's `sessionId`) may spend across runs in this process. Runs without a session id are not limited. */
+  maxCostPerSessionUsd?: number;
   /**
    * Cost to reserve for a step before it runs, so a step that would cross `maxCostUsd` is refused up front.
    * Defaults to the most expensive step seen so far in this run for model calls (type "llm"), and 0 for other steps.
@@ -91,6 +97,8 @@ const UNITS: Record<string, (n: number) => string> = {
   max_cost_usd: (n) => `$${Number(n.toFixed(4))}`,
   max_duration_ms: (n) => `${Number(n.toFixed(0))} ms`,
   max_tokens: (n) => `${n} tokens`,
+  user_cap: (n) => `$${Number(n.toFixed(4))}`,
+  session_cap: (n) => `$${Number(n.toFixed(4))}`,
   max_steps: (n) => `${n} steps`,
 };
 
@@ -196,9 +204,39 @@ export function resumeAgent(agent: string) { killedAgents.delete(agent); }
 /** Undo `killAll` and every `killAgent`, so new runs can start. */
 export function resumeAll() { killedEverything = undefined; killedAgents.clear(); }
 
+const DAY_MS = 86_400_000;
+const MAX_TRACKED = 1000;
+
+/** Spend per key as [time, dollars] entries. The least recently used key is evicted past MAX_TRACKED, so memory stays bounded. */
+class SpendLedger {
+  private readonly map = new Map<string, Array<[number, number]>>();
+  total(key: string, windowMs: number, now: number): number {
+    const entries = this.map.get(key);
+    if (!entries) return 0;
+    this.map.delete(key);
+    this.map.set(key, entries);
+    return entries.reduce((sum, [at, cost]) => (now - at < windowMs ? sum + cost : sum), 0);
+  }
+  add(key: string, cost: number, windowMs: number, now: number) {
+    const kept = (this.map.get(key) ?? []).filter(([at]) => now - at < windowMs);
+    kept.push([now, cost]);
+    this.map.delete(key);
+    this.map.set(key, kept);
+    if (this.map.size > MAX_TRACKED) this.map.delete(this.map.keys().next().value as string);
+  }
+  clear() { this.map.clear(); }
+}
+const userSpend = new SpendLedger();
+const sessionSpend = new SpendLedger();
+
+/** Forget all per-user and per-session spend, for tests and processes that reset state. */
+export function resetGuardSpend() { userSpend.clear(); sessionSpend.clear(); }
+
 export class SpendGuard {
   readonly runId?: string;
   readonly agent?: string;
+  readonly userId?: string;
+  readonly sessionId?: string;
   private readonly policy: GuardPolicy;
   private readonly controller = new AbortController();
   private readonly startedAt = Date.now();
@@ -216,10 +254,12 @@ export class SpendGuard {
   /** Set when the run ends: a check answering late, or the deadline timer, must not stop a finished run. */
   private closed = false;
 
-  constructor(policy: GuardPolicy = {}, scope: { runId?: string; agent?: string } = {}) {
+  constructor(policy: GuardPolicy = {}, scope: { runId?: string; agent?: string; userId?: string; sessionId?: string } = {}) {
     this.policy = policy;
     this.runId = scope.runId;
     this.agent = scope.agent;
+    this.userId = scope.userId || undefined;
+    this.sessionId = scope.sessionId || undefined;
     active.add(this);
     const held = killedEverything ?? (this.agent !== undefined ? killedAgents.get(this.agent) : undefined);
     if (held) this.kill(held);
@@ -316,6 +356,14 @@ export class SpendGuard {
         if (this.costUsd >= p.maxCostUsd || (reserve > 0 && projected > p.maxCostUsd)) this.limit(step, "max_cost_usd", p.maxCostUsd, projected, "The next step could take the run over its cost cap.");
       }
       if (p.maxTokens !== undefined && this.tokens >= p.maxTokens) this.limit(step, "max_tokens", p.maxTokens, this.tokens, "The run has used its token budget.");
+      if (p.maxCostPerUserUsd !== undefined && this.userId !== undefined) {
+        const spent = userSpend.total(this.userId, p.userWindowMs ?? DAY_MS, Date.now());
+        if (spent >= p.maxCostPerUserUsd) this.limit(step, "user_cap", p.maxCostPerUserUsd, spent, "This user has used up their spend allowance.");
+      }
+      if (p.maxCostPerSessionUsd !== undefined && this.sessionId !== undefined) {
+        const spent = sessionSpend.total(this.sessionId, Infinity, Date.now());
+        if (spent >= p.maxCostPerSessionUsd) this.limit(step, "session_cap", p.maxCostPerSessionUsd, spent, "This session has used up its spend allowance.");
+      }
       primitive = "loop_stop";
       this.checkLoop(step);
       this.steps += 1;
@@ -332,6 +380,11 @@ export class SpendGuard {
     const cost = Number.isFinite(result.costUsd) && result.costUsd! > 0 ? result.costUsd! : 0;
     this.reservedUsd = Math.max(0, this.reservedUsd - reserved);
     this.costUsd += cost;
+    if (cost > 0) {
+      const now = Date.now();
+      if (this.userId !== undefined && this.policy.maxCostPerUserUsd !== undefined) userSpend.add(this.userId, cost, this.policy.userWindowMs ?? DAY_MS, now);
+      if (this.sessionId !== undefined && this.policy.maxCostPerSessionUsd !== undefined) sessionSpend.add(this.sessionId, cost, Infinity, now);
+    }
     this.maxStepCost = Math.max(this.maxStepCost, cost);
     this.tokens += (Number(result.inputTokens) || 0) + (Number(result.outputTokens) || 0);
     const error = result.error === undefined ? undefined : errorText(result.error);

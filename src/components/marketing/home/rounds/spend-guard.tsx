@@ -7,12 +7,8 @@ import { ArrowRight } from "lucide-react";
 import { Eyebrow } from "../eyebrow";
 import { Screen } from "../real/window";
 import { useCalm } from "../use-calm";
+import { CAP_STOP, KILL_STOP, LOOP_STOP } from "./spend-guard-data";
 import { AFTER_EYEBROW, AFTER_HEADLINE, BODY, DUR, EASE, H2, H3, LABEL, SECTION, WRAP } from "../ui";
-
-// Every stop line below is what the SDK's Spend Guard printed when these runs were played through it.
-const LOOP_STOP = "Uncoil guard stopped the run (loop_stop): \"search_docs\" already ran 3 times in a row with the same result. [reason repeated_action; limit 3; reached 3; spent $0.0002, 0 tokens, 4 steps]";
-const CAP_STOP = "Uncoil guard stopped the run (cost_cap): The next step could take the run over its cost cap. [reason max_cost_usd; limit $5; reached $5.9; spent $4.72, 570000 tokens, 4 steps]";
-const KILL_STOP = "Uncoil guard stopped the run (kill_switch): Agent \"support-agent\" stopped by kill switch. [reason killed; scope agent]";
 
 const INK_PANEL = "border-2 border-[#090909] bg-[#090909] text-[#eceae3]";
 const LINK = `inline-flex min-h-11 items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`;

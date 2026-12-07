@@ -398,3 +398,46 @@ def test_readme_commands_match_the_cli():
     assert len(commands) >= 7
     assert commands - documented == set()
     assert documented - commands == set()
+
+
+COST_BODY = {
+    "runId": "run 1", "totalUsd": 0.5, "wastedUsd": 0.2, "wastedShare": 0.4, "mostExpensive": None,
+    "steps": [
+        {"spanId": "a", "name": "search", "costUsd": 0.1, "share": 0.2, "repeated": False},
+        {"spanId": "b", "name": "gpt-4o", "costUsd": 0.2, "share": 0.4, "repeated": False},
+        {"spanId": "c", "name": "gpt-4o", "costUsd": 0.2, "share": 0.4, "repeated": True},
+    ],
+}
+
+
+def test_cost_requests_the_run_route_with_the_key_and_an_encoded_id(monkeypatch):
+    import json
+
+    from uncoil import cost
+
+    seen = []
+    monkeypatch.setattr(cost, "_get", lambda url, key, timeout: (seen.append((url, key)), (200, json.dumps(COST_BODY)))[1])
+    assert cost.fetch_cost("run 1", "uncoil_sk_live_eu_xxxxxxxxxxxx", host="https://example.test") == COST_BODY
+    assert seen == [("https://example.test/api/v1/runs/run%201/cost", "uncoil_sk_live_eu_xxxxxxxxxxxx")]
+
+
+def test_cost_says_a_missing_run_is_not_in_this_project(monkeypatch, capsys):
+    from uncoil import cost
+
+    monkeypatch.setattr(cost, "_get", lambda url, key, timeout: (404, '{"error": "Run not found"}'))
+    assert run_module(monkeypatch, "cost", "run_9", "--key", "uncoil_sk_live_xxxxxxxxxxxx") == 1
+    assert "Run run_9 was not found in this project." in capsys.readouterr().out
+
+
+def test_cost_lists_the_costliest_steps_first_and_names_the_waste(monkeypatch, capsys):
+    import json
+
+    from uncoil import cost
+
+    monkeypatch.setattr(cost, "_get", lambda url, key, timeout: (200, json.dumps(COST_BODY)))
+    assert run_module(monkeypatch, "cost", "run 1", "--key", "uncoil_sk_live_xxxxxxxxxxxx") == 0
+    out = capsys.readouterr().out
+    assert "Run run 1 cost $0.50" in out
+    assert out.index("gpt-4o") < out.index("search")
+    assert "gpt-4o (repeat)" in out
+    assert "Wasted on repeated identical calls: $0.20 (40% of the run)" in out

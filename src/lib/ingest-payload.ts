@@ -36,6 +36,7 @@ export type SpanPayload = {
 };
 
 const MAX_ID_LENGTH = 200;
+const MAX_METADATA_KEYS = 100;
 
 function isIsoString(value: string) {
   return !Number.isNaN(Date.parse(value));
@@ -137,5 +138,17 @@ export function validatePayload(body: Record<string, unknown>):
     }
   }
 
-  return { ok: true, payload: body as SpanPayload };
+  // Extra metadata keys are dropped (first keys kept) so an over-cap span is still stored; a marker records the trim.
+  if (body.metadata !== undefined) {
+    const entries = Object.entries(body.metadata as Record<string, unknown>);
+    if (entries.length > MAX_METADATA_KEYS) {
+      body.metadata = {
+        ...Object.fromEntries(entries.slice(0, MAX_METADATA_KEYS)),
+        "uncoil.metadata_truncated": entries.length - MAX_METADATA_KEYS,
+      };
+    }
+  }
+
+  // Run start and end times are compared as text downstream, which only orders instants correctly in one format.
+  return { ok: true, payload: { ...(body as SpanPayload), createdAt: new Date(body.createdAt as string).toISOString() } };
 }

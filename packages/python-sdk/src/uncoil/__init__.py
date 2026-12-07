@@ -404,7 +404,8 @@ def load_uncoil_env(cwd: Optional[str] = None) -> None:
             match = re.match(r"^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$", line)
             if match and not os.environ.get(match.group(1)):
                 value = match.group(2)
-                os.environ[match.group(1)] = value[1:-1] if re.match(r"^([\"']).*\1$", value) else re.sub(r"\s+#.*$", "", value)
+                quoted = re.match(r"^([\"'])(.*?)\1(?:\s+#.*)?$", value)
+                os.environ[match.group(1)] = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", value)
 
 
 def _retry_after_seconds(response: Any, cap: float = 5.0) -> float:

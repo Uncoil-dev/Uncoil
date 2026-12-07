@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { EmptyState } from "./empty/empty-state";
 import { SampleTrace } from "./empty/samples";
 import { FirstTraceSnippet } from "./first-trace-snippet";
@@ -40,6 +41,10 @@ export function FirstTraceEmpty({
         secondary={{ label: "Look at the demo", href: "/demo" }}
       >
         {showSnippet ? <FirstTraceSnippet /> : null}
+        <p className="mt-3 font-mono text-[11px] text-[#8B93A1]">
+          Sent one and still see nothing?{" "}
+          <Link href="/docs/troubleshooting" className="underline underline-offset-4 hover:text-[#E6E9EE]">Check the usual causes</Link>, or run <code>npx @uncoil.dev/sdk doctor</code>.
+        </p>
       </EmptyState>
       {showSampleRuns ? <SampleRuns /> : null}
     </div>

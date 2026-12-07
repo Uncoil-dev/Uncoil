@@ -4,6 +4,7 @@ import {
   type IntegrationOptions,
 } from "./observation";
 export type { IntegrationOptions } from "./observation";
+import { currentTraceContext } from "../index";
 type Value = Record<string, any>; // Provider objects vary across official SDK versions; wrappers retain the caller's generic type.
 const wrapped = new WeakSet<object>();
 const toolBlockSlots = new WeakMap<object, Map<number, number>>();
@@ -185,6 +186,25 @@ function observeResult(result: any, obs: Observation, provider: string): any {
     return observeStream(result, obs, provider);
   return consume(result);
 }
+/** Aborts when either signal aborts; built by hand where AbortSignal.any is missing (Node before 20.3). */
+function anySignal(a: AbortSignal, b: AbortSignal): AbortSignal {
+  if (typeof AbortSignal.any === "function") return AbortSignal.any([a, b]);
+  const controller = new AbortController();
+  for (const s of [a, b]) {
+    if (s.aborted) { controller.abort(s.reason); break; }
+    s.addEventListener("abort", () => controller.abort(s.reason), { once: true });
+  }
+  return controller.signal;
+}
+/** Add the run guard's abort signal to a provider call's request options, so a stopped run cancels the call in flight. */
+export function withGuardSignal(rest: any[]): any[] {
+  const guard = currentTraceContext()?.guard;
+  const [options, ...others] = rest;
+  if (!guard || (options !== undefined && (typeof options !== "object" || options === null))) return rest;
+  const own: AbortSignal | undefined = options?.signal;
+  const signal = own ? anySignal(own, guard.signal) : guard.signal;
+  return [{ ...options, signal }, ...others];
+}
 /** True while a wrapped client is calling the provider, so auto-instrumentation does not record the call twice. */
 let insideWrapped = false;
 export const isInsideWrapped = () => insideWrapped;
@@ -233,13 +253,20 @@ const OPENAI_COMPATIBLE_HOSTS: [string, string][] = [
   ["together.ai", "together"],
   ["together.xyz", "together"],
   ["openrouter.ai", "openrouter"],
+  ["api.fireworks.ai", "fireworks"],
+  ["api.deepseek.com", "deepseek"],
+  ["api.x.ai", "xai"],
+  ["api.perplexity.ai", "perplexity"],
 ];
-/** Name the service an OpenAI client talks to from its base URL, so Groq, Mistral, Together and OpenRouter calls are not recorded as OpenAI. */
+/** Name the service an OpenAI client talks to from its base URL, so Groq, Mistral, Together, OpenRouter, Fireworks, DeepSeek, xAI, Perplexity and local Ollama calls are not recorded as OpenAI. */
 export function providerFromBaseURL(baseURL: unknown): string {
   if (typeof baseURL !== "string") return "openai";
   let host: string;
   try {
-    host = new URL(baseURL).hostname.toLowerCase();
+    const url = new URL(baseURL);
+    host = url.hostname.toLowerCase();
+    // Ollama serves its OpenAI-compatible API on port 11434 of the local machine.
+    if (url.port === "11434" && ["localhost", "127.0.0.1", "[::1]"].includes(host)) return "ollama";
   } catch {
     return "openai";
   }
@@ -280,7 +307,7 @@ function wrap<T extends object>(
               ];
         if (typeof value === "function" && allowed.includes(endpoint))
           return (...args: any[]) =>
-            traced(provider, endpoint, (params) => value.apply(obj, [params, ...args.slice(1)]), args[0], options, true, label);
+            traced(provider, endpoint, (params) => value.apply(obj, [params, ...withGuardSignal(args.slice(1))]), args[0], options, true, label);
         if (
           value &&
           typeof value === "object" &&

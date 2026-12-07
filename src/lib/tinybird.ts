@@ -152,10 +152,12 @@ export async function getEvaluationScoreTimeseries(projectId: string, scoreName:
 
 /**
  * Query spans for a specific run from ClickHouse.
+ * The spans table is a plain MergeTree, so a span the SDK re-sent after a timeout is stored twice;
+ * LIMIT 1 BY keeps one row per span (and per stream chunk) so the trace shows it once.
  */
 export async function getSpansForRun(runId: string, projectId: string) {
   const sql =
-    `SELECT * FROM spans WHERE runId = '${sqlString(runId)}' AND projectId = '${sqlString(projectId)}' ORDER BY createdAt ASC`
+    `SELECT * FROM spans WHERE runId = '${sqlString(runId)}' AND projectId = '${sqlString(projectId)}' ORDER BY createdAt ASC LIMIT 1 BY spanId, streamSequence`
   const res = await analyticsSql(sql);
   if (!res.ok) {
     const body = await res.text();
@@ -445,7 +447,7 @@ function traceListClauses(projectId: string, filters: TraceListFilters) {
   }
   if (filters.query) {
     const value = sqlString(filters.query);
-    where.push(`runId IN (SELECT runId FROM spans WHERE projectId = '${sqlString(projectId)}' AND (positionCaseInsensitive(runId, '${value}') > 0 OR positionCaseInsensitive(traceName, '${value}') > 0 OR positionCaseInsensitive(input, '${value}') > 0 OR positionCaseInsensitive(output, '${value}') > 0))`);
+    where.push(`runId IN (SELECT runId FROM spans WHERE projectId = '${sqlString(projectId)}' AND (positionCaseInsensitive(runId, '${value}') > 0 OR positionCaseInsensitive(traceName, '${value}') > 0 OR positionCaseInsensitive(input, '${value}') > 0 OR positionCaseInsensitive(output, '${value}') > 0 OR positionCaseInsensitive(errorMessage, '${value}') > 0 OR positionCaseInsensitive(stackTrace, '${value}') > 0))`);
   }
   // Error groups and the agent map are computed from steps inside the range, so their filters use the same range.
   const scope = rangeScope(projectId, filters);
@@ -565,6 +567,16 @@ export async function listTraces(projectId: string, filters: TraceListFilters, o
   return { rows: await withExtraColumns(projectId, filters, rows, options), total: Number(totals[0]?.total ?? 0), page, pageSize, sampled: filters.topicSampled === true };
 }
 
+/** One run's trace row, scoped to the project; null when the project has no spans for that run id. */
+export async function getRunSummary(projectId: string, runId: string, options: ListOptions = {}) {
+  const rows = await tinybirdRows<TraceListRow>(
+    `SELECT ${TRACE_AGGREGATE} FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}' GROUP BY runId LIMIT 1`,
+  );
+  if (!rows.length) return null;
+  const range = { fromMs: 0, toMs: Date.now() + 86_400_000 };
+  return (await withExtraColumns(projectId, { ...range }, rows, options))[0] ?? null;
+}
+
 async function withExtraColumns(projectId: string, filters: TraceListFilters, rows: TraceListRow[], options: ListOptions) {
   const extras = (options.extras ?? []).filter((id) => id in EXTRA_COLUMNS);
   const keys = [...new Set((options.meta ?? []).map(metadataKey).filter((key): key is string => key !== null))].slice(0, MAX_META_COLUMNS);
@@ -657,7 +669,7 @@ export async function traceActivity(projectId: string, filters: TraceListFilters
 }
 
 export type TraceStats = {
-  traces: number; errors: number; p50DurationMs: number; p95DurationMs: number;
+  traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; p99DurationMs: number;
   totalCostUsd: number; inputTokens: number; outputTokens: number; runningTraces: number;
 };
 
@@ -666,7 +678,7 @@ export async function traceStats(projectId: string, filters: TraceListFilters): 
   const { where, having } = traceListClauses(projectId, filters);
   const rows = await tinybirdRows<Record<keyof TraceStats, number | string>>(`
     SELECT count() AS traces, countIf(errorCount > 0) AS errors,
-      quantileExactIf(0.5)(durationMs, finished) AS p50DurationMs, quantileExactIf(0.95)(durationMs, finished) AS p95DurationMs, countIf(NOT finished) AS runningTraces,
+      quantileExactIf(0.5)(durationMs, finished) AS p50DurationMs, quantileExactIf(0.95)(durationMs, finished) AS p95DurationMs, quantileExactIf(0.99)(durationMs, finished) AS p99DurationMs, countIf(NOT finished) AS runningTraces,
       sum(totalCostUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
     FROM (SELECT ${LEAN_AGGREGATE}, ${FINISHED_EXPR} AS finished FROM spans WHERE ${where} GROUP BY runId ${having})`);
   const row = rows[0] ?? {};
@@ -675,7 +687,7 @@ export async function traceStats(projectId: string, filters: TraceListFilters): 
     return Number.isFinite(parsed) ? parsed : 0;
   };
   return {
-    traces: value("traces"), runningTraces: value("runningTraces"), errors: value("errors"), p50DurationMs: value("p50DurationMs"), p95DurationMs: value("p95DurationMs"),
+    traces: value("traces"), runningTraces: value("runningTraces"), errors: value("errors"), p50DurationMs: value("p50DurationMs"), p95DurationMs: value("p95DurationMs"), p99DurationMs: value("p99DurationMs"),
     totalCostUsd: value("totalCostUsd"), inputTokens: value("inputTokens"), outputTokens: value("outputTokens"),
   };
 }
@@ -1053,7 +1065,7 @@ export type StepListRow = {
   latencyMs: number; costUsd: number; inputTokens: number; outputTokens: number; errorType: string; errorMessage: string;
   calls: number; errors: number; p50LatencyMs: number; p95LatencyMs: number;
 };
-const STEP_SORT: Record<string, string> = { startedAt: "createdAt", name: "name", type: "type", trace: "traceName", model: "modelId", latency: "latencyMs", cost: "costUsd", tokens: "inputTokens + outputTokens", errors: "errors", calls: "calls", p95: "p95LatencyMs" };
+const STEP_SORT: Record<string, string> = { startedAt: "createdAt", name: "name", type: "type", trace: "traceName", model: "modelId", latency: "latencyMs", cost: "costUsd", tokens: "inputTokens + outputTokens", errors: "errors", errorRate: "errors / greatest(calls, 1)", calls: "calls", p95: "p95LatencyMs" };
 export function validStepSort(value?: string | null) { return value && Object.hasOwn(STEP_SORT, value) ? value : "startedAt"; }
 function stepsWhere(projectId: string, filters: TraceListFilters, excluding?: FacetKey) {
   // Step filters apply to actual steps, not all siblings of a matching trace.
@@ -1130,7 +1142,7 @@ export type CostGroup = { key: string; calls: number; traces: number; costUsd: n
  * Spend for every trace matching the filters: totals, the previous period of the same length, cost per bucket by model,
  * a ranked list per dimension and the most expensive traces. All of it comes from stored steps; nothing is estimated.
  */
-export async function costBreakdown(projectId: string, filters: TraceListFilters) {
+export async function costBreakdown(projectId: string, filters: TraceListFilters, metaKey?: string) {
   const num = (value: unknown) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
   const scopeFor = (range: TraceListFilters) => {
     const { where, having } = traceListClauses(projectId, range);
@@ -1143,8 +1155,9 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
   const bucketSeconds = [3600, 7200, 10800, 21600, 43200, 86400].find((size) => spanSeconds / size <= 120) ?? 86400;
   const dimensions = Object.entries(COST_DIMENSIONS) as Array<[CostDimension, string]>;
 
-  const [totals, perTrace, previous, series, groups, top] = await Promise.all([
-    tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, sum(inputTokens) AS totalInput, sum(outputTokens) AS totalOutput, uniqExact(runId) AS traces, count() AS steps,
+  const meta = metaKey ? metadataKey(metaKey) : null;
+  const [totals, perTrace, previous, series, groups, top, metaRows] = await Promise.all([
+    tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, sum(inputTokens) AS totalInput, sum(outputTokens) AS totalOutput, uniqExact(runId) AS traces, uniqExactIf(runId, ${IS_ERROR}) AS erroredTraces, count() AS steps,
       countIf(modelId != '') AS modelCalls, countIf(modelId != '' AND costUsd = 0 AND inputTokens + outputTokens > 0) AS unpricedCalls FROM spans WHERE ${scope}`),
     tinybirdRows<Record<string, number>>(`SELECT quantileExact(0.5)(cost) AS p50, quantileExact(0.95)(cost) AS p95, max(cost) AS maxCost FROM (SELECT runId, sum(costUsd) AS cost FROM spans WHERE ${scope} GROUP BY runId)`),
     tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, uniqExact(runId) AS traces FROM spans WHERE ${before}`),
@@ -1154,6 +1167,10 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
       SELECT ${column} AS key, count() AS calls, uniqExact(runId) AS traces, sum(costUsd) AS costUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, avg(latencyMs) AS avgLatencyMs
       FROM spans WHERE ${scope} AND ${column} != '' GROUP BY key ORDER BY costUsd DESC, calls DESC, key LIMIT 25)`).join(" UNION ALL ")),
     listTraces(projectId, { ...filters, sort: "cost", direction: "desc", page: 0, pageSize: 10 }),
+    // Each trace takes the first value its steps carry for the key; traces without one land in "(unset)".
+    meta ? tinybirdRows<CostGroup>(`SELECT if(value = '', '(unset)', value) AS key, sum(calls) AS calls, count() AS traces, sum(costUsd) AS costUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, sum(latencySum) / greatest(sum(calls), 1) AS avgLatencyMs FROM (
+      SELECT runId, ${metadataValueSql(meta)} AS value, count() AS calls, sum(costUsd) AS costUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, sum(latencyMs) AS latencySum
+      FROM spans WHERE ${scope} GROUP BY runId) GROUP BY key ORDER BY costUsd DESC, calls DESC, key LIMIT 25`) : Promise.resolve([] as CostGroup[]),
   ]);
 
   const total = totals[0] ?? {};
@@ -1164,7 +1181,7 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
   return {
     range: { from: filters.fromMs, to: filters.toMs },
     totals: {
-      costUsd: num(total.totalCost), inputTokens: num(total.totalInput), outputTokens: num(total.totalOutput), traces: num(total.traces), steps: num(total.steps),
+      costUsd: num(total.totalCost), inputTokens: num(total.totalInput), outputTokens: num(total.totalOutput), traces: num(total.traces), erroredTraces: num(total.erroredTraces), steps: num(total.steps),
       modelCalls: num(total.modelCalls), unpricedCalls: num(total.unpricedCalls),
       p50TraceCostUsd: num(perTrace[0]?.p50), p95TraceCostUsd: num(perTrace[0]?.p95), maxTraceCostUsd: num(perTrace[0]?.maxCost),
     },
@@ -1172,6 +1189,7 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
     bucketSeconds,
     series: series.map((row) => ({ bucket: String(row.bucket), model: String(row.model), costUsd: num(row.costUsd) })),
     groups: ranked,
+    metadata: meta ? { key: meta, rows: metaRows.map((row) => ({ key: String(row.key), calls: num(row.calls), traces: num(row.traces), costUsd: num(row.costUsd), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens), avgLatencyMs: num(row.avgLatencyMs) })) } : null,
     topTraces: top.rows.map((row) => ({
       runId: row.runId, traceName: row.traceName, startedAt: row.startedAt, costUsd: num(row.totalCostUsd), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens),
       durationMs: num(row.durationMs), modelId: row.modelId, errored: num(row.errorCount) > 0,

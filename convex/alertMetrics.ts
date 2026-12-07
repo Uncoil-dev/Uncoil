@@ -1,7 +1,7 @@
 import type { Doc } from "./_generated/dataModel";
 
 export type AlertMetric = Doc<"alertRules">["metric"];
-type Run = Pick<Doc<"agentRuns">, "status" | "totalCostUsd" | "startedAt" | "finishedAt" | "environment">;
+type Run = Pick<Doc<"agentRuns">, "status" | "spanCount" | "totalCostUsd" | "startedAt" | "finishedAt" | "environment">;
 
 const MINUTE = 60_000;
 
@@ -21,6 +21,7 @@ export function metricAt(runs: Run[], metric: AlertMetric, windowMinutes: number
     return latest ? Math.max(0, Math.round((at - latest) / MINUTE)) : windowMinutes;
   }
   const inWindow = times.filter((entry) => entry.t > from).map((entry) => entry.run);
+  if (metric === "max_steps_per_run") return inWindow.reduce((max, run) => (Number.isFinite(run.spanCount) ? Math.max(max, run.spanCount) : max), 0);
   if (metric === "failed_runs") return inWindow.filter((run) => run.status === "failed").length;
   if (metric === "cost_usd") return Math.round(inWindow.reduce((sum, run) => sum + (Number.isFinite(run.totalCostUsd) ? run.totalCostUsd : 0), 0) * 100) / 100;
   const seconds = inWindow.flatMap((run) => {
@@ -33,7 +34,7 @@ export function metricAt(runs: Run[], metric: AlertMetric, windowMinutes: number
 /** `points` evenly spaced values across the last `spanMinutes`, oldest first. */
 export function metricSeries(runs: Run[], metric: AlertMetric, windowMinutes: number, now: number, environment?: string, points = 30, spanMinutes = 24 * 60) {
   return Array.from({ length: points }, (_, index) => {
-    const at = now - ((points - 1 - index) * spanMinutes * MINUTE) / (points - 1);
+    const at = points > 1 ? now - ((points - 1 - index) * spanMinutes * MINUTE) / (points - 1) : now;
     return metricAt(runs, metric, windowMinutes, at, environment);
   });
 }
@@ -44,6 +45,7 @@ export function describeBreach(rule: Pick<Doc<"alertRules">, "name" | "metric" |
     case "failed_runs": return `${rule.name}: ${value} failed ${value === 1 ? "run" : "runs"} in the last ${per} (limit ${rule.threshold}).`;
     case "cost_usd": return `${rule.name}: $${value.toFixed(2)} spent in the last ${per} (limit $${rule.threshold}).`;
     case "slow_p95_seconds": return `${rule.name}: slowest 5% of runs took ${value}s (limit ${rule.threshold}s).`;
+    case "max_steps_per_run": return `${rule.name}: a run took ${value} ${value === 1 ? "step" : "steps"} in the last ${per} (limit ${rule.threshold}).`;
     default: return `${rule.name}: no runs for ${value} ${value === 1 ? "minute" : "minutes"} (limit ${rule.threshold}).`;
   }
 }

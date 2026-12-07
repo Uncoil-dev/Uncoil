@@ -1,12 +1,12 @@
 "use client";
 
-import { useState } from "react";
 import { ChevronRight, CreditCard, Gauge, Globe2, LogOut, ShieldCheck, Sparkles, UserPen } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
+import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { UsageBar } from "@/components/dashboard/usage-bar";
 import { usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
@@ -22,16 +22,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 const MARKETING_ORIGIN = process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev";
-
-/** The person's profile picture, or their initial on yellow when they have none (or it fails to load). */
-function Avatar({ image, name }: { image?: string | null; name: string }) {
-  const [failed, setFailed] = useState(false);
-  if (image && !failed) {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img src={image} alt="" width={28} height={28} referrerPolicy="no-referrer" onError={() => setFailed(true)} className="block size-7 shrink-0 object-cover" />;
-  }
-  return <span className="flex size-7 shrink-0 items-center justify-center bg-[#f4d44d] text-[12px] font-semibold !text-[#090909]">{name.slice(0, 1).toUpperCase()}</span>;
-}
 
 export function SidebarAccountMenu({
   isCollapsed = false,
@@ -73,7 +63,7 @@ export function SidebarAccountMenu({
             isCollapsed ? "mx-auto size-10 justify-center" : "mx-2 h-12 w-[calc(100%-1rem)] gap-3 px-3 text-left",
           )}
         >
-          <Avatar image={synthetic ? null : user?.image} name={name} />
+          <UserAvatar image={synthetic ? null : user?.image} name={name} size={28} className="size-7 text-[12px]" />
           {isCollapsed ? null : (
             <>
               <span className="flex min-w-0 flex-col">

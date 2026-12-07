@@ -83,11 +83,16 @@ const SHARE_PATTERNS: { pattern: RegExp; replacement: string }[] = [
   { pattern: /\bBearer\s+[\w.~+/=-]{6,}/gi, replacement: "Bearer [REDACTED_TOKEN]" },
   {
     pattern:
-      /\b(?:sk-ant-[\w-]{10,}|sk-[\w-]{16,}|uncoil_sk_[\w-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[\w]{20,}|AKIA[0-9A-Z]{16}|xox[bp]-[\w-]{10,})/g,
+      /\b(?:sk-ant-[\w-]{10,}|sk-[\w-]{16,}|uncoil_sk_[\w-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[\w]{20,}|AKIA[0-9A-Z]{16}|xox[bp]-[\w-]{10,}|whsec_[\w]{16,})/g,
     replacement: "[REDACTED_API_KEY]",
   },
   {
     pattern: /([?&](?:[\w-]*(?:token|password|passwd|secret|key|sig|signature)[\w-]*)=)[^&\s"'#]+/gi,
+    replacement: `$1${SECRET_MASK}`,
+  },
+  {
+    // Plain-text "name: value" or "name=value" where the name looks like a credential.
+    pattern: /\b((?:[\w-]*(?:secret|password|passwd|api[_-]?key|auth[_-]?token|access[_-]?token)[\w-]*)\s*[:=]\s*)(?!\[REDACTED)[^\s"',;&]+/gi,
     replacement: `$1${SECRET_MASK}`,
   },
   { pattern: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, replacement: "[REDACTED_IP]" },

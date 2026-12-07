@@ -156,3 +156,15 @@ test("redactForShare leaves harmless text alone and survives odd input", () => {
   assert.doesNotThrow(() => redactForShare(deep));
   assert.doesNotThrow(() => redactForShare(circular));
 });
+
+test("redactForShare masks secrets written as plain text key-value pairs", () => {
+  const cases: [string, string][] = [
+    ["password: hunter2secret", "password: [REDACTED_SECRET]"],
+    ["db password=hunter2secret ok", "db password=[REDACTED_SECRET] ok"],
+    ["curl -H 'X-Api-Key: abcd1234efgh5678'", "curl -H 'X-Api-Key: [REDACTED_SECRET]'"],
+    ["client_secret = abc/def+123", "client_secret = [REDACTED_SECRET]"],
+  ];
+  for (const [input, expected] of cases) assert.equal(redactForShare(input), expected);
+  assert.equal(redactForShare("token count: 120"), "token count: 120");
+  assert.equal(redactForShare("whsec_abcdefghijklmnop12345"), "[REDACTED_API_KEY]");
+});

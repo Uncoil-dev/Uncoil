@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useInView } from "framer-motion";
 import { CAP, STEPS, guardStop } from "../new-sections/guard-run";
 import { useCalm } from "../use-calm";
-import { Fig, Frame, Mark, Section } from "./base";
+import { Fig, Frame, Mark, Section, CAP_SPRITE } from "./base";
 
 const STOP = guardStop(STEPS, CAP)!;
 const CELLS = 40; // one cell is five cents of the $2.00 cap
@@ -37,7 +37,7 @@ export function GuardSection() {
   const lit = Math.round(spent / (CAP / CELLS));
   return (
     <Section
-      id="guard"
+      id="guard" on="ink" layout="split" art={CAP_SPRITE}
       title={<>It stops before it <Mark>overspends.</Mark></>}
       text="A cost cap, a loop stop and a kill switch run inside your own code and check every step first. No proxy in the middle, and the model never gets a vote."
       href="/docs/spend-guard"

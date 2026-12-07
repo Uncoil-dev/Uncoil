@@ -14,7 +14,7 @@ const ROWS = [
 export function PriceSection() {
   return (
     <Section
-      id="price-answer"
+      id="price-answer" on="ink" layout="stack"
       title={<>The answer is not an <Mark>add-on.</Mark></>}
       text={`Most tools put grouping, fixes and pull requests behind a higher plan or bill them by volume. In Uncoil the answer is part of the $${pro.monthly} plan, at one flat price.`}
       href="/pricing"

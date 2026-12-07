@@ -40,7 +40,7 @@ export function GroupsSection() {
   }
   return (
     <Section
-      id="groups"
+      id="groups" on="cream" layout="stack"
       title={<>831 errors. <Mark>Three</Mark> causes.</>}
       text="Ids, emails and numbers are ignored, so hundreds of timeouts land in one row with a count, the release it started in and a fix you can paste."
       href="/demo/project/tracing"

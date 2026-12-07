@@ -20,7 +20,7 @@ export function VolumeSection() {
   const plan = planForSpans(spans);
   return (
     <Section
-      id="volume"
+      id="volume" on="cream" layout="flip"
       title={<>What does it <Mark>cost</Mark> me?</>}
       text="Plans are sized by spans. A span is one recorded step: a model call, a tool call or a retrieval. Say how busy your agent is and see which plan holds it."
       href="/pricing"

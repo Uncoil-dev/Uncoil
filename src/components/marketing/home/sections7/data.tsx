@@ -11,7 +11,7 @@ const STOPS = [
 export function DataSection() {
   return (
     <Section
-      id="data"
+      id="data" on="cream" layout="stack" art={kitSprite("secrets")}
       title={<>Where does my <Mark>data</Mark> go?</>}
       text="Follow one span from your code to storage and back. Queued events pass through a US service, so we do not claim end-to-end EU residency."
       href="/security"

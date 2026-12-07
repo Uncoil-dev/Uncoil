@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Fig, Frame, Mark, Section } from "./base";
+import { Fig, Frame, Mark, Section, kitSprite } from "./base";
 
 /** The four stations from a found cause to a passing run. Each one opens the thing you would see there. */
 const STATIONS = [
@@ -59,7 +59,7 @@ export function FixSection() {
   const [at, setAt] = useState(0);
   return (
     <Section
-      id="fix"
+      id="fix" on="ink" layout="flip" art={kitSprite("loops")}
       title={<>Paste the cause. <Mark>Ship</Mark> the fix.</>}
       text="Each cause arrives with its evidence and a prompt for Claude Code, Cursor or Codex. Your agent makes the change, and you re-run the failing example."
       href="/product/failures"

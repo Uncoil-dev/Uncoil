@@ -77,7 +77,7 @@ const QUESTIONS = [
 export function QuestionTabs() {
   const [i, setI] = useState(0);
   return (
-    <Section id="questions" title={<>Four questions, <Mark>four</Mark> answers.</>} text="These are the four things you ask when an agent misbehaves. Pick one and see what Uncoil shows." href="/demo/project/tracing" link="Try it in the live demo">
+    <Section id="questions" on="ink" layout="flip" title={<>Four questions, <Mark>four</Mark> answers.</>} text="These are the four things you ask when an agent misbehaves. Pick one and see what Uncoil shows." href="/demo/project/tracing" link="Try it in the live demo">
       <div role="tablist" aria-label="Questions" className="mb-6 grid gap-2 sm:grid-cols-2">
         {QUESTIONS.map(([q], n) => (
           <button key={q} role="tab" type="button" aria-selected={n === i} onClick={() => setI(n)} className={`border-2 border-[#eceae3] px-4 py-3 text-left font-sans text-[15px] font-semibold leading-5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#eceae3] ${n === i ? "bg-[#eceae3] text-[#090909]" : "hover:bg-[#eceae3]/10"}`}>{q}</button>
@@ -93,7 +93,7 @@ export function QuestionTabs() {
 export function LiveSection({ live }: { live: LiveFacts | null }) {
   const rows = [["Latest release", live?.release ?? "Not loaded"], ["Shipped", live?.date ?? "Not loaded"], ["GitHub stars", live?.stars != null ? live.stars.toLocaleString("en-US") : "Not loaded"], ["Releases", "A new one every day there is something to ship"]];
   return (
-    <Section id="live" title={<>Shipped <Mark>this</Mark> week.</>} text="The facts below are read from GitHub when the page is built, so nobody has to remember to update them. If GitHub cannot be reached they say so." href="/changelog" link="The changelog">
+    <Section id="live" on="cream" layout="center" title={<>Shipped <Mark>this</Mark> week.</>} text="The facts below are read from GitHub when the page is built, so nobody has to remember to update them. If GitHub cannot be reached they say so." href="/changelog" link="The changelog">
       <Frame title="github.com/Uncoil-dev/Uncoil" meta={live ? "Live" : "Offline"}>
         <dl className="divide-y divide-[#eceae3]/25 font-sans text-[15px]">
           {rows.map(([k, v]) => <div key={k} className="flex justify-between gap-6 py-3"><dt className="text-[#eceae3]/75">{k}</dt><dd className="text-right font-semibold">{v}</dd></div>)}

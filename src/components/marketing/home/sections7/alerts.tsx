@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Fig, Frame, Mark, Section } from "./base";
+import { Fig, Frame, Mark, Section, kitSprite } from "./base";
 import { firedHours } from "./logic";
 
 /** Failed runs in each of the last 24 hours of an example project: a quiet day with one bad evening. */
@@ -15,7 +15,7 @@ export function AlertsSection() {
   const fired = firedHours(HOURS, limit);
   return (
     <Section
-      id="alerts"
+      id="alerts" on="cream" layout="split" art={kitSprite("alerts")}
       title={<>Set a rule that <Mark>fits.</Mark></>}
       text="On Pro, a rule watches failed runs, spend or slow runs and writes to you by email, Slack or Discord. Too tight and it nags. Too loose and a customer tells you first."
       href="/product/reports"

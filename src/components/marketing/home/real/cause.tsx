@@ -16,7 +16,7 @@ const POINTS = [
 /** One real failed run, with its three useful parts numbered and named. */
 export function Cause() {
   return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="cause-title">
+    <section className={`text-[#090909] ${SECTION}`} aria-labelledby="cause-title">
       <div className={WRAP}>
         <Eyebrow n="04" on="cream">Read the cause</Eyebrow>
         <div className={`${AFTER_EYEBROW} grid gap-10 lg:grid-cols-[minmax(0,27rem)_1fr] lg:gap-14`}>

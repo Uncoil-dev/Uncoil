@@ -40,7 +40,7 @@ export function VerifyWipe() {
                 <Image src={SHOTS.groupsBefore.src} alt={SHOTS.groupsBefore.alt} width={SHOTS.groupsBefore.w} height={SHOTS.groupsBefore.h} sizes="(min-width: 1280px) 1280px, 100vw" className="block h-auto w-full" />
               </div>
               <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 w-1.5 -translate-x-1/2 bg-[#f4d44d]" style={{ left: `${at}%` }}>
-                <span className={`absolute bottom-4 left-1/2 -translate-x-1/2 whitespace-nowrap border-2 border-[#090909] bg-[#f4d44d] px-3 py-2 text-black ${LABEL}`}>{RELEASE.after} shipped ⇆</span>
+                <span className={`absolute bottom-4 left-1/2 -translate-x-1/2 whitespace-nowrap bg-[#090909] px-3 py-2 text-[#eceae3] ${LABEL}`}>{RELEASE.after} shipped ⇆</span>
               </div>
               <input type="range" min={0} max={100} value={Math.round(at)} aria-label={`Move the release line: left shows ${RELEASE.before}, right shows ${RELEASE.after}`}
                 onChange={(e) => { setHeld(true); x.stop(); setPos(Number(e.target.value)); }}

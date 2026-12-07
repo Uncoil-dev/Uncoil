@@ -51,7 +51,7 @@ export function VerifyRoll() {
                 <dd className="font-pixel text-[clamp(3.5rem,10vw,9.5rem)] leading-[0.95] tracking-[-0.06em] tabular-nums" aria-label={`${m.label}: ${m.before} before, ${m.after} after`}>
                   <span aria-hidden="true">{[...m.after].map((ch, i) => <Wheel key={i} from={m.before[i] ?? ch} to={ch} go={go} delay={calm ? 0 : r * 0.25 + i * 0.06} />)}</span>
                 </dd>
-                <dd className={`${LABEL} md:pb-4 ${r === 0 ? "bg-[#f4d44d] px-2 py-1" : "text-black/60"}`}>{m.note}</dd>
+                <dd className={`${LABEL} md:pb-4 text-black/60`}>{m.note}</dd>
               </div>
             ))}
           </dl>

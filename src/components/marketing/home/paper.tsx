@@ -39,7 +39,7 @@ const SHAPES: readonly Mark[] = [
  * Other sets of marks on the same ground, so no two sections share a backdrop. `facts` suits a
  * short strip: a fan of lines top left, nested frames bottom right and a band behind the middle.
  */
-const SETS: Record<string, readonly Mark[]> = {
+const SETS = {
   page: SHAPES,
   facts: [
     { kind: "fan", top: "-18%", left: "-3%", w: 380 },
@@ -47,7 +47,13 @@ const SETS: Record<string, readonly Mark[]> = {
     { kind: "frames", top: "52%", left: "84%", w: 300 },
     { kind: "ruler", top: "92%", left: "24%", w: 220 },
   ],
-};
+  costs: [
+    { kind: "steps", top: "70%", left: "-4%", w: 260, flip: true },
+    { kind: "ruler", top: "5%", left: "30%", w: 240 },
+    { kind: "frames", top: "-6%", left: "88%", w: 240 },
+    { kind: "arcs", top: "78%", left: "40%", w: 220 },
+  ],
+} satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";
 const H: Record<Kind, number> = { steps: 100, arcs: 100, band: 40, notch: 130, ruler: 12, fan: 70, frames: 80 };

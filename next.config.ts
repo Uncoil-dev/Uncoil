@@ -30,7 +30,13 @@ const nextConfig: NextConfig = {
   // uploading a new file, so a day of caching plus a week of background refresh is safe.
   async headers() {
     const cache = [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }];
-    return ["/media", "/images", "/logos"].map((dir) => ({ source: `${dir}/:path*`, headers: cache }));
+    const cacheRules = ["/media", "/images", "/logos"].map((dir) => ({ source: `${dir}/:path*`, headers: cache }));
+    // The confirm page approves with one click, so it must not load inside another site's frame.
+    const noFraming = [
+      { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+      { key: "X-Frame-Options", value: "DENY" },
+    ];
+    return [...cacheRules, { source: "/cli/login", headers: noFraming }];
   },
   async redirects() {
     return [

@@ -50,11 +50,11 @@ describe("POST /api/mcp", () => {
     expect(listTraces).not.toHaveBeenCalled();
   });
 
-  it("initializes and lists the three read-only tools", async () => {
+  it("initializes and lists the read-only tools", async () => {
     const init = await (await call({ jsonrpc: "2.0", id: 1, method: "initialize" })).json();
     expect(init.result.serverInfo.name).toBe("uncoil-traces");
     const list = await (await call({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
-    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_runs", "get_run", "find_failed_runs"]);
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_runs", "get_run", "find_failed_runs", "get_span"]);
   });
 
   it("list_runs scopes to the key's project, clamps the limit and redacts errors", async () => {
@@ -82,6 +82,29 @@ describe("POST /api/mcp", () => {
     getRunSummary.mockResolvedValue(null);
     const missing = (await (await tool("get_run", { runId: "nope" })).json()).result;
     expect(missing.isError).toBe(true);
+  });
+
+  it("get_span returns one redacted, trimmed step with its parent chain", async () => {
+    getSpansForRun.mockResolvedValue([
+      { spanId: "root", spanType: "agent", toolName: "planner", latencyMs: 10 },
+      { spanId: "mid", parentSpanId: "root", spanType: "llm", modelId: "gpt", latencyMs: 20 },
+      { spanId: "leaf", parentSpanId: "mid", spanType: "tool", toolName: "search", latencyMs: 30, input: `q sk-abcdefghijklmnopqrstuvwxyz123456 ${"x".repeat(9000)}`, output: "ok", errorType: "Timeout", errorMessage: "slow" },
+    ]);
+    const span = JSON.parse((await (await tool("get_span", { runId: "run_1", spanId: "leaf" })).json()).result.content[0].text);
+    expect(span.parents).toEqual(["planner", "gpt"]);
+    expect(span.truncated).toBe(true);
+    expect(span.input.length).toBeLessThanOrEqual(8192);
+    expect(span.input).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
+    expect(span.output).toBe("ok");
+    expect(span.error.type).toBe("Timeout");
+    expect(getSpansForRun).toHaveBeenCalledWith("run_1", "proj_A");
+  });
+
+  it("get_span reports a missing step or a run outside the project", async () => {
+    getSpansForRun.mockResolvedValue([{ spanId: "a", spanType: "llm" }]);
+    expect((await (await tool("get_span", { runId: "run_1", spanId: "zzz" })).json()).result.isError).toBe(true);
+    getSpansForRun.mockResolvedValue([]);
+    expect((await (await tool("get_span", { runId: "other", spanId: "a" })).json()).result.isError).toBe(true);
   });
 
   it("returns a JSON-RPC error for an unknown tool or method", async () => {

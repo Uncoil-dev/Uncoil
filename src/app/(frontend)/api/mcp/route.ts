@@ -9,6 +9,7 @@ export const runtime = "nodejs";
 const protocolVersion = "2025-03-26";
 const MAX_LIMIT = 20;
 const MAX_TEXT = 300;
+const MAX_PAYLOAD_BYTES = 8192;
 
 type Rpc = { id?: unknown; method?: string; params?: Record<string, unknown> };
 type Rules = string[] | undefined;
@@ -33,9 +34,22 @@ const TOOLS = [
     description: "Find runs that failed in the last 24 hours.",
     inputSchema: { type: "object", properties: { limit: { type: "number", minimum: 1, maximum: MAX_LIMIT } } },
   },
+  {
+    name: "get_span",
+    description: "Get one step of a run: its input and output (each trimmed to 8 KB), tool name, error, timings and the names of its parent steps.",
+    inputSchema: { type: "object", properties: { runId: { type: "string" }, spanId: { type: "string" } }, required: ["runId", "spanId"] },
+  },
 ];
 
 const clip = (value: unknown, rules: Rules) => redactString(String(value ?? ""), rules?.length ? rules : undefined).replace(/\s+/g, " ").slice(0, MAX_TEXT);
+
+/** Redacts first, then trims to a byte budget so a secret cut in half can never slip through. */
+function payload(value: unknown, rules: Rules) {
+  const full = redactString(String(value ?? ""), rules?.length ? rules : undefined);
+  const bytes = Buffer.from(full, "utf8");
+  if (bytes.length <= MAX_PAYLOAD_BYTES) return { text: full, truncated: false };
+  return { text: bytes.subarray(0, MAX_PAYLOAD_BYTES).toString("utf8").replace(/\uFFFD+$/, ""), truncated: true };
+}
 
 function limitArg(value: unknown) {
   const parsed = Math.floor(Number(value));
@@ -72,6 +86,36 @@ async function callTool(projectId: string, rules: Rules, name: string, args: Rec
     }
     return lines.join("\n");
   }
+  if (name === "get_span") {
+    const runId = String(args.runId ?? "");
+    const spanId = String(args.spanId ?? "");
+    if (!runId || runId.length > 200 || !spanId || spanId.length > 200) return null;
+    const spans = await getSpansForRun(runId, projectId);
+    const span = spans.find((item) => item.spanId === spanId);
+    if (!span) return null;
+    const byId = new Map(spans.map((item) => [item.spanId, item]));
+    const parents: string[] = [];
+    for (let id = span.parentSpanId, hops = 0; id && byId.has(id) && hops < 50; hops++) {
+      const parent = byId.get(id)!;
+      parents.unshift(clip(parent.toolName || parent.modelId || parent.spanType, rules));
+      id = parent.parentSpanId;
+    }
+    const input = payload(span.input, rules);
+    const output = payload(span.output, rules);
+    return JSON.stringify({
+      spanId: span.spanId,
+      type: span.spanType,
+      toolName: span.toolName || null,
+      modelId: span.modelId || null,
+      latencyMs: Number(span.latencyMs),
+      createdAt: span.createdAt,
+      parents,
+      error: span.errorMessage || span.errorType ? { type: clip(span.errorType, rules), message: clip(span.errorMessage, rules) } : null,
+      input: input.text,
+      output: output.text,
+      truncated: input.truncated || output.truncated,
+    }, null, 2);
+  }
   return undefined;
 }
 
@@ -95,10 +139,10 @@ export async function POST(request: Request) {
     case "tools/list": return rpc(id, { tools: TOOLS });
     case "tools/call": {
       const name = String(message.params?.name ?? "");
-      if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32601, "Unknown tool. Available tools: list_runs, get_run, find_failed_runs");
+      if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32601, "Unknown tool. Available tools: list_runs, get_run, find_failed_runs, get_span");
       try {
         const output = await callTool(auth.projectId, auth.redactionRules, name, (message.params?.arguments ?? {}) as Record<string, unknown>);
-        return output === null ? text(id, "Run not found.", true) : text(id, String(output));
+        return output === null ? text(id, name === "get_span" ? "Step not found." : "Run not found.", true) : text(id, String(output));
       } catch (error) {
         await reportHandledError("POST /api/mcp", error);
         return text(id, "Run data is temporarily unavailable. Try again in a moment.", true);

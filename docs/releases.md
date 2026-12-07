@@ -65,7 +65,7 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Fixes
 - A run where an attempt fails and a retry in the same run then succeeds now shows as completed instead of failed, so it no longer counts toward the error rate or failed-run counts. The run keeps a count of the errors it recovered from, and spans that arrive out of order cannot undo a later result.
-- Runs that failed a try and then succeeded now carry a small Recovered label in the runs table and the trace header. Hover it to see how many tries failed first.
+- Runs that failed a try and then succeeded now carry a small Recovered label in the runs table and the trace header. Hover it to see how many errors the run recovered from.
 - On the Tracing page the Columns button shows the same count whether its panel is open or closed. Metadata columns now count once you choose them, so the number no longer jumps when the panel finds metadata keys.
 - In the docs, the Next and Previous buttons now follow the sidebar order section by section, and each guide's number shows its place in that order.
 - The Send test button for Slack and Teams alerts now gives up after 10 seconds instead of waiting on a channel that does not answer, and no longer follows redirects.

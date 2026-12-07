@@ -64,14 +64,14 @@ describe("copyWithFlag", () => {
 });
 
 describe("TracePanel recovered label", () => {
-  it("labels a run that completed after a failed try", async () => {
+  it("labels a run that completed after errors with the error count, not a try count", async () => {
     const { getFunctionName } = await import("convex/server");
     useQuery.mockImplementation(((ref: Parameters<typeof getFunctionName>[0]) =>
-      getFunctionName(ref) === "agentRuns:getByRunIdForViewer" ? { status: "completed", errorCount: 1 } : undefined) as never);
+      getFunctionName(ref) === "agentRuns:getByRunIdForViewer" ? { status: "completed", errorCount: 2 } : undefined) as never);
     try {
       const html = panel({});
       expect(html).toContain(">Recovered</span>");
-      expect(html).toContain('title="1 failed try, then succeeded"');
+      expect(html).toContain('title="Recovered after 2 errors"');
     } finally {
       useQuery.mockImplementation(() => undefined);
     }

@@ -184,7 +184,7 @@ test("purge rejects callers without a login or the job secret, and unknown proje
   );
 });
 
-test("the project owner and org members may purge their own project", async () => {
+test("the project owner and org admins may purge, plain org members may not", async () => {
   const { t, projectId } = await setup();
   await addRun(t, projectId, "old", { createdAt: iso(CUTOFF - 1), startedAt: iso(CUTOFF - 1) });
 
@@ -194,10 +194,15 @@ test("the project owner and org members may purge their own project", async () =
   expect(owner.deleted).toBe(1);
 
   await addRun(t, projectId, "old2", { createdAt: iso(CUTOFF - 1), startedAt: iso(CUTOFF - 1) });
-  const member = await t
-    .withIdentity({ subject: "someone", org_id: "org" })
+  await expect(
+    t.withIdentity({ subject: "someone", org_id: "org" }).mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF }),
+  ).rejects.toThrow("Project administrator access required");
+  expect(await count(t, "agentRuns")).toBe(1);
+
+  const admin = await t
+    .withIdentity({ subject: "boss", org_id: "org", org_role: "org:admin" })
     .mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF });
-  expect(member.deleted).toBe(1);
+  expect(admin.deleted).toBe(1);
 });
 
 test("job secret check: exact match only, and nothing is authorized when no secret is configured", () => {

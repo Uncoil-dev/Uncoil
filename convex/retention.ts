@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { canAdminProject } from "./projects";
 
 /** Purges cached Convex records older than the requested cutoff.
  * Tinybird retention should be configured separately at the datasource level;
@@ -35,9 +36,8 @@ export const purgeProjectData = mutation({
     if (!identity && !jobAuthorized) throw new Error("Authentication required");
     const project = await ctx.db.get(projectId);
     if (!project) throw new Error("Project not found");
-    const orgId = identity?.org_id ?? identity?.organization_id ?? null;
-    const isAdmin = Boolean(identity && (project.clerkUserId === identity.subject || Boolean(orgId && project.clerkOrgId === orgId)));
-    if (!jobAuthorized && !isAdmin) throw new Error("Project administrator access required");
+    // Deleting records is an admin action: a plain org member must not be able to purge the project's history.
+    if (!jobAuthorized && !(identity && canAdminProject(project, identity))) throw new Error("Project administrator access required");
 
     // Each table is read oldest-first through an index on its age field and bounded by the cutoff, so a full
     // page of newer records can never hide older ones. Records are still re-checked individually before deletion.

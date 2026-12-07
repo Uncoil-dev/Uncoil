@@ -10,6 +10,7 @@ import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
 import { formatImportSummary, runImport } from "./import";
+import { formatSimulation, runGuardSimulate } from "./guard-simulate";
 
 export const HELP = `Usage: uncoil init [options]
        uncoil login [options]
@@ -18,6 +19,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil status [options]
        uncoil open [runId] [--print]
        uncoil tail [options]
+       uncoil guard simulate [options]
        uncoil import <file> --format gateway-json|usage-csv [options]
        uncoil --version
 
@@ -28,6 +30,7 @@ topics  List what your traces are about: topic names, counts and sample trace id
 status  Show the project, key prefix and host in use, and whether the host accepts the key.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
+guard   Replay your recent runs against a cost cap or step limit: "guard simulate --max-cost 2". Read-only.
 import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
 
 init options:
@@ -56,6 +59,8 @@ topics and tail options:
   --host <url>      Custom host (default: UNCOIL_HOST)
   --json            Print the result as JSON
 
+guard simulate options: --max-cost <usd> and/or --max-steps <n> (at least one), --last <n> runs (default 100, max 500), plus --key, --region, --host and --json.
+
 import options: --format gateway-json or usage-csv (required), --dry-run, plus --key, --region, --host and --json.
 
 status options: --key, --region, --host and --json, as for topics. The full key is never printed.
@@ -71,11 +76,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "tail" | "open" | "import" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "tail" | "open" | "import" | "guard" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "tail" || first === "open" || first === "import") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "tail", "open" or "import".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "tail" || first === "open" || first === "import" || first === "guard") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "tail", "open", "import" or "guard".` };
   return { command: "doctor", args: argv };
 }
 
@@ -98,6 +103,9 @@ async function main(argv: string[]) {
   let runId: string | undefined;
   let format: string | undefined;
   let dryRun = false;
+  let maxCost: number | undefined;
+  let maxSteps: number | undefined;
+  let last: number | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = () => {
@@ -120,6 +128,10 @@ async function main(argv: string[]) {
     else if (arg === "--env-file" && command === "login") options.envFile = value();
     else if (arg === "--print" && command === "open") print = true;
     else if (arg === "--format" && command === "import") format = value();
+    else if (arg === "--max-cost" && command === "guard") { maxCost = Number(value()); if (!Number.isFinite(maxCost) || maxCost < 0) { console.error("--max-cost must be a number of dollars, 0 or more."); return 2; } }
+    else if (arg === "--max-steps" && command === "guard") { maxSteps = Number(value()); if (!Number.isInteger(maxSteps) || maxSteps < 1) { console.error("--max-steps must be a whole number, 1 or more."); return 2; } }
+    else if (arg === "--last" && command === "guard") { last = Number(value()); if (!Number.isInteger(last) || last < 1 || last > 500) { console.error("--last must be a whole number from 1 to 500."); return 2; } }
+    else if (command === "guard" && arg === "simulate" && runId === undefined) runId = arg;
     else if (arg === "--dry-run" && command === "import") dryRun = true;
     else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
@@ -149,6 +161,14 @@ async function main(argv: string[]) {
     return result.ok ? 0 : 1;
   }
   loadUncoilEnv(process.cwd());
+  if (command === "guard") {
+    if (runId !== "simulate") { console.error(`Usage: uncoil guard simulate --max-cost <usd> [--max-steps <n>] [--last <n>]\n\n${HELP}`); return 2; }
+    try {
+      const result = await runGuardSimulate({ ...options, maxCostUsd: maxCost, maxSteps, last });
+      console.log(json ? JSON.stringify(result, null, 2) : formatSimulation(result));
+      return 0;
+    } catch (error) { console.error((error as Error).message); return 1; }
+  }
   if (command === "import") {
     if (!runId || (format !== "gateway-json" && format !== "usage-csv")) { console.error(`Usage: uncoil import <file> --format gateway-json|usage-csv [--dry-run]\n\n${HELP}`); return 2; }
     try {

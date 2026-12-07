@@ -123,3 +123,27 @@ def test_cli_reports_failure_with_exit_code(monkeypatch, capsys):
 
 def test_upsert_env_keeps_line_endings_and_removes_unset():
     assert login.upsert_env("A=1\r\nB=2\r\n", {"A": "9", "B": None, "C": "3"}) == "A=9\r\nC=3\r\n"
+
+
+@pytest.mark.parametrize("header, expected", [("7", 7.0), ("-3", None), ("soon", None)])
+def test_post_reads_retry_after_only_when_it_is_a_non_negative_number(header, expected):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(429)
+            self.send_header("Retry-After", header)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        status, data, retry = login._post(f"http://127.0.0.1:{server.server_port}/x", {})
+    finally:
+        server.shutdown()
+    assert (status, data, retry) == (429, {}, expected)

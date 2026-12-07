@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
-from ._cli import Parser, fail, with_error
+from ._cli import Parser
 from .version import __version__
 
 REGION_HOSTS = {
@@ -199,7 +199,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--json", action="store_true", help="Print the result as JSON")
     args = parser.parse_args(argv)
     result = run_doctor(api_key=args.key, region=args.region, host=args.host, send=not args.no_send)
-    print(json.dumps(with_error(result, "doctor_failed", next((c["message"] for c in result["checks"] if c["status"] == "fail"), None)), indent=2, ensure_ascii=False) if args.json else format_report(result))
+    if args.json and not result["ok"]:
+        result["error"] = {"code": "doctor_failed", "message": next((c["message"] for c in result["checks"] if c["status"] == "fail"), "Check failed.")}
+    print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else format_report(result))
     return 0 if result["ok"] else 1
 
 

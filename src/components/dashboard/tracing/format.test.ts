@@ -28,6 +28,7 @@ import {
   relativeTime,
   stepRowLabel,
   stepKind,
+  toolSchemaEstimate,
   toCsv,
   traceLinkUrl,
   runsToCsv,
@@ -305,6 +306,17 @@ test("detectPersonalData flags emails and Luhn-valid card numbers only", () => {
   assert.deepEqual(detectPersonalData("[REDACTED_EMAIL] and [REDACTED_CARD]"), []);
   assert.deepEqual(detectPersonalData(""), []);
   assert.deepEqual(detectPersonalData(undefined), []);
+});
+
+test("toolSchemaEstimate: counts tools in a step input and estimates tokens at four characters each", () => {
+  const tools = [{ name: "search", description: "x".repeat(60) }, { name: "fetch", description: "y".repeat(60) }];
+  const estimate = toolSchemaEstimate(JSON.stringify({ messages: [], tools }));
+  assert.equal(estimate?.count, 2);
+  assert.equal(estimate?.tokens, Math.ceil(JSON.stringify(tools).length / 4));
+  assert.equal(toolSchemaEstimate(JSON.stringify({ messages: [] })), null);
+  assert.equal(toolSchemaEstimate(JSON.stringify({ tools: [] })), null);
+  assert.equal(toolSchemaEstimate("plain text"), null);
+  assert.equal(toolSchemaEstimate(undefined), null);
 });
 
 test("argKeyDrift flags a tool call whose argument keys differ from that tool's earlier calls", () => {

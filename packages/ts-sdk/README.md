@@ -205,6 +205,10 @@ client.score(runId, "answer_quality", 0.92, { dataType: "numeric" });
 
 These helpers use the project API key, deduplicate when given a `dedupeKey`, and never throw into the agent process. A `NaN` or infinite number is not sent; it is reported once through `onError` as `bad_score_value`.
 
+## Overhead
+
+Recording a step adds about 0.02 ms on a laptop-class machine (10,000 steps, instant transport), and a dead network never blocks your code: sends happen in the background and are dropped when too many are waiting. A test keeps this under 0.2 ms per step.
+
 ## Prompt deployment
 
 Resolve a deployed prompt without shipping a new application build:

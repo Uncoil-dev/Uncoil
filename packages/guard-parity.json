@@ -1,0 +1,77 @@
+{
+  "note": "Shared Spend Guard cases. The TypeScript and Python SDK tests run the same steps and must stop for the same reason at the same step. Policy keys use the TypeScript names; the Python test maps them to snake_case.",
+  "fingerprints": [
+    { "value": "hello world", "hash": "d58b3fa7" },
+    { "value": { "b": 1, "a": [1, null] }, "same_as": "{\"a\":[1,null],\"b\":1}" },
+    { "value": "Order 123456789 at 2026-12-07T09:30:12Z", "same_as": "order 987654321 at 2026-01-01T00:00:00.000Z" }
+  ],
+  "cases": [
+    { "name": "no limit never stops", "policy": {}, "steps": [
+      { "name": "a", "type": "tool", "input": 1, "output": "x" }, { "name": "a", "type": "tool", "input": 2, "output": "y" } ], "stopAt": null },
+    { "name": "cost cap refuses the step that would cross it", "policy": { "maxCostUsd": 1 }, "steps": [
+      { "name": "chat", "type": "llm", "input": "a", "costUsd": 0.4, "output": "1" },
+      { "name": "chat", "type": "llm", "input": "b", "costUsd": 0.3, "output": "2" },
+      { "name": "chat", "type": "llm", "input": "c" } ],
+      "stopAt": 2, "primitive": "cost_cap", "reason": "max_cost_usd", "threshold": 1, "spent": { "tokens": 0, "steps": 2 } },
+    { "name": "cost cap stops once spend reaches it even with no estimate", "policy": { "maxCostUsd": 1 }, "steps": [
+      { "name": "t", "type": "tool", "input": 1, "costUsd": 1, "output": "1" },
+      { "name": "t", "type": "tool", "input": 2 } ],
+      "stopAt": 1, "primitive": "cost_cap", "reason": "max_cost_usd", "threshold": 1 },
+    { "name": "estimate reserves cost up front", "policy": { "maxCostUsd": 1, "estimateCostUsd": 0.6 }, "steps": [
+      { "name": "t", "type": "tool", "input": 1, "costUsd": 0.1, "output": "1" },
+      { "name": "t", "type": "tool", "input": 2, "costUsd": 0.1, "output": "2" } ],
+      "stopAt": null },
+    { "name": "estimate that would cross the cap is refused", "policy": { "maxCostUsd": 1, "estimateCostUsd": 1.5 }, "steps": [
+      { "name": "t", "type": "tool", "input": 1 } ],
+      "stopAt": 0, "primitive": "cost_cap", "reason": "max_cost_usd", "threshold": 1, "observed": 1.5 },
+    { "name": "max steps refuses the step after the limit", "policy": { "maxSteps": 2 }, "steps": [
+      { "name": "a", "type": "tool", "input": 1, "output": "1" }, { "name": "a", "type": "tool", "input": 2, "output": "2" },
+      { "name": "a", "type": "tool", "input": 3 } ],
+      "stopAt": 2, "primitive": "cost_cap", "reason": "max_steps", "threshold": 2, "observed": 3 },
+    { "name": "max tokens stops once the budget is used", "policy": { "maxTokens": 100 }, "steps": [
+      { "name": "chat", "type": "llm", "input": 1, "inputTokens": 80, "outputTokens": 20, "output": "1" },
+      { "name": "chat", "type": "llm", "input": 2 } ],
+      "stopAt": 1, "primitive": "cost_cap", "reason": "max_tokens", "threshold": 100, "observed": 100 },
+    { "name": "same action with the same result stops the loop", "policy": { "loop": { "maxRepeats": 3 } }, "steps": [
+      { "name": "search", "type": "tool", "input": "q", "output": "none" }, { "name": "search", "type": "tool", "input": "q", "output": "none" },
+      { "name": "search", "type": "tool", "input": "q", "output": "none" }, { "name": "search", "type": "tool", "input": "q" } ],
+      "stopAt": 3, "primitive": "loop_stop", "reason": "repeated_action", "threshold": 3, "observed": 3 },
+    { "name": "same action with new results is progress", "policy": { "loop": { "maxRepeats": 3 } }, "steps": [
+      { "name": "poll", "type": "tool", "input": "q", "output": "a" }, { "name": "poll", "type": "tool", "input": "q", "output": "b" },
+      { "name": "poll", "type": "tool", "input": "q", "output": "c" }, { "name": "poll", "type": "tool", "input": "q" } ],
+      "stopAt": null },
+    { "name": "a two step cycle stops", "policy": { "loop": { "maxRepeats": 2 } }, "steps": [
+      { "name": "a", "type": "tool", "input": 1, "output": "x" }, { "name": "b", "type": "tool", "input": 1, "output": "y" },
+      { "name": "a", "type": "tool", "input": 1, "output": "x" }, { "name": "b", "type": "tool", "input": 1, "output": "y" },
+      { "name": "a", "type": "tool", "input": 1 } ],
+      "stopAt": 4, "primitive": "loop_stop", "reason": "action_cycle", "threshold": 2, "observed": 2 },
+    { "name": "the same error again and again stops", "policy": { "loop": { "maxRepeats": 3 } }, "steps": [
+      { "name": "a", "type": "tool", "input": 1, "error": "boom" }, { "name": "b", "type": "tool", "input": 2, "error": "boom" },
+      { "name": "c", "type": "tool", "input": 3, "error": "boom" }, { "name": "d", "type": "tool", "input": 4 } ],
+      "stopAt": 3, "primitive": "loop_stop", "reason": "repeated_error", "threshold": 3 },
+    { "name": "a repeat count below two is raised to two", "policy": { "loop": { "maxRepeats": 1 } }, "steps": [
+      { "name": "s", "type": "tool", "input": 1, "output": "x" }, { "name": "s", "type": "tool", "input": 1, "output": "x" },
+      { "name": "s", "type": "tool", "input": 1 } ],
+      "stopAt": 2, "primitive": "loop_stop", "reason": "repeated_action", "threshold": 2 },
+    { "name": "loop stop off allows repeats", "policy": { "loop": false }, "steps": [
+      { "name": "s", "type": "tool", "input": 1, "output": "x" }, { "name": "s", "type": "tool", "input": 1, "output": "x" },
+      { "name": "s", "type": "tool", "input": 1, "output": "x" }, { "name": "s", "type": "tool", "input": 1 } ],
+      "stopAt": null },
+    { "name": "safe preset stops at its step limit", "policy": "safe", "steps": "repeat:101", "stopAt": 100, "primitive": "cost_cap", "reason": "max_steps", "threshold": 100, "observed": 101 },
+    { "name": "safe preset stops a repeat after three", "policy": "safe", "steps": [
+      { "name": "s", "type": "tool", "input": 1, "output": "x" }, { "name": "s", "type": "tool", "input": 1, "output": "x" },
+      { "name": "s", "type": "tool", "input": 1, "output": "x" }, { "name": "s", "type": "tool", "input": 1 } ],
+      "stopAt": 3, "primitive": "loop_stop", "reason": "repeated_action", "threshold": 3 },
+    { "name": "safe preset stops at five dollars", "policy": "safe", "steps": [
+      { "name": "chat", "type": "llm", "input": 1, "costUsd": 2, "output": "1" },
+      { "name": "chat", "type": "llm", "input": 2, "costUsd": 1.5, "output": "2" },
+      { "name": "chat", "type": "llm", "input": 3 } ],
+      "stopAt": 2, "primitive": "cost_cap", "reason": "max_cost_usd", "threshold": 5 },
+    { "name": "kill switch halts before any step", "policy": { "killed": "stop it" }, "steps": [
+      { "name": "a", "type": "tool", "input": 1 } ],
+      "stopAt": 0, "primitive": "kill_switch", "reason": "killed", "scope": "process" },
+    { "name": "a failing cost estimate fails closed", "policy": { "estimateCostUsd": -1 }, "steps": [
+      { "name": "a", "type": "tool", "input": 1 } ],
+      "stopAt": 0, "primitive": "cost_cap", "reason": "check_failed", "failedClosed": true }
+  ]
+}

@@ -5,8 +5,17 @@ from pathlib import Path
 
 import uncoil
 
+REPO = Path(__file__).resolve().parents[3]
 README = Path(__file__).resolve().parents[1] / "README.md"
-BLOCKS = re.findall(r"```python\n(.*?)```", README.read_text(encoding="utf-8"), re.S)
+FENCE = re.compile(r"```python\n(.*?)```", re.S)
+BLOCKS = FENCE.findall(README.read_text(encoding="utf-8"))
+# Root README and the docs submodule (empty when it is not checked out).
+EXTRA_SOURCES = [REPO / "README.md", *sorted((REPO / "content" / "docs").glob("*.md*"))]
+EXTRA_BLOCKS = [
+    (path.name, block)
+    for path in EXTRA_SOURCES
+    for block in FENCE.findall(path.read_text(encoding="utf-8"))
+]
 
 
 def _trees():
@@ -52,3 +61,21 @@ def test_readme_mentions_every_public_name():
         and not re.search(rf"\b{name}\b", text)
     ]
     assert missing == []
+
+
+def _is_uncoil_import(node):
+    return isinstance(node, ast.ImportFrom) and node.module == "uncoil"
+
+
+def test_from_uncoil_imports_exist_in_every_source():
+    missing = []
+    sources = [("sdk README", block) for block in BLOCKS] + EXTRA_BLOCKS
+    for name, block in sources:
+        try:
+            tree = ast.parse(block)
+        except SyntaxError:
+            continue  # shell or pseudo-code fences are not checked here
+        for node in ast.walk(tree):
+            if _is_uncoil_import(node):
+                missing += [f"{name}: {a.name}" for a in node.names if not hasattr(uncoil, a.name)]
+    assert not missing

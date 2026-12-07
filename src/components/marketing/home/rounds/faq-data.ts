@@ -37,7 +37,7 @@ export const DOUBTS: readonly Doubt[] = [
   },
   {
     id: "data", topic: "Your data", question: "Where does my data go?", figure: "Frankfurt", figureNote: "where traces are stored",
-    answer: "Traces are stored in a database we run in Frankfurt, Germany. Queued span events pass through a service in the US. Emails, card numbers and API keys are removed before anything leaves the EU region, and you can keep message text out entirely.",
+    answer: "Traces are stored in a database we run in Frankfurt, Germany. Emails, card numbers and API keys are masked on the way in, and one setting keeps message text out entirely.",
     code: ["// record timings, tokens and cost, no message text", "new UncoilClient({ captureContent: false });"], codeLabel: "TypeScript SDK", href: "/security", linkLabel: "How data is handled", icon: PIN,
   },
   {

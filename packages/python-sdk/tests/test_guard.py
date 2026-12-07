@@ -388,6 +388,26 @@ class TestRemoteKillSwitch:
             return "done"
         assert remote_run(client, "run-ok", body, True) == "done"
 
+    def test_applies_the_lower_of_the_project_cap_and_its_own_and_keeps_the_last_cap_when_a_check_fails(self):
+        replies = [Reply({"halted": False, "maxCostUsd": 1.0}), Reply({"halted": False, "maxCostUsd": 1.0})]
+        def answer():
+            if replies: return replies.pop(0)
+            raise ConnectionError("down")
+        client = RemoteClient(answer)
+        def body():
+            with uncoil.span("llm", type="llm", client=client) as s:
+                s.set(cost_usd=0.6)
+            with uncoil.span("llm", type="llm", client=client) as s:
+                s.set(cost_usd=0.6)
+            with uncoil.span("never", type="tool", client=client):
+                pass
+        policy = GuardPolicy(max_cost_usd=5, remote_kill_switch={"refresh_ms": 5, "max_stale_ms": 60000})
+        with pytest.raises(GuardStopError) as caught:
+            with uncoil.span("planner", type="agent", client=client, run_id="run-cap", root=True, guard=policy):
+                time.sleep(0.05)  # background checks run, then start failing
+                body()
+        assert (caught.value.receipt["reason"], caught.value.receipt["threshold"]) == ("max_cost_usd", 1.0)
+
     def test_a_remote_check_object_is_accepted_directly(self):
         guard = SpendGuard(GuardPolicy(remote=RemoteKillSwitch(check=lambda: {"halted": True, "scope": "project", "reason": "paused"})))
         guard.start()

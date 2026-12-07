@@ -718,7 +718,9 @@ class UncoilClient:
         body = response.json()
         if not isinstance(body, dict) or not isinstance(body.get("halted"), bool):
             raise UncoilError("kill_switch_failed", "The kill switch answer was not readable.", "Check the host setting.")
-        return {"halted": body["halted"], "scope": body.get("scope"), "reason": body["reason"] if isinstance(body.get("reason"), str) else None}
+        cap = body.get("maxCostUsd")
+        return {"halted": body["halted"], "scope": body.get("scope"), "reason": body["reason"] if isinstance(body.get("reason"), str) else None,
+                "max_cost_usd": cap if isinstance(cap, (int, float)) and not isinstance(cap, bool) else None}
 
     def get_prompt(self, name: str, environment: str = "production", cache_ttl_seconds: float = 60, fallback: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Resolve a deployed prompt, using a short-lived cache and stale/fallback recovery."""

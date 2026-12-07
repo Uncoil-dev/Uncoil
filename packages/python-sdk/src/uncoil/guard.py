@@ -24,7 +24,7 @@ class GuardStep:
 @dataclass
 class RemoteKillSwitch:
     """A kill switch held outside this process, refreshed in the background."""
-    # Asks whether this run is halted: returns {"halted": bool, "scope": ..., "reason": ...}. Raising counts as a failed check.
+    # Asks whether this run is halted: returns {"halted": bool, "scope": ..., "reason": ...}, and may add "max_cost_usd", a project-wide cost cap per run (the run applies the lower of it and its own cap). Raising counts as a failed check.
     check: Callable[[], Dict[str, Any]]
     refresh_ms: float = 2000  # how often to ask
     max_stale_ms: float = 10000  # stop the run when no check has succeeded for this long (fail closed)
@@ -227,6 +227,7 @@ class SpendGuard:
         self._checkpoint: Any = None
         self._receipt: Optional[Dict[str, Any]] = None
         self._remote_ok_at = 0.0
+        self._remote_cap: Optional[float] = None
         self._timer: Optional[threading.Timer] = None
         # Set when the run ends: background checks and the deadline timer must not stop a finished run.
         self._closed = False
@@ -291,6 +292,9 @@ class SpendGuard:
             self._remote_ok_at = _now_ms()
             if self._closed:
                 return
+            cap = answer.get("max_cost_usd") if answer else None
+            # A failed check never reaches this line, so the last cap seen stays in force.
+            self._remote_cap = cap if isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap > 0 else None
             if answer and answer.get("halted"):
                 self.kill(answer.get("reason") or "Stopped by kill switch.", answer.get("scope"))
         except Exception as error:
@@ -338,10 +342,11 @@ class SpendGuard:
                 reserve = p.estimate_cost_usd(step) if p.estimate_cost_usd else self._max_step_cost if step.type == "llm" else 0
                 if isinstance(reserve, bool) or not isinstance(reserve, (int, float)) or not math.isfinite(reserve) or reserve < 0:
                     raise ValueError(f"estimate_cost_usd returned {reserve!r}")
-                if p.max_cost_usd is not None:
+                max_cost = p.max_cost_usd if self._remote_cap is None else min(p.max_cost_usd if p.max_cost_usd is not None else math.inf, self._remote_cap)
+                if max_cost is not None:
                     projected = self._cost + self._reserved + reserve
-                    if self._cost >= p.max_cost_usd or (reserve > 0 and projected > p.max_cost_usd):
-                        self._limit(step, "max_cost_usd", p.max_cost_usd, projected, "The next step could take the run over its cost cap.")
+                    if self._cost >= max_cost or (reserve > 0 and projected > max_cost):
+                        self._limit(step, "max_cost_usd", max_cost, projected, "The next step could take the run over its cost cap.")
                 if p.max_tokens is not None and self._tokens >= p.max_tokens:
                     self._limit(step, "max_tokens", p.max_tokens, self._tokens, "The run has used its token budget.")
                 primitive = "loop_stop"

@@ -97,3 +97,20 @@ describe("traceStorageSentence", () => {
     expect(sentence).not.toMatch(/traces[^.]*Ireland/i);
   });
 });
+
+describe("security page promises", () => {
+  const page = readFileSync(new URL("../app/(frontend)/security/page.tsx", import.meta.url), "utf8");
+  const policy = readFileSync(new URL("../../SECURITY.md", import.meta.url), "utf8");
+
+  it("states the report acknowledgement time and breach notice window written in SECURITY.md", () => {
+    expect(policy).toContain("within 5 working days");
+    expect(page).toContain("acknowledged within 5 working days");
+    expect(policy).toContain("within 72 hours");
+    expect(page).toContain("within 72 hours");
+  });
+
+  it("does not say redaction is unconditional or name cipher versions it cannot show", () => {
+    expect(page).not.toMatch(/TLS 1\.3|AES-256/);
+    expect(page).toContain("on by default");
+  });
+});

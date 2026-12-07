@@ -401,4 +401,6 @@ It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells yo
 
 `uncoil tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 
+`uncoil runs` lists recent runs, newest first: date and time in UTC, status, duration, cost, run id and name, with the first error (trimmed) under a failed run. `--failed` keeps only failed runs, `--since 30m|24h|7d` sets the window (default 24h), `--limit` sets the count (1 to 20, default 20), and `--json` prints the runs as a JSON array. It also accepts `--key`, `--region` and `--host`, and uses `GET /api/v1/runs`.
+
 `uncoil open [run_id]` opens your dashboard in the default browser: the run in the trace viewer when you pass a run id, otherwise the project's runs list. The project comes from `UNCOIL_PROJECT_ID` (read from `.env.local`/`.env` too); without it the dashboard root opens. Use `--print` to print the address instead, and `--region` or `--host` to pick the host.

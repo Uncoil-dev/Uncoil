@@ -69,7 +69,7 @@ export function Money() {
   }, [calm, held]);
 
   return (
-    <section id="money" className="relative isolate scroll-mt-16 px-5 py-10 text-[#090909] md:px-10 md:py-14 lg:py-0" aria-labelledby="money-title">
+    <section id="money" className="relative isolate z-20 scroll-mt-16 px-5 py-10 text-[#090909] md:px-10 md:py-14 lg:py-0" aria-labelledby="money-title">
       {/* On wide screens the dark section above carries on down the right side, behind the answer,
           out to the edge of the screen: the eye follows it from the 2 a.m. story straight into the
           answer, while the questions sit on the paper beside it. Its left edge lines up with the

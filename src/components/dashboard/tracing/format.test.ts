@@ -34,7 +34,9 @@ import {
   traceLinkUrl,
   runsToCsv,
   parseRunStatusFilter,
+  runsPageTotalLabel,
   traceRowLabel,
+  detectPersonalData,
 } from "./format.ts";
 
 test("formatDuration: zero, negative and invalid values collapse to 0 ms", () => {
@@ -310,6 +312,15 @@ test("parseRunStatusFilter accepts run statuses and falls back to all for anythi
   assert.equal(parseRunStatusFilter(null), "all");
 });
 
+test("detectPersonalData flags emails and Luhn-valid card numbers only", () => {
+  assert.deepEqual(detectPersonalData('{"to":"jo@example.com"}'), ["email"]);
+  assert.deepEqual(detectPersonalData("card 4242 4242 4242 4242"), ["card number"]);
+  assert.deepEqual(detectPersonalData("order 1234 5678 9012 3456, run 20240101123456"), []);
+  assert.deepEqual(detectPersonalData("[REDACTED_EMAIL] and [REDACTED_CARD]"), []);
+  assert.deepEqual(detectPersonalData(""), []);
+  assert.deepEqual(detectPersonalData(undefined), []);
+});
+
 test("toolSchemaEstimate: counts tools in a step input and estimates tokens at four characters each", () => {
   const tools = [{ name: "search", description: "x".repeat(60) }, { name: "fetch", description: "y".repeat(60) }];
   const estimate = toolSchemaEstimate(JSON.stringify({ messages: [], tools }));
@@ -448,4 +459,26 @@ test("traceJson: run summary plus spans ordered by start time with payloads pars
   assert.deepEqual(parsed.spans[0].output, { ok: true });
   assert.deepEqual(parsed.spans[1].input, { q: 1 });
   assert.equal(spans[0].spanId, "b");
+});
+
+test("runsPageTotalLabel shows a page total only when no filter beyond status narrows the list", () => {
+  const counts = {
+    all: 1000, running: 0, completed: 995, failed: 5, cancelled: 0,
+    cappedByStatus: { all: false, running: false, completed: false, failed: false, cancelled: false },
+  };
+  assert.equal(runsPageTotalLabel({ counts, status: "all", pageSize: 25, filters: {} }), " of 40");
+  assert.equal(runsPageTotalLabel({ counts, status: "failed", pageSize: 25, filters: { days: "30" } }), " of 1");
+  assert.equal(runsPageTotalLabel({ counts, status: "all", pageSize: 25, filters: { days: "7" } }), "");
+  assert.equal(runsPageTotalLabel({ counts, status: "all", pageSize: 25, filters: { model: "gpt-4o" } }), "");
+  assert.equal(runsPageTotalLabel({ counts, status: "all", pageSize: 25, filters: { q: "run_1", minCost: " " } }), "");
+  assert.equal(runsPageTotalLabel({ counts: null, status: "all", pageSize: 25, filters: {} }), "");
+});
+
+test("runsPageTotalLabel marks a capped total only for the status being shown", () => {
+  const counts = {
+    all: 5000, running: 0, completed: 5000, failed: 12, cancelled: 0,
+    cappedByStatus: { all: true, running: false, completed: true, failed: false, cancelled: false },
+  };
+  assert.equal(runsPageTotalLabel({ counts, status: "all", pageSize: 50, filters: {} }), " of 100+");
+  assert.equal(runsPageTotalLabel({ counts, status: "failed", pageSize: 10, filters: {} }), " of 2");
 });

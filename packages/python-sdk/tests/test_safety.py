@@ -1,4 +1,5 @@
 import asyncio
+import os
 import threading
 import tracemalloc
 import pytest
@@ -50,6 +51,23 @@ def test_key_is_read_from_env_files(monkeypatch, tmp_path):
     (tmp_path / ".env.local").write_text(f'export UNCOIL_API_KEY="{FILE_KEY}"\n')
     monkeypatch.setenv("UNCOIL_API_KEY", "")
     assert UncoilClient(on_error=seen.append).api_key == FILE_KEY
+
+
+def test_quoted_env_file_values_drop_trailing_comments(monkeypatch, tmp_path):
+    lines = {
+        "UNCOIL_API_KEY": f'"{FILE_KEY}" # prod',
+        "UNCOIL_HOST": "'https://eu.uncoil.dev' # region",
+        "UNCOIL_PROJECT": "demo # comment",
+        "UNCOIL_NAME": '"a # b"',
+    }
+    for name in lines:
+        monkeypatch.setenv(name, "")  # empty counts as unset; restored after the test
+    (tmp_path / ".env").write_text("".join(f"{k}={v}\n" for k, v in lines.items()))
+    uncoil.load_uncoil_env(str(tmp_path))
+    assert os.environ["UNCOIL_API_KEY"] == FILE_KEY
+    assert os.environ["UNCOIL_HOST"] == "https://eu.uncoil.dev"
+    assert os.environ["UNCOIL_PROJECT"] == "demo"
+    assert os.environ["UNCOIL_NAME"] == "a # b"
 
 
 def test_environment_key_wins_over_env_files(monkeypatch, tmp_path):
@@ -269,6 +287,13 @@ def test_masking_is_on_by_default():
     client = Recorder()
     client.ingest(spanType="llm_call", runId="r", input="bob@example.com paid with 4242 4242 4242 4242")
     assert client.sent[0]["input"] == "[redacted] paid with [redacted]"
+
+
+def test_card_masking_keeps_the_space_after_the_number():
+    redact = build_redactor()
+    assert redact("card 4111 1111 1111 1111 expires") == "card [redacted] expires"
+    assert redact("card 4111-1111-1111-1111 - ok") == "card [redacted] - ok"
+    assert redact("card 4111 1111 1111 1111") == "card [redacted]"
 
 
 def test_long_numbers_that_are_not_cards_are_kept():

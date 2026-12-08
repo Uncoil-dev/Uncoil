@@ -14,6 +14,7 @@ import { Hero } from "./hero";
 import { PaperGround } from "./paper";
 import { Night } from "./rounds/broke-wild";
 import { CostsNight } from "./rounds/costs-night";
+import { ErrorGroups } from "./rounds/error-groups";
 import { ProofStrip } from "./rounds/proof-strip";
 import { Security } from "./rounds/security";
 import { CasePicker } from "./case-picker";
@@ -67,6 +68,9 @@ export function HomePage() {
         <Fix />
         <PaperGround marks="costs">
           <CostsNight />
+        </PaperGround>
+        <PaperGround marks="errors">
+          <ErrorGroups />
         </PaperGround>
         <AfterSignup />
         <Inventory />

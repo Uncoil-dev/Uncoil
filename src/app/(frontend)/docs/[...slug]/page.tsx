@@ -35,7 +35,7 @@ export default async function DocsArticlePage({ params }: { params: Promise<{ sl
 
   const structuredData = [
     breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Docs", path: "/docs" }, { name: doc.title, path: `/docs/${doc.slug}` }]),
-    articleJsonLd({ headline: doc.title, description: doc.description, path: `/docs/${doc.slug}` }),
+    articleJsonLd({ headline: doc.title, description: doc.description, path: `/docs/${doc.slug}`, type: "TechArticle", dateModified: doc.lastUpdated }),
   ];
 
   return (

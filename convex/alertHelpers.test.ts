@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { budgetSlackPayload, runAlertSlackPayload, runAlertTeamsPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
-import { describeBreach, metricAt, metricSeries } from "./alertMetrics.ts";
+import { describeBreach, metricAt, metricSeries, topRunsAt } from "./alertMetrics.ts";
 
 type Run = Parameters<typeof metricAt>[0][number];
 
@@ -77,6 +77,42 @@ test("a failed-run Slack message from a long agent error stays within one sectio
   assert.match(text.split("\n")[1], /^(&lt;&amp;)+(&lt;)?…$/);
 });
 
+const spikeRuns = [
+  { runId: "run_<a>|b", costUsd: 4.5, status: "failed", url: "https://www.uncoil.dev/dashboard/proj_1/runs/run_%3Ca%3E%7Cb" },
+  { runId: "run_2", costUsd: 0.25, status: "completed", url: "https://www.uncoil.dev/dashboard/proj_1/runs/run_2" },
+];
+
+test("alert payloads list the runs behind a spike with links to their traces", () => {
+  assert.deepEqual(webhookPayload({ ...info, runs: spikeRuns }).runs, spikeRuns);
+  const text = (slackPayload({ ...info, runs: spikeRuns }).blocks[0] as { text: { text: string } }).text.text;
+  assert.match(text, /\nRuns behind it:\n• <https:\/\/www\.uncoil\.dev\/dashboard\/proj_1\/runs\/run_%3Ca%3E%7Cb\|run_&lt;a&gt;b> · \$4\.50 · failed\n• <https:\/\/www\.uncoil\.dev\/dashboard\/proj_1\/runs\/run_2\|run_2> · \$0\.25 · completed$/);
+});
+
+test("the run list survives a long alert message within Slack's limit", () => {
+  const text = (slackPayload({ ...info, message: "x".repeat(5000), runs: spikeRuns }).blocks[0] as { text: { text: string } }).text.text;
+  assert.ok(text.length <= 3000);
+  assert.match(text, /…\nRuns behind it:\n/);
+});
+
+test("topRunsAt picks up to three runs in the window that explain the metric", () => {
+  const runs = [
+    run({ runId: "cheap", totalCostUsd: 0.1 }),
+    run({ runId: "old", totalCostUsd: 99, status: "failed", spanCount: 99, startedAt: minutesAgo(120) }),
+    run({ runId: "big", totalCostUsd: 3, spanCount: 40 }),
+    run({ runId: "fail1", status: "failed", totalCostUsd: 1, spanCount: 2, startedAt: minutesAgo(5) }),
+    run({ runId: "fail2", status: "failed", totalCostUsd: 0.5, startedAt: minutesAgo(2) }),
+    run({ runId: "free", totalCostUsd: 0, spanCount: 12 }),
+    run({ runId: "staging", totalCostUsd: 50, environment: "staging" }),
+  ];
+  const ids = (metric: Parameters<typeof topRunsAt>[1], env?: string) => topRunsAt(runs, metric, 60, AT, env).map((r) => r.runId);
+  assert.deepEqual(ids("cost_usd"), ["staging", "big", "fail1"]);
+  assert.deepEqual(ids("cost_usd", "production"), ["big", "fail1", "fail2"]);
+  assert.deepEqual(ids("failed_runs"), ["fail2", "fail1"]);
+  assert.deepEqual(ids("max_steps_per_run"), ["big", "free", "fail1"]);
+  assert.deepEqual(ids("slow_p95_seconds"), []);
+  assert.deepEqual(topRunsAt(runs, "cost_usd", 60, AT, "production")[0], { runId: "big", costUsd: 3, status: "completed" });
+});
+
 test("slackPayload throws on an unknown event", () => {
   assert.throws(() => slackPayload({ ...info, event: "alert.unknown" as never }));
 });
@@ -91,6 +127,7 @@ test("webhookPayload maps fields and defaults missing ones to null", () => {
     projectId: "proj_1",
     dashboardUrl: info.dashboardUrl,
     firedAt: info.at,
+    runs: [],
   });
   const bare = webhookPayload(info);
   assert.equal(bare.rule.id, null);

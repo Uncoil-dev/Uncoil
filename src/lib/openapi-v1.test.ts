@@ -99,7 +99,7 @@ describe("OpenAPI v1 examples", () => {
       expect(validate(media.example, media.schema, label), label).toEqual([]);
       checked++;
     }
-    expect(checked).toBe(5);
+    expect(checked).toBe(6);
   });
 
   it("rejects an example that breaks its schema", () => {

@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, stripSpanContent } from "./privacy";
+import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
@@ -7,7 +7,7 @@ import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./st
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
-export { GuardStopError, SAFE_GUARD, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
+export { GuardStopError, SAFE_GUARD, resetGuardSpend, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
 
 export interface UncoilConfig {
   apiKey?: string;
@@ -279,8 +279,9 @@ function capMetadata(metadata: Record<string, unknown>): Record<string, unknown>
   return capped;
 }
 
+/** Email lengths are capped at the address limits (64 local, 255 domain) so a long run of address characters cannot make the match quadratic. */
 const PII_PATTERNS: RegExp[] = [
-  /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
+  /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g,
   /(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b/g,
 ];
 
@@ -346,6 +347,9 @@ function createId() {
 const REQUEST_TIMEOUT_MS = 10_000;
 /** Most spans one client keeps in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
 export const MAX_IN_FLIGHT_SPANS = 1_000;
+/** Most tags, and longest tag, the ingest route accepts on one span. */
+const MAX_TAGS = 20;
+const MAX_TAG_LENGTH = 64;
 
 /** Delay before the single ingest retry: Retry-After as seconds or an HTTP date, defaulting to 1s and capped at 5s. */
 function retryAfterMs(header: string | null): number {
@@ -526,6 +530,13 @@ export class UncoilClient {
     if (this.debug) console.debug(`Uncoil debug: ${message}`);
   }
 
+  /** Ingest rejects a span with more than 20 tags or a tag over 64 characters, so trim them here and say so once. */
+  private limitTags(tags: string[] | undefined) {
+    if (!Array.isArray(tags) || (tags.length <= MAX_TAGS && tags.every((tag) => typeof tag !== "string" || tag.length <= MAX_TAG_LENGTH))) return tags;
+    this.report(new UncoilError("bad_tags", `Some tags were over Uncoil's limits (${MAX_TAGS} tags of up to ${MAX_TAG_LENGTH} characters), so only the first ${MAX_TAGS} are sent and longer ones are cut.`, "Use fewer, shorter tags; put longer values in metadata instead."));
+    return tags.slice(0, MAX_TAGS).map((tag) => (typeof tag === "string" ? tag.slice(0, MAX_TAG_LENGTH) : tag));
+  }
+
   /** Tell the app about a problem once per kind: through `onError` if given, otherwise as a console warning. */
   report(error: UncoilError) {
     if (this.warned.has(error.code)) return;
@@ -619,7 +630,7 @@ export class UncoilClient {
       deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,
       sessionId: data.sessionId ?? this.sessionId,
       endUserId: data.endUserId ?? this.endUserId,
-      tags: data.tags ?? this.tags,
+      tags: this.limitTags(data.tags ?? this.tags),
     };
     const span = this.captureContent ? built : stripSpanContent(built);
 
@@ -708,6 +719,9 @@ export class UncoilClient {
     this.report(new UncoilError("missing_project_id", "Feedback and scores were not sent because no project id is set.", "Pass { projectId } to the client or set the UNCOIL_PROJECT_ID environment variable. You can copy the project id from your project settings."));
     return false;
   }
+
+  /** The end user and session ids this client stamps on spans; Spend Guard per-user and per-session caps are keyed by them. */
+  identity() { return { userId: this.endUserId, sessionId: this.sessionId }; }
 
   /** Attach end-user feedback to a trace or span. The request is fire-and-forget like span ingestion. */
   feedback(traceId: string, value: boolean | number | string, options: FeedbackOptions = {}) {
@@ -1052,7 +1066,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
-      metadata: options.root ? { ...step.metadata, stepType: step.type } : step.metadata,
+      metadata: withErrorCode(options.root ? { ...step.metadata, stepType: step.type } : step.metadata, failed ? error : undefined),
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
@@ -1127,7 +1141,7 @@ function startGuard(policy: GuardPolicy, runId: string, agent: string, rootSpanI
       if (receipt.dryRun) console.warn(`Uncoil Spend Guard dry run: would have stopped "${agent}" (${receipt.reason}). ${describeStop(receipt)}`);
       policy.onStop?.(receipt);
     },
-  }, { runId, agent });
+  }, { runId, agent, ...client.identity() });
 }
 
 // The innermost step that threw tags the error with its name, so the run's root can say where it failed.

@@ -89,6 +89,19 @@ describe("a run's status follows its last terminal span", () => {
     expect(await run()).toMatchObject({ status: "failed", errorCount: 1, finishedAt: "2026-01-01T00:00:05.000Z" });
   });
 
+  test("a run's own end, stamped with its start time, settles the run over errors inside it", async () => {
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) =>
+      ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }),
+    );
+    const send = (spanType: string, createdAt: string, latencyMs: number) =>
+      t.mutation(api.agentRuns.upsertRunFromSpan, { runId: "r1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${createdAt}`, createdAt, latencyMs });
+    // The SDKs send a step's start time as createdAt and send the run's root last, when it ends.
+    await send("error", "2026-01-01T00:00:03.000Z", 1000);
+    await send("run_end", "2026-01-01T00:00:00.000Z", 10_000);
+    expect(await t.run((ctx) => ctx.db.query("agentRuns").first())).toMatchObject({ status: "completed", errorCount: 1, finishedAt: "2026-01-01T00:00:10.000Z" });
+  });
+
   test("a delivered-again error span is counted once", async () => {
     const { send, run } = await setup();
     await send("error", 1);

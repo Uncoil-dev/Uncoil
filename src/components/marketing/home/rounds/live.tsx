@@ -103,7 +103,7 @@ export function Live() {
 
   return (
     <section id="live" className="relative scroll-mt-16 bg-[#090909] px-5 py-10 text-[#eceae3] md:px-10 md:py-14" aria-labelledby="live-title">
-      <DarkField />
+      <DarkField edges="bottom" />
       <div className="relative mx-auto w-full max-w-[1280px]">
         <div className="grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end">
           <h2 id="live-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em] text-balance">

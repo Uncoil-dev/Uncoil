@@ -41,7 +41,7 @@ export function Fix() {
   const c = useCase();
   const ref = useRef<HTMLDivElement>(null);
   const calm = useCalm();
-  const { scrollYProgress } = useScroll({ target: ref, offset: ["start 0.75", "center 0.4"] });
+  const { scrollYProgress } = useScroll({ target: ref, offset: ["start 0.85", "center 0.48"] });
   const scrolled = useTransform(scrollYProgress, (p) => segment(p, 0.25, 0.95));
   const done = useMotionValue(1);
   const [passed, setPassed] = useState(false);

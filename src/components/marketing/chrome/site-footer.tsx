@@ -56,9 +56,9 @@ export function SiteFooter() {
           ))}
         </nav>
       </div>
-      <TrailScene robot={false} flagAt={0.9} className="mt-10 h-[168px] md:h-[204px]" />
-      <div className="mx-auto w-full max-w-[1000px] px-5 pt-2 md:px-10">
-        <LogoForm />
+      <TrailScene robot={false} flagAt={0.9} className="mt-6 h-[120px] md:h-[150px]" />
+      <div className="mx-auto w-full max-w-[1000px] px-5 pb-6 pt-2 md:px-10">
+        <LogoForm className="-my-6 md:-my-12" />
       </div>
       <div className={WRAP}>
         <div className={`flex flex-col gap-4 border-t border-[#eceae3]/15 py-6 text-[#eceae3]/55 md:flex-row md:items-center md:justify-between ${LABEL}`}>

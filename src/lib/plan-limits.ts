@@ -14,6 +14,22 @@ export function enforcedSpanLimit(tier: string | undefined): number | null {
   return null;
 }
 
+/**
+ * People a workspace may hold, counting open invitations, taken from the best plan among its projects.
+ * A workspace with no paid project gets the Free limit; Enterprise is never limited.
+ */
+export function memberLimit(tiers: readonly (string | undefined)[]): number | null {
+  if (tiers.includes("enterprise")) return null;
+  const best: PlanId = tiers.includes("team") ? "team" : tiers.includes("pro") ? "pro" : "free";
+  return Number(planById(best).members);
+}
+
+/** The refusal shown when an invitation would go past the plan's member limit, or null when there is room. */
+export function memberLimitMessage(limit: number | null, seatsUsed: number): string | null {
+  if (limit === null || seatsUsed < limit) return null;
+  return `Your plan allows ${limit} member${limit === 1 ? "" : "s"}. Upgrade to invite more people.`;
+}
+
 export type UsageLevel = "ok" | "warn" | "over" | "blocked";
 
 /** Where a project stands against its plan: ok under 80%, warn from 80%, over the included spans, blocked once new data is refused. */

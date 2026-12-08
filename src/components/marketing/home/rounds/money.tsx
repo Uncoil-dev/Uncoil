@@ -97,7 +97,14 @@ export function Money() {
                   {/* Only the open question shows its answer, so the list stays short. */}
                   <span className={`grid transition-[grid-template-rows] duration-300 ${on === i ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
                     <span className="overflow-hidden">
-                      <span className="mt-2 block max-w-[42ch] text-[16px] leading-7 text-black/70">{x.a}</span>
+                      {/* All answers share one cell, so whichever is open takes the room of the longest. */}
+                      <span className="mt-2 grid max-w-[42ch] text-[16px] leading-7 text-black/70">
+                        {QUESTIONS.map((y) => (
+                          <span key={y.tag} aria-hidden={y.tag !== x.tag} className={`[grid-area:1/1] ${y.tag === x.tag ? "" : "invisible"}`}>
+                            {y.a}
+                          </span>
+                        ))}
+                      </span>
                     </span>
                   </span>
                 </button>
@@ -115,8 +122,14 @@ export function Money() {
 
           <div className="relative flex items-center bg-[#090909] px-5 py-10 md:px-10 md:py-12">
             <span aria-hidden="true" className="absolute inset-0" style={DOTS} />
-            <div aria-live="polite" className="relative w-full">
-              {VIEWS[on]}
+            {/* Every answer sits in the same cell, only the open one shown, so the block keeps the
+                height of the tallest and the page below never moves as the questions step on. */}
+            <div aria-live="polite" className="relative grid w-full">
+              {VIEWS.map((v, i) => (
+                <div key={i} aria-hidden={i !== on} className={`[grid-area:1/1] self-center ${i === on ? "" : "invisible"}`}>
+                  {v}
+                </div>
+              ))}
             </div>
           </div>
         </div>

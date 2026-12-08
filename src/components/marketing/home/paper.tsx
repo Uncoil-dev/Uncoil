@@ -53,6 +53,11 @@ const SETS = {
     { kind: "frames", top: "-6%", left: "88%", w: 240 },
     { kind: "arcs", top: "78%", left: "40%", w: 220 },
   ],
+  trace: [
+    { kind: "arcs", top: "30%", left: "-8%", w: 320 },
+    { kind: "steps", top: "4%", left: "84%", w: 220 },
+    { kind: "ruler", top: "93%", left: "62%", w: 200 },
+  ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },

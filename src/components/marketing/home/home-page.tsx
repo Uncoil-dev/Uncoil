@@ -12,13 +12,13 @@ import { Fix } from "./fix";
 import { FounderNote } from "./founder";
 import { Hero } from "./hero";
 import { PaperGround } from "./paper";
+import { Night } from "./rounds/broke-wild";
 import { CostsNight } from "./rounds/costs-night";
 import { ProofStrip } from "./rounds/proof-strip";
 import { Security } from "./rounds/security";
 import { CasePicker } from "./case-picker";
 import { Inventory } from "./inventory";
 import { Price } from "./price";
-import { Product } from "./product";
 import { Setup } from "./setup";
 import { Tools } from "./tools";
 import { Where } from "./where";
@@ -60,7 +60,9 @@ export function HomePage() {
           <CasePicker />
         </div>
         <Where />
-        <Product />
+        <PaperGround marks="trace">
+          <Night />
+        </PaperGround>
         <Dawn />
         <Fix />
         <PaperGround marks="costs">

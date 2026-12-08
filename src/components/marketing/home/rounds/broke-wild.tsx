@@ -60,7 +60,7 @@ const SPOTS = [
 ];
 
 /** 1 · Night panel: one big dark panel holds the heading; the trace hangs out of its bottom edge. */
-function Night() {
+export function Night() {
   const [on, setOn] = useState(0);
   const [held, setHeld] = useState(false);
   const calm = useCalm();
@@ -74,7 +74,8 @@ function Night() {
 
   const spot = SPOTS[on];
   return (
-    <section className="px-5 py-24 md:px-10 md:py-32">
+    <section id="trace" className="relative scroll-mt-16 px-5 py-24 md:px-10 md:py-32">
+      <span id="logs" aria-hidden="true" className="absolute top-0 scroll-mt-16" />
       <div className="relative mx-auto w-full max-w-[1360px] bg-[#090909] px-6 pt-16 text-[#eceae3] md:px-16 md:pt-24">
         <span aria-hidden="true" className="absolute inset-0" style={DASHES} />
         <Corners />
@@ -85,7 +86,7 @@ function Night() {
             <Demo on="ink" className="mt-6" />
           </div>
         </div>
-        <motion.div {...rise(0.1)} className="relative mt-14 translate-y-16 shadow-[10px_10px_0_0_#f4d44d] md:mt-20">
+        <motion.div {...rise(0.1)} data-board className="relative mt-14 translate-y-16 shadow-[10px_10px_0_0_#f4d44d] md:mt-20">
           <div className="relative overflow-hidden border border-[#eceae3]/25">
             <Image src={SRC} alt={ALT} width={2000} height={958} sizes="(min-width: 1360px) 1230px, 100vw" className="block h-auto w-full" />
             <motion.span

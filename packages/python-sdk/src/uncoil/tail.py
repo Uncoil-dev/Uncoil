@@ -1,13 +1,12 @@
 """`uncoil tail`: prints recent runs, then each new run as it arrives."""
 
-import argparse
 import json
 import os
 import re
-import sys
 import time
 from typing import Any, Dict, List, Optional
 
+from ._cli import Parser, fail, with_error
 from .doctor import REGION_HOSTS, _key_region
 from .topics import _get
 
@@ -62,7 +61,7 @@ def run_tail(api_key: Optional[str] = None, region: Optional[str] = None, host: 
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="uncoil tail", description="Prints runs from the last hour, then each new run as it arrives. Ctrl+C stops.")
+    parser = Parser(argv=argv, prog="uncoil tail", description="Prints runs from the last hour, then each new run as it arrives. Ctrl+C stops.")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: UNCOIL_REGION, else from the key)")
     parser.add_argument("--host", help="Custom host (default: UNCOIL_HOST)")
@@ -73,6 +72,5 @@ def main(argv: Optional[List[str]] = None) -> int:
     except KeyboardInterrupt:
         return 0
     except RuntimeError as error:
-        print(str(error), file=sys.stderr)
-        return 1
+        return fail(args.json, "tail_failed", str(error))
     return 0

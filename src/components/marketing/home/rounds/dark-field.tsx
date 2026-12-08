@@ -26,7 +26,7 @@ export function bandCells(at: "top" | "bottom", seed: number) {
 }
 
 /** One band of squares, drawn at a fixed pixel size so the squares stay square. */
-function Band({ at, seed }: { at: "top" | "bottom"; seed: number }) {
+export function Band({ at, seed }: { at: "top" | "bottom"; seed: number }) {
   const cells = bandCells(at, seed);
   const w = BAND_COLS * CELL, h = BAND_ROWS * CELL;
   return (

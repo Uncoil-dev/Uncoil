@@ -2,7 +2,6 @@
 
 Checks the API key, region and network, then sends one test trace.
 """
-import argparse
 import json
 import os
 import re
@@ -12,6 +11,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
+from ._cli import Parser
 from .version import __version__
 
 REGION_HOSTS = {
@@ -193,7 +193,7 @@ def format_report(result: Dict[str, Any]) -> str:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="uncoil-doctor", description="Checks your API key, region and network, then sends one test trace.")
+    parser = Parser(argv=argv, prog="uncoil-doctor", description="Checks your API key, region and network, then sends one test trace.")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: UNCOIL_REGION, else from the key)")
     parser.add_argument("--host", help="Custom host (default: UNCOIL_HOST)")
@@ -201,6 +201,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--json", action="store_true", help="Print the result as JSON")
     args = parser.parse_args(argv)
     result = run_doctor(api_key=args.key, region=args.region, host=args.host, send=not args.no_send)
+    if args.json and not result["ok"]:
+        result["error"] = {"code": "doctor_failed", "message": next((c["message"] for c in result["checks"] if c["status"] == "fail"), "Check failed.")}
     print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else format_report(result))
     return 0 if result["ok"] else 1
 

@@ -147,3 +147,38 @@ def test_post_reads_retry_after_only_when_it_is_a_non_negative_number(header, ex
     finally:
         server.shutdown()
     assert (status, data, retry) == (429, {}, expected)
+
+
+def test_gitignore_cover_matches_exact_and_broad_env_patterns_only():
+    covers = login._gitignore_covers
+    assert covers("node_modules\n/.env\n", ".env")
+    assert covers("# secrets\n.env*\n", ".env.local")
+    assert covers("*.local\n", ".env.local")
+    assert not covers("# .env\n!.env\n", ".env")
+    assert not covers(".env*\n", "config.json")
+    assert not covers("", ".env")
+
+
+def test_ensure_gitignored_appends_on_its_own_line_and_is_idempotent(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".gitignore").write_text("dist")
+    assert login.ensure_gitignored(str(tmp_path), ".env") is True
+    assert (tmp_path / ".gitignore").read_text() == "dist\n.env\n"
+    assert login.ensure_gitignored(str(tmp_path), ".env") is False
+    assert (tmp_path / ".gitignore").read_text() == "dist\n.env\n"
+
+
+def test_missing_cryptography_names_the_published_package(monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_cryptography(name, *args, **kwargs):
+        if name.startswith("cryptography"):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_cryptography)
+    result = login.run_login(out=lambda _text: None)
+    assert not result["ok"]
+    assert 'pip install "uncoil-sdk[login]"' in result["message"]

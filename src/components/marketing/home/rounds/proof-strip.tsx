@@ -111,17 +111,15 @@ function Icon({ icon }: { icon: readonly string[] }) {
   );
 }
 
-/** Four plain facts under the hero, on one dark panel. Each fact links to the page that backs it. */
+/** Four plain facts under the hero, on a dark band that runs edge to edge. Each fact links to the page that backs it. */
 export function ProofStrip() {
   return (
     <section
-      className="px-5 py-10 md:px-10 md:py-14"
+      className="relative border-b-[6px] border-[#f4d44d] bg-[#090909] text-[#eceae3]"
+      style={DASHES}
       aria-label="Uncoil in four facts"
     >
-      <div
-        style={DASHES}
-        className="relative mx-auto w-full max-w-[1360px] bg-[#090909] text-[#eceae3] shadow-[10px_10px_0_0_#f4d44d]"
-      >
+      <div className="relative mx-auto w-full max-w-[1360px] md:px-10">
         <Corners />
         <ul className="grid sm:grid-cols-2 lg:grid-cols-4">
           {FACTS.map((f, i) => (

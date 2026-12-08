@@ -48,9 +48,7 @@ export function HomePage() {
         <SmoothScroll />
         <CaseAnnouncer />
         <Hero />
-        <PaperGround marks="facts">
-          <ProofStrip />
-        </PaperGround>
+        <ProofStrip />
         <PaperGround marks="broke" rich>
           <BrokeBento />
         </PaperGround>

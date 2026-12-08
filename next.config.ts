@@ -22,14 +22,11 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/*": ["./content/docs/**/*.mdoc"],
   },
-  // Create-form aliases resolve at the request layer so client navigation never
-  // renders a page whose only job is to call redirect(). Query values on the
-  // incoming request are passed through and merged with `view=create`.
   // Files in /public are served with `max-age=0` by default, so a returning visitor re-asks the
   // server about every image on every page. These folders hold images that are replaced by
-  // uploading a new file, so a day of caching plus a week of background refresh is safe.
+  // uploading a new file, so a day of caching plus a day of background refresh keeps replaced images from staying stale.
   async headers() {
-    const cache = [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }];
+    const cache = [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=86400" }];
     const cacheRules = ["/media", "/images", "/logos"].map((dir) => ({ source: `${dir}/:path*`, headers: cache }));
     // The confirm page approves with one click, so it must not load inside another site's frame.
     const noFraming = [
@@ -169,6 +166,9 @@ const nextConfig: NextConfig = {
       { source: "/playground/:view(dashboards|explore|prompts|scores|evaluators|human-annotation|datasets|experiments|settings|alerts|costs|playground|sessions|tracing|users)", destination: "/demo/project/:view", permanent: false },
       { source: "/playground/:path*", destination: "/demo/project", permanent: false },
       { source: "/playground", destination: "/demo/project", permanent: false },
+      // Create-form aliases resolve at the request layer so client navigation never
+      // renders a page whose only job is to call redirect(). Query values on the
+      // incoming request are passed through and merged with `view=create`.
       {
         source: "/dashboard/:projectId/alerts/new",
         destination: "/dashboard/:projectId/alerts?view=create",

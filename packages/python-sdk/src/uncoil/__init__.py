@@ -38,6 +38,8 @@ import requests as _requests_fallback
 
 from .privacy import resolve_capture_content, resolve_enabled, strip_feedback_content, strip_span_content, with_error_code
 
+# Seconds to wait on each span sent to ingest, with or without httpx installed.
+INGEST_TIMEOUT_SECONDS = 10
 
 
 # The current run and step for this thread or async task. Context variables keep concurrent runs apart, so
@@ -490,7 +492,7 @@ class UncoilClient:
         self.debug = debug if debug is not None else (os.environ.get("UNCOIL_DEBUG") or "").strip().lower() in ("1", "true", "yes", "on")
         self.ingest_url = f"{self.host}/api/ingest"
         self.check_cost_url = f"{self.host}/api/orchestration/check-cost"
-        self._http = httpx.Client(timeout=10) if _HAS_HTTPX else None
+        self._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS) if _HAS_HTTPX else None
         self._last_fail_open = False
         self._prompt_cache: Dict[str, Any] = {}
         self._queue: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
@@ -656,7 +658,7 @@ class UncoilClient:
                 if self._http:
                     response = self._http.post(self.ingest_url, headers=headers, json=span)
                 else:
-                    response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=2)
+                    response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=INGEST_TIMEOUT_SECONDS)
                 status = getattr(response, "status_code", 200)
                 self._log(f"ingest responded with status {status}")
                 if status == 503 and attempt == 0:

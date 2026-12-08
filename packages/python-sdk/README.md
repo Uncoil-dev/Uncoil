@@ -10,7 +10,7 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
-Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph`, `smolagents`, `llamaindex`, `claude-agent` and `openai-agents`), or install `openai` and the others yourself.
+Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `google-genai`, `langgraph`, `llamaindex`, `smolagents`, `openai-agents`, `claude-agent`, and `login` for `uncoil login`), or install `openai` and the others yourself.
 
 ## Quickstart
 
@@ -194,6 +194,7 @@ except GuardStopError as stop:
 | `uncoil guard simulate` (replay recent runs against a cap) | yes | yes |
 | Per-span debug printing (`UNCOIL_DEBUG`) | `debug=True` | `debug` |
 | `test-trace` command | `uncoil test-trace` | `npx @uncoil.dev/sdk test-trace` |
+| `import` command | `usage-csv` only | `usage-csv`, `gateway-json`, `otlp-json` |
 
 ## Feedback and evaluation scores
 
@@ -289,8 +290,9 @@ Tool hooks record each tool call; each assistant turn is a model call with its t
 
 Wrap sync or async clients once. Supported: OpenAI chat completions and Responses `create` APIs,
 including streams; OpenAI `embeddings.create` as a retrieval step (token usage and the number of vectors, not the vectors); Anthropic messages `create`/`stream` and beta equivalents, including sync/async
-context managers, text streams and final messages. Close streams when stopping early. Raw response
-resources and unsupported convenience methods are passed through without instrumentation. A model call that stopped at its token limit (OpenAI `finish_reason="length"`, Anthropic `stop_reason="max_tokens"`) gets the tag `truncated`.
+context managers, text streams and final messages. Close streams when stopping early. Raw-response
+calls (`with_raw_response.create` for OpenAI chat, Responses and embeddings, and for Anthropic messages) are
+traced too, and you still get the raw response back. Other convenience methods are passed through without instrumentation. A model call that stopped at its token limit (OpenAI `finish_reason="length"`, Anthropic `stop_reason="max_tokens"`) gets the tag `truncated`.
 
 Calls inside `trace_agent`/`span` inherit their run/parent and custom client. Standalone calls receive
 an independent completed root. LangGraph callbacks preserve graph/node/tool/retriever/model parent IDs and
@@ -411,7 +413,7 @@ Set `UNCOIL_DEBUG=1` (or pass `debug=True`) to print one `Uncoil debug:` line to
 ## Sign in from the terminal
 
 ```bash
-pip install "uncoil[login]"
+pip install "uncoil-sdk[login]"
 uncoil login
 ```
 
@@ -432,6 +434,8 @@ It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells yo
 `uncoil topics` lists what your traces are about: topic names, counts and sample trace ids. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`.
 
 `uncoil test-trace` sends one small 3-step run (a model call, a tool call and a final answer, tagged `uncoil-test-trace`) with your key and prints the link to it in your dashboard. If sending fails it prints the same diagnosis as `doctor`. It accepts `--key`, `--region`, `--host` and `--json`, exits 1 on failure, and counts as one trace on your plan.
+
+`uncoil import usage.csv --format usage-csv` brings older spend in from a provider usage CSV (columns such as `timestamp`, `model`, `input_tokens`, `output_tokens` and `cost`): each row with a model becomes one run tagged `usage-import`, and rows without one are skipped. Add `--dry-run` to count rows without sending anything. Re-importing the same file does not create duplicates. It stops at the first rejected key (HTTP 401/403) or rate limit (HTTP 429), reads `UNCOIL_API_KEY` like `doctor`, accepts `--key`, `--region`, `--host` and `--json`, and exits 1 if any row failed. Each row counts as one trace on your plan. Gateway and OTLP exports need the TypeScript CLI for now.
 
 `uncoil tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 

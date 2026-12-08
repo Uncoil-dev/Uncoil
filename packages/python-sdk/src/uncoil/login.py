@@ -109,7 +109,7 @@ def run_login(
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import padding, rsa
     except ImportError:
-        return {"ok": False, "message": 'Uncoil login needs the "cryptography" package. Install it with: pip install "uncoil[login]"'}
+        return {"ok": False, "message": 'Uncoil login needs the "cryptography" package. Install it with: pip install "uncoil-sdk[login]"'}
 
     env_region = (os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION") or "").strip().lower()
     chosen = region or (env_region if env_region in REGION_HOSTS else "eu")

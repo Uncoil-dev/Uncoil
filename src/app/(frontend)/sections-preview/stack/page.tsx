@@ -33,7 +33,7 @@ export default async function StackPreview({ searchParams }: { searchParams: Pro
       </PaperGround>
     ),
     "5": (
-      <PaperGround marks="stack">
+      <PaperGround marks="works" rich>
         <StackV5 />
       </PaperGround>
     ),

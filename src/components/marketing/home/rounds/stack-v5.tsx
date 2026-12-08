@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
+import { GRAIN } from "../paper";
 import { primary } from "../ui";
 import { useCalm } from "../use-calm";
 import { Corners, EASE } from "./broke-simple";
@@ -15,10 +16,13 @@ import { Sprite, type ArtName } from "./stack-art";
 // right half of the trace name the tools behind each kind of step. They take turns: the active one
 // draws its leader line onto its rows, the yellow frames slide there and the rest of the run dims.
 
-const SRC = "/images/product-screens/trace-tree-2.webp";
-/** The picture's own size; every box below is in its pixels. */
-const W = 1263;
-const H = 691;
+/** Captured at four times the screen's own size, so its text stays sharp at the bigger size. */
+const SRC = "/images/product-screens/trace-tree-4x.webp";
+/** Every box below is in half-size pixels of the picture: 1262 by 690. */
+const W = 1262;
+const H = 690;
+/** The trace's toolbar and context-growth band. The dim stops under it, so its yellow stays clean. */
+const HEAD = 218;
 
 type Box = { x: number; y: number; w: number; h: number };
 const row = (top: number, bottom: number): Box => ({ x: 6, y: top, w: 562, h: bottom - top });
@@ -111,6 +115,11 @@ const WATERFALL = {
   backgroundImage: `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='132' height='48'><g fill='%23eceae3'><rect x='0' y='0' width='46' height='2' opacity='0.1'/><rect x='18' y='12' width='58' height='2' opacity='0.07'/><rect x='44' y='24' width='30' height='2' opacity='0.1'/><rect x='70' y='36' width='50' height='2' opacity='0.06'/></g></svg>")`,
 } as const;
 
+/** A light strip's own surface: very fine diagonal lines over a touch of grain, never flat cream. */
+const SHADE_FINE = {
+  backgroundImage: `repeating-linear-gradient(135deg, rgba(9,9,9,0.035) 0 1px, transparent 1px 5px), ${GRAIN.backgroundImage}`,
+} as const;
+
 function Tools({ c, className = "" }: { c: Callout; className?: string }) {
   const link =
     "whitespace-nowrap underline decoration-[#eceae3]/30 decoration-1 underline-offset-[5px] transition-colors duration-200 hover:decoration-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#eceae3]";
@@ -166,24 +175,25 @@ export function StackV5() {
   const active = CALLOUTS[on];
   const [a, b] = frames(active);
   const move = { duration: calm ? 0 : 0.5, ease: EASE };
-  const dim = `M0 0 H${W} V${H} H0 Z ${hole(a)} ${hole(b)}`;
+  const dim = `M0 ${HEAD} H${W} V${H} H0 Z ${hole(a)} ${hole(b)}`;
 
   return (
-    <section id="works-with" className="px-5 pb-16 pt-24 md:px-10 md:pb-20 md:pt-32" aria-labelledby="stack-v5-title">
+    <section id="works-with" className="px-5 pb-16 pt-24 md:px-10 md:pb-28 md:pt-32" aria-labelledby="stack-v5-title">
       <div className="relative mx-auto flow-root w-full max-w-[1360px] bg-[#090909] px-5 pt-14 text-[#eceae3] md:px-16 md:pt-24">
         <span aria-hidden="true" className="absolute inset-0" style={WATERFALL} />
         <Corners />
 
-        <div className="relative grid items-end gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-12">
+        <div className="relative grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-12">
           <h2 id="stack-v5-title" className="font-pixel text-[clamp(2.75rem,5.6vw,5.75rem)] leading-[0.9] tracking-[-0.07em] text-balance">
             Works with your stack.
             <span className="mt-2 block text-[#eceae3]/40">Every step has a way&nbsp;in.</span>
           </h2>
-          <div className="lg:pb-2">
-            <p className="max-w-[42ch] text-lg leading-8 text-[#eceae3]/85">
+          {/* The sentence starts level with the heading's first line and the button ends on its last. */}
+          <div className="flex flex-col justify-between gap-8 lg:pb-2 lg:pt-3">
+            <p className="max-w-[40ch] text-pretty text-lg leading-8 text-[#eceae3]/85 xl:text-xl xl:leading-9">
               This is one real run in Uncoil. Each kind of step comes in from something you already use: your agent framework, your model provider, our SDK or OpenTelemetry.
             </p>
-            <Link href="/integrations" className={`${primary("ink")} mt-8`}>
+            <Link href="/integrations" className={`${primary("ink")} self-start`}>
               See all integrations <ArrowRight aria-hidden="true" className="size-4" />
             </Link>
           </div>
@@ -216,14 +226,14 @@ export function StackV5() {
           {...release}
         >
           {/* On narrow screens only the tree's half of the picture shows, so its rows stay readable. */}
-          <div className="relative aspect-[600/691] overflow-hidden bg-[#0d0f13] lg:aspect-[1263/691]">
-            <div className="absolute inset-y-0 left-0 w-[210.5%] lg:w-full">
+          <div className="relative aspect-[600/690] overflow-hidden bg-[#0d0f13] lg:aspect-[1262/690]">
+            <div className="absolute inset-y-0 left-0 w-[210.33%] lg:w-full">
               <Image
                 src={SRC}
                 alt="The step tree of an order-status run in Uncoil: the agent run, two model calls, two tool calls and the step that failed."
-                width={W}
-                height={H}
-                sizes="(min-width: 1360px) 1230px, (min-width: 1024px) 90vw, 200vw"
+                width={W * 2}
+                height={H * 2}
+                unoptimized
                 className="block h-auto w-full"
               />
 
@@ -291,7 +301,7 @@ export function StackV5() {
         </motion.figure>
       </div>
 
-      <p className="mx-auto mt-36 flex w-full max-w-[1280px] items-start gap-3 text-[15px] leading-6 text-black/75 md:mt-48">
+      <p className="mx-auto mt-36 flex w-full max-w-[1280px] items-start gap-3 border border-[#090909]/15 bg-[#eceae3] px-5 py-4 text-[15px] leading-6 text-black/75 md:mt-48" style={SHADE_FINE}>
         <Sprite name="bell" className="mt-px size-5" />
         <span>
           Alert rules for failed runs, cost, slow runs or silence notify you by email, Slack or webhook.{" "}

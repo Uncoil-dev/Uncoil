@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { GuardStopError, SpendGuard, resolveGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
-import { UncoilClient, span } from "../src/index";
+import { GuardStopError, SpendGuard, resetGuardSpend, resolveGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
+import { UncoilClient, UncoilLangGraphHandler, UncoilTracingProcessor, span } from "../src/index";
 import { wrapOpenAI } from "../src/integrations/providers";
 
 const llm: GuardStep = { name: "chat", type: "llm", input: "plan the trip" };
@@ -377,6 +377,98 @@ describe("stop error fields", () => {
     const guard = new SpendGuard({ estimateCostUsd: () => { throw new Error("no price"); }, maxCostUsd: 1 });
     const error = errorOf(() => guard.beforeStep(llm));
     expect(error).toMatchObject({ reason: "check_failed", failedClosed: true });
+  });
+});
+
+describe("per-user and per-session caps", () => {
+  const ask = (n: number): GuardStep => ({ name: "chat", type: "llm", input: `q${n}` });
+
+  it("stops a user across runs inside the window and lets them back in after it passes", () => {
+    vi.useFakeTimers();
+    try {
+      resetGuardSpend();
+      const policy: GuardPolicy = { maxCostPerUserUsd: 1, userWindowMs: 60_000 };
+      const first = new SpendGuard(policy, { userId: "u1" });
+      run(first, ask(1), { costUsd: 0.6, output: "a" });
+      run(first, ask(2), { costUsd: 0.5, output: "b" });
+      const receipt = stopOf(() => new SpendGuard(policy, { userId: "u1" }).beforeStep(ask(3)));
+      expect(receipt).toMatchObject({ primitive: "cost_cap", reason: "user_cap", threshold: 1 });
+      expect(receipt.observed).toBeCloseTo(1.1);
+      // Another user and a run with no user id are unaffected.
+      expect(() => new SpendGuard(policy, { userId: "u2" }).beforeStep(ask(4))).not.toThrow();
+      expect(() => new SpendGuard(policy).beforeStep(ask(5))).not.toThrow();
+      vi.advanceTimersByTime(60_001);
+      expect(() => new SpendGuard(policy, { userId: "u1" }).beforeStep(ask(6))).not.toThrow();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("caps a session without a window and ignores other sessions", () => {
+    resetGuardSpend();
+    const policy: GuardPolicy = { maxCostPerSessionUsd: 0.5 };
+    run(new SpendGuard(policy, { sessionId: "s1" }), ask(1), { costUsd: 0.5, output: "a" });
+    expect(stopOf(() => new SpendGuard(policy, { sessionId: "s1" }).beforeStep(ask(2))).reason).toBe("session_cap");
+    expect(() => new SpendGuard(policy, { sessionId: "s2" }).beforeStep(ask(2))).not.toThrow();
+  });
+
+  it("tracks at most 1000 users, forgetting the least recently used first", () => {
+    resetGuardSpend();
+    const policy: GuardPolicy = { maxCostPerUserUsd: 1 };
+    for (let i = 0; i <= 1000; i++) run(new SpendGuard(policy, { userId: `user-${i}` }), ask(i), { costUsd: 2, output: i });
+    expect(() => new SpendGuard(policy, { userId: "user-0" }).beforeStep(ask(0))).not.toThrow();
+    expect(stopOf(() => new SpendGuard(policy, { userId: "user-1000" }).beforeStep(ask(0))).reason).toBe("user_cap");
+  });
+});
+
+describe("framework integrations", () => {
+  function setup() {
+    const client = new UncoilClient({ apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", failureLinks: false });
+    client.ingest = vi.fn(async () => {}) as any;
+    const calculateCost = () => 0.4;
+    const agent = (guard: GuardPolicy, body: () => Promise<unknown>) => span("agent", body, { type: "agent", client, runId: `run-${Math.random()}`, root: true, guard });
+    return { client, calculateCost, agent };
+  }
+
+  it("OpenAI Agents processor spans count toward the cost cap and a stop reaches the caller", async () => {
+    const { client, calculateCost, agent } = setup();
+    const processor = new UncoilTracingProcessor({ client, calculateCost });
+    let started = 0;
+    await expect(agent({ maxCostUsd: 1 }, async () => {
+      for (let i = 0; i < 5; i++) {
+        const s = { spanId: `m${i}`, traceId: "t", parentId: null, spanData: { type: "response", _response: { model: "m", usage: { input_tokens: 1, output_tokens: 1 }, output: [] } }, error: null };
+        await processor.onSpanStart(s);
+        started++;
+        await processor.onSpanEnd(s);
+      }
+    })).rejects.toBeInstanceOf(GuardStopError);
+    expect(started).toBe(2);
+  });
+
+  it("LangGraph handler model calls count toward the step limit and surface the stop", async () => {
+    const { client, calculateCost, agent } = setup();
+    const handler = new UncoilLangGraphHandler({ client, calculateCost });
+    let started = 0;
+    await expect(agent({ maxSteps: 2, loop: false }, async () => {
+      expect(handler.raiseError).toBe(true);
+      for (let i = 0; i < 5; i++) {
+        await handler.handleLLMStart({}, ["hi"], `r${i}`, undefined, undefined, undefined, undefined, undefined);
+        started++;
+        await handler.handleLLMEnd({ generations: [[{ text: "ok" }]] }, `r${i}`);
+      }
+    })).rejects.toBeInstanceOf(GuardStopError);
+    expect(started).toBe(2);
+  });
+
+  it("LangGraph handler swallows ordinary handler errors inside a guarded run", async () => {
+    const { client, calculateCost, agent } = setup();
+    const handler = new UncoilLangGraphHandler({ client, calculateCost });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const malformed = { get generations(): never { throw new Error("malformed output"); } };
+    await agent({ maxSteps: 5, loop: false }, async () => {
+      handler.handleLLMStart({}, ["hi"], "r0", undefined, undefined, undefined, undefined, undefined);
+      expect(() => handler.handleLLMEnd(malformed, "r0")).not.toThrow();
+    });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
 

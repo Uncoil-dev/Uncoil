@@ -15,11 +15,12 @@ type Edges = "both" | "top" | "bottom";
 const BAND_COLS = 200, BAND_ROWS = 16, CELL = 12;
 
 /** The squares of one fade band, thick at the outer edge and thinning inward, the same on every visit. */
-export function bandCells(at: "top" | "bottom", seed: number, rows = BAND_ROWS) {
+export function bandCells(at: "top" | "bottom" | "mid", seed: number, rows = BAND_ROWS) {
   const r = rand(seed);
   const cells: { x: number; y: number; yl: boolean }[] = [];
   for (let y = 0; y < rows; y++) for (let x = 0; x < BAND_COLS; x++) {
-    const d = at === "top" ? y : rows - 1 - y;
+    // "mid" is thickest along its middle row and thins both ways, for a band laid across a join.
+    const d = at === "top" ? y : at === "bottom" ? rows - 1 - y : Math.abs(y - (rows - 1) / 2) * 2;
     // Thins out over the band's depth, so a taller band fades more slowly.
     if (r() < Math.max(0, 0.32 - (d * 0.35) / rows)) cells.push({ x, y, yl: r() < 0.06 });
   }
@@ -27,11 +28,11 @@ export function bandCells(at: "top" | "bottom", seed: number, rows = BAND_ROWS) 
 }
 
 /** One band of squares, drawn at a fixed pixel size so the squares stay square. */
-export function Band({ at, seed, rows = BAND_ROWS }: { at: "top" | "bottom"; seed: number; rows?: number }) {
+export function Band({ at, seed, rows = BAND_ROWS }: { at: "top" | "bottom" | "mid"; seed: number; rows?: number }) {
   const cells = bandCells(at, seed, rows);
   const w = BAND_COLS * CELL, h = rows * CELL;
   return (
-    <svg aria-hidden="true" width={w} height={h} viewBox={`0 0 ${w} ${h}`} shapeRendering="crispEdges" className={`pointer-events-none absolute left-1/2 -translate-x-1/2 ${at === "top" ? "top-0" : "bottom-0"}`}>
+    <svg aria-hidden="true" width={w} height={h} viewBox={`0 0 ${w} ${h}`} shapeRendering="crispEdges" className={`pointer-events-none absolute left-1/2 -translate-x-1/2 ${at === "bottom" ? "bottom-0" : "top-0"}`}>
       {cells.map((c, i) => <rect key={i} x={c.x * CELL} y={c.y * CELL} width={CELL} height={CELL} fill={c.yl ? "rgba(244,212,77,0.5)" : "rgba(236,234,227,0.06)"} />)}
     </svg>
   );

@@ -10,6 +10,7 @@ import { postJson, sendEmail } from "./notify";
 import { buildWeeklySummary, costliestRunSlackLines, periodBounds, renderSummaryEmail, spendBetween, summaryLines } from "./spendMetrics";
 import type { BudgetLine } from "./spendMetrics";
 import { siteBase } from "./alertMessages";
+import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
 
 const DAY = 24 * 60 * 60_000;
 const SITE = siteBase(process.env.SITE_URL);
@@ -105,6 +106,17 @@ export const claimWeek = internalMutation({
   },
 });
 
+/** Turns the weekly summary off from an unsubscribe link. Safe to run twice. */
+export const optOut = internalMutation({
+  args: { summaryId: v.id("weeklySummaries") },
+  handler: async (ctx, { summaryId }) => {
+    const settings = await ctx.db.get(summaryId);
+    if (!settings) return false;
+    if (settings.enabled) await ctx.db.patch(summaryId, { enabled: false, updatedAt: Date.now() });
+    return true;
+  },
+});
+
 export const content = internalQuery({
   args: { summaryId: v.id("weeklySummaries") },
   handler: async (ctx, { summaryId }) => {
@@ -122,8 +134,14 @@ export const deliver = internalAction({
     if (!data) return;
     const sends: Promise<unknown>[] = [];
     if (data.settings.emailTo.length > 0) {
-      const email = renderSummaryEmail(data.projectName, data.summary, data.budgets, data.dashboardUrl);
-      sends.push(sendEmail({ to: data.settings.emailTo, ...email, idempotencyKey: `weekly-${summaryId}-${weekKey}` }));
+      const link = unsubscribeUrl(process.env.CONVEX_SITE_URL, await createUnsubscribeToken("weekly", summaryId));
+      const email = renderSummaryEmail(data.projectName, data.summary, data.budgets, data.dashboardUrl, link);
+      sends.push(sendEmail({
+        to: data.settings.emailTo,
+        ...email,
+        idempotencyKey: `weekly-${summaryId}-${weekKey}`,
+        headers: { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+      }));
     }
     if (data.settings.slackUrl) {
       const { title, lines } = summaryLines(data.projectName, data.summary, data.budgets);

@@ -45,6 +45,8 @@ export const processSpan = inngest.createFunction(
       try {
         const response = await fetch(`${convexUrl.replace(/\/$/, "")}/evaluation/online`, {
           method: "POST",
+          // A stalled evaluation call must not hold the span's background run open until the platform kills it.
+          signal: AbortSignal.timeout(10_000),
           headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": evaluationSecret },
           body: JSON.stringify({
             projectId: span.projectDocId,

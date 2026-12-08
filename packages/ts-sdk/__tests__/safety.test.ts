@@ -108,6 +108,22 @@ describe("clear errors", () => {
     await flush();
     expect(calls).toHaveBeenCalledTimes(2);
   });
+  it("pauses sends after a 429 whose Retry-After is an HTTP date", async () => {
+    const calls = vi.fn(async () => Response.json({ error: "Ingestion rate limit exceeded." }, { status: 429, headers: { "Retry-After": "Thu, 01 Jan 2026 00:00:30 GMT" } }));
+    vi.stubGlobal("fetch", calls);
+    const now = vi.spyOn(Date, "now");
+    now.mockReturnValue(Date.parse("2026-01-01T00:00:00Z"));
+    const client = new UncoilClient({ apiKey: KEY, onError: () => {} });
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    expect(calls).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(Date.parse("2026-01-01T00:00:31Z"));
+    await client.ingest({ spanType: "llm_call", runId: "r1" });
+    await flush();
+    expect(calls).toHaveBeenCalledTimes(2);
+  });
   it("explains a paused key and how to replace it", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "This API key was paused.", code: "key_paused" }, { status: 403 })));
     const seen: UncoilError[] = [];
@@ -278,6 +294,30 @@ describe("in-flight limit", () => {
     release.forEach((r) => r());
     expect(await client.flush()).toBe(true);
   });
+});
+
+describe("in-flight limit", () => {
+  it("keeps memory bounded when 200,000 spans meet a host that never answers", async () => {
+    const release: Array<() => void> = [];
+    const calls = vi.fn(() => new Promise<Response>((resolve) => { release.push(() => resolve(new Response("{}", { status: 200 }))); }));
+    vi.stubGlobal("fetch", calls);
+    const seen: UncoilError[] = [];
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", onRejection);
+    global.gc?.();
+    const before = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 200_000; i++) await client.ingest({ spanType: "llm_call", runId: "r", input: "x" });
+    await flush();
+    process.off("unhandledRejection", onRejection);
+    expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS);
+    expect(seen.filter((e) => e.code === "queue_full").length).toBeGreaterThan(0);
+    expect(rejections).toEqual([]);
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(150 * 1024 * 1024);
+    release.forEach((r) => r());
+    expect(await client.flush()).toBe(true);
+  }, 60_000);
 });
 
 describe("redaction", () => {
@@ -590,5 +630,26 @@ describe("UNCOIL_DISABLED", () => {
     process.env.UNCOIL_DISABLED = "maybe";
     await useEverything(new UncoilClient({ apiKey: KEY, projectId: "p" }));
     expect(sent.length).toBeGreaterThan(0);
+  });
+});
+
+describe("shared client with a bad setup", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it.each([
+    ["an invalid host", { UNCOIL_HOST: "not a url", UNCOIL_API_KEY: KEY }],
+    ["a key from the other region", { UNCOIL_REGION: "us", UNCOIL_API_KEY: KEY }],
+    ["an unknown region", { UNCOIL_REGION: "mars", UNCOIL_API_KEY: KEY }],
+  ])("keeps the app running and warns once for %s", async (_name, env) => {
+    vi.resetModules();
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockFetch();
+    const sdk = await import("../src/index");
+    expect(await sdk.span("a", () => 1)).toBe(1);
+    expect(await sdk.span("b", () => 2)).toBe(2);
+    await flush();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).not.toContain(KEY);
+    expect(sent).toEqual([]);
   });
 });

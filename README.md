@@ -129,6 +129,8 @@ SDK / OpenTelemetry → /api/ingest → background queue
                     → dashboard
 ```
 
+Read your data back with the API key: `GET /api/v1` lists every endpoint, for example `/api/v1/runs` and `/api/v1/users/costs` (cost per end user, JSON or CSV).
+
 ## This repository
 
 | Folder | What it holds |

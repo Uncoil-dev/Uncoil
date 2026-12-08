@@ -129,6 +129,48 @@ export function parseRunStatusFilter(value: string | null | undefined): RunStatu
   return RUN_STATUS_FILTERS.find((status) => status === value) ?? "all";
 }
 
+export type RunStatusCounts = Record<RunStatusFilter, number> & {
+  cappedByStatus?: Record<RunStatusFilter, boolean>;
+};
+
+/** Runs table filters other than status. Days defaults to "30". */
+export type RunsNarrowingFilters = {
+  q?: string;
+  days?: string;
+  model?: string;
+  session?: string;
+  environment?: string;
+  release?: string;
+  minCost?: string;
+  minSpans?: string;
+};
+
+/** True when any filter other than status narrows the runs list. */
+export function hasRunsNarrowingFilter({ days, ...rest }: RunsNarrowingFilters) {
+  if (days !== undefined && days !== "30") return true;
+  return Object.values(rest).some((value) => Boolean(value?.trim()));
+}
+
+/**
+ * The " of N" part of the runs table pager. Counts cover the whole project per
+ * status, so the total is left out once another filter narrows the list.
+ */
+export function runsPageTotalLabel({
+  counts,
+  status,
+  pageSize,
+  filters,
+}: {
+  counts: RunStatusCounts | null | undefined;
+  status: RunStatusFilter;
+  pageSize: number;
+  filters: RunsNarrowingFilters;
+}) {
+  if (!counts || hasRunsNarrowingFilter(filters)) return "";
+  const totalPages = Math.max(1, Math.ceil(counts[status] / pageSize));
+  return ` of ${totalPages}${counts.cappedByStatus?.[status] ? "+" : ""}`;
+}
+
 /** CSV for the runs table export, with formula-safe cells. */
 export function runsToCsv(runs: RunCsvInput[]) {
   return toCsv(
@@ -323,6 +365,36 @@ export function emptyTracesState({ filtered, range, rangeLabel, custom }: { filt
   if (custom || !rangeLabel) return { kind: "range", title: "No traces in this time window" };
   if (range === "90d") return { kind: "setup" };
   return { kind: "range", title: `No traces in the ${rangeLabel.toLowerCase()}` };
+}
+
+const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/i;
+const CARD = /\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b/g;
+
+function luhnValid(digits: string): boolean {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9; }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+
+/** Conservative check for personal data in a payload: email addresses and 16-digit card numbers that pass the Luhn check. */
+export function detectPersonalData(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const found: string[] = [];
+  if (EMAIL.test(raw)) found.push("email");
+  if ((raw.match(CARD) ?? []).some((match) => luhnValid(match.replace(/\D/g, "")))) found.push("card number");
+  return found;
+}
+
+/** Rough size of the tool definitions sent with a step (about four characters per token), or null when the input carries none. */
+export function toolSchemaEstimate(raw: string | null | undefined): { count: number; tokens: number } | null {
+  const parsed = parsePayload(raw);
+  const tools = typeof parsed === "object" && parsed !== null ? (parsed as { tools?: unknown }).tools : undefined;
+  if (!Array.isArray(tools) || tools.length === 0) return null;
+  return { count: tools.length, tokens: Math.ceil(JSON.stringify(tools).length / 4) };
 }
 
 export type ArgKeyDrift = { added: string[]; missing: string[] };

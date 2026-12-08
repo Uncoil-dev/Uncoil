@@ -11,7 +11,7 @@ import { Panel, StatTile, adminButton, adminButtonPrimary } from "@/components/d
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { BillingInterval } from "@/lib/billing-links";
-import { formatPrice, monthlyPrice, planById, plans, type PlanId } from "@/lib/pricing-plans";
+import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId } from "@/lib/pricing-plans";
 
 type PlanCardData = {
   id: PlanId | "enterprise";
@@ -49,7 +49,7 @@ export function buildPlanCards(interval: BillingInterval): PlanCardData[] {
     features: [
       `${plan.spans.toUpperCase()} spans / month`,
       `${plan.retention.replace(" days", "-day")} retention`,
-      plan.projects === "Unlimited" ? "Unlimited projects" : `${plan.projects} projects`,
+      projectsLabel(plan),
       `${plan.members} team ${plan.members === "1" ? "member" : "members"}`,
       ...plan.features,
     ],

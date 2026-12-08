@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
 import { initTargets } from "../src/integrations/auto";
+import * as sdk from "../src/index";
 import { init, uninit, wrapOpenAI, UncoilClient } from "../src/index";
 
 // init() patches the package's CommonJS build (the one `require` gets), so load that build here.
@@ -58,7 +59,13 @@ describe("init()", () => {
     try {
       await initTargets([{ provider: "openai", endpoint: "chat.completions.create", module: "uncoil-missing-lib", exportName: "Completions" }]).ready;
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn.mock.calls[0][0]).toContain("openai");
+      const hint = String(warn.mock.calls[0][0]);
+      expect(hint).toContain("openai");
+      expect(hint).toContain("https://uncoil.dev/docs/typescript");
+      // Every function the hint tells people to call must be a real export.
+      const named = hint.match(/\b[a-z]+[A-Z][A-Za-z]*\b/g) ?? [];
+      expect(named.length).toBeGreaterThan(0);
+      for (const name of [...named, "span"]) expect(sdk, `${name} is not exported`).toHaveProperty(name);
       warn.mockClear();
       await init({ client: telemetry }).ready;
       expect(warn).not.toHaveBeenCalled();

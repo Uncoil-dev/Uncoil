@@ -37,6 +37,8 @@ const PROJECT_TABLES = {
   resilienceRuns: "by_projectId",
   resilienceIterations: "by_projectId",
   auditLogs: "by_projectId",
+  // Encrypted provider keys: removed on delete, never exported.
+  llmConnections: "by_projectId",
   // Derived caches: removed on delete, left out of exports.
   analyticsStatsCache: "by_projectId_and_rangeDays",
   runSpanCache: "by_projectId_and_runId",
@@ -45,8 +47,8 @@ const PROJECT_TABLES = {
 
 type ProjectTable = keyof typeof PROJECT_TABLES;
 const TABLE_NAMES = Object.keys(PROJECT_TABLES) as ProjectTable[];
-const CACHE_TABLES: ProjectTable[] = ["analyticsStatsCache", "runSpanCache", "costCounters"];
-const EXPORT_TABLES = TABLE_NAMES.filter((name) => !CACHE_TABLES.includes(name));
+const NOT_EXPORTED: ProjectTable[] = ["analyticsStatsCache", "runSpanCache", "costCounters", "llmConnections"];
+const EXPORT_TABLES = TABLE_NAMES.filter((name) => !NOT_EXPORTED.includes(name));
 
 /** Webhook addresses often carry a token in the URL, so exports leave them out. */
 function withoutWebhooks(table: ProjectTable, row: Doc<ProjectTable>): Record<string, unknown> {

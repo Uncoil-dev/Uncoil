@@ -35,11 +35,11 @@ function usePlay() {
 function Card({ title, text, children, className = "" }: { title: string; text: string; children: (p: { play: boolean; calm: boolean }) => ReactNode; className?: string }) {
   const { ref, play, round, replay, calm } = usePlay();
   return (
-    <div ref={ref} onMouseEnter={replay} className={`group relative flex flex-col border border-[#eceae3]/12 bg-[#111110] p-6 transition-colors duration-300 hover:border-[#eceae3]/30 ${className}`}>
-      <div key={round} className="flex min-h-[140px] flex-1 items-center justify-center" aria-hidden="true">
+    <div ref={ref} onMouseEnter={replay} className={`group relative flex flex-col border border-[#eceae3]/12 bg-[#111110] p-5 transition-colors duration-300 hover:border-[#eceae3]/30 ${className}`}>
+      <div key={round} className="flex min-h-[112px] flex-1 items-center justify-center" aria-hidden="true">
         {children({ play, calm })}
       </div>
-      <h3 className="mt-6 text-lg font-medium text-[#eceae3]">{title}</h3>
+      <h3 className="mt-4 text-lg font-medium text-[#eceae3]">{title}</h3>
       <p className="mt-1 max-w-[42ch] text-[15px] leading-6 text-[#eceae3]/60">{text}</p>
     </div>
   );
@@ -124,9 +124,9 @@ function Ask({ play, calm }: { play: boolean; calm: boolean }) {
 function Numbers({ play }: { play: boolean }) {
   const c = useCase();
   const rings = [
-    { s: 150, d: 0, part: 1 },
-    { s: 118, d: 0.15, part: 5 / 6 },
-    { s: 86, d: 0.3, part: (c.cause - 1) / 6 },
+    { s: 112, d: 0, part: 1 },
+    { s: 88, d: 0.15, part: 5 / 6 },
+    { s: 64, d: 0.3, part: (c.cause - 1) / 6 },
   ];
   const chips = [
     { v: two(6), l: "failed", cls: "text-[#ff4d3d]", pos: "left-0 top-2" },
@@ -134,7 +134,7 @@ function Numbers({ play }: { play: boolean }) {
     { v: c.causeShort.split(" ")[0], l: c.causeShort.split(" ").slice(1).join(" ") || "result", cls: "text-[#eceae3]", pos: "right-2 bottom-0" },
   ];
   return (
-    <div className="relative h-[170px] w-[250px]">
+    <div className="relative h-[128px] w-[230px]">
       <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
         {rings.map((r) => (
           <svg key={r.s} width={r.s} height={r.s} viewBox={`0 0 ${r.s} ${r.s}`} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
@@ -143,7 +143,7 @@ function Numbers({ play }: { play: boolean }) {
           </svg>
         ))}
         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center">
-          <p className="font-pixel text-3xl leading-none text-[#eceae3]">{two(6)}</p>
+          <p className="font-pixel text-2xl leading-none text-[#eceae3]">{two(6)}</p>
           <p className="mt-1 font-mono text-[9px] uppercase tracking-[0.14em] text-[#eceae3]/50">steps</p>
         </div>
       </div>
@@ -216,14 +216,22 @@ function Walk({ play }: { play: boolean }) {
 export function BrokeBento() {
   const c = useCase();
   return (
-    <section id="break" aria-labelledby="ed-break-title" className="scroll-mt-16 px-5 py-12 md:px-10 md:py-16">
-      <div className="relative mx-auto w-full max-w-[1280px] bg-[#090909] px-5 py-14 text-[#eceae3] md:px-12 md:py-14">
+    <section id="break" aria-labelledby="ed-break-title" className="scroll-mt-16 px-5 py-8 md:px-10 md:py-10">
+      <div className="relative mx-auto w-full max-w-[1280px] bg-[#090909] px-5 py-10 text-[#eceae3] md:px-12 md:py-10">
         <span aria-hidden="true" className="absolute inset-0" style={DASHES} />
         <Corners />
+        <div className="relative grid gap-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:items-end lg:gap-12">
         <h2 id="ed-break-title" className="relative font-pixel text-[clamp(2.4rem,4.6vw,4.5rem)] leading-[0.9] tracking-[-0.06em] text-balance">
           It failed at step 6. <span className="text-[#eceae3]/45">{c.brokeLead ?? "It broke at"} {c.brokeAt}</span>
         </h2>
-        <div className="relative mt-10 grid gap-4 md:grid-cols-3">
+          <div>
+            <p className="max-w-[46ch] text-[16px] leading-7 text-[#eceae3]/70">The error shows up at the end, but the cause is often earlier. Uncoil marks the first step that failed and tells you what went wrong.</p>
+            <Link href="/demo/project/tracing" className="mt-5 inline-flex min-h-12 items-center gap-2 bg-[#f4d44d] px-6 text-[15px] text-[#090909] shadow-[5px_5px_0_0_#eceae3] transition-transform duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3]">
+              Open a failed run <ArrowRight aria-hidden="true" className="size-4" />
+            </Link>
+          </div>
+        </div>
+        <div className="relative mt-8 grid gap-3 md:grid-cols-3">
           <Card title="Marked failed" text="The run is marked failed, with the step and its error on one line.">
             {({ play }) => <Marked play={play} />}
           </Card>
@@ -239,12 +247,6 @@ export function BrokeBento() {
           <Card title="Walk back to the cause" text="From the step that failed, back through the run to the step that caused it. One click opens it." className="md:col-span-2">
             {({ play }) => <Walk play={play} />}
           </Card>
-        </div>
-        <div className="relative mt-8 flex flex-col items-center text-center">
-          <p className="max-w-[52ch] text-[17px] leading-7 text-[#eceae3]/70">The error shows up at the end, but the cause is often earlier. Uncoil marks the first step that failed and tells you what went wrong.</p>
-          <Link href="/demo/project/tracing" className="mt-6 inline-flex min-h-12 items-center gap-2 bg-[#f4d44d] px-6 text-[15px] text-[#090909] shadow-[5px_5px_0_0_#eceae3] transition-transform duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3]">
-            Open a failed run <ArrowRight aria-hidden="true" className="size-4" />
-          </Link>
         </div>
       </div>
     </section>

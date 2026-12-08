@@ -1,5 +1,5 @@
 export type ApiEndpoint = {
-  method: "GET" | "POST";
+  method: "GET" | "GET, POST";
   path: string;
   description: string;
   auth: "api-key" | "none";
@@ -25,18 +25,11 @@ export const V1_ENDPOINTS: readonly ApiEndpoint[] = [
     ],
   },
   {
-    method: "GET",
+    method: "GET, POST",
     path: "/api/v1/fixes",
-    description: "List fix notes saved for a failure fingerprint, newest first.",
+    description: "GET lists fix notes saved for a failure fingerprint, newest first. POST saves a note (up to 500 characters) under a fingerprint; JSON body: fingerprint, note, optional runId and release.",
     auth: "api-key",
-    query: [{ name: "fingerprint", description: "Required. The failure fingerprint." }],
-  },
-  {
-    method: "POST",
-    path: "/api/v1/fixes",
-    description: "Save a fix note (up to 500 characters) under a failure fingerprint. JSON body: fingerprint, note, optional runId and release.",
-    auth: "api-key",
-    query: [],
+    query: [{ name: "fingerprint", description: "GET only, required. The failure fingerprint." }],
   },
   {
     method: "GET",

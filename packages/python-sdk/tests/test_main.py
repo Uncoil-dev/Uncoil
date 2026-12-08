@@ -392,9 +392,10 @@ def test_readme_commands_match_the_cli():
     import re
 
     root = Path(__file__).resolve().parents[1]
-    source = (root / "src" / "uncoil" / "__main__.py").read_text(encoding="utf-8")
+    from uncoil.__main__ import COMMANDS
+
     readme = (root / "README.md").read_text(encoding="utf-8")
-    commands = set(re.findall(r'args\[:1\] == \["([a-z-]+)"\]', source)) | {"doctor"}
+    commands = {name for name, _, _ in COMMANDS}
     documented = set(re.findall(r"(?:`|^)uncoil ([a-z-]+)\b", readme, re.M)) | set(re.findall(r"python -m uncoil ([a-z-]+)\b", readme))
     assert len(commands) >= 7
     assert commands - documented == set()
@@ -477,3 +478,32 @@ def test_test_trace_explains_a_rejected_key_like_doctor(monkeypatch, capsys, ing
     assert run_module(monkeypatch, "test-trace", "--key", "uncoil_sk_live_xxxxxxxxxxxx", "--host", ingest_server["host"]) == 1
     out = capsys.readouterr().out
     assert "HTTP 401" in out and "Uncoil setup check" in out
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_help_lists_every_command(monkeypatch, doctor_main, capsys, flag):
+    from uncoil.__main__ import COMMANDS
+
+    assert run_module(monkeypatch, flag) == 0
+    out = capsys.readouterr().out
+    for name, _, _ in COMMANDS:
+        assert f"\n  {name} " in out
+    assert doctor_main[0] == []
+
+
+def test_unknown_command_names_it_and_exits_2(monkeypatch, doctor_main, capsys):
+    assert run_module(monkeypatch, "rnus") == 2
+    err = capsys.readouterr().err
+    assert 'Unknown command "rnus"' in err
+    assert "uncoil --help" in err
+    assert doctor_main[0] == []
+
+
+def test_no_args_still_runs_the_setup_check(monkeypatch, doctor_main):
+    run_module(monkeypatch)
+    assert doctor_main[0] == [[]]
+
+
+def test_doctor_help_still_reaches_the_setup_check(monkeypatch, doctor_main):
+    run_module(monkeypatch, "doctor", "--help")
+    assert doctor_main[0] == [["--help"]]

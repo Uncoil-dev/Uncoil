@@ -71,8 +71,9 @@ export function webhookPayload(info: Info) {
 }
 
 /** Slack message for a cost budget warning or overrun. The budget name is user text, so it is escaped. */
-export function budgetSlackPayload(level: "warning" | "over", heading: string, message: string) {
-  return { text: `${level === "over" ? ":rotating_light:" : ":warning:"} *${heading}*\n${slackEscape(message)}` };
+export function budgetSlackPayload(level: "warning" | "over", heading: string, message: string, links: { label: string; url: string }[] = []) {
+  const linkLine = links.map((link) => `<${link.url}|${slackEscape(link.label)}>`).join(" | ");
+  return { text: `${level === "over" ? ":rotating_light:" : ":warning:"} *${heading}*\n${slackEscape(message)}${linkLine ? `\n${linkLine}` : ""}` };
 }
 
 /** Base address for links in outgoing messages: the configured site with spaces and trailing slashes removed, or the canonical host. */

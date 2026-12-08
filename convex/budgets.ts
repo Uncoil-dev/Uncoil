@@ -2,16 +2,18 @@ import { v } from "convex/values";
 import { mutation, query, internalAction, internalMutation, internalQuery } from "./_generated/server";
 import type { QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
 import { EMAIL_PATTERN, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
-import { budgetSlackPayload } from "./alertMessages";
+import { budgetSlackPayload, siteBase } from "./alertMessages";
 import { escapeHtml, postJson, sendEmail } from "./notify";
 import { budgetLevel, describeBudget, periodBounds, projectSpend, spendBetween } from "./spendMetrics";
 
 const MAX_BUDGETS_PER_PROJECT = 10;
 /** A month of very busy traffic is cut off here; the screen says "at least" when this happens. */
 export const MAX_RUNS_SCANNED = 5000;
+
+const SITE = siteBase(process.env.SITE_URL);
 
 const periodValidator = v.union(v.literal("week"), v.literal("month"));
 
@@ -131,7 +133,54 @@ export const enabledBudgetIds = internalQuery({
   handler: async (ctx) => (await ctx.db.query("costBudgets").withIndex("by_enabled", (q) => q.eq("enabled", true)).take(500)).map((budget) => budget._id),
 });
 
-type Notice = { message: string; level: "warning" | "over"; name: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; projectId: string; spent: number; limitUsd: number; period: "week" | "month"; periodKey: string };
+type Behind = { user?: { id: string; costUsd: number; url: string }; run?: { id: string; costUsd: number; url: string } };
+type Notice = { message: string; level: "warning" | "over"; name: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; projectId: string; spent: number; limitUsd: number; period: "week" | "month"; periodKey: string; behind: Behind };
+
+const MAX_SESSION_LOOKUPS = 1000;
+const cents = (usd: number) => Math.round(usd * 100) / 100;
+
+/**
+ * Who and what the spend came from: the end user who spent the most in the period, and that user's
+ * costliest run (or the costliest run overall when no run names a user). Retries share their run, so
+ * the run link opens every attempt behind one action.
+ */
+async function spendBehind(ctx: QueryCtx, projectId: Id<"projects">, runs: Doc<"agentRuns">[], from: number, to: number): Promise<Behind> {
+  // Costliest first, and at most MAX_SESSION_LOOKUPS sessions read, so a busy month stays inside one mutation's read limits.
+  const inPeriod = runs
+    .filter((run) => { const t = Date.parse(run.startedAt); return t >= from && t < to && Number.isFinite(run.totalCostUsd); })
+    .sort((a, b) => b.totalCostUsd - a.totalCostUsd);
+  const userBySession = new Map<string, string | undefined>();
+  const byUser = new Map<string, { costUsd: number; top: Doc<"agentRuns"> }>();
+  let topRun: Doc<"agentRuns"> | undefined;
+  for (const run of inPeriod) {
+    if (!topRun || run.totalCostUsd > topRun.totalCostUsd) topRun = run;
+    const sessionId = run.sessionId;
+    if (!sessionId) continue;
+    if (!userBySession.has(sessionId)) {
+      if (userBySession.size >= MAX_SESSION_LOOKUPS) continue;
+      const session = await ctx.db.query("sessions").withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId)).first();
+      userBySession.set(sessionId, session?.endUserId || undefined);
+    }
+    const userId = userBySession.get(sessionId);
+    if (!userId) continue;
+    const row = byUser.get(userId) ?? { costUsd: 0, top: run };
+    row.costUsd += run.totalCostUsd;
+    if (run.totalCostUsd > row.top.totalCostUsd) row.top = run;
+    byUser.set(userId, row);
+  }
+  const leader = [...byUser.entries()].sort((a, b) => b[1].costUsd - a[1].costUsd)[0];
+  const run = leader ? leader[1].top : topRun;
+  const base = `${SITE}/dashboard/${projectId}`;
+  return {
+    ...(leader ? { user: { id: leader[0], costUsd: cents(leader[1].costUsd), url: `${base}/users/${encodeURIComponent(leader[0])}` } } : {}),
+    ...(run && run.totalCostUsd > 0 ? { run: { id: run.runId, costUsd: cents(run.totalCostUsd), url: `${base}/runs/${encodeURIComponent(run.runId)}` } } : {}),
+  };
+}
+
+function describeBehind(behind: Behind) {
+  if (behind.user) return ` Most of it came from ${behind.user.id} ($${behind.user.costUsd.toFixed(2)})${behind.run ? `; their costliest run was $${behind.run.costUsd.toFixed(2)}` : ""}.`;
+  return behind.run ? ` The costliest run was $${behind.run.costUsd.toFixed(2)}.` : "";
+}
 
 /** Checks one budget. Each level is announced once per week or month, then stays quiet until the next period. */
 export const evaluate = internalMutation({
@@ -151,9 +200,10 @@ export const evaluate = internalMutation({
     if (alreadyTold) return null;
     // Jumping straight past the limit counts as both, so a late "80% warning" never follows an "over" message.
     await ctx.db.patch(budgetId, level === "over" ? { overPeriod: bounds.key, warnedPeriod: bounds.key } : { warnedPeriod: bounds.key });
-    const message = describeBudget(budget.name, level, spent, budget.limitUsd, budget.period);
+    const behind = await spendBehind(ctx, budget.projectId, scoped, bounds.start, bounds.end);
+    const message = describeBudget(budget.name, level, spent, budget.limitUsd, budget.period) + describeBehind(behind);
     await ctx.db.insert("alerts", { projectId: budget.projectId, runId: `budget:${budgetId}:${bounds.key}:${level}`, type: "cost_budget", message, triggeredAt: new Date(now).toISOString(), state: "active" });
-    return { message, level, name: budget.name, emailTo: budget.emailTo, slackUrl: budget.slackUrl, webhookUrl: budget.webhookUrl, projectId: budget.projectId, spent, limitUsd: budget.limitUsd, period: budget.period, periodKey: bounds.key };
+    return { message, level, name: budget.name, emailTo: budget.emailTo, slackUrl: budget.slackUrl, webhookUrl: budget.webhookUrl, projectId: budget.projectId, spent, limitUsd: budget.limitUsd, period: budget.period, periodKey: bounds.key, behind };
   },
 });
 
@@ -167,28 +217,35 @@ export const checkAll = internalAction({
         if (!notice) continue;
         const sends: Promise<unknown>[] = [];
         const heading = notice.level === "over" ? "Budget passed" : "Budget warning";
+        const links = [
+          ...(notice.behind.user ? [{ label: `See ${notice.behind.user.id}'s spend`, url: notice.behind.user.url }] : []),
+          ...(notice.behind.run ? [{ label: "Open the costliest run", url: notice.behind.run.url }] : []),
+        ];
+        const fallback = "Open your Uncoil dashboard to see where the spend is coming from.";
         if (notice.emailTo.length > 0) {
           sends.push(sendEmail({
             to: notice.emailTo,
             subject: `Uncoil ${heading.toLowerCase()}: ${notice.name}`,
-            text: `${notice.message}\n\nOpen your Uncoil dashboard to see where the spend is coming from.`,
-            html: `<p>${escapeHtml(notice.message)}</p><p>Open your Uncoil dashboard to see where the spend is coming from.</p>`,
+            text: `${notice.message}\n\n${links.map((link) => `${link.label}: ${link.url}`).join("\n") || fallback}`,
+            html: `<p>${escapeHtml(notice.message)}</p><p>${links.map((link) => `<a href="${escapeHtml(link.url)}">${escapeHtml(link.label)}</a>`).join(" | ") || fallback}</p>`,
             idempotencyKey: `budget-${budgetId}-${notice.periodKey}-${notice.level}`,
           }));
         }
-        if (notice.slackUrl) sends.push(postJson("slack", notice.slackUrl, budgetSlackPayload(notice.level, heading, notice.message)));
+        if (notice.slackUrl) sends.push(postJson("slack", notice.slackUrl, budgetSlackPayload(notice.level, heading, notice.message, links)));
         if (notice.webhookUrl) {
           sends.push(postJson("webhook", notice.webhookUrl, {
             event: notice.level === "over" ? "budget.exceeded" : "budget.warning",
             budget: { id: budgetId, name: notice.name, period: notice.period, limitUsd: notice.limitUsd },
             spentUsd: notice.spent,
             message: notice.message,
+            topUser: notice.behind.user ?? null,
+            topRun: notice.behind.run ?? null,
             projectId: notice.projectId,
             firedAt: new Date().toISOString(),
           }));
         }
         await Promise.all(sends);
-        await ctx.runAction(internal.automationRuntime.dispatch, { projectId: notice.projectId as Id<"projects">, source: "cost.threshold", title: `${heading}: ${notice.name}`, message: notice.message, data: { budgetId, level: notice.level, spentUsd: notice.spent, limitUsd: notice.limitUsd } });
+        await ctx.runAction(internal.automationRuntime.dispatch, { projectId: notice.projectId as Id<"projects">, source: "cost.threshold", title: `${heading}: ${notice.name}`, message: notice.message, data: { budgetId, level: notice.level, spentUsd: notice.spent, limitUsd: notice.limitUsd, topUser: notice.behind.user ?? null, topRun: notice.behind.run ?? null } });
       } catch (error) {
         console.error("[budgets] check failed", budgetId, error);
       }

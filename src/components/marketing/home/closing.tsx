@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { appHref } from "@/lib/app-links";
 import { useCase } from "./case-state";
 import { CopyPromptButton } from "./copy-prompt";
 import { BODY, LABEL, primary, secondary } from "./ui";
@@ -15,7 +16,7 @@ import { useCalm } from "./use-calm";
 // one step that puts Uncoil on their own agent. Left alone, it solves itself after a few seconds.
 
 
-const ROWS = 8;
+const ROWS = 6;
 /** Seconds after the field comes into view: the playhead records, then the failure shows. */
 const REC = 2.8;
 /** Left alone this long after the failure shows, the scene finds the cause by itself. */
@@ -45,7 +46,7 @@ function build(cols: number, keep: number[]) {
 }
 
 const ease = (x: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
-const spots = (cols: number, self: boolean) => ({ fail: { r: 3, c: Math.round(cols * 0.7) }, cause: self ? { r: 3, c: Math.round(cols * 0.7) } : { r: 5, c: Math.round(cols * 0.34) } });
+const spots = (cols: number, self: boolean) => ({ fail: { r: 2, c: Math.round(cols * 0.7) }, cause: self ? { r: 2, c: Math.round(cols * 0.7) } : { r: 4, c: Math.round(cols * 0.34) } });
 
 function Field({ solved, onSolve, failTag, causeTag, self, round }: { solved: boolean; onSolve: () => void; failTag: string; causeTag: string; self: boolean; round: number }) {
   const calm = useCalm();
@@ -244,7 +245,7 @@ function Field({ solved, onSolve, failTag, causeTag, self, round }: { solved: bo
   return (
     <div
       ref={wrap}
-      className="relative mx-auto mt-8 w-full max-w-[1280px] md:mt-10"
+      className="relative mx-auto mt-4 w-full max-w-[1280px] md:mt-6"
       // One elliptical mask fades the field into the ground on every side; a single mask needs no
       // compositing, which some browsers lack, so the edge never shows hard.
       style={{ maskImage: FADE, WebkitMaskImage: FADE }}
@@ -274,14 +275,14 @@ export function Closing() {
   const fail = c.steps[5];
 
   return (
-    <section id="close" style={INK_GRID} className="relative isolate overflow-hidden px-5 pb-4 pt-20 text-[#eceae3] md:px-10 md:pb-6 md:pt-28" aria-labelledby="close-title">
+    <section id="close" style={INK_GRID} className="relative isolate overflow-hidden px-5 pb-4 pt-14 text-[#eceae3] md:px-10 md:pb-6 md:pt-20" aria-labelledby="close-title">
       {/* The light sheets' drafting grid, grain and marks, drawn in cream; the footer below shares them. */}
       <InkMarks marks="close" />
       <div className="relative z-10 mx-auto flex max-w-[1200px] flex-col items-center text-center">
         <p className={`text-[#eceae3]/55 ${LABEL}`}>Try it</p>
-        <h2 id="close-title" className="mt-6 font-pixel text-[clamp(2.6rem,6vw,5.5rem)] leading-[0.88] tracking-[-0.07em]">
-          A run just failed.
-          <span className="block text-[#eceae3]/40">Click it. Find the cause.</span>
+        <h2 id="close-title" className="mt-4 font-pixel text-[clamp(2.4rem,5vw,4.5rem)] leading-[0.9] tracking-[-0.07em]">
+          Your agent&apos;s next failure,
+          <span className="block text-[#eceae3]/40">found in one click.</span>
         </h2>
       </div>
 
@@ -297,11 +298,11 @@ export function Closing() {
 
       {/* Under the field: what to do before the click, the answer after it. Both share one cell, so
           the room never changes and the page below never jumps; the buttons are there all along. */}
-      <div className="mx-auto mt-6 flex max-w-[760px] flex-col items-center text-center">
+      <div className="mx-auto mt-2 flex max-w-[760px] flex-col items-center text-center">
         <div aria-live="polite" className="grid [&>*]:[grid-area:1/1]">
           <div aria-hidden={solved} className={`transition-opacity duration-500 ${solved ? "invisible opacity-0" : "opacity-100"}`}>
             <p className={`text-[#eceae3]/55 ${LABEL}`}>Your turn</p>
-            <p className="mt-3 font-pixel text-[clamp(1.5rem,2.6vw,2.25rem)] leading-tight tracking-[-0.05em] text-balance">Click the pulsing square to find what broke.</p>
+            <p className="mt-3 font-pixel text-[clamp(1.5rem,2.6vw,2.25rem)] leading-tight tracking-[-0.05em] text-balance">Click the pulsing square to find what broke it.</p>
             <p className={`mt-3 text-[#eceae3]/70 ${BODY}`}>No sign-up. It is the example run from the top of the page.</p>
           </div>
           <div aria-hidden={!solved} className={`transition-opacity duration-500 ${solved ? "opacity-100" : "invisible opacity-0"}`}>
@@ -325,11 +326,11 @@ export function Closing() {
             </p>
           </div>
         </div>
-        <div className="mt-7 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap sm:justify-center">
-          <CopyPromptButton wide label="Copy the setup prompt" className={primary("ink")} />
-          <Link href="/demo/project" className={secondary("ink")}>
-            Open the full demo <ArrowRight aria-hidden="true" className="size-4" />
+        <div className="mt-6 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap sm:justify-center">
+          <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("ink")}`}>
+            Start tracing free <ArrowRight aria-hidden="true" className="size-4 transition-transform group-hover:translate-x-1" />
           </Link>
+          <CopyPromptButton wide label="Copy the setup prompt" className={secondary("ink")} />
         </div>
       </div>
     </section>

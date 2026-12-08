@@ -1,19 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { ArrowRight } from "lucide-react";
-import { appHref } from "@/lib/app-links";
 import { useCase } from "./case-state";
-import { CopyPromptButton } from "./copy-prompt";
-import { BODY, LABEL, primary, secondary } from "./ui";
+import { BODY, LABEL } from "./ui";
 import { INK_GRID, InkMarks } from "./paper";
 import { useCalm } from "./use-calm";
 
 // The closing scene is a thing to do, not another headline: a field of square cells shaped like
 // the logo's dissolve, recorded by a playhead like a run. One cell fails and pulses. The visitor
-// clicks it, a yellow line walks back to the cell that caused it, and the answer appears with the
-// one step that puts Uncoil on their own agent. Left alone, it solves itself after a few seconds.
+// clicks it, a yellow line walks back to the cell that caused it, and the answer appears. Left
+// alone, it solves itself after a few seconds. The one call to start is the footer's, right below.
 
 
 const ROWS = 6;
@@ -275,7 +271,7 @@ export function Closing() {
   const fail = c.steps[5];
 
   return (
-    <section id="close" style={INK_GRID} className="relative isolate overflow-hidden px-5 pb-4 pt-14 text-[#eceae3] md:px-10 md:pb-6 md:pt-20" aria-labelledby="close-title">
+    <section id="close" style={INK_GRID} className="relative isolate overflow-hidden px-5 pb-10 pt-14 text-[#eceae3] md:px-10 md:pb-16 md:pt-20" aria-labelledby="close-title">
       {/* The light sheets' drafting grid, grain and marks, drawn in cream; the footer below shares them. */}
       <InkMarks marks="close" />
       <div className="relative z-10 mx-auto flex max-w-[1200px] flex-col items-center text-center">
@@ -325,12 +321,6 @@ export function Closing() {
               </button>
             </p>
           </div>
-        </div>
-        <div className="mt-6 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap sm:justify-center">
-          <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("ink")}`}>
-            Start tracing free <ArrowRight aria-hidden="true" className="size-4 transition-transform group-hover:translate-x-1" />
-          </Link>
-          <CopyPromptButton wide label="Copy the setup prompt" className={secondary("ink")} />
         </div>
       </div>
     </section>

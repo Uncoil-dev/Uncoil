@@ -59,7 +59,8 @@ function LiveDashboard() {
   const locked = !coarse && !open;
   const src = appHref(TABS[tab][1]);
   return (
-    <div className="border-2 border-[#090909] bg-[#0c0c0b] shadow-[10px_10px_0_0_#f4d44d] md:shadow-[14px_14px_0_0_#f4d44d]">
+    // It locks again as soon as the pointer leaves it, so the page always scrolls past it.
+    <div onMouseLeave={() => setOpen(false)} className="border-2 border-[#090909] bg-[#0c0c0b] shadow-[10px_10px_0_0_#f4d44d] md:shadow-[14px_14px_0_0_#f4d44d]">
       <div className="flex items-center justify-between gap-3 border-b-2 border-[#eceae3]/15 pr-3">
         <div role="tablist" aria-label="Demo page" className="flex">
           <span className="flex items-center border-r-2 border-[#eceae3]/15 px-4" aria-hidden="true"><UncoilMark className="h-3" /></span>

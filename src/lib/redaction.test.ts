@@ -169,6 +169,8 @@ test("redactForShare masks secrets written as plain text key-value pairs", () =>
   assert.equal(redactForShare("whsec_abcdefghijklmnop12345"), "[REDACTED_API_KEY]");
 });
 
+// Inputs near 1 MB: a linear pass takes tens of milliseconds, a quadratic one takes minutes, so a
+// one-second budget catches a regression without failing on a busy CI runner.
 test("redactForShare handles long adversarial tokens in linear time", () => {
   const inputs = [
     "secret".repeat(170_000),
@@ -179,7 +181,7 @@ test("redactForShare handles long adversarial tokens in linear time", () => {
   for (const input of inputs) {
     const start = performance.now();
     redactForShare(input);
-    assert.ok(performance.now() - start < 100, `took ${Math.round(performance.now() - start)}ms`);
+    assert.ok(performance.now() - start < 1000, `took ${Math.round(performance.now() - start)}ms`);
   }
   assert.equal(redactForShare("db_password: hunter2"), "db_password: [REDACTED_SECRET]");
   assert.equal(redactForShare("https://x.test/?my_token=abc"), "https://x.test/?my_token=[REDACTED_SECRET]");

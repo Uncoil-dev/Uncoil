@@ -15,6 +15,7 @@ import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
 import { runReport } from "./report";
 import { runTestTrace } from "./test-trace";
+import { runSetCap } from "./guard-cap";
 import { formatImportSummary, runImport } from "./import";
 import { formatSimulation, runGuardSimulate } from "./guard-simulate";
 
@@ -31,6 +32,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil check --release <tag> [limits] [options]
        uncoil report <runId> [--include-io] [options]
        uncoil guard simulate [options]
+       uncoil guard set-cap <dollars|off> [options]
        uncoil import <file> --format gateway-json|usage-csv|otlp-json [options]
        uncoil --version
 
@@ -47,6 +49,7 @@ report  Print a Markdown postmortem of one run (failed step, error, cost, durati
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
 check   Pass or fail a release against limits on fail rate, p95 latency and cost. Exit code 1 on fail, 2 on bad usage.
 guard   Replay your recent runs against a cost cap or step limit: "guard simulate --max-cost 2". Read-only.
+        "guard set-cap <dollars|off>" sets a project-wide cost cap per run that guarded runs apply (Pro and Team).
 import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
 
 init options:
@@ -171,6 +174,7 @@ export async function main(argv: string[]) {
   let runId: string | undefined;
   let format: string | undefined;
   let dryRun = false;
+  const positional: string[] = [];
   let maxCost: number | undefined;
   let maxSteps: number | undefined;
   let last: number | undefined;
@@ -214,6 +218,7 @@ export async function main(argv: string[]) {
     else if (arg === "--include-io" && command === "report") includeIo = true;
     else if (command === "report" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
+    else if (command === "guard" && !arg.startsWith("-")) positional.push(arg);
     else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (arg === "--failed" && command === "runs") failed = true;
     else if (arg === "--since" && command === "runs") since = value();
@@ -259,7 +264,12 @@ export async function main(argv: string[]) {
   }
   loadUncoilEnv(process.cwd());
   if (command === "guard") {
-    if (runId !== "simulate") { console.error(`Usage: uncoil guard simulate --max-cost <usd> [--max-steps <n>] [--last <n>]\n\n${HELP}`); return 2; }
+    if (positional[0] === "set-cap") {
+      const result = await runSetCap(positional[1], options);
+      console.log(json ? JSON.stringify(result) : result.message);
+      return result.ok ? 0 : 1;
+    }
+    if (runId !== "simulate") { console.error(`Usage: uncoil guard simulate --max-cost <usd> [--max-steps <n>] [--last <n>]\n       uncoil guard set-cap <dollars per run | off>\n\n${HELP}`); return 2; }
     try {
       const result = await runGuardSimulate({ ...options, maxCostUsd: maxCost, maxSteps, last });
       console.log(json ? JSON.stringify(result, null, 2) : formatSimulation(result));

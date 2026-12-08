@@ -33,7 +33,7 @@ export default async function BlogPage() {
     .map((t) => ({ name: t.name, count: t.posts.length, posts: t.posts.slice(0, 3) }));
 
   return (
-    <main className="overflow-x-clip bg-[#eceae3] text-[#090909]">
+    <div className="overflow-x-clip bg-[#eceae3] text-[#090909]">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdString([breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Blog", path: "/blog" }]), itemListJsonLd("Uncoil blog", journal.map((p) => ({ name: p.title, path: `/blog/${p.slug}` })))]) }}
@@ -55,6 +55,6 @@ export default async function BlogPage() {
           ]}
         />
       </div>
-    </main>
+    </div>
   );
 }

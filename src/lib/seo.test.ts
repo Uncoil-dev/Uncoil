@@ -165,3 +165,11 @@ test("docMetadata keeps noindex docs out of search and indexes the rest", () => 
   assert.equal(docMetadata({ noindex: false }, page).alternates?.canonical, "/docs/demo");
   assert.deepEqual(docMetadata({ noindex: true }, page).robots, { index: false, follow: false });
 });
+
+test("docs article markup is a TechArticle that carries the page's last-updated date", () => {
+  const doc = articleJsonLd({ headline: "CLI workflows", description: "d", path: "/docs/cli", type: "TechArticle", dateModified: "2026-12-01" });
+  assert.equal(doc["@type"], "TechArticle");
+  assert.equal(doc.dateModified, "2026-12-01");
+  assert.equal(doc.mainEntityOfPage["@id"], "https://www.uncoil.dev/docs/cli");
+  assert.equal(articleJsonLd({ headline: "Post", description: "d", path: "/blog/p" })["@type"], "Article");
+});

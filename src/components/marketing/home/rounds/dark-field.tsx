@@ -92,20 +92,33 @@ function Scan() {
 
 function rand(seed: number) { let x = seed; return () => { x = (x * 16807) % 2147483647; return x / 2147483647; }; }
 
-/** Pixel dissolve fade: squares thick at the top and bottom edges, thinning toward the middle. */
-function Fade() {
-  const r = rand(7);
-  const cols = 160, rows = 70, cell = 12;
+type Edges = "both" | "top" | "bottom";
+
+const BAND_COLS = 200, BAND_ROWS = 10, CELL = 12;
+
+/** One band of squares, thick at the outer edge and thinning inward. Drawn at a fixed pixel size so the squares stay square. */
+function Band({ at, seed }: { at: "top" | "bottom"; seed: number }) {
+  const r = rand(seed);
   const cells: { x: number; y: number; yl: boolean }[] = [];
-  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-    const d = Math.min(y, rows - 1 - y);
-    const p = Math.max(0, 0.32 - d * 0.035);
-    if (r() < p) cells.push({ x, y, yl: r() < 0.06 });
+  for (let y = 0; y < BAND_ROWS; y++) for (let x = 0; x < BAND_COLS; x++) {
+    const d = at === "top" ? y : BAND_ROWS - 1 - y;
+    if (r() < Math.max(0, 0.32 - d * 0.035)) cells.push({ x, y, yl: r() < 0.06 });
   }
+  const w = BAND_COLS * CELL, h = BAND_ROWS * CELL;
   return (
-    <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" preserveAspectRatio="none" viewBox={`0 0 ${cols * cell} ${rows * cell}`}>
-      {cells.map((c, i) => <rect key={i} x={c.x * cell} y={c.y * cell} width={cell} height={cell} fill={c.yl ? "rgba(244,212,77,0.5)" : "rgba(236,234,227,0.06)"} />)}
+    <svg aria-hidden="true" width={w} height={h} viewBox={`0 0 ${w} ${h}`} shapeRendering="crispEdges" className={`pointer-events-none absolute left-1/2 -translate-x-1/2 ${at === "top" ? "top-0" : "bottom-0"}`}>
+      {cells.map((c, i) => <rect key={i} x={c.x * CELL} y={c.y * CELL} width={CELL} height={CELL} fill={c.yl ? "rgba(244,212,77,0.5)" : "rgba(236,234,227,0.06)"} />)}
     </svg>
+  );
+}
+
+/** Pixel dissolve fade: squares thick at the section's edges, thinning toward the middle. Where two dark parts meet, only the outer edges get a band. */
+function Fade({ edges = "both" }: { edges?: Edges }) {
+  return (
+    <span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+      {edges !== "bottom" && <Band at="top" seed={7} />}
+      {edges !== "top" && <Band at="bottom" seed={11} />}
+    </span>
   );
 }
 
@@ -138,11 +151,11 @@ function Trace() {
  * The ground of a dark section. Blinking pixels by default; `?dark=grid` or `?dark=scan`
  * in the address shows one of the other looks, to compare them on the real page.
  */
-export function DarkField() {
+export function DarkField({ edges = "both" }: { edges?: Edges }) {
   const look = useLook();
   if (look === "grid") return <span aria-hidden="true" data-doc-grid="" className="absolute inset-0" style={INK_GRID} />;
-  if (look === "fadetrace") return <><Fade /><Trace /></>;
-  if (look === "fade") return <Fade />;
+  if (look === "fadetrace") return <><Fade edges={edges} /><Trace /></>;
+  if (look === "fade") return <Fade edges={edges} />;
   return (
     <>
       <span aria-hidden="true" className="absolute inset-0" style={DOTS} />

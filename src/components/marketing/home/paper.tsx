@@ -41,7 +41,7 @@ export const SHADE: CSSProperties = {
   backgroundImage: "repeating-linear-gradient(135deg, rgba(9,9,9,0.08) 0 1px, transparent 1px 6px)",
 };
 
-type Kind = "steps" | "arcs" | "band" | "notch" | "ruler" | "fan" | "frames" | "plug" | "spans" | "crop" | "bracket" | "hatch";
+type Kind = "steps" | "arcs" | "band" | "notch" | "ruler" | "fan" | "frames" | "plug" | "spans" | "crop" | "bracket" | "hatch" | "fault";
 type Mark = { kind: Kind; top: string; left: string; w: number; flip?: boolean; strong?: boolean };
 /** Placed down the page: top in percent of its height, left in percent of its width, width in px. */
 const SHAPES: readonly Mark[] = [
@@ -107,6 +107,13 @@ const SETS = {
     { kind: "crop", top: "calc(100% - 104px)", left: "79%", w: 150, strong: true },
     { kind: "hatch", top: "calc(100% - 40px)", left: "34%", w: 420, flip: true, strong: true },
   ],
+  // A split slab: the ground broken along one jagged line, offset like a fault.
+  broke: [
+    { kind: "fault", top: "3%", left: "-4%", w: 360, strong: true },
+    { kind: "crop", top: "5%", left: "82%", w: 170, strong: true },
+    { kind: "fault", top: "calc(100% - 150px)", left: "74%", w: 320, flip: true, strong: true },
+    { kind: "ruler", top: "calc(100% - 60px)", left: "6%", w: 200, strong: true },
+  ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
@@ -115,7 +122,7 @@ const SETS = {
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";
-const H: Record<Kind, number> = { steps: 100, arcs: 100, band: 40, notch: 130, ruler: 12, fan: 70, frames: 80, plug: 60, spans: 64, crop: 60, bracket: 150, hatch: 8 };
+const H: Record<Kind, number> = { steps: 100, arcs: 100, band: 40, notch: 130, ruler: 12, fan: 70, frames: 80, plug: 60, spans: 64, crop: 60, bracket: 150, hatch: 8, fault: 60 };
 /** Marks for a section whose paper only shows in margins draw a little darker, so they still read. */
 const LINE_STRONG = "rgba(9,9,9,0.24)";
 
@@ -152,6 +159,14 @@ function Shape({ kind, w, flip, strong }: { kind: Kind; w: number; flip?: boolea
           ].map(([x, y, bw]) => <path key={y} d={`M${x} ${y} H${x + bw} V${y + 7} H${x} Z`} fill={fill} />)}
         {kind === "crop" && <path d="M0 10 H8 M10 0 V8 M100 10 H92 M90 0 V8 M0 50 H8 M10 60 V52 M100 50 H92 M90 60 V52" />}
         {kind === "bracket" && <path d="M100 0 H40 V30 H20 V60 H0 V90 H20 V120 H40 V150 H100" />}
+        {kind === "fault" && (
+          <>
+            <path d="M0 22 L18 22 L26 10 L38 30 L50 14 L60 26 L74 8 L84 20 L100 20 V0 H0 Z" fill={fill} stroke="none" />
+            <path d="M0 22 L18 22 L26 10 L38 30 L50 14 L60 26 L74 8 L84 20 L100 20" />
+            <path d="M0 40 L18 40 L26 28 L38 48 L50 32 L60 44 L74 26 L84 38 L100 38" />
+            <path d="M0 40 L18 40 L26 28 L38 48 L50 32 L60 44 L74 26 L84 38 L100 38 V60 H0 Z" fill={fill} stroke="none" />
+          </>
+        )}
         {kind === "hatch" && <path d="M4 0 H100 L96 8 H0 Z" fill={fill} stroke="none" />}
         {kind === "ruler" && (
           <>

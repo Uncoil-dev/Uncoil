@@ -12,6 +12,7 @@ import { Fix } from "./fix";
 import { FounderNote } from "./founder";
 import { Hero } from "./hero";
 import { PaperGround } from "./paper";
+import { BrokeIssue } from "./rounds/broke-issue";
 import { Night } from "./rounds/broke-wild";
 import { Alerts } from "./rounds/alerts";
 import { CostsNight } from "./rounds/costs-night";
@@ -24,7 +25,6 @@ import { CasePicker } from "./case-picker";
 import { Inventory } from "./inventory";
 import { Price } from "./price";
 import { Setup } from "./setup";
-import { Where } from "./where";
 
 /** One visually hidden live region: says which example the page now tells after the visitor picks one. */
 function CaseAnnouncer() {
@@ -61,7 +61,9 @@ export function HomePage() {
         <div className="bg-[#090909] pt-6 text-[#eceae3]">
           <CasePicker />
         </div>
-        <Where />
+        <PaperGround marks="broke" rich>
+          <BrokeIssue />
+        </PaperGround>
         <PaperGround marks="trace">
           <Night />
         </PaperGround>

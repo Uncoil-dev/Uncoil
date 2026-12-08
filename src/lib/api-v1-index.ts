@@ -1,5 +1,5 @@
 export type ApiEndpoint = {
-  method: "GET" | "GET, POST";
+  method: "GET";
   path: string;
   description: string;
   auth: "api-key" | "none";
@@ -25,16 +25,9 @@ export const V1_ENDPOINTS: readonly ApiEndpoint[] = [
     ],
   },
   {
-    method: "GET, POST",
-    path: "/api/v1/fixes",
-    description: "GET lists fix notes saved for a failure fingerprint, newest first. POST saves a note (up to 500 characters) under a fingerprint; JSON body: fingerprint, note, optional runId and release.",
-    auth: "api-key",
-    query: [{ name: "fingerprint", description: "GET only, required. The failure fingerprint." }],
-  },
-  {
     method: "GET",
     path: "/api/v1/runs/{runId}",
-    description: "One run's summary, with its first failing step and any saved fix note (known_fix) when the run failed.",
+    description: "One run's summary, with its first failing step when the run failed.",
     auth: "api-key",
     query: [],
   },
@@ -44,6 +37,13 @@ export const V1_ENDPOINTS: readonly ApiEndpoint[] = [
     description: "One run's spans, oldest first, with the project's redaction rules applied.",
     auth: "api-key",
     query: [{ name: "limit", description: "Number of spans, 1-500. Default 100." }],
+  },
+  {
+    method: "GET",
+    path: "/api/v1/runs/{runId}/cost",
+    description: "One run's cost breakdown: per-step shares, cost of repeated calls and input-token growth.",
+    auth: "api-key",
+    query: [],
   },
   {
     method: "GET",

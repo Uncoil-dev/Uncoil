@@ -9,6 +9,7 @@ import { spreadFrom } from "./logo-form";
 import { ICON_SIZE, MENU_ICONS, iconFor } from "./page-icons";
 import { PhoneMenu } from "./phone-menu";
 import { SiteFooter } from "./site-footer";
+import { MainLandmark, SkipLink } from "./main-landmark";
 
 describe("site footer", () => {
   const html = renderToStaticMarkup(createElement(SiteFooter));
@@ -115,5 +116,15 @@ describe("phone menu", () => {
     for (const name of Object.keys(NAV_MENUS)) expect(html).toContain(`>${name}</span>`);
     expect(html).toContain('href="/pricing"');
     expect(html).not.toContain(`href="${NAV_MENUS.Product.links[0][2]}"`);
+  });
+});
+
+describe("main landmark and skip link", () => {
+  it("points the skip link at the one main element, which can take focus", () => {
+    const link = renderToStaticMarkup(createElement(SkipLink));
+    const main = renderToStaticMarkup(createElement(MainLandmark, null, createElement("p", null, "Body")));
+    expect(link).toContain('href="#main-content"');
+    expect(main).toMatch(/^<main id="main-content" tabindex="-1"/);
+    expect(main.match(/<main/g)).toHaveLength(1);
   });
 });

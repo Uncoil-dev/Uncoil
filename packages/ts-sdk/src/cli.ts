@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatReport, runDoctor, type DoctorOptions } from "./doctor";
 import { runTail } from "./tail";
+import { formatCheck, runCheck } from "./check-command";
+import type { CheckThresholds } from "./check";
 import { fetchRuns, formatRuns } from "./runs";
 import { fetchUserCosts, formatUserCosts } from "./users";
 import { fetchTopics, formatTopics } from "./topics";
@@ -13,6 +15,7 @@ import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
 import { runReport } from "./report";
 import { runTestTrace } from "./test-trace";
+import { runSetCap } from "./guard-cap";
 import { formatImportSummary, runImport } from "./import";
 import { formatSimulation, runGuardSimulate } from "./guard-simulate";
 
@@ -26,8 +29,10 @@ export const HELP = `Usage: uncoil init [options]
        uncoil runs [--failed] [--since 24h] [--limit 20] [options]
        uncoil users costs [--month 2026-11 | --from <day> --to <day>] [--csv] [options]
        uncoil tail [options]
+       uncoil check --release <tag> [limits] [options]
        uncoil report <runId> [--include-io] [options]
        uncoil guard simulate [options]
+       uncoil guard set-cap <dollars|off> [options]
        uncoil import <file> --format gateway-json|usage-csv|otlp-json [options]
        uncoil --version
 
@@ -42,7 +47,9 @@ runs    List recent runs, or only failed ones, with cost, duration and the first
 users   Cost, runs and failed runs per end user for a month or date range, with a total. --csv prints the CSV file.
 report  Print a Markdown postmortem of one run (failed step, error, cost, duration, link) to paste into an issue or PR. No payloads unless --include-io.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
+check   Pass or fail a release against limits on fail rate, p95 latency and cost. Exit code 1 on fail, 2 on bad usage.
 guard   Replay your recent runs against a cost cap or step limit: "guard simulate --max-cost 2". Read-only.
+        "guard set-cap <dollars|off>" sets a project-wide cost cap per run that guarded runs apply (Pro and Team).
 import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
 
 init options:
@@ -73,6 +80,8 @@ topics and tail options:
   --host <url>      Custom host (default: UNCOIL_HOST)
   --json            Print the result as JSON
 
+check options: --release <tag> (or --since), --since <30m|2h|7d> (default 24h), --max-fail-rate <0-1>, --max-p95 <ms>, --max-avg-cost <usd>, --max-cost-per-run <usd>, --allow-empty (pass when no runs are found), --allow-missing (pass a limit when no run reported that value; by default it fails as "no data"), plus --key, --region, --host and --json.
+
 users costs options: --month <YYYY-MM>, or --from and --to as YYYY-MM-DD (both days included, at most 92 days; default last calendar month), --csv, plus --key, --region, --host and --json.
 
 guard simulate options: --max-cost <usd> and/or --max-steps <n> (at least one), --last <n> runs (default 100, max 500), plus --key, --region, --host and --json.
@@ -93,11 +102,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "runs" | "tail" | "open" | "report" | "import" | "guard" | "users" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "runs" | "tail" | "check" | "open" | "report" | "import" | "guard" | "users" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "open" || first === "report" || first === "import" || first === "guard" || first === "users") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "open", "report", "import", "guard" or "users".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "check" || first === "open" || first === "report" || first === "import" || first === "guard" || first === "users") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "check", "open", "report", "import", "guard" or "users".` };
   return { command: "doctor", args: argv };
 }
 
@@ -105,6 +114,36 @@ export function parseCommand(argv: string[]): { command: "init" | "login" | "doc
 export function optionValue(args: string[], index: number): string | undefined {
   const next = args[index + 1];
   return next && !next.startsWith("--") ? next : undefined;
+}
+
+/** Reads the check command's own options; anything else is a usage error. */
+export function parseCheckArgs(args: string[]): { release?: string; sinceMinutes: number; thresholds: CheckThresholds } | { error: string } {
+  let release: string | undefined;
+  let sinceMinutes: number | undefined;
+  const thresholds: CheckThresholds = {};
+  const numbers: Record<string, [keyof CheckThresholds, number]> = { "--max-fail-rate": ["maxFailRate", 1], "--max-p95": ["maxP95Latency", Infinity], "--max-avg-cost": ["maxAvgCost", Infinity], "--max-cost-per-run": ["maxCostPerRun", Infinity] };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--json" || arg === "--key" || arg === "--region" || arg === "--host") { if (arg !== "--json") i++; continue; }
+    if (arg === "--allow-empty") { thresholds.passWhenNoRuns = true; continue; }
+    if (arg === "--allow-missing") { thresholds.allowMissing = true; continue; }
+    const value = args[++i];
+    if (value === undefined || value.startsWith("--")) return { error: `Missing value for ${arg}.` };
+    if (arg === "--release") release = value;
+    else if (arg === "--since") {
+      const match = /^(\d+)([mhd])$/.exec(value);
+      const minutes = match ? Number(match[1]) * { m: 1, h: 60, d: 1440 }[match[2] as "m" | "h" | "d"] : 0;
+      if (!minutes || minutes > 10080) return { error: "--since must look like 30m, 2h or 7d, and be at most 7d." };
+      sinceMinutes = minutes;
+    } else if (numbers[arg]) {
+      const [key, max] = numbers[arg];
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < 0 || n > max) return { error: `${arg} must be a number${max === 1 ? " from 0 to 1" : " of 0 or more"}.` };
+      (thresholds as Record<string, number>)[key] = n;
+    } else return { error: `Unknown option ${arg}.` };
+  }
+  if (!release && sinceMinutes === undefined) return { error: "Pass --release <tag> or --since <window>." };
+  return { release, sinceMinutes: sinceMinutes ?? 1440, thresholds };
 }
 
 /** Reports a failure and returns the exit code: with --json one `{ ok: false, error: { code, message } }` line on stdout, otherwise the message on stderr. Exit codes: 1 failure, 2 usage. */
@@ -127,6 +166,7 @@ export async function main(argv: string[]) {
   const { command, args } = parsed;
   if (command === "version") { console.log(sdkVersion()); return 0; }
   const options: DoctorOptions & LoginOptions = {};
+  if (command === "check" && (args.includes("-h") || args.includes("--help"))) { console.log(HELP); return 0; }
   const json = args.includes("--json");
   let write = false;
   let newProject: string | undefined;
@@ -134,6 +174,7 @@ export async function main(argv: string[]) {
   let runId: string | undefined;
   let format: string | undefined;
   let dryRun = false;
+  const positional: string[] = [];
   let maxCost: number | undefined;
   let maxSteps: number | undefined;
   let last: number | undefined;
@@ -166,6 +207,7 @@ export async function main(argv: string[]) {
     else if (arg === "--new" && command === "login") newProject = value();
     else if (arg === "--no-browser" && command === "login") options.browser = false;
     else if (arg === "--env-file" && command === "login") options.envFile = value();
+    else if (command === "check" && arg.startsWith("--") && !["--key", "--region", "--host", "--json"].includes(arg)) { if (arg !== "--allow-empty" && arg !== "--allow-missing") i++; }
     else if (arg === "--print" && command === "open") print = true;
     else if (arg === "--format" && command === "import") format = value();
     else if (arg === "--max-cost" && command === "guard") { maxCost = Number(value()); if (!Number.isFinite(maxCost) || maxCost < 0) { console.error("--max-cost must be a number of dollars, 0 or more."); return 2; } }
@@ -176,6 +218,7 @@ export async function main(argv: string[]) {
     else if (arg === "--include-io" && command === "report") includeIo = true;
     else if (command === "report" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
+    else if (command === "guard" && !arg.startsWith("-")) positional.push(arg);
     else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (arg === "--failed" && command === "runs") failed = true;
     else if (arg === "--since" && command === "runs") since = value();
@@ -221,7 +264,12 @@ export async function main(argv: string[]) {
   }
   loadUncoilEnv(process.cwd());
   if (command === "guard") {
-    if (runId !== "simulate") { console.error(`Usage: uncoil guard simulate --max-cost <usd> [--max-steps <n>] [--last <n>]\n\n${HELP}`); return 2; }
+    if (positional[0] === "set-cap") {
+      const result = await runSetCap(positional[1], options);
+      console.log(json ? JSON.stringify(result) : result.message);
+      return result.ok ? 0 : 1;
+    }
+    if (runId !== "simulate") { console.error(`Usage: uncoil guard simulate --max-cost <usd> [--max-steps <n>] [--last <n>]\n       uncoil guard set-cap <dollars per run | off>\n\n${HELP}`); return 2; }
     try {
       const result = await runGuardSimulate({ ...options, maxCostUsd: maxCost, maxSteps, last });
       console.log(json ? JSON.stringify(result, null, 2) : formatSimulation(result));
@@ -235,6 +283,15 @@ export async function main(argv: string[]) {
       console.log(json ? JSON.stringify(summary) : formatImportSummary(summary));
       return summary.failed ? 1 : 0;
     } catch (error) { return fail(json, "import_failed", (error as Error).message); }
+  }
+  if (command === "check") {
+    const parsedCheck = parseCheckArgs(args);
+    if ("error" in parsedCheck) { console.error(`${parsedCheck.error}\n\n${HELP}`); return 2; }
+    try {
+      const result = await runCheck({ ...options, ...parsedCheck });
+      console.log(json ? JSON.stringify(result, null, 2) : formatCheck(result));
+      return result.pass ? 0 : 1;
+    } catch (error) { console.error((error as Error).message); return 2; }
   }
   if (command === "topics") {
     try {

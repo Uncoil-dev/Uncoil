@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { BODY, H2, LABEL } from "@/components/marketing/home/ui";
+import { MIGRATION_GUIDE_HREF } from "./switch-data";
 import type { moveGuides } from "./switch-guides";
 
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
@@ -52,7 +53,12 @@ export function SwitchTools({ guides }: { guides: ReturnType<typeof moveGuides> 
             ))}
           </div>
         </div>
-        <p className="mt-10 max-w-3xl text-base leading-7 opacity-70">
+        <p className="mt-10 max-w-3xl text-base leading-7">
+          Coming from a proxy that logs your model calls? Read the{" "}
+          <Link href={MIGRATION_GUIDE_HREF} className="underline decoration-[#090909] underline-offset-4">proxy to tracing migration guide</Link>.
+          Have an export of those logs? Send it in with <code className="font-mono text-sm">uncoil import &lt;file&gt; --format gateway-json</code>, and add <code className="font-mono text-sm">--dry-run</code> first to see the count.
+        </p>
+        <p className="mt-6 max-w-3xl text-base leading-7 opacity-70">
           Using something else, or plain OpenTelemetry? Uncoil takes standard OTLP spans over HTTP, so most setups only change the endpoint and the key. See the{" "}
           <Link href="/integrations/opentelemetry" className="underline decoration-[#090909] underline-offset-4">OpenTelemetry guide</Link> or the{" "}
           <Link href="/docs/quickstart" className="underline decoration-[#090909] underline-offset-4">quickstart</Link>.

@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { requireServer } from "./serverAuth";
 import { internal } from "./_generated/api";
 import { FAILURE_ANNOUNCE_DELAY_MS } from "./agentRuns";
 
@@ -72,50 +73,73 @@ async function scheduleFailedRunDelivery(ctx: MutationCtx, alertId: Id<"alerts">
   await ctx.scheduler.runAfter(FAILURE_ANNOUNCE_DELAY_MS, internal.alerts.deliverIfStillFailed, { alertId, failingStep, check });
 }
 
+const alertArgs = {
+  projectId: v.id("projects"),
+  runId: v.string(),
+  type: v.string(),
+  message: v.string(),
+  triggeredAt: v.string(),
+  state: v.optional(v.union(v.literal("active"), v.literal("resolved"), v.literal("muted"))),
+  // Only used for the Discord message; not stored on the alert.
+  failingStep: v.optional(v.string()),
+};
+
+async function recordAlert(
+  ctx: MutationCtx,
+  { failingStep, ...args }: { projectId: Id<"projects">; runId: string; type: string; message: string; triggeredAt: string; state?: "active" | "resolved" | "muted"; failingStep?: string },
+) {
+  const sameRun = await ctx.db
+    .query("alerts")
+    .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", args.projectId).eq("runId", args.runId))
+    .take(50);
+
+  const duplicate = sameRun.find((alert) => alert.type === args.type);
+
+  const run = args.type === "run_failed" ? await findRun(ctx, args.projectId, args.runId) : null;
+
+  // `created` tells callers whether this is a new alert, so a run with many error spans notifies once.
+  if (duplicate) {
+    // Re-fail rule (same as "a run fails" automations): each time the run turns failed it gets a new
+    // failure check. An alert that is not muted follows the newest one and waits again, so a run that
+    // recovered and fails later posts once more, and a fail, recover, fail inside the wait posts once.
+    const refailed =
+      run?.status === "failed" && run.failureCheck !== undefined && run.failureCheck !== duplicate.failureCheck;
+    if (!refailed || duplicate.state === "muted") return { alertId: duplicate._id, created: false };
+    await ctx.db.patch(duplicate._id, { state: "active", resolvedAt: undefined, failureCheck: run.failureCheck, triggeredAt: args.triggeredAt });
+    await scheduleFailedRunDelivery(ctx, duplicate._id, run.failureCheck, failingStep);
+    return { alertId: duplicate._id, created: false };
+  }
+
+  const failureCheck = run?.failureCheck;
+  const alertId = await ctx.db.insert("alerts", { ...args, state: args.state ?? "active", failureCheck });
+
+  // Only a newly recorded alert is delivered, so a run that raises several error spans posts once.
+  if (args.type === "run_failed") {
+    await scheduleFailedRunDelivery(ctx, alertId, failureCheck, failingStep);
+  } else {
+    await scheduleDelivery(ctx, args, failingStep);
+  }
+  return { alertId, created: true };
+}
+
+/** Creates an alert from the dashboard: the caller must belong to the project. */
 export const create = mutation({
-  args: {
-    projectId: v.id("projects"),
-    runId: v.string(),
-    type: v.string(),
-    message: v.string(),
-    triggeredAt: v.string(),
-    state: v.optional(v.union(v.literal("active"), v.literal("resolved"), v.literal("muted"))),
-    // Only used for the Discord message; not stored on the alert.
-    failingStep: v.optional(v.string()),
+  args: alertArgs,
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthorized");
+    const project = await ctx.db.get(args.projectId);
+    if (!project || !canAccessProject(project, identity)) throw new Error("Unauthorized");
+    return await recordAlert(ctx, args);
   },
-  handler: async (ctx, { failingStep, ...args }) => {
-    const sameRun = await ctx.db
-      .query("alerts")
-      .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", args.projectId).eq("runId", args.runId))
-      .take(50);
+});
 
-    const duplicate = sameRun.find((alert) => alert.type === args.type);
-
-    const run = args.type === "run_failed" ? await findRun(ctx, args.projectId, args.runId) : null;
-
-    // `created` tells callers whether this is a new alert, so a run with many error spans notifies once.
-    if (duplicate) {
-      // Re-fail rule (same as "a run fails" automations): each time the run turns failed it gets a new
-      // failure check. An alert that is not muted follows the newest one and waits again, so a run that
-      // recovered and fails later posts once more, and a fail, recover, fail inside the wait posts once.
-      const refailed =
-        run?.status === "failed" && run.failureCheck !== undefined && run.failureCheck !== duplicate.failureCheck;
-      if (!refailed || duplicate.state === "muted") return { alertId: duplicate._id, created: false };
-      await ctx.db.patch(duplicate._id, { state: "active", resolvedAt: undefined, failureCheck: run.failureCheck, triggeredAt: args.triggeredAt });
-      await scheduleFailedRunDelivery(ctx, duplicate._id, run.failureCheck, failingStep);
-      return { alertId: duplicate._id, created: false };
-    }
-
-    const failureCheck = run?.failureCheck;
-    const alertId = await ctx.db.insert("alerts", { ...args, state: args.state ?? "active", failureCheck });
-
-    // Only a newly recorded alert is delivered, so a run that raises several error spans posts once.
-    if (args.type === "run_failed") {
-      await scheduleFailedRunDelivery(ctx, alertId, failureCheck, failingStep);
-    } else {
-      await scheduleDelivery(ctx, args, failingStep);
-    }
-    return { alertId, created: true };
+/** Creates an alert on behalf of the web server (alert pipeline); needs the server secret. */
+export const createFromServer = mutation({
+  args: { serverSecret: v.string(), ...alertArgs },
+  handler: async (ctx, { serverSecret, ...args }) => {
+    requireServer(serverSecret);
+    return await recordAlert(ctx, args);
   },
 });
 

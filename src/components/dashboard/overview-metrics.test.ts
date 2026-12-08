@@ -9,6 +9,7 @@ import {
   describeSpendTrend,
   formatChartDay,
   spendDetail,
+  summarizeRunTrend,
 } from "./overview-metrics";
 
 describe("spendDetail", () => {
@@ -74,6 +75,29 @@ describe("overview chart series", () => {
     ];
     expect(buildQualityTrendSeries(1, results, now)).toEqual([{ day: "2026-03-10", passRate: 50 }]);
     expect(buildQualityTrendSeries(1, [], now)).toEqual([{ day: "2026-03-10", passRate: null }]);
+  });
+});
+
+describe("summarizeRunTrend", () => {
+  const day = (d: string, runs: number, failed: number) => ({ day: d, runs, failed });
+
+  it("rates failures over the whole range so 1 failure in 300 runs is not 0%", () => {
+    const summary = summarizeRunTrend(2, { days: [day("2026-03-09", 200, 1), day("2026-03-10", 100, 0)], capped: false });
+    expect(summary.failureRate).toBe("0.3%");
+    expect(summary.failedRuns).toBe(1);
+    expect(summary.note).toBe("300 runs in the last 2 days");
+    expect(summary.series).toEqual([
+      { day: "2026-03-09", runs: 200, failureRate: 1 },
+      { day: "2026-03-10", runs: 100, failureRate: 0 },
+    ]);
+  });
+
+  it("says when the range was capped and has no rate without runs", () => {
+    expect(summarizeRunTrend(7, { days: [day("2026-03-10", 2000, 0)], capped: true }).note).toBe("From the latest 2,000 runs");
+    const empty = summarizeRunTrend(1, null);
+    expect(empty.failureRate).toBe("—");
+    expect(empty.note).toBe("No runs in the last 1 day");
+    expect(empty.series).toHaveLength(1);
   });
 });
 

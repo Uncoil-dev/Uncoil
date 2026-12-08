@@ -19,7 +19,9 @@ export default function CloudConnectingPage() {
   useEffect(() => {
     const target = `/api/region/select?region=${encodeURIComponent(regionId)}&next=${encodeURIComponent(next)}&intent=${encodeURIComponent(intent)}`;
     const timers = [300, 900].map((ms, i) => window.setTimeout(() => setStep(i + 1), ms));
-    timers.push(window.setTimeout(() => window.location.assign(target), HANDOFF_MS));
+    // The region select endpoint is a route handler that may redirect to another regional origin,
+    // so this needs a full document navigation rather than a client-side route change.
+    timers.push(window.setTimeout(() => window.location.assign(new URL(target, window.location.origin).href), HANDOFF_MS));
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [intent, next, regionId]);
 

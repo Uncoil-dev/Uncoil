@@ -97,6 +97,22 @@ describe("setup checker", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it("finds a model library whose exports map does not expose package.json", async () => {
+    mockFetch();
+    const dir = mkdtempSync(join(tmpdir(), "doctor-exports-"));
+    mkdirSync(join(dir, "node_modules", "openai"), { recursive: true });
+    writeFileSync(join(dir, "node_modules", "openai", "package.json"), JSON.stringify({ name: "openai", version: "7.0.0", exports: { ".": { require: "./index.js", default: "./index.js" } } }));
+    writeFileSync(join(dir, "node_modules", "openai", "index.js"), "module.exports = {};");
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
+    try {
+      const libs = (await runDoctor({ apiKey: KEY })).checks.find((c) => c.id === "libraries");
+      expect(libs?.status).toBe("ok");
+      expect(libs?.message).toContain("Found openai;");
+    } finally {
+      cwd.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it("reads the key from the environment", async () => {
     mockFetch();
     process.env.UNCOIL_API_KEY = KEY;

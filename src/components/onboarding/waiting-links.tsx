@@ -27,3 +27,31 @@ export function WaitingLinks({ elapsed, projectId }: { elapsed: number; projectI
     </div>
   );
 }
+
+/** Seconds of silence before the checklist of usual causes appears. */
+export const CHECKLIST_AFTER_SECONDS = 30;
+
+export const WAITING_CHECKLIST: { title: string; detail: string; href: string }[] = [
+  { title: "Wrong or missing key", detail: "Set UNCOIL_API_KEY where the agent actually runs, not just in your shell.", href: "/docs/troubleshooting#the-run-never-appears" },
+  { title: "Wrong region", detail: "A key only works in the region it was made in. Set UNCOIL_REGION to match.", href: "/docs/data-regions" },
+  { title: "Script ended before sending", detail: "Short scripts and serverless handlers should await flush() before they return.", href: "/docs/troubleshooting#the-run-never-appears" },
+  { title: "Firewall or proxy", detail: "The process must be able to reach Uncoil over HTTPS. Check its logs for an Uncoil Warning line.", href: "/docs/troubleshooting#sdk-warning-codes" },
+];
+
+/** After half a minute of silence, lists the four usual reasons a first trace does not arrive. */
+export function WaitingChecklist({ elapsed }: { elapsed: number }) {
+  if (elapsed < CHECKLIST_AFTER_SECONDS) return null;
+  return (
+    <section aria-label="Common reasons no trace has arrived" className="mt-4 border border-[#1F242C] bg-[#0E1115] p-4">
+      <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#B8BEC9]">Nothing yet? Check these</p>
+      <ul className="mt-3 grid gap-3">
+        {WAITING_CHECKLIST.map((item) => (
+          <li key={item.title} className="text-sm leading-5 text-[#8B93A1]">
+            <Link href={item.href} target="_blank" rel="noopener noreferrer" className="text-[#E6E9EE] underline underline-offset-4">{item.title}</Link>
+            {". "}{item.detail}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

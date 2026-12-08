@@ -179,7 +179,14 @@ const SETS = {
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
   ],
-  // The sign-up form's sheet: a fan off the top corner, a ruler down low and a stepped corner.
+  // The sign-in sheet: marks only in the form's margins, a hatch by the logo, a fan low left, crop marks and a ruler.
+  access: [
+    { kind: "hatch", top: "4%", left: "24%", w: 300, flip: true },
+    { kind: "fan", top: "56%", left: "-6%", w: 340, flip: true, strong: true },
+    { kind: "crop", top: "84%", left: "31%", w: 150, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "16%", w: 220, strong: true },
+  ],
+  // The sign-up sheet: a fan low on the right, a ruler under the form and a stepped corner on the left.
   signup: [
     { kind: "fan", top: "calc(100% - 250px)", left: "74%", w: 260, strong: true },
     { kind: "ruler", top: "calc(100% - 92px)", left: "8%", w: 200, strong: true },

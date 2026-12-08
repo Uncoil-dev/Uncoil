@@ -2,7 +2,7 @@
 
 import { PageTitle } from "@/components/dashboard/page-title";
 import type { GroupRow } from "@/lib/tinybird-groups";
-import { compactNumber, formatCost, formatTime, relativeTime } from "../tracing/format";
+import { compactNumber, formatCost, formatErrorRate, formatTime, relativeTime } from "../tracing/format";
 import { FilterChips, GroupControls, GroupFooter } from "./group-controls";
 import type { GroupView } from "./group-view";
 import { PixelId } from "./pixel";
@@ -23,13 +23,19 @@ const COLUMNS = [
   { label: "Last active", sort: "lastSeenAt", first: "desc", right: true },
 ] as const;
 
-function FailureMeter({ row }: { row: GroupRow }) {
+/** The phone row's failure note: the same precise rate as the meter, so one failure in 300 runs reads "0.3%", not "0%". */
+export function failureSummary(row: GroupRow) {
+  return row.failedRuns ? `${formatErrorRate(row.failedRuns, row.runs)} failed` : "no failures";
+}
+
+export function FailureMeter({ row }: { row: GroupRow }) {
   const rate = row.runs ? row.failedRuns / row.runs : 0;
   const lit = rate > 0 ? Math.max(1, Math.round(rate * 10)) : 0;
+  const label = row.failedRuns ? formatErrorRate(row.failedRuns, row.runs) : "0%";
   return (
-    <span role="img" aria-label={`${Math.round(rate * 100)}% of runs failed`} className="flex items-center gap-2">
+    <span role="img" aria-label={`${label} of runs failed`} className="flex items-center gap-2">
       <span className="flex gap-px">{Array.from({ length: 10 }, (_, index) => <span key={index} className={`h-3 w-1.5 ${index < lit ? "bg-[#C2362B]" : "bg-[#d3d0c1]"}`} />)}</span>
-      <span className={`font-mono text-[11px] ${row.failedRuns ? "text-[#C2362B]" : "text-[#55534a]"}`}>{row.failedRuns ? `${Math.round(rate * 100)}%` : "0%"}</span>
+      <span className={`font-mono text-[11px] ${row.failedRuns ? "text-[#C2362B]" : "text-[#55534a]"}`}>{label}</span>
     </span>
   );
 }
@@ -168,7 +174,7 @@ export function UsersView({ view }: { view: GroupView }) {
                     <PixelId id={row.id} size={36} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-mono text-[13px] font-semibold">{row.id}</span>
-                      <span className="block font-mono text-[10px] text-[#55534a]">#{page * pageSize + index + 1} · {compactNumber(row.runs)} runs · {row.failedRuns ? `${Math.round((row.failedRuns / Math.max(1, row.runs)) * 100)}% failed` : "no failures"}</span>
+                      <span className="block font-mono text-[10px] text-[#55534a]">#{page * pageSize + index + 1} · {compactNumber(row.runs)} runs · {failureSummary(row)}</span>
                     </span>
                     <span className="font-mono text-[13px] font-semibold">{formatCost(row.totalCostUsd)}</span>
                   </button>

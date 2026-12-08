@@ -5,7 +5,7 @@ import test from "node:test";
 // inngest-functions.ts imports path-aliased modules that plain Node cannot resolve,
 // so a resolve hook swaps them for stubs.
 const stubs: Record<string, string> = {
-  "convex/_generated/api": `export const api = { alerts: { create: "alerts.create" } };`,
+  "convex/_generated/api": `export const api = { alerts: { createFromServer: "alerts.createFromServer" } };`,
   "@/lib/convex": `export const getConvexClient = () => ({});`,
   "@/lib/inngest": `export const inngest = { createFunction: (config, handler) => ({ config, handler }), send: async () => {} };`,
   "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,

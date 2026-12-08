@@ -103,13 +103,13 @@ export function Live() {
   const view = VIEWS[on];
 
   return (
-    <section id="live" className="relative scroll-mt-16 bg-[#090909] px-5 py-14 text-[#eceae3] md:px-10 md:py-20" aria-labelledby="live-title">
+    <section id="live" className="relative scroll-mt-16 bg-[#090909] px-5 py-10 text-[#eceae3] md:px-10 md:py-14" aria-labelledby="live-title">
       <span aria-hidden="true" className="absolute inset-0" style={DOTS} />
       <div className="relative mx-auto w-full max-w-[1280px]">
         <div className="grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end">
-          <h2 id="live-title" className="font-pixel text-[clamp(2.75rem,5.6vw,5.75rem)] leading-[0.9] tracking-[-0.07em] text-balance">
+          <h2 id="live-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em] text-balance">
             It breaks at 2 a.m.
-            <span className="mt-2 block text-[#eceae3]/40">You hear about it once.</span>
+            <span className="mt-1 block text-[#eceae3]/40">You hear about it once.</span>
           </h2>
           <div className="lg:pb-2">
             <p className="max-w-[40ch] text-lg leading-8 text-[#eceae3]/80">
@@ -122,7 +122,7 @@ export function Live() {
         </div>
 
         {/* The diagram: who acts, then the five stages and the arrows between them. */}
-        <div className="mt-10 md:mt-12" onMouseLeave={() => setHeld(false)}>
+        <div className="mt-8" onMouseLeave={() => setHeld(false)}>
           <div aria-hidden="true" className="mb-3 hidden grid-cols-5 gap-10 font-mono text-[12px] uppercase tracking-[0.14em] md:grid">
             <span className="col-span-3 border-t-2 border-x-2 border-[#eceae3]/30 px-3 pt-2 text-[#eceae3]/60">Uncoil, on its own</span>
             <span className="col-span-2 border-t-2 border-x-2 border-[#f4d44d] px-3 pt-2 text-[#f4d44d]">You</span>
@@ -136,13 +136,13 @@ export function Live() {
                   onMouseEnter={() => pick(i)}
                   onFocus={() => pick(i)}
                   aria-pressed={on === i}
-                  className={`flex h-full w-full flex-col border-2 p-4 text-left transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d] md:min-h-48 md:p-5 ${on === i ? "border-[#eceae3] bg-[#eceae3] text-[#090909]" : "border-[#eceae3]/30 hover:border-[#eceae3]/70"}`}
+                  className={`flex h-full w-full flex-col border-2 p-4 text-left transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d] md:min-h-36 md:p-4 ${on === i ? "border-[#eceae3] bg-[#eceae3] text-[#090909]" : "border-[#eceae3]/30 hover:border-[#eceae3]/70"}`}
                 >
                   <span className="flex items-start justify-between gap-2">
-                    <span className="font-pixel text-[clamp(1.5rem,2.2vw,2.1rem)] leading-[0.95] tracking-[-0.05em]">{s.name}</span>
+                    <span className="font-pixel text-[clamp(1.4rem,1.9vw,1.8rem)] leading-[0.95] tracking-[-0.05em]">{s.name}</span>
                     <span aria-hidden="true" className={`mt-1 size-2.5 shrink-0 ${on === i ? "bg-[#f4d44d] outline outline-2 outline-[#090909]" : "bg-[#eceae3]/30"}`} />
                   </span>
-                  <span className={`mt-auto pt-6 font-mono text-[12px] leading-5 ${on === i ? "text-black/65" : "text-[#eceae3]/55"}`}>
+                  <span className={`mt-auto pt-4 font-mono text-[12px] leading-5 ${on === i ? "text-black/65" : "text-[#eceae3]/55"}`}>
                     {s.tags.map((t) => <span key={t} className="block">{t}</span>)}
                   </span>
                 </button>
@@ -161,7 +161,7 @@ export function Live() {
           </div>
         </div>
 
-        <figure className="mt-10 grid gap-8 border-t-2 border-[#eceae3]/15 pt-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" aria-live="polite">
+        <figure className="mt-10 grid gap-8 border-t-2 border-[#eceae3]/15 pt-6 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" aria-live="polite">
           <figcaption>
             <p className="font-mono text-[13px] tracking-[0.08em] text-[#f4d44d]">{view.at}</p>
             <p className="mt-2 text-2xl leading-tight">{view.title}</p>

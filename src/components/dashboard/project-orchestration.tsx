@@ -25,6 +25,7 @@ interface RuntimePolicyState {
   enforcementMode: "observe" | "enforce";
   maxCostPerRun: string;
   maxCostPerDay: string;
+  maxCostPerUserPerDay: string;
   fallbackChain: string[];
   retryPolicy: RetryPolicyState;
   latencyBudgetMs: string;
@@ -34,6 +35,7 @@ const DEFAULT_POLICY: RuntimePolicyState = {
   enforcementMode: "observe",
   maxCostPerRun: "",
   maxCostPerDay: "",
+  maxCostPerUserPerDay: "",
   fallbackChain: [],
   retryPolicy: {
     maxAttempts: 3,
@@ -68,6 +70,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
         enforcementMode: rp.enforcementMode,
         maxCostPerRun: rp.maxCostPerRun?.toString() ?? "",
         maxCostPerDay: rp.maxCostPerDay?.toString() ?? "",
+        maxCostPerUserPerDay: rp.maxCostPerUserPerDay?.toString() ?? "",
         fallbackChain: rp.fallbackChain ?? [],
         retryPolicy: {
           maxAttempts: rp.retryPolicy?.maxAttempts ?? 3,
@@ -215,7 +218,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
             Cost Ceilings
           </h3>
           <p className="text-[11px] text-black/55 mt-1">
-            Hard limits on spend per run and per day.
+            Hard limits on spend per run, per day and per end user.
           </p>
         </div>
 
@@ -258,6 +261,26 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
             />
             <p className="text-[9px] text-black/55 font-mono uppercase">
               Daily budget cap across all runs.
+            </p>
+          </div>
+          <div className="space-y-2">
+            <label htmlFor="policy-max-cost-user-day" className="text-[10px] uppercase tracking-widest text-black/55 font-mono">
+              Max Cost Per User Per Day (USD)
+            </label>
+            <Input
+              id="policy-max-cost-user-day"
+              type="number"
+              step="0.01"
+              min="0"
+              value={policy.maxCostPerUserPerDay}
+              onChange={(e) =>
+                setPolicy((prev) => ({ ...prev, maxCostPerUserPerDay: e.target.value }))
+              }
+              placeholder="1.00"
+              className="rounded-none border-black/15 bg-white text-black font-mono h-10"
+            />
+            <p className="text-[9px] text-black/55 font-mono uppercase">
+              Daily cap for each end user. Needs endUserId set in the SDK.
             </p>
           </div>
         </div>
@@ -309,6 +332,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
                 <button
                   type="button"
                   onClick={() => moveModel(i, -1)}
+                  aria-label={`Move ${model} up`}
                   disabled={i === 0}
                   className="text-[10px] font-mono text-black/55 hover:text-black disabled:opacity-30 disabled:cursor-not-allowed"
                 >
@@ -317,6 +341,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
                 <button
                   type="button"
                   onClick={() => moveModel(i, 1)}
+                  aria-label={`Move ${model} down`}
                   disabled={i === policy.fallbackChain.length - 1}
                   className="text-[10px] font-mono text-black/55 hover:text-black disabled:opacity-30 disabled:cursor-not-allowed"
                 >
@@ -325,6 +350,7 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
                 <button
                   type="button"
                   onClick={() => removeModelFromChain(i)}
+                  aria-label={`Remove ${model} from the fallback chain`}
                   className="text-black/55 hover:text-red-600 transition-colors"
                 >
                   <Trash2 className="size-3" />
@@ -503,13 +529,14 @@ export function ProjectOrchestration({ projectId }: ProjectOrchestrationProps) {
   );
 }
 
-function validatePolicy(policy: RuntimePolicyState):
+export function validatePolicy(policy: RuntimePolicyState):
   | {
       ok: true;
       value: {
         enforcementMode: "observe" | "enforce";
         maxCostPerRun?: number;
         maxCostPerDay?: number;
+        maxCostPerUserPerDay?: number;
         fallbackChain: string[];
         retryPolicy: {
           maxAttempts: number;
@@ -527,6 +554,9 @@ function validatePolicy(policy: RuntimePolicyState):
   const maxCostPerDay = policy.maxCostPerDay
     ? Number(policy.maxCostPerDay)
     : undefined;
+  const maxCostPerUserPerDay = policy.maxCostPerUserPerDay
+    ? Number(policy.maxCostPerUserPerDay)
+    : undefined;
   const latencyBudgetMs = policy.latencyBudgetMs
     ? Number(policy.latencyBudgetMs)
     : undefined;
@@ -536,6 +566,12 @@ function validatePolicy(policy: RuntimePolicyState):
   }
   if (maxCostPerDay !== undefined && (!Number.isFinite(maxCostPerDay) || maxCostPerDay <= 0)) {
     return { ok: false, error: "Max cost per day must be a positive number" };
+  }
+  if (
+    maxCostPerUserPerDay !== undefined &&
+    (!Number.isFinite(maxCostPerUserPerDay) || maxCostPerUserPerDay <= 0)
+  ) {
+    return { ok: false, error: "Max cost per user per day must be a positive number" };
   }
   if (latencyBudgetMs !== undefined && (!Number.isInteger(latencyBudgetMs) || latencyBudgetMs <= 0)) {
     return { ok: false, error: "Latency budget must be a positive integer (ms)" };
@@ -556,6 +592,7 @@ function validatePolicy(policy: RuntimePolicyState):
       enforcementMode: policy.enforcementMode,
       maxCostPerRun,
       maxCostPerDay,
+      maxCostPerUserPerDay,
       fallbackChain: policy.fallbackChain,
       retryPolicy: policy.retryPolicy,
       latencyBudgetMs,

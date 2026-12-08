@@ -475,12 +475,17 @@ async function handlePost(request: NextRequest) {
 
   // "Key last used" only needs minute accuracy; writing it on every span costs a Convex call each time.
   if (!project.apiKeyLastUsedAt || now - project.apiKeyLastUsedAt >= 60_000) {
-    await convex.mutation(api.projects.markApiKeyUsed, {
-      projectId: projectDocId,
-      apiKeyHash,
-      lastUsedAt: now,
-    });
-    project.apiKeyLastUsedAt = now;
+    // Best effort: a failed write (for example a key rotated a moment ago) must not fail the request.
+    try {
+      await convex.mutation(api.projects.markApiKeyUsed, {
+        projectId: projectDocId,
+        apiKeyHash,
+        lastUsedAt: now,
+      });
+      project.apiKeyLastUsedAt = now;
+    } catch (error) {
+      console.warn("Could not record API key last-used time", error);
+    }
   }
 
   // Map OTel spans → internal span payloads and enqueue
@@ -532,8 +537,9 @@ async function handlePost(request: NextRequest) {
           spanType: isRootSpan ? (otelSpan.status?.code === 2 ? "error" : "run_end") : spanType,
           input: redactionEnabled ? redactPayload(input, redactionRules) : jsonString(input),
           output: redactionEnabled ? redactPayload(output, redactionRules) : jsonString(output),
+          // A missing timestamp, or an end before the start (clock skew), gives 0 instead of a negative duration.
           latencyMs: nanoToMs(otelSpan.endTimeUnixNano) && nanoToMs(otelSpan.startTimeUnixNano)
-            ? nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano)
+            ? Math.max(0, nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano))
             : 0,
           costUsd: resolveCostUsd(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices),
           modelId,

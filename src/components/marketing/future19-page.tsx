@@ -12,11 +12,11 @@ export function FuturePage({
   className?: string;
 }) {
   return (
-    <main
+    <div
       className={`future19-public-page min-h-screen overflow-hidden bg-[#eceae3] pt-[54px] text-black ${className}`}
     >
       {children}
-    </main>
+    </div>
   );
 }
 

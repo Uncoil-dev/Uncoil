@@ -1,3 +1,4 @@
+import json
 import runpy
 import sys
 
@@ -384,3 +385,214 @@ def test_status_json_and_exit_codes_for_rejected_missing_and_unreachable(monkeyp
     assert "No API key was found" in capsys.readouterr().out
     assert run_module(monkeypatch, "status", "--key", "uncoil_sk_live_x", "--host", "http://127.0.0.1:1") == 1
     assert "Could not reach" in capsys.readouterr().out
+
+
+def test_readme_commands_match_the_cli():
+    from pathlib import Path
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    from uncoil.__main__ import COMMANDS
+
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    commands = {name for name, _, _ in COMMANDS}
+    documented = set(re.findall(r"(?:`|^)uncoil ([a-z-]+)\b", readme, re.M)) | set(re.findall(r"python -m uncoil ([a-z-]+)\b", readme))
+    assert len(commands) >= 7
+    assert commands - documented == set()
+    assert documented - commands == set()
+
+
+def test_tail_keeps_polling_after_a_dropped_connection_and_a_garbled_body(monkeypatch):
+    import uncoil.tail as tail
+
+    replies = [OSError("reset"), (200, "not json"), (200, json.dumps({"runs": [{"runId": "r1", "startedAt": "2026-01-01T10:00:00Z", "durationMs": 1500, "status": "ok", "name": "agent", "totalCostUsd": 0.01}]})), KeyboardInterrupt()]
+
+    def fake_get(url, key, timeout):
+        reply = replies.pop(0)
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(tail, "_get", fake_get)
+    monkeypatch.setattr(tail.time, "sleep", lambda s: None)
+    lines = []
+    with pytest.raises(KeyboardInterrupt):
+        tail.run_tail(api_key="uncoil_sk_live_good", out=lines.append)
+    assert len(lines) == 1 and "r1" in lines[0] and "1.5s" in lines[0]
+
+
+def test_tail_without_any_key_raises_a_plain_message(monkeypatch):
+    import uncoil.tail as tail
+
+    monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
+    monkeypatch.delenv("TRACIFY_API_KEY", raising=False)
+    monkeypatch.setattr("uncoil.load_uncoil_env", lambda: None)
+    with pytest.raises(RuntimeError, match="No API key"):
+        tail.run_tail()
+
+@pytest.fixture
+def check_server():
+    """A local stand-in for /api/v1/runs with two pages for release v2; records each request path."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    def run(status, ms, cost):
+        return {"status": status, "durationMs": ms, "totalCostUsd": cost}
+
+    pages = {None: {"runs": [run("succeeded", 100, 0.01), run("failed", 200, 0.02)], "next_cursor": "p2"},
+             "p2": {"runs": [run("succeeded", 300, 0.30), run("succeeded", 400, 0.01)], "next_cursor": None}}
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            from urllib.parse import parse_qs, urlparse
+            seen.append(self.path)
+            query = parse_qs(urlparse(self.path).query)
+            ok = self.headers.get("Authorization") == "Bearer uncoil_sk_live_good"
+            empty = query.get("release") == ["none"]
+            body = json.dumps({"runs": [], "next_cursor": None} if empty else pages[query.get("cursor", [None])[0]] if ok else {"error": "Invalid API key."}).encode()
+            self.send_response(200 if ok else 401)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}", seen
+    server.shutdown()
+
+
+def test_check_reads_every_page_of_the_release_and_fails_on_a_broken_limit(monkeypatch, capsys, check_server):
+    host, seen = check_server
+    code = run_module(monkeypatch, "check", "--release", "v2", "--max-fail-rate", "0.1", "--max-p95", "1000", "--key", "uncoil_sk_live_good", "--host", host)
+    assert code == 1
+    assert capsys.readouterr().out.splitlines() == ["FAIL  4 runs checked", "  - fail rate 25.0% is above 10.0%"]
+    assert "release=v2" in seen[0] and "cursor=p2" in seen[1]
+
+
+def test_check_passes_within_limits_and_prints_json(monkeypatch, capsys, check_server):
+    import json
+    host, _ = check_server
+    code = run_module(monkeypatch, "check", "--release", "v2", "--max-fail-rate", "0.5", "--max-cost-per-run", "0.5", "--json", "--key", "uncoil_sk_live_good", "--host", host)
+    assert code == 0
+    assert json.loads(capsys.readouterr().out) == {"pass": True, "runs": 4, "failures": []}
+
+
+def test_check_with_no_runs_fails_unless_allowed(monkeypatch, capsys, check_server):
+    host, _ = check_server
+    args = ["check", "--release", "none", "--key", "uncoil_sk_live_good", "--host", host]
+    assert run_module(monkeypatch, *args) == 1
+    assert "no runs found to check" in capsys.readouterr().out
+    assert run_module(monkeypatch, *args, "--allow-empty") == 0
+
+
+@pytest.mark.parametrize("args", [[], ["--release", "v2", "--max-fail-rate", "2"], ["--since", "9d"], ["--release", "v2", "--max-p95", "-1"]])
+def test_check_bad_usage_exits_2(monkeypatch, capsys, args):
+    assert run_module(monkeypatch, "check", *args) == 2
+
+
+def test_check_rejected_key_exits_2_with_the_api_message(monkeypatch, capsys, check_server):
+    host, _ = check_server
+    assert run_module(monkeypatch, "check", "--release", "v2", "--key", "uncoil_sk_live_bad", "--host", host) == 2
+    assert "Invalid API key." in capsys.readouterr().err
+
+
+def test_check_percentile_uses_nearest_rank():
+    from uncoil.check import percentile
+    assert percentile([], 95) is None
+    assert percentile([10, 20, 30, 40], 95) == 40
+    assert percentile([10, 20, 30, 40], 50) == 20
+
+
+def test_check_fails_a_limit_with_no_data_unless_missing_is_allowed():
+    from uncoil.check import evaluate_check
+
+    runs = [{"status": "succeeded"}, {"status": "succeeded"}]
+    strict = evaluate_check(runs, max_p95=1000, max_avg_cost=1)
+    assert strict["pass"] is False
+    assert [f["metric"] for f in strict["failures"]] == ["p95Latency", "avgCost"]
+    assert all(f["noData"] and f["actual"] is None for f in strict["failures"])
+    assert evaluate_check(runs, max_p95=1000, max_avg_cost=1, allow_missing=True)["pass"] is True
+
+
+@pytest.fixture
+def ingest_server():
+    """A local stand-in for ingest and whoami: records spans, answers with the status in `state`."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    state = {"status": 200, "spans": []}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            state["spans"].append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(state["status"])
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def do_GET(self):
+            body = json.dumps({"projectId": "p1"}).encode()
+            self.send_response(200 if self.path.startswith("/api/sdk/whoami") else 404)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    state["host"] = f"http://127.0.0.1:{server.server_port}"
+    yield state
+    server.shutdown()
+
+
+def test_test_trace_sends_a_three_step_run_and_prints_its_link(monkeypatch, capsys, ingest_server):
+    assert run_module(monkeypatch, "test-trace", "--json", "--key", "uncoil_sk_live_xxxxxxxxxxxx", "--host", ingest_server["host"]) == 0
+    import json
+    result = json.loads(capsys.readouterr().out)
+    spans = ingest_server["spans"]
+    assert [s["spanType"] for s in spans] == ["llm_call", "tool_call", "run_end"]
+    assert {s["runId"] for s in spans} == {result["runId"]}
+    assert result["url"] == f"{ingest_server['host']}/dashboard/p1/runs/{result['runId']}"
+
+
+def test_test_trace_explains_a_rejected_key_like_doctor(monkeypatch, capsys, ingest_server):
+    ingest_server["status"] = 401
+    assert run_module(monkeypatch, "test-trace", "--key", "uncoil_sk_live_xxxxxxxxxxxx", "--host", ingest_server["host"]) == 1
+    out = capsys.readouterr().out
+    assert "HTTP 401" in out and "Uncoil setup check" in out
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_help_lists_every_command(monkeypatch, doctor_main, capsys, flag):
+    from uncoil.__main__ import COMMANDS
+
+    assert run_module(monkeypatch, flag) == 0
+    out = capsys.readouterr().out
+    for name, _, _ in COMMANDS:
+        assert f"\n  {name} " in out
+    assert doctor_main[0] == []
+
+
+def test_unknown_command_names_it_and_exits_2(monkeypatch, doctor_main, capsys):
+    assert run_module(monkeypatch, "rnus") == 2
+    err = capsys.readouterr().err
+    assert 'Unknown command "rnus"' in err
+    assert "uncoil --help" in err
+    assert doctor_main[0] == []
+
+
+def test_no_args_still_runs_the_setup_check(monkeypatch, doctor_main):
+    run_module(monkeypatch)
+    assert doctor_main[0] == [[]]
+
+
+def test_doctor_help_still_reaches_the_setup_check(monkeypatch, doctor_main):
+    run_module(monkeypatch, "doctor", "--help")
+    assert doctor_main[0] == [["--help"]]

@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const query = vi.fn();
 
+const consumeRateLimit = vi.fn();
+
+vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit }));
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query }) }));
 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
@@ -15,6 +18,8 @@ function get(headers: Record<string, string> = { authorization: `Bearer ${KEY}` 
 
 beforeEach(() => {
   query.mockReset();
+  consumeRateLimit.mockReset();
+  consumeRateLimit.mockResolvedValue({ allowed: true, remaining: 119, retryAfterSeconds: 60 });
   query.mockResolvedValue({ _id: "proj_A", name: "Support bot", redactionRules: ["secret-rule"] });
 });
 
@@ -29,5 +34,20 @@ describe("GET /api/v1/projects/me", () => {
     expect((await get({})).status).toBe(401);
     query.mockResolvedValue(null);
     expect((await get()).status).toBe(401);
+  });
+
+  it("answers 429 with rate-limit headers once the key is over its per-minute limit", async () => {
+    consumeRateLimit.mockResolvedValue({ allowed: false, remaining: 0, retryAfterSeconds: 42 });
+    const response = await get();
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("42");
+    expect(response.headers.get("X-RateLimit-Limit")).toBe("120");
+    expect(response.headers.get("X-RateLimit-Remaining")).toBe("0");
+    expect((await response.json()).code).toBe("rate_limit_exceeded");
+  });
+
+  it("keeps serving when the limiter store is unreachable", async () => {
+    consumeRateLimit.mockRejectedValue(new Error("REDIS_URL is not set"));
+    expect((await get()).status).toBe(200);
   });
 });

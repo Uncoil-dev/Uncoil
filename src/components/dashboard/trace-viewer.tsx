@@ -274,6 +274,7 @@ export function TraceViewer({ projectId, runId }: TraceViewerProps) {
         </div>
         <input
           type="range"
+          aria-label="Replay position"
           min={0}
           max={Math.max(0, safeSpans.length - 1)}
           value={activeReplayIndex}
@@ -389,7 +390,7 @@ function TraceQualityPanel({ projectId, runId }: { projectId: string; runId: str
   return <section className="border border-black/20 bg-white/[0.03] p-4">
     <div className="flex items-center justify-between gap-3"><div><div className="font-mono text-[10px] uppercase tracking-widest text-black/55">Quality</div><div className="mt-1 text-sm text-black">Evaluation evidence attached to this trace</div></div><span className="font-mono text-[10px] uppercase text-black/55">{scoreCount} signals</span></div>
     {scoreCount ? <div className="mt-4 grid gap-2 sm:grid-cols-2">{quality?.scores.slice(0, 8).map((score) => <div key={score._id} className="border border-black/15 bg-black/5 p-3"><div className="flex justify-between text-xs text-black"><span>{score.name}</span><span className="font-mono text-black/70">{String(score.value)}</span></div><p className="mt-1 font-mono text-[9px] uppercase text-black/55">{score.source} · {score.dataType}</p></div>)}{quality?.results.slice(0, 8).map((result) => <div key={result._id} className="border border-black/15 bg-black/5 p-3"><div className="flex justify-between text-xs text-black"><span>Evaluator result</span><span className={result.status === "passed" ? "font-mono text-emerald-300" : "font-mono text-red-300"}>{result.status}</span></div><p className="mt-1 truncate text-xs text-black/55">{result.explanation || String(result.value)}</p></div>)}</div> : <p className="mt-4 text-xs text-black/55">No evaluator results yet. Use Evaluation Engine to enable a live evaluator or queue this trace for review.</p>}
-    <div className="mt-4 border-t border-black/15 pt-4"><p className="font-mono text-[10px] uppercase tracking-widest text-black/55">Human feedback</p><div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => void submitFeedback(true)}>Helpful</Button><Button size="sm" variant="outline" onClick={() => void submitFeedback(false)}>Needs review</Button>{feedbackSent ? <span className="self-center font-mono text-[10px] uppercase text-emerald-600">Feedback recorded</span> : null}</div><Input className="mt-2" value={feedbackNote} onChange={(event) => setFeedbackNote(event.target.value)} placeholder="Optional reviewer note" /></div>
+    <div className="mt-4 border-t border-black/15 pt-4"><p className="font-mono text-[10px] uppercase tracking-widest text-black/55">Human feedback</p><div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => void submitFeedback(true)}>Helpful</Button><Button size="sm" variant="outline" onClick={() => void submitFeedback(false)}>Needs review</Button>{feedbackSent ? <span className="self-center font-mono text-[10px] uppercase text-emerald-600">Feedback recorded</span> : null}</div><Input className="mt-2" value={feedbackNote} onChange={(event) => setFeedbackNote(event.target.value)} placeholder="Optional reviewer note" aria-label="Reviewer note" /></div>
     {quality?.feedback.length ? <p className="mt-3 font-mono text-[10px] uppercase text-black/55">{quality.feedback.length} user feedback item{quality.feedback.length === 1 ? "" : "s"} linked</p> : null}
   </section>;
 }
@@ -799,6 +800,7 @@ function SpanCard({ span, index, projectId, replayActive, onSelect, search = "",
                       value={commentContent}
                       onChange={(e) => setCommentContent(e.target.value)}
                       placeholder="Add an annotation or correction..."
+                      aria-label="Annotation or correction"
                       className="rounded-none border-black/15 bg-black/5 text-[11px] font-mono h-9"
                     />
                     <Button 

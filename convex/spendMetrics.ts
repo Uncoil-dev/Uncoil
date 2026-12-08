@@ -5,6 +5,9 @@ type Run = Pick<Doc<"agentRuns">, "status" | "totalCostUsd" | "startedAt" | "pri
 
 const DAY = 24 * 60 * 60_000;
 
+/** A run's cost, with a missing or non-finite value counted as zero so one bad run cannot turn every total into NaN. */
+const costOf = (run: Run) => (Number.isFinite(run.totalCostUsd) ? run.totalCostUsd : 0);
+
 /** Calendar week (Monday start) or month in UTC, so a budget resets at the same moment for everyone. */
 export function periodBounds(period: BudgetPeriod, now: number) {
   const date = new Date(now);
@@ -22,7 +25,7 @@ export function spendBetween(runs: Run[], from: number, to: number) {
   let total = 0;
   for (const run of runs) {
     const t = Date.parse(run.startedAt);
-    if (t >= from && t < to) total += run.totalCostUsd;
+    if (t >= from && t < to) total += costOf(run);
   }
   return Math.round(total * 100) / 100;
 }
@@ -56,7 +59,7 @@ export function describeBudget(name: string, level: Exclude<BudgetLevel, "ok">, 
 type Totals = { runs: number; failed: number; costUsd: number };
 function totals(runs: Run[], from: number, to: number): Totals {
   const inRange = runs.filter((run) => { const t = Date.parse(run.startedAt); return t >= from && t < to; });
-  return { runs: inRange.length, failed: inRange.filter((run) => run.status === "failed").length, costUsd: Math.round(inRange.reduce((sum, run) => sum + run.totalCostUsd, 0) * 100) / 100 };
+  return { runs: inRange.length, failed: inRange.filter((run) => run.status === "failed").length, costUsd: Math.round(inRange.reduce((sum, run) => sum + costOf(run), 0) * 100) / 100 };
 }
 
 export type WeeklySummary = {
@@ -86,10 +89,10 @@ const TOP_RUNS = 5;
 /** The most expensive runs started in the window, biggest first. Runs that cost nothing are left out. */
 export function costliestRuns(runs: Run[], from: number, to: number) {
   return runs
-    .filter((run) => run.runId && run.totalCostUsd > 0 && Date.parse(run.startedAt) >= from && Date.parse(run.startedAt) < to)
-    .sort((a, b) => b.totalCostUsd - a.totalCostUsd || Date.parse(b.startedAt) - Date.parse(a.startedAt))
+    .filter((run) => run.runId && costOf(run) > 0 && Date.parse(run.startedAt) >= from && Date.parse(run.startedAt) < to)
+    .sort((a, b) => costOf(b) - costOf(a) || Date.parse(b.startedAt) - Date.parse(a.startedAt))
     .slice(0, TOP_RUNS)
-    .map((run) => ({ runId: run.runId as string, costUsd: Math.round(run.totalCostUsd * 100) / 100, status: run.status, model: run.primaryModel }));
+    .map((run) => ({ runId: run.runId as string, costUsd: Math.round(costOf(run) * 100) / 100, status: run.status, model: run.primaryModel }));
 }
 
 export const runUrl = (dashboardUrl: string, runId: string) => `${dashboardUrl}/runs/${encodeURIComponent(runId)}`;
@@ -106,7 +109,7 @@ export function buildWeeklySummary(runs: Run[], now: number): WeeklySummary {
     const key = run.primaryModel || "unknown model";
     const entry = models.get(key) ?? { runs: 0, costUsd: 0 };
     entry.runs += 1;
-    entry.costUsd += run.totalCostUsd;
+    entry.costUsd += costOf(run);
     models.set(key, entry);
   }
   const topModels = [...models.entries()].map(([model, value]) => ({ model, runs: value.runs, costUsd: Math.round(value.costUsd * 100) / 100 })).sort((a, b) => b.costUsd - a.costUsd).slice(0, 3);
@@ -145,15 +148,15 @@ export function summaryLines(projectName: string, summary: WeeklySummary, budget
   return { title: `${projectName}: ${day(summary.from)} to ${day(summary.to - 1)}`, lines };
 }
 
-export function renderSummaryEmail(projectName: string, summary: WeeklySummary, budgets: BudgetLine[], dashboardUrl: string) {
+export function renderSummaryEmail(projectName: string, summary: WeeklySummary, budgets: BudgetLine[], dashboardUrl: string, unsubscribeLink?: string) {
   const { title, lines } = summaryLines(projectName, summary, budgets);
   const topText = summary.topRuns.length ? `\n\nCostliest runs:\n${summary.topRuns.map((run) => `${runLabel(run)}\n${runUrl(dashboardUrl, run.runId)}`).join("\n")}` : "";
   const topHtml = summary.topRuns.length ? `<h3 style="margin:16px 0 4px;font-size:14px">Costliest runs</h3><ol style="padding-left:18px;line-height:1.7">${summary.topRuns.map((run) => `<li><a href="${escapeHtml(runUrl(dashboardUrl, run.runId))}">${escapeHtml(runLabel(run))}</a></li>`).join("")}</ol>` : "";
   const quiet = summary.current.runs === 0 ? "\nNo runs came in this week. If that's unexpected, check that your app is still sending traces." : "";
   return {
     subject: `Your Uncoil week: ${title}`,
-    text: `${title}\n\n${lines.join("\n")}${topText}${quiet}\n\nSee the details: ${dashboardUrl}\n\nYou get this every Monday. Turn it off any time from Alerts in your dashboard.`,
-    html: `<div style="font-family:Arial,sans-serif;max-width:520px"><h2 style="margin:0 0 12px">${escapeHtml(title)}</h2><ul style="padding-left:18px;line-height:1.7">${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>${topHtml}${quiet ? `<p>${escapeHtml(quiet.trim())}</p>` : ""}<p><a href="${escapeHtml(dashboardUrl)}">See the details</a></p><p style="color:#666;font-size:12px">You get this every Monday. Turn it off any time from Alerts in your dashboard.</p></div>`,
+    text: `${title}\n\n${lines.join("\n")}${topText}${quiet}\n\nSee the details: ${dashboardUrl}\n\nYou get this every Monday. Turn it off any time from Alerts in your dashboard.${unsubscribeLink ? `\nUnsubscribe: ${unsubscribeLink}` : ""}`,
+    html: `<div style="font-family:Arial,sans-serif;max-width:520px"><h2 style="margin:0 0 12px">${escapeHtml(title)}</h2><ul style="padding-left:18px;line-height:1.7">${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>${topHtml}${quiet ? `<p>${escapeHtml(quiet.trim())}</p>` : ""}<p><a href="${escapeHtml(dashboardUrl)}">See the details</a></p><p style="color:#666;font-size:12px">You get this every Monday. Turn it off any time from Alerts in your dashboard.${unsubscribeLink ? ` <a href="${escapeHtml(unsubscribeLink)}">Unsubscribe</a>` : ""}</p></div>`,
   };
 }
 

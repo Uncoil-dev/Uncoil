@@ -24,6 +24,12 @@ export interface GuardPolicy {
   maxSteps?: number;
   /** Hard ceiling on wall-clock time for one run, in milliseconds. */
   maxDurationMs?: number;
+  /** Dollars one end user (the client's `endUserId`) may spend across runs in this process within `userWindowMs`. Runs without a user id are not limited. */
+  maxCostPerUserUsd?: number;
+  /** Rolling window for `maxCostPerUserUsd`, in milliseconds. Defaults to 24 hours. */
+  userWindowMs?: number;
+  /** Dollars one session (the client's `sessionId`) may spend across runs in this process. Runs without a session id are not limited. */
+  maxCostPerSessionUsd?: number;
   /**
    * Cost to reserve for a step before it runs, so a step that would cross `maxCostUsd` is refused up front.
    * Defaults to the most expensive step seen so far in this run for model calls (type "llm"), and 0 for other steps.
@@ -31,7 +37,12 @@ export interface GuardPolicy {
   estimateCostUsd?: (step: GuardStep) => number;
   /** Stop a run that repeats the same action with the same result, or keeps hitting the same error. `false` turns it off. */
   loop?: false | { maxRepeats?: number; window?: number };
-  /** Called once when the guard stops the run. */
+  /**
+   * Try limits without enforcing them: when a limit would stop the run, the guard records one receipt (marked
+   * `dryRun`), calls `onStop` and lets the run carry on. Nothing is thrown or aborted.
+   */
+  dryRun?: boolean;
+  /** Called once when the guard stops the run (or, with `dryRun`, would have stopped it). */
   onStop?: (receipt: GuardReceipt) => void;
   /**
    * With `traceAgent` or a root `span`: obey the run, agent and project kill switch on your Uncoil project.
@@ -42,11 +53,22 @@ export interface GuardPolicy {
   remote?: RemoteKillSwitch;
 }
 
+/** What `guard: "safe"` turns on: $5 per run, 100 steps per run, and a stop after 3 identical repeats. */
+export const SAFE_GUARD: Readonly<GuardPolicy> = Object.freeze({ maxCostUsd: 5, maxSteps: 100, loop: Object.freeze({ maxRepeats: 3 }) });
+
+/** `"safe"` becomes the defaults above; a policy object is used as given. */
+export function resolveGuard(guard: GuardPolicy | "safe" | undefined): GuardPolicy | undefined {
+  if (guard === "safe") return { ...SAFE_GUARD, loop: { ...SAFE_GUARD.loop as object } };
+  if (guard !== undefined && (typeof guard !== "object" || guard === null)) throw new TypeError('guard must be "safe" or a policy object');
+  return guard;
+}
+
 export type KillScope = "run" | "agent" | "project" | "process";
 
 export interface RemoteKillSwitch {
   /** Asks whether this run is halted. A throw or a reply slower than `maxStaleMs` counts as a failed check. */
-  check: () => Promise<{ halted: boolean; scope?: KillScope; reason?: string }>;
+  check: () => Promise<{ halted: boolean; scope?: KillScope; reason?: string; maxCostUsd?: number | null }>;
+  /** The check may also return `maxCostUsd`, a project-wide cost cap per run; the run applies the lower of it and its own `maxCostUsd`. If the cap cannot be read, the last one seen (or the local one) stays in force. */
   /** How often to ask, in milliseconds. Defaults to 2000. */
   refreshMs?: number;
   /** Stop the run when no check has succeeded for this long (fail closed). Defaults to 10000. */
@@ -72,16 +94,58 @@ export interface GuardReceipt {
   spent: { costUsd: number; tokens: number; steps: number; durationMs: number };
   trail: GuardTrailEntry[];
   checkpoint?: unknown;
+  /** True when the run was not actually stopped: the guard is in dry-run mode and this is what it would have done. */
+  dryRun?: boolean;
   stoppedAt: string;
+}
+
+const GUARD_DOCS_URL = "https://uncoil.dev/docs/spend-guard";
+
+const UNITS: Record<string, (n: number) => string> = {
+  max_cost_usd: (n) => `$${Number(n.toFixed(4))}`,
+  max_duration_ms: (n) => `${Number(n.toFixed(0))} ms`,
+  max_tokens: (n) => `${n} tokens`,
+  user_cap: (n) => `$${Number(n.toFixed(4))}`,
+  session_cap: (n) => `$${Number(n.toFixed(4))}`,
+  max_steps: (n) => `${n} steps`,
+};
+
+/** One line naming the limit, the value seen, and what the run had spent when it was stopped. */
+export function describeStop(receipt: GuardReceipt): string {
+  const parts = [`reason ${receipt.reason}`];
+  if (receipt.threshold !== undefined && receipt.observed !== undefined) {
+    const fmt = UNITS[receipt.reason] ?? ((n: number) => String(n));
+    parts.push(`limit ${fmt(receipt.threshold)}`, `reached ${fmt(receipt.observed)}`);
+  }
+  if (receipt.scope) parts.push(`scope ${receipt.scope}`);
+  const s = receipt.spent;
+  parts.push(`spent $${Number(s.costUsd.toFixed(4))}, ${s.tokens} tokens, ${s.steps} steps`);
+  return parts.join("; ");
 }
 
 export class GuardStopError extends Error {
   readonly code = "guard_stopped";
   readonly receipt: GuardReceipt;
+  /** Which guard primitive stopped the run. */
+  readonly primitive: GuardPrimitive;
+  /** Machine-readable cause, such as "max_cost_usd" or "repeated_action". */
+  readonly reason: string;
+  /** The limit that fired, when the reason has one. */
+  readonly limit?: number;
+  /** The value that reached or would have crossed the limit. */
+  readonly observed?: number;
+  readonly scope?: KillScope;
+  readonly failedClosed: boolean;
   constructor(receipt: GuardReceipt) {
-    super(`Uncoil guard stopped the run (${receipt.primitive}): ${receipt.message}`);
+    super(`Uncoil guard stopped the run (${receipt.primitive}): ${receipt.message} [${describeStop(receipt)}] See ${GUARD_DOCS_URL}`);
     this.name = "GuardStopError";
     this.receipt = receipt;
+    this.primitive = receipt.primitive;
+    this.reason = receipt.reason;
+    this.limit = receipt.threshold;
+    this.observed = receipt.observed;
+    this.scope = receipt.scope;
+    this.failedClosed = receipt.failedClosed;
   }
 }
 
@@ -148,9 +212,39 @@ export function resumeAgent(agent: string) { killedAgents.delete(agent); }
 /** Undo `killAll` and every `killAgent`, so new runs can start. */
 export function resumeAll() { killedEverything = undefined; killedAgents.clear(); }
 
+const DAY_MS = 86_400_000;
+const MAX_TRACKED = 1000;
+
+/** Spend per key as [time, dollars] entries. The least recently used key is evicted past MAX_TRACKED, so memory stays bounded. */
+class SpendLedger {
+  private readonly map = new Map<string, Array<[number, number]>>();
+  total(key: string, windowMs: number, now: number): number {
+    const entries = this.map.get(key);
+    if (!entries) return 0;
+    this.map.delete(key);
+    this.map.set(key, entries);
+    return entries.reduce((sum, [at, cost]) => (now - at < windowMs ? sum + cost : sum), 0);
+  }
+  add(key: string, cost: number, windowMs: number, now: number) {
+    const kept = (this.map.get(key) ?? []).filter(([at]) => now - at < windowMs);
+    kept.push([now, cost]);
+    this.map.delete(key);
+    this.map.set(key, kept);
+    if (this.map.size > MAX_TRACKED) this.map.delete(this.map.keys().next().value as string);
+  }
+  clear() { this.map.clear(); }
+}
+const userSpend = new SpendLedger();
+const sessionSpend = new SpendLedger();
+
+/** Forget all per-user and per-session spend, for tests and processes that reset state. */
+export function resetGuardSpend() { userSpend.clear(); sessionSpend.clear(); }
+
 export class SpendGuard {
   readonly runId?: string;
   readonly agent?: string;
+  readonly userId?: string;
+  readonly sessionId?: string;
   private readonly policy: GuardPolicy;
   private readonly controller = new AbortController();
   private readonly startedAt = Date.now();
@@ -163,15 +257,20 @@ export class SpendGuard {
   private window: GuardTrailEntry[] = [];
   private lastCheckpoint?: unknown;
   private receipt?: GuardReceipt;
+  /** Dry run: the first stop the guard would have made. The run is never stopped. */
+  private wouldStop?: GuardReceipt;
   private remoteOkAt = 0;
+  private remoteCapUsd?: number;
   private remoteTimer?: ReturnType<typeof setInterval>;
   /** Set when the run ends: a check answering late, or the deadline timer, must not stop a finished run. */
   private closed = false;
 
-  constructor(policy: GuardPolicy = {}, scope: { runId?: string; agent?: string } = {}) {
+  constructor(policy: GuardPolicy = {}, scope: { runId?: string; agent?: string; userId?: string; sessionId?: string } = {}) {
     this.policy = policy;
     this.runId = scope.runId;
     this.agent = scope.agent;
+    this.userId = scope.userId || undefined;
+    this.sessionId = scope.sessionId || undefined;
     active.add(this);
     const held = killedEverything ?? (this.agent !== undefined ? killedAgents.get(this.agent) : undefined);
     if (held) this.kill(held);
@@ -210,6 +309,7 @@ export class SpendGuard {
       ]);
       this.remoteOkAt = Date.now();
       if (this.closed) return;
+      this.remoteCapUsd = typeof answer?.maxCostUsd === "number" && answer.maxCostUsd > 0 ? answer.maxCostUsd : undefined;
       if (answer?.halted) this.kill(answer.reason || "Stopped by kill switch.", answer.scope);
     } catch (error) {
       if (!this.closed && (first || Date.now() - this.remoteOkAt >= maxStale)) this.staleRemote(error);
@@ -236,6 +336,8 @@ export class SpendGuard {
   /** Aborted when the guard stops the run; pass it to calls that accept an AbortSignal so in-flight work is cancelled. */
   get signal(): AbortSignal { return this.controller.signal; }
   get stopped(): GuardReceipt | undefined { return this.receipt; }
+  /** In dry-run mode, the first stop the guard would have made, if any. */
+  get wouldHaveStopped(): GuardReceipt | undefined { return this.wouldStop; }
 
   /** Save the latest state worth keeping; it is attached to the receipt if the run is stopped. */
   checkpoint(state: unknown) { this.lastCheckpoint = state; }
@@ -263,11 +365,20 @@ export class SpendGuard {
       if (p.maxSteps !== undefined && this.steps + 1 > p.maxSteps) this.limit(step, "max_steps", p.maxSteps, this.steps + 1, "The run would start more steps than allowed.");
       const reserve = p.estimateCostUsd ? p.estimateCostUsd(step) : step.type === "llm" ? this.maxStepCost : 0;
       if (!(Number.isFinite(reserve) && reserve >= 0)) throw new Error(`estimateCostUsd returned ${reserve}`);
-      if (p.maxCostUsd !== undefined) {
+      const maxCost = this.remoteCapUsd === undefined ? p.maxCostUsd : Math.min(p.maxCostUsd ?? Infinity, this.remoteCapUsd);
+      if (maxCost !== undefined) {
         const projected = this.costUsd + this.reservedUsd + reserve;
-        if (this.costUsd >= p.maxCostUsd || (reserve > 0 && projected > p.maxCostUsd)) this.limit(step, "max_cost_usd", p.maxCostUsd, projected, "The next step could take the run over its cost cap.");
+        if (this.costUsd >= maxCost || (reserve > 0 && projected > maxCost)) this.limit(step, "max_cost_usd", maxCost, projected, "The next step could take the run over its cost cap.");
       }
       if (p.maxTokens !== undefined && this.tokens >= p.maxTokens) this.limit(step, "max_tokens", p.maxTokens, this.tokens, "The run has used its token budget.");
+      if (p.maxCostPerUserUsd !== undefined && this.userId !== undefined) {
+        const spent = userSpend.total(this.userId, p.userWindowMs ?? DAY_MS, Date.now());
+        if (spent >= p.maxCostPerUserUsd) this.limit(step, "user_cap", p.maxCostPerUserUsd, spent, "This user has used up their spend allowance.");
+      }
+      if (p.maxCostPerSessionUsd !== undefined && this.sessionId !== undefined) {
+        const spent = sessionSpend.total(this.sessionId, Infinity, Date.now());
+        if (spent >= p.maxCostPerSessionUsd) this.limit(step, "session_cap", p.maxCostPerSessionUsd, spent, "This session has used up its spend allowance.");
+      }
       primitive = "loop_stop";
       this.checkLoop(step);
       this.steps += 1;
@@ -275,7 +386,9 @@ export class SpendGuard {
       return reserve;
     } catch (error) {
       if (error instanceof GuardStopError) throw error;
-      throw this.trip({ primitive, reason: "check_failed", message: `A guard check failed, so the run was stopped to be safe: ${errorText(error)}`, failedClosed: true, attemptedStep: step });
+      const stop = this.trip({ primitive, reason: "check_failed", message: `A guard check failed, so the run was stopped to be safe: ${errorText(error)}`, failedClosed: true, attemptedStep: step });
+      if (this.policy.dryRun) { this.steps += 1; return 0; }
+      throw stop;
     }
   }
 
@@ -284,6 +397,11 @@ export class SpendGuard {
     const cost = Number.isFinite(result.costUsd) && result.costUsd! > 0 ? result.costUsd! : 0;
     this.reservedUsd = Math.max(0, this.reservedUsd - reserved);
     this.costUsd += cost;
+    if (cost > 0) {
+      const now = Date.now();
+      if (this.userId !== undefined && this.policy.maxCostPerUserUsd !== undefined) userSpend.add(this.userId, cost, this.policy.userWindowMs ?? DAY_MS, now);
+      if (this.sessionId !== undefined && this.policy.maxCostPerSessionUsd !== undefined) sessionSpend.add(this.sessionId, cost, Infinity, now);
+    }
     this.maxStepCost = Math.max(this.maxStepCost, cost);
     this.tokens += (Number(result.inputTokens) || 0) + (Number(result.outputTokens) || 0);
     const error = result.error === undefined ? undefined : errorText(result.error);
@@ -324,22 +442,31 @@ export class SpendGuard {
     }
   }
 
-  private limit(step: GuardStep, reason: string, threshold: number, observed: number, message: string, primitive: GuardPrimitive = "cost_cap"): never {
-    throw this.trip({ primitive, reason, message, threshold, observed, attemptedStep: step });
+  private limit(step: GuardStep, reason: string, threshold: number, observed: number, message: string, primitive: GuardPrimitive = "cost_cap"): void {
+    const stop = this.trip({ primitive, reason, message, threshold, observed, attemptedStep: step });
+    if (!this.policy.dryRun) throw stop;
   }
 
   private trip(info: Pick<GuardReceipt, "primitive" | "reason" | "message"> & Partial<Pick<GuardReceipt, "threshold" | "observed" | "failedClosed" | "scope">> & { attemptedStep?: GuardStep }): GuardStopError {
     if (this.receipt) return new GuardStopError(this.receipt);
+    if (this.policy.dryRun && this.wouldStop) return new GuardStopError(this.wouldStop);
     const { attemptedStep, ...rest } = info;
-    this.receipt = {
+    const receipt: GuardReceipt = {
       failedClosed: false, ...rest,
       runId: this.runId, agent: this.agent,
       ...(attemptedStep ? { attemptedStep: { name: attemptedStep.name, type: attemptedStep.type } } : {}),
       spent: { costUsd: this.costUsd, tokens: this.tokens, steps: this.steps, durationMs: Date.now() - this.startedAt },
       trail: this.trail,
       ...(this.lastCheckpoint !== undefined ? { checkpoint: this.lastCheckpoint } : {}),
+      ...(this.policy.dryRun ? { dryRun: true } : {}),
       stoppedAt: new Date().toISOString(),
     };
+    if (this.policy.dryRun) {
+      this.wouldStop = receipt;
+      try { this.policy.onStop?.(receipt); } catch { /* a failing listener cannot affect the run */ }
+      return new GuardStopError(receipt);
+    }
+    this.receipt = receipt;
     if (this.remoteTimer) clearInterval(this.remoteTimer);
     this.remoteTimer = undefined;
     const error = new GuardStopError(this.receipt);

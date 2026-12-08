@@ -255,10 +255,10 @@ export function Hero() {
   const story = useCase();
   const ref = useRef<HTMLCanvasElement>(null);
   useStreaks(ref, sparkTags(story), calm);
-  // The dashboard starts a little smaller and grows to full size as it scrolls up into view.
+  // The dashboard starts at about the text column's width and grows to almost the full screen as it scrolls up into view.
   const grow = useRef<HTMLDivElement>(null);
   const { scrollYProgress } = useScroll({ target: grow, offset: ["start end", "start 0.15"] });
-  const scale = useTransform(scrollYProgress, [0, 1], [0.86, 1.04]);
+  const scale = useTransform(scrollYProgress, [0, 1], [0.8, 1]);
   const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
 
   return (
@@ -284,7 +284,7 @@ export function Hero() {
         initial={calm ? false : { opacity: 0, y: 60 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 1.1, delay: 0.45, ease: EASE }}
-        className="relative mx-auto mt-14 w-full max-w-[1360px] px-5 pb-16 md:px-10 md:pb-24"
+        className="relative mx-auto mt-14 w-full px-5 pb-16 md:px-6 md:pb-24"
       >
         <motion.div ref={grow} style={calm ? undefined : { scale, transformOrigin: "50% 0%" }}>
           <LiveDashboard />

@@ -1,4 +1,7 @@
 import asyncio
+import os
+import threading
+import tracemalloc
 import pytest
 import uncoil
 from uncoil import UncoilClient, UncoilError, build_redactor, sample_bucket, trace_tools
@@ -48,6 +51,23 @@ def test_key_is_read_from_env_files(monkeypatch, tmp_path):
     (tmp_path / ".env.local").write_text(f'export UNCOIL_API_KEY="{FILE_KEY}"\n')
     monkeypatch.setenv("UNCOIL_API_KEY", "")
     assert UncoilClient(on_error=seen.append).api_key == FILE_KEY
+
+
+def test_quoted_env_file_values_drop_trailing_comments(monkeypatch, tmp_path):
+    lines = {
+        "UNCOIL_API_KEY": f'"{FILE_KEY}" # prod',
+        "UNCOIL_HOST": "'https://eu.uncoil.dev' # region",
+        "UNCOIL_PROJECT": "demo # comment",
+        "UNCOIL_NAME": '"a # b"',
+    }
+    for name in lines:
+        monkeypatch.setenv(name, "")  # empty counts as unset; restored after the test
+    (tmp_path / ".env").write_text("".join(f"{k}={v}\n" for k, v in lines.items()))
+    uncoil.load_uncoil_env(str(tmp_path))
+    assert os.environ["UNCOIL_API_KEY"] == FILE_KEY
+    assert os.environ["UNCOIL_HOST"] == "https://eu.uncoil.dev"
+    assert os.environ["UNCOIL_PROJECT"] == "demo"
+    assert os.environ["UNCOIL_NAME"] == "a # b"
 
 
 def test_environment_key_wins_over_env_files(monkeypatch, tmp_path):
@@ -269,6 +289,13 @@ def test_masking_is_on_by_default():
     assert client.sent[0]["input"] == "[redacted] paid with [redacted]"
 
 
+def test_card_masking_keeps_the_space_after_the_number():
+    redact = build_redactor()
+    assert redact("card 4111 1111 1111 1111 expires") == "card [redacted] expires"
+    assert redact("card 4111-1111-1111-1111 - ok") == "card [redacted] - ok"
+    assert redact("card 4111 1111 1111 1111") == "card [redacted]"
+
+
 def test_long_numbers_that_are_not_cards_are_kept():
     assert build_redactor()("order 1761400000000 shipped") == "order 1761400000000 shipped"
 
@@ -402,11 +429,12 @@ class _StubHttp:
     def __init__(self, statuses):
         self.statuses = list(statuses)
         self.posts = 0
+        self.retry_after = "9"
 
     def post(self, url, headers=None, json=None):
         self.posts += 1
         response = FakeResponse(self.statuses.pop(0))
-        response.headers = {"Retry-After": "9"}
+        response.headers = {"Retry-After": self.retry_after}
         return response
 
 
@@ -432,6 +460,25 @@ def test_two_503s_report_one_server_error_and_stop(monkeypatch):
     assert client._http.posts == 2
     assert [e.code for e in seen] == ["server_error"]
     assert len(waits) == 1
+
+
+def test_next_span_waits_out_a_429_retry_after(monkeypatch):
+    client, seen, waits = _client_with([429, 202], monkeypatch)
+    client._post_span({"spanId": "s1"})
+    assert client._http.posts == 1 and waits == []
+    client._post_span({"spanId": "s2"})
+    assert client._http.posts == 2
+    assert len(waits) == 1 and 0 < waits[0] <= 9
+
+
+def test_429_retry_after_can_be_an_http_date(monkeypatch):
+    from email.utils import formatdate
+    import time as real_time
+    client, seen, waits = _client_with([429, 202], monkeypatch)
+    client._http.retry_after = formatdate(real_time.time() + 8, usegmt=True)
+    client._post_span({"spanId": "s1"})
+    client._post_span({"spanId": "s2"})
+    assert len(waits) == 1 and 5 < waits[0] <= 8
 
 
 def test_negative_or_non_finite_numbers_are_cleaned_before_sending():
@@ -525,3 +572,63 @@ def test_debug_option_overrides_the_environment(monkeypatch, capsys):
     off = PostingClient(200, debug=False, on_error=lambda e: None)
     off._post_span({"spanType": "tool", "toolName": "search"})
     assert capsys.readouterr().err == ""
+
+
+def test_memory_stays_bounded_when_the_host_never_answers():
+    release = threading.Event()
+    posts = []
+
+    class Hanging:
+        def post(self, *a, **k):
+            posts.append(1)
+            release.wait(30)
+            return FakeResponse(200)
+
+    seen = []
+    client = UncoilClient(api_key=KEY, on_error=seen.append)
+    client._http = Hanging()
+    threads_before = threading.active_count()
+    tracemalloc.start()
+    before = tracemalloc.get_traced_memory()[0]
+    try:
+        for _ in range(200_000):
+            client.ingest(spanType="llm_call", runId="r", input="x")
+        grown = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        tracemalloc.stop()
+    assert client._queue.qsize() <= client.MAX_QUEUED_SPANS
+    assert len(posts) <= 1
+    assert any(e.code == "queue_full" for e in seen)
+    assert grown < 50 * 1024 * 1024
+    release.set()
+    assert client.flush(timeout=30)
+    assert threading.active_count() <= threads_before + 1
+
+@pytest.mark.parametrize("env", [
+    {"UNCOIL_HOST": "not a url"},
+    {"UNCOIL_REGION": "us"},
+    {"UNCOIL_REGION": "mars"},
+])
+def test_shared_client_with_a_bad_setup_keeps_the_app_running_and_warns_once(monkeypatch, capsys, env):
+    monkeypatch.setattr(uncoil, "_default_client", None)
+    monkeypatch.delenv("UNCOIL_REGION", raising=False)
+    monkeypatch.delenv("UNCOIL_HOST", raising=False)
+    monkeypatch.delenv("TRACIFY_HOST", raising=False)
+    monkeypatch.delenv("TRACIFY_REGION", raising=False)
+    monkeypatch.setenv("UNCOIL_API_KEY", KEY)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    sent = []
+    monkeypatch.setattr(UncoilClient, "_send_span", lambda self, span: sent.append(span))
+
+    @uncoil.observe(name="a")
+    def work():
+        return 7
+
+    assert work() == 7
+    assert work() == 7
+    warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("Uncoil Warning:")]
+    assert len(warnings) == 1
+    assert KEY not in warnings[0]
+    assert "Nothing will be recorded" in warnings[0]
+    assert sent == []

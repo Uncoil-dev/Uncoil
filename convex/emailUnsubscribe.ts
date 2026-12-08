@@ -1,8 +1,8 @@
 /** Signed, no-login unsubscribe links for emails. The token is `scope:id` plus an HMAC over it. */
 
-export type UnsubscribeScope = "weekly";
+export type UnsubscribeScope = "weekly" | "setup";
 
-const SCOPES: readonly string[] = ["weekly"];
+const SCOPES: readonly string[] = ["weekly", "setup"];
 
 function secret() {
   const value = process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET;

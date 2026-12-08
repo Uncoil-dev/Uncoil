@@ -58,9 +58,6 @@ export function HomePage() {
         <PaperGround marks="facts">
           <ProofStrip />
         </PaperGround>
-        <PaperGround marks="works" rich>
-          <StackV5 />
-        </PaperGround>
         <div className="bg-[#090909] pt-6 text-[#eceae3]">
           <CasePicker />
         </div>
@@ -83,6 +80,9 @@ export function HomePage() {
           <SpendGuard />
         </PaperGround>
         <Inventory />
+        <PaperGround marks="works" rich>
+          <StackV5 />
+        </PaperGround>
         <Setup />
         <ForMe />
         <PaperGround marks="secure">

@@ -34,6 +34,8 @@ export const syncSubscription = mutation({
     planTier: v.optional(v.union(v.literal("free"), v.literal("pro"), v.literal("team"))),
     currentPeriodEnd: v.optional(v.number()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
+    // Stripe event.created (seconds). Subscription updates older than the last applied one are ignored.
+    eventCreated: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     requireSyncSecret(args.syncSecret);
@@ -57,16 +59,33 @@ export const syncSubscription = mutation({
       return;
     }
 
+    const subId = args.stripeSubscriptionId;
+    const markers = project.lastStripeEventBySubscription ?? {};
+    // Markers are per subscription; projects synced before they existed fall back to the single timestamp.
+    const lastApplied = subId ? (markers[subId] ?? (project.stripeSubscriptionId === subId ? project.lastStripeEventAt : undefined)) : project.lastStripeEventAt;
+    if (args.eventCreated !== undefined && lastApplied !== undefined && args.eventCreated < lastApplied) {
+      return;
+    }
+
     const active = args.status && ["active", "trialing", "past_due"].includes(args.status);
+    const nextMarkers = subId && args.eventCreated !== undefined ? { ...markers, [subId]: args.eventCreated } : markers;
+    // A finished subscription that is not the current one (an old plan replaced by a new one) only records its marker.
+    const isOtherSubscription = subId && project.stripeSubscriptionId && project.stripeSubscriptionId !== subId;
+    if (isOtherSubscription && !active) {
+      await ctx.db.patch(project._id, { lastStripeEventBySubscription: nextMarkers });
+      return;
+    }
     await ctx.db.patch(project._id, {
       stripeCustomerId: args.stripeCustomerId,
       stripeSubscriptionId: args.stripeSubscriptionId,
+      lastStripeEventBySubscription: nextMarkers,
       stripeSubscriptionStatus: args.status,
       pastDueSince: nextPastDueSince(args.status, project.pastDueSince, Date.now()),
       stripePriceId: args.stripePriceId,
       planTier: active ? (args.planTier ?? project.planTier ?? "free") : "free",
       subscriptionCurrentPeriodEnd: args.currentPeriodEnd,
       cancelAtPeriodEnd: args.cancelAtPeriodEnd,
+      ...(args.eventCreated !== undefined ? { lastStripeEventAt: args.eventCreated } : {}),
       updatedAt: Date.now(),
     });
   },

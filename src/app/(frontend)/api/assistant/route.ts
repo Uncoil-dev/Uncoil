@@ -4,6 +4,7 @@ import { isAuthenticated } from "@/lib/auth-server";
 import { ASSISTANT_SYSTEM_PROMPT, buildAssistantPrompt, failureReply, parseAssistantReply, sanitizeContext, sanitizeTurns } from "@/lib/assistant";
 import { completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
 import { consumeRateLimit } from "@/lib/redis-cache";
+import { getClientIp } from "@/lib/client-ip";
 
 export const maxDuration = 30;
 
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
   if (!turns.length || turns[turns.length - 1].role === "assistant") return NextResponse.json({ error: "Say something first." }, { status: 422 });
 
   const context = sanitizeContext(body?.context);
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "anonymous";
+  const ip = getClientIp(req.headers, "anonymous");
   const perMinute = limit("UNCOIL_ASSISTANT_ACTIONS_PER_MINUTE", 15);
   const perDay = limit("UNCOIL_ASSISTANT_ACTIONS_PER_DAY", 300);
   const now = Date.now();

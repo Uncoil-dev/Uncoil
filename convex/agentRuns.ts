@@ -580,7 +580,7 @@ export const endUserCostsByApiKey = query({
   handler: async (ctx, { apiKeyHash, from, to }) => {
     const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
     if (!project || project.apiKeyStatus !== "active") return null;
-    const days = effectiveRetentionDays(project.planTier, project.retentionDays);
+    const days = effectiveRetentionDays(projectPlanTier(project, Date.now()), project.retentionDays);
     const fromMs = Date.parse(from);
     const keptFromMs = days === null ? fromMs : Math.max(fromMs, Date.now() - days * 24 * 60 * 60_000);
     if (keptFromMs >= Date.parse(to)) return { users: [], truncated: false };

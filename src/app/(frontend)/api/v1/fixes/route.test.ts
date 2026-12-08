@@ -92,13 +92,22 @@ describe("/api/v1/fixes", () => {
     expect((await get("")).status).toBe(400);
   });
 
-  it("answers 429 with Retry-After once a project is over its allowance", async () => {
-    // Only the fix notes allowance is spent; the shared v1 key limit still has room.
-    consumeRateLimit.mockImplementation(async (key: string) => ({ allowed: !key.startsWith("v1-fixes-"), retryAfterSeconds: 60 }));
+  it("answers 429 with Retry-After once a project is over its fix-note allowance", async () => {
+    // The first count is the shared v1 limit, which still has room; the second is this route's own.
+    consumeRateLimit.mockResolvedValueOnce({ allowed: true }).mockResolvedValueOnce({ allowed: false });
     const response = await post({ fingerprint: "a", note: "b" });
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("60");
     expect(mutation).not.toHaveBeenCalled();
+    consumeRateLimit.mockResolvedValueOnce({ allowed: true }).mockResolvedValueOnce({ allowed: false });
     expect((await get()).status).toBe(429);
+  });
+
+  it("stops at the shared v1 limit before any fix-note work", async () => {
+    consumeRateLimit.mockResolvedValue({ allowed: false, retryAfterSeconds: 17 });
+    const response = await post({ fingerprint: "a", note: "b" });
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("17");
+    expect(mutation).not.toHaveBeenCalled();
   });
 });

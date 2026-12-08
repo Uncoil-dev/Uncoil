@@ -116,3 +116,17 @@ def test_tags_over_the_ingest_limits_are_trimmed_with_one_warning(ingest_server)
     for span in received:
         assert span["tags"] == ["x" * 64] + tags[1:20]
     assert codes == ["bad_tags"]
+
+
+def test_long_metadata_values_are_trimmed_like_the_ts_sdk(ingest_server):
+    host, received, rejected, _ = ingest_server
+    client = UncoilClient(api_key=KEY, host=host, metadata={"team": "search"})
+    uncoil.tool_call("load", "in", "out", 5, client=client, metadata={"doc": "x" * 2_000_000, "rows": [{"id": 1}] * 2_000, "n": 7})
+    assert client.flush(10)
+
+    assert rejected == []
+    meta = received[0]["metadata"]
+    assert meta["doc"] == "x" * 10_000 + f"… [truncated {2_000_000 - 10_000} chars]"
+    rows = json.dumps([{"id": 1}] * 2_000, separators=(",", ":"))
+    assert meta["rows"] == rows[:10_000] + f"… [truncated {len(rows) - 10_000} chars]"
+    assert meta["n"] == 7 and meta["team"] == "search"

@@ -12,7 +12,7 @@ function rand(seed: number) { let x = seed; return () => { x = (x * 16807) % 214
 
 type Edges = "both" | "top" | "bottom";
 
-const BAND_COLS = 200, BAND_ROWS = 10, CELL = 12;
+const BAND_COLS = 200, BAND_ROWS = 16, CELL = 12;
 
 /** The squares of one fade band, thick at the outer edge and thinning inward, the same on every visit. */
 export function bandCells(at: "top" | "bottom", seed: number, rows = BAND_ROWS) {

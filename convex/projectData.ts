@@ -37,6 +37,8 @@ const PROJECT_TABLES = {
   resilienceRuns: "by_projectId",
   resilienceIterations: "by_projectId",
   auditLogs: "by_projectId",
+  // Encrypted provider keys: removed on delete, never exported.
+  llmConnections: "by_projectId",
   // Derived caches: removed on delete, left out of exports.
   analyticsStatsCache: "by_projectId_and_rangeDays",
   runSpanCache: "by_projectId_and_runId",
@@ -67,7 +69,7 @@ const TABLE_INDEXES: Record<ProjectTable, string> = { ...PROJECT_TABLES, ...PURG
 const TABLE_NAMES = Object.keys(PROJECT_TABLES) as ExportableTable[];
 const PURGE_NAMES = Object.keys(TABLE_INDEXES) as ProjectTable[];
 const EXPORT_TABLES = TABLE_NAMES.filter(
-  (name) => name !== "analyticsStatsCache" && name !== "runSpanCache",
+  (name) => name !== "analyticsStatsCache" && name !== "runSpanCache" && name !== "llmConnections",
 );
 
 /** Which tables a data export contains, in order. */

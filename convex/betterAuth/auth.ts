@@ -9,6 +9,7 @@ import type { DataModel } from "../_generated/dataModel";
 import authConfig from "../auth.config";
 import schema from "./schema";
 import { ac, roles } from "./roles";
+import { orgClaims } from "./orgClaims";
 
 export const authComponent = createClient<DataModel, typeof schema>(
   components.betterAuth,
@@ -191,8 +192,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
           return {
             name: user.name,
             email: user.email,
-            org_id: organizationId,
-            org_role: typeof membership?.role === "string" ? membership.role : undefined,
+            ...orgClaims(organizationId, membership),
           };
         },
       },

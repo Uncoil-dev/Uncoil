@@ -1,4 +1,5 @@
 import { currentTraceContext } from "../index";
+import { GuardStopError } from "../guard";
 import {
   observation,
   type Observation,
@@ -8,10 +9,26 @@ import {
 export class UncoilLangGraphHandler {
   name = "uncoil";
   lc_serializable = false;
-  raiseError = false;
+  /** LangChain swallows handler errors unless this is set; inside a guarded run a stop must reach the caller. */
+  get raiseError() { return currentTraceContext()?.guard !== undefined; }
   awaitHandlers = true;
   private runs = new Map<string, Observation>();
-  constructor(private options: IntegrationOptions = {}) {}
+  constructor(private options: IntegrationOptions = {}) {
+    // raiseError makes LangChain rethrow every handler error, so only guard stops may escape; any other error is logged and dropped.
+    for (const key of Object.getOwnPropertyNames(UncoilLangGraphHandler.prototype)) {
+      const self = this as unknown as Record<string, (...args: unknown[]) => unknown>;
+      const original = self[key];
+      if (!key.startsWith("handle") || typeof original !== "function") continue;
+      self[key] = (...args: unknown[]) => {
+        try {
+          return original.apply(this, args);
+        } catch (error) {
+          if (error instanceof GuardStopError) throw error;
+          console.warn(`[uncoil] ${key} failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      };
+    }
+  }
   private start(
     type: string,
     name: string,

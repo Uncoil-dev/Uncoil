@@ -87,11 +87,11 @@ export function AuthNightPanel({ panel, children }: { panel: AuthPanel; children
 }
 
 /**
- * The sign-in and sign-up page: the form in a ruled box on the drafting-paper ground, and a dark
+ * The sign-in page: the form in a ruled box on the drafting-paper ground, and a dark
  * panel beside it (below it on phones) with a real product screen. Presentation only; the form
  * passed in does all of the signing in.
  */
-export function AuthSceneShell({ mode, children }: { mode: AuthMode; children: ReactNode }) {
+export function AuthSceneShell({ mode, children }: { mode: keyof typeof AUTH_PANELS; children: ReactNode }) {
   const region = getUncoilRegion(useRegionId());
   const panel = AUTH_PANELS[mode];
 
@@ -119,7 +119,7 @@ export function AuthSceneShell({ mode, children }: { mode: AuthMode; children: R
           </div>
         </section>
 
-        <aside className="px-5 pb-20 sm:px-8 lg:sticky lg:top-0 lg:flex lg:h-svh lg:flex-col lg:justify-center lg:py-6 lg:pb-20 lg:pl-0 lg:pr-6 xl:pr-8" aria-label={mode === "sign-up" ? "What happens after you sign up" : "What is waiting for you"}>
+        <aside className="px-5 pb-20 sm:px-8 lg:sticky lg:top-0 lg:flex lg:h-svh lg:flex-col lg:justify-center lg:py-6 lg:pb-20 lg:pl-0 lg:pr-6 xl:pr-8" aria-label="What is waiting for you">
           <AuthNightPanel panel={panel} />
         </aside>
       </main>

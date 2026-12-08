@@ -45,7 +45,7 @@ function LiveDashboard() {
   const [tab, setTab] = useState(0);
   const src = appHref(TABS[tab][1]);
   return (
-    <div className="border-2 border-[#090909] bg-[#0c0c0b] shadow-[10px_10px_0_0_#f4d44d] md:shadow-[14px_14px_0_0_#f4d44d]">
+    <div className="border-2 border-[#090909] bg-[#0c0c0b] shadow-[10px_10px_0_0_#f4d44d] md:shadow-[14px_14px_0_0_#f4d44d] lg:flex lg:h-full lg:flex-col">
       <div className="flex items-center justify-between gap-3 border-b-2 border-[#eceae3]/15 pr-3">
         <div role="tablist" aria-label="Demo page" className="flex">
           <span className="flex items-center border-r-2 border-[#eceae3]/15 px-4" aria-hidden="true"><UncoilMark className="h-3" /></span>
@@ -60,8 +60,8 @@ function LiveDashboard() {
           <span className="size-1.5 animate-pulse bg-[#f4d44d]" />Live demo, click around <ArrowUpRight className="size-3.5" aria-hidden="true" />
         </a>
       </div>
-      <div className="relative">
-        <iframe key={src} src={src} title="Uncoil live demo dashboard" loading="lazy" tabIndex={coarse ? -1 : 0} className={`block h-[60svh] w-full md:h-[min(80svh,780px)] bg-[#090909] ${coarse ? "pointer-events-none" : ""}`} />
+      <div className="relative lg:min-h-0 lg:flex-1">
+        <iframe key={src} src={src} title="Uncoil live demo dashboard" loading="lazy" tabIndex={coarse ? -1 : 0} className={`block h-[60svh] w-full md:h-[min(80svh,780px)] lg:h-full bg-[#090909] ${coarse ? "pointer-events-none" : ""}`} />
         {coarse && (
           <a href={src} className="absolute inset-0 flex items-end justify-center bg-gradient-to-t from-[#090909] via-transparent pb-8">
             <span className="border-2 border-[#eceae3] bg-[#090909] px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-[#eceae3]">Tap to open the live demo</span>
@@ -72,8 +72,10 @@ function LiveDashboard() {
   );
 }
 
-/** Draws the construction lines and their sparks, each spark with its tag, for one frame. */
-function drawStreaks(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, tags: readonly Tag[]) {
+type Box = { x: number; y: number; w: number; h: number };
+
+/** Draws the construction lines and sparks; a tag whose card would cover a box in `avoid` (the hero's copy) is left out for that frame. */
+function drawStreaks(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, tags: readonly Tag[], avoid: readonly Box[] = []) {
   ctx.clearRect(0, 0, w, h);
   const run = Math.min(h * 0.75, 560);
   const wide = w >= 1024;
@@ -124,6 +126,7 @@ function drawStreaks(ctx: CanvasRenderingContext2D, w: number, h: number, t: num
     // A tag that would run off the right edge sits on the left of its spark instead.
     const x = sx + 16 + tw + 24 > w ? sx - 22 - tw - 14 : sx + 16;
     const y = sy - 4;
+    if (avoid.some((b) => x - 8 < b.x + b.w && x + tw + 22 > b.x && y - 12 < b.y + b.h && y + 14 > b.y)) continue;
     const cause = tone === "#f4d44d";
     // Tags are small paper cards with an ink rule and a hard ink shadow; the cause card is yellow.
     ctx.fillStyle = "#090909";
@@ -154,6 +157,7 @@ function useStreaks(ref: React.RefObject<HTMLCanvasElement | null>, tags: readon
     let w = 0;
     let h = 0;
     let raf = 0;
+    let avoid: Box[] = [];
     const start = performance.now();
     const size = () => {
       const dpr = window.devicePixelRatio || 1;
@@ -164,10 +168,15 @@ function useStreaks(ref: React.RefObject<HTMLCanvasElement | null>, tags: readon
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const at = host.getBoundingClientRect();
+      avoid = [...host.querySelectorAll("[data-streak-avoid]")].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height };
+      });
     };
     // The still frame is chosen so that every spark, and so every tag, is in view.
     const frame = () => {
-      drawStreaks(ctx, w, h, calm ? 2.6 : (performance.now() - start) / 1000, tagsRef.current);
+      drawStreaks(ctx, w, h, calm ? 2.6 : (performance.now() - start) / 1000, tagsRef.current, avoid);
       if (!calm) raf = requestAnimationFrame(frame);
     };
     size();
@@ -231,31 +240,32 @@ export function Hero() {
   useStreaks(ref, sparkTags(story), calm);
   const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
 
-  // One screen tall under the fixed 4rem nav: the dashboard runs off the bottom edge, cut by an ink rule.
   return (
-    <section className="relative isolate flex h-[calc(100svh-4rem)] min-h-[36rem] flex-col overflow-hidden border-b-2 border-[#090909] text-[#090909]" style={PAPER} aria-labelledby="hero-title">
+    <section className="relative isolate overflow-hidden border-b-2 border-[#090909] text-[#090909] lg:flex lg:h-[calc(100svh-4rem)] lg:min-h-[680px] lg:flex-col" style={PAPER} aria-labelledby="hero-title">
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
       <HeroMarks />
       <canvas ref={ref} className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true" />
-      <div className="relative mx-auto w-full max-w-[1360px] shrink-0 px-5 pt-10 md:px-10 md:pt-[clamp(2.5rem,7svh,5rem)]">
-        <motion.h1 {...fade(0.05)} id="hero-title" className="max-w-[12ch] font-pixel text-[clamp(3rem,7vw,7rem)] normal-case leading-[0.88] tracking-[-0.07em]">
+      <div className="relative mx-auto w-full max-w-[1360px] px-5 pt-16 md:px-10 md:pt-24 lg:grid lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end lg:gap-12 lg:pt-12">
+        <motion.h1 {...fade(0.05)} data-streak-avoid id="hero-title" className="max-w-[12ch] font-pixel text-[clamp(3rem,min(7vw,11svh),7rem)] normal-case leading-[0.88] tracking-[-0.07em]">
           See the step that broke<span className="[text-shadow:3px_3px_0_#f4d44d]">.</span>
         </motion.h1>
-        <motion.p {...fade(0.18)} className="mt-5 max-w-[34rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
-          Uncoil records every step your AI agent takes, then points at the one that caused the failure, what it cost, and how to fix it.
-        </motion.p>
-        <motion.div {...fade(0.28)} className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
-          <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("cream")}`}>
-            Start free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
-          </Link>
-          <CopyPromptButton label="Or copy the setup prompt" className="inline-flex min-h-11 items-center gap-2 px-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909]/75 underline decoration-[#090909]/30 underline-offset-4 transition-colors hover:text-[#090909] focus-visible:outline-2 focus-visible:outline-[#090909]" />
-        </motion.div>
+        <div data-streak-avoid>
+          <motion.p {...fade(0.18)} className="mt-6 max-w-[34rem] lg:mt-0 text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
+            Uncoil records every step your AI agent takes, then points at the one that caused the failure, what it cost, and how to fix it.
+          </motion.p>
+          <motion.div {...fade(0.28)} className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
+            <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("cream")}`}>
+              Start free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+            </Link>
+            <CopyPromptButton label="Or copy the setup prompt" className="inline-flex min-h-11 items-center gap-2 px-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909]/75 underline decoration-[#090909]/30 underline-offset-4 transition-colors hover:text-[#090909] focus-visible:outline-2 focus-visible:outline-[#090909]" />
+          </motion.div>
+        </div>
       </div>
       <motion.div
         initial={calm ? false : { opacity: 0, y: 60 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 1.1, delay: 0.45, ease: EASE }}
-        className="relative mx-auto mt-[clamp(1.5rem,5svh,3.5rem)] min-h-0 w-full max-w-[1360px] flex-1 px-5 md:px-10"
+        className="relative mx-auto mt-14 w-full max-w-[1360px] px-5 pb-16 md:px-10 md:pb-24 lg:mt-8 lg:min-h-0 lg:flex-1 lg:pb-10"
       >
         <LiveDashboard />
       </motion.div>

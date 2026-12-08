@@ -6,10 +6,11 @@ import { useInView } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 import { appHref } from "@/lib/app-links";
 import { ANNUAL_DISCOUNT, plans, type Plan } from "@/lib/pricing-plans";
-import { Eyebrow } from "./eyebrow";
+import { Icon } from "@/components/marketing/pricing/pricing-hero";
+import { SHADE } from "./paper";
 import { planAction, planPath, retentionDays, spanBlocks } from "./price-links";
 import { useCalm } from "./use-calm";
-import { AFTER_EYEBROW, AFTER_HEADLINE, BODY, H2, LABEL, SECTION, WRAP, primary } from "./ui";
+import { H3, LABEL, WRAP, primary, secondary } from "./ui";
 
 /** The plan the page recommends: drawn in ink with a yellow shadow. */
 const FEATURED = "pro";
@@ -59,61 +60,66 @@ function Tick({ ink }: { ink: boolean }) {
   );
 }
 
-function PlanCard({ plan, on }: { plan: Plan; on: boolean }) {
-  const ink = plan.id === FEATURED;
-  const sub = ink ? "text-[#eceae3]/60" : "text-black/55";
+const free = plans.find((p) => p.id === "free")!;
+const paid = plans.filter((p) => p.id !== "free");
+/** Enterprise is a conversation, not a number; it lists only what is offered today. */
+const ENTERPRISE = ["Custom retention and limits", "Self-host the MIT code", "Help with the rollout"];
+
+function Bullets({ items, ink }: { items: readonly string[]; ink: boolean }) {
   return (
-    <li
-      className={`relative flex flex-col border-2 border-[#090909] p-6 md:p-7 ${
-        ink ? "bg-[#090909] text-[#eceae3] shadow-[10px_10px_0_0_#f4d44d] lg:-mt-6 lg:pb-10" : "bg-[#eceae3] text-[#090909]"
-      }`}
-    >
-      {ink && <span className={`absolute -top-[2px] right-6 -translate-y-1/2 bg-[#f4d44d] px-2 py-1 text-[#090909] ${LABEL}`}>Recommended</span>}
-      <p className={`flex items-center justify-between ${LABEL}`}>
-        <span>{plan.name}</span>
-        <span className={sub}>{plan.members === "1" ? "1 person" : `Up to ${plan.members} people`}</span>
-      </p>
-      <p className="mt-5 flex items-end gap-2 font-pixel leading-[0.8] tracking-[-0.08em]">
-        <span className="text-[clamp(4rem,7vw,6rem)]">${plan.monthly}</span>
-        <span className={`pb-2 font-mono text-xs tracking-normal ${sub}`}>/ month</span>
-      </p>
-      <p className={`mt-4 text-base leading-7 ${ink ? "text-[#eceae3]/85" : "text-black/75"}`}>{plan.line}</p>
-
-      <div className={`mt-6 border-t-2 pt-5 ${ink ? "border-[#eceae3]/25" : "border-[#090909]"}`}>
-        <p className={`flex items-baseline justify-between ${LABEL}`}>
-          <span>Spans a month</span>
-          <span className="font-pixel text-2xl normal-case tracking-[-0.05em]">{plan.spans}</span>
-        </p>
-        <div className="mt-3">
-          <SpanMeter plan={plan} ink={ink} on={on} />
-        </div>
-        <p className={`mt-5 flex items-baseline justify-between ${LABEL}`}>
-          <span>History kept</span>
-          <span className="font-pixel text-2xl normal-case tracking-[-0.05em]">{plan.retention}</span>
-        </p>
-        <div className="mt-3">
-          <DayStrip plan={plan} ink={ink} on={on} />
-        </div>
-      </div>
-
-      <ul className={`mt-6 space-y-2 border-t pt-5 text-[15px] leading-6 ${ink ? "border-[#eceae3]/20" : "border-[#090909]/20"}`}>
-        {plan.features.map((f) => (
-          <li key={f} className="flex gap-3">
-            <Tick ink={ink} />
-            <span className={ink ? "text-[#eceae3]/90" : "text-black/80"}>{f}</span>
-          </li>
-        ))}
-        <li className="flex gap-3">
+    <ul className="mt-4 grid gap-1.5 text-[14px] leading-5">
+      {items.map((f) => (
+        <li key={f} className="flex gap-2.5">
           <Tick ink={ink} />
-          <span className={sub}>{plan.projects === "Unlimited" ? "Unlimited projects" : `${plan.projects} projects`}</span>
+          <span className={ink ? "text-[#eceae3]/90" : "text-black/80"}>{f}</span>
         </li>
-      </ul>
+      ))}
+    </ul>
+  );
+}
 
-      <div className="mt-auto pt-8">
+/** A plan's pixel icon, name and one line. */
+function Head({ id, name, line, ink }: { id: string; name: string; line: string; ink: boolean }) {
+  return (
+    <div className="flex items-center gap-4">
+      <Icon id={id} size={40} />
+      <div>
+        <h3 className="font-pixel text-[2rem] leading-none tracking-[-0.05em]">{name}</h3>
+        <p className={`mt-1 text-[14px] ${ink ? "text-[#eceae3]/65" : "text-black/60"}`}>{line}</p>
+      </div>
+    </div>
+  );
+}
+
+/** One paid plan as a cell of the grid. Pro is the ink cell; meters fill in when the grid comes into view. */
+function PlanCell({ plan, on }: { plan: Plan; on: boolean }) {
+  const ink = plan.id === FEATURED;
+  return (
+    <li className={`relative flex flex-col p-6 ${ink ? "bg-[#090909] text-[#eceae3]" : "text-[#090909]"}`}>
+      {ink && <span className={`absolute right-6 top-6 bg-[#f4d44d] px-2 py-1 text-[#090909] ${LABEL}`}>Recommended</span>}
+      <Head id={plan.id} name={plan.name} line={plan.line} ink={ink} />
+      <p className="mt-5 flex items-end gap-2 font-pixel leading-[0.8] tracking-[-0.08em]">
+        <span className="text-[clamp(3.5rem,5.4vw,5rem)]">${plan.monthly}</span>
+        <span className={`pb-1.5 font-mono text-[11px] uppercase tracking-[0.14em] ${ink ? "text-[#eceae3]/55" : "text-black/50"}`}>/ mo</span>
+      </p>
+      <div className="mt-5 grid gap-2.5">
+        <p className={`flex justify-between ${LABEL}`}>
+          <span className="opacity-60">Spans a month</span>
+          <span>{plan.spans}</span>
+        </p>
+        <SpanMeter plan={plan} ink={ink} on={on} />
+        <p className={`mt-1 flex justify-between ${LABEL}`}>
+          <span className="opacity-60">History</span>
+          <span>{plan.retention}</span>
+        </p>
+        <DayStrip plan={plan} ink={ink} on={on} />
+      </div>
+      <Bullets items={plan.features.slice(0, 3)} ink={ink} />
+      <div className="mt-auto pt-6">
         <Link
           href={appHref(planPath(plan.id))}
           aria-label={`${planAction(plan)}: $${plan.monthly} a month, ${plan.spans} spans, ${plan.retention} kept`}
-          className={`w-full ${primary(ink ? "ink" : "cream")}`}
+          className={`w-full ${ink ? primary("ink") : secondary("cream")}`}
         >
           {planAction(plan)} <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
         </Link>
@@ -123,9 +129,10 @@ function PlanCard({ plan, on }: { plan: Plan; on: boolean }) {
 }
 
 /**
- * The price, as a full section: the three plans side by side, Pro raised in ink. Each card draws
- * its allowance, a span meter and a strip of 90 days with the days it keeps filled in, so the
- * difference between plans is seen, not only read. Each plan links to its own way in.
+ * The price as one framed grid on the paper: Pro (in ink), Team and Enterprise side by side, and
+ * Free as a wide row under all three, since that is where everyone starts. Each paid plan draws
+ * its span allowance and a strip of 90 days with the days it keeps filled in, so plans compare at
+ * a glance. Every plan links to its own way in.
  */
 export function Price() {
   const ref = useRef<HTMLUListElement>(null);
@@ -133,27 +140,59 @@ export function Price() {
   const calm = useCalm();
   const on = calm || seen;
   return (
-    <section id="price" className={`scroll-mt-16 text-[#090909] ${SECTION}`} aria-labelledby="ed-price-title">
+    <section id="price" className="scroll-mt-16 px-5 py-14 text-[#090909] md:px-10 md:py-16" aria-labelledby="ed-price-title">
       <div className={WRAP}>
-        <Eyebrow n="05" on="cream">The price</Eyebrow>
-        <div className={`${AFTER_EYEBROW} grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] lg:items-end lg:gap-14`}>
-          <h2 id="ed-price-title" className={`max-w-[14ch] ${H2}`}>
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)] lg:items-end lg:gap-14">
+          <h2 id="ed-price-title" className={`max-w-[18ch] ${H3}`}>
             Free to start. Pro is ${pro.monthly}
             <span className="[text-shadow:3px_3px_0_#f4d44d]">.</span>
           </h2>
-          <p className={`max-w-md text-black/75 ${BODY}`}>
-            Every plan has the trace view and the cost view. Pay when you want alerts, any question to Ask AI and longer history. Free needs no card.
+          <p className="max-w-md text-[15px] leading-6 text-black/70 lg:justify-self-end">
+            Every plan has the trace view and the cost view. Pay for alerts, any question to Ask AI and longer history.
           </p>
         </div>
-        <ul ref={ref} className={`${AFTER_HEADLINE} grid gap-6 md:grid-cols-3 lg:gap-8`}>
-          {plans.map((plan) => (
-            <PlanCard key={plan.id} plan={plan} on={on} />
-          ))}
-        </ul>
-        <div className={`mt-10 flex flex-wrap items-center justify-between gap-x-8 gap-y-4 border-t-2 border-[#090909] pt-5 ${LABEL}`}>
+
+        <div className="mt-8 border-2 border-[#090909] bg-[#eceae3] shadow-[10px_10px_0_0_#f4d44d]">
+          <ul ref={ref} className="grid divide-y-2 divide-[#090909] md:grid-cols-3 md:divide-x-2 md:divide-y-0">
+            {paid.map((plan) => (
+              <PlanCell key={plan.id} plan={plan} on={on} />
+            ))}
+            <li className="flex flex-col p-6">
+              <Head id="enterprise" name="Enterprise" line="For larger rollouts." ink={false} />
+              <p className="mt-5 font-pixel text-[clamp(3.5rem,5.4vw,5rem)] leading-[0.8] tracking-[-0.08em]">Custom</p>
+              <p className={`mt-5 text-black/60 ${LABEL}`}>Spans and history to fit</p>
+              <Bullets items={ENTERPRISE} ink={false} />
+              <div className="mt-auto pt-6">
+                <Link href="/contact" className={`w-full ${secondary("cream")}`}>
+                  Talk to us <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+                </Link>
+              </div>
+            </li>
+          </ul>
+          <div className="grid items-center gap-5 border-t-2 border-[#090909] p-6 md:grid-cols-[minmax(0,1.3fr)_auto_minmax(0,1.6fr)_auto] md:gap-8" style={SHADE}>
+            <Head id="free" name="Free" line="Try it on a real agent. No card needed." ink={false} />
+            <p className="flex items-end gap-2 font-pixel leading-[0.8] tracking-[-0.08em]">
+              <span className="text-[3.5rem]">$0</span>
+              <span className={`pb-1 text-black/50 ${LABEL}`}>/ mo</span>
+            </p>
+            <ul className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[14px] leading-5">
+              {[`${free.spans} spans a month`, `${free.retention} of history`, ...free.features.slice(0, 2)].map((f) => (
+                <li key={f} className="flex gap-2.5">
+                  <Tick ink={false} />
+                  {f}
+                </li>
+              ))}
+            </ul>
+            <Link href={appHref(planPath(free.id))} className={primary("cream")}>
+              {planAction(free)} <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+
+        <div className={`mt-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-3 ${LABEL}`}>
           <p className="text-black/60">Pay yearly and save {Math.round(ANNUAL_DISCOUNT * 100)}% · Cancel anytime</p>
           <Link href="/pricing" className="inline-flex min-h-11 items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]">
-            Compare every plan, and Enterprise <ArrowRight className="size-3.5" aria-hidden="true" />
+            Compare every plan <ArrowRight className="size-3.5" aria-hidden="true" />
           </Link>
         </div>
       </div>

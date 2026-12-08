@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { MotionConfig } from "framer-motion";
 import { SmoothScroll } from "@/components/marketing/landing/smooth-scroll";
 import { ForYou } from "./after";
-import { ClosingWorld } from "./closing-world";
+import { Closing } from "./closing";
 import { syncCaseFromUrl, useCase, usePicks } from "./case-state";
 import { Dawn } from "./dawn";
 import { Faq } from "./faq";
@@ -79,7 +79,7 @@ export function HomePage() {
         <PaperGround marks="note" rich>
           <FounderNote />
         </PaperGround>
-        <ClosingWorld />
+        <Closing />
       </div>
     </MotionConfig>
   );

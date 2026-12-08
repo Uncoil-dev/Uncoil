@@ -54,6 +54,10 @@ function Field({ solved, onSolve, failTag, causeTag, self, round }: { solved: bo
   const [cols, setCols] = useState(24);
   // The draw loop reads these without restarting.
   const live = useRef({ solvedAt: solved ? 0 : -1, failTag, causeTag, self });
+  const solve = useRef(onSolve);
+  useEffect(() => {
+    solve.current = onSolve;
+  }, [onSolve]);
   useEffect(() => {
     live.current = { ...live.current, failTag, causeTag, self };
   }, [failTag, causeTag, self]);
@@ -74,6 +78,7 @@ function Field({ solved, onSolve, failTag, causeTag, self, round }: { solved: bo
     let pointer: { x: number; y: number } | null = null;
     let raf = 0;
     let start = -1;
+    let auto: ReturnType<typeof setTimeout> | undefined;
 
     const layout = () => {
       const w = box.clientWidth;
@@ -196,7 +201,12 @@ function Field({ solved, onSolve, failTag, causeTag, self, round }: { solved: bo
       ([e]) => {
         cancelAnimationFrame(raf);
         if (!e.isIntersecting) return;
-        if (start < 0) start = performance.now();
+        if (start < 0) {
+          start = performance.now();
+          // Left alone, it finds the cause by itself, timed from when it is first seen, so nobody
+          // is left looking at an unsolved puzzle and nobody arrives to find it already solved.
+          auto = setTimeout(() => solve.current(), (REC + AUTO) * 1000);
+        }
         if (calm) draw(performance.now());
         else raf = requestAnimationFrame(frame);
       },
@@ -221,6 +231,7 @@ function Field({ solved, onSolve, failTag, causeTag, self, round }: { solved: bo
     box.addEventListener("pointerleave", leave);
     return () => {
       cancelAnimationFrame(raf);
+      clearTimeout(auto);
       io.disconnect();
       ro.disconnect();
       box.removeEventListener("pointermove", move);
@@ -228,27 +239,22 @@ function Field({ solved, onSolve, failTag, causeTag, self, round }: { solved: bo
     };
   }, [calm, round]);
 
-  // Left alone, it finds the cause by itself, so nobody is left looking at an unsolved puzzle.
-  useEffect(() => {
-    if (solved) return;
-    const t = setTimeout(onSolve, (REC + AUTO) * 1000);
-    return () => clearTimeout(t);
-  }, [solved, onSolve, round]);
 
   const at = spots(cols, self);
   return (
     <div
       ref={wrap}
       className="relative mx-auto mt-8 w-full max-w-[1280px] md:mt-10"
-      style={{
-        maskImage: "linear-gradient(180deg, transparent 0%, black 22%, black 84%, transparent 100%), linear-gradient(90deg, transparent 0%, black 14%, black 86%, transparent 100%)",
-        maskComposite: "intersect",
-        WebkitMaskComposite: "source-in",
-      }}
     >
       {/* The low yellow glow the field sits in. */}
       <span aria-hidden="true" className="absolute inset-0" style={{ background: "radial-gradient(ellipse 55% 80% at 50% 100%, rgba(244,212,77,0.18), rgba(244,212,77,0.05) 55%, transparent 75%)" }} />
       <canvas ref={canvas} aria-hidden="true" className="relative block w-full" />
+      {/* The field fades into the ink on every side. Drawn as ink gradients over it rather than a
+          mask, because combining two masks is not supported everywhere and the edge showed hard. */}
+      <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[24%] bg-gradient-to-b from-[#090909] to-transparent" />
+      <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[26%] bg-gradient-to-t from-[#090909] to-transparent" />
+      <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-[14%] bg-gradient-to-r from-[#090909] to-transparent" />
+      <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-[14%] bg-gradient-to-l from-[#090909] to-transparent" />
       {/* The failed cell is a real button, so the scene works by keyboard too. */}
       <button
         type="button"
@@ -271,7 +277,7 @@ export function Closing() {
   const fail = c.steps[5];
 
   return (
-    <section id="close" className="relative isolate overflow-hidden bg-[#090909] px-5 pb-16 pt-20 text-[#eceae3] md:px-10 md:pb-24 md:pt-28" aria-labelledby="close-title">
+    <section id="close" className="relative isolate overflow-hidden bg-[#090909] px-5 pb-4 pt-20 text-[#eceae3] md:px-10 md:pb-6 md:pt-28" aria-labelledby="close-title">
       {/* Faint scanlines, the same texture as the other ink panels on the page. */}
       <span aria-hidden="true" className="absolute inset-0 -z-10 opacity-60" style={SCANLINES} />
       <div className="relative z-10 mx-auto flex max-w-[1200px] flex-col items-center text-center">
@@ -292,26 +298,39 @@ export function Closing() {
         causeTag={self ? "06 · FAILED AND CAUSE" : `${two(c.cause)} · CAUSE`}
       />
 
-      {/* The answer. It always takes its room, so the page below never jumps when it appears. */}
-      <div aria-live="polite" className={`mx-auto mt-6 flex max-w-[760px] flex-col items-center text-center transition-opacity duration-500 ${solved ? "opacity-100" : "pointer-events-none opacity-0"}`} inert={!solved}>
-        <p className={`text-[#f4d44d] ${LABEL}`}>Found in one click</p>
-        <p className="mt-3 font-pixel text-[clamp(1.5rem,2.6vw,2.25rem)] leading-tight tracking-[-0.05em]">
-          {fail.name} failed. {self ? "It caused it too." : `Step ${two(c.cause)}, ${cause.name}, caused it: ${c.causeShort}.`}
-        </p>
-        <p className={`mt-3 text-[#eceae3]/70 ${BODY}`}>That is what Uncoil shows on every run of your own agent.</p>
+      {/* Under the field: what to do before the click, the answer after it. Both share one cell, so
+          the room never changes and the page below never jumps; the buttons are there all along. */}
+      <div className="mx-auto mt-6 flex max-w-[760px] flex-col items-center text-center">
+        <div aria-live="polite" className="grid [&>*]:[grid-area:1/1]">
+          <div aria-hidden={solved} className={`transition-opacity duration-500 ${solved ? "invisible opacity-0" : "opacity-100"}`}>
+            <p className={`text-[#eceae3]/55 ${LABEL}`}>Your turn</p>
+            <p className="mt-3 font-pixel text-[clamp(1.5rem,2.6vw,2.25rem)] leading-tight tracking-[-0.05em] text-balance">Click the pulsing square to find what broke.</p>
+            <p className={`mt-3 text-[#eceae3]/70 ${BODY}`}>No sign-up. It is the example run from the top of the page.</p>
+          </div>
+          <div aria-hidden={!solved} className={`transition-opacity duration-500 ${solved ? "opacity-100" : "invisible opacity-0"}`}>
+            <p className={`text-[#f4d44d] ${LABEL}`}>Found in one click</p>
+            <p className="mt-3 font-pixel text-[clamp(1.5rem,2.6vw,2.25rem)] leading-tight tracking-[-0.05em]">
+              {fail.name} failed. {self ? "It caused it too." : `Step ${two(c.cause)}, ${cause.name}, caused it: ${c.causeShort}.`}
+            </p>
+            <p className={`mt-3 text-[#eceae3]/70 ${BODY}`}>
+              That is what Uncoil shows on every run of your own agent.{" "}
+              <button
+                type="button"
+                tabIndex={solved ? 0 : -1}
+                onClick={() => {
+                  setSolved(false);
+                  setRound((r) => r + 1);
+                }}
+                className="whitespace-nowrap text-[#eceae3] underline underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f4d44d]"
+              >
+                Play it again
+              </button>
+            </p>
+          </div>
+        </div>
         <div className="mt-7 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap sm:justify-center">
           <CopyPromptButton wide label="Copy the setup prompt" className={primary("ink")} />
-          <button
-            type="button"
-            onClick={() => {
-              setSolved(false);
-              setRound((r) => r + 1);
-            }}
-            className={secondary("ink")}
-          >
-            Play it again
-          </button>
-          <Link href="/demo/project" className="inline-flex min-h-11 items-center justify-center gap-2 text-[15px] text-[#eceae3]/75 underline underline-offset-4 hover:text-[#f4d44d]">
+          <Link href="/demo/project" className={secondary("ink")}>
             Open the full demo <ArrowRight aria-hidden="true" className="size-4" />
           </Link>
         </div>

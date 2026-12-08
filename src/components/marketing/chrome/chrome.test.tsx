@@ -75,6 +75,12 @@ describe("desktop menu panel", () => {
     }
     expect(html).toContain(`href="${menu.feature.href}"`);
   });
+
+  it("keeps the open menu still: no walking scene along its bottom", () => {
+    const [name, menu] = Object.entries(NAV_MENUS)[0];
+    const html = renderToStaticMarkup(createElement(MenuPanel, { name, menu, onPick: () => {} }));
+    expect(html).not.toContain("<canvas");
+  });
 });
 
 describe("page icons", () => {

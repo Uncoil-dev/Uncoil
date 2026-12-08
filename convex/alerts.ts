@@ -38,24 +38,39 @@ async function scheduleDelivery(
   }
 }
 
-/** Delivers a failed-run alert unless a retry completed the run during the wait; then the alert is resolved instead. */
+/** The run an alert belongs to. */
+function findRun(ctx: MutationCtx, projectId: Id<"projects">, runId: string) {
+  return ctx.db
+    .query("agentRuns")
+    .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId))
+    .first();
+}
+
+/**
+ * Delivers a failed-run alert if it is still active, it still waits on this failure check, and the run is
+ * still failed. A retry that completed the run during the wait resolves the alert instead; a muted alert,
+ * a cancelled run or a newer failure of the same run posts nothing here.
+ */
 export const deliverIfStillFailed = internalMutation({
-  args: { alertId: v.id("alerts"), failingStep: v.optional(v.string()) },
-  handler: async (ctx, { alertId, failingStep }) => {
+  args: { alertId: v.id("alerts"), failingStep: v.optional(v.string()), check: v.optional(v.number()) },
+  handler: async (ctx, { alertId, failingStep, check }) => {
     const alert = await ctx.db.get(alertId);
-    if (!alert) return false;
-    const run = await ctx.db
-      .query("agentRuns")
-      .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", alert.projectId).eq("runId", alert.runId))
-      .first();
+    if (!alert || alert.state !== "active" || alert.failureCheck !== check) return false;
+    const run = await findRun(ctx, alert.projectId, alert.runId);
     if (run?.status === "completed") {
       await ctx.db.patch(alertId, { state: "resolved" });
       return false;
     }
+    if (run && run.status !== "failed") return false;
     await scheduleDelivery(ctx, alert, failingStep);
     return true;
   },
 });
+
+/** Waits for a retry in the same run before posting, like "a run fails" automations do. */
+async function scheduleFailedRunDelivery(ctx: MutationCtx, alertId: Id<"alerts">, check: number | undefined, failingStep?: string) {
+  await ctx.scheduler.runAfter(FAILURE_ANNOUNCE_DELAY_MS, internal.alerts.deliverIfStillFailed, { alertId, failingStep, check });
+}
 
 export const create = mutation({
   args: {
@@ -76,17 +91,27 @@ export const create = mutation({
 
     const duplicate = sameRun.find((alert) => alert.type === args.type);
 
+    const run = args.type === "run_failed" ? await findRun(ctx, args.projectId, args.runId) : null;
+
     // `created` tells callers whether this is a new alert, so a run with many error spans notifies once.
     if (duplicate) {
+      // Re-fail rule (same as "a run fails" automations): each time the run turns failed it gets a new
+      // failure check. An alert that is not muted follows the newest one and waits again, so a run that
+      // recovered and fails later posts once more, and a fail, recover, fail inside the wait posts once.
+      const refailed =
+        run?.status === "failed" && run.failureCheck !== undefined && run.failureCheck !== duplicate.failureCheck;
+      if (!refailed || duplicate.state === "muted") return { alertId: duplicate._id, created: false };
+      await ctx.db.patch(duplicate._id, { state: "active", resolvedAt: undefined, failureCheck: run.failureCheck, triggeredAt: args.triggeredAt });
+      await scheduleFailedRunDelivery(ctx, duplicate._id, run.failureCheck, failingStep);
       return { alertId: duplicate._id, created: false };
     }
 
-    const alertId = await ctx.db.insert("alerts", { ...args, state: args.state ?? "active" });
+    const failureCheck = run?.failureCheck;
+    const alertId = await ctx.db.insert("alerts", { ...args, state: args.state ?? "active", failureCheck });
 
     // Only a newly recorded alert is delivered, so a run that raises several error spans posts once.
-    // A failed-run alert waits for a retry in the same run first, like "a run fails" automations do.
     if (args.type === "run_failed") {
-      await ctx.scheduler.runAfter(FAILURE_ANNOUNCE_DELAY_MS, internal.alerts.deliverIfStillFailed, { alertId, failingStep });
+      await scheduleFailedRunDelivery(ctx, alertId, failureCheck, failingStep);
     } else {
       await scheduleDelivery(ctx, args, failingStep);
     }

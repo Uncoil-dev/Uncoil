@@ -193,11 +193,21 @@ async function slackProjectWithFailedRun() {
   await send("error", 1);
   const { alertId } = await t.mutation(api.alerts.create, { projectId, runId: "run-1", type: "run_failed", message: "boom", triggeredAt: "2026-01-01T00:00:01.000Z" });
   const stateOf = () => t.run(async (ctx) => (await ctx.db.get(alertId))?.state);
-  const waitOut = async () => {
-    vi.advanceTimersByTime(FAILURE_ANNOUNCE_DELAY_MS);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+  // Runs whatever is due after `ms`, without jumping later timers forward.
+  const waitOut = async (ms = FAILURE_ANNOUNCE_DELAY_MS) => {
+    vi.advanceTimersByTime(ms);
+    await t.finishInProgressScheduledFunctions();
+    // Deliveries schedule the webhook post right away (due within a second); let those run too.
+    for (let step = 0; step < 3; step++) {
+      vi.advanceTimersByTime(1000);
+      await t.finishInProgressScheduledFunctions();
+    }
   };
-  return { t, send, stateOf, waitOut, fetchMock };
+  const refail = async (second: number) => {
+    await send("error", second);
+    await t.mutation(api.alerts.create, { projectId, runId: "run-1", type: "run_failed", message: "boom", triggeredAt: "2026-01-01T00:00:01.000Z" });
+  };
+  return { t, send, refail, stateOf, waitOut, fetchMock };
 }
 
 test("a failed-run alert whose run recovers within the grace period is resolved and never posted", async () => {
@@ -225,4 +235,61 @@ test("a missing alert is not delivered", async () => {
     return id;
   });
   expect(await t.mutation(internal.alerts.deliverIfStillFailed, { alertId })).toBe(false);
+});
+
+const slackPosts = (fetchMock: { mock: { calls: [string][] } }) =>
+  fetchMock.mock.calls.filter(([target]) => target.includes("hooks.slack.com")).length;
+
+test("a failed-run alert muted during the grace period is not posted", async () => {
+  const { t, stateOf, waitOut, fetchMock } = await slackProjectWithFailedRun();
+  await t.run(async (ctx) => {
+    const alert = await ctx.db.query("alerts").first();
+    await ctx.db.patch(alert!._id, { state: "muted" });
+  });
+  await waitOut();
+  expect(slackPosts(fetchMock)).toBe(0);
+  expect(await stateOf()).toBe("muted");
+});
+
+test("a failed-run alert whose run is cancelled during the grace period is not posted", async () => {
+  const { t, waitOut, fetchMock } = await slackProjectWithFailedRun();
+  await t.run(async (ctx) => {
+    const run = await ctx.db.query("agentRuns").first();
+    await ctx.db.patch(run!._id, { status: "cancelled" });
+  });
+  await waitOut();
+  expect(slackPosts(fetchMock)).toBe(0);
+});
+
+test("a run that fails, recovers and fails again inside the grace period posts once, for the last failure", async () => {
+  const { send, refail, waitOut, fetchMock } = await slackProjectWithFailedRun();
+  await send("run_end", 2);
+  vi.advanceTimersByTime(30_000);
+  await refail(3);
+  vi.advanceTimersByTime(FAILURE_ANNOUNCE_DELAY_MS - 30_000);
+  await waitOut(0);
+  expect(slackPosts(fetchMock)).toBe(0);
+  await waitOut();
+  expect(slackPosts(fetchMock)).toBe(1);
+});
+
+test("a resolved alert whose run fails again later goes back to active and posts once", async () => {
+  const { send, refail, stateOf, waitOut, fetchMock } = await slackProjectWithFailedRun();
+  await send("run_end", 2);
+  await waitOut();
+  expect(await stateOf()).toBe("resolved");
+  await refail(3);
+  await refail(4); // a second error span in the same failure
+  await waitOut();
+  expect(slackPosts(fetchMock)).toBe(1);
+  expect(await stateOf()).toBe("active");
+});
+
+test("a posted alert whose run recovers and later fails again posts once more", async () => {
+  const { send, refail, waitOut, fetchMock } = await slackProjectWithFailedRun();
+  await waitOut();
+  await send("run_end", 2);
+  await refail(3);
+  await waitOut();
+  expect(slackPosts(fetchMock)).toBe(2);
 });

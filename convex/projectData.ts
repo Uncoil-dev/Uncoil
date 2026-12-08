@@ -55,7 +55,11 @@ function withoutWebhooks(table: ProjectTable, row: Doc<ProjectTable>): Record<st
     delete safe.slackUrl;
     delete safe.webhookUrl;
   }
-  if (table === "automations" && safe.actionType !== "github_dispatch") delete safe.destination;
+  // Delivery errors can quote the destination, so they go with it.
+  if (table === "automations" && safe.actionType !== "github_dispatch") {
+    delete safe.destination;
+    delete safe.lastError;
+  }
   return safe;
 }
 

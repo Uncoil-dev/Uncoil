@@ -568,7 +568,7 @@ function RunningOrder() {
   const c = useCase();
   const calm = useCalm();
   // The read-back marker walks up from step 6 to the cause, then rests there.
-  const [at, setAt] = useState(calm ? c.cause : 6);
+  const [at, setAt] = useState<number>(calm ? c.cause : 6);
   useEffect(() => {
     if (calm) return;
     let k = 7;

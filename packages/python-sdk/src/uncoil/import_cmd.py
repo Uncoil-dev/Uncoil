@@ -1,9 +1,10 @@
-"""`uncoil import <file> --format usage-csv`: sends each row of a provider usage CSV to Uncoil as one run, so older spend shows up next to new traces."""
+"""`uncoil import <file>`: sends each row of a gateway log export (the default) or a provider usage CSV to Uncoil as one run, so older requests and spend show up next to new traces."""
 
 import argparse
 import csv
 import hashlib
 import http.client
+import io
 import json
 import math
 import os
@@ -15,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from .doctor import REGION_HOSTS, _key_region
 
-Row = Dict[str, str]
+Row = Dict[str, Any]
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -28,23 +29,44 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _open = urllib.request.build_opener(_NoRedirect).open
 
 
-def parse_csv_file(path: str) -> List[Row]:
-    """Reads a CSV with a header row into dicts; a leading byte order mark and blank rows are ignored."""
-    with open(path, encoding="utf-8-sig", newline="") as handle:
-        rows = list(csv.reader(handle))
-    rows = [r for r in rows if any(cell != "" for cell in r)] or [[]]
+def _parse_csv(text: str) -> List[Row]:
+    """Reads CSV text with a header row into dicts; blank rows are ignored."""
+    rows = [r for r in csv.reader(io.StringIO(text)) if any(cell != "" for cell in r)] or [[]]
     header = [name.strip() for name in rows[0]]
     return [{name: (cells[i] if i < len(cells) else "") for i, name in enumerate(header)} for cells in rows[1:]]
 
 
-def _pick(row: Row, *keys: str) -> Optional[str]:
+def parse_gateway_export(text: str) -> List[Row]:
+    """Reads an export the same way as the TypeScript CLI: a JSON array, an object with a `data`, `rows` or `requests` array, JSON lines, or CSV with a header row."""
+    trimmed = text.lstrip("\ufeff").strip()
+    if not trimmed:
+        return []
+    if trimmed[0] in "[{":
+        try:
+            parsed = json.loads(trimmed)
+        except ValueError:
+            return [json.loads(line) for line in trimmed.splitlines() if line.strip()]
+        if isinstance(parsed, list):
+            return parsed
+        inner = next((parsed[k] for k in ("data", "rows", "requests") if isinstance(parsed, dict) and parsed.get(k) is not None), None)
+        return inner if isinstance(inner, list) else [parsed]
+    return _parse_csv(trimmed)
+
+
+def _pick(row: Row, *keys: str) -> Any:
     for key in keys:
         if row.get(key) not in (None, ""):
             return row[key]
     return None
 
 
-def _num(value: Optional[str]) -> Optional[float]:
+def _num(value: Any) -> Optional[float]:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        value = str(value)
+    if not isinstance(value, str):
+        return None
     try:
         n = float("nan" if not value or "_" in value else value)
     except ValueError:
@@ -52,8 +74,8 @@ def _num(value: Optional[str]) -> Optional[float]:
     return (int(n) if n.is_integer() else n) if math.isfinite(n) else None
 
 
-def _iso(value: Optional[str]) -> Optional[str]:
-    if not value:
+def _iso(value: Any) -> Optional[str]:
+    if not value or not isinstance(value, str):
         return None
     try:
         when = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
@@ -65,7 +87,7 @@ def _iso(value: Optional[str]) -> Optional[str]:
 
 def map_usage_row(row: Row, index: int) -> Optional[Dict[str, Any]]:
     """Turns one usage row (timestamp, model, token counts, cost) into an Uncoil span, or None when it has no model. The id hashes the row and its position the same way as the TypeScript CLI, so re-importing a file does not create duplicates."""
-    model = _pick(row, "model", "model_id", "model_name")
+    model = _text(_pick(row, "model", "model_id", "model_name"))
     if not model:
         return None
     digest = hashlib.sha1(json.dumps([index, list(row.values())], separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()[:16]
@@ -85,6 +107,70 @@ def map_usage_row(row: Row, index: int) -> Optional[Dict[str, Any]]:
     return {k: v for k, v in span.items() if v is not None}
 
 
+def _text(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _body(value: Any) -> Any:
+    """Request and response bodies arrive as objects in JSON exports and as JSON text in CSV exports."""
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
+
+
+def _object(value: Any) -> Row:
+    parsed = _body(value)
+    return parsed if isinstance(parsed, dict) else {}
+
+
+SESSION_KEYS = ("Session-Id", "session_id")
+
+
+def map_gateway_row(row: Row) -> Optional[Dict[str, Any]]:
+    """Turns one gateway export row into an Uncoil span, or None when it has no request id. Custom properties become metadata; the session and user properties become sessionId and endUserId. Ids match the TypeScript CLI, so importing a file with either CLI does not duplicate runs."""
+    request_id = _text(_pick(row, "request_id", "id"))
+    if not request_id:
+        return None
+    properties = _object(_pick(row, "properties", "custom_properties", "request_properties"))
+    session = _pick(row, "session_id")
+    if session is None:
+        session = next((properties[k] for k in SESSION_KEYS if properties.get(k) not in (None, "")), None)
+    request = _object(_pick(row, "request_body", "request"))
+    status = _num(_pick(row, "status", "response_status", "status_code"))
+    failed = status is not None and status >= 400
+    model = _pick(row, "model", "request_model", "response_model")
+    span: Dict[str, Any] = {
+        "spanId": f"import_{request_id}",
+        "runId": f"import_{request_id}",
+        "spanType": "llm_call",
+        "traceName": "Imported gateway request",
+        "modelId": _text(model if model is not None else request.get("model")),
+        "input": _body(_pick(row, "request_body", "request")),
+        "output": _body(_pick(row, "response_body", "response")),
+        "inputTokens": _num(_pick(row, "prompt_tokens", "input_tokens")),
+        "outputTokens": _num(_pick(row, "completion_tokens", "output_tokens")),
+        "latencyMs": _num(_pick(row, "latency", "latency_ms", "delay_ms")),
+        "costUsd": _num(_pick(row, "cost", "cost_usd", "costUSD")),
+        "endUserId": _text(_pick(row, "user_id", "request_user_id", "user")),
+        "sessionId": _text(session),
+        "createdAt": _iso(_text(_pick(row, "created_at", "request_created_at", "timestamp"))),
+        "errorType": "http_error" if failed else None,
+        "errorMessage": f"Request failed with status {_text(status)}" if failed else None,
+        "tags": ["gateway-import"],
+        "metadata": {**{k: v for k, v in properties.items() if k not in SESSION_KEYS}, "source": "gateway-import"},
+    }
+    return {k: v for k, v in span.items() if v is not None}
+
+
 def _with_required_fields(span: Dict[str, Any]) -> Dict[str, Any]:
     """Ingest needs a timestamp, a latency and an input or output; usage rows have no body and may have no time."""
     filled = {"createdAt": _iso(datetime.now(timezone.utc).isoformat()), "latencyMs": 0, **span}
@@ -93,13 +179,15 @@ def _with_required_fields(span: Dict[str, Any]) -> Dict[str, Any]:
     return filled
 
 
-def run_import(path: str, api_key: Optional[str] = None, region: Optional[str] = None, host: Optional[str] = None, dry_run: bool = False) -> Dict[str, Any]:
-    """Reads a usage CSV and posts each row to /api/ingest. Raises ValueError with a plain message when the file or key is unusable."""
+def run_import(path: str, api_key: Optional[str] = None, region: Optional[str] = None, host: Optional[str] = None, dry_run: bool = False, fmt: str = "gateway-json") -> Dict[str, Any]:
+    """Reads a gateway export or usage CSV and posts each row to /api/ingest. Raises ValueError with a plain message when the file or key is unusable."""
     try:
-        rows = parse_csv_file(path)
-    except (OSError, UnicodeDecodeError, csv.Error) as error:
+        with open(path, encoding="utf-8-sig", newline="") as handle:
+            rows = parse_gateway_export(handle.read())
+    except (OSError, UnicodeDecodeError, csv.Error, ValueError) as error:
         raise ValueError(f"Could not read {path}: {error}")
-    spans = [s for s in (map_usage_row(row, i) for i, row in enumerate(rows)) if s is not None]
+    mapped = (None if not isinstance(row, dict) else map_usage_row(row, i) if fmt == "usage-csv" else map_gateway_row(row) for i, row in enumerate(rows))
+    spans = [s for s in mapped if s is not None]
     summary = {"rows": len(rows), "sent": 0, "failed": 0, "skipped": len(rows) - len(spans), "dryRun": dry_run}
     if dry_run:
         return summary
@@ -136,23 +224,23 @@ def format_summary(s: Dict[str, Any]) -> str:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="uncoil import", description="Imports a provider usage CSV into Uncoil, one run per row.")
+    parser = argparse.ArgumentParser(prog="uncoil import", description="Imports a gateway log export or a provider usage CSV into Uncoil, one run per row.")
     parser.add_argument("file")
-    parser.add_argument("--format", required=True, help="usage-csv (gateway-json and otlp-json need the TypeScript CLI for now)")
+    parser.add_argument("--format", default="gateway-json", help="gateway-json (default) or usage-csv (otlp-json needs the TypeScript CLI for now)")
     parser.add_argument("--dry-run", action="store_true", help="Count and map rows without sending anything")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: from the key)")
     parser.add_argument("--host", help="Override the ingest host")
     parser.add_argument("--json", action="store_true", help="Print the summary as JSON")
     args = parser.parse_args(argv)
-    if args.format != "usage-csv":
+    if args.format not in ("gateway-json", "usage-csv"):
         print(f"--format {args.format} is not supported yet in Python, use the TypeScript CLI: npx @uncoil.dev/sdk import {args.file} --format {args.format}", file=sys.stderr)
         return 2
     if not args.key:
         from . import load_uncoil_env
         load_uncoil_env()
     try:
-        summary = run_import(args.file, args.key, args.region, args.host, args.dry_run)
+        summary = run_import(args.file, args.key, args.region, args.host, args.dry_run, args.format)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1

@@ -23,7 +23,7 @@ COMMANDS: Tuple[Tuple[str, str, Callable[[List[str]], int]], ...] = (
     ("runs", "List recent runs, or only failed ones with --failed.", lambda a: runs.main(a)),
     ("topics", "List what your traces are about: topic names, counts and sample ids.", lambda a: topics.main(a)),
     ("report", "Print a Markdown postmortem of one run: uncoil report <run_id>.", lambda a: report.main(a)),
-    ("import", "Send a usage CSV to Uncoil as runs: uncoil import <file> --format usage-csv.", lambda a: import_cmd.main(a)),
+    ("import", "Send a gateway export or usage CSV to Uncoil as runs: uncoil import <file>.", lambda a: import_cmd.main(a)),
     ("init", "Look at this project and say where tracing goes. Changes no files.", lambda a: init_cmd.main(a)),
     ("guard", "guard simulate: replay recent runs against a cost cap or step limit.", _guard),
 )

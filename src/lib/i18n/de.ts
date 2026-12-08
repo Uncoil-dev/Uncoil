@@ -124,21 +124,21 @@ export const de: Copy = {
         ["Span-Größe", "256 KB, längerer Text wird gekürzt", "1 MB pro Anfrage", "1 MB pro Anfrage", "Gekürzte Spans erscheinen trotzdem, nur kürzer."]
       ] },
       { title: "Menschen und Daten", rows: [
-        ["Projekte", "2", "3", "Unbegrenzt", "Bei Free pro Konto. Ein bezahlter Plan gilt für das eine Projekt, das du wählst."],
+        ["Projekte", "2", "1", "1", "Free: bis zu 2 Free-Projekte pro Konto. Jeder bezahlte Plan gilt für das eine Projekt, das du wählst, und deine Free-Projekte bleiben, wie sie sind."],
         ["Mitglieder", "1", "3", "10", ""],
         ["Aufbewahrung", "7 Tage", "30 Tage", "90 Tage", "Wie lange Traces gespeichert bleiben."]
       ] },
       { title: "Was du tun kannst", rows: [
         ["Tracing + Sitzungen", "Enthalten", "Enthalten", "Enthalten", ""],
         ["SDKs, OpenTelemetry, HTTP", "Enthalten", "Enthalten", "Enthalten", ""],
-        ["Kostenanalyse", "Basis", "Voll", "Voll", ""],
-        ["Evaluierungen + Datensätze", "—", "Enthalten", "Enthalten", ""],
+        ["Kostenanalyse", "Enthalten", "Enthalten", "Enthalten", ""],
+        ["Evaluierungen + Datensätze", "Enthalten", "Enthalten", "Enthalten", ""],
         ["Fern-Notschalter", "—", "Enthalten", "Enthalten", "Stoppe einen Lauf, einen Agenten oder ein ganzes Projekt von außerhalb deines Codes. Kostengrenzen und Schleifenstopps im SDK gibt es in jedem Plan."],
-        ["Prompt-Versionen", "—", "Enthalten", "Enthalten", ""],
+        ["Prompt-Versionen", "Enthalten", "Enthalten", "Enthalten", ""],
         ["Warnungen (E-Mail + Slack)", "—", "Enthalten", "Enthalten", ""],
         ["Ask AI", "Fertige Fragen", "Jede Frage", "Jede Frage", ""],
-        ["Release-Gates", "—", "—", "Enthalten", ""],
-        ["Zusammenarbeit + Reviews", "—", "—", "Enthalten", ""],
+        ["Release-Gates", "Enthalten", "Enthalten", "Enthalten", ""],
+        ["Zusammenarbeit + Reviews", "Enthalten", "Enthalten", "Enthalten", "Kommentare und Reviews für so viele Personen, wie der Plan Mitglieder hat."],
         ["Support", "Community", "Standard", "Priorität", ""]
       ] },
     ],
@@ -150,7 +150,7 @@ export const de: Copy = {
       ["Gibt es eine Testphase für Pro und Team?", "Ja. Neue bezahlte Abos starten mit 7 Tagen gratis. Du hinterlegst an der Kasse eine Karte, sie wird erst nach der Testphase belastet. Kündigst du vorher, zahlst du nichts. Jedes Projekt bekommt eine Testphase."],
       ["Kann ich es ohne Bezahlung testen?", "Ja. Free bietet 10.000 Spans pro Monat, bis zu 2 Projekte und 7 Tage Verlauf. Ohne Karte. Du bestätigst deine E-Mail, bevor du den ersten Schlüssel erstellst."],
       ["Was passiert, wenn ich mein Limit erreiche?", "Free speichert ab 10.000 Spans im Monat oder 2.000 an einem Tag keine neuen Daten mehr. Pro und Team haben zuerst 10 % Puffer. Es wird nie extra berechnet, und bereits gespeicherte Daten bleiben. Die Zähler starten jeden Monat (UTC) neu, oder du upgradest jederzeit."],
-      ["Zahle ich pro Platz oder pro Projekt?", "Ein bezahlter Plan gilt für ein Projekt: das, das du an der Kasse wählst. Deine anderen Projekte bleiben bei Free, bis du sie upgradest. Jeder Plan hat ein Mitgliederlimit, aber keinen Preis pro Platz."],
+      ["Zahle ich pro Platz oder pro Projekt?", "Ein bezahlter Plan gilt für ein Projekt: das, das du an der Kasse wählst. Für weitere bezahlte Projekte startest du für jedes einen eigenen Plan. Deine anderen Projekte bleiben bei Free, bis du sie upgradest. Jeder Plan hat ein Mitgliederlimit, aber keinen Preis pro Platz."],
       ["Wie funktioniert die jährliche Abrechnung?", "Wähle jährlich, und Pro und Team sind pro Monat etwa 20 % günstiger. Du wirst einmal im Jahr statt monatlich abgerechnet. Der Schalter oben zeigt den genauen Preis."],
       ["Wie starte ich einen bezahlten Plan?", "Wähle Pro oder Team, dann gelangst du auf eine kurze Bezahlseite. Wähle das Projekt und gehe weiter zu Stripe. Kartendaten verarbeitet Stripe."],
       ["Kann ich später wechseln oder kündigen?", "Ja. Öffne im Dashboard den Bereich Abrechnung, um den Plan zu wechseln, die Karte zu ändern oder zu kündigen. Das öffnet das Stripe-Portal, du musst uns nicht schreiben."],

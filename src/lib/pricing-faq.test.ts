@@ -39,6 +39,12 @@ describe("pricing FAQ structured data", () => {
     expect(answer).toContain("do not pay per person");
   });
 
+  it("says a paid plan covers one project, matching the plans and the compare table", () => {
+    const answer = pricingFaqEntries(copy, false).find(([q]) => q.includes("per seat or per project"))?.[1] ?? "";
+    expect(answer).toContain("covers one project");
+    for (const plan of plans.slice(1)) expect(plan.projects).toBe("1");
+  });
+
   it("states the plan history days from PLAN_RETENTION_DAYS", () => {
     const answer = pricingFaqEntries(copy, false).find(([q]) => q.includes("history window"))?.[1] ?? "";
     for (const days of Object.values(PLAN_RETENTION_DAYS)) expect(answer).toContain(String(days));

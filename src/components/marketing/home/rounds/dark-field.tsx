@@ -5,20 +5,20 @@ import { INK_GRID } from "../paper";
 import { useCalm } from "../use-calm";
 import { DASHES } from "./broke-simple";
 
-export const LOOKS = ["fadetrace", "pixels", "grid", "scan"] as const;
+export const LOOKS = ["fade", "fadetrace", "pixels", "grid", "scan"] as const;
 export type Look = (typeof LOOKS)[number];
 
 /** The look picked with `?dark=` in the address, so each can be compared on the real page. */
 export function pickLook(search: string): Look {
   const v = new URLSearchParams(search).get("dark");
-  return (LOOKS as readonly string[]).includes(v ?? "") ? (v as Look) : "fadetrace";
+  return (LOOKS as readonly string[]).includes(v ?? "") ? (v as Look) : "fade";
 }
 
 const useLook = () =>
   useSyncExternalStore(
     () => () => {},
     () => pickLook(window.location.search),
-    () => "fadetrace" as Look,
+    () => "fade" as Look,
   );
 
 /**
@@ -141,6 +141,7 @@ function Trace() {
 export function DarkField() {
   const look = useLook();
   if (look === "fadetrace") return <><Fade /><Trace /></>;
+  if (look === "fade") return <Fade />;
   if (look === "grid") return <span aria-hidden="true" className="absolute inset-0" style={{ ...INK_GRID, backgroundAttachment: "fixed" }} />;
   return (
     <>

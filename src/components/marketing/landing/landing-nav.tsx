@@ -4,6 +4,7 @@ import { appHref } from "@/lib/app-links";
 import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { preload } from "react-dom";
 import { usePathname } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { AnimatePresence, motion, useMotionValueEvent, useReducedMotion, useScroll } from "framer-motion";
@@ -105,7 +106,10 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
     requestAnimationFrame(() => opener.current?.focus());
   }, []);
 
+  // Every menu's picture is fetched the first time any menu opens, so moving to the next menu
+  // swaps its contents at once instead of flashing an empty card while the picture loads.
   const open = (name: MenuName | null) => {
+    if (name) for (const m of Object.values(NAV_MENUS)) preload(m.img, { as: "image" });
     setActive(name);
   };
   const close = (focusTrigger = false) => {
@@ -287,7 +291,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
           </nav>
 
           {/* The panel slides open from under the bar and folds back the same way. Moving between
-              menus keeps it open and only swaps what is inside. */}
+              menus keeps it open and swaps what is inside at once, with no fade. */}
           <AnimatePresence>
             {menu && active && (
               <motion.div
@@ -303,9 +307,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
                 transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
                 className="absolute inset-x-0 top-full hidden bg-[#090909] text-[#eceae3] lg:block"
               >
-                <motion.div key={active} initial={calm ? false : { opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}>
-                  <MenuPanel name={active} menu={menu} onPick={() => open(null)} />
-                </motion.div>
+                <MenuPanel name={active} menu={menu} onPick={() => open(null)} />
               </motion.div>
             )}
           </AnimatePresence>

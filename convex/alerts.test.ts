@@ -192,7 +192,7 @@ test("a signed-in user cannot create alerts in a project they do not belong to",
   const outsider = t.withIdentity({ subject: "stranger", tokenIdentifier: "t|stranger" });
   await expect(outsider.mutation(api.alerts.create, alert)).rejects.toThrow("Unauthorized");
   await expect(t.mutation(api.alerts.create, alert)).rejects.toThrow("Unauthorized");
-  await t.finishAllScheduledFunctions(() => {});
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
 
   expect(fetchMock).not.toHaveBeenCalled();
   expect(await t.run((ctx) => ctx.db.query("alerts").collect())).toEqual([]);

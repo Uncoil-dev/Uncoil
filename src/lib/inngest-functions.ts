@@ -21,6 +21,8 @@ export const processSpan = inngest.createFunction(
     id: "process-span",
     name: "Process ingested span",
     retries: 3,
+    // At most 10 spans per project run at once, so one noisy project cannot use up the shared run slots.
+    concurrency: { limit: 10, key: "event.data.projectDocId" },
     triggers: [{ event: "uncoil/span.received" }],
   },
   async ({ event, step }) => {
@@ -62,7 +64,11 @@ export const processSpan = inngest.createFunction(
             metadata: JSON.stringify(span.metadata ?? {}),
           }),
         });
-        if (!response.ok) console.warn("Online evaluation returned", response.status);
+        if (!response.ok) {
+          console.error("Online evaluation failed", { runId: span.runId, spanId: span.spanId, status: response.status });
+          // Server errors are transient: fail the step so Inngest retries it. Client errors will not improve on retry.
+          if (response.status >= 500) throw new Error(`Online evaluation returned ${response.status}`);
+        }
         if (response.ok) {
           const body = await response.json().catch(() => null) as { noEvaluators?: boolean; results?: Array<{ resultId?: string; evaluatorId?: string; scoreName?: string; value?: number | boolean | string; status?: string }>; alerts?: EvaluationAlert[] } | null;
           if (body?.noEvaluators) noEvaluatorsCache.set(span.projectDocId, true);
@@ -71,13 +77,14 @@ export const processSpan = inngest.createFunction(
           for (const result of body?.results ?? []) {
             if (!result.resultId || !result.evaluatorId || !result.scoreName || result.value === undefined) continue;
             const dataType = typeof result.value === "number" ? "numeric" : typeof result.value === "boolean" ? "boolean" : "categorical";
-            await tinybird.ingestEvaluationScore({ scoreId: result.resultId, projectId: span.projectDocId, traceId: span.runId, evaluatorId: result.evaluatorId, scoreName: result.scoreName, dataType, valueNumeric: typeof result.value === "number" ? result.value : 0, valueBoolean: typeof result.value === "boolean" ? result.value : false, valueCategorical: typeof result.value === "string" ? result.value : "", status: result.status ?? "passed", modelId: span.modelId ?? "", environment: span.environment ?? "", createdAt: new Date().toISOString() }).catch((error) => console.warn("Tinybird score ingest failed without blocking ingestion", error));
+            await tinybird.ingestEvaluationScore({ scoreId: result.resultId, projectId: span.projectDocId, traceId: span.runId, evaluatorId: result.evaluatorId, scoreName: result.scoreName, dataType, valueNumeric: typeof result.value === "number" ? result.value : 0, valueBoolean: typeof result.value === "boolean" ? result.value : false, valueCategorical: typeof result.value === "string" ? result.value : "", status: result.status ?? "passed", modelId: span.modelId ?? "", environment: span.environment ?? "", createdAt: new Date().toISOString() }).catch((error) => console.error("Evaluation score was not stored", { runId: span.runId, spanId: span.spanId, evaluatorId: result.evaluatorId, error }));
           }
         }
         return { skipped: false, status: response.status, alerts };
       } catch (error) {
-        console.warn("Online evaluation failed without blocking ingestion", error);
-        return { skipped: false, error: error instanceof Error ? error.message : "Online evaluation failed", alerts };
+        console.error("Online evaluation failed", { runId: span.runId, spanId: span.spanId, error });
+        // Timeouts, network errors and 5xx responses are rethrown so the step retries instead of dropping the evaluation.
+        throw error;
       }
     });
 

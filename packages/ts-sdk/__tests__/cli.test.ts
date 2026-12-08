@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HELP, main, optionValue, parseCommand, sdkVersion } from "../src/cli";
 import { runTestTrace } from "../src/test-trace";
@@ -27,7 +29,7 @@ describe("CLI command parsing", () => {
   });
 
   it("rejects an unknown command instead of treating it as an option", () => {
-    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "report", "import", "guard" or "users".' });
+    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard" or "users".' });
   });
 
   it("runs doctor with no arguments or only options", () => {
@@ -187,6 +189,21 @@ describe("--json output", () => {
       expect(code, argv.join(" ")).toBe(1);
       expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: { message: expect.any(String) } });
     }
+  });
+
+  it("keeps login progress off stdout so stdout is one JSON document", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "uncoil-login-"));
+    const cwd = process.cwd();
+    process.chdir(dir);
+    vi.stubGlobal("fetch", async (url: string) => String(url).endsWith("/start")
+      ? Response.json({ deviceCode: "d", userCode: "ABCD", verificationUrl: "https://example.test/cli", expiresAt: Date.now() + 60_000, interval: 0 })
+      : Response.json({ status: "denied" }));
+    try {
+      const { code, stdout, stderr } = await run(["login", "--json", "--no-browser"]);
+      expect(code).toBe(1);
+      expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: { code: "login_failed" } });
+      expect(JSON.parse(stderr.split("\n")[0])).toMatchObject({ event: "waiting", code: "ABCD" });
+    } finally { process.chdir(cwd); }
   });
 
   it("keeps stdout to valid JSON when a command succeeds", async () => {

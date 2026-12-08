@@ -21,4 +21,7 @@ crons.daily("setup nudges", { hourUTC: 10, minuteUTC: 0 }, internal.setupNudge.s
 // Removes finished or expired terminal sign-in requests.
 crons.interval("clean device logins", { minutes: 10 }, internal.deviceLogins.cleanup, {});
 
+// Deletes cost counters nobody has written to for 30 days. Daily 03:30 UTC.
+crons.daily("prune cost counters", { hourUTC: 3, minuteUTC: 30 }, internal.costCounters.pruneOld, {});
+
 export default crons;

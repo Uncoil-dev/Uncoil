@@ -12,6 +12,15 @@ const exampleRun = {
   firstError: "Tool search_orders timed out after 10000ms",
 };
 
+const exampleFix = {
+  id: "fix_01example",
+  fingerprint: "tool_error:search_orders:timeout",
+  note: "Raised the search_orders timeout to 30s.",
+  runId: "run_01example",
+  release: "v1.4.2",
+  createdAt: "2026-11-30T12:00:00.000Z",
+};
+
 const exampleFailure = {
   stepId: "span_01example",
   stepName: "search_orders",
@@ -27,7 +36,7 @@ export const openApiV1 = {
   info: {
     title: "Uncoil API",
     version: "1.0.0",
-    description: "Read-only endpoints for the project an API key belongs to.",
+    description: "Endpoints for the project an API key belongs to. Runs are read-only; fix notes can be saved.",
   },
   servers: [{ url: "https://www.uncoil.dev" }],
   security: [{ apiKey: [] }],
@@ -140,6 +149,38 @@ export const openApiV1 = {
         },
       },
     },
+    "/api/v1/fixes": {
+      get: {
+        operationId: "listFixes",
+        summary: "Fix notes for a failure fingerprint",
+        description: "Returns the key's own project notes for one fingerprint, newest first (up to 20).",
+        parameters: [{ name: "fingerprint", in: "query", required: true, schema: { type: "string", maxLength: 200 } }],
+        responses: {
+          "200": { description: "The notes.", content: { "application/json": { schema: { type: "object", properties: { fixes: { type: "array", items: { $ref: "#/components/schemas/Fix" } } }, required: ["fixes"] }, example: { fixes: [exampleFix] } } } },
+          "400": { $ref: "#/components/responses/Error" },
+          "401": { $ref: "#/components/responses/Error" },
+          "429": { $ref: "#/components/responses/Error" },
+          "503": { $ref: "#/components/responses/Error" },
+        },
+      },
+      post: {
+        operationId: "addFix",
+        summary: "Save a fix note under a failure fingerprint",
+        description: "Stores a short note about how a failure was fixed for the key's own project. Notes pass through the project's redaction rules.",
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { type: "object", properties: { fingerprint: { type: "string", maxLength: 200 }, note: { type: "string", maxLength: 500 }, runId: { type: "string", maxLength: 200 }, release: { type: "string", maxLength: 200 } }, required: ["fingerprint", "note"] } } },
+        },
+        responses: {
+          "201": { description: "The saved note.", content: { "application/json": { schema: { type: "object", properties: { fix: { $ref: "#/components/schemas/Fix" } }, required: ["fix"] }, example: { fix: exampleFix } } } },
+          "400": { $ref: "#/components/responses/Error" },
+          "401": { $ref: "#/components/responses/Error" },
+          "413": { $ref: "#/components/responses/Error" },
+          "429": { $ref: "#/components/responses/Error" },
+          "503": { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/runs/{runId}/cost": {
       get: {
         operationId: "getRunCost",
@@ -148,22 +189,7 @@ export const openApiV1 = {
         responses: {
           "200": {
             description: "The run's cost breakdown.",
-            content: { "application/json": { schema: { type: "object", properties: { runId: { type: "string" }, totalUsd: { type: "number" }, wastedUsd: { type: "number" }, wastedShare: { type: "number" }, steps: { type: "array", items: { type: "object" } }, mostExpensive: { type: ["object", "null"] }, contextGrowth: { type: "array", items: { type: "object" } } }, required: ["runId", "totalUsd", "steps"] },
-              example: {
-                runId: "run_8f2c1a",
-                totalUsd: 0.042,
-                steps: [
-                  { spanId: "span_2", name: "gpt-4o", costUsd: 0.03, share: 0.714, repeated: false },
-                  { spanId: "span_3", name: "gpt-4o", costUsd: 0.012, share: 0.286, repeated: true },
-                ],
-                wastedUsd: 0.012,
-                wastedShare: 0.286,
-                mostExpensive: { spanId: "span_2", name: "gpt-4o", costUsd: 0.03, share: 0.714, repeated: false },
-                contextGrowth: [
-                  { spanId: "span_2", index: 0, inputTokens: 1200, ratio: 1, grown: false },
-                  { spanId: "span_3", index: 1, inputTokens: 1250, ratio: 1.042, grown: false },
-                ],
-              } } },
+            content: { "application/json": { schema: { type: "object", properties: { runId: { type: "string" }, totalUsd: { type: "number" }, wastedUsd: { type: "number" }, wastedShare: { type: "number" }, steps: { type: "array", items: { type: "object" } }, mostExpensive: { type: ["object", "null"] }, contextGrowth: { type: "array", items: { type: "object" } } }, required: ["runId", "totalUsd", "steps"] }, example: { runId: "run_01example", totalUsd: 0.04, steps: [{ spanId: "span_01example", name: "search_orders", costUsd: 0.03, share: 0.75, repeated: false }, { spanId: "span_02example", name: "search_orders", costUsd: 0.01, share: 0.25, repeated: true }], wastedUsd: 0.01, wastedShare: 0.25, mostExpensive: { spanId: "span_01example", name: "search_orders", costUsd: 0.03, share: 0.75, repeated: false }, contextGrowth: [] } } },
           },
           "401": { $ref: "#/components/responses/Error" },
           "404": { $ref: "#/components/responses/Error" },
@@ -189,6 +215,11 @@ export const openApiV1 = {
       },
     },
     schemas: {
+      Fix: {
+        type: "object",
+        properties: { id: { type: "string" }, fingerprint: { type: "string" }, note: { type: "string" }, runId: { type: ["string", "null"] }, release: { type: ["string", "null"] }, createdAt: { type: "string" } },
+        required: ["id", "fingerprint", "note", "runId", "release", "createdAt"],
+      },
       Failure: {
         type: "object",
         description: "The first failing step of a run, with its error message trimmed to 500 characters and redacted. No payload bodies.",

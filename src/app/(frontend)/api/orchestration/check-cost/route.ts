@@ -65,6 +65,27 @@ export async function POST(request: NextRequest) {
 
   const today = new Date().toISOString().slice(0, 10);
 
+  // Check the per-end-user daily ceiling first, so a capped user's refused calls never add to the
+  // run or project-day counters. The counter lives in Convex, so it holds across servers.
+  if (typeof endUserId === "string" && policy.maxCostPerUserPerDay !== undefined && policy.maxCostPerUserPerDay !== null) {
+    const result = await convex.mutation(api.costCounters.checkAndIncrementCost, {
+      serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
+      projectId: projectDocId,
+      period: `user:${endUserId}:day:${today}`,
+      incrementUsd,
+      maxCost: policy.maxCostPerUserPerDay,
+    });
+
+    if (!result.allowed) {
+      return Response.json({
+        allowed: false,
+        reason: "maxCostPerUserPerDay",
+        currentCost: result.currentCost,
+        ceiling: policy.maxCostPerUserPerDay,
+      });
+    }
+  }
+
   // Check per-run ceiling
   if (policy.maxCostPerRun !== undefined && policy.maxCostPerRun !== null) {
     const runPeriod = `run:${runId}`;
@@ -103,26 +124,6 @@ export async function POST(request: NextRequest) {
         reason: "maxCostPerDay",
         currentCost: result.currentCost,
         ceiling: policy.maxCostPerDay,
-      });
-    }
-  }
-
-  // Check the per-end-user daily ceiling. The counter lives in Convex, so it holds across servers.
-  if (typeof endUserId === "string" && policy.maxCostPerUserPerDay !== undefined && policy.maxCostPerUserPerDay !== null) {
-    const result = await convex.mutation(api.costCounters.checkAndIncrementCost, {
-      serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
-      projectId: projectDocId,
-      period: `user:${endUserId}:day:${today}`,
-      incrementUsd,
-      maxCost: policy.maxCostPerUserPerDay,
-    });
-
-    if (!result.allowed) {
-      return Response.json({
-        allowed: false,
-        reason: "maxCostPerUserPerDay",
-        currentCost: result.currentCost,
-        ceiling: policy.maxCostPerUserPerDay,
       });
     }
   }

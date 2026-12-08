@@ -128,6 +128,8 @@ export default defineSchema({
     release: v.optional(v.string()),
     // Most recent span ids counted into this run, so a span delivered twice is counted once.
     recentSpanIds: v.optional(v.array(v.string())),
+    // Error spans counted into this run. A completed run with errors recovered through a retry.
+    errorCount: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])

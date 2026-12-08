@@ -75,7 +75,7 @@ function LiveDashboard() {
         </a>
       </div>
       <div className="relative">
-        <iframe key={src} src={src} title="Uncoil live demo dashboard" loading="lazy" tabIndex={coarse || locked ? -1 : 0} className={`block h-[60svh] w-full md:h-[min(80svh,780px)] bg-[#090909] ${coarse || locked ? "pointer-events-none" : ""}`} />
+        <iframe key={src} src={src} title="Uncoil live demo dashboard" loading="lazy" tabIndex={coarse || locked ? -1 : 0} className={`block h-[60svh] w-full md:h-[min(72svh,720px)] bg-[#090909] ${coarse || locked ? "pointer-events-none" : ""}`} />
         {locked && (
           <button
             type="button"

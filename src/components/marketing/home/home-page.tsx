@@ -6,7 +6,6 @@ import { SmoothScroll } from "@/components/marketing/landing/smooth-scroll";
 import { ForYou } from "./after";
 import { Closing } from "./closing";
 import { syncCaseFromUrl, useCase, usePicks } from "./case-state";
-import { Dawn } from "./dawn";
 import { Faq } from "./faq";
 import { Fix } from "./fix";
 import { FounderNote } from "./founder";
@@ -60,8 +59,6 @@ export function HomePage() {
         <PaperGround marks="broke" rich>
           <BrokeBento />
         </PaperGround>
-        <SeamBand from={PAPER} to={INK} seed={3} />
-        <Dawn />
         <PaperGround marks="fix">
           <Fix />
         </PaperGround>

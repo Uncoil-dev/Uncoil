@@ -1,20 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { SEAM_COLS, SEAM_ROWS, seamCells } from "./seam";
+import { SEAM_COLS, SEAM_ROWS, drips } from "./seam";
 
-describe("pixel seam", () => {
-  it("gets denser toward the lower colour", () => {
-    const cells = seamCells(3).filter((c) => !c.accent);
-    const perRow = Array.from({ length: SEAM_ROWS }, (_, y) => cells.filter((c) => c.y === y).length);
-    expect(perRow[0]).toBeLessThan(perRow[SEAM_ROWS - 1]);
-    expect(perRow[SEAM_ROWS - 1]).toBeGreaterThan(SEAM_COLS * 0.7);
+const total = (p: number) => drips(p, 3).reduce((n, d) => n + d.len, 0);
+
+describe("melting seam", () => {
+  it("is a straight edge at rest and melts further as you scroll", () => {
+    expect(total(0)).toBe(0);
+    expect(total(0.5)).toBeLessThan(total(1));
+    expect(drips(-1, 3)).toEqual(drips(0, 3));
   });
 
-  it("is deterministic, has a few accents and stays in bounds", () => {
-    expect(seamCells(5)).toEqual(seamCells(5));
-    const cells = seamCells(5);
-    const accents = cells.filter((c) => c.accent).length;
-    expect(accents).toBeGreaterThan(0);
-    expect(accents).toBeLessThan(20);
-    expect(cells.every((c) => c.x >= 0 && c.x < SEAM_COLS && c.y >= 0 && c.y < SEAM_ROWS)).toBe(true);
+  it("is deterministic and stays inside the band", () => {
+    expect(drips(0.7, 5)).toEqual(drips(0.7, 5));
+    const all = drips(1, 5);
+    expect(drips(0.6, 5).some((d) => d.drop !== null)).toBe(true);
+    expect(all).toHaveLength(SEAM_COLS);
+    expect(all.every((d) => d.len >= 0 && d.len < SEAM_ROWS - 1 && (d.drop === null || (d.drop > d.len && d.drop < SEAM_ROWS - 1)))).toBe(true);
+    expect(all.some((d) => d.drop !== null)).toBe(true);
   });
 });

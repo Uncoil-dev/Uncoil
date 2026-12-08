@@ -15,7 +15,6 @@ import { useCalm } from "./use-calm";
 import { segment } from "./math";
 import type { Pt } from "./dissolve";
 import { DissolveCanvas, textPoints } from "./dissolve-canvas";
-import { MorningGround } from "./morning-ground";
 
 const CompareWindow = dynamic(() => import("./product-view").then((m) => m.CompareWindow));
 
@@ -89,8 +88,6 @@ export function Fix() {
           </div>
         </div>
       </div>
-      {/* The horizon and ground line carry on under the fix, in the first light of morning. */}
-      <MorningGround rows={7} glow={0.9} hills={0.35} stones className="absolute inset-x-0 bottom-0" />
     </section>
   );
 }

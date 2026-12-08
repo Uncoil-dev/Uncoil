@@ -1,28 +1,32 @@
-// Pure layout for the pixel seams between light and dark sections: the band starts as the colour
-// above and dissolves, pixel by pixel, into the colour below. No DOM access, so it can be tested.
+// Pure layout for the melting seams between light and dark sections: the section above drips
+// down into the one below, further the more you scroll. No DOM access, so it can be tested.
 import { hash01 } from "./dissolve";
-
-export type SeamCell = { x: number; y: number; accent: boolean };
 
 /** Columns across the band; the strip is cropped from the centre on narrow screens, so pixels stay square. */
 export const SEAM_COLS = 160;
-export const SEAM_ROWS = 5;
+export const SEAM_ROWS = 10;
+
+export type Drip = { x: number; len: number; drop: number | null; accent: boolean };
 
 /**
- * Cells filled with the lower colour. Each row is denser than the one above it, with a ragged
- * per-column offset so the edge reads as a dissolve, not stripes. A few unfilled cells near the
- * middle turn into yellow accent pixels. Deterministic, so server and client render alike.
+ * One drip per column for a melt `p` from 0 (a straight edge) to 1 (fully melted). Neighbouring
+ * columns share a slow wave so drips clump like wax, each column adds its own jitter, and long
+ * drips shed a single droplet below their tip. Lengths are whole cells, so the melt moves in
+ * pixel steps. Deterministic, so server and client render alike.
  */
-export function seamCells(seed = 1, cols = SEAM_COLS, rows = SEAM_ROWS): SeamCell[] {
-  const out: SeamCell[] = [];
+export function drips(p: number, seed = 1, cols = SEAM_COLS, rows = SEAM_ROWS): Drip[] {
+  const melt = Math.min(1, Math.max(0, p));
+  const out: Drip[] = [];
   for (let x = 0; x < cols; x++) {
-    const lift = (hash01(x * 0.37 + seed * 11) - 0.5) * 0.45;
-    for (let y = 0; y < rows; y++) {
-      const tone = (y + 0.5) / rows + lift;
-      const roll = hash01(x * 31.7 + y * 7.3 + seed * 101);
-      if (roll < tone) out.push({ x, y, accent: false });
-      else if (y > 0 && y < rows - 1 && hash01(x * 13.1 + y * 3.7 + seed) < 0.025) out.push({ x, y, accent: true });
-    }
+    // A soft lip along the whole edge, one or two cells, that rolls slowly across the band.
+    const lip = 1 + Math.round(0.5 + 0.5 * Math.sin(x * 0.19 + seed * 1.7) * Math.sin(x * 0.047 + seed));
+    // About one column in four runs: a long thin drip, longest where the wave is high.
+    const runs = hash01(x * 3.1 + seed * 17) < 0.26;
+    const run = runs ? (0.35 + 0.65 * hash01(x * 5.3 + seed * 3)) * (rows - 3) : 0;
+    const len = Math.min(rows - 2, Math.round(melt * (lip + run)));
+    const shed = runs && hash01(x * 7.7 + seed * 5) < 0.45 && len >= 3 && len <= rows - 4;
+    const drop = shed ? Math.min(rows - 2, len + 1 + Math.round(melt * 2)) : null;
+    out.push({ x, len, drop, accent: shed && hash01(x * 1.3 + seed) < 0.2 });
   }
   return out;
 }

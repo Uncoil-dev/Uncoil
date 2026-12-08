@@ -51,3 +51,39 @@ describe("observe", () => {
     expect(sent[0]).toMatchObject({ toolName: "move", errorType: "RangeError", errorMessage: "too far" });
   });
 });
+
+describe("observe overhead budget", () => {
+  const SPANS = 10_000;
+  const BUDGET_MS_PER_SPAN = 0.2;
+
+  it("adds under the budget per span with an instant transport", async () => {
+    let posted = 0;
+    vi.stubGlobal("fetch", async () => { posted++; return new Response("{}"); });
+    const client = new UncoilClient({ apiKey: "uncoil_sk_live_xxxxxxxxxxxx" });
+    const work = (n: number) => n + 1;
+    const wrapped = observe(work, { client });
+    for (let i = 0; i < 500; i++) await wrapped(i); // warm up
+
+    let start = performance.now();
+    for (let i = 0; i < SPANS; i++) await work(i);
+    const bare = performance.now() - start;
+    start = performance.now();
+    for (let i = 0; i < SPANS; i++) await wrapped(i);
+    const added = (performance.now() - start - bare) / SPANS;
+
+    console.log(`ts overhead: ${added.toFixed(4)} ms/span over ${SPANS} spans (budget ${BUDGET_MS_PER_SPAN})`);
+    expect(posted).toBeGreaterThanOrEqual(SPANS);
+    expect(added).toBeLessThan(BUDGET_MS_PER_SPAN);
+  });
+
+  it("never blocks the caller when the network is dead", async () => {
+    vi.stubGlobal("fetch", () => new Promise(() => {})); // never settles
+    const client = new UncoilClient({ apiKey: "uncoil_sk_live_xxxxxxxxxxxx" });
+    const wrapped = observe((n: number) => n * 2, { client });
+    const start = performance.now();
+    for (let i = 0; i < 2_000; i++) expect(await wrapped(i)).toBe(i * 2);
+    const perSpan = (performance.now() - start) / 2_000;
+    console.log(`ts dead-network: ${perSpan.toFixed(4)} ms/span`);
+    expect(perSpan).toBeLessThan(BUDGET_MS_PER_SPAN * 5);
+  });
+});

@@ -80,6 +80,20 @@ describe("import command", () => {
   });
 });
 
+describe("rows without a timestamp, latency or body", () => {
+  it("are sent with the fields ingest requires", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "usage-")), "usage.csv");
+    writeFileSync(path, "model,input_tokens,output_tokens,cost\ngpt-4o,10,5,0.001\n");
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await runImport(path, { format: "usage-csv", apiKey: "uncoil_sk_live_xxxxxxxxxxxx", host: "https://example.test" });
+    const sent = JSON.parse(((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1]).body as string);
+    expect(Number.isNaN(Date.parse(sent.createdAt))).toBe(false);
+    expect(sent.latencyMs).toBe(0);
+    expect(sent.input).toBe("");
+  });
+});
+
 describe("rate limiting", () => {
   it("stops sending after a 429 instead of hitting the key again", async () => {
     const path = join(mkdtempSync(join(tmpdir(), "import-")), "export.json");

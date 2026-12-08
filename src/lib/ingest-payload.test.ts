@@ -104,3 +104,18 @@ test("createdAt is stored as a UTC instant so run start and end times order corr
   assert.ok(utc.ok);
   assert.ok(offset.payload.createdAt < utc.payload.createdAt);
 });
+
+test("the deploymentId the SDKs send is kept in metadata", () => {
+  const span = { spanId: "s", runId: "r", spanType: "llm", createdAt: "2026-01-01T00:00:00Z", latencyMs: 1, input: "x" };
+  const kept = validatePayload({ ...span, deploymentId: "deploy-42", metadata: { team: "a" } });
+  assert.deepEqual(kept.ok ? kept.payload.metadata : kept.error, { deploymentId: "deploy-42", team: "a" });
+  const explicit = validatePayload({ ...span, deploymentId: "deploy-42", metadata: { deploymentId: "from-metadata" } });
+  assert.deepEqual(explicit.ok ? explicit.payload.metadata : explicit.error, { deploymentId: "from-metadata" });
+  const crowded = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`k${i}`, i]));
+  const trimmed = validatePayload({ ...span, deploymentId: "deploy-42", metadata: crowded });
+  assert.equal(trimmed.ok ? trimmed.payload.metadata?.deploymentId : trimmed.error, "deploy-42");
+  assert.deepEqual(validatePayload({ ...span, deploymentId: "a".repeat(129) }), {
+    ok: false,
+    error: "deploymentId must be a string of at most 128 characters",
+  });
+});

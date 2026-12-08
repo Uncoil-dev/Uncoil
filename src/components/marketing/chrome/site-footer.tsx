@@ -7,7 +7,6 @@ import { NewsletterCapture } from "@/components/marketing/newsletter-capture";
 import { BODY, H2, LABEL, primary, secondary } from "@/components/marketing/home/ui";
 import { FINE_PRINT, FOOTER_GROUPS, GOOGLE_FAVORITES_URL } from "./links";
 import { LogoForm } from "./logo-form";
-import { TrailScene } from "./trail-scene";
 
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 
@@ -56,9 +55,8 @@ export function SiteFooter() {
           ))}
         </nav>
       </div>
-      <TrailScene robot={false} flagAt={0.9} className="mt-6 h-[120px] md:h-[150px]" />
       {/* Edge to edge, as wide as the page, with only a thin band of room above and below. */}
-      <div className="px-2 pb-4 pt-4 md:px-4">
+      <div className="px-2 pb-4 pt-12 md:px-4 md:pt-16">
         <LogoForm className="-mb-[3.5%] -mt-[5%]" />
       </div>
       <div className={WRAP}>

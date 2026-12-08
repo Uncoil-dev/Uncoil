@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { budgetSlackPayload, runAlertSlackPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
-import { describeBreach, metricAt, metricSeries } from "./alertMetrics.ts";
+import { budgetSlackPayload, runAlertSlackPayload, runAlertTeamsPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
+import { describeBreach, metricAt, metricSeries, topRunsAt } from "./alertMetrics.ts";
 
 type Run = Parameters<typeof metricAt>[0][number];
 
@@ -77,6 +77,42 @@ test("a failed-run Slack message from a long agent error stays within one sectio
   assert.match(text.split("\n")[1], /^(&lt;&amp;)+(&lt;)?…$/);
 });
 
+const spikeRuns = [
+  { runId: "run_<a>|b", costUsd: 4.5, status: "failed", url: "https://www.uncoil.dev/dashboard/proj_1/runs/run_%3Ca%3E%7Cb" },
+  { runId: "run_2", costUsd: 0.25, status: "completed", url: "https://www.uncoil.dev/dashboard/proj_1/runs/run_2" },
+];
+
+test("alert payloads list the runs behind a spike with links to their traces", () => {
+  assert.deepEqual(webhookPayload({ ...info, runs: spikeRuns }).runs, spikeRuns);
+  const text = (slackPayload({ ...info, runs: spikeRuns }).blocks[0] as { text: { text: string } }).text.text;
+  assert.match(text, /\nRuns behind it:\n• <https:\/\/www\.uncoil\.dev\/dashboard\/proj_1\/runs\/run_%3Ca%3E%7Cb\|run_&lt;a&gt;b> · \$4\.50 · failed\n• <https:\/\/www\.uncoil\.dev\/dashboard\/proj_1\/runs\/run_2\|run_2> · \$0\.25 · completed$/);
+});
+
+test("the run list survives a long alert message within Slack's limit", () => {
+  const text = (slackPayload({ ...info, message: "x".repeat(5000), runs: spikeRuns }).blocks[0] as { text: { text: string } }).text.text;
+  assert.ok(text.length <= 3000);
+  assert.match(text, /…\nRuns behind it:\n/);
+});
+
+test("topRunsAt picks up to three runs in the window that explain the metric", () => {
+  const runs = [
+    run({ runId: "cheap", totalCostUsd: 0.1 }),
+    run({ runId: "old", totalCostUsd: 99, status: "failed", spanCount: 99, startedAt: minutesAgo(120) }),
+    run({ runId: "big", totalCostUsd: 3, spanCount: 40 }),
+    run({ runId: "fail1", status: "failed", totalCostUsd: 1, spanCount: 2, startedAt: minutesAgo(5) }),
+    run({ runId: "fail2", status: "failed", totalCostUsd: 0.5, startedAt: minutesAgo(2) }),
+    run({ runId: "free", totalCostUsd: 0, spanCount: 12 }),
+    run({ runId: "staging", totalCostUsd: 50, environment: "staging" }),
+  ];
+  const ids = (metric: Parameters<typeof topRunsAt>[1], env?: string) => topRunsAt(runs, metric, 60, AT, env).map((r) => r.runId);
+  assert.deepEqual(ids("cost_usd"), ["staging", "big", "fail1"]);
+  assert.deepEqual(ids("cost_usd", "production"), ["big", "fail1", "fail2"]);
+  assert.deepEqual(ids("failed_runs"), ["fail2", "fail1"]);
+  assert.deepEqual(ids("max_steps_per_run"), ["big", "free", "fail1"]);
+  assert.deepEqual(ids("slow_p95_seconds"), []);
+  assert.deepEqual(topRunsAt(runs, "cost_usd", 60, AT, "production")[0], { runId: "big", costUsd: 3, status: "completed" });
+});
+
 test("slackPayload throws on an unknown event", () => {
   assert.throws(() => slackPayload({ ...info, event: "alert.unknown" as never }));
 });
@@ -91,6 +127,7 @@ test("webhookPayload maps fields and defaults missing ones to null", () => {
     projectId: "proj_1",
     dashboardUrl: info.dashboardUrl,
     firedAt: info.at,
+    runs: [],
   });
   const bare = webhookPayload(info);
   assert.equal(bare.rule.id, null);
@@ -172,4 +209,45 @@ test("max_steps_per_run takes the largest run in the window and describes the br
   assert.equal(metricAt([], "max_steps_per_run", 60, AT), 0);
   const message = describeBreach({ name: "Long runs", metric: "max_steps_per_run", threshold: 100, windowMinutes: 60 }, 120);
   assert.match(message, /120 steps/);
+});
+
+test("metricSeries with a single point returns the current value instead of NaN times", () => {
+  const runs = [run({ status: "failed", startedAt: minutesAgo(1) })];
+  assert.deepEqual(metricSeries(runs, "failed_runs", 60, AT, undefined, 1), [1]);
+});
+
+test("metricAt handles window edges, future runs and unparsable times", () => {
+  const runs = [
+    run({ status: "failed", startedAt: minutesAgo(60) }),
+    run({ status: "failed", startedAt: minutesAgo(59) }),
+    run({ status: "failed", startedAt: minutesAgo(-5) }),
+    run({ status: "failed", startedAt: "not a date" }),
+  ];
+  assert.equal(metricAt(runs, "failed_runs", 60, AT), 1);
+});
+
+test("metricAt keeps cost sums and step maxima finite and handles a zero-run window", () => {
+  const runs = [run({ totalCostUsd: 0.1 }), run({ totalCostUsd: 0.2 }), run({ spanCount: Number.NaN }), run({ spanCount: 7 })];
+  assert.equal(metricAt(runs, "cost_usd", 60, AT), 0.3);
+  assert.equal(metricAt(runs, "max_steps_per_run", 60, AT), 7);
+  assert.equal(metricAt([], "slow_p95_seconds", 60, AT), 0);
+});
+
+test("describeBreach formats large costs and empty rule names", () => {
+  const base = { name: "", threshold: 1000000, windowMinutes: 1440 };
+  assert.equal(describeBreach({ ...base, metric: "cost_usd" }, 1234567.891), ": $1234567.89 spent in the last day (limit $1000000).");
+});
+
+test("slackPayload copes with an empty message", () => {
+  const payload = slackPayload({ ...info, message: "" });
+  assert.equal(payload.blocks[0].type, "section");
+  assert.match(payload.text, /^:rotating_light: Alert: .*\. $/);
+});
+
+test("runAlertTeamsPayload upper-cases the label and links to the trace", () => {
+  const card = runAlertTeamsPayload({ label: "failed run", message: "boom", runUrl: "https://example.com/r/1" });
+  assert.equal(card.title, "🚨 Uncoil alert: FAILED RUN");
+  assert.equal(card.summary, "Uncoil alert: failed run");
+  assert.equal(card.text, "boom");
+  assert.equal(card.potentialAction[0].targets[0].uri, "https://example.com/r/1");
 });

@@ -1,4 +1,6 @@
 import asyncio
+import json
+import pathlib
 import time
 import pytest
 import uncoil
@@ -187,6 +189,52 @@ class TestInTracedRun:
         assert (receipt["primitive"], receipt["reason"], receipt["threshold"]) == ("cost_cap", "max_cost_usd", 0.8)
         assert receipt["spent"]["costUsd"] == pytest.approx(0.6) and receipt["spent"]["steps"] == 2
 
+    def test_safe_guard_stops_at_100_steps_3_repeats_and_5_dollars(self):
+        def many():
+            for i in range(101):
+                with uncoil.span("step", type="tool", input=i, client=self.client):
+                    pass
+        with pytest.raises(GuardStopError) as steps:
+            self.agent("safe", many)
+        assert (steps.value.receipt["reason"], steps.value.receipt["threshold"]) == ("max_steps", 100)
+
+        def same():
+            for _ in range(4):
+                with uncoil.span("lookup", type="tool", input="q", client=self.client) as step:
+                    step.set_output("same")
+        with pytest.raises(GuardStopError) as repeats:
+            self.agent("safe", same)
+        assert (repeats.value.receipt["reason"], repeats.value.receipt["threshold"]) == ("repeated_action", 3)
+
+        def pricey():
+            with uncoil.span("big", type="llm", input="a", client=self.client) as step:
+                step.set(cost_usd=5)
+            with uncoil.span("next", type="tool", input="b", client=self.client):
+                pass
+        with pytest.raises(GuardStopError) as cost:
+            self.agent("safe", pricey)
+        assert (cost.value.receipt["reason"], cost.value.receipt["threshold"]) == ("max_cost_usd", 5)
+
+    def test_dry_run_records_the_would_have_stopped_span_once_and_lets_the_run_finish(self, capsys):
+        seen = []
+
+        def body():
+            for i in range(5):
+                with uncoil.span("step", type="tool", input=i, client=self.client):
+                    pass
+            return "done"
+        assert self.agent(GuardPolicy(max_steps=2, dry_run=True, on_stop=seen.append), body) == "done"
+        stops = [s for s in self.client.sent if s.get("toolName") == "guard_stop"]
+        assert len(stops) == 1 and len(seen) == 1
+        assert stops[0]["metadata"]["dry_run"] is True and stops[0]["metadata"]["guardReceipt"]["reason"] == "max_steps"
+        assert "errorType" not in stops[0]
+        assert capsys.readouterr().err.count("dry run") == 1
+
+    def test_rejects_a_guard_value_that_is_neither_safe_nor_a_policy(self):
+        with pytest.raises(TypeError):
+            uncoil.guard.resolve_guard("strict")
+        assert uncoil.guard.resolve_guard(None) is None
+
     def test_stops_a_tool_loop_that_keeps_getting_the_same_answer(self):
         calls = []
 
@@ -371,3 +419,102 @@ def test_a_check_that_answers_after_the_run_ended_does_not_stop_it():
     time.sleep(0.1)
     assert guard.stopped is None
     assert len(calls) == 2
+
+
+class TestStopErrorFields:
+    def error_of(self, fn):
+        with pytest.raises(GuardStopError) as caught:
+            fn()
+        return caught.value
+
+    def test_names_the_cost_limit_the_value_reached_and_the_spend(self):
+        guard = SpendGuard(GuardPolicy(max_cost_usd=1))
+        run(guard, LLM, cost_usd=0.4, input_tokens=10, output_tokens=5, output="a")
+        run(guard, GuardStep("chat", "llm", "b"), cost_usd=0.3, output="b")
+        error = self.error_of(lambda: guard.before_step(GuardStep("chat", "llm", "c")))
+        assert (error.primitive, error.reason, error.limit, error.failed_closed) == ("cost_cap", "max_cost_usd", 1, False)
+        assert error.observed == pytest.approx(1.1)
+        assert "limit $1; reached $1.1" in str(error)
+        assert "spent $0.7, 15 tokens, 2 steps" in str(error)
+        assert "https://uncoil.dev/docs/spend-guard" in str(error)
+
+    def test_names_the_step_limit(self):
+        guard = SpendGuard(GuardPolicy(max_steps=1))
+        run(guard, tool("a"))
+        error = self.error_of(lambda: guard.before_step(tool("b")))
+        assert (error.reason, error.limit, error.observed) == ("max_steps", 1, 2)
+        assert "limit 1 steps; reached 2 steps" in str(error)
+
+    def test_names_a_loop_stop(self):
+        guard = SpendGuard(GuardPolicy(loop={"max_repeats": 2}))
+        def go():
+            for _ in range(5):
+                run(guard, tool("same"), output="same")
+        error = self.error_of(go)
+        assert (error.primitive, error.reason, error.limit, error.observed) == ("loop_stop", "repeated_action", 2, 2)
+
+    def test_names_the_kill_switch_scope_and_reason(self):
+        guard = SpendGuard(agent="planner")
+        guard.kill("Paused from the dashboard.", "agent")
+        error = self.error_of(lambda: guard.before_step(tool("x")))
+        assert (error.primitive, error.reason, error.scope, error.limit) == ("kill_switch", "killed", "agent", None)
+        assert "Paused from the dashboard. [reason killed; scope agent;" in str(error)
+
+    def test_marks_a_check_that_could_not_run_as_failed_closed(self):
+        def broken(_step):
+            raise RuntimeError("no price")
+        guard = SpendGuard(GuardPolicy(max_cost_usd=1, estimate_cost_usd=broken))
+        error = self.error_of(lambda: guard.before_step(GuardStep("chat", "llm", "x")))
+        assert (error.reason, error.failed_closed) == ("check_failed", True)
+
+
+PARITY = json.loads((pathlib.Path(__file__).resolve().parents[2] / "guard-parity.json").read_text())
+
+
+@pytest.mark.parametrize("case", PARITY["fingerprints"])
+def test_fingerprints_match_the_shared_cases(case):
+    if "hash" in case:
+        assert fingerprint(case["value"]) == case["hash"]
+    if "same_as" in case:
+        assert fingerprint(case["value"]) == fingerprint(case["same_as"])
+
+
+def _policy(spec):
+    if spec == "safe":
+        return uncoil.resolve_guard("safe")
+    names = {"maxCostUsd": "max_cost_usd", "maxTokens": "max_tokens", "maxSteps": "max_steps", "maxDurationMs": "max_duration_ms"}
+    kwargs = {names[k]: v for k, v in spec.items() if k in names}
+    if "loop" in spec:
+        loop = spec["loop"]
+        kwargs["loop"] = loop if loop is False else {"max_repeats": loop["maxRepeats"]}
+    if "estimateCostUsd" in spec:
+        kwargs["estimate_cost_usd"] = lambda step, value=spec["estimateCostUsd"]: value
+    return GuardPolicy(**kwargs)
+
+
+@pytest.mark.parametrize("case", PARITY["cases"], ids=lambda c: c["name"])
+def test_stops_like_the_typescript_sdk(case):
+    guard = SpendGuard(_policy(case["policy"]))
+    if isinstance(case["policy"], dict) and case["policy"].get("killed"):
+        guard.kill(case["policy"]["killed"])
+    steps = [{"name": "s", "type": "tool", "input": i, "output": f"r{i}"} for i in range(101)] if case["steps"] == "repeat:101" else case["steps"]
+    stopped_at, receipt = None, None
+    for i, s in enumerate(steps):
+        step = GuardStep(s["name"], s["type"], s.get("input"))
+        try:
+            reserved = guard.before_step(step)
+            guard.after_step(step, {"cost_usd": s.get("costUsd"), "input_tokens": s.get("inputTokens"), "output_tokens": s.get("outputTokens"),
+                                    "output": s.get("output"), "error": Exception(s["error"]) if "error" in s else None}, reserved)
+        except GuardStopError as stop:
+            stopped_at, receipt = i, stop.receipt
+            break
+    assert stopped_at == case["stopAt"]
+    if case["stopAt"] is None:
+        return
+    assert receipt["primitive"] == case["primitive"] and receipt["reason"] == case["reason"]
+    assert receipt["failedClosed"] == case.get("failedClosed", False)
+    for key in ("threshold", "observed", "scope"):
+        if key in case:
+            assert receipt[key] == case[key]
+    for key, value in case.get("spent", {}).items():
+        assert receipt["spent"][key] == value

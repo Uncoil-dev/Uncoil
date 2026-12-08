@@ -184,6 +184,8 @@ export default defineSchema({
     // Set when the alert was recorded but nobody was messaged because the rule was snoozed or quiet hours were on.
     silencedBy: v.optional(v.union(v.literal("snoozed"), v.literal("quiet_hours"))),
     resolvedAt: v.optional(v.number()),
+    // For run_failed: the run's failure check (agentRuns.failureCheck) this alert is waiting to post for.
+    failureCheck: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])

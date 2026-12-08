@@ -67,8 +67,7 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Fixes
 - Spend counters behind cost caps are deleted once nobody has written to them for 30 days, so they no longer pile up. Today's and in-progress caps are unaffected.
-- Automations that listen for a run failing now wait 90 seconds after the error and stay quiet if a retry in the same run completes it, so a run that recovers no longer sends a failure message.
-- Failed-run messages to Discord, Slack and Teams now wait 90 seconds after the error too. If a retry in the same run completes it, nothing is posted and the alert is marked resolved.
+- Failed-run messages to Discord, Slack and Teams now wait 90 seconds after the error too. If a retry in the same run completes it, nothing is posted and the alert is marked resolved. A muted alert or a cancelled run posts nothing, and a run that recovers and later fails again posts once more, following the same rule as automations.
 - Automations that listen for a run failing now wait 90 seconds after the error and stay quiet if a retry in the same run completes it, so a run that recovers no longer sends a failure message. A run that fails, recovers and fails again inside those 90 seconds sends one message, and a run that recovers and much later fails again is announced again, once.
 - A run where an attempt fails and a retry in the same run then succeeds now shows as completed instead of failed, so it no longer counts toward the error rate or failed-run counts. The run keeps a count of the errors it recovered from, and spans that arrive out of order cannot undo a later result.
 - Runs that failed a try and then succeeded now carry a small Recovered label in the runs table and the trace header. Hover it to see how many errors the run recovered from.

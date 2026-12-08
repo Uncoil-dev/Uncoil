@@ -12,6 +12,8 @@ npm install @uncoil.dev/sdk
 yarn add @uncoil.dev/sdk
 ```
 
+Requires Node 20 or newer. CI runs the full test suite on Node 24 and checks that the built package loads on Node 20.
+
 ## Quickstart
 
 1. Get an API key. The fastest way is to [sign in from the terminal](#sign-in-from-the-terminal), which saves the key to `.env.local` for you:
@@ -445,7 +447,7 @@ When a run wrapped in `traceAgent` fails, the SDK prints one line with the step 
 npx @uncoil.dev/sdk login
 ```
 
-Opens your browser so you can sign in (or create a free account), pick or create a project, and confirm the code shown in your terminal. The key is then saved to `.env.local` as `UNCOIL_API_KEY`, with `UNCOIL_PROJECT_ID` next to it (and `UNCOIL_REGION` for the US region). In a git repo the file is added to `.gitignore` if it is not already ignored. The key travels encrypted to your machine and is never printed. Options: `--region eu|us`, `--new <name>` (create a project with this name), `--no-browser` (only print the address and code), `--env-file <path>` and `--json`. Picking a project that already sends data replaces its key, and the browser asks you to confirm that first. If connecting fails, the browser page says what went wrong with a short code to quote to support, and nothing is changed; the terminal keeps waiting through brief server errors and reports a lasting one instead of timing out. The client reads `.env.local` (then `.env`) from the current folder when `UNCOIL_API_KEY` is not set in the environment.
+Opens your browser so you can sign in (or create a free account), pick or create a project, and confirm the code shown in your terminal. The key is then saved to `.env.local` as `UNCOIL_API_KEY`, with `UNCOIL_PROJECT_ID` next to it (and `UNCOIL_REGION` for the US region). In a git repo the file is added to `.gitignore` if it is not already ignored. The key travels encrypted to your machine and is never printed. Options: `--region eu|us`, `--new <name>` (create a project with this name), `--no-browser` (only print the address and code), `--env-file <path>` and `--json`. With `--json`, progress lines go to stderr and stdout holds only the final result: `{"ok": true, "message", "projectId", "projectName", "envFile"}`, or the shared error object on failure. Picking a project that already sends data replaces its key, and the browser asks you to confirm that first. If connecting fails, the browser page says what went wrong with a short code to quote to support, and nothing is changed; the terminal keeps waiting through brief server errors and reports a lasting one instead of timing out. The client reads `.env.local` (then `.env`) from the current folder when `UNCOIL_API_KEY` is not set in the environment.
 
 `npx @uncoil.dev/sdk <command>` runs the package's CLI directly. Once the package is installed, the same CLI is also available as `uncoil` and `uncoil-doctor`.
 
@@ -484,7 +486,7 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 
 ### Try the Spend Guard on your own runs
 
-`npx @uncoil.dev/sdk guard simulate --max-cost 2 --max-steps 50` replays your most recent runs (100 by default, up to 500 with `--last`) against a cost cap and/or a step limit and prints how many runs the guard would have stopped, the estimated spend avoided and the three costliest stops. It is read-only: it only calls `GET /api/v1/runs` with your key and changes nothing. Run summaries hold totals, so the estimate assumes spend grows evenly across a run's steps. It accepts `--key`, `--region`, `--host` and `--json`.
+`npx @uncoil.dev/sdk guard simulate --max-cost 2 --max-steps 50 --max-repeat 3` replays your most recent runs (100 by default, up to 500 with `--last`) against a cost cap, a step limit and/or a repeated-call rule and prints how many runs the guard would have stopped, the estimated spend avoided and the three costliest stops. It is read-only: it only calls `GET /api/v1/runs` with your key and changes nothing. Run summaries hold totals, so the estimate assumes spend grows evenly across a run's steps. `--max-repeat 3` stops a run on its fourth identical tool call (same tool, same arguments); it reads the spans of up to 100 runs that are long enough, 5 at a time, through `GET /api/v1/runs/{runId}/spans`. It accepts `--key`, `--region`, `--host` and `--json`.
 
 ### Import a gateway log export
 

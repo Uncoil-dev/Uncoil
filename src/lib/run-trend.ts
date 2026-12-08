@@ -1,5 +1,8 @@
 const DAY_MS = 86_400_000;
 
+/** Most runs the overview trend reads; past this the range shows its newest runs and says it is capped. */
+export const RUN_TREND_LIMIT = 2000;
+
 /** UTC calendar day (YYYY-MM-DD) of a timestamp, or null when it is not a valid date. */
 export function utcDayKey(value: string | number | Date): string | null {
   const time = new Date(value).getTime();

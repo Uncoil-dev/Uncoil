@@ -89,6 +89,19 @@ describe("a run's status follows its last terminal span", () => {
     expect(await run()).toMatchObject({ status: "failed", errorCount: 1, finishedAt: "2026-01-01T00:00:05.000Z" });
   });
 
+  test("a run's own end, stamped with its start time, settles the run over errors inside it", async () => {
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) =>
+      ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }),
+    );
+    const send = (spanType: string, createdAt: string, latencyMs: number) =>
+      t.mutation(api.agentRuns.upsertRunFromSpan, { runId: "r1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${createdAt}`, createdAt, latencyMs });
+    // The SDKs send a step's start time as createdAt and send the run's root last, when it ends.
+    await send("error", "2026-01-01T00:00:03.000Z", 1000);
+    await send("run_end", "2026-01-01T00:00:00.000Z", 10_000);
+    expect(await t.run((ctx) => ctx.db.query("agentRuns").first())).toMatchObject({ status: "completed", errorCount: 1, finishedAt: "2026-01-01T00:00:10.000Z" });
+  });
+
   test("a delivered-again error span is counted once", async () => {
     const { send, run } = await setup();
     await send("error", 1);
@@ -198,4 +211,24 @@ test("end user costs by API key skip runs older than the plan keeps and refuse u
   const result = await t.query(api.agentRuns.endUserCostsByApiKey, { apiKeyHash: "hash_live", ...range });
   expect(result).toMatchObject({ truncated: false, users: [{ endUserId: null, runs: 1, costUsd: 1 }] });
   expect(await t.query(api.agentRuns.endUserCostsByApiKey, { apiKeyHash: "hash_other", ...range })).toBeNull();
+});
+
+test("the runs list narrows by environment and session through indexes without mixing in other runs", async () => {
+  const t = convexTest(schema, modules);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  const otherId = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "org", clerkUserId: "owner" }));
+  const at = new Date().toISOString();
+  const add = (pid: typeof projectId, runId: string, extra: { environment?: string; sessionId?: string }) =>
+    t.run((ctx) => ctx.db.insert("agentRuns", { runId, status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: at, createdAt: at, projectId: pid, ...extra }));
+  await add(projectId, "prod-a", { environment: "prod", sessionId: "s1" });
+  await add(projectId, "prod-b", { environment: "prod" });
+  await add(projectId, "dev-a", { environment: "dev", sessionId: "s1" });
+  await add(otherId, "other-prod", { environment: "prod", sessionId: "s1" });
+  const list = async (filters: { environment?: string; sessionId?: string }) =>
+    (await owner.query(api.agentRuns.getRunsPageByProject, { projectId, status: "all", ...filters, paginationOpts: { numItems: 10, cursor: null } })).page.map((r) => r.runId).sort();
+
+  expect(await list({ environment: "prod" })).toEqual(["prod-a", "prod-b"]);
+  expect(await list({ sessionId: "s1" })).toEqual(["dev-a", "prod-a"]);
+  expect(await list({ sessionId: "s1", environment: "prod" })).toEqual(["prod-a"]);
 });

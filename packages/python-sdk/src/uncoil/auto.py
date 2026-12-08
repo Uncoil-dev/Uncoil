@@ -90,7 +90,8 @@ def init(**options: Any) -> List[str]:
     if not active:
         warnings.warn(
             "uncoil.init() found no supported library to trace (openai, anthropic, langchain). "
-            "Install one, or record calls manually with uncoil.wrap_openai(), uncoil.wrap_anthropic() or the steps API.",
+            "Install one, or record calls yourself with uncoil.wrap_openai(), uncoil.wrap_anthropic(), "
+            "or @uncoil.trace_agent with uncoil.span(): https://uncoil.dev/docs/python",
             stacklevel=2,
         )
     return active

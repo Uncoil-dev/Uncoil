@@ -58,6 +58,33 @@ export const openApiV1 = {
         },
       },
     },
+    "/api/v1/users/costs": {
+      get: {
+        operationId: "listEndUserCosts",
+        summary: "Cost per end user for a date range",
+        description: "Sums cost, runs and failed runs per end user (the user on the run's session; null when none) for whole UTC days. Runs older than the project keeps are not counted. truncated means the totals are a lower bound.",
+        parameters: [
+          { name: "from", in: "query", description: "First day, YYYY-MM-DD. Default: first day of last calendar month.", schema: { type: "string", format: "date" } },
+          { name: "to", in: "query", description: "Last day, YYYY-MM-DD, at most 92 days after from. Default: last day of last calendar month.", schema: { type: "string", format: "date" } },
+          { name: "format", in: "query", description: "csv returns text/csv with a header row.", schema: { type: "string", enum: ["json", "csv"], default: "json" } },
+        ],
+        responses: {
+          "200": {
+            description: "Cost per end user, most expensive first.",
+            content: {
+              "application/json": {
+                schema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" }, truncated: { type: "boolean" }, users: { type: "array", items: { type: "object", properties: { endUserId: { type: ["string", "null"] }, costUsd: { type: "number" }, runs: { type: "integer" }, failedRuns: { type: "integer" } }, required: ["endUserId", "costUsd", "runs", "failedRuns"] } } }, required: ["from", "to", "truncated", "users"] },
+                example: { from: "2026-11-01", to: "2026-11-30", truncated: false, users: [{ endUserId: "user_42", costUsd: 1.84, runs: 120, failedRuns: 3 }] },
+              },
+              "text/csv": { schema: { type: "string" }, example: "endUserId,costUsd,runs,failedRuns\nuser_42,1.84,120,3\n" },
+            },
+          },
+          "401": { $ref: "#/components/responses/Error" },
+          "422": { $ref: "#/components/responses/Error" },
+          "503": { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1": {
       get: {
         operationId: "listEndpoints",

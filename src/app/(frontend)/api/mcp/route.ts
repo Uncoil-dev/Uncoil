@@ -14,6 +14,9 @@ export const runtime = "nodejs";
 const protocolVersion = "2025-03-26";
 const MAX_LIMIT = 20;
 const MAX_TEXT = 300;
+const MAX_PAYLOAD_BYTES = 8192;
+const MAX_BODY_BYTES = 16_384;
+const MAX_OUTPUT_BYTES = 20_480;
 
 type Rpc = { id?: unknown; method?: string; params?: Record<string, unknown> };
 type Rules = string[] | undefined;
@@ -38,9 +41,28 @@ const TOOLS = [
     description: "Find runs that failed in the last 24 hours.",
     inputSchema: { type: "object", properties: { limit: { type: "number", minimum: 1, maximum: MAX_LIMIT } } },
   },
+  {
+    name: "get_span",
+    description: "Get one step of a run: its input and output (each trimmed to 8 KB), tool name, error, timings and the names of its parent steps.",
+    inputSchema: { type: "object", properties: { runId: { type: "string" }, spanId: { type: "string" } }, required: ["runId", "spanId"] },
+  },
 ];
 
 const clip = (value: unknown, rules: Rules) => redactString(String(value ?? ""), rules?.length ? rules : undefined).replace(/\s+/g, " ").slice(0, MAX_TEXT);
+
+/** Redacts first, then trims to a byte budget so a secret cut in half can never slip through. */
+function payload(value: unknown, rules: Rules) {
+  const full = redactString(String(value ?? ""), rules?.length ? rules : undefined);
+  const bytes = Buffer.from(full, "utf8");
+  if (bytes.length <= MAX_PAYLOAD_BYTES) return { text: full, truncated: false };
+  return { text: bytes.subarray(0, MAX_PAYLOAD_BYTES).toString("utf8").replace(/\uFFFD+$/, ""), truncated: true };
+}
+
+/** Keeps a tool result under the output cap and says so when it cut something. */
+function capOutput(value: string) {
+  if (Buffer.byteLength(value) <= MAX_OUTPUT_BYTES) return value;
+  return `${Buffer.from(value).subarray(0, MAX_OUTPUT_BYTES).toString("utf8").replace(/\uFFFD$/, "")}\n[truncated: output limited to ${MAX_OUTPUT_BYTES / 1024} KB]`;
+}
 
 function limitArg(value: unknown) {
   const parsed = Math.floor(Number(value));
@@ -92,6 +114,36 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
     }
     return lines.join("\n");
   }
+  if (name === "get_span") {
+    const runId = String(args.runId ?? "");
+    const spanId = String(args.spanId ?? "");
+    if (!runId || runId.length > 200 || !spanId || spanId.length > 200) return null;
+    const spans = await getSpansForRun(runId, projectId);
+    const span = spans.find((item) => item.spanId === spanId);
+    if (!span) return null;
+    const byId = new Map(spans.map((item) => [item.spanId, item]));
+    const parents: string[] = [];
+    for (let id = span.parentSpanId, hops = 0; id && byId.has(id) && hops < 50; hops++) {
+      const parent = byId.get(id)!;
+      parents.unshift(clip(parent.toolName || parent.modelId || parent.spanType, rules));
+      id = parent.parentSpanId;
+    }
+    const input = payload(span.input, rules);
+    const output = payload(span.output, rules);
+    return JSON.stringify({
+      spanId: span.spanId,
+      type: span.spanType,
+      toolName: span.toolName || null,
+      modelId: span.modelId || null,
+      latencyMs: Number(span.latencyMs),
+      createdAt: span.createdAt,
+      parents,
+      error: span.errorMessage || span.errorType ? { type: clip(span.errorType, rules), message: clip(span.errorMessage, rules) } : null,
+      input: input.text,
+      output: output.text,
+      truncated: input.truncated || output.truncated,
+    }, null, 2);
+  }
   return undefined;
 }
 
@@ -104,7 +156,10 @@ export async function POST(request: Request) {
   const auth = await projectForApiKeyRequest(request);
   if ("error" in auth) return auth.error;
 
-  const message = await request.json().catch(() => null) as Rpc | null;
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  const raw = declared > MAX_BODY_BYTES ? null : await request.text().catch(() => null);
+  if (raw === null || Buffer.byteLength(raw) > MAX_BODY_BYTES) return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `Request body is limited to ${MAX_BODY_BYTES / 1024} KB` } }, { status: 413 });
+  const message = (() => { try { return JSON.parse(raw) as Rpc | null; } catch { return null; } })();
   if (!message || typeof message !== "object") return rpcError(null, -32700, "Parse error");
   if (!message.method) return rpcError(message.id ?? null, -32600, "Invalid JSON-RPC request");
   const { id } = message;
@@ -115,10 +170,14 @@ export async function POST(request: Request) {
     case "tools/list": return rpc(id, { tools: TOOLS });
     case "tools/call": {
       const name = String(message.params?.name ?? "");
-      if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32601, "Unknown tool. Available tools: list_runs, get_run, find_failed_runs");
+      if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32601, "Unknown tool. Available tools: list_runs, get_run, find_failed_runs, get_span");
       try {
-        const output = await callTool(request, auth.projectId, auth.redactionRules, name, (message.params?.arguments ?? {}) as Record<string, unknown>);
-        return output === null ? text(id, "Run not found.", true) : text(id, frameUntrusted(String(output)));
+        const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
+        if (args.limit !== undefined && !Number.isFinite(Number(args.limit))) return rpcError(id, -32602, "limit must be a number between 1 and " + MAX_LIMIT);
+        if ((name === "get_run" || name === "get_span") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
+        if (name === "get_span" && typeof args.spanId !== "string") return rpcError(id, -32602, "spanId must be a string");
+        const output = await callTool(request, auth.projectId, auth.redactionRules, name, args);
+        return output === null ? text(id, name === "get_span" ? "Step not found." : "Run not found.", true) : text(id, frameUntrusted(capOutput(String(output))));
       } catch (error) {
         await reportHandledError("POST /api/mcp", error);
         return text(id, "Run data is temporarily unavailable. Try again in a moment.", true);

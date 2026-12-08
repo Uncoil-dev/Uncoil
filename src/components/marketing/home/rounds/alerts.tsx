@@ -84,7 +84,7 @@ export function Alerts() {
         <Corners />
         <div className="relative grid items-end gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
           <h2 id="alerts-title" className="font-pixel text-[clamp(3rem,6.4vw,6.5rem)] leading-[0.88] tracking-[-0.06em] text-balance">
-            Hear about it before your users do.
+            Hear about it first.
           </h2>
           <div className="lg:pb-3">
             <p className="max-w-[40ch] text-lg leading-8 text-[#eceae3]/80">Set a rule once. Uncoil watches every run and tells you when something goes wrong, and again when it is fixed.</p>

@@ -1,6 +1,6 @@
 import { PaperGround } from "@/components/marketing/home/paper";
 import { BrokeIssue } from "@/components/marketing/home/rounds/broke-issue";
-import { BrokeGlobe } from "@/components/marketing/home/rounds/broke-globe";
+import { BrokeScan } from "@/components/marketing/home/rounds/broke-scan";
 import { BrokeLayouts } from "@/components/marketing/home/rounds/broke-layouts";
 
 /** Hidden, not indexed: the "where it broke" section on its own. ?v=1..5 picks a layout; none shows the homepage one. */
@@ -8,7 +8,7 @@ export default async function WherePreview({ searchParams }: { searchParams: Pro
   const { v } = await searchParams;
   return (
     <div className="overflow-x-clip bg-[#eceae3]">
-      <PaperGround marks="broke" rich>{v === "globe" ? <BrokeGlobe /> : v ? <BrokeLayouts v={Number(v)} /> : <BrokeIssue />}</PaperGround>
+      <PaperGround marks="broke" rich>{v === "scan" ? <BrokeScan /> : v ? <BrokeLayouts v={Number(v)} /> : <BrokeIssue />}</PaperGround>
     </div>
   );
 }

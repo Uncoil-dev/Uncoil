@@ -107,11 +107,9 @@ const SETS = {
     { kind: "crop", top: "calc(100% - 104px)", left: "79%", w: 150, strong: true },
     { kind: "hatch", top: "calc(100% - 40px)", left: "34%", w: 420, flip: true, strong: true },
   ],
-  // A split slab: the ground broken along one jagged line, offset like a fault.
+  // Crop marks and a ruler, like a measured sheet.
   broke: [
-    { kind: "fault", top: "3%", left: "-4%", w: 360, strong: true },
     { kind: "crop", top: "5%", left: "82%", w: 170, strong: true },
-    { kind: "fault", top: "calc(100% - 150px)", left: "74%", w: 320, flip: true, strong: true },
     { kind: "ruler", top: "calc(100% - 60px)", left: "6%", w: 200, strong: true },
   ],
   secure: [

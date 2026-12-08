@@ -12,7 +12,7 @@ import { Fix } from "./fix";
 import { FounderNote } from "./founder";
 import { Hero } from "./hero";
 import { PaperGround } from "./paper";
-import { BrokeGlobe } from "./rounds/broke-globe";
+import { BrokeScan } from "./rounds/broke-scan";
 import { Night } from "./rounds/broke-wild";
 import { Alerts } from "./rounds/alerts";
 import { CostsNight } from "./rounds/costs-night";
@@ -62,7 +62,7 @@ export function HomePage() {
           <CasePicker />
         </div>
         <PaperGround marks="broke" rich>
-          <BrokeGlobe />
+          <BrokeScan />
         </PaperGround>
         <PaperGround marks="trace">
           <Night />

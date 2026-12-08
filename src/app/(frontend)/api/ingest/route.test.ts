@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
   quota: { allowed: true, remaining: 5, retryAfterSeconds: 42 },
   afterResponse: [] as Array<() => unknown>,
   noEvaluators: new Map<string, true>(),
+  markUsed: vi.fn(),
 }));
 
 // Outside a Next.js request there is no response to run after, so queue the work and run it by hand.
@@ -15,7 +16,7 @@ vi.mock("next/server", async (importOriginal) => ({
 
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
 vi.mock("@/lib/convex", () => ({
-  getConvexClient: () => ({ query: vi.fn(async () => false), mutation: vi.fn() }),
+  getConvexClient: () => ({ query: vi.fn(async () => false), mutation: state.markUsed }),
 }));
 vi.mock("@/lib/inngest", () => ({ inngest: { send: vi.fn() } }));
 import { inngest } from "@/lib/inngest";
@@ -85,18 +86,27 @@ describe("POST /api/ingest rejections", () => {
   it("401 points to the API keys page for a missing or unknown key", async () => {
     const missing = await call(JSON.stringify(span), {});
     expect(missing.status).toBe(401);
-    expect((await missing.json()).error).toMatch(/API keys page/);
+    const missingBody = await missing.json();
+    expect(missingBody.error).toMatch(/API keys page/);
+    expect(missingBody.code).toBe("missing_api_key");
+
+    const emptyBearer = await call(JSON.stringify(span), { authorization: "Bearer " });
+    expect((await emptyBearer.json()).code).toBe("missing_api_key");
 
     state.project = null;
     const unknown = await call(JSON.stringify(span));
     expect(unknown.status).toBe(401);
-    expect((await unknown.json()).error).toMatch(/API keys page/);
+    const unknownBody = await unknown.json();
+    expect(unknownBody.error).toMatch(/API keys page/);
+    expect(unknownBody.code).toBe("invalid_api_key");
   });
 
   it("401 names the expected key prefix when the key has a different one", async () => {
     const res = await call(JSON.stringify(span), { authorization: "Bearer sk-abc123" });
     expect(res.status).toBe(401);
-    expect((await res.json()).error).toMatch(/start with 'uncoil_sk_live_'/);
+    const body = await res.json();
+    expect(body.error).toMatch(/start with 'uncoil_sk_live_'/);
+    expect(body.code).toBe("malformed_api_key");
   });
 
   it("429 keeps its code and says when to retry", async () => {
@@ -130,6 +140,16 @@ describe("POST /api/ingest rejections", () => {
     expect(Number(res.headers.get("X-RateLimit-Limit"))).toBeGreaterThan(57);
     expect(res.headers.get("X-RateLimit-Remaining")).toBe("57");
     expect(res.headers.get("X-RateLimit-Reset")).toBe("33");
+  });
+
+  it("still accepts the span when recording the key's last-used time fails", async () => {
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: 0 };
+    state.markUsed.mockRejectedValueOnce(new Error("Invalid API key"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await call(JSON.stringify(span));
+    expect(state.markUsed).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(202);
+    warn.mockRestore();
   });
 
   it("202 answers without waiting for the background queue", async () => {

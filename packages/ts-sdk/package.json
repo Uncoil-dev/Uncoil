@@ -23,7 +23,9 @@
     "uncoil-doctor": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "README.md"
   ],
   "scripts": {
     "build": "tsc",
@@ -49,7 +51,15 @@
   ],
   "author": "Uncoil Team",
   "license": "MIT",
+  "type": "commonjs",
   "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
     "@langchain/core": "^1.2.17",

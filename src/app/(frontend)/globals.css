@@ -777,7 +777,7 @@
   .docs-markdoc h3 { scroll-margin-top: 6rem; }
   .docs-markdoc li { margin: 0.4rem 0; color: rgb(0 0 0 / .72); }
   .docs-markdoc li::marker { color: #090909; }
-  .docs-markdoc :not(pre) > code { background: #f4d44d; padding: 0.1rem 0.35rem; font-family: var(--font-geist-mono), monospace; font-size: .85em; color: #090909; }
+  .docs-markdoc :not(pre) > code { background: #f4d44d; padding: 0.1rem 0.35rem; overflow-wrap: anywhere; font-family: var(--font-geist-mono), monospace; font-size: .85em; color: #090909; }
   .docs-markdoc pre { border-left: 4px solid #f4d44d; }
   .docs-markdoc blockquote { margin: 1.5rem 0; border-left: 4px solid #090909; background: #fff4b5; padding: 0.75rem 1.25rem; }
   .docs-markdoc blockquote p { margin: 0.4rem 0; color: #090909; }

@@ -180,11 +180,13 @@ test("alerts for the same run id in another project do not hide this project's e
   expect(await t.mutation(api.alerts.create, alert)).toMatchObject({ created: false });
 });
 
+const SLACK_WEBHOOK = "https://hooks.slack.com/services/T0/B0/x";
+
 async function slackProjectWithFailedRun() {
   const fetchMock = vi.fn<(target: string) => Promise<Response>>(async () => new Response("ok"));
   vi.stubGlobal("fetch", fetchMock);
   const { t, projectId } = await setup();
-  await t.run((ctx) => ctx.db.patch(projectId, { slackWebhookUrl: "https://hooks.slack.com/services/T0/B0/x" }));
+  await t.run((ctx) => ctx.db.patch(projectId, { slackWebhookUrl: SLACK_WEBHOOK }));
   const send = (spanType: string, second: number) =>
     t.mutation(api.agentRuns.upsertRunFromSpan, {
       runId: "run-1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${second}`,
@@ -214,7 +216,7 @@ test("a failed-run alert whose run recovers within the grace period is resolved 
   const { send, stateOf, waitOut, fetchMock } = await slackProjectWithFailedRun();
   await send("run_end", 2);
   await waitOut();
-  expect(fetchMock.mock.calls.filter(([target]) => target.includes("hooks.slack.com"))).toHaveLength(0);
+  expect(fetchMock.mock.calls.filter(([target]) => target === SLACK_WEBHOOK)).toHaveLength(0);
   expect(await stateOf()).toBe("resolved");
 });
 
@@ -223,7 +225,7 @@ test("a failed-run alert whose run stays failed is posted once after the grace p
   vi.advanceTimersByTime(FAILURE_ANNOUNCE_DELAY_MS - 1000);
   expect(fetchMock).not.toHaveBeenCalled();
   await waitOut();
-  expect(fetchMock.mock.calls.filter(([target]) => target.includes("hooks.slack.com"))).toHaveLength(1);
+  expect(fetchMock.mock.calls.filter(([target]) => target === SLACK_WEBHOOK)).toHaveLength(1);
   expect(await stateOf()).toBe("active");
 });
 
@@ -238,7 +240,7 @@ test("a missing alert is not delivered", async () => {
 });
 
 const slackPosts = (fetchMock: { mock: { calls: [string][] } }) =>
-  fetchMock.mock.calls.filter(([target]) => target.includes("hooks.slack.com")).length;
+  fetchMock.mock.calls.filter(([target]) => target === SLACK_WEBHOOK).length;
 
 test("a failed-run alert muted during the grace period is not posted", async () => {
   const { t, stateOf, waitOut, fetchMock } = await slackProjectWithFailedRun();

@@ -222,7 +222,7 @@ export function StackV5() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: "-80px" }}
           transition={{ duration: 0.7, ease: EASE, delay: 0.1 }}
-          className="relative mx-auto -mb-24 mt-8 max-w-[1080px] shadow-[10px_10px_0_0_#f4d44d] md:-mb-32 md:mt-10 xl:mt-10"
+          className="relative mx-auto -mb-16 mt-8 max-w-[880px] shadow-[10px_10px_0_0_#f4d44d] md:-mb-20 md:mt-10 xl:mt-8"
           {...release}
         >
           {/* On narrow screens only the tree's half of the picture shows, so its rows stay readable. */}
@@ -283,7 +283,7 @@ export function StackV5() {
               </svg>
 
               {/* The callouts, written onto the empty right half of the trace. */}
-              <ul className="absolute inset-0 hidden xl:block [&_button]:!text-base [&_p]:!text-[13px] [&_p]:!leading-6">
+              <ul className="absolute inset-0 hidden xl:block [&_button]:!text-[15px] [&_button]:!leading-6 [&_p]:!text-[12px] [&_p]:!leading-5">
                 {CALLOUTS.map((c, i) => (
                   <li
                     key={c.title}
@@ -301,7 +301,7 @@ export function StackV5() {
         </motion.figure>
       </div>
 
-      <p className="mx-auto mt-32 flex w-full max-w-[1280px] items-start gap-3 border border-[#090909]/15 bg-[#eceae3] px-5 py-4 text-[15px] leading-6 text-black/75 md:mt-40" style={SHADE_FINE}>
+      <p className="mx-auto mt-24 flex w-full max-w-[1280px] items-start gap-3 border border-[#090909]/15 bg-[#eceae3] px-5 py-4 text-[15px] leading-6 text-black/75 md:mt-28" style={SHADE_FINE}>
         <Sprite name="bell" className="mt-px size-5" />
         <span>
           Alert rules for failed runs, cost, slow runs or silence notify you by email, Slack or webhook.{" "}

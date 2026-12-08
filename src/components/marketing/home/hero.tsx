@@ -4,7 +4,7 @@ import { appHref } from "@/lib/app-links";
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
-import { motion } from "framer-motion";
+import { motion, useScroll, useTransform } from "framer-motion";
 import { UncoilMark } from "@/components/brand/uncoil-mark";
 import { CopyPromptButton } from "./copy-prompt";
 import { useCase } from "./case-state";
@@ -40,9 +40,23 @@ function useCoarse() {
 }
 
 /** The live demo dashboard, framed, with tabs for three of its pages. */
+/** A pixel padlock on the page's square grid. */
+function Lock() {
+  return (
+    <svg viewBox="0 0 9 10" shapeRendering="crispEdges" className="size-5" aria-hidden="true">
+      <path d="M2 0h5v1h-5z M1 1h1v3h-1z M7 1h1v3h-1z" fill="currentColor" />
+      <path d="M0 4h9v6h-9z" fill="#f4d44d" />
+      <path d="M4 6h1v2h-1z" fill="#090909" />
+    </svg>
+  );
+}
+
 function LiveDashboard() {
   const coarse = useCoarse();
   const [tab, setTab] = useState(0);
+  // Locked until clicked, so a scroll over the hero moves the page, not the demo inside it.
+  const [open, setOpen] = useState(false);
+  const locked = !coarse && !open;
   const src = appHref(TABS[tab][1]);
   return (
     <div className="border-2 border-[#090909] bg-[#0c0c0b] shadow-[10px_10px_0_0_#f4d44d] md:shadow-[14px_14px_0_0_#f4d44d]">
@@ -61,7 +75,19 @@ function LiveDashboard() {
         </a>
       </div>
       <div className="relative">
-        <iframe key={src} src={src} title="Uncoil live demo dashboard" loading="lazy" tabIndex={coarse ? -1 : 0} className={`block h-[60svh] w-full md:h-[min(80svh,780px)] bg-[#090909] ${coarse ? "pointer-events-none" : ""}`} />
+        <iframe key={src} src={src} title="Uncoil live demo dashboard" loading="lazy" tabIndex={coarse || locked ? -1 : 0} className={`block h-[60svh] w-full md:h-[min(80svh,780px)] bg-[#090909] ${coarse || locked ? "pointer-events-none" : ""}`} />
+        {locked && (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="group absolute inset-0 flex cursor-pointer items-center justify-center bg-[#090909]/25 transition-colors duration-300 hover:bg-[#090909]/45 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#f4d44d]"
+          >
+            <span className="flex items-center gap-3 border-2 border-[#090909] bg-[#eceae3] px-5 py-3 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909] shadow-[6px_6px_0_0_#f4d44d] transition-transform duration-200 group-hover:-translate-x-0.5 group-hover:-translate-y-0.5">
+              <Lock />
+              Click to use the live demo
+            </span>
+          </button>
+        )}
         {coarse && (
           <a href={src} className="absolute inset-0 flex items-end justify-center bg-gradient-to-t from-[#090909] via-transparent pb-8">
             <span className="border-2 border-[#eceae3] bg-[#090909] px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-[#eceae3]">Tap to open the live demo</span>
@@ -229,6 +255,10 @@ export function Hero() {
   const story = useCase();
   const ref = useRef<HTMLCanvasElement>(null);
   useStreaks(ref, sparkTags(story), calm);
+  // The dashboard starts a little smaller and grows to full size as it scrolls up into view.
+  const grow = useRef<HTMLDivElement>(null);
+  const { scrollYProgress } = useScroll({ target: grow, offset: ["start end", "start 0.15"] });
+  const scale = useTransform(scrollYProgress, [0, 1], [0.86, 1.04]);
   const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
 
   return (
@@ -256,7 +286,9 @@ export function Hero() {
         transition={{ duration: 1.1, delay: 0.45, ease: EASE }}
         className="relative mx-auto mt-14 w-full max-w-[1360px] px-5 pb-16 md:px-10 md:pb-24"
       >
-        <LiveDashboard />
+        <motion.div ref={grow} style={calm ? undefined : { scale, transformOrigin: "50% 0%" }}>
+          <LiveDashboard />
+        </motion.div>
       </motion.div>
     </section>
   );

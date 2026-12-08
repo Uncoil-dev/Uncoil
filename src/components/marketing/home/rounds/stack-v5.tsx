@@ -1,43 +1,144 @@
 "use client";
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type FocusEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
-import { H2, primary } from "../ui";
+import { primary } from "../ui";
 import { useCalm } from "../use-calm";
-import { EASE } from "./broke-simple";
-import { GROUPS, type Tool } from "./stack-data";
-import { HEAD, Sprite, type ArtName } from "./stack-art";
+import { Corners, EASE } from "./broke-simple";
+import { Sprite, type ArtName } from "./stack-art";
 
-// Take 5 · One run, read by where it came from. The real step tree of a run fills the right; on the
-// left, callouts on leader lines say which part of your stack produces each kind of step, and list
-// the tools that feed it. The callouts take turns framing their rows in yellow; pointing holds one.
+// Take 5 · One run, read by where it came from. A big night panel holds the heading; the real step
+// tree of a run hangs out of its bottom edge on a yellow shadow. Callouts written onto the empty
+// right half of the trace name the tools behind each kind of step. They take turns: the active one
+// draws its leader line onto its rows, the yellow frames slide there and the rest of the run dims.
 
 const SRC = "/images/product-screens/trace-tree-2.webp";
-const tools = (id: string) => GROUPS.find((g) => g.id === id)!.tools;
-const named = (...names: string[]) => GROUPS.flatMap((g) => g.tools).filter((t) => names.includes(t.name));
+/** The picture's own size; every box below is in its pixels. */
+const W = 1263;
+const H = 691;
 
-/** Rows of the picture, in percent of its height. */
-type Box = { top: number; height: number };
-const RUN: Box = { top: 33, height: 11 };
-const MINI: Box = { top: 46, height: 12.5 };
-const CUSTOMER: Box = { top: 59.5, height: 10.5 };
-const LOOKUP: Box = { top: 71.5, height: 14 };
-const BIG: Box = { top: 86, height: 13.5 };
-const TREE: Box = { top: 3, height: 96 };
+type Box = { x: number; y: number; w: number; h: number };
+const row = (top: number, bottom: number): Box => ({ x: 6, y: top, w: 562, h: bottom - top });
+const RUN = row(226, 310);
+const MINI = row(318, 404);
+const CUSTOMER = row(408, 494);
+const LOOKUP = row(496, 592);
+const BIG = row(594, 686);
+const TREE = row(226, 686);
 
-type Callout = { art: ArtName; title: string; text: string; tools: readonly Tool[]; more?: string; rows: Box[]; aim: number };
+/** Where the callouts start, and the spine their leader lines bend on. */
+const CALLOUT_X = 648;
+const SPINE_X = 606;
+const EDGE_X = RUN.x + RUN.w;
+
+type Tool = { label: string; href: string };
+type Callout = { art: ArtName; title: string; tools: readonly Tool[]; rows: readonly Box[]; top: number };
+
 const CALLOUTS: readonly Callout[] = [
-  { art: "agent", title: "The run", text: "One per agent run, from your framework:", tools: tools("frameworks").slice(0, 6), more: "/integrations", rows: [RUN], aim: 38.5 },
-  { art: "model", title: "Model calls", text: "With tokens, cost and time, from:", tools: named("OpenAI", "Anthropic", "Google Gemini", "AWS Bedrock", "Mistral", "LiteLLM", "OpenRouter", "Ollama"), more: "/integrations", rows: [MINI, BIG], aim: 52 },
-  { art: "wrench", title: "Tool calls", text: "Input and output of each of your tools, through the SDKs:", tools: named("Python", "TypeScript"), rows: [CUSTOMER, LOOKUP], aim: 65 },
-  { art: "spans", title: "Your own spans", text: "Already instrumented? Send them in:", tools: named("OpenTelemetry", "HTTP API"), rows: [TREE], aim: 21 },
+  {
+    art: "agent",
+    title: "The run",
+    tools: [
+      { label: "LangChain", href: "/integrations/langchain" },
+      { label: "LangGraph", href: "/integrations/langgraph" },
+      { label: "Vercel AI SDK", href: "/integrations/vercel-ai-sdk" },
+      { label: "OpenAI Agents SDK", href: "/integrations/openai-agents-sdk" },
+      { label: "CrewAI", href: "/integrations/crewai" },
+    ],
+    rows: [RUN],
+    top: 230,
+  },
+  {
+    art: "model",
+    title: "Model calls",
+    tools: [
+      { label: "OpenAI", href: "/integrations/openai" },
+      { label: "Anthropic", href: "/integrations/anthropic" },
+      { label: "Google Gemini", href: "/integrations/google-gemini" },
+      { label: "AWS Bedrock", href: "/integrations/aws-bedrock" },
+      { label: "Mistral", href: "/integrations/mistral" },
+      { label: "LiteLLM", href: "/integrations/litellm" },
+    ],
+    rows: [MINI, BIG],
+    top: 336,
+  },
+  {
+    art: "wrench",
+    title: "Tool calls",
+    tools: [
+      { label: "Python SDK", href: "/docs/python" },
+      { label: "TypeScript SDK", href: "/docs/typescript" },
+    ],
+    rows: [CUSTOMER, LOOKUP],
+    top: 452,
+  },
+  {
+    art: "spans",
+    title: "Your own spans",
+    tools: [
+      { label: "OpenTelemetry", href: "/integrations/opentelemetry" },
+      { label: "HTTP API", href: "/docs/api" },
+    ],
+    rows: [TREE],
+    top: 556,
+  },
 ];
 
-/** Where each callout sits down the figure, in percent of its height. */
-const AT = [10, 36, 62, 88];
+const mid = (b: Box) => b.y + b.h / 2;
+/** Where a callout's line leaves it: level with the middle of its title. */
+const lead = (c: Callout) => c.top + 15;
+
+/** The leader line: out of the callout, down the spine, and into the right edge of each row. */
+function leaderPath(c: Callout) {
+  const y = lead(c);
+  if (c.rows[0] === TREE) return `M${CALLOUT_X - 10} ${y} H${EDGE_X}`;
+  return c.rows.map((r, i) => (i === 0 ? `M${CALLOUT_X - 10} ${y} H${SPINE_X} V${mid(r)} H${EDGE_X}` : `M${SPINE_X} ${y} V${mid(r)} H${EDGE_X}`)).join(" ");
+}
+
+/** The two frames. A callout with one row folds the second frame to nothing on the first. */
+function frames(c: Callout): [Box, Box] {
+  const a = c.rows[0];
+  return [a, c.rows[1] ?? { x: a.x + a.w, y: a.y, w: 0, h: a.h }];
+}
+
+const hole = (b: Box) => `M${b.x} ${b.y} V${b.y + b.h} H${b.x + b.w} V${b.y} Z`;
+
+/** The panel's own texture: faint bars stepping down and right, like spans in a waterfall. */
+const WATERFALL = {
+  backgroundImage: `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='132' height='48'><g fill='%23eceae3'><rect x='0' y='0' width='46' height='2' opacity='0.1'/><rect x='18' y='12' width='58' height='2' opacity='0.07'/><rect x='44' y='24' width='30' height='2' opacity='0.1'/><rect x='70' y='36' width='50' height='2' opacity='0.06'/></g></svg>")`,
+} as const;
+
+function Tools({ c, className = "" }: { c: Callout; className?: string }) {
+  const link =
+    "whitespace-nowrap underline decoration-[#eceae3]/30 decoration-1 underline-offset-[5px] transition-colors duration-200 hover:decoration-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#eceae3]";
+  return (
+    <p className={`mt-1.5 text-[15px] leading-7 text-[#eceae3]/90 md:text-base md:leading-[1.6] ${className}`}>
+      {c.tools.map((t, k) => (
+        <Fragment key={t.label}>
+          <Link href={t.href} className={link}>{t.label}</Link>
+          {k < c.tools.length - 1 && <span aria-hidden="true" className="text-[#eceae3]/35">{" / "}</span>}
+        </Fragment>
+      ))}
+    </p>
+  );
+}
+
+function Title({ c, on, onPick }: { c: Callout; on: boolean; onPick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onPick}
+      className="flex items-center gap-3 text-left text-base font-medium leading-7 sm:text-lg text-[#eceae3] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d] md:text-xl"
+    >
+      <Sprite name={c.art} tone="night" className="size-7" />
+      {c.title}
+    </button>
+  );
+}
 
 export function StackV5() {
   const calm = useCalm();
@@ -46,101 +147,159 @@ export function StackV5() {
 
   useEffect(() => {
     if (held || calm) return;
-    const t = setInterval(() => setOn((i) => (i + 1) % CALLOUTS.length), 3200);
+    const t = setInterval(() => setOn((i) => (i + 1) % CALLOUTS.length), 3000);
     return () => clearInterval(t);
   }, [held, calm]);
 
-  const pick = (i: number) => ({ onMouseEnter: () => { setOn(i); setHeld(true); }, onFocus: () => { setOn(i); setHeld(true); } });
-  const alerts = tools("alerts").map((t) => t.name);
+  const pick = (i: number) => {
+    setOn(i);
+    setHeld(true);
+  };
+  const hold = (i: number) => ({ onMouseEnter: () => pick(i), onFocus: () => pick(i) });
+  const release = {
+    onMouseLeave: () => setHeld(false),
+    onBlur: (e: FocusEvent<HTMLElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget)) setHeld(false);
+    },
+  };
+
+  const active = CALLOUTS[on];
+  const [a, b] = frames(active);
+  const move = { duration: calm ? 0 : 0.5, ease: EASE };
+  const dim = `M0 0 H${W} V${H} H0 Z ${hole(a)} ${hole(b)}`;
 
   return (
-    <section id="works-with" className="px-5 py-24 md:px-10 md:py-32" aria-labelledby="stack-v5-title">
-      <div className="mx-auto w-full max-w-[1280px]">
-        <h2 id="stack-v5-title" className={`${H2} max-w-[14ch]`}>{HEAD}</h2>
-        <p className="mt-6 max-w-[52ch] text-lg leading-8 text-black/75">
-          This is one run in Uncoil. Every step in it came from a tool you already use, and each kind has its own way in.
-        </p>
+    <section id="works-with" className="px-5 pb-16 pt-24 md:px-10 md:pb-20 md:pt-32" aria-labelledby="stack-v5-title">
+      <div className="relative mx-auto flow-root w-full max-w-[1360px] bg-[#090909] px-5 pt-14 text-[#eceae3] md:px-16 md:pt-24">
+        <span aria-hidden="true" className="absolute inset-0" style={WATERFALL} />
+        <Corners />
 
-        <div className="relative mt-14 grid gap-10 md:mt-20 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-0" onMouseLeave={() => setHeld(false)}>
-          <ul className="grid gap-6 lg:block">
+        <div className="relative grid items-end gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-12">
+          <h2 id="stack-v5-title" className="font-pixel text-[clamp(2.75rem,5.6vw,5.75rem)] leading-[0.9] tracking-[-0.07em] text-balance">
+            Works with your stack.
+            <span className="mt-2 block text-[#eceae3]/40">Every step has a way&nbsp;in.</span>
+          </h2>
+          <div className="lg:pb-2">
+            <p className="max-w-[42ch] text-lg leading-8 text-[#eceae3]/85">
+              This is one real run in Uncoil. Each kind of step comes in from something you already use: your agent framework, your model provider, our SDK or OpenTelemetry.
+            </p>
+            <Link href="/integrations" className={`${primary("ink")} mt-8`}>
+              See all integrations <ArrowRight aria-hidden="true" className="size-4" />
+            </Link>
+          </div>
+        </div>
+
+        {/* Below the widest layout the callouts sit as a list above the trace. */}
+        {/* On a phone the titles sit two by two and only the active one's tools show under them. */}
+        <div className="relative mt-12 md:mt-16 xl:hidden" {...release}>
+          <ul className={`grid grid-cols-2 gap-x-5 gap-y-3 sm:gap-x-10 sm:gap-y-5 ${calm ? "max-sm:grid-cols-1" : ""}`}>
             {CALLOUTS.map((c, i) => (
               <li
                 key={c.title}
-                {...pick(i)}
-                className={`grid grid-cols-[2rem_1fr] gap-x-3 transition-opacity duration-300 motion-reduce:transition-none lg:absolute lg:left-0 lg:w-[30%] lg:-translate-y-1/2 ${on === i ? "" : "opacity-55"}`}
-                style={{ top: `${AT[i]}%` }}
+                {...hold(i)}
+                className={`border-t-2 pt-3 transition-[opacity,border-color] duration-300 motion-reduce:transition-none sm:pt-4 ${on === i ? "border-[#f4d44d]" : `border-[#eceae3]/15 ${calm ? "" : "opacity-60"}`}`}
               >
-                <Sprite name={c.art} className="size-7" />
-                <div>
-                  <h3 className="text-lg font-medium leading-7">{c.title}</h3>
-                  <p className="text-[14px] leading-6 text-black/65">
-                    {c.text}{" "}
-                    {c.tools.map((t, k) => (
-                      <Fragment key={t.name}>
-                        <Link href={t.href} className="text-black underline decoration-black/25 underline-offset-[3px] hover:decoration-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]">{t.name}</Link>
-                        {k < c.tools.length - 1 ? ", " : ""}
-                      </Fragment>
-                    ))}
-                    {c.more && (
-                      <>
-                        {", "}
-                        <Link href={c.more} className="underline decoration-black/25 underline-offset-[3px] hover:text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]">more</Link>
-                      </>
-                    )}
-                    .
-                  </p>
-                </div>
+                <Title c={c} on={on === i} onPick={() => pick(i)} />
+                <Tools c={c} className={calm ? "" : "max-sm:hidden"} />
               </li>
             ))}
           </ul>
-
-          {/* Leader lines from each callout to the rows it names. */}
-          <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 hidden size-full lg:block">
-            {CALLOUTS.map((c, i) => (
-              <path
-                key={c.title}
-                d={on === i ? `M31 ${AT[i]} H33 V${c.aim} H36.5` : `M31 ${AT[i]} H32`}
-                fill="none"
-                stroke={on === i ? "#090909" : "rgba(9,9,9,0.3)"}
-                strokeWidth={2}
-                style={{ vectorEffect: "non-scaling-stroke" }}
-              />
-            ))}
-          </svg>
-
-          <figure className="relative -order-1 shadow-[12px_12px_0_0_#090909] lg:order-none lg:col-start-2 lg:ml-[2.5%]">
-            <Image
-              src={SRC}
-              alt="The step tree of an order-status run in Uncoil: the agent run, two model calls, two tool calls and the step that failed."
-              width={1263}
-              height={691}
-              sizes="(min-width: 1024px) 820px, 100vw"
-              className="block h-auto w-full"
-            />
-            {CALLOUTS[on].rows.map((r, k) => (
-              <motion.span
-                key={`${on}-${k}`}
-                aria-hidden="true"
-                initial={calm ? false : { opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ duration: 0.4, ease: EASE }}
-                className="absolute inset-x-1 border-2 border-[#f4d44d]"
-                style={{ top: `${r.top}%`, height: `${r.height}%` }}
-              />
-            ))}
-          </figure>
+          {!calm && <Tools c={active} className="mt-4 sm:hidden" />}
         </div>
 
-        <div className="mt-16 flex flex-wrap items-center justify-between gap-x-10 gap-y-6 border-t-2 border-[#090909] pt-8 md:mt-20">
-          <p className="flex items-center gap-3 text-lg">
-            <Sprite name="bell" className="size-7" />
-            When a run fails, the alert goes to {alerts.slice(0, -1).join(", ")} or {alerts.at(-1)!.toLowerCase()}.
-          </p>
-          <Link href="/integrations" className={primary("cream")}>
-            See all integrations <ArrowRight aria-hidden="true" className="size-4" />
-          </Link>
-        </div>
+        <motion.figure
+          initial={calm ? false : { opacity: 0, y: 24 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, margin: "-80px" }}
+          transition={{ duration: 0.7, ease: EASE, delay: 0.1 }}
+          className="relative -mb-24 mt-8 shadow-[10px_10px_0_0_#f4d44d] md:-mb-32 md:mt-10 xl:mt-16"
+          {...release}
+        >
+          {/* On narrow screens only the tree's half of the picture shows, so its rows stay readable. */}
+          <div className="relative aspect-[600/691] overflow-hidden bg-[#0d0f13] lg:aspect-[1263/691]">
+            <div className="absolute inset-y-0 left-0 w-[210.5%] lg:w-full">
+              <Image
+                src={SRC}
+                alt="The step tree of an order-status run in Uncoil: the agent run, two model calls, two tool calls and the step that failed."
+                width={W}
+                height={H}
+                sizes="(min-width: 1360px) 1230px, (min-width: 1024px) 90vw, 200vw"
+                className="block h-auto w-full"
+              />
+
+              <svg aria-hidden="true" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full">
+                <motion.path initial={false} animate={{ d: dim }} transition={move} fill="rgba(9,9,9,0.6)" fillRule="evenodd" />
+                {[a, b].map((f, k) => (
+                  <motion.rect
+                    key={k}
+                    initial={false}
+                    animate={{ x: f.x, y: f.y, width: f.w, height: f.h, opacity: f.w > 0 ? 1 : 0 }}
+                    transition={move}
+                    fill="none"
+                    stroke="#f4d44d"
+                    strokeWidth={2}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+                {CALLOUTS.map((c, i) =>
+                  on === i ? (
+                    <g key={`${c.title}-${on}`} className="hidden xl:inline">
+                      <motion.path
+                        d={leaderPath(c)}
+                        initial={calm ? false : { pathLength: 0 }}
+                        animate={{ pathLength: 1 }}
+                        transition={{ duration: 0.5, ease: EASE }}
+                        fill="none"
+                        stroke="#f4d44d"
+                        strokeWidth={2}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      {c.rows.map((r) => (
+                        <motion.rect
+                          key={r.y}
+                          initial={calm ? false : { opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          transition={{ duration: 0.2, delay: calm ? 0 : 0.4 }}
+                          x={EDGE_X - 5}
+                          y={(c.rows[0] === TREE ? lead(c) : mid(r)) - 5}
+                          width={10}
+                          height={10}
+                          fill="#f4d44d"
+                        />
+                      ))}
+                    </g>
+                  ) : null,
+                )}
+              </svg>
+
+              {/* The callouts, written onto the empty right half of the trace. */}
+              <ul className="absolute inset-0 hidden xl:block">
+                {CALLOUTS.map((c, i) => (
+                  <li
+                    key={c.title}
+                    {...hold(i)}
+                    className={`absolute right-[3%] transition-opacity duration-300 motion-reduce:transition-none ${on === i || calm ? "" : "opacity-70"}`}
+                    style={{ left: `${(CALLOUT_X / W) * 100}%`, top: `${(c.top / H) * 100}%` }}
+                  >
+                    <Title c={c} on={on === i} onPick={() => pick(i)} />
+                    <Tools c={c} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </motion.figure>
       </div>
+
+      <p className="mx-auto mt-36 flex w-full max-w-[1280px] items-start gap-3 text-[15px] leading-6 text-black/75 md:mt-48">
+        <Sprite name="bell" className="mt-px size-5" />
+        <span>
+          Alert rules for failed runs, cost, slow runs or silence notify you by email, Slack or webhook.{" "}
+          <Link href="/docs/alerts" className="text-black underline decoration-black/30 underline-offset-[3px] hover:decoration-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]">
+            How alerts work
+          </Link>
+        </span>
+      </p>
     </section>
   );
 }

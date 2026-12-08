@@ -124,21 +124,21 @@ export const no: Copy = {
         ["Span-størrelse", "256 KB, lengre tekst kortes ned", "1 MB per forespørsel", "1 MB per forespørsel", "Forkortede spans vises fortsatt, bare kortere."]
       ] },
       { title: "Folk og data", rows: [
-        ["Prosjekter", "2", "3", "Ubegrenset", "På Gratis gjelder det per konto. En betalt plan dekker det ene prosjektet du velger."],
+        ["Prosjekter", "2", "1", "1", "Gratis: opptil 2 gratisprosjekter per konto. Hver betalte plan dekker det ene prosjektet du velger, og gratisprosjektene dine blir som de er."],
         ["Medlemmer", "1", "3", "10", ""],
         ["Lagring", "7 dager", "30 dager", "90 dager", "Hvor lenge spor lagres."]
       ] },
       { title: "Hva du kan gjøre", rows: [
         ["Sporing + økter", "Inkludert", "Inkludert", "Inkludert", ""],
         ["SDK-er, OpenTelemetry, HTTP", "Inkludert", "Inkludert", "Inkludert", ""],
-        ["Kostnadsanalyse", "Enkel", "Full", "Full", ""],
-        ["Evalueringer + datasett", "—", "Inkludert", "Inkludert", ""],
+        ["Kostnadsanalyse", "Inkludert", "Inkludert", "Inkludert", ""],
+        ["Evalueringer + datasett", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Ekstern nødbryter", "—", "Inkludert", "Inkludert", "Stopp en kjøring, en agent eller et helt prosjekt utenfra koden din. Kostnadstak og løkkestopp i SDK-en fungerer på alle planer."],
-        ["Prompt-versjoner", "—", "Inkludert", "Inkludert", ""],
+        ["Prompt-versjoner", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Varsler (e-post + Slack)", "—", "Inkludert", "Inkludert", ""],
         ["Ask AI", "Ferdige spørsmål", "Alle spørsmål", "Alle spørsmål", ""],
-        ["Lanseringsporter", "—", "—", "Inkludert", ""],
-        ["Samarbeid + gjennomgang", "—", "—", "Inkludert", ""],
+        ["Lanseringsporter", "Inkludert", "Inkludert", "Inkludert", ""],
+        ["Samarbeid + gjennomgang", "Inkludert", "Inkludert", "Inkludert", "Kommentarer og gjennomganger for så mange som planen har medlemmer."],
         ["Støtte", "Fellesskap", "Standard", "Prioritert", ""]
       ] },
     ],
@@ -150,7 +150,7 @@ export const no: Copy = {
       ["Finnes det en prøveperiode for Pro og Team?", "Ja. Nye betalte abonnementer starter med 7 dager gratis. Du legger inn et kort i kassen, og det belastes ikke før prøveperioden er over. Sier du opp før det, betaler du ingenting. Hvert prosjekt får én prøveperiode."],
       ["Kan jeg prøve uten å betale?", "Ja. Gratis gir 10 000 spans i måneden, opptil 2 prosjekter og 7 dagers historikk. Uten kort. Du bekrefter e-posten før du lager den første nøkkelen."],
       ["Hva skjer når jeg når grensen?", "Gratis slutter å lagre nye data ved 10 000 spans i måneden, eller 2 000 på én dag. Pro og Team får først 10 % buffer. Du får aldri ekstra regning, og det som er lagret blir liggende. Tellerne nullstilles hver måned (UTC), eller du oppgraderer når som helst."],
-      ["Betaler jeg per plass eller per prosjekt?", "En betalt plan dekker ett prosjekt: det du velger i kassen. De andre prosjektene dine blir på Gratis til du oppgraderer dem. Hver plan har en medlemsgrense, men ingen pris per plass."],
+      ["Betaler jeg per plass eller per prosjekt?", "En betalt plan dekker ett prosjekt: det du velger i kassen. Vil du ha flere betalte prosjekter, starter du en plan for hvert. De andre prosjektene dine blir på Gratis til du oppgraderer dem. Hver plan har en medlemsgrense, men ingen pris per plass."],
       ["Hvordan fungerer årlig fakturering?", "Velg årlig, så er Pro og Team omtrent 20 % billigere per måned. Du faktureres én gang i året i stedet for hver måned. Bryteren øverst viser den nøyaktige prisen."],
       ["Hvordan starter jeg en betalt plan?", "Velg Pro eller Team, så kommer du til en kort betalingsside. Velg prosjektet planen skal gjelde for og gå videre til Stripe. Kortopplysninger håndteres av Stripe."],
       ["Kan jeg bytte eller si opp senere?", "Ja. Åpne Fakturering i dashbordet for å bytte plan, endre kort eller si opp. Det åpner Stripe-portalen, så du slipper å sende e-post."],

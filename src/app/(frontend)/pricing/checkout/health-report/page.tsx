@@ -2,12 +2,13 @@
 
 import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { CheckoutShell, ReceiptScene } from "@/components/checkout/checkout-shell";
 
 /** After paying for the health report: upload the runs, get the report link. No login. */
 function Upload() {
+  const router = useRouter();
   const sessionId = useSearchParams().get("session_id") ?? "";
   const valid = sessionId.startsWith("cs_");
   const [data, setData] = useState("");
@@ -28,7 +29,7 @@ function Upload() {
       const response = await fetch("/api/health-report/submit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, data }) });
       const result = await response.json().catch(() => ({})) as { token?: string; error?: string };
       if (!response.ok || !result.token) throw new Error(result.error ?? "Could not build the report.");
-      window.location.assign(`/health-report/r/${result.token}`);
+      router.push(`/health-report/r/${result.token}`);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not build the report.");
       setPending(false);

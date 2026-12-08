@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { GROUP_SORTS, type GroupKind } from "@/lib/group-filters";
 import { RANGES } from "../tracing/time-range-picker";
 import { downloadFile, toCsv } from "../tracing/format";
@@ -28,6 +29,7 @@ export function GroupExplorer({ projectId, kind, initialQuery, basePath }: { pro
   const [data, setData] = useState<ListResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settledKey, setSettledKey] = useState<string | null>(null);
+  const router = useRouter();
   const [now, setNow] = useState(() => Date.now());
   const [clock, setClock] = useState(() => Date.now());
   const live = true;
@@ -174,7 +176,7 @@ export function GroupExplorer({ projectId, kind, initialQuery, basePath }: { pro
     isLive, fixedWindow: Boolean(query.from || query.to), refresh: () => { setNow(Date.now()); load(); }, exportCsv, now, clock, setNow,
     draft, setDraft, searchRef, filters, clearFilters: () => { setDraft(""); update({ q: "", environment: "", status: "" }); },
     selected, selectedRow: rows.find((row) => row.id === selected) ?? null, fresh, selectIndex,
-    open: (targetKind, id) => { window.location.assign(`${root}/${KIND_TEXT[targetKind].route}?id=${encodeURIComponent(id)}`); },
+    open: (targetKind, id) => { router.push(`${root}/${KIND_TEXT[targetKind].route}?id=${encodeURIComponent(id)}`); },
   };
   return kind === "session" ? <SessionsView view={view} /> : <UsersView view={view} />;
 }

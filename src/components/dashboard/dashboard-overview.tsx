@@ -48,12 +48,12 @@ import {
   buildDailyCostSeries,
   buildLaunchPlan,
   buildQualityTrendSeries,
-  buildRunTrendSeries,
   describeQualityTrend,
   describeRunTrend,
   describeSpendTrend,
   formatChartDay,
   spendDetail,
+  summarizeRunTrend,
 } from "./overview-metrics";
 import { FailOpenAlert } from "./fail-open-alert";
 import { useProjectStats } from "@/hooks/use-project-stats";
@@ -88,6 +88,11 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
     projectId ? { projectId: projectId as Id<"projects"> } : "skip",
   );
 
+  const runTrendData = useQuery(
+    api.agentRuns.getRunTrendByProject,
+    projectId ? { projectId: projectId as Id<"projects">, days: range } : "skip",
+  );
+
   const summary = useQuery(
     api.projects.getProjectManagementSummary,
     projectId ? { projectId: projectId as Id<"projects"> } : "skip",
@@ -120,6 +125,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
   if (
     loading ||
     recentRuns === undefined ||
+    runTrendData === undefined ||
     summary === undefined ||
     evaluationOverview === undefined ||
     investigations === undefined
@@ -165,25 +171,9 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
     .filter((run) => run.status === "failed" && !reviewedTraceIds.has(run.runId))
     .length;
 
-  const recentFailureRate =
-    recentRuns.length
-      ? (recentRuns.filter((run) => run.status === "failed").length / recentRuns.length) * 100
-      : 0;
-
-  const recentDurations = recentRuns
-    .map((run) =>
-      run.finishedAt
-        ? new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()
-        : null,
-    )
-    .filter((duration): duration is number => duration !== null && Number.isFinite(duration) && duration >= 0)
-    .sort((left, right) => left - right);
-
-  const p95Duration = recentDurations.length
-    ? recentDurations[Math.min(recentDurations.length - 1, Math.ceil(recentDurations.length * 0.95) - 1)]
-    : 0;
-
-  const runTrend = buildRunTrendSeries(range, recentRuns);
+  const runSummary = summarizeRunTrend(range, runTrendData);
+  const runTrend = runSummary.series;
+  const p95Duration = runTrendData?.p95DurationMs ?? 0;
   const qualityTrend = buildQualityTrendSeries(range, evaluationOverview?.recentResults ?? []);
 
   const launchPlan = buildLaunchPlan(projectId, {
@@ -293,10 +283,10 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
         />
         <DashboardMetric
           label="Failure Rate"
-          value={`${recentFailureRate.toFixed(1)}%`}
+          value={runSummary.failureRate}
           icon={Percent}
-          signal={recentFailureRate > 0 ? "warning" : "success"}
-          detail={recentRuns.length ? `Recent ${recentRuns.length}-run sample` : "No recent runs"}
+          signal={runSummary.failedRuns > 0 ? "warning" : "success"}
+          detail={runSummary.note}
           href={tracingHref(projectId, range, { status: "error" })}
         />
         <DashboardMetric
@@ -304,7 +294,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
           value={p95Duration ? formatDuration(p95Duration) : "—"}
           icon={Gauge}
           signal={p95Duration > 10000 ? "warning" : "neutral"}
-          detail={recentDurations.length ? "Recent completed runs" : "No completed runs"}
+          detail={p95Duration ? `Completed runs, last ${range}d` : "No completed runs"}
           href={tracingHref(projectId, range, { sort: "latency", dir: "desc" })}
         />
         <DashboardMetric
@@ -556,9 +546,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
             <div>
               <h3 className="font-mono text-[14px] text-black">Run Volume &amp; Failure Rate</h3>
               <p className="mt-1 text-[11px] uppercase tracking-widest text-black/55">
-                {recentRuns.length
-                  ? `Recent ${recentRuns.length}-run sample · selected ${range}-day window`
-                  : "No run summaries in the selected window"}
+                {runSummary.note}
               </p>
             </div>
             <Activity className="size-4 text-black/55" aria-hidden="true" />

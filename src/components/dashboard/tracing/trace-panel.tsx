@@ -5,7 +5,7 @@ import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData } from "./format";
 
 
 import { MessageMarkdown } from "./message-markdown";
@@ -19,6 +19,7 @@ import { spansToJsonl } from "@/lib/trace-jsonl";
 import { escapeSearch } from "./search-escape";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
+import { RunRecoveredBadge } from "../run-recovered-badge";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
@@ -270,6 +271,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {/* Scores and share links live in the database, which the public demo project is not part of. */}
         {projectId === DEMO_PROJECT_ID ? null : (
           <>
+            <RunRecoveredBadge projectId={projectId} runId={runId} />
             <ScoreRunButton projectId={projectId} traceId={runId} className={toolButton} />
             <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
           </>
@@ -450,6 +452,7 @@ function StepDetail({ span, projectId, drift, previousInput }: { span: Span; pro
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = span.spanType === "error" || Boolean(span.errorType);
   const withheld = contentNotRecorded(span.metadata);
+  const hidden = failed ? hiddenErrorReason(span) : null;
   const schemas = toolSchemaEstimate(span.input);
   const finish = finishReason(span.metadata);
   const tps = tokensPerSecond(span.outputTokens, span.latencyMs);
@@ -475,8 +478,8 @@ function StepDetail({ span, projectId, drift, previousInput }: { span: Span; pro
       </div>
       {failed ? (
         <div role="alert" className="rounded-lg border border-[#5A2A2A] bg-[#1E1314] p-3 text-sm">
-          <p className="font-medium text-[#FF8A8A]">{span.errorType || "Error"}{span.timedOut ? " · timed out" : ""}</p>
-          {span.errorMessage ? <p className="mt-1 text-[#E6C3C3]">{span.errorMessage}</p> : withheld ? <p className="mt-1 text-[#C9A0A0]">Content not recorded</p> : null}
+          <p className="font-medium text-[#FF8A8A]">{hidden ? hidden.label : span.errorType || "Error"}{span.timedOut ? " · timed out" : ""}</p>
+          {span.errorMessage ? <p className="mt-1 text-[#E6C3C3]">{span.errorMessage}</p> : hidden?.note ? <p className="mt-1 text-[#C9A0A0]">{hidden.note}</p> : null}
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
       ) : null}

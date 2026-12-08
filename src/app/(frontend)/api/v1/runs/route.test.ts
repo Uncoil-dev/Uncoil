@@ -89,6 +89,12 @@ describe("GET /api/v1/runs", () => {
     expect(filters).toMatchObject({ minCostUsd: 0.5, minLatencyMs: 2000, facets: { traceName: ["support-agent"], modelId: ["gpt-4o"] } });
   });
 
+  it("filters by release tag", async () => {
+    await get("?release=v1.4.0");
+    const [, filters] = listTraces.mock.calls[0];
+    expect(filters.facets).toEqual({ release: ["v1.4.0"] });
+  });
+
   it("leaves the new filters unset when omitted", async () => {
     await get();
     const [, filters] = listTraces.mock.calls[0];

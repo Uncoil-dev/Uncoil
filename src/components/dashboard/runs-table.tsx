@@ -5,6 +5,7 @@ import { usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { parsePageIndexParam, startedAtAfterForDays } from "@/lib/runs-url-params";
+import { runsSortTracingHref } from "@/lib/tracing-href";
 import {
   Table,
   TableBody,
@@ -29,6 +30,7 @@ import { ColumnVisibilityMenu, useColumnVisibility, type ColumnVisibilityDef } f
 import { EmptyState } from "./empty/empty-state";
 import { downloadFile, runsToCsv, parseRunStatusFilter, hasRunsNarrowingFilter, runsPageTotalLabel, type RunStatusFilter } from "./tracing/format";
 import { SampleRuns } from "./empty/samples";
+import { RecoveredBadge, recoveredTries } from "./recovered-badge";
 
 const RUNS_TABLE_COLUMNS: ColumnVisibilityDef[] = [
   { id: "status", label: "Status", required: true },
@@ -332,6 +334,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
   const hasLoadedNextPage = sortedRuns.length > (currentPageIndex + 1) * pageSize;
   const canLoadNextPage = runsPage.status === "CanLoadMore";
   const canGoNext = hasLoadedNextPage || canLoadNextPage;
+  const allRunsSortHref = runsSortTracingHref(projectId, sort, days);
   const pageTotalLabel = runsPageTotalLabel({
     counts: runCounts,
     status: statusFilter as RunStatusFilter,
@@ -428,6 +431,14 @@ export function RunsTable({ projectId }: RunsTableProps) {
           >
             Save view
           </button>
+          {allRunsSortHref && canLoadNextPage ? (
+            <span className="font-mono text-[10px] text-black/55">
+              Sorted within the {runsPage.results.length} loaded runs.{" "}
+              <Link href={allRunsSortHref} className="text-black underline underline-offset-2 hover:no-underline">
+                Sort all runs in Tracing
+              </Link>
+            </span>
+          ) : null}
         </div>
         <div className="relative w-full md:w-64">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-black/55" />
@@ -631,7 +642,10 @@ export function RunsTable({ projectId }: RunsTableProps) {
                       <input type="checkbox" checked={selectedRunIds.has(run._id)} onChange={() => setSelectedRunIds((current) => { const next = new Set(current); if (next.has(run._id)) next.delete(run._id); else next.add(run._id); return next; })} aria-label={`Select run ${run.runId}`} className="size-3.5 accent-white" />
                     </TableCell>
                     <TableCell>
-                      <StatusBadge status={run.status} />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge status={run.status} />
+                        <RecoveredBadge tries={recoveredTries(run)} />
+                      </div>
                     </TableCell>
                     <TableCell>
                       <Link 

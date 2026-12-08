@@ -59,6 +59,17 @@ describe("GET /api/v1/runs/[runId]", () => {
     expect(getSpansForRun).not.toHaveBeenCalled();
   });
 
+  it("shows the newest fix note saved for the same failure", async () => {
+    query.mockImplementation(async (_fn: unknown, args: { apiKeyHash?: string; fingerprint?: string }) => {
+      if (args.fingerprint !== undefined) return [{ id: "f1", fingerprint: args.fingerprint, note: "raise the timeout", runId: "run_0", createdAt: 1000 }];
+      return args.apiKeyHash ? { _id: "proj_A" } : null;
+    });
+    const { known_fix } = await (await get()).json();
+    expect(known_fix).toEqual({ note: "raise the timeout", runId: "run_0", createdAt: "1970-01-01T00:00:01.000Z" });
+    getRunSummary.mockResolvedValue({ ...row, errorCount: 0 });
+    expect((await (await get()).json()).known_fix).toBeNull();
+  });
+
   it("still returns the run with failure null when the spans read fails", async () => {
     getSpansForRun.mockRejectedValue(new Error("spans down"));
     const response = await get();

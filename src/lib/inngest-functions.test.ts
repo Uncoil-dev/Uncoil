@@ -5,9 +5,14 @@ import test from "node:test";
 // inngest-functions.ts imports path-aliased modules that plain Node cannot resolve,
 // so a resolve hook swaps them for stubs.
 const stubs: Record<string, string> = {
-  "convex/_generated/api": `export const api = { alerts: { create: "alerts.create" } };`,
+  "convex/_generated/api": `export const api = { alerts: { createFromServer: "alerts.createFromServer" } };`,
   "@/lib/convex": `export const getConvexClient = () => ({});`,
-  "@/lib/inngest": `export const inngest = { createFunction: (config, handler) => ({ config, handler }), send: async () => {} };`,
+  "@/lib/inngest": `export const inngest = { createFunction: (config, handler) => ({ config, handler }), send: async (event) => {
+    const sends = (globalThis.__sends ??= { sent: [], failNext: false });
+    if (sends.failNext) { sends.failNext = false; throw new Error("inngest unavailable"); }
+    sends.sent.push(event);
+  } };`,
+  "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};`,
   "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
   "@/lib/span-pipeline": `
     const calls = (globalThis.__spanWrites ??= { rows: 0, runs: 0, sessions: 0, failRunOnce: false });
@@ -34,7 +39,7 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 type Handler = (ctx: { event: { data: unknown }; step: { run: (id: string, fn: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown>;
-const { processSpan } = (await import("./inngest-functions.ts")) as unknown as { processSpan: { handler: Handler } };
+const { processSpan } = (await import("./inngest-functions.ts")) as unknown as { processSpan: { handler: Handler; config: { id: string; concurrency?: { limit: number; key: string } } } };
 const spanWrites = (globalThis as unknown as { __spanWrites: { rows: number; runs: number; sessions: number; failRunOnce: boolean } }).__spanWrites;
 const step = { run: (_id: string, fn: () => Promise<unknown>) => fn() };
 
@@ -54,6 +59,35 @@ test("retrying a span after the Convex write failed does not store the ClickHous
   assert.deepEqual({ rows: spanWrites.rows, runs: spanWrites.runs, sessions: spanWrites.sessions }, { rows: 1, runs: 1, sessions: 1 });
 });
 
+test("processSpan limits concurrent runs per project and keeps its id", () => {
+  assert.equal(processSpan.config.id, "process-span");
+  assert.deepEqual(processSpan.config.concurrency, { limit: 10, key: "event.data.projectDocId" });
+});
+
+test("a failed alert send is retried without calling the evaluation endpoint again", async () => {
+  const sends = (globalThis as unknown as { __sends: { sent: unknown[]; failNext: boolean } }).__sends ??= { sent: [], failNext: false };
+  Object.assign(sends, { sent: [], failNext: true });
+  Object.assign(process.env, { NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" });
+  const alert = { projectId: "p1", runId: "run-4", type: "evaluation_failed", message: "Score too low", triggeredAt: "2026-01-01T00:00:00.000Z" };
+  let evaluationCalls = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => { evaluationCalls++; return Response.json({ alerts: [alert], results: [] }); }) as typeof fetch;
+  const memo = new Map<string, unknown>();
+  const durableStep = { run: async (id: string, fn: () => Promise<unknown>) => {
+    if (!memo.has(id)) memo.set(id, await fn());
+    return memo.get(id);
+  } };
+  const event = { data: { spanId: "s2", runId: "run-4", projectDocId: "p1", spanType: "llm_call", persisted: true } };
+  try {
+    await assert.rejects(processSpan.handler({ event, step: durableStep }), /inngest unavailable/);
+    await processSpan.handler({ event, step: durableStep });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(evaluationCalls, 1);
+  assert.equal(sends.sent.length, 1);
+});
+
 test("the online evaluation call to Convex is bounded by a timeout", async () => {
   const env = process.env;
   const realFetch = globalThis.fetch;
@@ -67,4 +101,34 @@ test("the online evaluation call to Convex is bounded by a timeout", async () =>
     process.env = env;
   }
   assert.ok(signal, "fetch was called with an abort signal");
+});
+
+async function runEvaluation(status: number, runId: string) {
+  const env = process.env;
+  const realFetch = globalThis.fetch;
+  const realError = console.error;
+  const logged: unknown[][] = [];
+  process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "fake-secret" };
+  globalThis.fetch = (async () => new Response("{}", { status })) as typeof fetch;
+  console.error = (...args: unknown[]) => { logged.push(args); };
+  try {
+    await processSpan.handler({ event: { data: { spanId: "s5", runId, projectDocId: `p-${runId}`, spanType: "llm_call", persisted: true } }, step });
+    return { threw: false, logged };
+  } catch {
+    return { threw: true, logged };
+  } finally {
+    globalThis.fetch = realFetch;
+    console.error = realError;
+    process.env = env;
+  }
+}
+
+test("a failed online evaluation is logged with the run id and retried only when the server failed", async () => {
+  const serverError = await runEvaluation(503, "run-503");
+  assert.equal(serverError.threw, true);
+  assert.match(JSON.stringify(serverError.logged), /run-503/);
+
+  const clientError = await runEvaluation(400, "run-400");
+  assert.equal(clientError.threw, false);
+  assert.match(JSON.stringify(clientError.logged), /run-400/);
 });

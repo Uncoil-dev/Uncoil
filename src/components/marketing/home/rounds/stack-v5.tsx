@@ -24,7 +24,7 @@ import { Sprite, type ArtName } from "./stack-art";
 const VIEWS = {
   tree: { label: "Tree", src: "/images/product-screens/trace-tree-4x.webp", alt: "The step tree of an order-status run in Uncoil: the agent run, two model calls, two tool calls and the step that failed." },
   timeline: { label: "Timeline", src: "/images/product-screens/trace-timeline-4x.webp", alt: "The same run as a timeline: each step as a bar on a time axis, the failed lookup_order step taking 4 of its 5.4 seconds." },
-  graph: { label: "Graph", src: "/images/product-screens/trace-graph-4x.webp", alt: "The same run as a graph: the order-status agent with arrows to each step it called, the failed one marked in red." },
+  graph: { label: "Graph", src: "/images/product-screens/trace-graph-4x.webp", alt: "The same run as a flow: order-status calls lookup_order, which fails in red, and get_customer, then two model calls follow in order." },
 } as const;
 type View = keyof typeof VIEWS;
 /** The Tree, Timeline and Graph tabs on the picture, in half-size pixels, made clickable. */

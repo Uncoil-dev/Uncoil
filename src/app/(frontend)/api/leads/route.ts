@@ -5,6 +5,7 @@ import { sendTransactionalEmail } from "@/lib/transactional-email";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { createHash } from "node:crypto";
 import { leadInputError } from "@/lib/lead-input";
+import { getClientIp } from "@/lib/client-ip";
 
 const clean = (value: unknown) => typeof value === "string" ? value.trim() : "";
 // 303 sends the browser back with GET; the default 307 would replay the form POST against the page.
@@ -29,7 +30,7 @@ export async function POST(request: NextRequest) {
   const sourcePath = clean(body.sourcePath) || "/contact";
   const dedupeKey = createHash("sha256").update(`${email}|${sourcePath}|${message}`).digest("hex").slice(0, 32);
   try {
-    const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    const ip = getClientIp(request.headers);
     let rate = { allowed: true };
     try { rate = await consumeRateLimit(`uncoil:lead:${ip}`, 1, 5, 600); } catch { /* Redis is optional for local development. */ }
     if (!rate.allowed) return NextResponse.json({ error: "Please try again later" }, { status: 429 });

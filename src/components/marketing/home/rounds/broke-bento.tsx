@@ -11,32 +11,24 @@ import { Corners, DASHES } from "./broke-simple";
 // "Where it broke" as a grid of cards on the dark panel, each with a small live piece of the
 // product for the example run: the marked failure, Ask AI, the run in numbers, what comes back,
 // and the walk from the failed step back to its cause. Each card plays when it comes into view
-// again every few seconds while on screen, and on hover.
+// once, and then holds still so it can be read.
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** True once the card is in view; flips off and on again on hover so the piece replays. */
+/** True once the card is in view. Each piece plays once, then holds still so it can be read. */
 function usePlay() {
   const ref = useRef<HTMLDivElement>(null);
   const seen = useInView(ref, { once: true, amount: 0.5 });
-  const near = useInView(ref, { amount: 0.2 });
   const calm = useCalm();
-  const [round, setRound] = useState(0);
-  // Each card plays its piece on a loop while it is on screen.
-  useEffect(() => {
-    if (!near || calm) return;
-    const t = setInterval(() => setRound((r) => r + 1), 7000);
-    return () => clearInterval(t);
-  }, [near, calm]);
-  return { ref, play: seen || calm, round, replay: () => setRound((r) => r + 1), calm };
+  return { ref, play: seen || calm, calm };
 }
 
 function Card({ title, text, children, className = "" }: { title: string; text: string; children: (p: { play: boolean; calm: boolean }) => ReactNode; className?: string }) {
-  const { ref, play, round, replay, calm } = usePlay();
+  const { ref, play, calm } = usePlay();
   return (
-    <div ref={ref} onMouseEnter={replay} className={`group relative flex flex-col border border-[#eceae3]/12 bg-[#111110] p-5 transition-colors duration-300 hover:border-[#eceae3]/30 ${className}`}>
-      <div key={round} className="flex min-h-[112px] flex-1 items-center justify-center" aria-hidden="true">
+    <div ref={ref} className={`group relative flex flex-col border border-[#eceae3]/12 bg-[#111110] p-5 transition-colors duration-300 hover:border-[#eceae3]/30 ${className}`}>
+      <div className="flex min-h-[112px] flex-1 items-center justify-center" aria-hidden="true">
         {children({ play, calm })}
       </div>
       <h3 className="mt-4 text-lg font-medium text-[#eceae3]">{title}</h3>

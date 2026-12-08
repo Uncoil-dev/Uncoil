@@ -67,18 +67,13 @@ async function upsertRunSummary(
     environment?: string;
     release?: string;
     spanId?: string;
-    latencyMs?: number;
   },
 ) {
   const sessionId = args.sessionId?.trim() || undefined;
   const isFailed = args.spanType === "error";
   const isCompleted = args.spanType === "run_end";
   const status = isFailed ? "failed" : isCompleted ? "completed" : "running";
-  // createdAt is when a step started, so a terminal span ends after its latency. The root that closes a
-  // run starts first and ends last, so comparing end times lets it outrank the errors recorded inside it.
-  const latencyMs = Number.isFinite(args.latencyMs) && (args.latencyMs ?? 0) > 0 ? args.latencyMs! : 0;
-  const endsAt = latencyMs ? new Date(Date.parse(args.createdAt) + latencyMs).toISOString() : args.createdAt;
-  const finishedAt = isFailed || isCompleted ? endsAt : undefined;
+  const finishedAt = isFailed || isCompleted ? args.createdAt : undefined;
 
   const existing = await ctx.db
     .query("agentRuns")
@@ -166,7 +161,6 @@ export const upsertRunFromSpan = mutation({
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
     spanId: v.optional(v.string()),
-    latencyMs: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     return await upsertRunSummary(ctx, args);

@@ -10,7 +10,7 @@ import { checkoutPageHref, initialCheckoutProjectId, type BillingInterval, type 
 import { CheckoutShell, ReceiptScene, TrustRow } from "@/components/checkout/checkout-shell";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { projectCreateError } from "@/lib/project-errors";
-import { formatPrice, monthlyPrice, planById } from "@/lib/pricing-plans";
+import { formatPrice, monthlyPrice, planById, projectsLabel } from "@/lib/pricing-plans";
 
 function isPaidPlan(value: string | null): value is PaidPlan {
   return value === "pro" || value === "team";
@@ -103,7 +103,7 @@ function PricingCheckout() {
     <ReceiptScene
       label={`Your order · ${planInfo.name}`}
       heading={planInfo.name}
-      rows={[{ text: `${planInfo.spans} spans / month` }, { text: `${planInfo.retention} retention` }, { text: `${planInfo.members} members · ${planInfo.projects} projects` }, ...planInfo.features.slice(0, 2).map((text) => ({ text }))]}
+      rows={[{ text: `${planInfo.spans} spans / month` }, { text: `${planInfo.retention} retention` }, { text: `${planInfo.members} members · ${projectsLabel(planInfo)}` }, ...planInfo.features.slice(0, 2).map((text) => ({ text }))]}
       totalLabel={interval === "annual" ? "Per year" : "Per month"}
       total={formatPrice(interval === "annual" ? price * 12 : price)}
       caption={`Receipt preview for the ${planInfo.name} plan, ${interval}.`}

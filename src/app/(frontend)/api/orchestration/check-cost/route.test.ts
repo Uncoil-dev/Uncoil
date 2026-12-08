@@ -90,6 +90,14 @@ describe("per-user daily cap", () => {
     expect(await (await post(JSON.stringify({ runId: "r3", incrementUsd: 0.5, endUserId: "bob" }))).json()).toEqual({ allowed: true });
   });
 
+  it("does not add a capped user's refused call to the project's daily counter", async () => {
+    const counters = useCounters({ enforcementMode: "enforce", maxCostPerDay: 10, maxCostPerUserPerDay: 1 });
+    await post(JSON.stringify({ runId: "r1", incrementUsd: 0.8, endUserId: "alice" }));
+    const refused = await post(JSON.stringify({ runId: "r2", incrementUsd: 0.5, endUserId: "alice" }));
+    expect((await refused.json()).reason).toBe("maxCostPerUserPerDay");
+    expect(counters.get(`day:${new Date().toISOString().slice(0, 10)}`)).toBe(0.8);
+  });
+
   it("counts each user under their own day key", async () => {
     const counters = useCounters({ enforcementMode: "enforce", maxCostPerUserPerDay: 5 });
     await post(JSON.stringify({ runId: "r1", incrementUsd: 1, endUserId: "alice" }));

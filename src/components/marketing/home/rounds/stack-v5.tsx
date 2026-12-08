@@ -197,16 +197,16 @@ export function StackV5() {
         className="absolute right-0 top-0 hidden h-12 bg-[#090909] md:h-16 lg:block"
         style={{ left: "calc((100% - min(1280px, 100% - 80px)) / 2 + (min(1280px, 100% - 80px) - 48px) / 3 + 48px)" }}
       />
-      {/* Where the cost section's dark side runs into this block, one pixel band crosses the join:
-          thickest on the join itself, thinning up into the cost section and down through the
-          connector into the block, so neither edge of the band is a flat line. Clipped to the dark
-          shape (the cost section's dark side, the connector, then the block below it). */}
+      {/* Where the cost section's dark side runs into this block, one pixel band crosses the join.
+          Its upper half is the cost section's own bottom fade, drawn behind that section's picture;
+          this is the lower half, thinning down through the connector into the block. Clipped to the
+          dark shape (the connector, then the block below it). */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 -top-[132px] z-10 hidden h-[264px] overflow-hidden lg:block"
-        style={{ clipPath: `polygon(${JOIN} 0, 100% 0, 100% 100%, max(40px, (100% - 1360px) / 2) 100%, max(40px, (100% - 1360px) / 2) 196px, ${JOIN} 196px)` }}
+        className="pointer-events-none absolute inset-x-0 top-0 z-10 hidden h-[132px] overflow-hidden lg:block"
+        style={{ clipPath: `polygon(${JOIN} 0, 100% 0, 100% 100%, max(40px, (100% - 1360px) / 2) 100%, max(40px, (100% - 1360px) / 2) 64px, ${JOIN} 64px)` }}
       >
-        <Band at="mid" seed={7} rows={22} />
+        <Band at="top" seed={7} rows={11} />
       </span>
       <div className="relative mx-auto flow-root w-full max-w-[1360px] bg-[#090909] px-5 pt-10 text-[#eceae3] md:px-16 md:pt-14">
         <span aria-hidden="true" className="absolute inset-y-0 left-full hidden w-[50vw] bg-[#090909] lg:block" />

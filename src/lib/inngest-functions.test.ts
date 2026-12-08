@@ -23,7 +23,6 @@ const stubs: Record<string, string> = {
       return { created: true };
     };
     export const recordSessionSummary = async () => { calls.sessions++; };`,
-  "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};`,
   "@/lib/regions": `export const getUncoilRegion = () => ({ origin: "https://www.uncoil.dev" });`,
   "@/lib/retention-job": `export const runRetention = async () => ({});`,
   "@/lib/transactional-email": `export const sendTransactionalEmail = async () => {};`,

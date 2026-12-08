@@ -115,7 +115,7 @@ function Icon({ icon }: { icon: readonly string[] }) {
 export function ProofStrip() {
   return (
     <section
-      className="px-5 py-16 md:px-10 md:py-24"
+      className="px-5 py-10 md:px-10 md:py-14"
       aria-label="Uncoil in four facts"
     >
       <div

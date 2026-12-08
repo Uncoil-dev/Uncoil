@@ -64,8 +64,8 @@ function PlanCard({ plan, on }: { plan: Plan; on: boolean }) {
   const sub = ink ? "text-[#eceae3]/60" : "text-black/55";
   return (
     <li
-      className={`relative flex flex-col border-2 border-[#090909] p-6 md:p-7 ${
-        ink ? "bg-[#090909] text-[#eceae3] shadow-[10px_10px_0_0_#f4d44d] lg:-mt-6 lg:pb-10" : "bg-[#eceae3] text-[#090909]"
+      className={`relative flex flex-col border-2 border-[#090909] p-5 md:p-6 ${
+        ink ? "bg-[#090909] text-[#eceae3] shadow-[10px_10px_0_0_#f4d44d] lg:-mt-4 lg:pb-8" : "bg-[#eceae3] text-[#090909]"
       }`}
     >
       {ink && <span className={`absolute -top-[2px] right-6 -translate-y-1/2 bg-[#f4d44d] px-2 py-1 text-[#090909] ${LABEL}`}>Recommended</span>}
@@ -73,30 +73,30 @@ function PlanCard({ plan, on }: { plan: Plan; on: boolean }) {
         <span>{plan.name}</span>
         <span className={sub}>{plan.members === "1" ? "1 person" : `Up to ${plan.members} people`}</span>
       </p>
-      <p className="mt-5 flex items-end gap-2 font-pixel leading-[0.8] tracking-[-0.08em]">
-        <span className="text-[clamp(4rem,7vw,6rem)]">${plan.monthly}</span>
+      <p className="mt-4 flex items-end gap-2 font-pixel leading-[0.8] tracking-[-0.08em]">
+        <span className="text-[clamp(3.25rem,5vw,4.5rem)]">${plan.monthly}</span>
         <span className={`pb-2 font-mono text-xs tracking-normal ${sub}`}>/ month</span>
       </p>
-      <p className={`mt-4 text-base leading-7 ${ink ? "text-[#eceae3]/85" : "text-black/75"}`}>{plan.line}</p>
+      <p className={`mt-3 text-base leading-7 ${ink ? "text-[#eceae3]/85" : "text-black/75"}`}>{plan.line}</p>
 
-      <div className={`mt-6 border-t-2 pt-5 ${ink ? "border-[#eceae3]/25" : "border-[#090909]"}`}>
+      <div className={`mt-5 border-t-2 pt-4 ${ink ? "border-[#eceae3]/25" : "border-[#090909]"}`}>
         <p className={`flex items-baseline justify-between ${LABEL}`}>
           <span>Spans a month</span>
           <span className="font-pixel text-2xl normal-case tracking-[-0.05em]">{plan.spans}</span>
         </p>
-        <div className="mt-3">
+        <div className="mt-2">
           <SpanMeter plan={plan} ink={ink} on={on} />
         </div>
-        <p className={`mt-5 flex items-baseline justify-between ${LABEL}`}>
+        <p className={`mt-4 flex items-baseline justify-between ${LABEL}`}>
           <span>History kept</span>
           <span className="font-pixel text-2xl normal-case tracking-[-0.05em]">{plan.retention}</span>
         </p>
-        <div className="mt-3">
+        <div className="mt-2">
           <DayStrip plan={plan} ink={ink} on={on} />
         </div>
       </div>
 
-      <ul className={`mt-6 space-y-2 border-t pt-5 text-[15px] leading-6 ${ink ? "border-[#eceae3]/20" : "border-[#090909]/20"}`}>
+      <ul className={`mt-5 space-y-1.5 border-t pt-4 text-[15px] leading-6 ${ink ? "border-[#eceae3]/20" : "border-[#090909]/20"}`}>
         {plan.features.map((f) => (
           <li key={f} className="flex gap-3">
             <Tick ink={ink} />
@@ -109,7 +109,7 @@ function PlanCard({ plan, on }: { plan: Plan; on: boolean }) {
         </li>
       </ul>
 
-      <div className="mt-auto pt-8">
+      <div className="mt-auto pt-6">
         <Link
           href={appHref(planPath(plan.id))}
           aria-label={`${planAction(plan)}: $${plan.monthly} a month, ${plan.spans} spans, ${plan.retention} kept`}
@@ -150,7 +150,7 @@ export function Price() {
             <PlanCard key={plan.id} plan={plan} on={on} />
           ))}
         </ul>
-        <div className={`mt-10 flex flex-wrap items-center justify-between gap-x-8 gap-y-4 border-t-2 border-[#090909] pt-5 ${LABEL}`}>
+        <div className={`mt-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-4 border-t-2 border-[#090909] pt-5 ${LABEL}`}>
           <p className="text-black/60">Pay yearly and save {Math.round(ANNUAL_DISCOUNT * 100)}% · Cancel anytime</p>
           <Link href="/pricing" className="inline-flex min-h-11 items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]">
             Compare every plan, and Enterprise <ArrowRight className="size-3.5" aria-hidden="true" />

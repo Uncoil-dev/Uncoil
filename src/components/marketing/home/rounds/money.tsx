@@ -68,14 +68,14 @@ export function Money() {
   }, [calm, held]);
 
   return (
-    <section id="money" className="scroll-mt-16 px-5 py-24 text-[#090909] md:px-10 md:py-32" aria-labelledby="money-title">
+    <section id="money" className="scroll-mt-16 px-5 py-12 text-[#090909] md:px-10 md:py-16" aria-labelledby="money-title">
       <div className="mx-auto w-full max-w-[1280px]">
         <h2 id="money-title" className="max-w-[18ch] font-pixel text-[clamp(2.75rem,5.6vw,5.75rem)] leading-[0.9] tracking-[-0.07em] text-balance">
           Know what it costs.
           <span className="mt-2 block text-black/40">Stop what loops.</span>
         </h2>
 
-        <div className="mt-14 grid gap-10 md:mt-20 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>
+        <div className="mt-8 grid gap-10 md:mt-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>
           <ul className="grid content-start gap-2">
             {QUESTIONS.map((x, i) => (
               <li key={x.tag}>

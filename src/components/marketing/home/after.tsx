@@ -86,7 +86,7 @@ function Tick() {
 /** Who the product is for, right under the price strip: a buyer reads the price and the fit together. */
 export function ForYou() {
   return (
-    <section id="fit" className="scroll-mt-16 px-5 pb-24 pt-4 text-[#090909] md:px-10 md:pb-32 md:pt-6" aria-labelledby="mix-fit-title">
+    <section id="fit" className="scroll-mt-16 px-5 pb-14 pt-2 text-[#090909] md:px-10 md:pb-20 md:pt-4" aria-labelledby="mix-fit-title">
       <div className={WRAP}>
         <div className="border-2 border-[#090909] bg-[#090909] p-6 text-[#eceae3] md:p-8">
           <h2 id="mix-fit-title" className={H3}>For you if</h2>

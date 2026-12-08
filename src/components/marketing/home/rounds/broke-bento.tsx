@@ -36,7 +36,7 @@ function Card({ title, text, children, className = "" }: { title: string; text: 
   const { ref, play, round, replay, calm } = usePlay();
   return (
     <div ref={ref} onMouseEnter={replay} className={`group relative flex flex-col border border-[#eceae3]/12 bg-[#111110] p-6 transition-colors duration-300 hover:border-[#eceae3]/30 ${className}`}>
-      <div key={round} className="flex min-h-[170px] flex-1 items-center justify-center" aria-hidden="true">
+      <div key={round} className="flex min-h-[140px] flex-1 items-center justify-center" aria-hidden="true">
         {children({ play, calm })}
       </div>
       <h3 className="mt-6 text-lg font-medium text-[#eceae3]">{title}</h3>
@@ -216,8 +216,8 @@ function Walk({ play }: { play: boolean }) {
 export function BrokeBento() {
   const c = useCase();
   return (
-    <section id="break" aria-labelledby="ed-break-title" className="scroll-mt-16 px-5 py-24 md:px-10 md:py-32">
-      <div className="relative mx-auto w-full max-w-[1280px] bg-[#090909] px-5 py-14 text-[#eceae3] md:px-12 md:py-20">
+    <section id="break" aria-labelledby="ed-break-title" className="scroll-mt-16 px-5 py-12 md:px-10 md:py-16">
+      <div className="relative mx-auto w-full max-w-[1280px] bg-[#090909] px-5 py-14 text-[#eceae3] md:px-12 md:py-14">
         <span aria-hidden="true" className="absolute inset-0" style={DASHES} />
         <Corners />
         <h2 id="ed-break-title" className="relative font-pixel text-[clamp(2.4rem,4.6vw,4.5rem)] leading-[0.9] tracking-[-0.06em] text-balance">
@@ -240,7 +240,7 @@ export function BrokeBento() {
             {({ play }) => <Walk play={play} />}
           </Card>
         </div>
-        <div className="relative mt-12 flex flex-col items-center text-center">
+        <div className="relative mt-8 flex flex-col items-center text-center">
           <p className="max-w-[52ch] text-[17px] leading-7 text-[#eceae3]/70">The error shows up at the end, but the cause is often earlier. Uncoil marks the first step that failed and tells you what went wrong.</p>
           <Link href="/demo/project/tracing" className="mt-6 inline-flex min-h-12 items-center gap-2 bg-[#f4d44d] px-6 text-[15px] text-[#090909] shadow-[5px_5px_0_0_#eceae3] transition-transform duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3]">
             Open a failed run <ArrowRight aria-hidden="true" className="size-4" />

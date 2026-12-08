@@ -80,8 +80,8 @@ export function Security() {
   }, [calm]);
 
   return (
-    <section className="px-5 pb-40 pt-24 md:px-10 md:pb-52 md:pt-32" aria-labelledby="security-title">
-      <div className="relative mx-auto flow-root w-full max-w-[1360px] bg-[#090909] px-6 pt-16 text-[#eceae3] md:px-16 md:pt-24">
+    <section className="px-5 pb-36 pt-12 md:px-10 md:pb-44 md:pt-16" aria-labelledby="security-title">
+      <div className="relative mx-auto flow-root w-full max-w-[1360px] bg-[#090909] px-6 pt-10 text-[#eceae3] md:px-16 md:pt-14">
         <span aria-hidden="true" className="absolute inset-0" style={MESH} />
         <Corners />
         <div className="relative grid items-end gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
@@ -105,7 +105,7 @@ export function Security() {
           </div>
         </div>
 
-        <ul className="relative mt-16 grid gap-x-16 gap-y-9 border-t border-[#eceae3]/15 pt-12 md:mt-20 md:grid-cols-2">
+        <ul className="relative mt-10 grid gap-x-16 gap-y-9 border-t border-[#eceae3]/15 pt-8 md:mt-12 md:grid-cols-2">
           {FACTS.map((f) => (
             <li key={f.title} className="grid grid-cols-[1.75rem_1fr] gap-x-4">
               <Icon icon={f.icon} />
@@ -122,7 +122,7 @@ export function Security() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: "-80px" }}
           transition={{ duration: 0.7, ease: EASE }}
-          className="relative -mb-24 mt-16 grid bg-[#eceae3] text-[#090909] shadow-[10px_10px_0_0_#f4d44d] md:-mb-28 md:mt-20 md:grid-cols-2"
+          className="relative -mb-24 mt-10 grid bg-[#eceae3] text-[#090909] shadow-[10px_10px_0_0_#f4d44d] md:-mb-28 md:mt-12 md:grid-cols-2"
         >
           <div className="p-6 md:p-8">
             <p className="text-[15px] font-medium">What your agent sent</p>

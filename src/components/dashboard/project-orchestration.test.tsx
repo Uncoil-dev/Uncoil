@@ -6,7 +6,11 @@ const loaded = vi.hoisted(() => ({ ran: false }));
 const project = {
   name: "Support agent",
   planTier: "pro",
-  runtimePolicy: { enforcementMode: "enforce", fallbackChain: ["gpt-4o", "claude-sonnet"] },
+  runtimePolicy: {
+    enforcementMode: "enforce",
+    fallbackChain: ["gpt-4o", "claude-sonnet"],
+    maxCostPerUserPerDay: 2.5,
+  },
 };
 
 vi.mock("convex/react", () => ({
@@ -28,7 +32,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-import { ProjectOrchestration } from "./project-orchestration";
+import { ProjectOrchestration, validatePolicy } from "./project-orchestration";
 
 describe("ProjectOrchestration form", () => {
   beforeEach(() => {
@@ -51,5 +55,38 @@ describe("ProjectOrchestration form", () => {
     expect(html).toContain('aria-label="Move gpt-4o up"');
     expect(html).toContain('aria-label="Move claude-sonnet down"');
     expect(html).toContain('aria-label="Remove gpt-4o from the fallback chain"');
+  });
+
+  it("loads the saved per-user daily cap into its field", () => {
+    const html = renderToStaticMarkup(<ProjectOrchestration projectId="p1" />);
+    const input = html.match(/<input\b[^>]*id="policy-max-cost-user-day"[^>]*>/)?.[0];
+    expect(input).toContain('value="2.5"');
+    expect(html).toContain("Needs endUserId set in the SDK.");
+  });
+});
+
+describe("validatePolicy", () => {
+  const base = {
+    enforcementMode: "enforce" as const,
+    maxCostPerRun: "",
+    maxCostPerDay: "",
+    maxCostPerUserPerDay: "",
+    fallbackChain: [],
+    retryPolicy: { maxAttempts: 3, backoffMs: 1000, backoffMultiplier: 2, retryableErrors: ["timeout"] },
+    latencyBudgetMs: "",
+  };
+
+  it("saves the per-user daily cap as a number and leaves it unset when empty", () => {
+    const set = validatePolicy({ ...base, maxCostPerUserPerDay: "1.25" });
+    expect(set.ok && set.value.maxCostPerUserPerDay).toBe(1.25);
+    const empty = validatePolicy(base);
+    expect(empty.ok && empty.value.maxCostPerUserPerDay).toBeUndefined();
+  });
+
+  it("rejects a per-user daily cap that is not positive", () => {
+    expect(validatePolicy({ ...base, maxCostPerUserPerDay: "-1" })).toEqual({
+      ok: false,
+      error: "Max cost per user per day must be a positive number",
+    });
   });
 });

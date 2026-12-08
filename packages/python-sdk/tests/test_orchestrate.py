@@ -53,6 +53,7 @@ class TestRuntimePolicy:
             retryable_errors=["rate_limit"],
             max_cost_per_run=0.1,
             max_cost_per_day=5.0,
+            max_cost_per_user_per_day=2.0,
             latency_budget_ms=10000,
         )
         d = p.to_dict()
@@ -64,6 +65,7 @@ class TestRuntimePolicy:
         assert d["retryPolicy"]["retryableErrors"] == ["rate_limit"]
         assert d["maxCostPerRun"] == 0.1
         assert d["maxCostPerDay"] == 5.0
+        assert d["maxCostPerUserPerDay"] == 2.0
         assert d["latencyBudgetMs"] == 10000
 
     def test_to_dict_strips_non_serializable(self):
@@ -390,6 +392,7 @@ class TestUncoilClient:
         [
             ("maxCostPerRun", {"max_cost_per_run": 0.5}, False, "Cost ceiling reached: $0.6000 >= $0.5"),
             ("maxCostPerDay", {"max_cost_per_day": 0.5}, True, "Daily cost ceiling reached: $0.6000 >= $0.5"),
+            ("maxCostPerUserPerDay", {"max_cost_per_user_per_day": 0.5}, True, "Per-user daily cost ceiling reached: $0.6000 >= $0.5"),
         ],
     )
     @patch(MOCK_TARGET)
@@ -408,7 +411,7 @@ class TestUncoilClient:
             return blocked
 
         mock_http.side_effect = side_effect
-        client = UncoilClient(api_key="test-key")
+        client = UncoilClient(api_key="test-key", end_user_id="alice")
         policy = RuntimePolicy(enforcement_mode="enforce", **policy_kwargs)
         with pytest.raises(CostCeilingExceeded) as exc_info:
             client.orchestrate(
@@ -421,6 +424,53 @@ class TestUncoilClient:
         assert exc_info.value.current_cost == 0.6
         assert exc_info.value.daily is daily
         assert str(exc_info.value) == message
+
+    @patch(MOCK_TARGET)
+    def test_orchestrate_sends_end_user_to_the_cost_check(self, mock_http):
+        bodies = []
+
+        def side_effect(url, *args, **kwargs):
+            if not url.endswith("/check-cost"):
+                return MagicMock(status_code=202)
+            bodies.append(kwargs["json"])
+            ok = MagicMock(status_code=200)
+            ok.json.return_value = {"allowed": True}
+            return ok
+
+        mock_http.side_effect = side_effect
+        client = UncoilClient(api_key="test-key", end_user_id="alice")
+        policy = RuntimePolicy(enforcement_mode="enforce", max_cost_per_user_per_day=1.0)
+        client.orchestrate(policy=policy, call=lambda m, t: "ok", model="gpt-4o", calculate_cost=lambda r, m: 0.2)
+        client.orchestrate(policy=policy, call=lambda m, t: "ok", model="gpt-4o", end_user_id="bob")
+        assert [b["endUserId"] for b in bodies] == ["alice", "alice", "bob"]
+        assert bodies[1]["incrementUsd"] == 0.2
+
+    @patch(MOCK_TARGET)
+    def test_orchestrate_user_cap_stop_is_recorded_as_user_cap(self, mock_http):
+        def side_effect(url, *args, **kwargs):
+            if not url.endswith("/check-cost"):
+                return MagicMock(status_code=202)
+            blocked = MagicMock(status_code=200)
+            blocked.json.return_value = {"allowed": False, "reason": "maxCostPerUserPerDay", "currentCost": 1.2, "ceiling": 1}
+            return blocked
+
+        mock_http.side_effect = side_effect
+        client = UncoilClient(api_key="test-key", end_user_id="alice")
+        spans = []
+        client.ingest = lambda **span: spans.append(span)
+        policy = RuntimePolicy(enforcement_mode="enforce", max_cost_per_user_per_day=1.0)
+        with pytest.raises(CostCeilingExceeded):
+            client.orchestrate(policy=policy, call=lambda m, t: "ok", model="gpt-4o")
+        assert spans[0]["metadata"]["orchestrationReason"] == "user_cap"
+        assert json.loads(spans[0]["output"]) == {"blocked": True, "reason": "user_cap"}
+
+    @patch(MOCK_TARGET)
+    def test_orchestrate_skips_user_cap_without_an_end_user(self, mock_http):
+        mock_http.return_value = MagicMock(status_code=202)
+        client = UncoilClient(api_key="test-key")
+        policy = RuntimePolicy(enforcement_mode="enforce", max_cost_per_user_per_day=1.0)
+        assert client.orchestrate(policy=policy, call=lambda m, t: "ok", model="gpt-4o") == "ok"
+        assert not [c for c in mock_http.call_args_list if c.args[0].endswith("/check-cost")]
 
     @patch(MOCK_TARGET)
     def test_orchestrate_success_resets_failopen_flag(self, mock_http):

@@ -7,6 +7,7 @@ import { monthKey, shouldWarnAboutUsage, usageLevel } from "../src/lib/plan-limi
 import { trialLine } from "../src/lib/checkout-trial";
 import { planById } from "../src/lib/pricing-plans";
 import { siteBase } from "./alertMessages";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
 const RUN_SCAN_LIMIT = 20_000;
 
@@ -23,15 +24,16 @@ export const pageToCheck = internalQuery({
     const page = await ctx.db.query("projects").paginate({ numItems: 50, cursor });
     const due: Due[] = [];
     for (const project of page.page) {
+      const tier = projectPlanTier(project, Date.now());
       const ownerId = project.ownerId ?? project.clerkUserId;
-      if (!ownerId || (project.planTier ?? "free") !== "free" || project.usagePausedMonth === month) continue;
+      if (!ownerId || tier !== "free" || project.usagePausedMonth === month) continue;
       const runs = await ctx.db
         .query("agentRuns")
         .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id).gte("createdAt", monthStart))
         .take(RUN_SCAN_LIMIT);
       const spans = runs.reduce((sum, run) => sum + run.spanCount, 0);
-      if (usageLevel(spans, project.planTier) === "blocked") due.push({ projectId: project._id, name: project.name, ownerId, spans, kind: "paused" });
-      else if (shouldWarnAboutUsage(spans, project.planTier, project.usageWarnedMonth, month)) due.push({ projectId: project._id, name: project.name, ownerId, spans, kind: "warn" });
+      if (usageLevel(spans, tier) === "blocked") due.push({ projectId: project._id, name: project.name, ownerId, spans, kind: "paused" });
+      else if (shouldWarnAboutUsage(spans, tier, project.usageWarnedMonth, month)) due.push({ projectId: project._id, name: project.name, ownerId, spans, kind: "warn" });
     }
     return { due, month, continueCursor: page.isDone ? null : page.continueCursor };
   },

@@ -5,17 +5,13 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
+import { requireServer } from "./serverAuth";
 import { MAX_RUNS_SCANNED } from "./budgets";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
 import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
-const runStatusValidator = v.union(
-  v.literal("running"),
-  v.literal("completed"),
-  v.literal("failed"),
-  v.literal("cancelled"),
-);
 const MAX_COUNTABLE_RUNS = 1000;
 /** How many recent span ids a run remembers to recognise a span that is delivered again. */
 export const RECENT_SPAN_ID_LIMIT = 100;
@@ -77,6 +73,7 @@ async function upsertRunSummary(
     environment?: string;
     release?: string;
     spanId?: string;
+    guardStop?: string;
     latencyMs?: number;
   },
 ) {
@@ -121,6 +118,7 @@ async function upsertRunSummary(
       environment: args.environment,
       release: args.release,
       recentSpanIds,
+      guardStop: args.guardStop,
       errorCount: isFailed ? 1 : undefined,
     });
     if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
@@ -163,6 +161,7 @@ async function upsertRunSummary(
     release: existing.release ?? args.release,
     updatedAt: isLater ? args.createdAt : existing.updatedAt,
     recentSpanIds,
+    guardStop: existing.guardStop ?? args.guardStop,
   });
 
   return { id: existing._id, created: false };
@@ -170,6 +169,7 @@ async function upsertRunSummary(
 
 export const upsertRunFromSpan = mutation({
   args: {
+    serverSecret: v.string(),
     runId: v.string(),
     projectId: v.id("projects"),
     costUsd: v.number(),
@@ -180,62 +180,12 @@ export const upsertRunFromSpan = mutation({
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
     spanId: v.optional(v.string()),
+    guardStop: v.optional(v.string()),
     latencyMs: v.optional(v.number()),
   },
-  handler: async (ctx, args) => {
+  handler: async (ctx, { serverSecret, ...args }) => {
+    requireServer(serverSecret);
     return await upsertRunSummary(ctx, args);
-  },
-});
-
-export const upsertRun = mutation({
-  args: {
-    runId: v.string(),
-    projectId: v.id("projects"),
-    costUsd: v.number(),
-    startedAt: v.string(),
-    lastSpanAt: v.string(),
-    status: runStatusValidator,
-    finishedAt: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    return await upsertRunSummary(ctx, {
-      runId: args.runId,
-      projectId: args.projectId,
-      costUsd: args.costUsd,
-      spanType:
-        args.status === "failed"
-          ? "error"
-          : args.status === "completed"
-            ? "run_end"
-            : "custom",
-      createdAt: args.lastSpanAt,
-    });
-  },
-});
-
-export const upsert = mutation({
-  args: {
-    runId: v.string(),
-    projectId: v.id("projects"),
-    costUsd: v.number(),
-    startedAt: v.string(),
-    lastSpanAt: v.optional(v.string()),
-    status: v.optional(v.string()),
-    finishedAt: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    return await upsertRunSummary(ctx, {
-      runId: args.runId,
-      projectId: args.projectId,
-      costUsd: args.costUsd,
-      spanType:
-        args.status === "failed"
-          ? "error"
-          : args.status === "completed"
-            ? "run_end"
-            : "custom",
-      createdAt: args.lastSpanAt ?? args.startedAt,
-    });
   },
 });
 
@@ -341,7 +291,7 @@ export const getRunsPageByProject = query({
     }
 
     // Runs past the plan's history window stay hidden even before the daily purge removes them.
-    const days = effectiveRetentionDays(project.planTier, project.retentionDays);
+    const days = effectiveRetentionDays(projectPlanTier(project, Date.now()), project.retentionDays);
     const now = Date.now();
     const withinWindow = <T extends { page: { createdAt?: string; startedAt: string }[] }>(result: T): T => ({
       ...result,
@@ -630,7 +580,7 @@ export const endUserCostsByApiKey = query({
   handler: async (ctx, { apiKeyHash, from, to }) => {
     const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
     if (!project || project.apiKeyStatus !== "active") return null;
-    const days = effectiveRetentionDays(project.planTier, project.retentionDays);
+    const days = effectiveRetentionDays(projectPlanTier(project, Date.now()), project.retentionDays);
     const fromMs = Date.parse(from);
     const keptFromMs = days === null ? fromMs : Math.max(fromMs, Date.now() - days * 24 * 60 * 60_000);
     if (keptFromMs >= Date.parse(to)) return { users: [], truncated: false };

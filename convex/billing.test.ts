@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
-import { api } from "./_generated/api";
+import { api, components, internal } from "./_generated/api";
+import authSchema from "./betterAuth/schema";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
 
@@ -13,6 +14,18 @@ test("getMonthlyUsage only reports a trial for projects that never subscribed", 
   const owner = t.withIdentity({ subject: "owner", orgId: "org" });
   expect((await owner.query(api.billing.getMonthlyUsage, { projectId: fresh }))?.trialAvailable).toBe(true);
   expect((await owner.query(api.billing.getMonthlyUsage, { projectId: cancelled }))?.trialAvailable).toBe(false);
+});
+
+test("getMonthlyUsage and getProject report the free plan once the past-due grace period is over", async () => {
+  const t = convexTest(schema, modules);
+  const day = 24 * 60 * 60 * 1000;
+  const mk = (pastDueSince: number) =>
+    t.run((ctx) => ctx.db.insert("projects", { name: "Late", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro", stripeSubscriptionStatus: "past_due", pastDueSince }));
+  const inGrace = await mk(Date.now() - 2 * day);
+  const expired = await mk(Date.now() - 8 * day);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  expect((await owner.query(api.billing.getMonthlyUsage, { projectId: inGrace }))?.planTier).toBe("pro");
+  expect((await owner.query(api.billing.getMonthlyUsage, { projectId: expired }))?.planTier).toBe("free");
 });
 
 test("syncSubscription keeps the paid plan when the checkout event arrives after the subscription event", async () => {
@@ -41,6 +54,73 @@ test("syncSubscription keeps the paid plan when the checkout event arrives after
   expect(project?.stripeSubscriptionStatus).toBe("trialing");
   expect(project?.stripePriceId).toBe("price_pro");
   expect(project?.subscriptionCurrentPeriodEnd).toBe(1_800_000_000);
+});
+
+test("syncSubscription starts the past-due clock once and clears it after payment recovers", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Late", clerkOrgId: "org", clerkUserId: "owner" }));
+  const sync = (status: string) =>
+    t.mutation(api.billing.syncSubscription, { syncSecret: "sync-secret-for-tests", projectId, stripeCustomerId: "cus_2", stripeSubscriptionId: "sub_2", status, planTier: "pro" });
+  await sync("past_due");
+  const first = (await t.run((ctx) => ctx.db.get(projectId)))?.pastDueSince;
+  expect(first).toBeTypeOf("number");
+  await sync("past_due");
+  expect((await t.run((ctx) => ctx.db.get(projectId)))?.pastDueSince).toBe(first);
+  await sync("active");
+  expect((await t.run((ctx) => ctx.db.get(projectId)))?.pastDueSince).toBeUndefined();
+});
+
+test("memberLimitForOrg uses the best plan among the workspace's projects", async () => {
+  const t = convexTest(schema, modules);
+  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "empty" })).toBe(1);
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", planTier: "free" }));
+  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "org" })).toBe(1);
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", planTier: "pro" }));
+  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "org" })).toBe(3);
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Big", clerkOrgId: "big", planTier: "enterprise" }));
+  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "big" })).toBeNull();
+});
+
+test("inviteRefusalForOrg counts open invitations as seats and follows the plan", async () => {
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const add = (model: "member" | "invitation", data: Record<string, unknown>) =>
+    t.mutation(components.betterAuth.adapter.create, { input: { model, data } as never });
+  const refusal = () => t.query(internal.billing.inviteRefusalForOrg, { organizationId: "org" });
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Team", clerkOrgId: "org", planTier: "pro" }));
+  const now = Date.now();
+  const invite = (email: string, status = "pending", expiresAt = now + 60_000) =>
+    add("invitation", { organizationId: "org", email, role: "member", status, expiresAt, createdAt: now, inviterId: "owner" });
+
+  await add("member", { organizationId: "org", userId: "owner", role: "owner", createdAt: now });
+  await invite("one@example.com");
+  expect(await refusal()).toBeNull();
+  // Expired and revoked invitations do not hold a seat.
+  await invite("old@example.com", "pending", now - 1);
+  await invite("gone@example.com", "canceled");
+  expect(await refusal()).toBeNull();
+
+  await invite("two@example.com");
+  expect(await refusal()).toBe("Your plan allows 3 members. Upgrade to invite more people.");
+
+  await t.mutation(components.betterAuth.adapter.updateOne, {
+    input: { model: "invitation", where: [{ field: "email", value: "two@example.com" }], update: { status: "canceled" } } as never,
+  });
+  expect(await refusal()).toBeNull();
+
+  await invite("three@example.com");
+  expect(await refusal()).not.toBeNull();
+  await t.run((ctx) => ctx.db.patch(projectId, { planTier: "team" }));
+  expect(await refusal()).toBeNull();
+});
+
+test("syncSubscription drops events for a missing project only when asked to", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const args = { syncSecret: "sync-secret-for-tests", stripeCustomerId: "cus_gone", stripeSubscriptionId: "sub_gone", status: "active" };
+  expect(await t.mutation(api.billing.syncSubscription, { ...args, ignoreMissing: true })).toEqual({ synced: false });
+  await expect(t.mutation(api.billing.syncSubscription, args)).rejects.toThrow("Billing project not found");
 });
 
 test("syncSubscription ignores a stale subscription event delivered after a newer one", async () => {

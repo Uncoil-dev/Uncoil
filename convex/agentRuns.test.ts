@@ -5,6 +5,8 @@ import { FAILURE_ANNOUNCE_DELAY_MS } from "./agentRuns";
 import schema from "./schema";
 import * as agentRuns from "./agentRuns";
 const modules = import.meta.glob("./**/*.ts");
+const serverSecret = "server-secret-for-tests";
+process.env.EVALUATION_INTERNAL_SECRET = serverSecret;
 
 const saved = process.env.UNCOIL_RETENTION_SECRET;
 beforeEach(() => {
@@ -32,7 +34,7 @@ test("a span that arrives after a later one does not move the run's timestamps b
     ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }),
   );
   const span = (createdAt: string, costUsd: number) => ({
-    runId: "r1", projectId, costUsd, spanType: "llm", createdAt,
+    serverSecret, runId: "r1", projectId, costUsd, spanType: "llm", createdAt,
   });
 
   await t.mutation(api.agentRuns.upsertRunFromSpan, span("2026-01-01T00:00:10.000Z", 0.2));
@@ -66,7 +68,7 @@ describe("a run's status follows its last terminal span", () => {
     );
     const send = (spanType: string, second: number) =>
       t.mutation(api.agentRuns.upsertRunFromSpan, {
-        runId: "r1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${second}`,
+        serverSecret, runId: "r1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${second}`,
         createdAt: `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`,
       });
     const run = () => t.run((ctx) => ctx.db.query("agentRuns").first());
@@ -107,7 +109,7 @@ describe("a run's status follows its last terminal span", () => {
       ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }),
     );
     const send = (spanType: string, createdAt: string, latencyMs: number) =>
-      t.mutation(api.agentRuns.upsertRunFromSpan, { runId: "r1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${createdAt}`, createdAt, latencyMs });
+      t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret, runId: "r1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${createdAt}`, createdAt, latencyMs });
     // The SDKs send a step's start time as createdAt and send the run's root last, when it ends.
     await send("error", "2026-01-01T00:00:03.000Z", 1000);
     await send("run_end", "2026-01-01T00:00:00.000Z", 10_000);
@@ -136,7 +138,7 @@ describe("a failed run waits for a retry before automations hear about it", () =
     }));
     const send = (spanType: string, second: number) =>
       t.mutation(api.agentRuns.upsertRunFromSpan, {
-        runId: "r1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${second}`,
+        serverSecret, runId: "r1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${second}`,
         createdAt: `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`,
       });
     const waitOut = async (ms: number) => {
@@ -299,6 +301,62 @@ test("end user costs by API key skip runs older than the plan keeps and refuse u
   const result = await t.query(api.agentRuns.endUserCostsByApiKey, { apiKeyHash: "hash_live", ...range });
   expect(result).toMatchObject({ truncated: false, users: [{ endUserId: null, runs: 1, costUsd: 1 }] });
   expect(await t.query(api.agentRuns.endUserCostsByApiKey, { apiKeyHash: "hash_other", ...range })).toBeNull();
+});
+
+describe("a failed run waits for a retry before automations hear about it", () => {
+  const setup = async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => new Response("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+    await t.run((ctx) => ctx.db.insert("automations", {
+      projectId, name: "Page me", eventSource: "run.failed", actionType: "webhook", destination: "https://example.com/hook",
+      active: true, createdBy: "owner", createdAt: 0, updatedAt: 0,
+    }));
+    const send = (spanType: string, second: number) =>
+      t.mutation(api.agentRuns.upsertRunFromSpan, {
+        serverSecret, runId: "r1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${second}`,
+        createdAt: `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`,
+      });
+    const waitOut = async (ms: number) => {
+      vi.advanceTimersByTime(ms);
+      await t.finishInProgressScheduledFunctions();
+      await t.finishAllScheduledFunctions(vi.runOnlyPendingTimers);
+    };
+    return { send, waitOut, fetchMock };
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  test("an error with no retry is announced once the grace period ends", async () => {
+    const { send, waitOut, fetchMock } = await setup();
+    await send("error", 1);
+    vi.advanceTimersByTime(FAILURE_ANNOUNCE_DELAY_MS - 1000);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await waitOut(1000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("an error that a retry recovers inside the grace period is never announced", async () => {
+    const { send, waitOut, fetchMock } = await setup();
+    await send("error", 1);
+    await send("run_end", 2);
+    await waitOut(FAILURE_ANNOUNCE_DELAY_MS);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("a run that fails again after recovering is announced", async () => {
+    const { send, waitOut, fetchMock } = await setup();
+    await send("error", 1);
+    await send("run_end", 2);
+    await waitOut(FAILURE_ANNOUNCE_DELAY_MS);
+    await send("error", 3);
+    await waitOut(FAILURE_ANNOUNCE_DELAY_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 test("the runs list narrows by environment and session through indexes without mixing in other runs", async () => {

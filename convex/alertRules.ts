@@ -9,6 +9,7 @@ import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alert
 import { runUrl } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { describeBreach, metricAt, metricSeries, topRunsAt, type SpikeRun } from "./alertMetrics";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
 const metricValidator = v.union(
   v.literal("failed_runs"),
@@ -83,7 +84,7 @@ export const overview = query({
     const quiet = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
     return {
       now,
-      planTier: project.planTier ?? "free",
+      planTier: projectPlanTier(project, now),
       quietHours: quiet ? { enabled: quiet.enabled, startMinute: quiet.startMinute, endMinute: quiet.endMinute, timezone: quiet.timezone, activeNow: inQuietHours(quiet, now) } : null,
       rules: rules.map(({ slackUrl, webhookUrl, ...rule }) => ({
         ...rule,
@@ -136,7 +137,7 @@ export const create = mutation({
   },
   handler: async (ctx, args) => {
     const { identity, project } = await requireProject(ctx, args.projectId);
-    if ((project.planTier ?? "free") === "free") throw new Error("Alerts are part of Pro. Upgrade to create alert rules.");
+    if (projectPlanTier(project, Date.now()) === "free") throw new Error("Alerts are part of Pro. Upgrade to create alert rules.");
     const name = args.name.trim().slice(0, 80);
     if (!name) throw new Error("Give the rule a name");
     if (!Number.isFinite(args.threshold) || args.threshold < 0) throw new Error("Limit must be zero or more");

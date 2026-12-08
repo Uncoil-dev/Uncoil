@@ -8,11 +8,13 @@ import type { CheckThresholds } from "./check";
 import { fetchRuns, formatRuns } from "./runs";
 import { fetchUserCosts, formatUserCosts } from "./users";
 import { fetchTopics, formatTopics } from "./topics";
+import { fetchCost, formatCost } from "./cost";
 import { formatStatus, runStatus } from "./status";
 import { detectProject, formatProject } from "./init/detect";
 import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
+import { formatFix, runFix } from "./fix";
 import { formatMcpInstall, runMcpInstall, type McpClient } from "./mcp-install";
 import { runReport } from "./report";
 import { runTestTrace } from "./test-trace";
@@ -25,6 +27,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil doctor [options]
        uncoil topics [options]
        uncoil status [options]
+       uncoil cost <runId> [options]
        uncoil test-trace [options]
        uncoil open [runId] [--print]
        uncoil mcp install [--client claude-code|cursor] [--dry-run]
@@ -34,6 +37,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil check --release <tag> [limits] [options]
        uncoil report <runId> [--include-io] [options]
        uncoil guard simulate [options]
+       uncoil fix <runId> "note" [options]
        uncoil guard set-cap <dollars|off> [options]
        uncoil import <file> --format gateway-json|usage-csv|otlp-json [options]
        uncoil --version
@@ -42,8 +46,10 @@ init    Look at this project and say where tracing goes. Changes no files unless
 login   Sign in through your browser and save the API key for this folder.
 doctor  Check your API key, region and network, then send one test trace.
 topics  List what your traces are about: topic names, counts and sample trace ids.
+cost    Show what each step of one run cost and how much repeated identical calls wasted.
 status  Show the project, key prefix and host in use, and whether the host accepts the key.
 test-trace  Send one small 3-step run (model call, tool call, final answer) and print its dashboard link.
+fix     Save a note on what fixed a failed run; later runs that fail the same way show it.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
 mcp     Add the Uncoil trace MCP server to this project's Claude Code (.mcp.json) or Cursor (.cursor/mcp.json) config. The key is referenced by name, never written.
 runs    List recent runs, or only failed ones, with cost, duration and the first error.
@@ -94,6 +100,8 @@ import options: --format gateway-json, usage-csv or otlp-json (required; otlp-js
 
 status and test-trace options: --key, --region, --host and --json, as for topics. The full key is never printed.
 
+fix options: --key, --region, --host and --json, as for topics. Put the note in quotes.
+
   -h, --help        Show this help
   -v, --version     Print the SDK version
 
@@ -105,11 +113,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "runs" | "tail" | "check" | "open" | "mcp" | "report" | "import" | "guard" | "users" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "cost" | "status" | "test-trace" | "runs" | "tail" | "check" | "open" | "mcp" | "report" | "import" | "guard" | "users" | "fix" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "check" || first === "open" || first === "mcp" || first === "report" || first === "import" || first === "guard" || first === "users") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard" or "users".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "cost" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "check" || first === "open" || first === "mcp" || first === "report" || first === "import" || first === "guard" || first === "users" || first === "fix") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users" or "fix".` };
   return { command: "doctor", args: argv };
 }
 
@@ -177,6 +185,7 @@ export async function main(argv: string[]) {
   let runId: string | undefined;
   let format: string | undefined;
   let dryRun = false;
+  let note: string | undefined;
   let client: McpClient | undefined;
   const positional: string[] = [];
   let maxCost: number | undefined;
@@ -231,7 +240,7 @@ export async function main(argv: string[]) {
     else if (command === "report" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "guard" && !arg.startsWith("-")) positional.push(arg);
-    else if (command === "open" && !arg.startsWith("-") && runId === undefined) runId = arg;
+    else if ((command === "open" || command === "cost") && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (arg === "--failed" && command === "runs") failed = true;
     else if (arg === "--since" && command === "runs") since = value();
     else if (arg === "--limit" && command === "runs") limit = Number(value());
@@ -240,6 +249,8 @@ export async function main(argv: string[]) {
     else if (arg === "--from" && command === "users") from = value();
     else if (arg === "--to" && command === "users") to = value();
     else if (arg === "--csv" && command === "users") csv = true;
+    else if (command === "fix" && !arg.startsWith("-") && runId === undefined) runId = arg;
+    else if (command === "fix" && !arg.startsWith("-") && note === undefined) note = arg;
     else if (arg === "--write" && command === "init") write = true;
     else if (arg === "--json") continue;
     else return fail(json, "usage", `Unknown option ${arg}.\n\n${HELP}`, 2);
@@ -315,12 +326,28 @@ export async function main(argv: string[]) {
       return result.pass ? 0 : 1;
     } catch (error) { console.error((error as Error).message); return 2; }
   }
+  if (command === "fix") {
+    if (!runId || !note) return fail(json, "usage", `Usage: uncoil fix <runId> "what fixed it"\n\n${HELP}`, 2);
+    try {
+      const result = await runFix(runId, note, options);
+      console.log(json ? JSON.stringify(result) : formatFix(result));
+      return 0;
+    } catch (error) { return fail(json, "fix_failed", (error as Error).message); }
+  }
   if (command === "topics") {
     try {
       const result = await fetchTopics(options);
       console.log(json ? JSON.stringify(result, null, 2) : formatTopics(result));
       return 0;
     } catch (error) { return fail(json, "topics_failed", (error as Error).message); }
+  }
+  if (command === "cost") {
+    if (!runId) return fail(json, "usage", `Usage: uncoil cost <runId> [--json]\n\n${HELP}`, 2);
+    try {
+      const result = await fetchCost(runId, options);
+      console.log(json ? JSON.stringify(result, null, 2) : formatCost(result));
+      return 0;
+    } catch (error) { return fail(json, "cost_failed", (error as Error).message); }
   }
   if (command === "status") {
     const status = await runStatus(options);

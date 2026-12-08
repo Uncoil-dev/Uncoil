@@ -1,7 +1,13 @@
 import { api } from "convex/_generated/api";
 import { getConvexClient } from "@/lib/convex";
+import { apiKeyProjectCache, cachedProjectForKey } from "@/lib/ingest-cache";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
+
+/** Looks a key hash up through the shared per-process cache, so every key-authenticated route sees the same project data as ingest. */
+export function lookupProjectByKeyHash(apiKeyHash: string) {
+  return cachedProjectForKey(apiKeyProjectCache, apiKeyHash, () => getConvexClient().query(api.projects.getProjectByApiKey, { apiKeyHash }));
+}
 
 /** Read requests allowed per API key per minute on the public v1 API. */
 export const V1_RATE_LIMIT_PER_MINUTE = 120;
@@ -16,7 +22,7 @@ export async function projectForApiKeyRequest(request: Request): Promise<{ proje
   const wrongRegion = getWrongRegionApiKeyResponse(apiKey);
   if (wrongRegion) return { error: wrongRegion };
 
-  const project = await getConvexClient().query(api.projects.getProjectByApiKey, { apiKeyHash: hashApiKey(apiKey) });
+  const project = await lookupProjectByKeyHash(hashApiKey(apiKey));
   if (!project) return unauthorized;
 
   // Read-only API: if the limiter store is unreachable, serve the request rather than fail it.

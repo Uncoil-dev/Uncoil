@@ -29,7 +29,7 @@ async function projectModel(projectId: Id<"projects">, secret: string): Promise<
   // Checked again at use time: the stored address may predate the current rules.
   const address = checkBaseUrl(connection.baseUrl);
   if (!address.ok) return undefined;
-  const apiKey = await decryptIntegrationSecret(connection.ciphertext, key);
+  const apiKey = await decryptIntegrationSecret(connection.ciphertext, key, projectId, true);
   return async (prompt) => {
     let response: Response;
     try {

@@ -34,6 +34,8 @@ export const syncSubscription = mutation({
     planTier: v.optional(v.union(v.literal("free"), v.literal("pro"), v.literal("team"))),
     currentPeriodEnd: v.optional(v.number()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
+    // Webhook deliveries set this so an event for a deleted project is dropped instead of retried.
+    ignoreMissing: v.optional(v.boolean()),
     // Stripe event.created (seconds). Subscription updates older than the last applied one are ignored.
     eventCreated: v.optional(v.number()),
   },
@@ -46,7 +48,10 @@ export const syncSubscription = mutation({
     if (!project) {
       project = await ctx.db.query("projects").withIndex("by_stripeCustomerId", q => q.eq("stripeCustomerId", args.stripeCustomerId)).unique();
     }
-    if (!project) throw new Error("Billing project not found");
+    if (!project) {
+      if (args.ignoreMissing) return { synced: false as const };
+      throw new Error("Billing project not found");
+    }
 
     // A checkout-completed sync carries no subscription status. It only links the
     // Stripe ids, so it must not overwrite a plan a subscription event already set.

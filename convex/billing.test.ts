@@ -70,6 +70,14 @@ test("syncSubscription starts the past-due clock once and clears it after paymen
   expect((await t.run((ctx) => ctx.db.get(projectId)))?.pastDueSince).toBeUndefined();
 });
 
+test("syncSubscription drops events for a missing project only when asked to", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const args = { syncSecret: "sync-secret-for-tests", stripeCustomerId: "cus_gone", stripeSubscriptionId: "sub_gone", status: "active" };
+  expect(await t.mutation(api.billing.syncSubscription, { ...args, ignoreMissing: true })).toEqual({ synced: false });
+  await expect(t.mutation(api.billing.syncSubscription, args)).rejects.toThrow("Billing project not found");
+});
+
 test("syncSubscription ignores a stale subscription event delivered after a newer one", async () => {
   process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
   const t = convexTest(schema, modules);

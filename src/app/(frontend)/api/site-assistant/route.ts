@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ASSISTANT_SYSTEM_PROMPT, fallbackAssistantAnswer, getAssistantContext, type AssistantCitation } from "@/lib/site-assistant";
 import { completeWithFallback } from "@/lib/llm-chain";
 import { consumeRateLimit } from "@/lib/redis-cache";
+import { getClientIp } from "@/lib/client-ip";
 
 const recentRequests = new Map<string, number[]>();
 const localDailyUsage = new Map<string, number>();
@@ -20,7 +21,7 @@ export async function POST(request: NextRequest) {
   const message = typeof body?.message === "string" ? body.message.trim() : "";
   if (!message || message.length > 2000) return NextResponse.json({ error: "Message must be between 1 and 2,000 characters." }, { status: 422 });
 
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "anonymous";
+  const ip = getClientIp(request.headers, "anonymous");
   const now = Date.now();
   const perMinuteLimit = configuredLimit("UNCOIL_ASSISTANT_REQUESTS_PER_MINUTE", 5, 1, 60);
   const dailyLimit = configuredLimit("UNCOIL_ASSISTANT_REQUESTS_PER_DAY", 100, 1, 10_000);

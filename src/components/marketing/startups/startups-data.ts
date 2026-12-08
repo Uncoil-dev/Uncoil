@@ -63,6 +63,6 @@ export const PROGRAMS: readonly Program[] = [
 
 export const STEPS = [
   ["Write to us", "Use the button below. Tell us who you are and which plan you want."],
-  ["We check", "A person reads it and replies within two working days."],
+  ["We check", "A person reads it and replies."],
   ["You get a code", "Enter it in the promo box at checkout, or we switch the plan on for you."],
 ] as const;

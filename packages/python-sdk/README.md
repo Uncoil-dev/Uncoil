@@ -151,6 +151,9 @@ To try limits on production traffic first, set `dry_run=True` on the policy. The
   same address. Guarded runs check before they start and every 2 seconds (`refresh_ms`). If the switch cannot
   be reached for 10 seconds (`max_stale_ms`), or at the start of a run, the run stops. Trouble sending traces
   never stops a run. The check at the start of a run is a blocking request, also in async code.
+- **Project cost cap (Pro and Team):** set a cost cap per run for the whole project with `npx @uncoil.dev/sdk guard set-cap 5`
+  (or `PUT /api/guard/cap`). Runs with `remote_kill_switch` on fetch it with each check and apply the lower of it and their
+  own `max_cost_usd`. If the cap cannot be fetched, the last cap seen (or your own) stays in force.
 
 If a check itself fails, the run stops (fail closed). A stopped run raises `GuardStopError`. The error carries `reason`, `primitive`, `limit`, `observed`, `scope` and `failed_closed`,
 and its message names the limit, the value reached, what was spent and links to the docs. Its `receipt`
@@ -189,6 +192,7 @@ except GuardStopError as stop:
 | Init options (`api_key`, `host`, `region`, `release`, `environment`, `tags`, `sample_rate`, `redact`, `on_error`, `capture_content`, `enabled`) | yes | yes |
 | Default `metadata` on every span | `metadata=` | `metadata` |
 | Spend Guard and kill switch | yes | yes |
+| Project cost cap read from the remote check | yes | yes |
 | Flush on exit, with an opt-out | `flush_on_exit=False` | `flushOnExit: false` |
 | Automatic release tag | yes | yes |
 | `uncoil guard simulate` (replay recent runs against a cap) | yes | yes |

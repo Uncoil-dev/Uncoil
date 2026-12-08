@@ -13,6 +13,7 @@ import { runOpen } from "./open";
 import { runReport } from "./report";
 import { runTestTrace } from "./test-trace";
 import { formatImportSummary, runImport } from "./import";
+import { formatSimulation, runGuardSimulate } from "./guard-simulate";
 
 export const HELP = `Usage: uncoil init [options]
        uncoil login [options]
@@ -24,6 +25,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil runs [--failed] [--since 24h] [--limit 20] [options]
        uncoil tail [options]
        uncoil report <runId> [--include-io] [options]
+       uncoil guard simulate [options]
        uncoil import <file> --format gateway-json|usage-csv|otlp-json [options]
        uncoil --version
 
@@ -37,6 +39,7 @@ open    Open your dashboard (or one run) in the browser. --print shows the addre
 runs    List recent runs, or only failed ones, with cost, duration and the first error.
 report  Print a Markdown postmortem of one run (failed step, error, cost, duration, link) to paste into an issue or PR. No payloads unless --include-io.
 tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C stops.
+guard   Replay your recent runs against a cost cap or step limit: "guard simulate --max-cost 2". Read-only.
 import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
 
 init options:
@@ -67,6 +70,7 @@ topics and tail options:
   --host <url>      Custom host (default: UNCOIL_HOST)
   --json            Print the result as JSON
 
+guard simulate options: --max-cost <usd> and/or --max-steps <n> (at least one), --last <n> runs (default 100, max 500), plus --key, --region, --host and --json.
 report options: --include-io adds the failing step's input and output, each trimmed to 2 KB, plus --key, --region, --host.
 
 import options: --format gateway-json, usage-csv or otlp-json (required; otlp-json reads an OTLP/JSON traces export, protobuf files are not supported), --dry-run, plus --key, --region, --host and --json.
@@ -84,11 +88,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "runs" | "tail" | "open" | "report" | "import" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "runs" | "tail" | "open" | "report" | "import" | "guard" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "open" || first === "report" || first === "import") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "open", "report" or "import".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "open" || first === "report" || first === "import" || first === "guard") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "open", "report", "import" or "guard".` };
   return { command: "doctor", args: argv };
 }
 
@@ -125,6 +129,9 @@ export async function main(argv: string[]) {
   let runId: string | undefined;
   let format: string | undefined;
   let dryRun = false;
+  let maxCost: number | undefined;
+  let maxSteps: number | undefined;
+  let last: number | undefined;
   let includeIo = false;
   let failed = false;
   let since: string | undefined;
@@ -152,6 +159,10 @@ export async function main(argv: string[]) {
     else if (arg === "--env-file" && command === "login") options.envFile = value();
     else if (arg === "--print" && command === "open") print = true;
     else if (arg === "--format" && command === "import") format = value();
+    else if (arg === "--max-cost" && command === "guard") { maxCost = Number(value()); if (!Number.isFinite(maxCost) || maxCost < 0) { console.error("--max-cost must be a number of dollars, 0 or more."); return 2; } }
+    else if (arg === "--max-steps" && command === "guard") { maxSteps = Number(value()); if (!Number.isInteger(maxSteps) || maxSteps < 1) { console.error("--max-steps must be a whole number, 1 or more."); return 2; } }
+    else if (arg === "--last" && command === "guard") { last = Number(value()); if (!Number.isInteger(last) || last < 1 || last > 500) { console.error("--last must be a whole number from 1 to 500."); return 2; } }
+    else if (command === "guard" && arg === "simulate" && runId === undefined) runId = arg;
     else if (arg === "--dry-run" && command === "import") dryRun = true;
     else if (arg === "--include-io" && command === "report") includeIo = true;
     else if (command === "report" && !arg.startsWith("-") && runId === undefined) runId = arg;
@@ -195,6 +206,14 @@ export async function main(argv: string[]) {
     return result.ok ? 0 : fail(json, "login_failed", result.message);
   }
   loadUncoilEnv(process.cwd());
+  if (command === "guard") {
+    if (runId !== "simulate") { console.error(`Usage: uncoil guard simulate --max-cost <usd> [--max-steps <n>] [--last <n>]\n\n${HELP}`); return 2; }
+    try {
+      const result = await runGuardSimulate({ ...options, maxCostUsd: maxCost, maxSteps, last });
+      console.log(json ? JSON.stringify(result, null, 2) : formatSimulation(result));
+      return 0;
+    } catch (error) { console.error((error as Error).message); return 1; }
+  }
   if (command === "import") {
     if (!runId || (format !== "gateway-json" && format !== "usage-csv" && format !== "otlp-json")) return fail(json, "usage", `Usage: uncoil import <file> --format gateway-json|usage-csv|otlp-json [--dry-run]\n\n${HELP}`, 2);
     try {

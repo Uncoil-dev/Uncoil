@@ -1,10 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, stripSpanContent } from "./privacy";
+import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
-import { GuardStopError, SpendGuard, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
+import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
 export { GuardStopError, SAFE_GUARD, resetGuardSpend, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
@@ -346,6 +346,9 @@ function createId() {
 const REQUEST_TIMEOUT_MS = 10_000;
 /** Most spans one client keeps in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
 export const MAX_IN_FLIGHT_SPANS = 1_000;
+/** Most tags, and longest tag, the ingest route accepts on one span. */
+const MAX_TAGS = 20;
+const MAX_TAG_LENGTH = 64;
 
 /** Delay before the single ingest retry: Retry-After as seconds or an HTTP date, defaulting to 1s and capped at 5s. */
 function retryAfterMs(header: string | null): number {
@@ -526,6 +529,13 @@ export class UncoilClient {
     if (this.debug) console.debug(`Uncoil debug: ${message}`);
   }
 
+  /** Ingest rejects a span with more than 20 tags or a tag over 64 characters, so trim them here and say so once. */
+  private limitTags(tags: string[] | undefined) {
+    if (!Array.isArray(tags) || (tags.length <= MAX_TAGS && tags.every((tag) => typeof tag !== "string" || tag.length <= MAX_TAG_LENGTH))) return tags;
+    this.report(new UncoilError("bad_tags", `Some tags were over Uncoil's limits (${MAX_TAGS} tags of up to ${MAX_TAG_LENGTH} characters), so only the first ${MAX_TAGS} are sent and longer ones are cut.`, "Use fewer, shorter tags; put longer values in metadata instead."));
+    return tags.slice(0, MAX_TAGS).map((tag) => (typeof tag === "string" ? tag.slice(0, MAX_TAG_LENGTH) : tag));
+  }
+
   /** Tell the app about a problem once per kind: through `onError` if given, otherwise as a console warning. */
   report(error: UncoilError) {
     if (this.warned.has(error.code)) return;
@@ -619,7 +629,7 @@ export class UncoilClient {
       deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,
       sessionId: data.sessionId ?? this.sessionId,
       endUserId: data.endUserId ?? this.endUserId,
-      tags: data.tags ?? this.tags,
+      tags: this.limitTags(data.tags ?? this.tags),
     };
     const span = this.captureContent ? built : stripSpanContent(built);
 
@@ -1011,7 +1021,14 @@ export interface StepOptions {
 let defaultClientInstance: UncoilClient | undefined;
 /** The shared client used when no client is passed and no trace is active, so setup warnings print once. */
 export function defaultClient() {
-  return (defaultClientInstance ??= new UncoilClient());
+  if (defaultClientInstance) return defaultClientInstance;
+  try {
+    return (defaultClientInstance = new UncoilClient());
+  } catch (error) {
+    // Bad environment settings (host, region, key region) must not crash the app that only called span(): print the problem once and record nothing.
+    console.warn(`Uncoil Warning: ${error instanceof Error ? error.message : String(error)} Nothing will be recorded.`);
+    return (defaultClientInstance = new UncoilClient({ enabled: false, region: "eu", host: UNCOIL_REGION_HOSTS.eu }));
+  }
 }
 
 /**
@@ -1048,7 +1065,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
-      metadata: options.root ? { ...step.metadata, stepType: step.type } : step.metadata,
+      metadata: withErrorCode(options.root ? { ...step.metadata, stepType: step.type } : step.metadata, failed ? error : undefined),
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
@@ -1109,17 +1126,18 @@ function startGuard(policy: GuardPolicy, runId: string, agent: string, rootSpanI
     ...(remote ? { remote: { ...(typeof remote === 'object' ? remote : {}), check: () => client.guardHalt(runId, agent) } } : {}),
     onStop: (receipt: GuardReceipt) => {
       client.ingest({
-        spanId: createId(), runId, parentSpanId: rootSpanId, spanType: 'error', toolName: 'guard_stop',
+        spanId: createId(), runId, parentSpanId: rootSpanId, spanType: receipt.dryRun ? 'tool' : 'error', toolName: 'guard_stop',
         // Saved state and error text are content, so they go in the output, which follows captureContent and redaction.
         output: { message: receipt.message, checkpoint: receipt.checkpoint, errors: receipt.trail.flatMap((e) => e.error ? [e.error] : []) },
         latencyMs: 0, costUsd: 0, createdAt: receipt.stoppedAt,
         metadata: {
-          reason: 'guard_stop', primitive: receipt.primitive,
+          reason: 'guard_stop', primitive: receipt.primitive, ...(receipt.dryRun ? { dry_run: true } : {}),
           // The message can quote error text, so it stays out of metadata, which captureContent does not strip.
           guardReceipt: { ...receipt, message: undefined, checkpoint: undefined, trail: receipt.trail.map(({ error: _error, ...entry }) => entry) },
         },
-        errorType: 'GuardStopError', errorMessage: receipt.message,
+        ...(receipt.dryRun ? {} : { errorType: 'GuardStopError', errorMessage: receipt.message }),
       });
+      if (receipt.dryRun) console.warn(`Uncoil Spend Guard dry run: would have stopped "${agent}" (${receipt.reason}). ${describeStop(receipt)}`);
       policy.onStop?.(receipt);
     },
   }, { runId, agent, ...client.identity() });

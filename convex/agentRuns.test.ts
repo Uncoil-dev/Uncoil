@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
@@ -44,6 +44,58 @@ test("a span that arrives after a later one does not move the run's timestamps b
     updatedAt: "2026-01-01T00:00:10.000Z",
   });
   expect(run?.totalCostUsd).toBeCloseTo(0.5);
+});
+
+describe("a run's status follows its last terminal span", () => {
+  const setup = async () => {
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) =>
+      ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }),
+    );
+    const send = (spanType: string, second: number) =>
+      t.mutation(api.agentRuns.upsertRunFromSpan, {
+        runId: "r1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${second}`,
+        createdAt: `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`,
+      });
+    const run = () => t.run((ctx) => ctx.db.query("agentRuns").first());
+    return { send, run };
+  };
+
+  test("a retry that succeeds after an error completes the run and counts the error", async () => {
+    const { send, run } = await setup();
+    await send("error", 1);
+    await send("run_end", 2);
+    expect(await run()).toMatchObject({ status: "completed", errorCount: 1, finishedAt: "2026-01-01T00:00:02.000Z" });
+  });
+
+  test("an error after a run_end fails the run", async () => {
+    const { send, run } = await setup();
+    await send("run_end", 1);
+    await send("error", 2);
+    expect(await run()).toMatchObject({ status: "failed", errorCount: 1 });
+  });
+
+  test("a late-arriving earlier error does not undo the later success", async () => {
+    const { send, run } = await setup();
+    await send("run_end", 5);
+    await send("error", 3);
+    expect(await run()).toMatchObject({ status: "completed", errorCount: 1, finishedAt: "2026-01-01T00:00:05.000Z" });
+  });
+
+  test("a late-arriving earlier run_end does not undo the later error", async () => {
+    const { send, run } = await setup();
+    await send("error", 5);
+    await send("run_end", 3);
+    expect(await run()).toMatchObject({ status: "failed", errorCount: 1, finishedAt: "2026-01-01T00:00:05.000Z" });
+  });
+
+  test("a delivered-again error span is counted once", async () => {
+    const { send, run } = await setup();
+    await send("error", 1);
+    await send("error", 1);
+    await send("run_end", 2);
+    expect(await run()).toMatchObject({ status: "completed", errorCount: 1, spanCount: 2 });
+  });
 });
 
 test("end user costs add up each user's runs inside the date range", async () => {

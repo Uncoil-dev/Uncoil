@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tracingHref } from "./tracing-href";
+import { runsSortTracingHref, tracingHref } from "./tracing-href";
 
 describe("tracingHref", () => {
   it("opens Tracing on the errors-only filter for the chosen window", () => {
@@ -12,5 +12,17 @@ describe("tracingHref", () => {
 
   it("uses the 24-hour range for a one-day window", () => {
     expect(tracingHref("p1", 1)).toBe("/dashboard/p1/tracing?range=24h");
+  });
+});
+
+describe("runsSortTracingHref", () => {
+  it("opens Tracing with the same sort over every run in the window", () => {
+    expect(runsSortTracingHref("p1", "cost", "7")).toBe("/dashboard/p1/tracing?sort=cost&dir=desc&range=7d");
+    expect(runsSortTracingHref("p1", "duration", "30")).toBe("/dashboard/p1/tracing?sort=latency&dir=desc&range=30d");
+    expect(runsSortTracingHref("p1", "spans", "1")).toBe("/dashboard/p1/tracing?sort=steps&dir=desc&range=24h");
+  });
+
+  it("has no link for the newest-first view, which already pages through every run", () => {
+    expect(runsSortTracingHref("p1", "newest", "30")).toBeNull();
   });
 });

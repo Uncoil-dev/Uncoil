@@ -17,12 +17,16 @@ export default defineSchema({
       v.literal("team"),
       v.literal("enterprise"),
     )),
+    guardMaxCostUsd: v.optional(v.number()), // project-wide cost cap per run, fetched by the SDK Spend Guard
     stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),
     stripeSubscriptionStatus: v.optional(v.string()),
     stripePriceId: v.optional(v.string()),
     subscriptionCurrentPeriodEnd: v.optional(v.number()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
+    lastStripeEventAt: v.optional(v.number()),
+    // Newest applied Stripe event time per subscription id, so events of one subscription never block another.
+    lastStripeEventBySubscription: v.optional(v.record(v.string(), v.number())),
     clientName: v.optional(v.string()),
     reportNotes: v.optional(v.string()),
     apiKeyPrefix: v.optional(v.string()),
@@ -57,6 +61,7 @@ export default defineSchema({
       enforcementMode: v.union(v.literal("observe"), v.literal("enforce")),
       maxCostPerRun: v.optional(v.number()),
       maxCostPerDay: v.optional(v.number()),
+      maxCostPerUserPerDay: v.optional(v.number()),
       fallbackChain: v.array(v.string()),
       retryPolicy: v.object({
         maxAttempts: v.number(),
@@ -127,13 +132,16 @@ export default defineSchema({
     release: v.optional(v.string()),
     // Most recent span ids counted into this run, so a span delivered twice is counted once.
     recentSpanIds: v.optional(v.array(v.string())),
+    // Error spans counted into this run. A completed run with errors recovered through a retry.
+    errorCount: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])
     .index("by_projectId_and_runId", ["projectId", "runId"])
     .index("by_projectId_createdAt", ["projectId", "createdAt"])
     .index("by_projectId_status", ["projectId", "status"])
-    .index("by_projectId_and_sessionId", ["projectId", "sessionId"]),
+    .index("by_projectId_and_sessionId", ["projectId", "sessionId"])
+    .index("by_projectId_environment_createdAt", ["projectId", "environment", "createdAt"]),
 
   sessions: defineTable({
     projectId: v.id("projects"),

@@ -46,7 +46,10 @@ export function BetterAuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
       if (result.error) return setError(result.error.message || "Authentication failed.");
       const callback = new URL(callbackPath, window.location.origin);
       if (intent) callback.searchParams.set("intent", intent);
-      window.location.assign(`/auth/callback?redirect_url=${encodeURIComponent(`${callback.pathname}${callback.search}${callback.hash}`)}`);
+      // A full page load, so the app starts over with the new session cookie.
+      const handoff = new URL("/auth/callback", window.location.origin);
+      handoff.searchParams.set("redirect_url", `${callback.pathname}${callback.search}${callback.hash}`);
+      window.location.assign(handoff.href);
     } catch (submissionError) {
       setError(submissionError instanceof Error ? submissionError.message : "Authentication failed.");
     } finally {

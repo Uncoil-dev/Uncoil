@@ -45,3 +45,35 @@ test("a span that arrives after a later one does not move the run's timestamps b
   });
   expect(run?.totalCostUsd).toBeCloseTo(0.5);
 });
+
+test("the overview run trend counts every run in the range by day, for this project only", async () => {
+  const t = convexTest(schema, modules);
+  const owner = t.withIdentity({ subject: "owner" });
+  const [projectId, otherId] = await t.run(async (ctx) => [
+    await ctx.db.insert("projects", { name: "Mine", clerkOrgId: "org-a", clerkUserId: "owner" }),
+    await ctx.db.insert("projects", { name: "Other", clerkOrgId: "org-b", clerkUserId: "someone" }),
+  ]);
+  const daysAgo = (days: number, extraMs = 0) => new Date(Date.now() - days * 86_400_000 + extraMs).toISOString();
+  await t.run(async (ctx) => {
+    const add = (projectId: typeof otherId, runId: string, startedAt: string, status: "completed" | "failed", finishedAt?: string) =>
+      ctx.db.insert("agentRuns", { runId, status, spanCount: 1, totalCostUsd: 0, startedAt, finishedAt, createdAt: startedAt, projectId });
+    for (let i = 0; i < 30; i++) await add(projectId, `today-${i}`, daysAgo(0, -i * 1000), "completed", daysAgo(0, -i * 1000 + 2000));
+    await add(projectId, "yesterday", daysAgo(1), "failed", daysAgo(1, 4000));
+    await add(projectId, "two-days", daysAgo(2), "completed");
+    await add(projectId, "too-old", daysAgo(10), "failed");
+    await add(otherId, "other-project", daysAgo(0), "failed");
+  });
+
+  const trend = await owner.query(api.agentRuns.getRunTrendByProject, { projectId, days: 3 });
+  expect(trend?.days.map(({ runs, failed }) => ({ runs, failed }))).toEqual([
+    { runs: 1, failed: 0 },
+    { runs: 1, failed: 1 },
+    { runs: 30, failed: 0 },
+  ]);
+  expect(trend?.capped).toBe(false);
+  expect(trend?.p95DurationMs).toBe(2000);
+
+  const capped = await owner.query(api.agentRuns.getRunTrendByProject, { projectId, days: 3, limit: 10 });
+  expect(capped?.capped).toBe(true);
+  expect(await t.withIdentity({ subject: "stranger" }).query(api.agentRuns.getRunTrendByProject, { projectId, days: 3 })).toBeNull();
+});

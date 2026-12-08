@@ -1,3 +1,4 @@
+import re
 import httpx2 as httpx
 import pytest
 from openai import OpenAI, AsyncOpenAI
@@ -115,6 +116,11 @@ def test_init_warns_once_when_no_library_is_importable(monkeypatch):
     with pytest.warns(UserWarning, match="no supported library") as caught:
         assert uncoil.init() == []
     assert len(caught) == 1
+    hint = str(caught[0].message)
+    assert "https://uncoil.dev/docs/python" in hint and "uncoil.trace_agent" in hint
+    # Every call the hint names must exist on the package.
+    for name in re.findall(r"uncoil\.(\w+)\(", hint) + ["trace_agent"]:
+        assert hasattr(uncoil, name), name
 
 
 def test_init_does_not_warn_when_a_library_is_present(recwarn):

@@ -163,3 +163,23 @@ def test_failing_redaction_hook_sends_no_text_and_does_not_raise(requests_sent):
     assert SECRET not in json.dumps(sent) and sent[0]["inputTokens"] == 4
     assert sent[0]["metadata"]["contentRecorded"] is False
     assert [e.code for e in errors] == ["redact_failed"]
+
+
+def test_off_keeps_a_safe_error_code_without_the_message(requests_sent):
+    import errno
+    client = make(capture_content=False)
+    limited = OpenAI(api_key="test", max_retries=0, http_client=httpx.Client(transport=transport(dict(error=dict(message=SECRET, type="rate_limit_error", code="rate_limit_exceeded")), 429)))
+    with pytest.raises(Exception):
+        uncoil.wrap_openai(limited, client=client).chat.completions.create(model="test-model", messages=[dict(role="user", content=SECRET)])
+    with pytest.raises(ConnectionResetError):
+        with uncoil.span("socket", client=client):
+            raise ConnectionResetError(errno.ECONNRESET, SECRET)
+    wrapped = trace_tools({"fail": lambda x: (_ for _ in ()).throw(ValueError(SECRET))}, client=client)
+    with pytest.raises(ValueError):
+        wrapped["fail"]("x")
+    sent = spans(requests_sent, client)
+    assert SECRET not in json.dumps(sent)
+    codes = sorted((s["errorType"], str(s["metadata"].get("errorCode"))) for s in sent if s.get("errorType"))
+    # The failed call and the run it opened both keep the status; an error without a code gets none.
+    assert codes == [("ConnectionResetError", "ECONNRESET"), ("RateLimitError", "429"), ("RateLimitError", "429"), ("ValueError", "None")]
+    limited.close()

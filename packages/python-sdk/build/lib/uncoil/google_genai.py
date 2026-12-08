@@ -1,0 +1,147 @@
+"""One-line tracing for the Google Gen AI SDK (`google-genai`). The provider library stays optional."""
+import inspect
+import json
+import time
+from typing import Any
+from .integrations import Observation, _dict
+
+_MAX_TEXT = 10000
+_PROVIDER = "google"
+
+
+def _parts(response):
+    candidates = response.get("candidates") or []
+    content = _dict(candidates[0]).get("content") if candidates else None
+    return [_dict(part) for part in (_dict(content).get("parts") or [])]
+
+
+def _text(response):
+    # Reads the parts directly: the SDK's `.text` property logs a warning when the reply also holds a function call.
+    return "".join(part["text"] for part in _parts(response) if isinstance(part.get("text"), str) and not part.get("thought"))
+
+
+def _record(obs, value):
+    """Fold one response, or one stream chunk, into the observation."""
+    response = _dict(value)
+    usage = _dict(response.get("usage_metadata"))
+    if usage:
+        # Gemini counts reasoning tokens apart from candidate tokens but bills both as output.
+        obs.usage(dict(usage, input_tokens=usage.get("prompt_token_count") or 0,
+                       output_tokens=(usage.get("candidates_token_count") or 0) + (usage.get("thoughts_token_count") or 0)),
+                  response.get("model_version"))
+    metadata = obs.data["metadata"]
+    for part in _parts(response):
+        call = _dict(part.get("function_call"))
+        if call:
+            metadata.setdefault("toolCalls", []).append(dict(id=call.get("id"), name=call.get("name"), arguments=json.dumps(call.get("args") or {}, default=str)[:_MAX_TEXT]))
+    candidates = response.get("candidates") or []
+    reason = _dict(candidates[0]).get("finish_reason") if candidates else None
+    if reason:
+        metadata["finishReason"] = str(getattr(reason, "value", reason))
+        if metadata["finishReason"] == "MAX_TOKENS" and "truncated" not in (obs.data.get("tags") or []):
+            obs.data["tags"] = [*(getattr(obs.client, "tags", None) or []), "truncated"]
+
+
+def _input(params):
+    config = _dict(params.get("config"))
+    system = config.get("system_instruction") or config.get("systemInstruction")
+    contents = params.get("contents", "")
+    return dict(systemInstruction=system, contents=contents) if system else contents
+
+
+def _start(params, options):
+    return Observation(_PROVIDER, params.get("model", ""), _input(params), options)
+
+
+def _generate(call, args, params, options):
+    obs = _start(params, options)
+    try: result = call(*args, **params)
+    except BaseException as error:
+        obs.finish(error=error)
+        raise
+    if inspect.isawaitable(result):
+        async def resolve():
+            try: return _done(obs, await result)
+            except BaseException as error:
+                obs.finish(error=error)
+                raise
+        return resolve()
+    return _done(obs, result)
+
+
+def _done(obs, response):
+    _record(obs, response)
+    obs.finish(_text(_dict(response)))
+    return response
+
+
+def _stream_sync(raw, obs):
+    text, complete = "", False
+    try:
+        for chunk in raw:
+            delta = _text(_dict(chunk))
+            if delta:
+                obs.data.setdefault("ttftMs", int((time.time() - obs.started) * 1000))
+                text = (text + delta)[:_MAX_TEXT]
+            _record(obs, chunk)
+            yield chunk
+        complete = True
+    except GeneratorExit: raise
+    except BaseException as error:
+        obs.finish(text, error=error)
+        raise
+    finally: obs.finish(text, cancelled=not complete)
+
+
+async def _stream_async(raw, obs):
+    text, complete = "", False
+    try:
+        async for chunk in raw:
+            delta = _text(_dict(chunk))
+            if delta:
+                obs.data.setdefault("ttftMs", int((time.time() - obs.started) * 1000))
+                text = (text + delta)[:_MAX_TEXT]
+            _record(obs, chunk)
+            yield chunk
+        complete = True
+    except GeneratorExit: raise
+    except BaseException as error:
+        obs.finish(text, error=error)
+        raise
+    finally: obs.finish(text, cancelled=not complete)
+
+
+def _generate_stream(call, args, params, options):
+    obs = _start(params, options)
+    try: result = call(*args, **params)
+    except BaseException as error:
+        obs.finish(error=error)
+        raise
+    if inspect.isawaitable(result):  # the async client returns the iterator from a coroutine
+        async def resolve():
+            try: return _stream_async(await result, obs)
+            except BaseException as error:
+                obs.finish(error=error)
+                raise
+        return resolve()
+    return _stream_sync(result, obs)
+
+
+class _GoogleProxy:
+    """Traces `generate_content` and `generate_content_stream` on `models` (and `aio.models`); everything else passes through."""
+    def __init__(self, target, options, path=""):
+        self._target, self._options, self._path = target, options, path
+    def __getattr__(self, key):
+        value = getattr(self._target, key)
+        path = self._path + ("." if self._path else "") + key
+        if self._path.endswith("models") and callable(value) and key in ("generate_content", "generate_content_stream"):
+            run = _generate if key == "generate_content" else _generate_stream
+            return lambda *args, **params: run(value, args, params, self._options)
+        if path in ("models", "aio", "aio.models"):
+            return _GoogleProxy(value, self._options, path)
+        return value
+
+
+def wrap_google_genai(provider_client: Any, **options: Any) -> Any:
+    """Wrap a `google.genai.Client`: `client.models` and `client.aio.models` record generate_content and generate_content_stream."""
+    return provider_client if isinstance(provider_client, _GoogleProxy) else _GoogleProxy(provider_client, options)

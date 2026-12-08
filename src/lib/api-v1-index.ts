@@ -47,6 +47,13 @@ export const V1_ENDPOINTS: readonly ApiEndpoint[] = [
   },
   {
     method: "GET",
+    path: "/api/v1/runs/{runId}/cost",
+    description: "One run's cost breakdown: per-step shares, cost of repeated calls and input-token growth.",
+    auth: "api-key",
+    query: [],
+  },
+  {
+    method: "GET",
     path: "/api/v1/projects/me",
     description: "The project the API key belongs to.",
     auth: "api-key",

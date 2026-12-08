@@ -81,11 +81,14 @@ export class CostCeilingError extends Error {
   readonly ceiling?: number;
   readonly currentCost?: number;
   readonly daily: boolean;
+  /** Which ceiling stopped the call: the run cap, the project's daily cap, or one end user's daily cap. */
+  readonly reason: "cost_ceiling" | "daily_cost_ceiling" | "user_cap";
   readonly code = "cost_ceiling_exceeded";
-  constructor(daily: boolean, currentCost?: number, ceiling?: number) {
+  constructor(daily: boolean, currentCost?: number, ceiling?: number, userCap = false) {
     const amounts = currentCost !== undefined && ceiling !== undefined ? `: $${currentCost.toFixed(4)} >= $${ceiling}` : ".";
-    super(`${daily ? "Daily cost" : "Cost"} ceiling reached${amounts}`);
+    super(`${userCap ? "Daily cost ceiling for this user" : daily ? "Daily cost ceiling" : "Cost ceiling"} reached${amounts}`);
     this.name = "CostCeilingError";
+    this.reason = userCap ? "user_cap" : daily ? "daily_cost_ceiling" : "cost_ceiling";
     this.ceiling = ceiling;
     this.currentCost = currentCost;
     this.daily = daily;
@@ -184,6 +187,8 @@ export interface RuntimePolicy {
   enforcementMode: "observe" | "enforce";
   maxCostPerRun?: number;
   maxCostPerDay?: number;
+  /** Daily ceiling per end user, counted on the server so it holds across every instance. Needs an endUserId. */
+  maxCostPerUserPerDay?: number;
   fallbackChain: string[];
   retryPolicy: {
     maxAttempts: number;
@@ -201,6 +206,8 @@ export interface OrchestrateOptions<T> {
   input?: any;
   calculateCost?: (result: T, model: string) => number;
   runId?: string;
+  /** End user this call is for; defaults to the client's endUserId. Used by maxCostPerUserPerDay. */
+  endUserId?: string;
 }
 
 /**
@@ -739,22 +746,22 @@ export class UncoilClient {
    * Whether the Spend Guard kill switch is on for this run, looked up run, then agent, then project.
    * Throws when the answer cannot be read, so a guarded run stops rather than running unchecked.
    */
-  async guardHalt(runId: string, agent?: string): Promise<{ halted: boolean; scope?: "run" | "agent" | "project"; reason?: string }> {
+  async guardHalt(runId: string, agent?: string): Promise<{ halted: boolean; scope?: "run" | "agent" | "project"; reason?: string; maxCostUsd?: number | null }> {
     if (this.disabled) return { halted: false };
     if (!this.apiKey) throw new UncoilError("missing_key", "The kill switch needs an Uncoil API key.", "Set UNCOIL_API_KEY, or turn remoteKillSwitch off.");
     const query = new URLSearchParams({ runId, ...(agent ? { agent } : {}) });
     const response = await fetch(`${this.host}/api/guard/halts?${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } });
     if (!response.ok) throw new UncoilError("kill_switch_failed", `The kill switch check failed (${response.status}).`, "Check the API key and host.", response.status);
-    const body = await response.json() as { halted?: unknown; scope?: "run" | "agent" | "project"; reason?: unknown };
+    const body = await response.json() as { halted?: unknown; scope?: "run" | "agent" | "project"; reason?: unknown; maxCostUsd?: unknown };
     if (typeof body?.halted !== "boolean") throw new UncoilError("kill_switch_failed", "The kill switch answer was not readable.", "Check the host setting.");
-    return { halted: body.halted, scope: body.scope, reason: typeof body.reason === "string" ? body.reason : undefined };
+    return { halted: body.halted, scope: body.scope, reason: typeof body.reason === "string" ? body.reason : undefined, maxCostUsd: typeof body.maxCostUsd === "number" ? body.maxCostUsd : null };
   }
 
   /**
    * Server-side cost check. Returns the server's decision on whether
    * the next call would exceed the ceiling.
    */
-  private async checkCost(runId: string, incrementUsd: number): Promise<{
+  private async checkCost(runId: string, incrementUsd: number, endUserId?: string): Promise<{
     allowed: boolean;
     reason?: string;
     currentCost?: number;
@@ -769,7 +776,7 @@ export class UncoilClient {
           'Authorization': `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ runId, incrementUsd }),
+        body: JSON.stringify({ runId, incrementUsd, ...(endUserId ? { endUserId } : {}) }),
       });
 
       if (!res.ok) {
@@ -787,6 +794,7 @@ export class UncoilClient {
 
   async orchestrate<T>(options: OrchestrateOptions<T>): Promise<T> {
     const { policy, call, model, input, calculateCost, runId: explicitRunId } = options;
+    const endUserId = options.endUserId ?? this.endUserId;
     const runId = explicitRunId || stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || createId();
     const allModels = [model, ...policy.fallbackChain.filter((m) => m !== model)];
 
@@ -811,21 +819,28 @@ export class UncoilClient {
         if (policy.enforcementMode === "enforce") {
           const estimatedCost = calculateCost ? 0.01 : 0; // Estimate before call; actual cost reported after
 
-          if (policy.maxCostPerRun !== undefined) {
-            const check = await this.checkCost(runId, estimatedCost);
-            if (!check.allowed && check.reason === "maxCostPerRun") {
+          // One server check covers every ceiling in the policy, so each call is counted once.
+          const userCapApplies = policy.maxCostPerUserPerDay !== undefined && !!endUserId;
+          if (policy.maxCostPerRun !== undefined || policy.maxCostPerDay !== undefined || userCapApplies) {
+            const check = await this.checkCost(runId, estimatedCost, endUserId);
+            const blockedReason = check.allowed ? undefined
+              : check.reason === "maxCostPerRun" ? "cost_ceiling"
+              : check.reason === "maxCostPerDay" ? "daily_cost_ceiling"
+              : check.reason === "maxCostPerUserPerDay" ? "user_cap"
+              : undefined;
+            if (blockedReason) {
               this.ingest({
                 spanId,
                 runId,
                 spanType: "llm_call",
                 input,
-                output: JSON.stringify({ blocked: true, reason: "cost_ceiling" }),
+                output: JSON.stringify({ blocked: true, reason: blockedReason }),
                 modelId: currentModel,
                 costUsd: 0,
                 latencyMs: 0,
                 metadata: {
                   orchestrationBlocked: true,
-                  orchestrationReason: "cost_ceiling",
+                  orchestrationReason: blockedReason,
                   orchestrationAttempt: attempt,
                   orchestrationModel: currentModel,
                   orchestrationOriginalModel: model,
@@ -835,43 +850,12 @@ export class UncoilClient {
                   orchestrationPolicy: JSON.stringify(policy),
                 },
               });
+              const error = new CostCeilingError(blockedReason !== "cost_ceiling", check.currentCost, check.ceiling, blockedReason === "user_cap");
               if (modelIndex < allModels.length - 1) {
-                lastError = new CostCeilingError(false, check.currentCost, check.ceiling);
+                lastError = error;
                 break;
               }
-              throw new CostCeilingError(false, check.currentCost, check.ceiling);
-            }
-          }
-
-          if (policy.maxCostPerDay !== undefined) {
-            const check = await this.checkCost(runId, estimatedCost);
-            if (!check.allowed && check.reason === "maxCostPerDay") {
-              this.ingest({
-                spanId,
-                runId,
-                spanType: "llm_call",
-                input,
-                output: JSON.stringify({ blocked: true, reason: "daily_cost_ceiling" }),
-                modelId: currentModel,
-                costUsd: 0,
-                latencyMs: 0,
-                metadata: {
-                  orchestrationBlocked: true,
-                  orchestrationReason: "daily_cost_ceiling",
-                  orchestrationAttempt: attempt,
-                  orchestrationModel: currentModel,
-                  orchestrationOriginalModel: model,
-                  orchestrationServerCost: check.currentCost,
-                  orchestrationCeiling: check.ceiling,
-                  orchestrationFailOpen: this._lastFailOpen,
-                  orchestrationPolicy: JSON.stringify(policy),
-                },
-              });
-              if (modelIndex < allModels.length - 1) {
-                lastError = new CostCeilingError(true, check.currentCost, check.ceiling);
-                break;
-              }
-              throw new CostCeilingError(true, check.currentCost, check.ceiling);
+              throw error;
             }
           }
         }

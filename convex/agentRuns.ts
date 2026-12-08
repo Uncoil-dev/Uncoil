@@ -8,7 +8,7 @@ import { isJobAuthorized } from "./retention";
 import { MAX_RUNS_SCANNED } from "./budgets";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
-import { bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
+import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
 
 const runStatusValidator = v.union(
   v.literal("running"),
@@ -48,13 +48,18 @@ async function upsertRunSummary(
     environment?: string;
     release?: string;
     spanId?: string;
+    latencyMs?: number;
   },
 ) {
   const sessionId = args.sessionId?.trim() || undefined;
   const isFailed = args.spanType === "error";
   const isCompleted = args.spanType === "run_end";
   const status = isFailed ? "failed" : isCompleted ? "completed" : "running";
-  const finishedAt = isFailed || isCompleted ? args.createdAt : undefined;
+  // createdAt is when a step started, so a terminal span ends after its latency. The root that closes a
+  // run starts first and ends last, so comparing end times lets it outrank the errors recorded inside it.
+  const latencyMs = Number.isFinite(args.latencyMs) && (args.latencyMs ?? 0) > 0 ? args.latencyMs! : 0;
+  const endsAt = latencyMs ? new Date(Date.parse(args.createdAt) + latencyMs).toISOString() : args.createdAt;
+  const finishedAt = isFailed || isCompleted ? endsAt : undefined;
 
   const existing = await ctx.db
     .query("agentRuns")
@@ -87,28 +92,38 @@ async function upsertRunSummary(
       environment: args.environment,
       release: args.release,
       recentSpanIds,
+      errorCount: isFailed ? 1 : undefined,
     });
     if (status === "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment);
     return { id, created: true };
   }
 
+  // A run's status follows its latest terminal span by time, so a retry that succeeds after an
+  // error completes the run, and spans that arrive out of order cannot undo a later outcome.
+  // Runs stored before errorCount existed count their earlier failure as one error.
+  const priorErrors = existing.errorCount ?? (existing.status === "failed" ? 1 : 0);
+  const errorCount = isFailed ? priorErrors + 1 : existing.errorCount;
+  const isLaterTerminal =
+    finishedAt !== undefined && (existing.finishedAt === undefined || finishedAt > existing.finishedAt);
   const nextStatus =
-    existing.status === "failed" ||
-    existing.status === "completed" ||
     existing.status === "cancelled"
       ? existing.status
-      : status;
+      : existing.status === "running" || isLaterTerminal
+        ? status
+        : existing.status;
 
   // Spans can be stored out of order, so the run's time range only ever widens.
   const isLater = args.createdAt >= (existing.lastSpanAt ?? "");
-  if (nextStatus === "failed" && existing.status !== "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment ?? existing.environment);
+  // Announce a failure once per run: only the first error that leaves the run failed.
+  if (nextStatus === "failed" && existing.status !== "failed" && priorErrors === 0) await announceFailure(ctx, args.projectId, args.runId, args.environment ?? existing.environment);
   await ctx.db.patch(existing._id, {
     status: nextStatus,
     spanCount: existing.spanCount + 1,
     totalCostUsd: existing.totalCostUsd + args.costUsd,
     startedAt: args.createdAt < existing.startedAt ? args.createdAt : existing.startedAt,
     lastSpanAt: isLater ? args.createdAt : existing.lastSpanAt,
-    finishedAt: finishedAt ?? existing.finishedAt,
+    finishedAt: isLaterTerminal ? finishedAt : existing.finishedAt,
+    errorCount,
     primaryModel: existing.primaryModel ?? args.modelId ?? undefined,
     sessionId: existing.sessionId || sessionId,
     environment: existing.environment ?? args.environment,
@@ -132,6 +147,7 @@ export const upsertRunFromSpan = mutation({
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
     spanId: v.optional(v.string()),
+    latencyMs: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     return await upsertRunSummary(ctx, args);
@@ -223,9 +239,6 @@ export const getRecentRunsByProject = query({
       .take(25);
   },
 });
-
-/** Most runs the overview trend reads; past this the range shows its newest runs and says it is capped. */
-const RUN_TREND_LIMIT = 2000;
 
 /** Per-day run and failure counts plus p95 duration over the overview's whole date range. */
 export const getRunTrendByProject = query({
@@ -321,13 +334,17 @@ export const getRunsPageByProject = query({
         .paginate(paginationOpts));
     }
 
-    return withinWindow(await ctx.db
-      .query("agentRuns")
-      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
+    // Pick the narrowest index for the equality filters so the page does not scan every run in the project.
+    const base = ctx.db.query("agentRuns");
+    const indexed = sessionId
+      ? base.withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId))
+      : environment
+        ? base.withIndex("by_projectId_environment_createdAt", (q) => q.eq("projectId", projectId).eq("environment", environment))
+        : base.withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId));
+    return withinWindow(await indexed
       .filter((q) => q.and(
         ...(primaryModel ? [q.eq(q.field("primaryModel"), primaryModel)] : []),
-        ...(sessionId ? [q.eq(q.field("sessionId"), sessionId)] : []),
-        ...(environment ? [q.eq(q.field("environment"), environment)] : []),
+        ...(sessionId && environment ? [q.eq(q.field("environment"), environment)] : []),
         ...(release ? [q.eq(q.field("release"), release)] : []),
         ...(startedAtAfter ? [q.gte(q.field("startedAt"), startedAtAfter)] : []),
         ...(minCostUsd !== undefined ? [q.gte(q.field("totalCostUsd"), minCostUsd)] : []),

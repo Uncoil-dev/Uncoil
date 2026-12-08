@@ -1,6 +1,6 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
 
@@ -46,6 +46,58 @@ test("a span that arrives after a later one does not move the run's timestamps b
   expect(run?.totalCostUsd).toBeCloseTo(0.5);
 });
 
+test("end user costs add up each user's runs inside the date range", async () => {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run(async (ctx) => {
+    const id = await ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" });
+    const session = (sessionId: string, endUserId?: string) => ctx.db.insert("sessions", {
+      projectId: id, sessionId, endUserId, tags: [], firstSeenAt: "2026-11-01T00:00:00.000Z", lastSeenAt: "2026-11-01T00:00:00.000Z",
+      traceCount: 1, spanCount: 1, totalCostUsd: 0, latestStatus: "completed",
+    });
+    await session("s-alice", "alice");
+    await session("s-bob", "bob");
+    await session("s-anon");
+    const run = (runId: string, createdAt: string, totalCostUsd: number, sessionId?: string, status: "completed" | "failed" = "completed") =>
+      ctx.db.insert("agentRuns", { runId, status, spanCount: 1, totalCostUsd, startedAt: createdAt, createdAt, projectId: id, sessionId });
+    await run("a1", "2026-11-01T00:00:00.000Z", 0.5, "s-alice");
+    await run("a2", "2026-11-30T23:59:59.000Z", 0.25, "s-alice", "failed");
+    await run("a3", "2026-12-01T00:00:00.000Z", 9, "s-alice");
+    await run("b1", "2026-11-15T12:00:00.000Z", 1, "s-bob");
+    await run("x1", "2026-11-10T00:00:00.000Z", 0.1, "s-anon");
+    await run("x2", "2026-11-11T00:00:00.000Z", 0.2);
+    return id;
+  });
+
+  const result = await t.query(internal.agentRuns.endUserCosts, {
+    projectId, from: "2026-11-01T00:00:00.000Z", to: "2026-12-01T00:00:00.000Z",
+  });
+  expect(result.truncated).toBe(false);
+  expect(result.users.map((u) => u.endUserId)).toEqual(["bob", "alice", null]);
+  expect(result.users[1]).toMatchObject({ runs: 2, failedRuns: 1 });
+  expect(result.users[1].costUsd).toBeCloseTo(0.75);
+  expect(result.users[2]).toMatchObject({ runs: 2, failedRuns: 0 });
+  expect(result.users[2].costUsd).toBeCloseTo(0.3);
+});
+
+test("end user costs say when the scan was cut short and refuse long ranges", async () => {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run(async (ctx) => {
+    const id = await ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" });
+    for (let i = 0; i < 3; i++) {
+      await ctx.db.insert("agentRuns", { runId: `r${i}`, status: "completed", spanCount: 1, totalCostUsd: 1, startedAt: "2026-11-02T00:00:00.000Z", createdAt: `2026-11-0${i + 2}T00:00:00.000Z`, projectId: id });
+    }
+    return id;
+  });
+
+  const cut = await t.query(internal.agentRuns.endUserCosts, {
+    projectId, from: "2026-11-01T00:00:00.000Z", to: "2026-12-01T00:00:00.000Z", scanLimit: 2,
+  });
+  expect(cut).toMatchObject({ truncated: true, users: [{ endUserId: null, runs: 2 }] });
+  await expect(t.query(internal.agentRuns.endUserCosts, {
+    projectId, from: "2026-01-01T00:00:00.000Z", to: "2026-06-01T00:00:00.000Z",
+  })).rejects.toThrow("92 days");
+});
+
 test("the overview run trend counts every run in the range by day, for this project only", async () => {
   const t = convexTest(schema, modules);
   const owner = t.withIdentity({ subject: "owner" });
@@ -76,4 +128,22 @@ test("the overview run trend counts every run in the range by day, for this proj
   const capped = await owner.query(api.agentRuns.getRunTrendByProject, { projectId, days: 3, limit: 10 });
   expect(capped?.capped).toBe(true);
   expect(await t.withIdentity({ subject: "stranger" }).query(api.agentRuns.getRunTrendByProject, { projectId, days: 3 })).toBeNull();
+});
+
+test("end user costs by API key skip runs older than the plan keeps and refuse unknown keys", async () => {
+  const t = convexTest(schema, modules);
+  const day = 24 * 60 * 60_000;
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    const id = await ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash_live", apiKeyStatus: "active", planTier: "free" });
+    for (const [runId, ageDays] of [["fresh", 1], ["stale", 20]] as const) {
+      const createdAt = new Date(now - ageDays * day).toISOString();
+      await ctx.db.insert("agentRuns", { runId, status: "completed", spanCount: 1, totalCostUsd: 1, startedAt: createdAt, createdAt, projectId: id });
+    }
+  });
+  const range = { from: new Date(now - 30 * day).toISOString(), to: new Date(now + day).toISOString() };
+
+  const result = await t.query(api.agentRuns.endUserCostsByApiKey, { apiKeyHash: "hash_live", ...range });
+  expect(result).toMatchObject({ truncated: false, users: [{ endUserId: null, runs: 1, costUsd: 1 }] });
+  expect(await t.query(api.agentRuns.endUserCostsByApiKey, { apiKeyHash: "hash_other", ...range })).toBeNull();
 });

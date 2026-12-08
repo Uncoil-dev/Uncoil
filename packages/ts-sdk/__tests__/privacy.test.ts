@@ -150,6 +150,21 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
     expect(first).not.toHaveProperty("stackTrace");
   });
 
+  it("keeps a safe error code without the message", async () => {
+    const client = make({ captureContent: false });
+    const limited = wrapOpenAI(new OpenAI({ apiKey: "fake", maxRetries: 0, fetch: async () => json({ error: { message: SECRET, type: "rate_limit_error" } }, 429) }), { client });
+    await expect(limited.chat.completions.create({ model: "test-model", messages: [{ role: "user", content: "hi" }] })).rejects.toThrow();
+    await expect(span("fetch", async () => { throw Object.assign(new Error(SECRET), { code: "ECONNRESET" }); }, { client })).rejects.toThrow();
+    await expect(span("odd", async () => { throw Object.assign(new Error(SECRET), { code: SECRET, status: 42 }); }, { client })).rejects.toThrow();
+    await client.flush();
+    const spans = spansSent();
+    expect(JSON.stringify(spans)).not.toContain(SECRET);
+    const failed = (name: string) => spans.find((s) => s.toolName === name && s.errorType);
+    expect(spans.find((s) => s.spanType === "llm_call")?.metadata).toMatchObject({ errorCode: "429" });
+    expect(failed("fetch")?.metadata).toMatchObject({ errorCode: "ECONNRESET" });
+    expect(failed("odd")?.metadata).not.toHaveProperty("errorCode");
+  });
+
   it("an explicit captureContent: false beats the environment", async () => {
     process.env.UNCOIL_CAPTURE_CONTENT = "true";
     const client = make({ captureContent: false });

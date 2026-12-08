@@ -87,6 +87,15 @@ Every pull request description has a Changelog section: one ticked category and 
 - Links to the pricing page shared in chat apps and social posts now show the page's own title and description instead of an older summary.
 
 ### SDK changes
+- TypeScript and Python SDKs 0.8.0: `test-trace` sends a sample run and prints its link, so you can check setup in one step.
+- TypeScript and Python SDKs 0.8.0: Spend Guard gets a `safe` preset, a dry run mode that reports what it would have stopped without stopping it, and stop errors that name the limit, the value and the spend.
+- TypeScript SDK 0.8.0: `uncoil import` loads past runs from an OTLP JSON traces file, a gateway log export or a usage CSV, with `--dry-run` to preview; it stops cleanly when the key is rate limited.
+- TypeScript SDK 0.8.0: `uncoil runs` lists recent runs, and `--failed` / `--since` narrow the list.
+- TypeScript SDK 0.8.0: Claude Agent SDK tracing.
+- Python SDK 0.8.0: `uncoil report <run_id>` prints a Markdown postmortem of one run to paste into an issue or PR, and `uncoil guard simulate` replays past runs against your spend limits to show what would have been stopped and saved.
+- Python SDK 0.8.0: a `debug` option (or `UNCOIL_DEBUG`) prints each span sent or dropped, and `flush_on_exit` sends what is left when the program ends.
+- Python SDK 0.8.0: `uncoil init` warns when `.env` files are not gitignored, looking in parent folders up to the git root.
+- TypeScript and Python SDKs 0.8.0: after a 429 the SDKs hold sends until `Retry-After` has passed, and invalid environment settings no longer stop your app.
 - TypeScript SDK: `uncoil users costs` prints cost, runs and failed runs per end user for a month (`--month 2026-11`) or date range (`--from`, `--to`), with a total line. `--csv` prints the CSV file and `--json` the JSON. Defaults to last calendar month.
 - TypeScript SDK: setting `UNCOIL_CAPTURE_CONTENT=false` (or `captureContent: false` on the client) keeps prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text out of everything the SDK sends. Names, timings, tokens, cost, status and error type are still recorded. Metadata you attach yourself is still sent.
 - Python SDK: setting `UNCOIL_CAPTURE_CONTENT=false` (or `capture_content=False` on the client) keeps prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text out of everything the SDK sends. Names, timings, tokens, cost, status and error type are still recorded. Metadata you attach yourself is still sent.

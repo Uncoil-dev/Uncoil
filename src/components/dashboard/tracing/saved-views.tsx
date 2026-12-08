@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { savedViewState } from "@/lib/saved-view-state";
 import { returnFocus } from "./focus-return";
 type View = {
@@ -20,6 +21,12 @@ type Props = {
 };
 const button =
   "rounded border border-[#262C35] bg-[#111418] px-2 py-1 text-xs text-[#C9CED6] disabled:opacity-50";
+/** The page a saved view opens on, with its query and columns in the URL. */
+function viewHref(projectId: string, view: View) {
+  const params = new URLSearchParams({ ...view.query, savedView: view._id, columns: JSON.stringify(view.columns) });
+  return `/dashboard/${encodeURIComponent(projectId)}/${view.target === "traces" ? "tracing" : "steps"}?${params}`;
+}
+
 export function SavedViews({
   projectId,
   target,
@@ -37,6 +44,7 @@ export function SavedViews({
     [active, setActive] = useState<View | null>(null);
   const [editing, setEditing] = useState<"new" | "edit" | false>(false),
     [message, setMessage] = useState("");
+  const router = useRouter();
   const applied = useRef<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -86,9 +94,7 @@ export function SavedViews({
             view.columns,
           );
         else
-          window.location.assign(
-            `/dashboard/${encodeURIComponent(projectId)}/${view.target === "traces" ? "tracing" : "steps"}?${new URLSearchParams({ ...view.query, savedView: view._id, columns: JSON.stringify(view.columns) })}`,
-          );
+          router.push(viewHref(projectId, view));
       })
       .catch((e) => {
         if (!controller.signal.aborted) setError(e.message);
@@ -97,7 +103,7 @@ export function SavedViews({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [open, id, url, target, projectId, onApply, hasSnapshot]);
+  }, [open, id, url, target, projectId, onApply, hasSnapshot, router]);
   useEffect(() => {
     if (!open) return;
     dialog.current?.focus();
@@ -195,9 +201,7 @@ export function SavedViews({
         view.columns,
       );
     else
-      window.location.assign(
-        `/dashboard/${encodeURIComponent(projectId)}/${view.target === "traces" ? "tracing" : "steps"}?${new URLSearchParams({ ...view.query, savedView: view._id, columns: JSON.stringify(view.columns) })}`,
-      );
+      router.push(viewHref(projectId, view));
   }
   return (
     <div className="relative min-w-0">

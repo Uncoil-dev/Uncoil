@@ -134,13 +134,16 @@ export default defineSchema({
     recentSpanIds: v.optional(v.array(v.string())),
     // Error spans counted into this run. A completed run with errors recovered through a retry.
     errorCount: v.optional(v.number()),
+    // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
+    failureCheck: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])
     .index("by_projectId_and_runId", ["projectId", "runId"])
     .index("by_projectId_createdAt", ["projectId", "createdAt"])
     .index("by_projectId_status", ["projectId", "status"])
-    .index("by_projectId_and_sessionId", ["projectId", "sessionId"]),
+    .index("by_projectId_and_sessionId", ["projectId", "sessionId"])
+    .index("by_projectId_environment_createdAt", ["projectId", "environment", "createdAt"]),
 
   sessions: defineTable({
     projectId: v.id("projects"),

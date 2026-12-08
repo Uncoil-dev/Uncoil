@@ -10,7 +10,7 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
-Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `google-genai`, `langgraph`, `llamaindex`, `smolagents`, `openai-agents`, `claude-agent`, and `login` for `uncoil login`), or install `openai` and the others yourself.
+Requires Python 3.8 or newer. CI runs the full test suite on Python 3.12 and checks that the package installs and imports on 3.8. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `google-genai`, `langgraph`, `llamaindex`, `smolagents`, `openai-agents`, `claude-agent`, and `login` for `uncoil login`), or install `openai` and the others yourself.
 
 ## Quickstart
 
@@ -178,6 +178,15 @@ except GuardStopError as stop:
 # From anywhere in the same process: uncoil.kill_agent("planner")
 ```
 
+### Server-side cost caps across servers
+
+`client.orchestrate(policy=RuntimePolicy(enforcement_mode="enforce", ...), ...)` asks your Uncoil project
+before each model call, so caps hold across every server that uses the same key. `max_cost_per_run` and
+`max_cost_per_day` cap a run and the whole project for the UTC day. `max_cost_per_user_per_day` caps each end
+user for the UTC day; it applies when the call has an end user (`end_user_id=` on `orchestrate`, on
+`trace_agent` or on the client). A stopped call raises `CostCeilingExceeded` and is recorded with reason
+`cost_ceiling`, `daily_cost_ceiling` or `user_cap`.
+
 ## Features
 
 - **@trace_agent Decorator:** Automatically captures run lifecycle and errors.
@@ -198,6 +207,7 @@ except GuardStopError as stop:
 | Project cost cap read from the remote check | yes | yes |
 | Flush on exit, with an opt-out | `flush_on_exit=False` | `flushOnExit: false` |
 | Automatic release tag | yes | yes |
+| `uncoil check` release gate | yes | yes |
 | `uncoil guard simulate` (replay recent runs against a cap) | yes | yes |
 | Per-span debug printing (`UNCOIL_DEBUG`) | `debug=True` | `debug` |
 | `test-trace` command | `uncoil test-trace` | `npx @uncoil.dev/sdk test-trace` |
@@ -419,7 +429,7 @@ Run `uncoil` with `--help` (or `-h`) to list every command with one line on what
 
 ## Project setup helper
 
-`uncoil init` (or `python -m uncoil init [folder]`) reads `pyproject.toml` and `requirements*.txt`, notices OpenAI, Anthropic, LangChain, LangGraph and FastAPI/Flask/Django, and prints the install command for your package manager, the one line to add at startup (`uncoil.init()`) and the next commands. It is read-only and changes no files, never prints a key, and warns when no `.gitignore` (in the project or a parent folder up to the git root) covers `.env` files before you save the key in one.
+`uncoil init` (or `python -m uncoil init [folder]`) reads `pyproject.toml` and `requirements*.txt`, notices OpenAI, Anthropic, LangChain, LangGraph and FastAPI/Flask/Django, and prints the install command for your package manager, the one line to add at startup (`uncoil.init()`) and the next commands. Add `--json` for one JSON object on stdout (`{"ok": true, "packageManager", "providers", "frameworks", ...}`, or the shared error object). It is read-only and changes no files, never prints a key, and warns when no `.gitignore` (in the project or a parent folder up to the git root) covers `.env` files before you save the key in one.
 
 ## Sign in from the terminal
 
@@ -428,7 +438,7 @@ pip install "uncoil-sdk[login]"
 uncoil login
 ```
 
-Opens your browser, asks you to confirm (and pick or create a project), then saves `UNCOIL_API_KEY` and `UNCOIL_PROJECT_ID` to `.env.local` (mode 0600) and adds the file to `.gitignore` in a git repo. The key comes back encrypted for a throwaway key made on your machine and is never printed. Options: `--no-browser` (print the address and code only, for SSH and CI shells), `--env-file <path>`, `--region eu|us`, `--host`, `--new-project <name>` and `--json`. Then run `uncoil doctor`.
+Opens your browser, asks you to confirm (and pick or create a project), then saves `UNCOIL_API_KEY` and `UNCOIL_PROJECT_ID` to `.env.local` (mode 0600) and adds the file to `.gitignore` in a git repo. The key comes back encrypted for a throwaway key made on your machine and is never printed. Options: `--no-browser` (print the address and code only, for SSH and CI shells), `--env-file <path>`, `--region eu|us`, `--host`, `--new-project <name>` and `--json`. With `--json`, progress lines go to stderr and stdout holds only the final result: `{"ok": true, "message", "projectId", "projectName", "envFile"}`, or the shared error object on failure. Then run `uncoil doctor`.
 
 ## Setup checker
 
@@ -449,6 +459,8 @@ It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells yo
 `uncoil import export.json` brings older requests in from a gateway log export (a JSON array, an object with a `data` or `rows` array, JSON lines, or CSV with a header row): each row with a request id becomes one run tagged `gateway-import`, with its model, bodies, tokens, latency, cost, user, session and custom properties. `uncoil import usage.csv --format usage-csv` brings older spend in from a provider usage CSV (columns such as `timestamp`, `model`, `input_tokens`, `output_tokens` and `cost`): each row with a model becomes one run tagged `usage-import`. Rows without a request id or model are skipped. Add `--dry-run` to count rows without sending anything. Re-importing the same file does not create duplicates, with either CLI. It stops at the first rejected key (HTTP 401/403) or rate limit (HTTP 429), reads `UNCOIL_API_KEY` like `doctor`, accepts `--key`, `--region`, `--host` and `--json`, and exits 1 if any row failed. Each row counts as one trace on your plan. `uncoil import traces.json --format otlp-json` sends an OTLP/JSON traces export to `/api/otel` as-is, 100 spans per request, and prints how many spans and traces went through; protobuf files are not supported.
 
 `uncoil tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
+
+`uncoil check --release v1.4.0 --max-fail-rate 0.05 --max-p95 8000` reads the runs tagged with a release (or from the last `--since` window, default 24h, at most 7d) and passes or fails them against your limits, so a CI job can stop a bad release. Limits: `--max-fail-rate` (0 to 1), `--max-p95` (milliseconds), `--max-avg-cost` and `--max-cost-per-run` (USD). A check with no runs fails unless you pass `--allow-empty`. A limit that no run has data for (for example `--max-p95` when no run reported a duration) fails with a "no data" reason unless you pass `--allow-missing`. It prints PASS or FAIL with one line per broken limit (`--json` prints the result), and exits 0 on pass, 1 on fail and 2 on bad usage or a rejected key. It reads `UNCOIL_API_KEY` and accepts `--key`, `--region` and `--host`.
 
 `uncoil guard simulate --max-cost 2 --max-steps 50` replays your most recent runs (100 by default, up to 500 with `--last`) against a cost cap and/or a step limit and prints how many runs the guard would have stopped, the estimated spend avoided and the three costliest stops. It is read-only: it only calls `GET /api/v1/runs` with your key and changes nothing. Run summaries hold totals, so the estimate assumes spend grows evenly across a run's steps. It accepts `--key`, `--region`, `--host` and `--json`.
 

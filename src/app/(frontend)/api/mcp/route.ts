@@ -173,7 +173,7 @@ export async function POST(request: Request) {
       if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32601, "Unknown tool. Available tools: list_runs, get_run, find_failed_runs, get_span");
       try {
         const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
-        if (args.limit !== undefined && !Number.isFinite(Number(args.limit))) return rpcError(id, -32602, "limit must be a number between 1 and " + MAX_LIMIT);
+        if (args.limit !== undefined && !Number.isFinite(Number(args.limit))) return rpcError(id, -32602, `limit must be a number between 1 and ${MAX_LIMIT}`);
         if ((name === "get_run" || name === "get_span") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
         if (name === "get_span" && typeof args.spanId !== "string") return rpcError(id, -32602, "spanId must be a string");
         const output = await callTool(request, auth.projectId, auth.redactionRules, name, args);

@@ -82,3 +82,18 @@ test("a failed alert send is retried without calling the evaluation endpoint aga
   assert.equal(evaluationCalls, 1);
   assert.equal(sends.sent.length, 1);
 });
+
+test("the online evaluation call to Convex is bounded by a timeout", async () => {
+  const env = process.env;
+  const realFetch = globalThis.fetch;
+  let signal: AbortSignal | null | undefined;
+  process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "fake-secret" };
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => { signal = init?.signal; return new Response(JSON.stringify({ noEvaluators: false }), { status: 200 }); }) as typeof fetch;
+  try {
+    await processSpan.handler({ event: { data: { spanId: "s2", runId: "run-4", projectDocId: "p-timeout", spanType: "llm_call", persisted: true } }, step });
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+  assert.ok(signal, "fetch was called with an abort signal");
+});

@@ -12,8 +12,12 @@ function requestPath(input: RequestInfo | URL) {
   return new URL(url, "http://localhost").pathname;
 }
 
-export function sessionFetch(hostname: string | undefined): typeof fetch {
-  const publicSite = hostname !== undefined && PUBLIC_SITE_HOSTS.has(hostname);
+/**
+ * The demo dashboard embedded in public pages is read-only sample data and never needs a
+ * signed-in user, so its session check is answered locally too.
+ */
+export function sessionFetch(hostname: string | undefined, embeddedDemo = false): typeof fetch {
+  const publicSite = (hostname !== undefined && PUBLIC_SITE_HOSTS.has(hostname)) || embeddedDemo;
   return (input, init) => {
     if (publicSite && requestPath(input).endsWith("/get-session")) return Promise.resolve(SIGNED_OUT());
     return fetch(input, init);

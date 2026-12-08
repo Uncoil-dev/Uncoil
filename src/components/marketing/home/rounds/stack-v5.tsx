@@ -178,8 +178,8 @@ export function StackV5() {
   const dim = `M0 ${HEAD} H${W} V${H} H0 Z ${hole(a)} ${hole(b)}`;
 
   return (
-    <section id="works-with" className="px-5 pb-16 pt-24 md:px-10 md:pb-28 md:pt-32" aria-labelledby="stack-v5-title">
-      <div className="relative mx-auto flow-root w-full max-w-[1360px] bg-[#090909] px-5 pt-14 text-[#eceae3] md:px-16 md:pt-24">
+    <section id="works-with" className="px-5 pb-12 pt-12 md:px-10 md:pb-16 md:pt-16" aria-labelledby="stack-v5-title">
+      <div className="relative mx-auto flow-root w-full max-w-[1360px] bg-[#090909] px-5 pt-10 text-[#eceae3] md:px-16 md:pt-14">
         <span aria-hidden="true" className="absolute inset-0" style={WATERFALL} />
         <Corners />
 
@@ -201,7 +201,7 @@ export function StackV5() {
 
         {/* Below the widest layout the callouts sit as a list above the trace. */}
         {/* On a phone the titles sit two by two and only the active one's tools show under them. */}
-        <div className="relative mt-12 md:mt-16 xl:hidden" {...release}>
+        <div className="relative mt-8 md:mt-10 xl:hidden" {...release}>
           <ul className={`grid grid-cols-2 gap-x-5 gap-y-3 sm:gap-x-10 sm:gap-y-5 ${calm ? "max-sm:grid-cols-1" : ""}`}>
             {CALLOUTS.map((c, i) => (
               <li
@@ -222,7 +222,7 @@ export function StackV5() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: "-80px" }}
           transition={{ duration: 0.7, ease: EASE, delay: 0.1 }}
-          className="relative -mb-24 mt-8 shadow-[10px_10px_0_0_#f4d44d] md:-mb-32 md:mt-10 xl:mt-16"
+          className="relative -mb-24 mt-8 shadow-[10px_10px_0_0_#f4d44d] md:-mb-32 md:mt-10 xl:mt-10"
           {...release}
         >
           {/* On narrow screens only the tree's half of the picture shows, so its rows stay readable. */}
@@ -301,7 +301,7 @@ export function StackV5() {
         </motion.figure>
       </div>
 
-      <p className="mx-auto mt-36 flex w-full max-w-[1280px] items-start gap-3 border border-[#090909]/15 bg-[#eceae3] px-5 py-4 text-[15px] leading-6 text-black/75 md:mt-48" style={SHADE_FINE}>
+      <p className="mx-auto mt-32 flex w-full max-w-[1280px] items-start gap-3 border border-[#090909]/15 bg-[#eceae3] px-5 py-4 text-[15px] leading-6 text-black/75 md:mt-40" style={SHADE_FINE}>
         <Sprite name="bell" className="mt-px size-5" />
         <span>
           Alert rules for failed runs, cost, slow runs or silence notify you by email, Slack or webhook.{" "}

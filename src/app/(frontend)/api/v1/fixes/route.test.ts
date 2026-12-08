@@ -5,6 +5,8 @@ const mutation = vi.fn();
 const consumeRateLimit = vi.fn();
 
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query, mutation }) }));
+const getSpansForRun = vi.fn();
+vi.mock("@/lib/tinybird", () => ({ getSpansForRun: (...args: unknown[]) => getSpansForRun(...args) }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: (...args: unknown[]) => consumeRateLimit(...args) }));
 
@@ -26,6 +28,7 @@ beforeEach(() => {
   query.mockReset();
   mutation.mockReset();
   consumeRateLimit.mockReset();
+  getSpansForRun.mockReset();
   consumeRateLimit.mockResolvedValue({ allowed: true });
   // The project lookup answers only for a key hash; the fixes functions are told which key hash is calling.
   query.mockImplementation(async (_fn: unknown, args: { apiKeyHash?: string; fingerprint?: string }) => {
@@ -49,6 +52,22 @@ describe("/api/v1/fixes", () => {
     expect(mutation.mock.calls[0][1].note).not.toContain("ops@example.com");
     const { fix } = await response.json();
     expect(fix).toMatchObject({ id: "f2", runId: null, release: "v3", createdAt: "1970-01-01T00:00:01.000Z" });
+  });
+
+  it("takes the fingerprint from a failed run when none is sent", async () => {
+    const failing = [{ spanId: "s1", parentSpanId: "", spanType: "tool", toolName: "search_orders", modelId: "", errorType: "TimeoutError", errorMessage: "timed out after 30 s" }];
+    getSpansForRun.mockResolvedValue(failing);
+    const { fingerprintOfFailure, summarizeFailure } = await import("@/lib/run-failure");
+    const expected = fingerprintOfFailure(summarizeFailure(failing)!);
+    expect((await post({ runId: "run_1", note: "raise the timeout" })).status).toBe(201);
+    expect(getSpansForRun).toHaveBeenCalledWith("run_1", "proj_A");
+    expect(mutation.mock.calls[0][1]).toMatchObject({ fingerprint: expected, runId: "run_1" });
+  });
+
+  it("refuses a run that did not fail", async () => {
+    getSpansForRun.mockResolvedValue([{ spanId: "s1", parentSpanId: "", spanType: "agent", toolName: "a", modelId: "", errorType: "", errorMessage: "" }]);
+    expect((await post({ runId: "run_1", note: "x" })).status).toBe(404);
+    expect(mutation).not.toHaveBeenCalled();
   });
 
   it("answers 429 when the project's stored notes are full", async () => {

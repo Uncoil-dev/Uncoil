@@ -4,6 +4,8 @@ import { hashApiKey } from "@/lib/api-keys";
 import { projectForApiKeyRequest } from "@/lib/api-key-auth";
 import { privateJson } from "@/lib/private-json";
 import { reportHandledError } from "@/lib/crash-report";
+import { fingerprintOfFailure, summarizeFailure } from "@/lib/run-failure";
+import { getSpansForRun } from "@/lib/tinybird";
 import { redactString } from "@/lib/redaction";
 import { consumeRateLimit } from "@/lib/redis-cache";
 
@@ -49,12 +51,23 @@ export async function POST(request: Request) {
     if (value === undefined && !required) return undefined;
     return typeof value === "string" && value.trim() && value.trim().length <= max ? value.trim() : null;
   };
-  const fingerprint = text("fingerprint", MAX_FIELD, true);
+  let fingerprint = text("fingerprint", MAX_FIELD, false);
   const note = text("note", MAX_NOTE, true);
   const runId = text("runId", MAX_FIELD, false);
   const release = text("release", MAX_FIELD, false);
+  if (fingerprint === undefined && runId) {
+    // No fingerprint given: take it from the run's first failing step, the same way run detail looks it up.
+    try {
+      const failure = summarizeFailure(await getSpansForRun(runId, auth.projectId), auth.redactionRules);
+      if (!failure) return privateJson({ error: "That run has no failed step, so there is no failure to attach a fix to." }, { status: 404 });
+      fingerprint = fingerprintOfFailure(failure);
+    } catch (error) {
+      await reportHandledError("POST /api/v1/fixes", error);
+      return privateJson({ error: "Run data is temporarily unavailable. Try again in a moment." }, { status: 503 });
+    }
+  }
   if (!fingerprint || !note || runId === null || release === null) {
-    return privateJson({ error: `Invalid body. fingerprint: text up to ${MAX_FIELD} characters, note: text up to ${MAX_NOTE} characters, runId and release: optional text.` }, { status: 400 });
+    return privateJson({ error: `Invalid body. fingerprint: text up to ${MAX_FIELD} characters (or a runId that failed), note: text up to ${MAX_NOTE} characters, runId and release: optional text.` }, { status: 400 });
   }
 
   const rules = auth.redactionRules?.length ? auth.redactionRules : undefined;

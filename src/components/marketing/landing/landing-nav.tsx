@@ -22,7 +22,7 @@ const { sections: SECTIONS } = buildTrace();
 
 const mono = "font-mono uppercase tracking-[0.14em]";
 // One focus ring for the whole bar: yellow on black, drawn inside so nothing clips it.
-const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-2px] focus-visible:outline-[#f4d44d]";
+const ring = "focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-offset-[-1px] focus-visible:outline-[#f4d44d]";
 
 /**
  * The Dissolve lockup at one logo pixel per CSS pixel, so it stays sharp. Between 1024 and 1179px
@@ -38,13 +38,11 @@ function Logo() {
   );
 }
 
-/** A 5x3 pixel caret at two CSS px per pixel; turns to point up while its menu is open. */
+/** A thin chevron; turns to point up while its menu is open. */
 function Caret({ open }: { open: boolean }) {
   return (
-    <svg viewBox="0 0 5 3" width={10} height={6} shapeRendering="crispEdges" className={`${s.caret} shrink-0 ${open ? "rotate-180" : ""}`} aria-hidden="true">
-      <rect x="0" y="0" width="5" height="1" fill="currentColor" />
-      <rect x="1" y="1" width="3" height="1" fill="currentColor" />
-      <rect x="2" y="2" width="1" height="1" fill="currentColor" />
+    <svg viewBox="0 0 8 5" width={8} height={5} className={`${s.caret} shrink-0 opacity-70 ${open ? "rotate-180" : ""}`} aria-hidden="true">
+      <path d="M0.5 0.75 4 4.25 7.5 0.75" fill="none" stroke="currentColor" strokeWidth="1.25" />
     </svg>
   );
 }
@@ -237,7 +235,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
                       {name}
                       {isHere && <span className="sr-only">(current section)</span>}
                       <Caret open={isOpen} />
-                      <span className={`${s.mark} pointer-events-none absolute inset-x-0 bottom-0 bg-[#f4d44d] ${isOpen || isHere ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"}`} style={{ height: cell }} aria-hidden="true" />
+                      <span className={`${s.mark} pointer-events-none absolute inset-x-0 bottom-0 bg-[#f4d44d] ${isOpen || isHere ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"}`} style={{ height: 2 }} aria-hidden="true" />
                     </button>
                   </li>
                 );
@@ -252,7 +250,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
                   className={`group relative flex h-full items-center gap-2 whitespace-nowrap px-3 text-[11px] text-[#eceae3]/70 hover:text-[#eceae3] xl:px-5 ${mono} ${ring}`}
                 >
                   {NAV_PRICING.label}
-                  <span className={`${s.mark} pointer-events-none absolute inset-x-0 bottom-0 bg-[#f4d44d] ${here?.section === names.length ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"}`} style={{ height: cell }} aria-hidden="true" />
+                  <span className={`${s.mark} pointer-events-none absolute inset-x-0 bottom-0 bg-[#f4d44d] ${here?.section === names.length ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"}`} style={{ height: 2 }} aria-hidden="true" />
                 </Link>
               </li>
             </ul>

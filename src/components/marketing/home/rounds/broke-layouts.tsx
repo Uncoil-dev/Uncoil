@@ -1,0 +1,342 @@
+"use client";
+
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import { motion } from "framer-motion";
+import { ArrowRight } from "lucide-react";
+import { useCase } from "../case-state";
+import { useCalm } from "../use-calm";
+import { Corners, EASE } from "./broke-simple";
+
+// Five different shapes for "Where it broke", all on the same real picture: a failed demo run in
+// the trace view with Ask AI's built-in answer (2000 x 814). Pick one with ?v=1..5.
+
+const SRC = "/images/product-screens/ask-cause-2.webp";
+const W = 2000;
+const H = 814;
+const SENTENCE = "The error shows up at the end, but the cause is often earlier. Uncoil marks the first step that failed and tells you what went wrong in plain words.";
+
+type Box = { x: number; y: number; w: number; h: number };
+/** Parts of the picture, in its pixels. */
+const PART = {
+  failed: { x: 0, y: 128, w: 1300, h: 78 },
+  answer: { x: 1080, y: 282, w: 915, h: 430 },
+  step: { x: 0, y: 470, w: 1070, h: 344 },
+} as const satisfies Record<string, Box>;
+
+const FLAG = ["............", ".#..........", ".#yyyyyyy...", ".#yyyyyyy...", ".#yyyyyyy...", ".#yyyyyyy...", ".#..........", ".#..........", ".#..........", ".#..........", "####........", "............"];
+const SAYS = ["............", "############", "#..........#", "#.yyyyyyy..#", "#..........#", "#.yyyyy....#", "#..........#", "############", "...##.......", "...#........", "............", "............"];
+const JUMP = ["............", "....######..", "....#....#..", "....#.yy.#..", "y...#.yy.#..", "yy..#....#..", "yyy.######..", "yyyy........", "yyy.........", "yy..........", "y...........", "............"];
+
+const NOTES = [
+  { key: "failed", icon: FLAG, title: "The failed run", text: "Marked failed, with the step and its error on one line." },
+  { key: "answer", icon: SAYS, title: "What went wrong", text: "Ask, and get a plain answer about the first step that failed." },
+  { key: "step", icon: JUMP, title: "Straight to the step", text: "The answer links the step. One click opens it." },
+] as const;
+
+/** The part each note frames, in percent of the picture. */
+const SPOTS = [
+  { left: 0.4, top: 16.6, width: 99.2, height: 7.8 },
+  { left: 54.6, top: 46.2, width: 44.4, height: 39.6 },
+  { left: 0.4, top: 77.2, width: 53.4, height: 10.2 },
+];
+
+const ALT = "A failed run in Uncoil's trace view: the red Failed line names lookup_order and its ValidationError, the step tree marks lookup_order, and Ask AI answers that the first thing to fail was lookup_order, with a link to that step.";
+
+function Icon({ icon, ink = "#090909" }: { icon: readonly string[]; ink?: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 12 12" className="size-6 shrink-0" shapeRendering="crispEdges">
+      {icon.flatMap((row, y) => [...row].map((c, x) => (c === "." ? null : <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill={c === "y" ? "#f4d44d" : ink} />)))}
+    </svg>
+  );
+}
+
+/** One part of the real picture, cut out at its own shape. */
+function Crop({ box, alt, className = "", style }: { box: Box; alt: string; className?: string; style?: CSSProperties }) {
+  return (
+    <div className={`relative overflow-hidden ${className}`} style={{ aspectRatio: `${box.w} / ${box.h}`, ...style }}>
+      <Image
+        src={SRC}
+        alt={alt}
+        width={W}
+        height={H}
+        sizes="(min-width: 1024px) 1400px, 250vw"
+        className="absolute max-w-none"
+        style={{ width: `${(W / box.w) * 100}%`, left: `${(-box.x / box.w) * 100}%`, top: `${(-box.y / box.h) * 100}%` }}
+      />
+    </div>
+  );
+}
+
+function Heading({ className = "", dim = "text-[#eceae3]/45" }: { className?: string; dim?: string }) {
+  const c = useCase();
+  return (
+    <h2 id="ed-break-title" className={`font-pixel leading-[0.88] tracking-[-0.06em] text-balance ${className}`}>
+      It failed at step 6. <span className={dim}>{c.brokeLead ?? "It broke at"} {c.brokeAt}</span>
+    </h2>
+  );
+}
+
+function Button({ on = "ink" }: { on?: "ink" | "cream" }) {
+  return (
+    <Link
+      href="/demo/project/tracing"
+      className={`inline-flex min-h-12 items-center gap-2 bg-[#f4d44d] px-6 text-[15px] text-[#090909] transition-transform duration-200 hover:-translate-x-0.5 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-current ${on === "ink" ? "shadow-[5px_5px_0_0_#eceae3]" : "border-2 border-[#090909] shadow-[5px_5px_0_0_#090909]"}`}
+    >
+      Open a failed run <ArrowRight aria-hidden="true" className="size-4" />
+    </Link>
+  );
+}
+
+/** Steps through 0..n-1 every few seconds until the visitor picks one. */
+function useTurns(n: number) {
+  const calm = useCalm();
+  const [on, setOn] = useState(0);
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (held || calm) return;
+    const t = setInterval(() => setOn((i) => (i + 1) % n), 3200);
+    return () => clearInterval(t);
+  }, [held, calm, n]);
+  return { on, pick: (i: number) => (setOn(i), setHeld(true)), release: () => setHeld(false) };
+}
+
+function Section({ children }: { children: ReactNode }) {
+  return (
+    <section id="break" className="scroll-mt-16 px-5 py-24 md:px-10 md:py-32" aria-labelledby="ed-break-title">
+      {children}
+    </section>
+  );
+}
+
+/** 1. Callouts: the picture fills the dark panel and the three notes sit in its margins, each drawn onto its part with a leader line. */
+function Callouts() {
+  const { on, pick } = useTurns(3);
+  return (
+    <Section>
+      <div className="relative mx-auto w-full max-w-[1360px] bg-[#090909] px-6 py-16 text-[#eceae3] md:px-12 md:py-20">
+        <Corners />
+        <div className="relative flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
+          <Heading className="text-[clamp(2.8rem,5.6vw,5.75rem)] lg:max-w-[12ch]" />
+          <div className="lg:max-w-[38ch] lg:pb-2">
+            <p className="text-lg leading-8 text-[#eceae3]/80">{SENTENCE}</p>
+            <div className="mt-6">
+              <Button />
+            </div>
+          </div>
+        </div>
+        <div className="relative mt-14 grid gap-6 lg:grid-cols-[200px_minmax(0,1fr)_200px] lg:gap-10">
+          <ol className="contents">
+            {NOTES.map((n, i) => (
+              <li key={n.key} className={i === 1 ? "lg:col-start-3 lg:row-start-1 lg:self-center" : i === 0 ? "lg:col-start-1 lg:row-start-1 lg:self-start lg:pt-8" : "lg:col-start-1 lg:row-start-1 lg:self-end lg:pb-10"}>
+                <button type="button" aria-pressed={on === i} onMouseEnter={() => pick(i)} onFocus={() => pick(i)} onClick={() => pick(i)} className={`text-left transition-opacity duration-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3] ${on === i ? "" : "opacity-45"}`}>
+                  <span className="flex items-center gap-3 text-lg font-medium">
+                    <Icon icon={n.icon} ink="#eceae3" /> {n.title}
+                  </span>
+                  <span className="mt-1 block text-[15px] leading-6 text-[#eceae3]/70">{n.text}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          <div className="relative lg:col-start-2 lg:row-start-1">
+            <div className="relative shadow-[10px_10px_0_0_#f4d44d]">
+              <Image src={SRC} alt={ALT} width={W} height={H} sizes="(min-width: 1360px) 860px, 100vw" className="block h-auto w-full" />
+            </div>
+            <svg aria-hidden="true" className="pointer-events-none absolute inset-0 hidden size-full overflow-visible lg:block" viewBox="0 0 100 100" preserveAspectRatio="none">
+              {SPOTS.map((r, i) => {
+                const y = r.top + r.height / 2;
+                const edge = i === 1 ? r.left + r.width : r.left;
+                const from = i === 1 ? 112 : -12;
+                return (
+                  <g key={i} opacity={on === i ? 1 : 0.2} style={{ transition: "opacity .3s" }}>
+                    <path d={`M${from} ${y} H${edge}`} fill="none" stroke="#f4d44d" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+                    <rect x={r.left} y={r.top} width={r.width} height={r.height} fill="none" stroke="#f4d44d" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+/** 2. Read it backwards: a tall dark panel with the words on the left, and on the right the run read from the end up: the failed line, the answer, the step. */
+function Backwards() {
+  const parts = [
+    { box: PART.failed, label: "Step 6 · where it failed", alt: "The Failed line: lookup_order, ValidationError, order not found for this customer." },
+    { box: PART.answer, label: "Ask AI · what went wrong", alt: "Ask AI's answer: the first thing to fail was lookup_order, start there." },
+    { box: PART.step, label: "The step it points to", alt: "The step tree with lookup_order marked as the failed step." },
+  ];
+  return (
+    <Section>
+      <div className="mx-auto grid w-full max-w-[1360px] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <div className="relative bg-[#090909] px-6 py-16 text-[#eceae3] md:px-12 lg:py-20">
+          <Corners />
+          <Heading className="text-[clamp(2.8rem,5vw,5rem)]" />
+          <p className="mt-8 max-w-[38ch] text-lg leading-8 text-[#eceae3]/80">{SENTENCE}</p>
+          <div className="mt-8">
+            <Button />
+          </div>
+        </div>
+        <ol className="relative flex flex-col gap-0 border-2 border-t-0 border-[#090909] bg-[#090909]/[0.04] p-6 md:p-10 lg:border-l-0 lg:border-t-2">
+          {parts.map((p, i) => (
+            <motion.li key={p.label} initial={{ opacity: 0, y: 16 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-60px" }} transition={{ duration: 0.6, ease: EASE, delay: i * 0.15 }}>
+              {i > 0 && (
+                <span aria-hidden="true" className="ml-8 flex h-12 items-center">
+                  <span className="h-full w-0.5 bg-[#090909]" />
+                  <span className="ml-3 font-mono text-[11px] uppercase tracking-[0.14em] text-black/55">read back</span>
+                </span>
+              )}
+              <p className="mb-2 flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em]">
+                <Icon icon={NOTES[i].icon} /> {p.label}
+              </p>
+              <Crop box={p.box} alt={p.alt} className={`bg-[#0b0d10] ${i === 1 ? "shadow-[8px_8px_0_0_#f4d44d]" : "shadow-[6px_6px_0_0_#090909]"}`} style={i === 1 ? { width: "100%" } : { width: i === 0 ? "100%" : "78%" }} />
+            </motion.li>
+          ))}
+        </ol>
+      </div>
+    </Section>
+  );
+}
+
+/** 3. The question is the heading: a big pixel question in a dark bubble, the real answer as the reply, and the step it links to. */
+function Question() {
+  const c = useCase();
+  return (
+    <Section>
+      <div className="mx-auto w-full max-w-[1120px]">
+        <p className="max-w-[46ch] text-lg leading-8 text-black/75">
+          It failed at step 6. {c.brokeLead ?? "It broke at"} {c.brokeAt} {SENTENCE.split(". ").slice(1).join(". ")}
+        </p>
+        <div className="mt-10 flex justify-end">
+          <div className="relative bg-[#090909] px-8 py-8 text-[#eceae3] shadow-[8px_8px_0_0_#f4d44d] md:px-12 md:py-10">
+            <h2 id="ed-break-title" className="font-pixel text-[clamp(2.6rem,6vw,6rem)] leading-[0.9] tracking-[-0.06em]">
+              What went wrong?
+            </h2>
+            <span aria-hidden="true" className="absolute -bottom-5 right-10 size-5 bg-[#090909] [clip-path:polygon(0_0,100%_0,100%_100%)]" />
+          </div>
+        </div>
+        <div className="mt-14 grid items-start gap-8 md:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+          <motion.div initial={{ opacity: 0, y: 16 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-60px" }} transition={{ duration: 0.6, ease: EASE }}>
+            <p className="mb-3 flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em]">
+              <Icon icon={SAYS} /> Uncoil answers
+            </p>
+            <Crop box={PART.answer} alt="Ask AI's answer: the first thing to fail was lookup_order with a ValidationError; start there." className="border-2 border-[#090909] bg-[#0b0d10] shadow-[8px_8px_0_0_#090909]" />
+          </motion.div>
+          <motion.div initial={{ opacity: 0, y: 16 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-60px" }} transition={{ duration: 0.6, ease: EASE, delay: 0.2 }} className="md:mt-24">
+            <p className="mb-3 flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em]">
+              <Icon icon={JUMP} /> And opens the step
+            </p>
+            <Crop box={PART.step} alt="The step tree with lookup_order marked as the failed step." className="border-2 border-[#090909] bg-[#0b0d10]" />
+            <div className="mt-8">
+              <Button on="cream" />
+            </div>
+          </motion.div>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+/** 4. Picture first: the real run runs edge to edge on a dark band, with pins on it; the words sit under it on the paper. */
+function PictureFirst() {
+  const { on, pick } = useTurns(3);
+  const pins = [
+    { x: 75, y: 20.5 },
+    { x: 57, y: 36 },
+    { x: 40, y: 81.5 },
+  ];
+  return (
+    <section id="break" className="scroll-mt-16 py-24 md:py-32" aria-labelledby="ed-break-title">
+      <div className="bg-[#090909] px-5 py-12 md:px-10 md:py-16">
+        <div className="relative mx-auto w-full max-w-[1280px]">
+          <Image src={SRC} alt={ALT} width={W} height={H} sizes="(min-width: 1280px) 1280px, 100vw" className="block h-auto w-full" />
+          {pins.map((p, i) => (
+            <button
+              key={i}
+              type="button"
+              aria-label={NOTES[i].title}
+              aria-pressed={on === i}
+              onMouseEnter={() => pick(i)}
+              onFocus={() => pick(i)}
+              onClick={() => pick(i)}
+              className={`absolute grid size-10 -translate-x-1/2 -translate-y-1/2 place-items-center border-2 transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#eceae3] ${on === i ? "border-[#090909] bg-[#f4d44d]" : "border-[#f4d44d] bg-[#090909]"}`}
+              style={{ left: `${p.x}%`, top: `${p.y}%` }}
+            >
+              <Icon icon={NOTES[i].icon} ink={on === i ? "#090909" : "#eceae3"} />
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="mx-auto -mt-px grid w-full max-w-[1280px] gap-10 px-5 pt-14 md:px-10 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <Heading className="text-[clamp(2.8rem,5.6vw,5.75rem)]" dim="text-black/40" />
+        <div>
+          <div className="border-l-4 border-[#f4d44d] pl-5" aria-live="polite">
+            <p className="flex items-center gap-3 text-lg font-medium">
+              <Icon icon={NOTES[on].icon} /> {NOTES[on].title}
+            </p>
+            <p className="mt-1 text-black/70">{NOTES[on].text}</p>
+          </div>
+          <p className="mt-8 max-w-[40ch] text-lg leading-8 text-black/75">{SENTENCE}</p>
+          <div className="mt-6">
+            <Button on="cream" />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** 5. Zoom: the words on the paper on the left; on the right a dark panel whose tabs zoom the real picture into each part. */
+function Zoom() {
+  const { on, pick, release } = useTurns(3);
+  const boxes = [PART.failed, PART.answer, PART.step];
+  const b = boxes[on];
+  const scale = Math.min(W / b.w, H / b.h);
+  return (
+    <Section>
+      <div className="mx-auto grid w-full max-w-[1360px] items-center gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <div>
+          <Heading className="text-[clamp(2.8rem,5vw,5rem)]" dim="text-black/40" />
+          <p className="mt-8 max-w-[38ch] text-lg leading-8 text-black/75">{SENTENCE}</p>
+          <div className="mt-8">
+            <Button on="cream" />
+          </div>
+        </div>
+        <div className="relative bg-[#090909] p-4 text-[#eceae3] shadow-[10px_10px_0_0_#f4d44d] md:p-6" onMouseLeave={release}>
+          <div role="tablist" aria-label="Parts of the failed run" className="flex flex-wrap gap-1">
+            {NOTES.map((n, i) => (
+              <button key={n.key} type="button" role="tab" aria-selected={on === i} onClick={() => pick(i)} onMouseEnter={() => pick(i)} className={`flex min-h-11 items-center gap-2 px-3 font-mono text-[12px] uppercase tracking-[0.12em] transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#eceae3] ${on === i ? "bg-[#eceae3] text-[#090909]" : "text-[#eceae3]/60 hover:text-[#eceae3]"}`}>
+                <Icon icon={n.icon} ink={on === i ? "#090909" : "#eceae3"} /> {n.title}
+              </button>
+            ))}
+          </div>
+          <div className="relative mt-4 aspect-[2000/814] overflow-hidden bg-[#0b0d10]">
+            <motion.div
+              className="absolute left-0 top-0 w-full origin-top-left"
+              initial={false}
+              animate={{ scale, x: `${(-b.x / W) * 100 * scale}%`, y: `${(-b.y / H) * 100 * scale}%` }}
+              transition={{ duration: 0.8, ease: EASE }}
+            >
+              <Image src={SRC} alt={ALT} width={W} height={H} sizes="(min-width: 1360px) 1800px, 200vw" className="block h-auto w-full" />
+            </motion.div>
+          </div>
+          <p className="mt-4 text-[15px] text-[#eceae3]/75" aria-live="polite">
+            {NOTES[on].text}
+          </p>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+export function BrokeLayouts({ v }: { v: number }) {
+  if (v === 2) return <Backwards />;
+  if (v === 3) return <Question />;
+  if (v === 4) return <PictureFirst />;
+  if (v === 5) return <Zoom />;
+  return <Callouts />;
+}

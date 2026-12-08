@@ -9,6 +9,7 @@ vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 const { GET } = await import("./route");
+const { apiKeyProjectCache } = await import("@/lib/ingest-cache");
 
 const KEY = ["uncoil", "sk", "live", "abcdef0123456789"].join("_");
 
@@ -22,6 +23,7 @@ const row = {
 };
 
 beforeEach(() => {
+  apiKeyProjectCache.clear();
   query.mockReset();
   listTraces.mockReset();
   query.mockImplementation(async (_fn: unknown, args: { apiKeyHash?: string }) => (args.apiKeyHash ? { _id: "proj_A" } : null));
@@ -89,6 +91,12 @@ describe("GET /api/v1/runs", () => {
     expect(filters).toMatchObject({ minCostUsd: 0.5, minLatencyMs: 2000, facets: { traceName: ["support-agent"], modelId: ["gpt-4o"] } });
   });
 
+  it("filters by release tag", async () => {
+    await get("?release=v1.4.0");
+    const [, filters] = listTraces.mock.calls[0];
+    expect(filters.facets).toEqual({ release: ["v1.4.0"] });
+  });
+
   it("leaves the new filters unset when omitted", async () => {
     await get();
     const [, filters] = listTraces.mock.calls[0];
@@ -100,6 +108,7 @@ describe("GET /api/v1/runs", () => {
   it("only reads the project that owns the key", async () => {
     await get();
     expect(listTraces.mock.calls[0][0]).toBe("proj_A");
+    apiKeyProjectCache.clear();
     query.mockImplementation(async (_fn: unknown, args: { apiKeyHash?: string }) => (args.apiKeyHash ? { _id: "proj_B" } : null));
     await get("?projectId=proj_A");
     expect(listTraces.mock.calls[1][0]).toBe("proj_B");

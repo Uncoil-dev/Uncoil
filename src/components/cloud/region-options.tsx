@@ -27,7 +27,7 @@ export function useChoose(next: string, intent: "explore" | "build") {
     const target = `/cloud/connecting?region=${encodeURIComponent(regionId)}&next=${encodeURIComponent(next)}&intent=${intent}`;
     // Show the picked state before the browser may cross to a different regional origin, so a
     // click never appears to do nothing.
-    window.setTimeout(() => window.location.assign(target), 120);
+    window.setTimeout(() => window.location.assign(new URL(target, window.location.origin).href), 120);
   }
   return { pending, choose };
 }

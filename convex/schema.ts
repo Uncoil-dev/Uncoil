@@ -17,6 +17,7 @@ export default defineSchema({
       v.literal("team"),
       v.literal("enterprise"),
     )),
+    guardMaxCostUsd: v.optional(v.number()), // project-wide cost cap per run, fetched by the SDK Spend Guard
     stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),
     stripeSubscriptionStatus: v.optional(v.string()),
@@ -40,6 +41,8 @@ export default defineSchema({
     // Month for which the owner was already emailed that new data is paused at the Free span limit.
     usagePausedMonth: v.optional(v.string()),
     apiKeyLastUsedAt: v.optional(v.number()),
+    // When the owner was sent the one setup reminder for a project that had received no trace.
+    nudgedAt: v.optional(v.number()),
     onboardingStep: v.optional(v.union(v.literal("project"), v.literal("api-key"), v.literal("install"), v.literal("waiting"), v.literal("success"))),
     onboardingDismissedAt: v.optional(v.number()),
     onboardingSdk: v.optional(v.union(v.literal("python"), v.literal("typescript"))),
@@ -58,6 +61,7 @@ export default defineSchema({
       enforcementMode: v.union(v.literal("observe"), v.literal("enforce")),
       maxCostPerRun: v.optional(v.number()),
       maxCostPerDay: v.optional(v.number()),
+      maxCostPerUserPerDay: v.optional(v.number()),
       fallbackChain: v.array(v.string()),
       retryPolicy: v.object({
         maxAttempts: v.number(),
@@ -128,13 +132,20 @@ export default defineSchema({
     release: v.optional(v.string()),
     // Most recent span ids counted into this run, so a span delivered twice is counted once.
     recentSpanIds: v.optional(v.array(v.string())),
+    // Which Spend Guard primitive stopped the run (cost_cap, loop_stop or kill_switch), from its guard_stop step.
+    guardStop: v.optional(v.string()),
+    // Error spans counted into this run. A completed run with errors recovered through a retry.
+    errorCount: v.optional(v.number()),
+    // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
+    failureCheck: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])
     .index("by_projectId_and_runId", ["projectId", "runId"])
     .index("by_projectId_createdAt", ["projectId", "createdAt"])
     .index("by_projectId_status", ["projectId", "status"])
-    .index("by_projectId_and_sessionId", ["projectId", "sessionId"]),
+    .index("by_projectId_and_sessionId", ["projectId", "sessionId"])
+    .index("by_projectId_environment_createdAt", ["projectId", "environment", "createdAt"]),
 
   sessions: defineTable({
     projectId: v.id("projects"),
@@ -173,6 +184,8 @@ export default defineSchema({
     // Set when the alert was recorded but nobody was messaged because the rule was snoozed or quiet hours were on.
     silencedBy: v.optional(v.union(v.literal("snoozed"), v.literal("quiet_hours"))),
     resolvedAt: v.optional(v.number()),
+    // For run_failed: the run's failure check (agentRuns.failureCheck) this alert is waiting to post for.
+    failureCheck: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])
@@ -380,7 +393,8 @@ export default defineSchema({
     source: v.string(),
     lastManualRefreshAt: v.optional(v.number()),
   })
-    .index("by_projectId_and_runId", ["projectId", "runId"]),
+    .index("by_projectId_and_runId", ["projectId", "runId"])
+    .index("by_projectId_and_updatedAt", ["projectId", "updatedAt"]),
 
   tinybirdReadBudget: defineTable({
     day: v.string(),
@@ -411,6 +425,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_enabled", ["enabled"]),
 
+  // Owners who unsubscribed from an email kind. A row means "do not send"; the id is the Better Auth user id.
+  emailOptOuts: defineTable({
+    ownerId: v.string(),
+    scope: v.literal("setup"),
+    createdAt: v.number(),
+  }).index("by_ownerId_scope", ["ownerId", "scope"]),
+
   // One weekly email (and optional Slack post) per project, sent Monday morning UTC.
   weeklySummaries: defineTable({
     projectId: v.id("projects"),
@@ -430,7 +451,8 @@ export default defineSchema({
     costUsd: v.number(),
     updatedAt: v.number(),
   })
-    .index("by_projectId_and_period", ["projectId", "period"]),
+    .index("by_projectId_and_period", ["projectId", "period"])
+    .index("by_updatedAt", ["updatedAt"]),
 
   guardHalts: defineTable({
     projectId: v.id("projects"),
@@ -440,6 +462,16 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_projectId_and_scope_and_target", ["projectId", "scope", "target"]),
+
+  fixes: defineTable({
+    projectId: v.id("projects"),
+    fingerprint: v.string(),
+    note: v.string(),
+    runId: v.optional(v.string()),
+    release: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_projectId_and_fingerprint", ["projectId", "fingerprint"]),
 
   prompts: defineTable({
     projectId: v.id("projects"),

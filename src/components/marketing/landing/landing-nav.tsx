@@ -31,8 +31,8 @@ const ring = "focus-visible:outline-1 focus-visible:outline-solid focus-visible:
 function Logo() {
   return (
     <Link href="/" aria-label="Uncoil home" className={`flex h-11 shrink-0 items-center ${ring} outline-offset-4`}>
-      <span className="block w-[101px] overflow-hidden">
-        <Image src="/logos/uncoil/uncoil-logo-on-dark.svg" alt="Uncoil" width={101} height={26} unoptimized loading="eager" className="block h-[26px] w-[101px] max-w-none" />
+      <span className="block w-[124px] overflow-hidden">
+        <Image src="/logos/uncoil/uncoil-logo-on-dark.svg" alt="Uncoil" width={124} height={32} unoptimized loading="eager" className="block h-[32px] w-[124px] max-w-none" />
       </span>
     </Link>
   );

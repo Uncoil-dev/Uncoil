@@ -145,7 +145,7 @@ export function Price() {
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)] lg:items-end lg:gap-14">
           <h2 id="ed-price-title" className={`max-w-[18ch] ${H3}`}>
             Free to start. Pro is ${pro.monthly}
-            <span className="[text-shadow:3px_3px_0_#f4d44d]">.</span>
+            <span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
           </h2>
           <p className="max-w-md text-[15px] leading-6 text-black/70 lg:justify-self-end">
             Every plan has the trace view and the cost view. Pay for alerts, any question to Ask AI and longer history.

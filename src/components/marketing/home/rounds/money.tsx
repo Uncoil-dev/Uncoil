@@ -68,11 +68,11 @@ export function Money() {
   }, [calm, held]);
 
   return (
-    <section id="money" className="scroll-mt-16 px-5 py-12 text-[#090909] md:px-10 md:py-16" aria-labelledby="money-title">
+    <section id="money" className="scroll-mt-16 px-5 py-10 text-[#090909] md:px-10 md:py-14" aria-labelledby="money-title">
       <div className="mx-auto w-full max-w-[1280px]">
-        <h2 id="money-title" className="max-w-[18ch] font-pixel text-[clamp(2.75rem,5.6vw,5.75rem)] leading-[0.9] tracking-[-0.07em] text-balance">
+        <h2 id="money-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em] text-balance">
           Know what it costs.
-          <span className="mt-2 block text-black/40">Stop what loops.</span>
+          <span className="mt-1 block text-black/40">Stop what loops.</span>
         </h2>
 
         <div className="mt-8 grid gap-10 md:mt-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>
@@ -90,15 +90,20 @@ export function Money() {
                     setHeld(true);
                   }}
                   aria-pressed={on === i}
-                  className={`w-full border-r-2 py-5 pr-6 text-left transition-[opacity,border-color] duration-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909] ${on === i ? "border-[#090909]" : "border-black/15 opacity-45 hover:opacity-75"}`}
+                  className={`w-full border-r-2 py-3 pr-6 text-left transition-[opacity,border-color] duration-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909] ${on === i ? "border-[#090909]" : "border-black/15 opacity-45 hover:opacity-75"}`}
                 >
                   <span className={`inline-block px-2 py-1 font-mono text-[11px] uppercase tracking-[0.14em] ${on === i ? "bg-[#090909] text-[#f4d44d]" : "bg-black/10"}`}>{x.tag}</span>
-                  <span className="mt-3 block text-[clamp(1.4rem,2.2vw,1.9rem)] leading-tight">{x.q}</span>
-                  <span className="mt-2 block max-w-[42ch] text-[16px] leading-7 text-black/70">{x.a}</span>
+                  <span className="mt-2 block text-[clamp(1.25rem,1.9vw,1.6rem)] leading-tight">{x.q}</span>
+                  {/* Only the open question shows its answer, so the list stays short. */}
+                  <span className={`grid transition-[grid-template-rows] duration-300 ${on === i ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+                    <span className="overflow-hidden">
+                      <span className="mt-2 block max-w-[42ch] text-[16px] leading-7 text-black/70">{x.a}</span>
+                    </span>
+                  </span>
                 </button>
               </li>
             ))}
-            <li className="flex flex-wrap gap-x-6 pt-4">
+            <li className="flex flex-wrap gap-x-6 pt-2">
               <Link href="/demo/project" className="inline-flex min-h-11 items-center gap-2 text-[15px] underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]">
                 Open the demo <ArrowRight aria-hidden="true" className="size-4" />
               </Link>
@@ -108,7 +113,7 @@ export function Money() {
             </li>
           </ul>
 
-          <div className="relative flex items-center bg-[#090909] px-5 pb-20 pt-12 md:px-12 md:pb-24 md:pt-16">
+          <div className="relative flex items-center bg-[#090909] px-5 py-10 md:px-10 md:py-12">
             <span aria-hidden="true" className="absolute inset-0" style={DOTS} />
             <div aria-live="polite" className="relative w-full">
               {VIEWS[on]}

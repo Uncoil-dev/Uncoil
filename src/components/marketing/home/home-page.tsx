@@ -18,6 +18,7 @@ import { CostsNight } from "./rounds/costs-night";
 import { ErrorGroups } from "./rounds/error-groups";
 import { ProofStrip } from "./rounds/proof-strip";
 import { Security } from "./rounds/security";
+import { SpendGuard } from "./rounds/spend-guard";
 import { CasePicker } from "./case-picker";
 import { Inventory } from "./inventory";
 import { Price } from "./price";
@@ -75,6 +76,9 @@ export function HomePage() {
         </PaperGround>
         <PaperGround marks="alerts">
           <Alerts />
+        </PaperGround>
+        <PaperGround marks="guard">
+          <SpendGuard />
         </PaperGround>
         <AfterSignup />
         <Inventory />

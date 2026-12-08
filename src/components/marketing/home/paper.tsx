@@ -68,6 +68,11 @@ const SETS = {
     { kind: "steps", top: "74%", left: "86%", w: 240 },
     { kind: "fan", top: "88%", left: "30%", w: 220 },
   ],
+  guard: [
+    { kind: "notch", top: "70%", left: "-3%", w: 220, flip: true },
+    { kind: "frames", top: "2%", left: "80%", w: 260 },
+    { kind: "ruler", top: "94%", left: "70%", w: 240 },
+  ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },

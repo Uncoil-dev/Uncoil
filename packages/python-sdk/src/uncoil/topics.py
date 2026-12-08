@@ -1,11 +1,10 @@
 """`uncoil topics`: lists the project's topics with its API key."""
 
-import argparse
 import json
 import os
-import sys
 from typing import Any, Dict, List, Optional
 
+from ._cli import Parser, fail, with_error
 from .doctor import REGION_HOSTS, _key_region
 
 
@@ -60,7 +59,7 @@ def format_topics(result: Dict[str, Any]) -> str:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="uncoil topics", description="Lists your project's topics.")
+    parser = Parser(argv=argv, prog="uncoil topics", description="Lists your project's topics.")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: UNCOIL_REGION, else from the key)")
     parser.add_argument("--host", help="Custom host (default: UNCOIL_HOST)")
@@ -69,7 +68,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         result = fetch_topics(args.key, args.region, args.host)
     except RuntimeError as error:
-        print(str(error), file=sys.stderr)
-        return 1
+        return fail(args.json, "topics_failed", str(error))
     print(json.dumps(result, indent=2) if args.json else format_topics(result))
     return 0

@@ -1,5 +1,6 @@
 import { reportHandledError } from "@/lib/crash-report";
 import { projectForApiKeyRequest } from "@/lib/api-key-auth";
+import { frameUntrusted } from "@/lib/mcp-untrusted";
 import { redactString } from "@/lib/redaction";
 import { toRunSummary } from "@/lib/run-summary";
 import { getRunSummary, getSpansForRun, listTraces } from "@/lib/tinybird";
@@ -52,7 +53,7 @@ function limitArg(value: unknown) {
 
 function runLine(run: ReturnType<typeof toRunSummary>) {
   const error = run.firstError ? ` | error: ${run.firstError.replace(/\s+/g, " ").slice(0, MAX_TEXT)}` : "";
-  return `${run.runId} | ${run.name} | ${run.status} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
+  return `${run.runId} | ${run.name.replace(/\s+/g, " ").slice(0, MAX_TEXT)} | ${run.status} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
 }
 
 async function recentRuns(projectId: string, rules: Rules, status: "all" | "error" | "healthy", limit: number) {
@@ -112,7 +113,7 @@ export async function POST(request: Request) {
         if (args.limit !== undefined && !Number.isFinite(Number(args.limit))) return rpcError(id, -32602, "limit must be a number between 1 and " + MAX_LIMIT);
         if (name === "get_run" && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
         const output = await callTool(auth.projectId, auth.redactionRules, name, args);
-        return output === null ? text(id, "Run not found.", true) : text(id, capOutput(String(output)));
+        return output === null ? text(id, "Run not found.", true) : text(id, frameUntrusted(capOutput(String(output))));
       } catch (error) {
         await reportHandledError("POST /api/mcp", error);
         return text(id, "Run data is temporarily unavailable. Try again in a moment.", true);

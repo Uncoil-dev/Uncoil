@@ -32,6 +32,13 @@ describe("feature pages", () => {
     expect(render("failures")).toMatch(/<iframe[^>]+src="\/demo\/project\/alerts"/);
   });
 
+  it("describes the alert by what alert messages carry: the rule, the number against its limit and a link back", () => {
+    const [, alertStep] = FEATURES.failures.steps[0];
+    expect(alertStep).not.toMatch(/environment|release/i);
+    expect(alertStep).toMatch(/rule/);
+    expect(alertStep).toMatch(/limit/);
+  });
+
   it("falls back to the two-line setup for a feature with no code of its own", () => {
     const html = render("reports");
     expect(html).toContain("npm install @uncoil.dev/sdk");

@@ -45,7 +45,7 @@ export async function recordRunSummary(span: SpanEvent) {
     runId: span.runId, projectId: span.projectDocId as Id<"projects">, costUsd: span.costUsd, spanType: span.spanType, createdAt: span.createdAt,
     modelId: span.modelId || undefined, sessionId: span.sessionId || undefined,
     environment: span.environment || undefined, release: span.release || undefined,
-    spanId: span.spanId || undefined,
+    spanId: span.spanId || undefined, latencyMs: span.latencyMs || undefined,
     testTrace: span.tags?.includes(TEST_TRACE_TAG) || undefined,
   });
 }

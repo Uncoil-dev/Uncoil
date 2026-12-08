@@ -1,4 +1,5 @@
-import { bucketRunsByDay, lastDays, utcDayKey } from "@/lib/run-trend";
+import { RUN_TREND_LIMIT, bucketRunsByDay, lastDays, utcDayKey } from "@/lib/run-trend";
+import { formatErrorRate } from "./tracing/format";
 
 /** Caption under the overview Spend tile: the window the figure covers, or its source when analytics are unavailable. */
 export function spendDetail(rangeDays: number, fromSavedSummary: boolean) {
@@ -50,11 +51,38 @@ export function buildRunTrendSeries(
   runs: Array<{ startedAt: string; status: string }>,
   now: Date = new Date(),
 ) {
-  return bucketRunsByDay(range, runs, now).map(({ day, runs: total, failed }) => ({
+  return toRunTrendPoints(bucketRunsByDay(range, runs, now));
+}
+
+function toRunTrendPoints(days: Array<{ day: string; runs: number; failed: number }>) {
+  return days.map(({ day, runs: total, failed }) => ({
     day,
     runs: total,
     failureRate: total ? Math.round((failed / total) * 100) : 0,
   }));
+}
+
+/** Run chart, failure rate and card note for the overview from the per-day counts of the whole range. */
+export function summarizeRunTrend(
+  range: number,
+  trend: { days: Array<{ day: string; runs: number; failed: number }>; capped: boolean } | null | undefined,
+  now: Date = new Date(),
+) {
+  const days = trend?.days ?? bucketRunsByDay(range, [], now);
+  const totalRuns = days.reduce((sum, point) => sum + point.runs, 0);
+  const failedRuns = days.reduce((sum, point) => sum + point.failed, 0);
+  const window = `in the last ${plural(range, "day")}`;
+  return {
+    series: toRunTrendPoints(days),
+    totalRuns,
+    failedRuns,
+    failureRate: formatErrorRate(failedRuns, totalRuns),
+    note: trend?.capped
+      ? `From the latest ${RUN_TREND_LIMIT.toLocaleString("en-US")} runs`
+      : totalRuns
+        ? `${plural(totalRuns, "run")} ${window}`
+        : `No runs ${window}`,
+  };
 }
 
 export function buildQualityTrendSeries(

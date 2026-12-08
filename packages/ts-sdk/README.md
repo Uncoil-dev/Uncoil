@@ -461,6 +461,10 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 `npx @uncoil.dev/sdk report <runId>` prints a Markdown postmortem of one run to paste into an issue or PR: the first failing step, its trimmed error, cost, duration, a link to the run, and the known fix when the host returns one. Payloads are left out; `--include-io` adds the failing step's input and output, each trimmed to 2 KB. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region` and `--host`. It uses `GET /api/v1/runs/{runId}`.
 
 
+### Try the Spend Guard on your own runs
+
+`npx @uncoil.dev/sdk guard simulate --max-cost 2 --max-steps 50` replays your most recent runs (100 by default, up to 500 with `--last`) against a cost cap and/or a step limit and prints how many runs the guard would have stopped, the estimated spend avoided and the three costliest stops. It is read-only: it only calls `GET /api/v1/runs` with your key and changes nothing. Run summaries hold totals, so the estimate assumes spend grows evenly across a run's steps. It accepts `--key`, `--region`, `--host` and `--json`.
+
 ### Import a gateway log export
 
 `npx @uncoil.dev/sdk import export.json --format gateway-json` reads a request export from an LLM gateway (a JSON array, JSON lines, or a CSV with a header row) and sends each row to Uncoil as one run. Model, token counts, latency, cost, request and response bodies are kept; the user id becomes the end user, the session id becomes the session, and custom properties become run metadata. Imported runs are tagged `gateway-import`, and rows without a request id are skipped. Add `--dry-run` to count what would be imported without sending anything or needing a key. It accepts `--key`, `--region`, `--host` and `--json`.

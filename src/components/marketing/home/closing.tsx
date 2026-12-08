@@ -20,9 +20,14 @@ const H = FIELD_ROWS * CELL;
 
 function Field() {
   return (
-    <div aria-hidden="true" className="pointer-events-none relative -mt-10 h-[300px] overflow-hidden md:-mt-14 md:h-[384px]">
+    <div
+      aria-hidden="true"
+      className="pointer-events-none relative -mt-10 h-[300px] overflow-hidden md:-mt-14 md:h-[384px]"
+      // The field fades out at the bottom too, so it melts into the footer instead of ending on a line.
+      style={{ maskImage: "linear-gradient(to bottom, black 45%, transparent 100%)", WebkitMaskImage: "linear-gradient(to bottom, black 45%, transparent 100%)" }}
+    >
       {/* The glow the cells rise out of, low and in the middle. */}
-      <span className="absolute inset-x-0 bottom-0 h-full" style={{ background: "radial-gradient(ellipse 42% 70% at 50% 100%, rgba(244,212,77,0.22), rgba(244,212,77,0.06) 55%, transparent 80%)" }} />
+      <span className="absolute inset-x-0 bottom-0 h-full" style={{ background: "radial-gradient(ellipse 42% 70% at 50% 75%, rgba(244,212,77,0.22), rgba(244,212,77,0.06) 55%, transparent 80%)" }} />
       <svg
         width={W}
         height={H}
@@ -34,7 +39,7 @@ function Field() {
         {Array.from({ length: FIELD_COLS + 1 }, (_, i) => (
           <line key={`v${i}`} x1={i * CELL + 0.5} y1={0} x2={i * CELL + 0.5} y2={H} stroke="rgba(236,234,227,0.07)" />
         ))}
-        {Array.from({ length: FIELD_ROWS + 1 }, (_, i) => (
+        {Array.from({ length: FIELD_ROWS }, (_, i) => (
           <line key={`h${i}`} x1={0} y1={i * CELL + 0.5} x2={W} y2={i * CELL + 0.5} stroke="rgba(236,234,227,0.07)" />
         ))}
         {CELLS.map((c, i) => (

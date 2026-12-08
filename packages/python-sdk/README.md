@@ -429,7 +429,7 @@ Run `uncoil` with `--help` (or `-h`) to list every command with one line on what
 
 ## Project setup helper
 
-`uncoil init` (or `python -m uncoil init [folder]`) reads `pyproject.toml` and `requirements*.txt`, notices OpenAI, Anthropic, LangChain, LangGraph and FastAPI/Flask/Django, and prints the install command for your package manager, the one line to add at startup (`uncoil.init()`) and the next commands. It is read-only and changes no files, never prints a key, and warns when no `.gitignore` (in the project or a parent folder up to the git root) covers `.env` files before you save the key in one.
+`uncoil init` (or `python -m uncoil init [folder]`) reads `pyproject.toml` and `requirements*.txt`, notices OpenAI, Anthropic, LangChain, LangGraph and FastAPI/Flask/Django, and prints the install command for your package manager, the one line to add at startup (`uncoil.init()`) and the next commands. Add `--json` for one JSON object on stdout (`{"ok": true, "packageManager", "providers", "frameworks", ...}`, or the shared error object). It is read-only and changes no files, never prints a key, and warns when no `.gitignore` (in the project or a parent folder up to the git root) covers `.env` files before you save the key in one.
 
 ## Sign in from the terminal
 
@@ -438,7 +438,7 @@ pip install "uncoil-sdk[login]"
 uncoil login
 ```
 
-Opens your browser, asks you to confirm (and pick or create a project), then saves `UNCOIL_API_KEY` and `UNCOIL_PROJECT_ID` to `.env.local` (mode 0600) and adds the file to `.gitignore` in a git repo. The key comes back encrypted for a throwaway key made on your machine and is never printed. Options: `--no-browser` (print the address and code only, for SSH and CI shells), `--env-file <path>`, `--region eu|us`, `--host`, `--new-project <name>` and `--json`. Then run `uncoil doctor`.
+Opens your browser, asks you to confirm (and pick or create a project), then saves `UNCOIL_API_KEY` and `UNCOIL_PROJECT_ID` to `.env.local` (mode 0600) and adds the file to `.gitignore` in a git repo. The key comes back encrypted for a throwaway key made on your machine and is never printed. Options: `--no-browser` (print the address and code only, for SSH and CI shells), `--env-file <path>`, `--region eu|us`, `--host`, `--new-project <name>` and `--json`. With `--json`, progress lines go to stderr and stdout holds only the final result: `{"ok": true, "message", "projectId", "projectName", "envFile"}`, or the shared error object on failure. Then run `uncoil doctor`.
 
 ## Setup checker
 

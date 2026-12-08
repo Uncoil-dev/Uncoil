@@ -40,3 +40,13 @@ export function stairs(p: number, steps = 8, rows = SEAM_ROWS): number[] {
   const rise = Math.min(1, Math.max(0, p));
   return Array.from({ length: steps }, (_, k) => 1 + Math.round(rise * (rows - 2) * ((k + 1) / steps)));
 }
+
+/**
+ * Blinds for a scan seam at `p` (0 open, 1 closed): one horizontal bar per row of the band, the
+ * fraction of that row the lower colour fills. The bottom row is always full; bars thin out going
+ * up and thicken as you scroll, like scanlines closing over the page.
+ */
+export function blinds(p: number, rows = SEAM_ROWS): number[] {
+  const shut = Math.min(1, Math.max(0, p));
+  return Array.from({ length: rows }, (_, r) => (r === rows - 1 ? 1 : Math.min(1, Math.max(0, 0.15 + shut * 1.3 - ((rows - 1 - r) / rows) * 1.1))));
+}

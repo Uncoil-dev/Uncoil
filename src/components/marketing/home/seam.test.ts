@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SEAM_COLS, SEAM_ROWS, drips, stairs } from "./seam";
+import { SEAM_COLS, SEAM_ROWS, blinds, drips, stairs } from "./seam";
 
 const total = (p: number) => drips(p, 3).reduce((n, d) => n + d.len, 0);
 
@@ -26,5 +26,18 @@ describe("stairs seam", () => {
     expect(full.every((h, i) => i === 0 || h >= full[i - 1])).toBe(true);
     expect(full[full.length - 1]).toBe(SEAM_ROWS - 1);
     expect(stairs(0).every((h) => h === 1)).toBe(true);
+  });
+});
+
+describe("scan seam", () => {
+  it("keeps the bottom row full and thickens every bar as it closes", () => {
+    const open = blinds(0);
+    const shut = blinds(1);
+    expect(open).toHaveLength(SEAM_ROWS);
+    expect(open[SEAM_ROWS - 1]).toBe(1);
+    expect(open[0]).toBe(0);
+    open.forEach((f, r) => expect(shut[r]).toBeGreaterThanOrEqual(f));
+    // Bars thin out going up.
+    for (let r = 1; r < SEAM_ROWS; r++) expect(shut[r]).toBeGreaterThanOrEqual(shut[r - 1]);
   });
 });

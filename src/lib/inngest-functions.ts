@@ -135,7 +135,8 @@ export const processAlert = inngest.createFunction(
 
     const logged = await step.run("log-to-convex", async () => {
       const convex = getConvexClient();
-      return await convex.mutation(api.alerts.create, {
+      return await convex.mutation(api.alerts.createFromServer, {
+        serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
         projectId: alert.projectId as Id<"projects">,
         runId: alert.runId,
         type: alert.type,
@@ -145,7 +146,7 @@ export const processAlert = inngest.createFunction(
       });
     });
 
-    // alerts.create posts a new alert to the project's Discord, Slack and Teams channels; a repeat for the same run posts nothing.
+    // alerts.createFromServer posts a new alert to the project's Discord, Slack and Teams channels; a repeat for the same run posts nothing.
     return { ok: true, duplicate: !logged.created };
   },
 );

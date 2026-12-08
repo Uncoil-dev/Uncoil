@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, mutation, query } from "./_generated/server";
+import { requireServer } from "./serverAuth";
 
 /**
  * Atomically check and increment a cost counter.
@@ -11,12 +12,14 @@ import { internalMutation, mutation, query } from "./_generated/server";
  */
 export const checkAndIncrementCost = mutation({
   args: {
+    serverSecret: v.string(),
     projectId: v.id("projects"),
     period: v.string(),
     incrementUsd: v.number(),
     maxCost: v.number(),
   },
-  handler: async (ctx, { projectId, period, incrementUsd, maxCost }) => {
+  handler: async (ctx, { serverSecret, projectId, period, incrementUsd, maxCost }) => {
+    requireServer(serverSecret);
     const existing = await ctx.db
       .query("costCounters")
       .withIndex("by_projectId_and_period", (q) =>
@@ -55,10 +58,12 @@ export const checkAndIncrementCost = mutation({
  */
 export const getCostCounter = query({
   args: {
+    serverSecret: v.string(),
     projectId: v.id("projects"),
     period: v.string(),
   },
-  handler: async (ctx, { projectId, period }) => {
+  handler: async (ctx, { serverSecret, projectId, period }) => {
+    requireServer(serverSecret);
     const existing = await ctx.db
       .query("costCounters")
       .withIndex("by_projectId_and_period", (q) =>
@@ -76,10 +81,12 @@ export const getCostCounter = query({
  */
 export const resetDailyCostCounter = mutation({
   args: {
+    serverSecret: v.string(),
     projectId: v.id("projects"),
     day: v.string(), // "YYYY-MM-DD"
   },
-  handler: async (ctx, { projectId, day }) => {
+  handler: async (ctx, { serverSecret, projectId, day }) => {
+    requireServer(serverSecret);
     const period = `day:${day}`;
     const existing = await ctx.db
       .query("costCounters")

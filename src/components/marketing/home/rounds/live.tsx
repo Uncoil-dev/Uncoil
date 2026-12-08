@@ -100,7 +100,6 @@ export function Live() {
     setOn(i);
     setHeld(true);
   };
-  const view = VIEWS[on];
 
   return (
     <section id="live" className="relative scroll-mt-16 bg-[#090909] px-5 py-10 text-[#eceae3] md:px-10 md:py-14" aria-labelledby="live-title">
@@ -162,12 +161,24 @@ export function Live() {
         </div>
 
         <figure className="mt-10 grid gap-8 border-t-2 border-[#eceae3]/15 pt-6 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" aria-live="polite">
-          <figcaption>
-            <p className="font-mono text-[13px] tracking-[0.08em] text-[#f4d44d]">{view.at}</p>
-            <p className="mt-2 text-2xl leading-tight">{view.title}</p>
-            <p className="mt-3 max-w-[36ch] text-[16px] leading-7 text-[#eceae3]/70">{view.text}</p>
+          {/* Every view is laid out in the same cell, only the picked one shown, so the section keeps
+              the height of its tallest view and nothing below jumps while you hover along the row. */}
+          <figcaption className="grid">
+            {VIEWS.map((v, i) => (
+              <div key={v.at} aria-hidden={i !== on} className={`[grid-area:1/1] ${i === on ? "" : "invisible"}`}>
+                <p className="font-mono text-[13px] tracking-[0.08em] text-[#f4d44d]">{v.at}</p>
+                <p className="mt-2 text-2xl leading-tight">{v.title}</p>
+                <p className="mt-3 max-w-[36ch] text-[16px] leading-7 text-[#eceae3]/70">{v.text}</p>
+              </div>
+            ))}
           </figcaption>
-          <div className="border-2 border-[#eceae3]/20">{view.body}</div>
+          <div className="grid">
+            {VIEWS.map((v, i) => (
+              <div key={v.at} aria-hidden={i !== on} className={`[grid-area:1/1] self-center border-2 border-[#eceae3]/20 ${i === on ? "" : "invisible"}`}>
+                {v.body}
+              </div>
+            ))}
+          </div>
         </figure>
       </div>
     </section>

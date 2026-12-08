@@ -161,7 +161,7 @@ test("redactForShare masks secrets written as plain text key-value pairs", () =>
   const cases: [string, string][] = [
     ["password: hunter2secret", "password: [REDACTED_SECRET]"],
     ["db password=hunter2secret ok", "db password=[REDACTED_SECRET] ok"],
-    ["curl -H 'X-Api-Key: abcd1234efgh5678'", "curl -H 'X-Api-Key: [REDACTED_SECRET]'"],
+    ["curl -H 'X-Api-Key: xxxxxxxxxxxxxxxx'", "curl -H 'X-Api-Key: [REDACTED_SECRET]'"],
     ["client_secret = abc/def+123", "client_secret = [REDACTED_SECRET]"],
   ];
   for (const [input, expected] of cases) assert.equal(redactForShare(input), expected);

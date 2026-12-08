@@ -118,6 +118,25 @@ def test_tags_over_the_ingest_limits_are_trimmed_with_one_warning(ingest_server)
     assert codes == ["bad_tags"]
 
 
+def test_requests_fallback_waits_as_long_as_the_httpx_path(ingest_server, monkeypatch):
+    host, received, rejected, _ = ingest_server
+    client = UncoilClient(api_key=KEY, host=host)
+    client._http = None  # as when httpx is not installed
+    timeouts = []
+    real_post = uncoil._requests_fallback.post
+
+    def post(*args, **kwargs):
+        timeouts.append(kwargs.get("timeout"))
+        return real_post(*args, **kwargs)
+
+    monkeypatch.setattr(uncoil._requests_fallback, "post", post)
+    uncoil.llm_call("hi", "hello", "test-model", 0.001, 50, client=client)
+    assert client.flush(10)
+
+    assert len(received) == 1 and rejected == []
+    assert timeouts == [uncoil.INGEST_TIMEOUT_SECONDS] and uncoil.INGEST_TIMEOUT_SECONDS == 10
+
+
 def test_long_metadata_values_are_trimmed_like_the_ts_sdk(ingest_server):
     host, received, rejected, _ = ingest_server
     client = UncoilClient(api_key=KEY, host=host, metadata={"team": "search"})

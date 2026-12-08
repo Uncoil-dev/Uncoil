@@ -1,0 +1,160 @@
+"""`uncoil import <file> --format usage-csv`: sends each row of a provider usage CSV to Uncoil as one run, so older spend shows up next to new traces."""
+
+import argparse
+import csv
+import hashlib
+import http.client
+import json
+import math
+import os
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from .doctor import REGION_HOSTS, _key_region
+
+Row = Dict[str, str]
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Keeps the API key from following a redirect to another host; a redirect counts as a failed row."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_open = urllib.request.build_opener(_NoRedirect).open
+
+
+def parse_csv_file(path: str) -> List[Row]:
+    """Reads a CSV with a header row into dicts; a leading byte order mark and blank rows are ignored."""
+    with open(path, encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.reader(handle))
+    rows = [r for r in rows if any(cell != "" for cell in r)] or [[]]
+    header = [name.strip() for name in rows[0]]
+    return [{name: (cells[i] if i < len(cells) else "") for i, name in enumerate(header)} for cells in rows[1:]]
+
+
+def _pick(row: Row, *keys: str) -> Optional[str]:
+    for key in keys:
+        if row.get(key) not in (None, ""):
+            return row[key]
+    return None
+
+
+def _num(value: Optional[str]) -> Optional[float]:
+    try:
+        n = float("nan" if not value or "_" in value else value)
+    except ValueError:
+        return None
+    return (int(n) if n.is_integer() else n) if math.isfinite(n) else None
+
+
+def _iso(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    try:
+        when = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        when = when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+    return when.strftime("%Y-%m-%dT%H:%M:%S.") + f"{when.microsecond // 1000:03d}Z"
+
+
+def map_usage_row(row: Row, index: int) -> Optional[Dict[str, Any]]:
+    """Turns one usage row (timestamp, model, token counts, cost) into an Uncoil span, or None when it has no model. The id hashes the row and its position the same way as the TypeScript CLI, so re-importing a file does not create duplicates."""
+    model = _pick(row, "model", "model_id", "model_name")
+    if not model:
+        return None
+    digest = hashlib.sha1(json.dumps([index, list(row.values())], separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()[:16]
+    span: Dict[str, Any] = {
+        "spanId": f"import_usage_{digest}",
+        "runId": f"import_usage_{digest}",
+        "spanType": "llm_call",
+        "traceName": "Imported usage row",
+        "modelId": model,
+        "inputTokens": _num(_pick(row, "input_tokens", "prompt_tokens", "tokens_in")),
+        "outputTokens": _num(_pick(row, "output_tokens", "completion_tokens", "tokens_out")),
+        "costUsd": _num(_pick(row, "cost", "cost_usd", "total_cost")),
+        "createdAt": _iso(_pick(row, "timestamp", "date", "time", "created_at", "start_time")),
+        "tags": ["usage-import"],
+        "metadata": {"source": "usage-csv"},
+    }
+    return {k: v for k, v in span.items() if v is not None}
+
+
+def _with_required_fields(span: Dict[str, Any]) -> Dict[str, Any]:
+    """Ingest needs a timestamp, a latency and an input or output; usage rows have no body and may have no time."""
+    filled = {"createdAt": _iso(datetime.now(timezone.utc).isoformat()), "latencyMs": 0, **span}
+    if "input" not in filled and "output" not in filled:
+        filled["input"] = ""
+    return filled
+
+
+def run_import(path: str, api_key: Optional[str] = None, region: Optional[str] = None, host: Optional[str] = None, dry_run: bool = False) -> Dict[str, Any]:
+    """Reads a usage CSV and posts each row to /api/ingest. Raises ValueError with a plain message when the file or key is unusable."""
+    try:
+        rows = parse_csv_file(path)
+    except (OSError, UnicodeDecodeError, csv.Error) as error:
+        raise ValueError(f"Could not read {path}: {error}")
+    spans = [s for s in (map_usage_row(row, i) for i, row in enumerate(rows)) if s is not None]
+    summary = {"rows": len(rows), "sent": 0, "failed": 0, "skipped": len(rows) - len(spans), "dryRun": dry_run}
+    if dry_run:
+        return summary
+    key = (api_key or os.environ.get("UNCOIL_API_KEY") or "").strip()
+    if not key:
+        raise ValueError("No API key was found. Set UNCOIL_API_KEY, run `uncoil login`, or pass --key. Use --dry-run to check the file without one.")
+    target = (host or os.environ.get("UNCOIL_HOST") or REGION_HOSTS[region or _key_region(key) or "eu"]).rstrip("/")
+    for span in spans:
+        request = urllib.request.Request(f"{target}/api/ingest", data=json.dumps(_with_required_fields(span)).encode(), method="POST",
+                                         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+        try:
+            _open(request, timeout=15).close()
+            summary["sent"] += 1
+            continue
+        except urllib.error.HTTPError as error:
+            status = error.code
+            error.close()
+        except (OSError, http.client.HTTPException):
+            status = 0
+        summary["failed"] += 1
+        if status in (401, 403):
+            raise ValueError(f"Uncoil rejected the API key (HTTP {status}). Nothing more was sent.")
+        # Every rejected request counts toward pausing the key, so stop instead of sending the rest of the file.
+        if status == 429:
+            raise ValueError(f"Uncoil is rate limiting this key (HTTP 429). Stopped after {summary['sent']} rows; wait a minute and run the import again.")
+    return summary
+
+
+def format_summary(s: Dict[str, Any]) -> str:
+    head = f"Dry run: {s['rows'] - s['skipped']} of {s['rows']} rows would be imported" if s["dryRun"] else f"Imported {s['sent']} of {s['rows']} rows"
+    skipped = f", {s['skipped']} skipped (no request id or model)" if s["skipped"] else ""
+    failed = f", {s['failed']} failed" if s["failed"] else ""
+    return f"{head}{skipped}{failed}."
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="uncoil import", description="Imports a provider usage CSV into Uncoil, one run per row.")
+    parser.add_argument("file")
+    parser.add_argument("--format", required=True, help="usage-csv (gateway-json and otlp-json need the TypeScript CLI for now)")
+    parser.add_argument("--dry-run", action="store_true", help="Count and map rows without sending anything")
+    parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
+    parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: from the key)")
+    parser.add_argument("--host", help="Override the ingest host")
+    parser.add_argument("--json", action="store_true", help="Print the summary as JSON")
+    args = parser.parse_args(argv)
+    if args.format != "usage-csv":
+        print(f"--format {args.format} is not supported yet in Python, use the TypeScript CLI: npx @uncoil.dev/sdk import {args.file} --format {args.format}", file=sys.stderr)
+        return 2
+    if not args.key:
+        from . import load_uncoil_env
+        load_uncoil_env()
+    try:
+        summary = run_import(args.file, args.key, args.region, args.host, args.dry_run)
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(json.dumps(summary) if args.json else format_summary(summary))
+    return 1 if summary["failed"] else 0

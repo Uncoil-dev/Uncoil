@@ -1,127 +1,75 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { appHref } from "@/lib/app-links";
-import { useCase } from "./case-state";
 import { CopyPromptButton } from "./copy-prompt";
 import { MAIL } from "./founder";
-import { BODY, LABEL, primary, secondary } from "./ui";
+import { BODY, primary, secondary } from "./ui";
 import { INK_GRID, InkMarks } from "./paper";
-import { useCalm } from "./use-calm";
-import { FOUND, beatMs, clockAt, two } from "./closing-run";
+import { FIELD_COLS, FIELD_ROWS, fieldCells } from "./closing-field";
 
-// The closing scene replays the page's story in one strip: a run records step by step, step 06
-// fails, and a yellow line runs back to the step that caused it. It plays once, by itself, when it
-// comes into view; then the one thing left to do is start.
+// The closing is one short ask: a two-line headline, one line, two buttons, then a field of square
+// cells in the logo's dissolve rising out of a low yellow glow. Nothing to read or click in the art.
 
-function usePhase() {
-  const calm = useCalm();
-  const ref = useRef<HTMLDivElement>(null);
-  const [phase, setPhase] = useState(0);
-  const [started, setStarted] = useState(false);
+const CELL = 64;
+const CELLS = fieldCells();
+const W = FIELD_COLS * CELL;
+const H = FIELD_ROWS * CELL;
 
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || started) return;
-    const io = new IntersectionObserver(([e]) => e.isIntersecting && setStarted(true), { threshold: 0.45 });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [started]);
-
-  useEffect(() => {
-    if (!started || phase >= FOUND) return;
-    const t = setTimeout(() => setPhase((p) => (calm ? FOUND : p + 1)), calm ? 0 : beatMs(phase));
-    return () => clearTimeout(t);
-  }, [started, phase, calm]);
-
-  return { ref, phase };
+function Field() {
+  return (
+    <div aria-hidden="true" className="pointer-events-none relative -mt-10 h-[300px] overflow-hidden md:-mt-14 md:h-[384px]">
+      {/* The glow the cells rise out of, low and in the middle. */}
+      <span className="absolute inset-x-0 bottom-0 h-full" style={{ background: "radial-gradient(ellipse 42% 70% at 50% 100%, rgba(244,212,77,0.22), rgba(244,212,77,0.06) 55%, transparent 80%)" }} />
+      <svg
+        width={W}
+        height={H}
+        viewBox={`0 0 ${W} ${H}`}
+        shapeRendering="crispEdges"
+        className="absolute bottom-0 left-1/2 -translate-x-1/2"
+        style={{ maskImage: "radial-gradient(ellipse 50% 100% at 50% 100%, black 55%, transparent 100%)", WebkitMaskImage: "radial-gradient(ellipse 50% 100% at 50% 100%, black 55%, transparent 100%)" }}
+      >
+        {Array.from({ length: FIELD_COLS + 1 }, (_, i) => (
+          <line key={`v${i}`} x1={i * CELL + 0.5} y1={0} x2={i * CELL + 0.5} y2={H} stroke="rgba(236,234,227,0.07)" />
+        ))}
+        {Array.from({ length: FIELD_ROWS + 1 }, (_, i) => (
+          <line key={`h${i}`} x1={0} y1={i * CELL + 0.5} x2={W} y2={i * CELL + 0.5} stroke="rgba(236,234,227,0.07)" />
+        ))}
+        {CELLS.map((c, i) => (
+          <rect
+            key={i}
+            x={c.x * CELL + 1}
+            y={c.y * CELL + 1}
+            width={CELL - 1}
+            height={CELL - 1}
+            fill={c.yellow ? "#f4d44d" : "#eceae3"}
+            opacity={c.yellow ? 0.55 : c.a}
+            className={c.blink === null ? undefined : "close-blink"}
+            style={c.blink === null ? undefined : ({ "--a": c.a, animationDelay: `${c.blink}s` } as CSSProperties)}
+          />
+        ))}
+      </svg>
+      <style>{`@keyframes close-blink{0%,100%{opacity:var(--a)}50%{opacity:.02}}@media (prefers-reduced-motion:no-preference){.close-blink{animation:close-blink 6s ease-in-out infinite}}`}</style>
+    </div>
+  );
 }
 
 export function Closing() {
-  const c = useCase();
-  const { ref, phase } = usePhase();
-  const self = c.cause === 6;
-  const cause = c.steps[c.cause - 1];
-  const found = phase >= FOUND;
-  // The trace line runs from step 06 back to the cause, under the row of steps.
-  const from = ((5 + 0.5) / 6) * 100;
-  const to = ((c.cause - 1 + 0.5) / 6) * 100;
-
   return (
-    <section id="close" data-doc-grid="" style={INK_GRID} className="relative isolate overflow-hidden px-5 pb-14 pt-14 text-[#eceae3] md:px-10 md:pb-20 md:pt-20" aria-labelledby="close-title">
+    <section id="close" data-doc-grid="" style={INK_GRID} className="relative isolate overflow-hidden px-5 pt-16 text-[#eceae3] md:px-10 md:pt-24" aria-labelledby="close-title">
       {/* The light sheets' drafting grid, grain and marks, drawn in cream; the footer below shares them. */}
       <InkMarks marks="close" />
       <div className="relative z-10 mx-auto flex max-w-[1200px] flex-col items-center text-center">
-        <p className={`text-[#eceae3]/55 ${LABEL}`}>Your next failed run</p>
-        <h2 id="close-title" className="mt-5 font-pixel text-[clamp(2.8rem,7vw,6.5rem)] leading-[0.88] tracking-[-0.07em]">
-          It breaks at 2 a.m.
-          <span className="block text-[#eceae3]/40">You know why by 2:01.</span>
+        <h2 id="close-title" className="font-pixel text-[clamp(2.6rem,6.4vw,6.25rem)] leading-[0.88] tracking-[-0.07em] text-balance">
+          Ship the agent.
+          <span className="block text-[#eceae3]/45">Sleep through the night.</span>
         </h2>
-      </div>
-
-      {/* The run, step by step. */}
-      <div ref={ref} className="relative z-10 mx-auto mt-12 w-full max-w-[1200px] md:mt-16">
-        <div className="flex items-baseline justify-between gap-4 border-b border-[#eceae3]/15 pb-3">
-          <span className={`text-[#eceae3]/55 ${LABEL}`}>Run · {c.steps[0].name}</span>
-          <span aria-hidden="true" className={`flex items-baseline gap-3 transition-colors duration-300 ${found ? "text-[#f4d44d]" : "text-[#eceae3]/75"}`}>
-            <span className="font-pixel text-[clamp(1.4rem,2.4vw,2rem)] tabular-nums leading-none tracking-[-0.04em]">{clockAt(phase)}</span>
-            <span className={`hidden sm:inline ${LABEL}`}>{found ? "cause found" : phase >= 7 ? "failed" : "recording"}</span>
-          </span>
-        </div>
-
-        <ol className="relative mt-5 grid grid-cols-3 gap-2 md:grid-cols-6 md:gap-3">
-          {c.steps.map((s, i) => {
-            const n = i + 1;
-            const on = phase >= n;
-            const failed = n === 6 && phase >= 7;
-            const isCause = n === c.cause && found;
-            const tone = isCause
-              ? "-translate-y-1 border-[#f4d44d] bg-[#f4d44d] text-[#090909] shadow-[5px_5px_0_0_#eceae3]"
-              : failed
-                ? "border-[#eceae3] bg-[repeating-linear-gradient(135deg,rgba(236,234,227,0.14)_0_6px,transparent_6px_12px)] text-[#eceae3]"
-                : on
-                  ? "border-[#eceae3]/45 bg-[#090909] text-[#eceae3]"
-                  : "border-dashed border-[#eceae3]/15 bg-transparent text-[#eceae3]/25";
-            return (
-              <li key={n} className={`flex min-h-[132px] flex-col justify-between border-2 p-3 text-left transition-[background-color,border-color,color,transform,box-shadow] duration-300 md:p-4 ${tone}`}>
-                <span className="flex items-start justify-between gap-2">
-                  <span className="font-pixel text-[clamp(1.6rem,2.6vw,2.25rem)] leading-none tracking-[-0.05em]">{two(n)}</span>
-                  {(failed || isCause) && (
-                    <span className={`px-1.5 py-0.5 ${LABEL} ${isCause ? "bg-[#090909] text-[#f4d44d]" : "bg-[#eceae3] text-[#090909]"}`}>{isCause ? "Cause" : "Failed"}</span>
-                  )}
-                </span>
-                <span className="min-w-0">
-                  <span className="block break-words font-mono text-[12px] md:truncate md:text-[13px]">{s.name}</span>
-                  <span className={`mt-1 block truncate font-mono text-[11px] ${isCause ? "text-[#090909]/70" : "opacity-60"}`}>{on ? s.note : "…"}</span>
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-
-        {/* The trace back from the failure to its cause, on wide screens where the steps sit in one row. */}
-        {!self && (
-          <div aria-hidden="true" className="relative mt-3 hidden h-3 md:block">
-            <span
-              className="absolute top-1/2 h-[3px] -translate-y-1/2 bg-[#f4d44d] transition-[width] duration-700 ease-[cubic-bezier(0.23,1,0.32,1)]"
-              style={{ right: `${100 - from}%`, width: phase >= 8 ? `${from - to}%` : "0%" }}
-            />
-            <span className={`absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 bg-[#eceae3] transition-opacity ${phase >= 7 ? "opacity-100" : "opacity-0"}`} style={{ left: `${from}%` }} />
-            <span className={`absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 bg-[#f4d44d] transition-opacity delay-500 ${phase >= 8 ? "opacity-100" : "opacity-0"}`} style={{ left: `${to}%` }} />
-          </div>
-        )}
-
-        {/* What the scene found. The line keeps its room from the start, so nothing below moves. */}
-        <p aria-live="polite" className={`mx-auto mt-6 max-w-[760px] text-center font-pixel text-[clamp(1.4rem,2.4vw,2rem)] leading-tight tracking-[-0.05em] text-balance transition-opacity duration-500 ${found ? "opacity-100" : "opacity-0"}`}>
-          {self ? `Step 06 caused itself: ${c.failShort}.` : `The cause: step ${two(c.cause)}, ${cause.name}, ${c.causeShort}.`}
+        <p className={`mx-auto mt-7 max-w-[34rem] text-[#eceae3]/75 ${BODY}`}>
+          Start free in five minutes. When a run fails, Uncoil shows the step that broke it, what it cost and how to fix it.
         </p>
-      </div>
-
-      <div className="relative z-10 mx-auto mt-12 flex max-w-[760px] flex-col items-center text-center md:mt-14">
-        <p className={`text-[#eceae3]/75 ${BODY}`}>Uncoil does that on every run of your own agent. Free to start, no card needed.</p>
-        <div className="mt-7 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap sm:justify-center">
+        <div className="mt-9 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap sm:justify-center">
           <Link href={appHref("/sign-up")} className={primary("ink")}>
             Start free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
           </Link>
@@ -130,11 +78,12 @@ export function Closing() {
         {/* While there are no customers yet, the founder sets it up with you: the fastest real start. */}
         <a
           href={`mailto:${MAIL}?subject=${encodeURIComponent("Set up Uncoil with me")}`}
-          className="mt-6 text-[15px] text-[#eceae3]/70 underline decoration-[#eceae3]/30 underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d]"
+          className="mt-6 text-[15px] text-[#eceae3]/65 underline decoration-[#eceae3]/30 underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d]"
         >
           Rather have help? Email me and I&apos;ll set it up with you.
         </a>
       </div>
+      <Field />
     </section>
   );
 }

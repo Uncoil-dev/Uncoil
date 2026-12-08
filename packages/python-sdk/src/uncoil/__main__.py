@@ -1,7 +1,7 @@
 import sys
 from typing import Callable, List, Optional, Tuple
 
-from . import doctor, guard_simulate, import_cmd, init_cmd, login, open_command, report, runs, status, tail, test_trace, topics
+from . import check, doctor, guard_simulate, import_cmd, init_cmd, login, open_command, report, runs, status, tail, test_trace, topics
 from .version import __version__
 
 
@@ -23,6 +23,7 @@ COMMANDS: Tuple[Tuple[str, str, Callable[[List[str]], int]], ...] = (
     ("runs", "List recent runs, or only failed ones with --failed.", lambda a: runs.main(a)),
     ("topics", "List what your traces are about: topic names, counts and sample ids.", lambda a: topics.main(a)),
     ("report", "Print a Markdown postmortem of one run: uncoil report <run_id>.", lambda a: report.main(a)),
+    ("check", "Pass or fail a release against limits on fail rate, p95 latency and cost.", lambda a: check.main(a)),
     ("import", "Send a gateway export, usage CSV or OTLP/JSON traces file to Uncoil as runs: uncoil import <file>.", lambda a: import_cmd.main(a)),
     ("init", "Look at this project and say where tracing goes. Changes no files.", lambda a: init_cmd.main(a)),
     ("guard", "guard simulate: replay recent runs against a cost cap or step limit.", _guard),

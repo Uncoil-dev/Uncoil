@@ -1,7 +1,8 @@
 import type { Doc } from "./_generated/dataModel";
 
 export type AlertMetric = Doc<"alertRules">["metric"];
-type Run = Pick<Doc<"agentRuns">, "status" | "spanCount" | "totalCostUsd" | "startedAt" | "finishedAt" | "environment">;
+type Run = Pick<Doc<"agentRuns">, "runId" | "status" | "spanCount" | "totalCostUsd" | "startedAt" | "finishedAt" | "environment">;
+export type SpikeRun = { runId: string; costUsd: number; status: string };
 
 const MINUTE = 60_000;
 
@@ -29,6 +30,24 @@ export function metricAt(runs: Run[], metric: AlertMetric, windowMinutes: number
     return Number.isFinite(ms) && ms >= 0 ? [ms / 1000] : [];
   });
   return Math.round(percentile95(seconds) * 10) / 10;
+}
+
+const num = (value: number) => (Number.isFinite(value) ? value : 0);
+
+/** Up to three runs in the window that explain a cost, failure or step-count alert, worst first. Other metrics have no single run to blame. */
+export function topRunsAt(runs: Run[], metric: AlertMetric, windowMinutes: number, at: number, environment?: string, limit = 3): SpikeRun[] {
+  const from = at - windowMinutes * MINUTE;
+  const inWindow = runs.filter((run) => {
+    const t = Date.parse(run.startedAt);
+    return (!environment || run.environment === environment) && Number.isFinite(t) && t > from && t <= at;
+  });
+  const newest = (a: Run, b: Run) => Date.parse(b.startedAt) - Date.parse(a.startedAt);
+  const picked =
+    metric === "cost_usd" ? inWindow.filter((run) => num(run.totalCostUsd) > 0).sort((a, b) => num(b.totalCostUsd) - num(a.totalCostUsd) || newest(a, b))
+    : metric === "failed_runs" ? inWindow.filter((run) => run.status === "failed").sort(newest)
+    : metric === "max_steps_per_run" ? [...inWindow].sort((a, b) => num(b.spanCount) - num(a.spanCount) || newest(a, b))
+    : [];
+  return picked.slice(0, limit).map((run) => ({ runId: run.runId, costUsd: Math.round(num(run.totalCostUsd) * 100) / 100, status: run.status }));
 }
 
 /** `points` evenly spaced values across the last `spanMinutes`, oldest first. */

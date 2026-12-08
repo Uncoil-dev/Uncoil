@@ -62,6 +62,7 @@ export async function POST(request: NextRequest) {
   if (policy.maxCostPerRun !== undefined && policy.maxCostPerRun !== null) {
     const runPeriod = `run:${runId}`;
     const result = await convex.mutation(api.costCounters.checkAndIncrementCost, {
+      serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
       projectId: projectDocId,
       period: runPeriod,
       incrementUsd,
@@ -82,6 +83,7 @@ export async function POST(request: NextRequest) {
   if (policy.maxCostPerDay !== undefined && policy.maxCostPerDay !== null) {
     const dayPeriod = `day:${today}`;
     const result = await convex.mutation(api.costCounters.checkAndIncrementCost, {
+      serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
       projectId: projectDocId,
       period: dayPeriod,
       incrementUsd,

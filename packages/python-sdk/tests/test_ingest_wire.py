@@ -1,0 +1,151 @@
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+import uncoil
+from uncoil import UncoilClient
+
+KEY = "uncoil_sk_live_xxxxxxxxxxxx"
+MAX_ID = 200
+
+
+def problem(body):
+    """Mirrors the required-field checks of the ingest route (src/lib/ingest-payload.ts)."""
+    for key in ("spanId", "runId", "spanType", "createdAt"):
+        if not isinstance(body.get(key), str) or not body[key]:
+            return f"{key} must be a string"
+    if len(body["spanId"]) > MAX_ID or len(body["runId"]) > MAX_ID:
+        return "id too long"
+    latency = body.get("latencyMs")
+    if isinstance(latency, bool) or not isinstance(latency, (int, float)) or latency < 0:
+        return "latencyMs must be a non-negative number"
+    if not any(k in body for k in ("input", "output", "attachments")):
+        return "input, output or attachments is required"
+    for key in ("costUsd", "inputTokens", "outputTokens", "ttftMs", "retryCount"):
+        if key in body and (isinstance(body[key], bool) or not isinstance(body[key], (int, float)) or body[key] < 0):
+            return f"{key} must be a non-negative number"
+    for key in ("modelId", "toolName", "parentSpanId", "sessionId", "endUserId", "environment", "release", "traceName", "errorType", "errorMessage"):
+        if key in body and not isinstance(body[key], str):
+            return f"{key} must be a string"
+    if "tags" in body and (not isinstance(body["tags"], list) or not all(isinstance(t, str) for t in body["tags"])):
+        return "tags must be an array of strings"
+    if "tags" in body and (len(body["tags"]) > 20 or any(len(t) > 64 for t in body["tags"])):
+        return "tags must have at most 20 entries of up to 64 characters"
+    if "metadata" in body and not isinstance(body["metadata"], dict):
+        return "metadata must be an object"
+    return None
+
+
+@pytest.fixture
+def ingest_server():
+    received, rejected, auth = [], [], []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            auth.append(self.headers.get("Authorization"))
+            error = None if self.path == "/api/ingest" else "not found"
+            if error is None and self.headers.get("Authorization") != f"Bearer {KEY}":
+                error = "unauthorized"
+            error = error or problem(body)
+            if error:
+                rejected.append({"error": error, "body": body})
+            else:
+                received.append(body)
+            payload = json.dumps({"error": error} if error else {"ok": True}).encode()
+            self.send_response(400 if error else 200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}", received, rejected, auth
+    server.shutdown()
+    thread.join()
+
+
+def test_traced_run_reaches_ingest_in_the_expected_shape(ingest_server):
+    host, received, rejected, auth = ingest_server
+    warnings = []
+    client = UncoilClient(api_key=KEY, host=host, session_id="session_1", end_user_id="user_1", on_error=lambda e: warnings.append(str(e)))
+
+    @uncoil.trace_agent(client=client, name="weather-agent")
+    def agent(question):
+        uncoil.llm_call(question, "It is 4C in Oslo.", "test-model", 0.002, 120, client=client, input_tokens=12, output_tokens=4)
+        return uncoil.tool_call("get_weather", {"city": "Oslo"}, {"tempC": 4}, 30, client=client)
+
+    agent("Weather in Oslo?")
+    assert client.flush(10)
+
+    assert rejected == [] and warnings == []
+    assert set(auth) == {f"Bearer {KEY}"}
+    assert len({s["runId"] for s in received}) == 1
+    assert len({s["spanId"] for s in received}) == len(received)
+    root = next(s for s in received if "parentSpanId" not in s)
+    assert root["traceName"] == "weather-agent" and root["endUserId"] == "user_1" and root["sessionId"] == "session_1"
+    llm = next(s for s in received if s["spanType"] == "llm_call")
+    assert llm["inputTokens"] == 12 and llm["outputTokens"] == 4 and llm["costUsd"] == 0.002
+    assert llm["parentSpanId"] == root["spanId"]
+    tool = next(s for s in received if s.get("toolName") == "get_weather")
+    assert tool["parentSpanId"] == root["spanId"]
+
+
+def test_tags_over_the_ingest_limits_are_trimmed_with_one_warning(ingest_server):
+    host, received, rejected, _ = ingest_server
+    codes = []
+    tags = ["x" * 70] + [f"tag-{i}" for i in range(24)]
+    client = UncoilClient(api_key=KEY, host=host, tags=tags, on_error=lambda e: codes.append(e.code))
+
+    @uncoil.trace_agent(client=client, name="tagged-agent", tags=tags)
+    def agent():
+        uncoil.tool_call("lookup", {}, {}, 5, client=client)
+
+    agent()
+    agent()
+    assert client.flush(10)
+
+    assert rejected == []
+    assert len(received) == 4
+    for span in received:
+        assert span["tags"] == ["x" * 64] + tags[1:20]
+    assert codes == ["bad_tags"]
+
+
+def test_requests_fallback_waits_as_long_as_the_httpx_path(ingest_server, monkeypatch):
+    host, received, rejected, _ = ingest_server
+    client = UncoilClient(api_key=KEY, host=host)
+    client._http = None  # as when httpx is not installed
+    timeouts = []
+    real_post = uncoil._requests_fallback.post
+
+    def post(*args, **kwargs):
+        timeouts.append(kwargs.get("timeout"))
+        return real_post(*args, **kwargs)
+
+    monkeypatch.setattr(uncoil._requests_fallback, "post", post)
+    uncoil.llm_call("hi", "hello", "test-model", 0.001, 50, client=client)
+    assert client.flush(10)
+
+    assert len(received) == 1 and rejected == []
+    assert timeouts == [uncoil.INGEST_TIMEOUT_SECONDS] and uncoil.INGEST_TIMEOUT_SECONDS == 10
+
+
+def test_long_metadata_values_are_trimmed_like_the_ts_sdk(ingest_server):
+    host, received, rejected, _ = ingest_server
+    client = UncoilClient(api_key=KEY, host=host, metadata={"team": "search"})
+    uncoil.tool_call("load", "in", "out", 5, client=client, metadata={"doc": "x" * 2_000_000, "rows": [{"id": 1}] * 2_000, "n": 7})
+    assert client.flush(10)
+
+    assert rejected == []
+    meta = received[0]["metadata"]
+    assert meta["doc"] == "x" * 10_000 + f"… [truncated {2_000_000 - 10_000} chars]"
+    rows = json.dumps([{"id": 1}] * 2_000, separators=(",", ":"))
+    assert meta["rows"] == rows[:10_000] + f"… [truncated {len(rows) - 10_000} chars]"
+    assert meta["n"] == 7 and meta["team"] == "search"

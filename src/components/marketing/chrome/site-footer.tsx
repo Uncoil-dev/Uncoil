@@ -9,6 +9,10 @@ import { FINE_PRINT, FOOTER_GROUPS, GOOGLE_FAVORITES_URL } from "./links";
 import { LogoForm } from "./logo-form";
 
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
+const TEXTURE = {
+  backgroundImage: "repeating-linear-gradient(0deg, rgba(236,234,227,0.03) 0 1px, transparent 1px 6px), radial-gradient(rgba(236,234,227,0.1) 1px, transparent 1.2px)",
+  backgroundSize: "auto, 24px 24px",
+} as const;
 
 /**
  * The site footer. The homepage's night path runs across it: the robot keeps walking, lighting
@@ -16,7 +20,9 @@ const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
  */
 export function SiteFooter() {
   return (
-    <footer className="[overflow:clip] bg-[#090909] text-[#eceae3]">
+    <footer className="relative isolate [overflow:clip] bg-[#090909] text-[#eceae3]">
+      {/* The ink texture: faint scanlines, as on the closing panel above it, over a sparse dot grid. */}
+      <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={TEXTURE} />
       <div className={`${WRAP} pt-14 md:pt-20`}>
         <div className="grid items-end gap-10 lg:grid-cols-[1.3fr_0.7fr]">
           <div>

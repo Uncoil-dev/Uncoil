@@ -13,13 +13,11 @@ import { FounderNote } from "./founder";
 import { Hero } from "./hero";
 import { PaperGround } from "./paper";
 import { BrokeBento } from "./rounds/broke-bento";
-import { Alerts } from "./rounds/alerts";
-import { CostsNight } from "./rounds/costs-night";
-import { ErrorGroups } from "./rounds/error-groups";
+import { Live } from "./rounds/live";
+import { Money } from "./rounds/money";
 import { ProofStrip } from "./rounds/proof-strip";
 import { Security } from "./rounds/security";
 import { StackV5 } from "./rounds/stack-v5";
-import { SpendGuard } from "./rounds/spend-guard";
 import { CasePicker } from "./case-picker";
 import { Price } from "./price";
 import { Setup } from "./setup";
@@ -63,17 +61,9 @@ export function HomePage() {
         </PaperGround>
         <Dawn />
         <Fix />
+        <Live />
         <PaperGround marks="costs">
-          <CostsNight />
-        </PaperGround>
-        <PaperGround marks="guard">
-          <SpendGuard />
-        </PaperGround>
-        <PaperGround marks="errors">
-          <ErrorGroups />
-        </PaperGround>
-        <PaperGround marks="alerts">
-          <Alerts />
+          <Money />
         </PaperGround>
         <PaperGround marks="works" rich>
           <StackV5 />

@@ -26,7 +26,7 @@ function Toggle() {
   return (
     <svg viewBox="0 0 7 7" shapeRendering="crispEdges" className="size-[14px] shrink-0 md:size-[21px]" aria-hidden="true">
       <rect y="3" width="7" height="1" fill="currentColor" />
-      <rect x="3" width="1" height="7" fill="currentColor" className="group-open:hidden" />
+      <rect x="3" width="1" height="7" fill="currentColor" className="origin-center transition-transform duration-300 ease-out [transform-box:fill-box] group-open:scale-y-0 motion-reduce:transition-none" />
     </svg>
   );
 }
@@ -45,7 +45,12 @@ export function Faq() {
         </div>
         <div className="mt-8 grid items-start gap-x-12 border-t border-[#090909] md:grid-cols-2">
           {FAQS.map(([q, a], i) => (
-            <details key={q} className="group border-b border-black/25">
+            <details
+              key={q}
+              // The answer slides open and shut: the details' content box animates its height where
+              // the browser can (it simply snaps open elsewhere), and the text fades in with it.
+              className="group border-b border-black/25 [interpolate-size:allow-keywords] [&::details-content]:h-0 [&::details-content]:overflow-hidden [&::details-content]:transition-[height,content-visibility] [&::details-content]:duration-300 [&::details-content]:ease-out [&::details-content]:[transition-behavior:allow-discrete] motion-reduce:[&::details-content]:transition-none open:[&::details-content]:h-auto"
+            >
               <summary className="flex cursor-pointer list-none items-center gap-3 py-3.5 marker:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] [&::-webkit-details-marker]:hidden">
                 <span className="w-6 shrink-0 font-mono text-[10px] text-black/50 group-open:text-black">{String(i + 1).padStart(2, "0")}</span>
                 <span className="flex-1 font-pixel text-[clamp(1.15rem,1.6vw,1.4rem)] leading-[1.1] tracking-[-0.04em]">
@@ -53,7 +58,7 @@ export function Faq() {
                 </span>
                 <Toggle />
               </summary>
-              <p className="pb-4 pl-9 text-[15px] leading-6 text-black/75">{a}</p>
+              <p className="translate-y-1 pb-4 pl-9 text-[15px] leading-6 text-black/75 opacity-0 transition-[opacity,translate] duration-300 ease-out group-open:translate-y-0 group-open:opacity-100 motion-reduce:transition-none">{a}</p>
             </details>
           ))}
         </div>

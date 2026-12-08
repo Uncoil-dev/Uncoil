@@ -1,6 +1,5 @@
 "use client";
 
-import { useCalm } from "../use-calm";
 import { DASHES } from "../paper";
 
 /**
@@ -47,41 +46,7 @@ function Fade({ edges = "both" }: { edges?: Edges }) {
   );
 }
 
-const PATHS = [
-  "M -20 180 H 260 L 300 220 H 620 L 660 140 H 1000 L 1040 260 H 1480",
-  "M -20 520 H 180 L 220 460 H 540 L 580 600 H 900 L 940 520 H 1480",
-  "M 300 220 V 460",
-  "M 1040 260 V 520",
-];
-const NODES = [[260, 180], [620, 220], [1000, 140], [180, 520], [540, 460], [900, 600], [300, 340], [1040, 400]];
-
-/** Trace paths: faint dashed lines with step nodes, and a yellow dot travelling one path now and then. Still for visitors who ask for less motion. */
-function Trace() {
-  const calm = useCalm();
-  return (
-    <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" preserveAspectRatio="xMidYMid slice" viewBox="0 0 1440 720">
-      {PATHS.map((d, i) => <path key={i} d={d} fill="none" stroke="rgba(236,234,227,0.1)" strokeWidth={1.5} strokeDasharray="6 6" />)}
-      {NODES.map(([x, y], i) => <rect key={i} x={x - 5} y={y - 5} width={10} height={10} fill="#090909" stroke="rgba(236,234,227,0.22)" strokeWidth={1.5} />)}
-      {!calm && (
-        <>
-          <rect width={8} height={8} x={-4} y={-4} fill="#f4d44d">
-            <animateMotion dur="9s" repeatCount="indefinite" path={PATHS[0]} />
-          </rect>
-          <rect width={8} height={8} x={-4} y={-4} fill="#f4d44d" opacity={0.7}>
-            <animateMotion dur="11s" begin="4s" repeatCount="indefinite" path={PATHS[1]} />
-          </rect>
-        </>
-      )}
-    </svg>
-  );
-}
-
-/** The ground of a dark section: a pixel fade at its outer edges and faint trace paths across it. */
+/** The ground of a dark section: a pixel fade at its outer edges, thinning toward the middle. */
 export function DarkField({ edges = "both" }: { edges?: Edges }) {
-  return (
-    <>
-      <Fade edges={edges} />
-      <Trace />
-    </>
-  );
+  return <Fade edges={edges} />;
 }

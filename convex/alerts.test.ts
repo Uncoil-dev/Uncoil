@@ -222,7 +222,7 @@ async function slackProjectWithFailedRun() {
   await t.run((ctx) => ctx.db.patch(projectId, { slackWebhookUrl: SLACK_URL }));
   const send = (spanType: string, second: number) =>
     t.mutation(api.agentRuns.upsertRunFromSpan, {
-      runId: "run-1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${second}`,
+      serverSecret, runId: "run-1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${second}`,
       createdAt: `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`,
     });
   await send("error", 1);

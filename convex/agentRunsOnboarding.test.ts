@@ -5,6 +5,8 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
+const serverSecret = "server-secret-for-tests";
+process.env.EVALUATION_INTERNAL_SECRET = serverSecret;
 
 test("onboarding state ignores setup-check runs when finding the first agent run", async () => {
   const t = convexTest(schema, modules);
@@ -40,7 +42,7 @@ test("a run takes its session id from the first span that carries one", async ()
   const t = convexTest(schema, modules);
   const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash", apiKeyStatus: "active" }));
   const span = (createdAt: string, sessionId?: string) =>
-    t.mutation(api.agentRuns.upsertRunFromSpan, { runId: "run_sess", projectId, costUsd: 0, spanType: "llm_call", createdAt, sessionId });
+    t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret, runId: "run_sess", projectId, costUsd: 0, spanType: "llm_call", createdAt, sessionId });
   const stored = () => t.run(async (ctx) => (await ctx.db.query("agentRuns").collect())[0].sessionId ?? null);
 
   await span("2026-11-01T00:00:00.000Z", "");

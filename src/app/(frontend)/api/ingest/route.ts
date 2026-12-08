@@ -1,4 +1,5 @@
 import { after, type NextRequest } from "next/server";
+import { recordKeyUse } from "@/lib/api-key-last-used";
 import { reportHandledError } from "@/lib/crash-report";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -51,15 +52,12 @@ async function handlePost(request: NextRequest) {
 
   const authHeader = request.headers.get("authorization");
   if (!authHeader?.startsWith("Bearer ")) {
-    return Response.json({ error: INVALID_API_KEY_MESSAGE, code: "missing_api_key" }, { status: 401 });
+    return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
 
   const apiKey = authHeader.slice(7).trim();
   if (!isUncoilApiKey(apiKey)) {
-    return Response.json(
-      apiKey ? { error: WRONG_KEY_PREFIX_MESSAGE, code: "malformed_api_key" } : { error: INVALID_API_KEY_MESSAGE, code: "missing_api_key" },
-      { status: 401 },
-    );
+    return Response.json({ error: apiKey ? WRONG_KEY_PREFIX_MESSAGE : INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
   const wrongRegion = getWrongRegionApiKeyResponse(apiKey);
   if (wrongRegion) return wrongRegion;
@@ -105,8 +103,7 @@ async function handlePost(request: NextRequest) {
         { status: 403 },
       );
     }
-    // Unknown and deleted keys share one code so a response never confirms that a key once existed.
-    return Response.json({ error: INVALID_API_KEY_MESSAGE, code: "invalid_api_key" }, { status: 401 });
+    return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
 
   const ingestLimit = ingestLimitPerMinute(project.planTier, PAID_INGEST_LIMIT_PER_MINUTE);
@@ -147,20 +144,14 @@ async function handlePost(request: NextRequest) {
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
 
-  // "Key last used" only needs minute accuracy; writing it on every span costs a Convex call each time.
-  if (!project.apiKeyLastUsedAt || now - project.apiKeyLastUsedAt >= 60_000) {
-    // Best effort: a failed write (for example a key rotated a moment ago) must not fail the request.
-    try {
-      await convex.mutation(api.projects.markApiKeyUsed, {
-        projectId: projectDocId,
-        apiKeyHash,
-        lastUsedAt: now,
-      });
-      project.apiKeyLastUsedAt = now;
-    } catch (error) {
-      console.warn("Could not record API key last-used time", error);
-    }
-  }
+  // "Key last used" is rewritten at most once per interval; the write also confirms the key is still active.
+  const keyUse = await recordKeyUse(
+    project,
+    now,
+    () => convex.mutation(api.projects.markApiKeyUsed, { projectId: projectDocId, apiKeyHash, lastUsedAt: now }),
+    () => apiKeyProjectCache.delete(apiKeyHash),
+  );
+  if (keyUse === "revoked") return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
 
   const spanEvent: SpanEvent = {
         spanId: payload.spanId,
@@ -206,6 +197,7 @@ async function handlePost(request: NextRequest) {
       // Local development without Tinybird: keep the run summary and span cache in Convex only.
       try {
         await convex.mutation(api.agentRuns.upsertRunFromSpan, {
+          serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
           runId: payload.runId,
           projectId: projectDocId,
           costUsd: payload.costUsd ?? 0,
@@ -215,6 +207,7 @@ async function handlePost(request: NextRequest) {
           sessionId: payload.sessionId,
           environment: payload.environment,
           release: payload.release,
+          latencyMs: payload.latencyMs,
         });
         await convex.mutation(api.analyticsCache.upsertRunSpanCache, {
           projectId: projectDocId,

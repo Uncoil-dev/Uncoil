@@ -9,14 +9,16 @@ import { UncoilMark } from "@/components/brand/uncoil-mark";
 import { CopyPromptButton } from "./copy-prompt";
 import { useCase } from "./case-state";
 import { sparkTags, type SparkTag as Tag } from "./cases";
+import { GRAIN } from "./paper";
 import { EASE, primary } from "./ui";
 import { useCalm } from "./use-calm";
 
-// The homepage hero: a big plain headline, thin streaks of light on the right with a spark
-// running up each one, and the real demo dashboard underneath. Each spark carries the name of a
-// step from the example run: ordinary steps in cream, the failed step in red, the cause in
-// yellow. On touch screens the dashboard frame does not take the finger, so the page still
-// scrolls; a tap opens the demo full screen instead.
+// The homepage hero, drawn on a drafting sheet: a big plain headline, pencilled construction
+// lines on the right with a spark running up each one, and the real demo dashboard underneath on a
+// yellow hard shadow. Each spark carries a small paper tag naming a step from the example run:
+// ordinary steps in ink, the failed step in red, the cause on a yellow card. On touch screens the
+// dashboard frame does not take the finger, so the page still scrolls; a tap opens the demo full
+// screen instead.
 
 const TABS = [
   ["Traces", "/demo/project/tracing"],
@@ -43,7 +45,7 @@ function LiveDashboard() {
   const [tab, setTab] = useState(0);
   const src = appHref(TABS[tab][1]);
   return (
-    <div className="border-2 border-[#eceae3]/20 bg-[#0c0c0b] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.95)]">
+    <div className="border-2 border-[#090909] bg-[#0c0c0b] shadow-[10px_10px_0_0_#f4d44d] md:shadow-[14px_14px_0_0_#f4d44d]">
       <div className="flex items-center justify-between gap-3 border-b-2 border-[#eceae3]/15 pr-3">
         <div role="tablist" aria-label="Demo page" className="flex">
           <span className="flex items-center border-r-2 border-[#eceae3]/15 px-4" aria-hidden="true"><UncoilMark className="h-3" /></span>
@@ -70,7 +72,7 @@ function LiveDashboard() {
   );
 }
 
-/** Draws the streaks and their sparks, each spark with its tag, for one frame. */
+/** Draws the construction lines and their sparks, each spark with its tag, for one frame. */
 function drawStreaks(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, tags: readonly Tag[]) {
   ctx.clearRect(0, 0, w, h);
   const run = Math.min(h * 0.75, 560);
@@ -82,15 +84,20 @@ function drawStreaks(ctx: CanvasRenderingContext2D, w: number, h: number, t: num
     const y0 = run + i * 26;
     const x1 = x0 + run * 0.95;
     const y1 = y0 - run;
-    const line = ctx.createLinearGradient(x0, y0, x1, y1);
-    line.addColorStop(0, "rgba(244,212,77,0)");
-    line.addColorStop(0.55, `rgba(244,212,77,${0.18 + (i % 2) * 0.1})`);
-    line.addColorStop(1, "rgba(244,212,77,0)");
-    ctx.strokeStyle = line;
+    // A pencilled construction line with a tick at each end, as on a drafting sheet.
+    ctx.strokeStyle = `rgba(9,9,9,${0.16 + (i % 2) * 0.06})`;
     ctx.lineWidth = 1;
+    ctx.setLineDash([6, 5]);
     ctx.beginPath();
     ctx.moveTo(x0, y0);
     ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(x0 - 5, y0 - 5);
+    ctx.lineTo(x0 + 5, y0 + 5);
+    ctx.moveTo(x1 - 5, y1 - 5);
+    ctx.lineTo(x1 + 5, y1 + 5);
     ctx.stroke();
 
     // The spark loops at its own pace, so the tags never arrive in step.
@@ -98,38 +105,37 @@ function drawStreaks(ctx: CanvasRenderingContext2D, w: number, h: number, t: num
     if (p < 0 || p > 1) continue;
     const sx = x0 + (x1 - x0) * p;
     const sy = y0 + (y1 - y0) * p;
-    const rgb = tags[i].color === "#ff4d3d" ? "255,77,61" : "255,244,181";
-    const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, 60);
-    glow.addColorStop(0, `rgba(${rgb},0.3)`);
-    glow.addColorStop(1, `rgba(${rgb},0)`);
-    ctx.fillStyle = glow;
-    ctx.fillRect(sx - 60, sy - 60, 120, 120);
-    const tx = x0 + (x1 - x0) * Math.max(0, p - 0.06);
-    const ty = y0 + (y1 - y0) * Math.max(0, p - 0.06);
-    const dash = ctx.createLinearGradient(tx, ty, sx, sy);
-    dash.addColorStop(0, `rgba(${rgb},0)`);
-    dash.addColorStop(1, `rgba(${rgb},1)`);
-    ctx.strokeStyle = dash;
+    const tone = tags[i].color === "#eceae3" ? "#090909" : tags[i].color;
+    const tx = x0 + (x1 - x0) * Math.max(0, p - 0.08);
+    const ty = y0 + (y1 - y0) * Math.max(0, p - 0.08);
+    ctx.strokeStyle = tone === "#f4d44d" ? "#090909" : tone;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(tx, ty);
     ctx.lineTo(sx, sy);
     ctx.stroke();
+    ctx.fillStyle = tone;
+    ctx.fillRect(sx - 3, sy - 3, 6, 6);
+    ctx.strokeRect(sx - 3, sy - 3, 6, 6);
 
     if (!wide) continue;
     const text = tags[i].text.toUpperCase();
     const tw = ctx.measureText(text).width;
-    const x = sx + 16;
+    // A tag that would run off the right edge sits on the left of its spark instead.
+    const x = sx + 16 + tw + 24 > w ? sx - 22 - tw - 14 : sx + 16;
     const y = sy - 4;
-    ctx.fillStyle = "rgba(9,9,9,0.85)";
+    const cause = tone === "#f4d44d";
+    // Tags are small paper cards with an ink rule and a hard ink shadow; the cause card is yellow.
+    ctx.fillStyle = "#090909";
+    ctx.fillRect(x - 3, y - 7, tw + 20, 20);
+    ctx.fillStyle = cause ? "#f4d44d" : "#f3f1ea";
     ctx.fillRect(x - 6, y - 10, tw + 20, 20);
-    ctx.globalAlpha = 0.55;
-    ctx.strokeStyle = tags[i].color;
+    ctx.strokeStyle = "#090909";
     ctx.lineWidth = 1;
     ctx.strokeRect(x - 6.5, y - 10.5, tw + 21, 21);
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = tags[i].color;
+    ctx.fillStyle = cause ? "#090909" : tone;
     ctx.fillRect(x - 1, y - 2, 4, 4);
+    ctx.fillStyle = tone === "#ff4d3d" ? "#c42b1d" : "#090909";
     ctx.fillText(text, x + 8, y + 1);
   }
 }
@@ -178,6 +184,46 @@ function useStreaks(ref: React.RefObject<HTMLCanvasElement | null>, tags: readon
   }, [ref, calm]);
 }
 
+/** The drafting sheet the hero sits on: the 12px and 96px grid, drawn a touch stronger than below. */
+const PAPER: React.CSSProperties = {
+  backgroundColor: "#eceae3",
+  backgroundImage: [
+    "linear-gradient(rgba(9,9,9,0.065) 1px, transparent 1px)",
+    "linear-gradient(90deg, rgba(9,9,9,0.065) 1px, transparent 1px)",
+    "linear-gradient(rgba(9,9,9,0.025) 1px, transparent 1px)",
+    "linear-gradient(90deg, rgba(9,9,9,0.025) 1px, transparent 1px)",
+  ].join(","),
+  backgroundSize: "96px 96px, 96px 96px, 12px 12px, 12px 12px",
+  backgroundPosition: "center top",
+};
+
+/** The hero's own drafting marks: a ruler along the top edge, the column guides and a hatched wedge. */
+function HeroMarks() {
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 hidden md:block">
+      <svg className="absolute left-0 top-0 h-3 w-full" preserveAspectRatio="none">
+        <defs>
+          <pattern id="hero-ruler" width="24" height="12" patternUnits="userSpaceOnUse">
+            <path d="M0.5 0 V12 M12.5 0 V5" stroke="rgba(9,9,9,0.28)" />
+          </pattern>
+        </defs>
+        <rect width="100%" height="12" fill="url(#hero-ruler)" />
+      </svg>
+      <span className="absolute inset-x-0 top-3 h-px bg-[#090909]/25" />
+      <div className="absolute left-1/2 top-0 h-full w-full max-w-[1362px] -translate-x-1/2 border-x border-[#090909]/[0.09]" />
+      <svg className="absolute right-[3%] top-10 w-[300px]" viewBox="0 0 100 60">
+        <defs>
+          <pattern id="hero-hatch" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="3" stroke="rgba(9,9,9,0.1)" strokeWidth="0.6" />
+          </pattern>
+        </defs>
+        <path d="M0 0 H100 V60 Z" fill="url(#hero-hatch)" />
+        <path d="M0 0 H100 V60" fill="none" stroke="rgba(9,9,9,0.2)" strokeWidth="0.4" />
+      </svg>
+    </div>
+  );
+}
+
 export function Hero() {
   const calm = useCalm();
   const story = useCase();
@@ -186,27 +232,29 @@ export function Hero() {
   const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
 
   return (
-    <section className="relative isolate overflow-hidden bg-[#090909] text-[#eceae3]" aria-labelledby="hero-title">
+    <section className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="hero-title">
+      <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
+      <HeroMarks />
       <canvas ref={ref} className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true" />
       <div className="relative mx-auto w-full max-w-[1360px] px-5 pt-16 md:px-10 md:pt-24">
         <motion.h1 {...fade(0.05)} id="hero-title" className="max-w-[12ch] font-pixel text-[clamp(3rem,7vw,7rem)] normal-case leading-[0.88] tracking-[-0.07em]">
-          See the step that broke<span className="text-[#f4d44d]">.</span>
+          See the step that broke<span className="[text-shadow:3px_3px_0_#f4d44d]">.</span>
         </motion.h1>
-        <motion.p {...fade(0.18)} className="mt-6 max-w-[34rem] text-base leading-7 text-[#eceae3]/70 md:text-lg md:leading-8">
+        <motion.p {...fade(0.18)} className="mt-6 max-w-[34rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
           Uncoil records every step your AI agent takes, then points at the one that caused the failure, what it cost, and how to fix it.
         </motion.p>
         <motion.div {...fade(0.28)} className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
-          <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("ink")}`}>
+          <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("cream")}`}>
             Start free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
           </Link>
-          <CopyPromptButton label="Or copy the setup prompt" className="inline-flex min-h-11 items-center gap-2 px-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#eceae3]/75 underline decoration-[#eceae3]/30 underline-offset-4 transition-colors hover:text-[#eceae3] focus-visible:outline-2 focus-visible:outline-[#eceae3]" />
+          <CopyPromptButton label="Or copy the setup prompt" className="inline-flex min-h-11 items-center gap-2 px-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909]/75 underline decoration-[#090909]/30 underline-offset-4 transition-colors hover:text-[#090909] focus-visible:outline-2 focus-visible:outline-[#090909]" />
         </motion.div>
       </div>
       <motion.div
         initial={calm ? false : { opacity: 0, y: 60 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 1.1, delay: 0.45, ease: EASE }}
-        className="relative mx-auto mt-14 w-full max-w-[1360px] px-5 md:px-10"
+        className="relative mx-auto mt-14 w-full max-w-[1360px] px-5 pb-16 md:px-10 md:pb-24"
       >
         <LiveDashboard />
       </motion.div>

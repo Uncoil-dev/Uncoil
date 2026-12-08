@@ -432,11 +432,88 @@ export function PictureFirstPlus() {
   );
 }
 
+/** A small mono caption with its pixel icon, used above a cut-out part of the picture. */
+function Caption({ icon, children, on = "cream" }: { icon: readonly string[]; children: ReactNode; on?: "cream" | "ink" }) {
+  return (
+    <p className={`mb-3 flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] ${on === "ink" ? "text-[#eceae3]/75" : ""}`}>
+      <Icon icon={icon} ink={on === "ink" ? "#eceae3" : "#090909"} /> {children}
+    </p>
+  );
+}
+
+/** 7. A conversation: the words stand on the paper at the left; on the right a dark transcript runs from the answer, through one click, to the step. */
+function Conversation() {
+  const rise = (d: number) => ({ initial: { opacity: 0, y: 16 }, whileInView: { opacity: 1, y: 0 }, viewport: { once: true, margin: "-60px" }, transition: { duration: 0.6, ease: EASE, delay: d } }) as const;
+  return (
+    <Section>
+      <div className="mx-auto grid w-full max-w-[1360px] items-start gap-12 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)]">
+        <div className="lg:pt-10">
+          <Heading className="text-[clamp(2.8rem,4.6vw,4.75rem)]" dim="text-black/40" />
+          <p className="mt-8 max-w-[34ch] text-lg leading-8 text-black/75">{SENTENCE}</p>
+          <div className="mt-8">
+            <Button on="cream" />
+          </div>
+        </div>
+        <div className="relative bg-[#090909] p-5 text-[#eceae3] md:p-10" style={BACK}>
+          <Corners />
+          <motion.div {...rise(0)}>
+            <Caption icon={SAYS} on="ink">You ask, Uncoil answers</Caption>
+            <Crop box={PART.answer} alt="Ask AI: What went wrong in this trace? The answer: the first thing to fail was lookup_order with a ValidationError; start there." className="bg-[#0b0d10] shadow-[8px_8px_0_0_#f4d44d] md:w-[86%]" />
+          </motion.div>
+          <motion.div {...rise(0.15)} aria-hidden="true" className="flex items-center gap-3 py-6 pl-8 md:pl-[30%]">
+            <span className="h-14 w-0.5 bg-[#f4d44d]" />
+            <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#f4d44d]">one click on lookup_order</span>
+          </motion.div>
+          <motion.div {...rise(0.3)} className="md:ml-auto md:w-[72%]">
+            <Caption icon={JUMP} on="ink">The step opens in the trace</Caption>
+            <Crop box={PART.step} alt="The step tree with lookup_order marked as the failed step." className="bg-[#0b0d10] shadow-[8px_8px_0_0_#eceae3]" />
+          </motion.div>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+/** 8. A board of tiles: the heading tile, the answer tile, the failed line, the step and the words, each its own size. */
+function Board() {
+  const tile = "relative overflow-hidden";
+  return (
+    <Section>
+      <div className="mx-auto grid w-full max-w-[1360px] gap-3 md:grid-cols-12">
+        <div className={`${tile} bg-[#090909] p-8 text-[#eceae3] md:col-span-7 md:p-12`} style={BACK}>
+          <Corners />
+          <Heading className="relative text-[clamp(2.8rem,5.2vw,5.5rem)]" />
+        </div>
+        <div className={`${tile} border-2 border-[#090909] bg-[#0b0d10] p-5 md:col-span-5 md:row-span-2 md:flex md:flex-col md:justify-center md:p-6`}>
+          <Caption icon={SAYS} on="ink">What went wrong, in words</Caption>
+          <Crop box={PART.answer} alt="Ask AI's answer: the first thing to fail was lookup_order with a ValidationError; start there." />
+        </div>
+        <div className={`${tile} border-2 border-[#090909] bg-[#0b0d10] p-5 md:col-span-7`}>
+          <Caption icon={FLAG} on="ink">The failed run, on one line</Caption>
+          <Crop box={PART.failed} alt="The Failed line: lookup_order, ValidationError, order not found for this customer." />
+        </div>
+        <div className={`${tile} border-2 border-[#090909] bg-[#0b0d10] p-5 md:col-span-5`}>
+          <Caption icon={JUMP} on="ink">The step it points to</Caption>
+          <Crop box={PART.step} alt="The step tree with lookup_order marked as the failed step." />
+        </div>
+        <div className={`${tile} flex flex-col justify-between gap-8 border-2 border-[#090909] bg-[#eceae3] p-8 md:col-span-7 md:p-10`}>
+          <p className="max-w-[44ch] text-xl leading-9 text-black/80">{SENTENCE}</p>
+          <div>
+            <Button on="cream" />
+          </div>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
 export function BrokeLayouts({ v }: { v: number }) {
   if (v === 2) return <Backwards />;
   if (v === 3) return <Question />;
   if (v === 4) return <PictureFirst />;
   if (v === 5) return <Zoom />;
   if (v === 6) return <PictureFirstPlus />;
+  if (v === 7) return <Conversation />;
+  if (v === 8) return <Board />;
   return <Callouts />;
 }

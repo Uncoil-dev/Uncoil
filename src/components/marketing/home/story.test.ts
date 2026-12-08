@@ -53,7 +53,7 @@ test("the setup prompt only names CLI commands that both SDKs have", () => {
   assert.deepEqual([...new Set(ts)], ["login", "doctor"], "JavaScript route: sign in, then check");
   assert.deepEqual([...new Set(py)], ["login", "doctor"], "Python route: sign in, then check");
   for (const cmd of ts) assert.match(tsHelp, new RegExp(`uncoil ${cmd} \\[`), `TypeScript CLI has no "${cmd}"`);
-  for (const cmd of py) assert.ok(pyMain.includes(`["${cmd}"]`), `Python CLI has no "${cmd}"`);
+  for (const cmd of py) assert.ok(pyMain.includes(`("${cmd}", "`), `Python CLI has no "${cmd}"`);
 });
 
 test("every model call is priced from its tokens with the repo's price table", () => {

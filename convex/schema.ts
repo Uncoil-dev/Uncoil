@@ -134,6 +134,8 @@ export default defineSchema({
     recentSpanIds: v.optional(v.array(v.string())),
     // Error spans counted into this run. A completed run with errors recovered through a retry.
     errorCount: v.optional(v.number()),
+    // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
+    failureCheck: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])

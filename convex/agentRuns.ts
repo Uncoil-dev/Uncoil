@@ -37,17 +37,27 @@ function canAccessProject(
  */
 export const FAILURE_ANNOUNCE_DELAY_MS = 90_000;
 
-/** Schedules the failure check, so ingestion never waits on someone else's server. */
-async function announceFailure(ctx: MutationCtx, runDocId: Id<"agentRuns">) {
-  await ctx.scheduler.runAfter(FAILURE_ANNOUNCE_DELAY_MS, internal.agentRuns.announceFailureIfStillFailed, { runDocId });
+/**
+ * Schedules the failure check, so ingestion never waits on someone else's server. Returns the check's
+ * number, which the caller stores on the run as `failureCheck`.
+ *
+ * Re-fail rule: every time a run turns failed it gets a new check, so a run that recovered and later
+ * fails again is announced again, once. Only the newest check may announce, so a fail, recover, fail
+ * inside the grace period sends one announcement for the final failure, not one per failure.
+ */
+async function scheduleFailureCheck(ctx: MutationCtx, runDocId: Id<"agentRuns">, previousCheck: number | undefined) {
+  const check = (previousCheck ?? 0) + 1;
+  await ctx.scheduler.runAfter(FAILURE_ANNOUNCE_DELAY_MS, internal.agentRuns.announceFailureIfStillFailed, { runDocId, check });
+  return check;
 }
 
-/** Tells any "a run fails" automation, unless a retry has completed the run since it failed. */
+/** Tells any "a run fails" automation, unless a retry has completed the run or a newer check replaced this one. */
 export const announceFailureIfStillFailed = internalMutation({
-  args: { runDocId: v.id("agentRuns") },
-  handler: async (ctx, { runDocId }) => {
+  args: { runDocId: v.id("agentRuns"), check: v.optional(v.number()) },
+  handler: async (ctx, { runDocId, check }) => {
     const run = await ctx.db.get(runDocId);
     if (!run || run.status !== "failed") return false;
+    if (check !== undefined && run.failureCheck !== check) return false;
     const { projectId, runId, environment } = run;
     await ctx.scheduler.runAfter(0, internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "A run failed", message: `Run ${runId} ended in an error${environment ? ` in ${environment}` : ""}.`, data: { runId, environment } });
     return true;
@@ -113,7 +123,7 @@ async function upsertRunSummary(
       recentSpanIds,
       errorCount: isFailed ? 1 : undefined,
     });
-    if (status === "failed") await announceFailure(ctx, id);
+    if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
     return { id, created: true };
   }
 
@@ -133,8 +143,11 @@ async function upsertRunSummary(
 
   // Spans can be stored out of order, so the run's time range only ever widens.
   const isLater = args.createdAt >= (existing.lastSpanAt ?? "");
-  // Check for an announcement each time the run turns failed; the check skips it if a retry recovers the run first.
-  if (nextStatus === "failed" && existing.status !== "failed") await announceFailure(ctx, existing._id);
+  // Each time the run turns failed it gets a new failure check; the check stays quiet if a retry recovers the run first.
+  const failureCheck =
+    nextStatus === "failed" && existing.status !== "failed"
+      ? await scheduleFailureCheck(ctx, existing._id, existing.failureCheck)
+      : existing.failureCheck;
   await ctx.db.patch(existing._id, {
     status: nextStatus,
     spanCount: existing.spanCount + 1,
@@ -143,6 +156,7 @@ async function upsertRunSummary(
     lastSpanAt: isLater ? args.createdAt : existing.lastSpanAt,
     finishedAt: isLaterTerminal ? finishedAt : existing.finishedAt,
     errorCount,
+    failureCheck,
     primaryModel: existing.primaryModel ?? args.modelId ?? undefined,
     sessionId: existing.sessionId || sessionId,
     environment: existing.environment ?? args.environment,

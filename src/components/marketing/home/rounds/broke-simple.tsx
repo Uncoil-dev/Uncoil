@@ -46,7 +46,8 @@ export function Corners() {
 }
 
 /** Rows of short cream dashes, the panel's texture. */
-export const DASHES = { backgroundImage: `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='64' height='14'><g fill='%23eceae3'><rect x='0' y='0' width='22' height='2' opacity='0.14'/><rect x='30' y='0' width='10' height='2' opacity='0.1'/><rect x='12' y='7' width='34' height='2' opacity='0.08'/></g></svg>")` } as const;
+import { DASHES } from "../paper";
+export { DASHES };
 
 export const EASE = [0.23, 1, 0.32, 1] as const;
 

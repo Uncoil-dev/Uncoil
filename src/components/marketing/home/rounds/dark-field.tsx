@@ -1,24 +1,24 @@
 "use client";
 
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from "react";
-import { INK_GRID } from "../paper";
-import { useCalm } from "../use-calm";
-import { DASHES } from "./broke-simple";
 
-export const LOOKS = ["pixels", "grid", "scan"] as const;
+import { useCalm } from "../use-calm";
+import { DASHES, INK_GRID } from "../paper";
+
+export const LOOKS = ["fadetrace", "pixels", "grid", "scan"] as const;
 export type Look = (typeof LOOKS)[number];
 
 /** The look picked with `?dark=` in the address, so each can be compared on the real page. */
 export function pickLook(search: string): Look {
   const v = new URLSearchParams(search).get("dark");
-  return (LOOKS as readonly string[]).includes(v ?? "") ? (v as Look) : "pixels";
+  return (LOOKS as readonly string[]).includes(v ?? "") ? (v as Look) : "fadetrace";
 }
 
 const useLook = () =>
   useSyncExternalStore(
     () => () => {},
     () => pickLook(window.location.search),
-    () => "pixels" as Look,
+    () => "fadetrace" as Look,
   );
 
 /**
@@ -90,6 +90,50 @@ function Scan() {
   );
 }
 
+function rand(seed: number) { let x = seed; return () => { x = (x * 16807) % 2147483647; return x / 2147483647; }; }
+
+/** Pixel dissolve fade: squares thick at the top and bottom edges, thinning toward the middle. */
+function Fade() {
+  const r = rand(7);
+  const cols = 160, rows = 70, cell = 12;
+  const cells: { x: number; y: number; yl: boolean }[] = [];
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    const d = Math.min(y, rows - 1 - y);
+    const p = Math.max(0, 0.32 - d * 0.035);
+    if (r() < p) cells.push({ x, y, yl: r() < 0.06 });
+  }
+  return (
+    <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" preserveAspectRatio="none" viewBox={`0 0 ${cols * cell} ${rows * cell}`}>
+      {cells.map((c, i) => <rect key={i} x={c.x * cell} y={c.y * cell} width={cell} height={cell} fill={c.yl ? "rgba(244,212,77,0.5)" : "rgba(236,234,227,0.06)"} />)}
+    </svg>
+  );
+}
+
+const PATHS = [
+  "M -20 180 H 260 L 300 220 H 620 L 660 140 H 1000 L 1040 260 H 1480",
+  "M -20 520 H 180 L 220 460 H 540 L 580 600 H 900 L 940 520 H 1480",
+  "M 300 220 V 460",
+  "M 1040 260 V 520",
+];
+const NODES = [[260, 180], [620, 220], [1000, 140], [180, 520], [540, 460], [900, 600], [300, 340], [1040, 400]];
+
+/** Trace paths: faint dashed lines with step nodes, and a yellow dot travelling one path now and then. */
+function Trace() {
+  return (
+    <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" preserveAspectRatio="xMidYMid slice" viewBox="0 0 1440 720">
+      {PATHS.map((d, i) => <path key={i} d={d} fill="none" stroke="rgba(236,234,227,0.1)" strokeWidth={1.5} strokeDasharray="6 6" />)}
+      {NODES.map(([x, y], i) => <rect key={i} x={x - 5} y={y - 5} width={10} height={10} fill="#090909" stroke="rgba(236,234,227,0.22)" strokeWidth={1.5} />)}
+      <rect width={8} height={8} x={-4} y={-4} fill="#f4d44d">
+        <animateMotion dur="9s" repeatCount="indefinite" path={PATHS[0]} />
+      </rect>
+      <rect width={8} height={8} x={-4} y={-4} fill="#f4d44d" opacity={0.7}>
+        <animateMotion dur="11s" begin="4s" repeatCount="indefinite" path={PATHS[1]} />
+      </rect>
+    </svg>
+  );
+}
+
+
 /**
  * The ground of a dark section. Blinking pixels by default; `?dark=grid` or `?dark=scan`
  * in the address shows one of the other looks, to compare them on the real page.
@@ -97,6 +141,7 @@ function Scan() {
 export function DarkField() {
   const look = useLook();
   if (look === "grid") return <span aria-hidden="true" data-doc-grid="" className="absolute inset-0" style={INK_GRID} />;
+  if (look === "fadetrace") return <><Fade /><Trace /></>;
   return (
     <>
       <span aria-hidden="true" className="absolute inset-0" style={DOTS} />

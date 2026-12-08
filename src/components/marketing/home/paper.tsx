@@ -179,6 +179,13 @@ const SETS = {
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
   ],
+  // The sign-in sheet: marks only in the form's margins, a hatch by the logo, a fan low left, crop marks and a ruler.
+  access: [
+    { kind: "hatch", top: "4%", left: "24%", w: 300, flip: true },
+    { kind: "fan", top: "56%", left: "-6%", w: 340, flip: true, strong: true },
+    { kind: "crop", top: "84%", left: "31%", w: 150, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "16%", w: 220, strong: true },
+  ],
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";

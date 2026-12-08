@@ -80,7 +80,7 @@ export function BetterAuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
   return (
     <div>
       <h2 className="font-pixel text-4xl leading-none tracking-[-0.06em]">{mode === "sign-up" ? "Start debugging agents." : "Welcome back."}</h2>
-      <p className="mt-3 text-sm leading-6 text-black/55">{mode === "sign-up" ? "Free to start. Your first trace takes about five minutes." : "Your traces are right where you left them."}</p>
+      <p className="mt-3 text-sm leading-6 text-black/65">{mode === "sign-up" ? "Free to start. Your first trace takes about five minutes." : "Your traces are right where you left them."}</p>
       {mode === "sign-up" ? (
         <p className="mt-4 border-l-2 border-[#f4d44d] pl-3 font-mono text-[10px] uppercase leading-5 tracking-[0.08em] text-black/65">
           Free: {plans[0].spans} spans a month, {plans[0].retention} of history, no card. Need more later? Pro is {formatPrice(plans[1].monthly)} a month, Team {formatPrice(plans[2].monthly)}.
@@ -92,32 +92,32 @@ export function BetterAuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
         <SocialButton label="Google" disabled={pending} onClick={() => void continueWith("google")} icon={<GoogleMark />} />
       </div>
 
-      <div className="my-6 flex items-center gap-3 font-mono text-[8px] uppercase tracking-[0.15em] text-black/55"><span className="h-px flex-1 bg-black/20" />or continue with email<span className="h-px flex-1 bg-black/20" /></div>
+      <div className="my-6 flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.16em] text-black/60"><span className="h-0.5 flex-1 bg-[#090909]/20" />or with email<span className="h-0.5 flex-1 bg-[#090909]/20" /></div>
 
       <form onSubmit={submit} className="space-y-4">
         {mode === "sign-up" ? <Field label="Full name" value={name} onChange={setName} autoComplete="name" /> : null}
         <Field label="Email address" value={email} onChange={setEmail} type="email" autoComplete="email" />
         <div>
           <div className="flex items-center justify-between">
-            <label htmlFor="auth-password" className="font-mono text-[9px] uppercase tracking-[0.13em]">Password</label>
-            {mode === "sign-in" ? <Link href="/forgot-password" className="font-mono text-[9px] uppercase tracking-[0.1em] text-black/55 underline underline-offset-4 hover:text-black">Forgot password?</Link> : null}
+            <label htmlFor="auth-password" className="font-mono text-[10px] uppercase tracking-[0.16em]">Password</label>
+            {mode === "sign-in" ? <Link href="/forgot-password" className="font-mono text-[10px] uppercase tracking-[0.1em] text-black/65 underline underline-offset-4 hover:text-black">Forgot password?</Link> : null}
           </div>
           <div className="relative mt-2">
-            <input id="auth-password" required minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} type={showPassword ? "text" : "password"} autoComplete={mode === "sign-up" ? "new-password" : "current-password"} className="h-12 w-full border border-black/30 bg-[#f7f6f1] px-3 pr-12 text-sm text-black outline-none transition-colors focus:border-black focus:bg-white" />
+            <input id="auth-password" required minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} type={showPassword ? "text" : "password"} autoComplete={mode === "sign-up" ? "new-password" : "current-password"} className="h-12 w-full border-2 border-[#090909] bg-white px-3 pr-12 text-sm text-black outline-none" />
             <button type="button" onClick={() => setShowPassword((value) => !value)} className="active-press absolute inset-y-0 right-0 flex w-12 items-center justify-center text-black/55 hover:text-black" aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</button>
           </div>
           {mode === "sign-up" ? <p className="mt-2 font-mono text-[8px] uppercase tracking-[0.1em] text-black/55">8–128 characters</p> : null}
         </div>
 
-        {error ? <p role="alert" aria-live="polite" className="border border-black bg-[#f4d44d] p-3 text-xs leading-5 text-black">{error}</p> : null}
+        {error ? <p role="alert" aria-live="polite" className="flex gap-2.5 border-2 border-[#090909] bg-white p-3 text-xs leading-5 text-black"><span className="mt-1 size-2 shrink-0 bg-[#090909]" aria-hidden="true" />{error}</p> : null}
 
-        <button className="active-press flex h-12 w-full items-center justify-between bg-black px-4 font-mono text-[10px] uppercase tracking-[0.13em] text-white transition-colors hover:bg-[#f4d44d] hover:text-black disabled:cursor-not-allowed disabled:opacity-50" disabled={pending || !email.trim() || password.length < 8 || (mode === "sign-up" && !name.trim())}>
+        <button className="flex h-12 w-full items-center justify-between border-2 border-[#090909] bg-[#f4d44d] px-4 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-black shadow-[5px_5px_0_0_#090909] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] enabled:hover:-translate-x-0.5 enabled:hover:-translate-y-0.5 enabled:hover:shadow-[7px_7px_0_0_#090909] enabled:active:translate-x-0 enabled:active:translate-y-0 enabled:active:shadow-[3px_3px_0_0_#090909] disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none" disabled={pending || !email.trim() || password.length < 8 || (mode === "sign-up" && !name.trim())}>
           <span>{pending ? "Connecting…" : mode === "sign-up" ? "Create account" : "Sign in"}</span><ArrowRight className="size-4" />
         </button>
       </form>
 
-      <p className="mt-6 text-center text-xs text-black/55">
-        {mode === "sign-up" ? "Already have an account? " : "New to uncoil? "}
+      <p className="mt-6 text-center text-sm text-black/65">
+        {mode === "sign-up" ? "Already have an account? " : "New to Uncoil? "}
         <Link className="font-medium text-black underline underline-offset-4" href={`${mode === "sign-up" ? "/sign-in" : "/sign-up"}?redirect_url=${encodeURIComponent(callbackPath)}`}>{mode === "sign-up" ? "Sign in" : "Create one"}</Link>
       </p>
       {mode === "sign-up" ? <p className="mt-4 text-center text-[10px] leading-5 text-black/55">By continuing, you agree to our <Link href="/terms" className="underline underline-offset-2">Terms</Link> and <Link href="/privacy" className="underline underline-offset-2">Privacy Policy</Link>.</p> : null}
@@ -126,7 +126,7 @@ export function BetterAuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
 }
 
 function SocialButton({ label, icon, disabled, onClick }: { label: string; icon: React.ReactNode; disabled: boolean; onClick: () => void }) {
-  return <button type="button" disabled={disabled} onClick={onClick} className="active-press flex h-12 items-center justify-center gap-3 border border-black/30 bg-white font-mono text-[9px] uppercase tracking-[0.12em] transition-colors hover:border-black hover:bg-[#f4d44d] disabled:opacity-50">{icon} Continue with {label}</button>;
+  return <button type="button" aria-label={`Continue with ${label}`} disabled={disabled} onClick={onClick} className="active-press flex h-12 items-center justify-center gap-3 border-2 border-[#090909] bg-white font-mono text-[10px] uppercase tracking-[0.12em] transition-colors enabled:hover:bg-[#090909] enabled:hover:text-[#eceae3] disabled:opacity-50">{icon} {label}</button>;
 }
 
 function GoogleMark() {
@@ -139,5 +139,5 @@ function GitHubMark() {
 
 function Field({ label, value, onChange, type = "text", autoComplete }: { label: string; value: string; onChange: (value: string) => void; type?: string; autoComplete: string }) {
   const id = `auth-${label.toLowerCase().replaceAll(" ", "-")}`;
-  return <div><label htmlFor={id} className="font-mono text-[9px] uppercase tracking-[0.13em]">{label}</label><input id={id} required value={value} onChange={(event) => onChange(event.target.value)} type={type} autoComplete={autoComplete} className="mt-2 h-12 w-full border border-black/30 bg-[#f7f6f1] px-3 text-sm text-black outline-none transition-colors focus:border-black focus:bg-white" /></div>;
+  return <div><label htmlFor={id} className="font-mono text-[10px] uppercase tracking-[0.16em]">{label}</label><input id={id} required value={value} onChange={(event) => onChange(event.target.value)} type={type} autoComplete={autoComplete} className="mt-2 h-12 w-full border-2 border-[#090909] bg-white px-3 text-sm text-black outline-none" /></div>;
 }

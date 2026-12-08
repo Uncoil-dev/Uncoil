@@ -316,7 +316,7 @@ describe("a failed run waits for a retry before automations hear about it", () =
     }));
     const send = (spanType: string, second: number) =>
       t.mutation(api.agentRuns.upsertRunFromSpan, {
-        runId: "r1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${second}`,
+        serverSecret, runId: "r1", projectId, costUsd: 0, spanType, spanId: `${spanType}-${second}`,
         createdAt: `2026-01-01T00:00:${String(second).padStart(2, "0")}.000Z`,
       });
     const waitOut = async (ms: number) => {

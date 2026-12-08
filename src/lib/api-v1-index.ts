@@ -47,6 +47,17 @@ export const V1_ENDPOINTS: readonly ApiEndpoint[] = [
   },
   {
     method: "GET",
+    path: "/api/v1/users/costs",
+    description: "Cost, runs and failed runs per end user for a date range, as JSON or CSV.",
+    auth: "api-key",
+    query: [
+      { name: "from", description: "First day, YYYY-MM-DD. Default: first day of last calendar month (UTC)." },
+      { name: "to", description: "Last day, YYYY-MM-DD, at most 92 days after from. Default: last day of last calendar month." },
+      { name: "format", description: "json (default) or csv." },
+    ],
+  },
+  {
+    method: "GET",
     path: "/api/v1/openapi.json",
     description: "OpenAPI 3.1 description of these endpoints.",
     auth: "none",

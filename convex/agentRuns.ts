@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internalQuery, mutation, query } from "./_generated/server";
 import { paginationOptsValidator } from "convex/server";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
@@ -567,39 +567,58 @@ export const MAX_END_USER_RANGE_DAYS = 92;
  */
 export const endUserCosts = internalQuery({
   args: { projectId: v.id("projects"), from: v.string(), to: v.string(), scanLimit: v.optional(v.number()) },
-  handler: async (ctx, { projectId, from, to, scanLimit }) => {
-    const fromMs = Date.parse(from);
-    const toMs = Date.parse(to);
-    if (Number.isNaN(fromMs) || Number.isNaN(toMs) || toMs <= fromMs) throw new Error("from must be a date before to");
-    if (toMs - fromMs > MAX_END_USER_RANGE_DAYS * 24 * 60 * 60_000) throw new Error(`The range can be at most ${MAX_END_USER_RANGE_DAYS} days`);
-    const limit = Math.min(scanLimit ?? MAX_RUNS_SCANNED, MAX_RUNS_SCANNED);
-    const fromIso = new Date(fromMs).toISOString();
-    const toIso = new Date(toMs).toISOString();
-    const runs = await ctx.db.query("agentRuns")
-      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gte("createdAt", fromIso).lt("createdAt", toIso))
-      .take(limit + 1);
-    const truncated = runs.length > limit;
+  handler: (ctx, { projectId, from, to, scanLimit }) => sumEndUserCosts(ctx, projectId, from, to, scanLimit),
+});
 
-    const endUserBySession = new Map<string, string | null>();
-    const totals = new Map<string | null, { endUserId: string | null; costUsd: number; runs: number; failedRuns: number }>();
-    for (const run of runs.slice(0, limit)) {
-      let endUserId: string | null = null;
-      if (run.sessionId) {
-        if (!endUserBySession.has(run.sessionId)) {
-          const session = await ctx.db.query("sessions")
-            .withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", run.sessionId!))
-            .first();
-          endUserBySession.set(run.sessionId, session?.endUserId ?? null);
-        }
-        endUserId = endUserBySession.get(run.sessionId) ?? null;
-      }
-      const row = totals.get(endUserId) ?? { endUserId, costUsd: 0, runs: 0, failedRuns: 0 };
-      row.costUsd += run.totalCostUsd;
-      row.runs += 1;
-      if (run.status === "failed") row.failedRuns += 1;
-      totals.set(endUserId, row);
-    }
-    const users = [...totals.values()].sort((a, b) => b.costUsd - a.costUsd);
-    return { users, truncated };
+/**
+ * The same report for the project an active API key belongs to. Runs older than the project keeps
+ * (plan or own retention window) are left out, so the report matches what the dashboard shows.
+ */
+export const endUserCostsByApiKey = query({
+  args: { apiKeyHash: v.string(), from: v.string(), to: v.string() },
+  handler: async (ctx, { apiKeyHash, from, to }) => {
+    const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
+    if (!project || project.apiKeyStatus !== "active") return null;
+    const days = effectiveRetentionDays(project.planTier, project.retentionDays);
+    const fromMs = Date.parse(from);
+    const keptFromMs = days === null ? fromMs : Math.max(fromMs, Date.now() - days * 24 * 60 * 60_000);
+    if (keptFromMs >= Date.parse(to)) return { users: [], truncated: false };
+    return await sumEndUserCosts(ctx, project._id, new Date(keptFromMs).toISOString(), to);
   },
 });
+
+async function sumEndUserCosts(ctx: QueryCtx, projectId: Id<"projects">, from: string, to: string, scanLimit?: number) {
+  const fromMs = Date.parse(from);
+  const toMs = Date.parse(to);
+  if (Number.isNaN(fromMs) || Number.isNaN(toMs) || toMs <= fromMs) throw new Error("from must be a date before to");
+  if (toMs - fromMs > MAX_END_USER_RANGE_DAYS * 24 * 60 * 60_000) throw new Error(`The range can be at most ${MAX_END_USER_RANGE_DAYS} days`);
+  const limit = Math.min(scanLimit ?? MAX_RUNS_SCANNED, MAX_RUNS_SCANNED);
+  const fromIso = new Date(fromMs).toISOString();
+  const toIso = new Date(toMs).toISOString();
+  const runs = await ctx.db.query("agentRuns")
+    .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gte("createdAt", fromIso).lt("createdAt", toIso))
+    .take(limit + 1);
+  const truncated = runs.length > limit;
+
+  const endUserBySession = new Map<string, string | null>();
+  const totals = new Map<string | null, { endUserId: string | null; costUsd: number; runs: number; failedRuns: number }>();
+  for (const run of runs.slice(0, limit)) {
+    let endUserId: string | null = null;
+    if (run.sessionId) {
+      if (!endUserBySession.has(run.sessionId)) {
+        const session = await ctx.db.query("sessions")
+          .withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", run.sessionId!))
+          .first();
+        endUserBySession.set(run.sessionId, session?.endUserId ?? null);
+      }
+      endUserId = endUserBySession.get(run.sessionId) ?? null;
+    }
+    const row = totals.get(endUserId) ?? { endUserId, costUsd: 0, runs: 0, failedRuns: 0 };
+    row.costUsd += run.totalCostUsd;
+    row.runs += 1;
+    if (run.status === "failed") row.failedRuns += 1;
+    totals.set(endUserId, row);
+  }
+  const users = [...totals.values()].sort((a, b) => b.costUsd - a.costUsd);
+  return { users, truncated };
+}

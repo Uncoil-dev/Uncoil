@@ -20,6 +20,12 @@ import { Security } from "./rounds/security";
 import { StackV5 } from "./rounds/stack-v5";
 import { Price } from "./price";
 import { Setup } from "./setup";
+import { SeamBand } from "./seam-band";
+
+const INK = "#090909";
+const CREAM = "#eceae3";
+/** The paper the textured sections sit on. */
+const PAPER = "#e7e5dd";
 
 /** One visually hidden live region: says which example the page now tells after the visitor picks one. */
 function CaseAnnouncer() {
@@ -48,15 +54,20 @@ export function HomePage() {
         <SmoothScroll />
         <CaseAnnouncer />
         <Hero />
+        <SeamBand from={CREAM} to={INK} seed={1} />
         <ProofStrip />
+        <SeamBand from={INK} to={PAPER} seed={2} />
         <PaperGround marks="broke" rich>
           <BrokeBento />
         </PaperGround>
+        <SeamBand from={PAPER} to={INK} seed={3} />
         <Dawn />
         <PaperGround marks="fix">
           <Fix />
         </PaperGround>
+        <SeamBand from={PAPER} to={INK} seed={5} />
         <Live />
+        <SeamBand from={INK} to={PAPER} seed={6} />
         <PaperGround marks="costs">
           <Money />
         </PaperGround>
@@ -79,6 +90,7 @@ export function HomePage() {
         <PaperGround marks="note" rich>
           <FounderNote />
         </PaperGround>
+        <SeamBand from={PAPER} to={INK} seed={7} />
         <Closing />
       </div>
     </MotionConfig>

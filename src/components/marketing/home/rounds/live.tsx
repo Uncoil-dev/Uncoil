@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { useCalm } from "../use-calm";
+import { Shot } from "./shot";
 
 /** One failure in production, from the first broken run to the all-clear, in the product's own words. */
 const STAGES = [
@@ -14,83 +15,61 @@ const STAGES = [
   { name: "All clear", tags: ["rate drops", "one message", "group closes"] },
 ] as const;
 
-const mono = "font-mono text-[13px] leading-6 md:text-[15px] md:leading-7";
+const TRACING = "/images/product-screens/tracing-2.webp";
+const GROUPS = "/images/product-screens/error-groups-2.webp";
+const ALERTS = "/images/product-screens/alerts-2.webp";
+const ASK = "/images/product-screens/ask-cause-2.webp";
 
-/** What each stage looks like in Uncoil, drawn large enough to read from across the room. */
-const VIEWS: readonly { at: string; title: string; body: ReactNode }[] = [
+/** A Slack message in the words the product sends, laid over the real alerts page. */
+function Slack({ clear = false }: { clear?: boolean }) {
+  return (
+    <div className="w-[min(100%,22rem)] border-2 border-[#090909] bg-[#eceae3] p-4 text-[#090909] shadow-[8px_8px_0_0_#f4d44d]">
+      <p className="font-mono text-[12px] text-black/55">#support-ops · Uncoil</p>
+      <p className="mt-1.5 font-medium">{clear ? "Back to normal: Error rate above 8%" : "Alert: Error rate above 8%"}</p>
+      <p className="mt-0.5 text-[14px] text-black/70">{clear ? "1.2% of runs failed in the last 15 minutes." : "9.4% of runs failed in production."}</p>
+    </div>
+  );
+}
+
+/** What each stage looks like in Uncoil: the real screen, cut to the part that matters, marked in yellow. */
+const VIEWS: readonly { at: string; title: string; text: string; body: ReactNode }[] = [
   {
     at: "02:14",
-    title: "Runs start failing, each with its own order id",
-    body: (
-      <div className={mono}>
-        {["ORD-69446", "ORD-70112", "ORD-70388", "ORD-70391"].map((id, i) => (
-          <p key={id} className="grid grid-cols-[4.5rem_1fr] gap-4 border-b border-[#eceae3]/10 py-1.5">
-            <span className="text-[#eceae3]/40">02:1{4 + (i > 1 ? 1 : 0)}</span>
-            <span className="truncate"><span className="text-[#ff8a7a]">lookup_order</span> · order_id &apos;{id}&apos; was not found</span>
-          </p>
-        ))}
-        <p className="pt-2 text-[#eceae3]/45">+ 175 more</p>
-      </div>
-    ),
+    title: "Runs start failing",
+    text: "The error rate climbs and the failed runs stack up red on the chart.",
+    body: <Shot src={TRACING} w={2000} h={985} crop={{ x: 398, y: 175, w: 1575, h: 350 }} mark={{ x: 623, y: 175, w: 225, h: 122 }} alt="Tracing: 31.8K traces, a 5.3% error rate, and runs over time with the failed ones stacked on top." />,
   },
   {
     at: "02:15",
-    title: "179 failures read as one line",
-    body: (
-      <div className={`${mono} grid grid-cols-[auto_1fr] gap-x-5 gap-y-1`}>
-        <span className="row-span-3 self-start border-2 border-[#eceae3] px-2.5 py-1 font-pixel text-3xl leading-none md:text-4xl">179</span>
-        <span className="text-[#eceae3]">lookup_order · ValidationError</span>
-        <span className="truncate text-[#eceae3]/70">order_id &apos;ORD-&lt;n&gt;&apos; was not found for customer cust_&lt;id&gt;</span>
-        <span className="text-[#eceae3]/45">started in v1.12.3 · still in v1.14.1</span>
-      </div>
-    ),
+    title: "179 failures, one line",
+    text: "Ids and values are ignored, so every run that broke the same way lands in one group, biggest first.",
+    body: <Shot src={GROUPS} w={1488} h={824} crop={{ x: 0, y: 0, w: 1488, h: 450 }} mark={{ x: 6, y: 258, w: 1476, h: 186 }} alt="Error groups: one row per cause with how many traces hit it and the release it started in." />,
   },
   {
     at: "02:16",
-    title: "One message, where you already look",
+    title: "One message, where you look",
+    text: "Your rule fires once, in Slack, email or a webhook, with a link to the runs.",
     body: (
-      <div className="max-w-md border-l-4 border-[#f4d44d] bg-[#eceae3] p-5 text-[#090909]">
-        <p className="font-mono text-[12px] text-black/55">#support-ops · Uncoil</p>
-        <p className="mt-2 text-lg font-medium">Alert: Error rate above 8%</p>
-        <p className="mt-1 text-black/70">9.4% of support-agent runs failed in production.</p>
-        <span className="mt-3 inline-block border-2 border-[#090909] px-3 py-1 text-[14px]">Open in Uncoil</span>
+      <div className="relative pb-10">
+        <Shot src={ALERTS} w={2000} h={952} crop={{ x: 0, y: 0, w: 2000, h: 440 }} mark={{ x: 28, y: 270, w: 1944, h: 56 }} alt="Alerts: rules in plain words, where each one sends, and their status." />
+        <div className="absolute -bottom-2 right-3 md:right-8"><Slack /></div>
       </div>
     ),
   },
   {
     at: "02:20",
-    title: "The run opens on the step that broke",
-    body: (
-      <div className={mono}>
-        {[
-          ["gpt-4.1-mini", "491 ms", false],
-          ["get_customer", "125 ms", false],
-          ["lookup_order", "ValidationError", true],
-          ["gpt-4.1", "1.22 s", false],
-        ].map(([n, t, bad]) => (
-          <p key={n as string} className={`flex justify-between gap-4 border-l-2 py-1 pl-3 ${bad ? "border-[#f4d44d] bg-[#eceae3]/5 text-[#eceae3]" : "border-transparent text-[#eceae3]/55"}`}>
-            <span>{n}</span>
-            <span className={bad ? "text-[#ff8a7a]" : ""}>{t}</span>
-          </p>
-        ))}
-        <p className="mt-3 text-[#eceae3]/80"><span className="bg-[#f4d44d] px-1.5 text-[#090909]">Ask AI</span> The model passed an order id from another customer.</p>
-      </div>
-    ),
+    title: "You open the run, it opens on the cause",
+    text: "The failed step is marked and Ask AI names the first thing that broke.",
+    body: <Shot src={ASK} w={2000} h={814} crop={{ x: 0, y: 0, w: 2000, h: 814 }} mark={{ x: 1098, y: 382, w: 874, h: 312 }} alt="A failed run: the lookup_order step is marked and Ask AI says it was the first thing to fail." />,
   },
   {
     at: "02:41",
     title: "One more message when it clears",
+    text: "When the rate drops back, the alert resolves and says so. Not one message per run.",
     body: (
-      <div className="grid gap-5 md:grid-cols-[1fr_auto] md:items-end">
-        <div className="max-w-md border-l-4 border-[#eceae3]/40 bg-[#eceae3] p-5 text-[#090909]">
-          <p className="font-mono text-[12px] text-black/55">#support-ops · Uncoil</p>
-          <p className="mt-2 text-lg font-medium">Back to normal: Error rate above 8%</p>
-          <p className="mt-1 text-black/70">1.2% of runs failed in the last 15 minutes.</p>
-        </div>
-        <svg viewBox="0 0 160 60" className="h-16 w-40" aria-hidden="true">
-          <path d="M0 52 H30 L40 8 H90 L100 50 H160" fill="none" stroke="#eceae3" strokeOpacity="0.6" strokeWidth="2" />
-          <line x1="0" x2="160" y1="30" y2="30" stroke="#f4d44d" strokeDasharray="4 4" />
-        </svg>
+      <div className="relative pb-10">
+        <Shot src={ALERTS} w={2000} h={952} crop={{ x: 0, y: 466, w: 2000, h: 270 }} mark={{ x: 28, y: 624, w: 1944, h: 55 }} alt="Recent alerts: when each rule fired, when it resolved, and what happened." />
+        <div className="absolute -bottom-2 right-3 md:right-8"><Slack clear /></div>
       </div>
     ),
   },
@@ -182,12 +161,13 @@ export function Live() {
           </div>
         </div>
 
-        <figure className="mt-16 grid gap-6 border-t-2 border-[#eceae3]/15 pt-8 md:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] md:gap-12" aria-live="polite">
+        <figure className="mt-16 grid gap-8 border-t-2 border-[#eceae3]/15 pt-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" aria-live="polite">
           <figcaption>
             <p className="font-mono text-[13px] tracking-[0.08em] text-[#f4d44d]">{view.at}</p>
             <p className="mt-2 text-2xl leading-tight">{view.title}</p>
+            <p className="mt-3 max-w-[36ch] text-[16px] leading-7 text-[#eceae3]/70">{view.text}</p>
           </figcaption>
-          <div className="min-h-44">{view.body}</div>
+          <div className="border-2 border-[#eceae3]/20">{view.body}</div>
         </figure>
       </div>
     </section>

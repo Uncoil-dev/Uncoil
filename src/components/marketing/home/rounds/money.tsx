@@ -4,94 +4,42 @@ import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { useCalm } from "../use-calm";
+import { Shot } from "./shot";
 
-/** One example run, priced call by call. */
-const RUN = [
-  ["llm.chat", "plan the reply", 0.0031],
-  ["search_docs", "refund window", 0.0004],
-  ["llm.chat", "write the answer", 0.0029],
-  ["send_reply", "email", 0.0001],
-] as const;
+const TRACE = "/images/product-screens/trace-2.webp";
+const COSTS = "/images/product-screens/costs-2.webp";
+const ALERTS = "/images/product-screens/alerts-2.webp";
 
-/** Spend per agent over the last 30 days, from the demo project. */
-const AGENTS = [
-  ["support-agent", 45.97, "7K runs · $0.0066 each"],
-  ["refund-agent", 20.55, "1.5K runs · $0.0136 each"],
-  ["order-status", 11.19, "1.9K runs · $0.0058 each"],
-  ["onboarding-helper", 1.26, "1.6K runs · $0.0008 each"],
-] as const;
-
-/** A run that keeps asking the same tool the same thing, until the guard ends it. */
-const LOOP = [
-  ["01", "llm.chat", "plan the reply"],
-  ["02", "search_docs", '"refund window" · 0 results'],
-  ["03", "llm.chat", "try again"],
-  ["04", "search_docs", '"refund window" · 0 results'],
-  ["05", "llm.chat", "try again"],
-  ["06", "search_docs", '"refund window" · 0 results'],
-] as const;
-
-const total = RUN.reduce((s, r) => s + r[2], 0);
-const top = AGENTS[0][1];
-
+/**
+ * Each answer as real screens, layered: a wide screen at the back and the part that answers the
+ * question in front of it, larger, marked in yellow.
+ */
 const VIEWS: readonly ReactNode[] = [
-  <div key="run" className="font-mono text-[14px] md:text-[16px]">
-    <p className="flex justify-between border-b-2 border-[#090909] pb-3 font-sans text-[15px] font-medium">
-      <span>support-agent · run_9f3a</span>
-      <span className="font-mono">4 steps</span>
-    </p>
-    {RUN.map(([name, note, cost]) => (
-      <p key={note} className="grid grid-cols-[1fr_auto] items-center gap-x-4 border-b border-black/10 py-2.5">
-        <span>
-          {name} <span className="text-black/45">· {note}</span>
-        </span>
-        <span>${cost.toFixed(4)}</span>
-        <span aria-hidden="true" className="col-span-2 mt-1.5 block h-1.5 bg-[#090909]" style={{ width: `${(cost / 0.0031) * 100}%` }} />
-      </p>
-    ))}
-    <p className="mt-4 flex items-end justify-between">
-      <span className="text-black/55">this run</span>
-      <span className="font-pixel text-5xl leading-none tracking-[-0.06em] md:text-6xl">${total.toFixed(4)}</span>
-    </p>
+  <div key="run" className="relative">
+    <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 0, w: 1070, h: 800 }} mark={{ x: 366, y: 84, w: 112, h: 40 }} alt="A run in the trace view: its total cost in the header and the cost of each model call under its step." className="border-2 border-[#eceae3]/25" />
+    <div className="absolute -bottom-8 -right-3 w-[68%] border-2 border-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-right-8">
+      <Shot src={TRACE} w={2000} h={958} crop={{ x: 40, y: 470, w: 520, h: 320 }} mark={{ x: 96, y: 512, w: 190, h: 40 }} alt="Two model calls with their cost: $0.00024 and $0.00307." />
+    </div>
   </div>,
-  <div key="agents" className="font-mono text-[14px] md:text-[16px]">
-    <p className="flex justify-between border-b-2 border-[#090909] pb-3 font-sans text-[15px] font-medium">
-      <span>By agent · last 30 days</span>
-      <span className="font-mono">$78.97</span>
-    </p>
-    {AGENTS.map(([name, cost, note], i) => (
-      <div key={name} className="border-b border-black/10 py-3">
-        <p className="flex justify-between">
-          <span>{name}</span>
-          <span>${cost.toFixed(2)}</span>
-        </p>
-        <span aria-hidden="true" className={`mt-2 block h-2.5 ${i === 0 ? "bg-[#f4d44d] outline outline-2 outline-[#090909]" : "bg-[#090909]"}`} style={{ width: `${(cost / top) * 100}%` }} />
-        <p className="mt-1.5 text-[12px] text-black/50">{note}</p>
-      </div>
-    ))}
+  <div key="agents" className="relative">
+    <Shot src={COSTS} w={2000} h={1101} crop={{ x: 26, y: 110, w: 1948, h: 150 }} alt="The Costs page header: $78.97 total, $0.00659 per trace, $2.63 per day, 34.5M tokens, gpt-4.1 the biggest spender." className="border-2 border-[#eceae3]/25" />
+    <div className="relative -mb-8 ml-auto mt-[-2%] w-[92%] border-2 border-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6">
+      <Shot src={COSTS} w={2000} h={1101} crop={{ x: 1014, y: 636, w: 960, h: 442 }} mark={{ x: 1020, y: 700, w: 948, h: 92 }} alt="Spend by agent: support-agent $45.97, order-status $11.19, onboarding-helper $1.26, refund-agent $20.55." />
+    </div>
   </div>,
-  <div key="guard" className="font-mono text-[14px] md:text-[15px]">
-    <p className="flex justify-between border-b-2 border-[#090909] pb-3 font-sans text-[15px] font-medium">
-      <span>support-agent · guard &quot;safe&quot;</span>
-      <span className="font-mono">$0.0102</span>
-    </p>
-    {LOOP.map(([n, name, note]) => (
-      <p key={n} className={`grid grid-cols-[2rem_7.5rem_1fr] gap-x-3 border-b border-black/10 py-2 ${name === "search_docs" ? "" : "text-black/50"}`}>
-        <span className="text-black/40">{n}</span>
-        <span>{name}</span>
-        <span className="truncate text-black/55">{note}</span>
-      </p>
-    ))}
-    <p className="mt-3 border-l-4 border-[#f4d44d] bg-[#090909] px-4 py-3 text-[#eceae3]">
-      07 refused · search_docs ran 3 times in a row with the same result
-    </p>
+  <div key="guard" className="relative">
+    <Shot src={ALERTS} w={2000} h={952} crop={{ x: 26, y: 160, w: 1540, h: 280 }} mark={{ x: 30, y: 382, w: 1532, h: 56 }} alt="Alert rules, including daily spend over $12 sent to a finance webhook." className="border-2 border-[#eceae3]/25" />
+    <pre className="relative -mb-8 ml-auto mt-6 w-[78%] overflow-x-auto border-2 border-[#090909] bg-[#eceae3] p-5 font-mono text-[14px] leading-7 text-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6">{`traceAgent(run, {
+  name: "support-agent",
+  guard: "safe", // $5 a run, 100 steps
+});`}</pre>
   </div>,
 ];
 
 const QUESTIONS = [
   { tag: "Per run", q: "What did this run cost?", a: "Every model call is priced as it happens and added to its run, so a run's cost sits next to its steps." },
   { tag: "Per agent", q: "Which agent eats the bill?", a: "Split spend by agent, model or day, with what one run costs in each." },
-  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "One option turns on the guard: a run that passes its cap or repeats itself ends before it spends more." },
+  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "One option turns on the guard: a run that passes its cap or repeats itself ends before it spends more. A spend rule tells you when a day costs too much." },
 ] as const;
 
 /** Drafting dots on the dark block behind the window, fading toward the left. */
@@ -127,7 +75,7 @@ export function Money() {
           <span className="mt-2 block text-black/40">Stop what loops.</span>
         </h2>
 
-        <div className="mt-14 grid gap-10 md:mt-20 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14" onMouseLeave={() => setHeld(false)}>
+        <div className="mt-14 grid gap-10 md:mt-20 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>
           <ul className="grid content-start gap-2">
             {QUESTIONS.map((x, i) => (
               <li key={x.tag}>
@@ -160,9 +108,9 @@ export function Money() {
             </li>
           </ul>
 
-          <div className="relative flex items-center justify-center bg-[#090909] px-5 py-12 md:px-14 md:py-16">
+          <div className="relative flex items-center bg-[#090909] px-5 pb-20 pt-12 md:px-12 md:pb-24 md:pt-16">
             <span aria-hidden="true" className="absolute inset-0" style={DOTS} />
-            <div aria-live="polite" className="relative w-full max-w-[34rem] border-2 border-[#090909] bg-[#f7f6f1] p-6 shadow-[10px_10px_0_0_#f4d44d] md:p-8">
+            <div aria-live="polite" className="relative w-full">
               {VIEWS[on]}
             </div>
           </div>

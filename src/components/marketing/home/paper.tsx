@@ -36,6 +36,28 @@ export const GRAIN: CSSProperties = {
   backgroundImage: `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.035 0 0 0 0 0.035 0 0 0 0 0.035 0 0 0 0.12 -0.05'/></filter><rect width='180' height='180' filter='url(%23g)'/></svg>")`,
 };
 
+/**
+ * The same drafting grid and grain on ink, drawn in cream, for the dark closing panel and the
+ * footer. Pinned to the screen, so the lines run on unbroken from one dark section into the next.
+ */
+export const INK_GRID: CSSProperties = {
+  backgroundColor: "#090909",
+  backgroundImage: [
+    "linear-gradient(rgba(236,234,227,0.055) 1px, transparent 1px)",
+    "linear-gradient(90deg, rgba(236,234,227,0.055) 1px, transparent 1px)",
+    "linear-gradient(rgba(236,234,227,0.022) 1px, transparent 1px)",
+    "linear-gradient(90deg, rgba(236,234,227,0.022) 1px, transparent 1px)",
+  ].join(","),
+  backgroundSize: "96px 96px, 96px 96px, 12px 12px, 12px 12px",
+  backgroundPosition: "center top",
+  backgroundAttachment: "fixed",
+};
+
+/** Grain in cream, for the ink ground. */
+export const INK_GRAIN: CSSProperties = {
+  backgroundImage: `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.93 0 0 0 0 0.92 0 0 0 0 0.89 0 0 0 0.09 -0.04'/></filter><rect width='180' height='180' filter='url(%23g)'/></svg>")`,
+};
+
 /** Diagonal line shading. Put it behind a block of text with `style={SHADE}`. */
 export const SHADE: CSSProperties = {
   backgroundImage: "repeating-linear-gradient(135deg, rgba(9,9,9,0.08) 0 1px, transparent 1px 6px)",
@@ -139,6 +161,19 @@ const SETS = {
     { kind: "arcs", top: "40%", left: "84%", w: 260, flip: true },
     { kind: "ruler", top: "calc(100% - 50px)", left: "40%", w: 220, strong: true },
   ],
+  // On ink: crop marks round the closing scene, a ruler and a fan, like the light sheets.
+  close: [
+    { kind: "fan", top: "-4%", left: "-3%", w: 320 },
+    { kind: "crop", top: "4%", left: "84%", w: 170, strong: true },
+    { kind: "ruler", top: "34%", left: "4%", w: 200, strong: true },
+    { kind: "arcs", top: "56%", left: "88%", w: 240, flip: true },
+  ],
+  footer: [
+    { kind: "arcs", top: "2%", left: "-6%", w: 300 },
+    { kind: "frames", top: "4%", left: "88%", w: 220 },
+    { kind: "ruler", top: "36%", left: "72%", w: 220, strong: true },
+    { kind: "hatch", top: "44%", left: "6%", w: 420, strong: true },
+  ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
@@ -151,17 +186,23 @@ const H: Record<Kind, number> = { steps: 100, arcs: 100, band: 40, notch: 130, r
 /** Marks for a section whose paper only shows in margins draw a little darker, so they still read. */
 const LINE_STRONG = "rgba(9,9,9,0.24)";
 
-function Shape({ kind, w, flip, strong }: { kind: Kind; w: number; flip?: boolean; strong?: boolean }) {
-  const id = `hatch-${kind}-${w}${strong ? "-strong" : ""}`;
+/** The same marks drawn in cream, for the ink ground. */
+const INK_LINE = "rgba(236,234,227,0.12)";
+const INK_LINE_STRONG = "rgba(236,234,227,0.2)";
+
+function Shape({ kind, w, flip, strong, ink = false }: { kind: Kind; w: number; flip?: boolean; strong?: boolean; ink?: boolean }) {
+  const id = `hatch-${kind}-${w}${strong ? "-strong" : ""}${ink ? "-ink" : ""}`;
+  const hatch = ink ? (strong ? "rgba(236,234,227,0.13)" : "rgba(236,234,227,0.07)") : strong ? "rgba(9,9,9,0.15)" : "rgba(9,9,9,0.075)";
+  const line = ink ? (strong ? INK_LINE_STRONG : INK_LINE) : strong ? LINE_STRONG : LINE;
   const fill = `url(#${id})`;
   return (
     <svg width={w} height={(w * H[kind]) / 100} viewBox={`0 0 100 ${H[kind]}`} style={flip ? { transform: "scaleX(-1)" } : undefined}>
       <defs>
         <pattern id={id} width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <line x1="0" y1="0" x2="0" y2="3" stroke={strong ? "rgba(9,9,9,0.15)" : "rgba(9,9,9,0.075)"} strokeWidth="0.6" />
+          <line x1="0" y1="0" x2="0" y2="3" stroke={hatch} strokeWidth="0.6" />
         </pattern>
       </defs>
-      <g fill="none" stroke={strong ? LINE_STRONG : LINE} strokeWidth={100 / w}>
+      <g fill="none" stroke={line} strokeWidth={100 / w}>
         {kind === "steps" && <path d="M0 100 V75 H25 V50 H50 V25 H75 V0 H100 V100 Z" fill={fill} stroke="none" />}
         {kind === "arcs" && [30, 55, 80, 99].map((r, i) => <path key={r} d={`M0 ${r} A${r} ${r} 0 0 0 ${r} 0`} transform="translate(0 100) scale(1 -1)" fill={i === 1 ? fill : "none"} />)}
         {kind === "band" && <path d="M12 0 H100 L88 40 H0 Z" fill={fill} stroke="none" />}
@@ -235,5 +276,26 @@ export function PaperGround({
       </div>
       {children}
     </div>
+  );
+}
+
+/**
+ * The ink ground's texture layers: grain, a set of drafting marks in cream and the content column's
+ * edges, as on the light sheets. Put it first inside a `relative isolate` dark section whose own
+ * style is INK_GRID.
+ */
+export function InkMarks({ marks }: { marks: keyof typeof SETS }) {
+  return (
+    <>
+      <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={INK_GRAIN} />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 hidden overflow-hidden md:block">
+        {(SETS[marks] as readonly Mark[]).map((s, i) => (
+          <span key={i} className="absolute" style={{ top: s.top, left: s.left }}>
+            <Shape kind={s.kind} w={s.w} flip={s.flip} strong={s.strong} ink />
+          </span>
+        ))}
+        <span className="absolute inset-y-0 left-1/2 w-full max-w-[calc(1280px+2px)] -translate-x-1/2 border-x border-[#eceae3]/[0.07]" />
+      </div>
+    </>
   );
 }

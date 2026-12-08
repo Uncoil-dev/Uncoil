@@ -23,8 +23,7 @@ import { SeamBand } from "./seam-band";
 import { PAPER as HERO_PAPER } from "./hero";
 import { DOTS } from "./rounds/live";
 import { DASHES } from "./rounds/broke-simple";
-import { SCANLINES } from "./closing";
-import { GRID, GRID_RICH } from "./paper";
+import { GRID, GRID_RICH, INK_GRID } from "./paper";
 
 const INK = "#090909";
 /** Each seam is drawn in the textures of the two sections it joins. */
@@ -34,7 +33,7 @@ const SKIN = {
   paper: GRID,
   paperRich: GRID_RICH,
   live: { ...DOTS, backgroundColor: INK },
-  close: { ...SCANLINES, backgroundColor: INK },
+  close: INK_GRID,
 };
 
 /** One visually hidden live region: says which example the page now tells after the visitor picks one. */

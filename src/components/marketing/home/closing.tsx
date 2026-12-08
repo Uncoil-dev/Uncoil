@@ -6,6 +6,7 @@ import { ArrowRight } from "lucide-react";
 import { useCase } from "./case-state";
 import { CopyPromptButton } from "./copy-prompt";
 import { BODY, LABEL, primary, secondary } from "./ui";
+import { INK_GRID, InkMarks } from "./paper";
 import { useCalm } from "./use-calm";
 
 // The closing scene is a thing to do, not another headline: a field of square cells shaped like
@@ -13,14 +14,13 @@ import { useCalm } from "./use-calm";
 // clicks it, a yellow line walks back to the cell that caused it, and the answer appears with the
 // one step that puts Uncoil on their own agent. Left alone, it solves itself after a few seconds.
 
-/** The faint scanlines on the closing panel; the seam above it draws them too. */
-export const SCANLINES = { backgroundImage: "repeating-linear-gradient(0deg, rgba(236,234,227,0.035) 0 1px, transparent 1px 6px)" } as const;
 
 const ROWS = 8;
 /** Seconds after the field comes into view: the playhead records, then the failure shows. */
 const REC = 2.8;
 /** Left alone this long after the failure shows, the scene finds the cause by itself. */
 const AUTO = 7;
+const FADE = "radial-gradient(ellipse 50% 58% at 50% 50%, black 58%, transparent 100%)";
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** A small seeded random, so every visit draws the same field. */
@@ -245,16 +245,13 @@ function Field({ solved, onSolve, failTag, causeTag, self, round }: { solved: bo
     <div
       ref={wrap}
       className="relative mx-auto mt-8 w-full max-w-[1280px] md:mt-10"
+      // One elliptical mask fades the field into the ground on every side; a single mask needs no
+      // compositing, which some browsers lack, so the edge never shows hard.
+      style={{ maskImage: FADE, WebkitMaskImage: FADE }}
     >
       {/* The low yellow glow the field sits in. */}
       <span aria-hidden="true" className="absolute inset-0" style={{ background: "radial-gradient(ellipse 55% 80% at 50% 100%, rgba(244,212,77,0.18), rgba(244,212,77,0.05) 55%, transparent 75%)" }} />
       <canvas ref={canvas} aria-hidden="true" className="relative block w-full" />
-      {/* The field fades into the ink on every side. Drawn as ink gradients over it rather than a
-          mask, because combining two masks is not supported everywhere and the edge showed hard. */}
-      <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[24%] bg-gradient-to-b from-[#090909] to-transparent" />
-      <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[26%] bg-gradient-to-t from-[#090909] to-transparent" />
-      <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-[14%] bg-gradient-to-r from-[#090909] to-transparent" />
-      <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-[14%] bg-gradient-to-l from-[#090909] to-transparent" />
       {/* The failed cell is a real button, so the scene works by keyboard too. */}
       <button
         type="button"
@@ -277,9 +274,9 @@ export function Closing() {
   const fail = c.steps[5];
 
   return (
-    <section id="close" className="relative isolate overflow-hidden bg-[#090909] px-5 pb-4 pt-20 text-[#eceae3] md:px-10 md:pb-6 md:pt-28" aria-labelledby="close-title">
-      {/* Faint scanlines, the same texture as the other ink panels on the page. */}
-      <span aria-hidden="true" className="absolute inset-0 -z-10 opacity-60" style={SCANLINES} />
+    <section id="close" style={INK_GRID} className="relative isolate overflow-hidden px-5 pb-4 pt-20 text-[#eceae3] md:px-10 md:pb-6 md:pt-28" aria-labelledby="close-title">
+      {/* The light sheets' drafting grid, grain and marks, drawn in cream; the footer below shares them. */}
+      <InkMarks marks="close" />
       <div className="relative z-10 mx-auto flex max-w-[1200px] flex-col items-center text-center">
         <p className={`text-[#eceae3]/55 ${LABEL}`}>Try it</p>
         <h2 id="close-title" className="mt-6 font-pixel text-[clamp(2.6rem,6vw,5.5rem)] leading-[0.88] tracking-[-0.07em]">
@@ -308,9 +305,9 @@ export function Closing() {
             <p className={`mt-3 text-[#eceae3]/70 ${BODY}`}>No sign-up. It is the example run from the top of the page.</p>
           </div>
           <div aria-hidden={!solved} className={`transition-opacity duration-500 ${solved ? "opacity-100" : "invisible opacity-0"}`}>
-            <p className={`text-[#f4d44d] ${LABEL}`}>Found in one click</p>
+            <p className={`text-[#f4d44d] ${LABEL}`}>Found in one click · {fail.name} failed</p>
             <p className="mt-3 font-pixel text-[clamp(1.5rem,2.6vw,2.25rem)] leading-tight tracking-[-0.05em]">
-              {fail.name} failed. {self ? "It caused it too." : `Step ${two(c.cause)}, ${cause.name}, caused it: ${c.causeShort}.`}
+              {self ? `It caused itself: ${c.failShort}.` : `Cause: step ${two(c.cause)}, ${cause.name}, ${c.causeShort}.`}
             </p>
             <p className={`mt-3 text-[#eceae3]/70 ${BODY}`}>
               That is what Uncoil shows on every run of your own agent.{" "}

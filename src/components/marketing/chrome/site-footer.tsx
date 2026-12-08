@@ -7,12 +7,9 @@ import { NewsletterCapture } from "@/components/marketing/newsletter-capture";
 import { BODY, H2, LABEL, primary, secondary } from "@/components/marketing/home/ui";
 import { FINE_PRINT, FOOTER_GROUPS, GOOGLE_FAVORITES_URL } from "./links";
 import { LogoForm } from "./logo-form";
+import { INK_GRID, InkMarks } from "@/components/marketing/home/paper";
 
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
-const TEXTURE = {
-  backgroundImage: "repeating-linear-gradient(0deg, rgba(236,234,227,0.03) 0 1px, transparent 1px 6px), radial-gradient(rgba(236,234,227,0.1) 1px, transparent 1.2px)",
-  backgroundSize: "auto, 24px 24px",
-} as const;
 
 /**
  * The site footer. The homepage's night path runs across it: the robot keeps walking, lighting
@@ -20,9 +17,9 @@ const TEXTURE = {
  */
 export function SiteFooter() {
   return (
-    <footer className="relative isolate [overflow:clip] bg-[#090909] text-[#eceae3]">
-      {/* The ink texture: faint scanlines, as on the closing panel above it, over a sparse dot grid. */}
-      <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={TEXTURE} />
+    <footer style={INK_GRID} className="relative isolate [overflow:clip] text-[#eceae3]">
+      {/* The light sheets' drafting grid, grain and marks, drawn in cream, so the footer is part of the page. */}
+      <InkMarks marks="footer" />
       <div className={`${WRAP} pt-14 md:pt-20`}>
         <div className="grid items-end gap-10 lg:grid-cols-[1.3fr_0.7fr]">
           <div>

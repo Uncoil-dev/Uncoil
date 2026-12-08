@@ -68,6 +68,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ### Fixes
 - Spend counters behind cost caps are deleted once nobody has written to them for 30 days, so they no longer pile up. Today's and in-progress caps are unaffected.
 - Automations that listen for a run failing now wait 90 seconds after the error and stay quiet if a retry in the same run completes it, so a run that recovers no longer sends a failure message.
+- Failed-run messages to Discord, Slack and Teams now wait 90 seconds after the error too. If a retry in the same run completes it, nothing is posted and the alert is marked resolved.
 - Automations that listen for a run failing now wait 90 seconds after the error and stay quiet if a retry in the same run completes it, so a run that recovers no longer sends a failure message. A run that fails, recovers and fails again inside those 90 seconds sends one message, and a run that recovers and much later fails again is announced again, once.
 - A run where an attempt fails and a retry in the same run then succeeds now shows as completed instead of failed, so it no longer counts toward the error rate or failed-run counts. The run keeps a count of the errors it recovered from, and spans that arrive out of order cannot undo a later result.
 - Runs that failed a try and then succeeded now carry a small Recovered label in the runs table and the trace header. Hover it to see how many errors the run recovered from.
@@ -92,6 +93,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - Links to the pricing page shared in chat apps and social posts now show the page's own title and description instead of an older summary.
 
 ### SDK changes
+- TypeScript SDK: `uncoil cost <runId>` prints what each step of a run cost, its share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`.
 - TypeScript and Python SDKs 0.8.0: `test-trace` sends a sample run and prints its link, so you can check setup in one step.
 - TypeScript and Python SDKs 0.8.0: Spend Guard gets a `safe` preset, a dry run mode that reports what it would have stopped without stopping it, and stop errors that name the limit, the value and the spend.
 - TypeScript SDK 0.8.0: `uncoil import` loads past runs from an OTLP JSON traces file, a gateway log export or a usage CSV, with `--dry-run` to preview; it stops cleanly when the key is rate limited.

@@ -3,16 +3,15 @@
 The terminal sends a throwaway RSA public key, the person confirms in the browser,
 and the key comes back encrypted so it never appears in a URL or a log.
 """
-import argparse
 import base64
 import json
 import os
 import re
-import sys
 import time
 import webbrowser
 from typing import Any, Callable, Dict, List, Optional
 
+from ._cli import Parser, fail, with_error
 from .doctor import REGION_HOSTS
 
 MAX_SERVER_ERRORS = 5
@@ -198,7 +197,7 @@ def run_login(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="uncoil login", description="Sign in with your browser and save an API key to an env file.")
+    parser = Parser(argv=argv, prog="uncoil login", description="Sign in with your browser and save an API key to an env file.")
     parser.add_argument("--region", choices=sorted(REGION_HOSTS))
     parser.add_argument("--host")
     parser.add_argument("--new-project", metavar="NAME", help="create a project with this name instead of picking one in the browser")
@@ -208,5 +207,5 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     result = run_login(args.region, args.host, args.new_project, not args.no_browser, args.env_file, as_json=args.json)
     if not result["ok"]:
-        print(json.dumps({"event": "error", "message": result["message"]}) if args.json else result["message"], file=sys.stderr)
-    return 0 if result["ok"] else 1
+        return fail(args.json, "login_failed", result["message"])
+    return 0

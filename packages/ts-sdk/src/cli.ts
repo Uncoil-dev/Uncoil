@@ -14,6 +14,7 @@ import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
 import { formatFix, runFix } from "./fix";
+import { formatMcpInstall, runMcpInstall, type McpClient } from "./mcp-install";
 import { runReport } from "./report";
 import { runTestTrace } from "./test-trace";
 import { runSetCap } from "./guard-cap";
@@ -27,6 +28,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil status [options]
        uncoil test-trace [options]
        uncoil open [runId] [--print]
+       uncoil mcp install [--client claude-code|cursor] [--dry-run]
        uncoil runs [--failed] [--since 24h] [--limit 20] [options]
        uncoil users costs [--month 2026-11 | --from <day> --to <day>] [--csv] [options]
        uncoil tail [options]
@@ -46,6 +48,7 @@ status  Show the project, key prefix and host in use, and whether the host accep
 test-trace  Send one small 3-step run (model call, tool call, final answer) and print its dashboard link.
 fix     Save a note on what fixed a failed run; later runs that fail the same way show it.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
+mcp     Add the Uncoil trace MCP server to this project's Claude Code (.mcp.json) or Cursor (.cursor/mcp.json) config. The key is referenced by name, never written.
 runs    List recent runs, or only failed ones, with cost, duration and the first error.
 users   Cost, runs and failed runs per end user for a month or date range, with a total. --csv prints the CSV file.
 report  Print a Markdown postmortem of one run (failed step, error, cost, duration, link) to paste into an issue or PR. No payloads unless --include-io.
@@ -107,11 +110,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "runs" | "tail" | "check" | "open" | "report" | "import" | "guard" | "users" | "fix" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "status" | "test-trace" | "runs" | "tail" | "check" | "open" | "mcp" | "report" | "import" | "guard" | "users" | "fix" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "check" || first === "open" || first === "report" || first === "import" || first === "guard" || first === "users" || first === "fix") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "check", "open", "report", "import", "guard", "users" or "fix".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "check" || first === "open" || first === "mcp" || first === "report" || first === "import" || first === "guard" || first === "users" || first === "fix") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users" or "fix".` };
   return { command: "doctor", args: argv };
 }
 
@@ -180,6 +183,7 @@ export async function main(argv: string[]) {
   let format: string | undefined;
   let dryRun = false;
   let note: string | undefined;
+  let client: McpClient | undefined;
   const positional: string[] = [];
   let maxCost: number | undefined;
   let maxSteps: number | undefined;
@@ -222,7 +226,13 @@ export async function main(argv: string[]) {
     else if (arg === "--max-repeat" && command === "guard") { maxRepeat = Number(value()); if (!Number.isInteger(maxRepeat) || maxRepeat < 1) { console.error("--max-repeat must be a whole number, 1 or more."); return 2; } }
     else if (arg === "--last" && command === "guard") { last = Number(value()); if (!Number.isInteger(last) || last < 1 || last > 500) { console.error("--last must be a whole number from 1 to 500."); return 2; } }
     else if (command === "guard" && arg === "simulate" && runId === undefined) runId = arg;
-    else if (arg === "--dry-run" && command === "import") dryRun = true;
+    else if (arg === "--dry-run" && (command === "import" || command === "mcp")) dryRun = true;
+    else if (arg === "--client" && command === "mcp") {
+      const picked = value();
+      if (picked !== "claude-code" && picked !== "cursor") { console.error('--client must be "claude-code" or "cursor".'); return 2; }
+      client = picked;
+    }
+    else if (command === "mcp" && arg === "install") continue;
     else if (arg === "--include-io" && command === "report") includeIo = true;
     else if (command === "report" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "import" && !arg.startsWith("-") && runId === undefined) runId = arg;
@@ -260,6 +270,13 @@ export async function main(argv: string[]) {
   if (command === "open") {
     loadUncoilEnv(process.cwd());
     console.log(runOpen({ ...options, runId, print }));
+    return 0;
+  }
+  if (command === "mcp") {
+    if (args[0] !== "install") { console.error(`Usage: uncoil mcp install [--client claude-code|cursor] [--dry-run]\n\n${HELP}`); return 2; }
+    const result = runMcpInstall({ client, region: options.region, host: options.host, dryRun });
+    if (!result.ok) { console.error(json ? JSON.stringify(result) : result.message); return 1; }
+    console.log(json ? JSON.stringify(result) : formatMcpInstall(result));
     return 0;
   }
   if (command === "report") {

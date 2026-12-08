@@ -2,7 +2,7 @@ import Link from "next/link";
 import { LABEL } from "./ui";
 
 // The address the /contact page offers for general questions.
-const MAIL = "hello@uncoil.dev";
+const MAIL = "kb@uncoil.dev";
 
 /** A short note from the person who builds Uncoil: the quietest moment on the page, on purpose. */
 export function FounderNote() {

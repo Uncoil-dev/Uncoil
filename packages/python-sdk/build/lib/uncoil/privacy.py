@@ -1,0 +1,86 @@
+"""Switch that keeps message content out of everything the SDK sends.
+
+With content capture off, spans keep names, timings, token counts, cost, status, the error type and a safe error code;
+prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text are left out. Metadata you attach yourself is still sent.
+"""
+import errno
+import os
+import re
+from typing import Any, Dict, Optional
+
+_FALSE_VALUES = {"false", "0", "no", "off"}
+
+
+def resolve_capture_content(option: Optional[bool] = None) -> bool:
+    """An explicit option wins; otherwise UNCOIL_CAPTURE_CONTENT decides. Unset or unknown values capture.
+
+    A string option such as "false" is read like the environment variable instead of counting as truthy.
+    """
+    if isinstance(option, str):
+        return option.strip().lower() not in _FALSE_VALUES
+    if option is not None:
+        return bool(option)
+    return (os.environ.get("UNCOIL_CAPTURE_CONTENT") or "").strip().lower() not in _FALSE_VALUES
+
+
+_TRUE_VALUES = {"true", "1", "yes", "on"}
+
+
+def resolve_enabled(option: Optional[bool] = None) -> bool:
+    """An explicit option wins; otherwise UNCOIL_DISABLED decides. Unset or unknown values leave the SDK on."""
+    if isinstance(option, str):
+        return option.strip().lower() not in _FALSE_VALUES
+    if option is not None:
+        return bool(option)
+    return (os.environ.get("UNCOIL_DISABLED") or "").strip().lower() not in _TRUE_VALUES
+
+
+_CODE = re.compile(r"^[A-Z][A-Z0-9_]{1,40}$")
+
+
+def error_code(error: BaseException) -> Optional[Any]:
+    """A content-free code for a failure: an HTTP status (100-599) or a short uppercase code such as ECONNRESET.
+
+    Only numbers and fixed-shape names are returned, never message text, so the code is safe to send with capture off.
+    """
+    response = getattr(error, "response", None)
+    for status in (getattr(error, "status_code", None), getattr(error, "status", None), getattr(response, "status_code", None)):
+        if isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
+            return status
+    number = getattr(error, "errno", None)
+    for code in (errno.errorcode.get(number) if isinstance(number, int) else None, getattr(error, "code", None)):
+        if isinstance(code, str) and _CODE.match(code):
+            return code
+    return None
+
+
+def with_error_code(metadata: Optional[Dict[str, Any]], error: BaseException) -> Dict[str, Any]:
+    """Metadata with errorCode added when the error has one; metadata is kept when content capture is off."""
+    try:
+        code = error_code(error)
+    except Exception:  # an error class with a broken attribute must not replace the error being recorded
+        code = None
+    return {**(metadata or {}), "errorCode": code} if code is not None else dict(metadata or {})
+
+
+def strip_span_content(span: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the span without message text. Ingestion needs input or output present, so both stay as empty strings."""
+    stripped = {key: value for key, value in span.items() if key not in ("errorMessage", "stackTrace", "attachments")}
+    stripped["input"] = ""
+    stripped["output"] = ""
+    stripped["metadata"] = {**(span.get("metadata") or {}), "contentRecorded": False}
+    return stripped
+
+
+_FEEDBACK_KEYS = ("projectId", "traceId", "spanId", "kind", "name", "value", "dataType", "endUserId", "dedupeKey")
+
+
+def strip_feedback_content(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep only the known content-free feedback fields, so any text field added later is left out by default.
+
+    A string value is replaced unless the score is categorical, because only categories are content-free.
+    """
+    stripped = {key: payload[key] for key in _FEEDBACK_KEYS if key in payload}
+    if isinstance(stripped.get("value"), str) and stripped.get("dataType") != "categorical":
+        stripped["value"] = "[not recorded]"
+    return stripped

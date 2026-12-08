@@ -26,6 +26,7 @@ import { integrationGuides } from "../../../lib/integration-guides.ts";
 import { HOME_LINKS, KIT_LINKS } from "./links.ts";
 import { STACKS, langsOf } from "./stacks.ts";
 import { FOR_YOU, SCREENS, SPEND } from "./after-data.ts";
+import { GROUPS, START } from "./rounds/stack-data.ts";
 
 test("every inventory item has a square 12-cell sprite drawn only in cream and yellow", () => {
   assert.equal(new Set(KIT.map((k) => k.id)).size, KIT.length);
@@ -484,6 +485,27 @@ test("every link the homepage sections end on leads to a page that exists", () =
     else assert.fail(`${href}: unknown area`);
   }
   for (const id of Object.keys(KIT_LINKS)) assert.ok(KIT.some((k) => k.id === id), `${id}: not an inventory item`);
+});
+
+test("every works-with name opens a real setup page, once, and the start code uses only README calls", () => {
+  const guide = readFileSync("public/llms.txt", "utf8");
+  const pages = readFileSync("src/lib/seo-pages.ts", "utf8") + readFileSync("src/lib/integration-guides.ts", "utf8");
+  const names = GROUPS.flatMap((g) => g.tools.map((t) => t.name));
+  assert.equal(new Set(names).size, names.length, "a name is listed twice");
+  for (const g of GROUPS) {
+    for (const t of [...g.tools, ...(g.more ? [{ name: "more", href: g.more }] : [])]) {
+      const [, area, slug] = t.href.split("/");
+      if (!slug) assert.ok(existsSync(`src/app/(frontend)/${area}/page.tsx`), `${t.name}: ${t.href} is not a page`);
+      else if (area === "integrations") assert.ok(pages.includes(`slug: "${slug}"`), `${t.name}: ${t.href} is not an integration page`);
+      else if (area === "docs") assert.ok(guide.includes(`https://www.uncoil.dev${t.href})`), `${t.name}: ${t.href} is not a listed docs page`);
+      else assert.fail(`${t.href}: unknown area`);
+    }
+  }
+  const readme = { TypeScript: readFileSync("packages/ts-sdk/README.md", "utf8"), Python: readFileSync("packages/python-sdk/README.md", "utf8") };
+  for (const s of START) {
+    assert.ok(readme[s.lang].includes(s.install), `${s.lang}: install line is not in the README`);
+    for (const line of s.code.split("\n")) assert.ok(readme[s.lang].includes(line), `${s.lang}: ${line} is not in the README`);
+  }
 });
 
 test("every stack's code uses only calls the SDK READMEs document, and links to a real setup page", () => {

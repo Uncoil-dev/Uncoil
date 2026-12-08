@@ -18,12 +18,12 @@ import { CostsNight } from "./rounds/costs-night";
 import { ErrorGroups } from "./rounds/error-groups";
 import { ProofStrip } from "./rounds/proof-strip";
 import { Security } from "./rounds/security";
+import { Stack } from "./rounds/stack";
 import { SpendGuard } from "./rounds/spend-guard";
 import { CasePicker } from "./case-picker";
 import { Inventory } from "./inventory";
 import { Price } from "./price";
 import { Setup } from "./setup";
-import { Tools } from "./tools";
 import { Where } from "./where";
 
 /** One visually hidden live region: says which example the page now tells after the visitor picks one. */
@@ -58,7 +58,9 @@ export function HomePage() {
         <PaperGround marks="facts">
           <ProofStrip />
         </PaperGround>
-        <Tools />
+        <PaperGround marks="stack">
+          <Stack />
+        </PaperGround>
         <div className="bg-[#090909] pt-6 text-[#eceae3]">
           <CasePicker />
         </div>

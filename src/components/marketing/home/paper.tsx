@@ -22,7 +22,7 @@ export const SHADE: CSSProperties = {
   backgroundImage: "repeating-linear-gradient(135deg, rgba(9,9,9,0.08) 0 1px, transparent 1px 6px)",
 };
 
-type Kind = "steps" | "arcs" | "band" | "notch" | "ruler" | "fan" | "frames";
+type Kind = "steps" | "arcs" | "band" | "notch" | "ruler" | "fan" | "frames" | "plug";
 type Mark = { kind: Kind; top: string; left: string; w: number; flip?: boolean };
 /** Placed down the page: top in percent of its height, left in percent of its width, width in px. */
 const SHAPES: readonly Mark[] = [
@@ -73,6 +73,12 @@ const SETS = {
     { kind: "frames", top: "2%", left: "80%", w: 260 },
     { kind: "ruler", top: "94%", left: "70%", w: 240 },
   ],
+  stack: [
+    { kind: "plug", top: "6%", left: "-5%", w: 260 },
+    { kind: "ruler", top: "3%", left: "70%", w: 220 },
+    { kind: "plug", top: "64%", left: "90%", w: 200, flip: true },
+    { kind: "arcs", top: "90%", left: "18%", w: 200 },
+  ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
@@ -81,7 +87,7 @@ const SETS = {
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";
-const H: Record<Kind, number> = { steps: 100, arcs: 100, band: 40, notch: 130, ruler: 12, fan: 70, frames: 80 };
+const H: Record<Kind, number> = { steps: 100, arcs: 100, band: 40, notch: 130, ruler: 12, fan: 70, frames: 80, plug: 60 };
 
 function Shape({ kind, w, flip }: { kind: Kind; w: number; flip?: boolean }) {
   const id = `hatch-${kind}-${w}`;
@@ -100,6 +106,12 @@ function Shape({ kind, w, flip }: { kind: Kind; w: number; flip?: boolean }) {
         {kind === "notch" && <path d="M0 0 H72 L100 28 V130 H0 Z" fill={fill} stroke="none" />}
         {kind === "fan" && Array.from({ length: 9 }, (_, i) => <path key={i} d={`M0 0 L${100 * Math.cos((i * Math.PI) / 16)} ${100 * Math.sin((i * Math.PI) / 16)}`} />)}
         {kind === "frames" && [0, 10, 20].map((d, i) => <path key={d} d={`M${d} ${d} H${100 - d} V${80 - d} H${d} Z`} fill={i === 2 ? fill : "none"} />)}
+        {kind === "plug" && (
+          <>
+            <path d="M0 6 H64 V54 H0 Z" fill={fill} />
+            <path d="M64 20 H100 M64 40 H100 M80 6 V54" />
+          </>
+        )}
         {kind === "ruler" && (
           <>
             <path d="M0 12 H100" />

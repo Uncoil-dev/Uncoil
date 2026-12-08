@@ -148,7 +148,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     demoNote: "The real alerts page on a sample support agent. Every alert opens the runs behind it.",
     story: "Failures start earlier than they show.",
     steps: [
-      ["Get the alert", "It tells you which environment and which release are affected."],
+      ["Get the alert", "It names the rule, the number that crossed its limit and links straight to it in Uncoil."],
       ["Walk the run back", "Open the run, jump to the first error and look at the retries and what came before."],
       ["Stop it coming back", "Fix the code or the limits, then add a test and watch the next release."],
     ],

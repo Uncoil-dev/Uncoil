@@ -56,7 +56,7 @@ export function SiteFooter() {
           ))}
         </nav>
       </div>
-      <TrailScene loop flagAt={0.9} className="mt-10 h-[168px] md:h-[204px]" />
+      <TrailScene robot={false} flagAt={0.9} className="mt-10 h-[168px] md:h-[204px]" />
       <div className="px-2 pt-2 md:px-4">
         <LogoForm />
       </div>

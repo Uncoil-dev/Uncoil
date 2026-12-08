@@ -86,9 +86,11 @@ describe("OpenAPI v1 examples", () => {
     let checked = 0;
     const responses: Array<[string, { content?: Record<string, { schema: Schema; example?: unknown }> }]> = [
       ...Object.entries(openApiV1.paths).flatMap(([path, item]) =>
-        Object.entries(item.get.responses as Record<string, { content?: Record<string, { schema: Schema; example?: unknown }> }>)
-          .filter(([, response]) => response.content)
-          .map(([status, response]): [string, typeof response] => [`${path} ${status}`, response]),
+        (["get", "post"] as const).flatMap((method) =>
+          Object.entries(((item as Record<string, { responses?: Record<string, { content?: Record<string, { schema: Schema; example?: unknown }> }> }>)[method]?.responses) ?? {})
+            .filter(([, response]) => response.content)
+            .map(([status, response]): [string, typeof response] => [`${method.toUpperCase()} ${path} ${status}`, response]),
+        ),
       ),
       ["components Error", openApiV1.components.responses.Error as never],
     ];
@@ -99,7 +101,7 @@ describe("OpenAPI v1 examples", () => {
       expect(validate(media.example, media.schema, label), label).toEqual([]);
       checked++;
     }
-    expect(checked).toBe(8);
+    expect(checked).toBe(9);
   });
 
   it("rejects an example that breaks its schema", () => {

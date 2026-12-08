@@ -37,12 +37,22 @@ export async function storeSpanRow(span: SpanEvent) {
 }
 
 /** Adds the span to its Convex run summary. Each call adds the span's cost again, so run it once per span. */
+const GUARD_PRIMITIVES = new Set(["cost_cap", "loop_stop", "kill_switch"]);
+
+/** The Spend Guard primitive named by a `guard_stop` step, or undefined for any other span. */
+export function guardStopOf(span: Pick<SpanEvent, "toolName" | "metadata">) {
+  if (span.toolName !== "guard_stop") return undefined;
+  const primitive = (span.metadata as { primitive?: unknown } | null | undefined)?.primitive;
+  return typeof primitive === "string" && GUARD_PRIMITIVES.has(primitive) ? primitive : undefined;
+}
+
 export async function recordRunSummary(span: SpanEvent) {
   return getConvexClient().mutation(api.agentRuns.upsertRunFromSpan, {
+    serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
     runId: span.runId, projectId: span.projectDocId as Id<"projects">, costUsd: span.costUsd, spanType: span.spanType, createdAt: span.createdAt,
     modelId: span.modelId || undefined, sessionId: span.sessionId || undefined,
     environment: span.environment || undefined, release: span.release || undefined,
-    spanId: span.spanId || undefined, latencyMs: span.latencyMs || undefined,
+    spanId: span.spanId || undefined, latencyMs: span.latencyMs || undefined, guardStop: guardStopOf(span),
   });
 }
 
@@ -51,6 +61,7 @@ export async function recordSessionSummary(span: SpanEvent, isNewTrace: boolean)
   if (span.sessionId) {
     const status = span.spanType === "error" ? "failed" : span.spanType === "run_end" ? "completed" : "running";
     await getConvexClient().mutation(api.sessions.upsertFromSpan, {
+      serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
       projectId: span.projectDocId as Id<"projects">, sessionId: span.sessionId, endUserId: span.endUserId || undefined,
       environment: span.environment || undefined, release: span.release || undefined,
       traceName: span.traceName || undefined, tags: span.tags ?? [], createdAt: span.createdAt,

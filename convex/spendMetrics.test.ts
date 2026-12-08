@@ -53,6 +53,17 @@ test("weekly summary lists the five costliest runs of the week with links", () =
   expect(email.html).toContain('href="https://x.test/dashboard/p1/runs/run%206"');
 });
 
+test("weekly summary says how many runs the Spend Guard stopped, and stays silent at zero", () => {
+  const now = Date.UTC(2026, 9, 19, 8);
+  const at = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  const run = (startedAt: string, guardStop?: string) => ({ status: "failed" as const, totalCostUsd: 1, startedAt, primaryModel: "a", guardStop });
+  const s = buildWeeklySummary([run(at(1), "cost_cap"), run(at(2), "cost_cap"), run(at(3), "loop_stop"), run(at(9), "kill_switch"), run(at(1))], now);
+  expect(s.guardStops).toEqual([{ primitive: "cost_cap", runs: 2 }, { primitive: "loop_stop", runs: 1 }]);
+  expect(summaryLines("Demo", s, []).lines).toContain("Spend Guard stopped 3 runs (2 cost cap, 1 loop stop)");
+  const none = buildWeeklySummary([run(at(1))], now);
+  expect(summaryLines("Demo", none, []).lines.some((line) => line.includes("Spend Guard"))).toBe(false);
+});
+
 test("a run with a non-finite cost counts as zero in spend totals and the weekly summary", () => {
   const now = Date.parse("2026-12-07T12:00:00Z");
   const at = (hours: number) => new Date(now - hours * 3_600_000).toISOString();

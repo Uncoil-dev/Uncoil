@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCommand } from "../src/cli";
 import { fetchTopics, formatTopics } from "../src/topics";
+import { fetchCost, formatCost } from "../src/cost";
 import { formatStatus, runStatus } from "../src/status";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -66,5 +67,43 @@ describe("status command", () => {
     expect(missing).toMatchObject({ ok: false, reachable: true, keyPrefix: null });
     const down = await runStatus({ apiKey: "uncoil_sk_live_x", env: {}, fetch: (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof fetch });
     expect(down).toMatchObject({ ok: false, reachable: false });
+  });
+});
+
+describe("cost command", () => {
+  const key = "uncoil_sk_live_eu_xxxxxxxxxxxx";
+  const body = {
+    runId: "run 1", totalUsd: 0.5, wastedUsd: 0.2, wastedShare: 0.4, mostExpensive: null,
+    steps: [
+      { spanId: "a", name: "search", costUsd: 0.1, share: 0.2, repeated: false },
+      { spanId: "b", name: "gpt-4o", costUsd: 0.2, share: 0.4, repeated: false },
+      { spanId: "c", name: "gpt-4o", costUsd: 0.2, share: 0.4, repeated: true },
+    ],
+  };
+
+  it("is picked from the first argument and takes the run id", () => {
+    expect(parseCommand(["cost", "run_1", "--json"])).toEqual({ command: "cost", args: ["run_1", "--json"] });
+  });
+
+  it("requests the run's cost route with the key and an encoded id", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(body)));
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchCost("run 1", { apiKey: key, host: "https://example.test" });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://example.test/api/v1/runs/run%201/cost");
+    expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${key}`);
+  });
+
+  it("says a missing run is not in this project", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "Run not found" }), { status: 404 }));
+    await expect(fetchCost("run_9", { apiKey: key })).rejects.toThrow("Run run_9 was not found in this project.");
+  });
+
+  it("lists the costliest steps first and names the waste", () => {
+    const out = formatCost(body);
+    expect(out).toContain("Run run 1 cost $0.50");
+    expect(out.indexOf("gpt-4o")).toBeLessThan(out.indexOf("search"));
+    expect(out).toContain("gpt-4o (repeat)");
+    expect(out).toContain("Wasted on repeated identical calls: $0.20 (40% of the run)");
   });
 });

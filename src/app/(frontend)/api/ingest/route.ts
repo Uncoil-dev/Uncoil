@@ -197,6 +197,7 @@ async function handlePost(request: NextRequest) {
       // Local development without Tinybird: keep the run summary and span cache in Convex only.
       try {
         await convex.mutation(api.agentRuns.upsertRunFromSpan, {
+          serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
           runId: payload.runId,
           projectId: projectDocId,
           costUsd: payload.costUsd ?? 0,

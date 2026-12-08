@@ -112,3 +112,17 @@ def test_requests_fallback_waits_as_long_as_the_httpx_path(ingest_server, monkey
 
     assert len(received) == 1 and rejected == []
     assert timeouts == [uncoil.INGEST_TIMEOUT_SECONDS] and uncoil.INGEST_TIMEOUT_SECONDS == 10
+
+
+def test_long_metadata_values_are_trimmed_like_the_ts_sdk(ingest_server):
+    host, received, rejected, _ = ingest_server
+    client = UncoilClient(api_key=KEY, host=host, metadata={"team": "search"})
+    uncoil.tool_call("load", "in", "out", 5, client=client, metadata={"doc": "x" * 2_000_000, "rows": [{"id": 1}] * 2_000, "n": 7})
+    assert client.flush(10)
+
+    assert rejected == []
+    meta = received[0]["metadata"]
+    assert meta["doc"] == "x" * 10_000 + f"… [truncated {2_000_000 - 10_000} chars]"
+    rows = json.dumps([{"id": 1}] * 2_000, separators=(",", ":"))
+    assert meta["rows"] == rows[:10_000] + f"… [truncated {len(rows) - 10_000} chars]"
+    assert meta["n"] == 7 and meta["team"] == "search"

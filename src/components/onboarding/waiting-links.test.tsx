@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { WaitingLinks, supportMailto } from "./waiting-links";
+import { WAITING_CHECKLIST, WaitingChecklist, WaitingLinks, supportMailto } from "./waiting-links";
 
 const render = (elapsed: number, projectId = "p1") => renderToStaticMarkup(createElement(WaitingLinks, { elapsed, projectId }));
 
@@ -36,5 +36,14 @@ describe("WaitingLinks", () => {
   it("skips to the project's tracing page, or the dashboard without a project", () => {
     expect(render(0)).toContain('href="/dashboard/p1/tracing"');
     expect(render(0, "")).toContain('href="/dashboard"');
+  });
+
+  it("shows the four usual causes with docs links only after 30 seconds", () => {
+    const html = (elapsed: number) => renderToStaticMarkup(createElement(WaitingChecklist, { elapsed }));
+    expect(html(29)).toBe("");
+    const shown = html(30);
+    for (const title of ["Wrong or missing key", "Wrong region", "Script ended before sending", "Firewall or proxy"]) expect(shown).toContain(title);
+    expect(shown).toContain("flush()");
+    expect(WAITING_CHECKLIST.every((item) => item.href.startsWith("/docs/"))).toBe(true);
   });
 });

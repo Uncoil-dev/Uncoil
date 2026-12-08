@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { requireServer } from "./serverAuth";
 import { internal } from "./_generated/api";
 import { FAILURE_ANNOUNCE_DELAY_MS } from "./agentRuns";
 
@@ -21,6 +22,17 @@ export function canAccessProject(
   if (clerkOrgId && project.clerkOrgId === clerkOrgId) return true;
   return project.clerkUserId === identity.subject;
 }
+
+const alertArgs = {
+  projectId: v.id("projects"),
+  runId: v.string(),
+  type: v.string(),
+  message: v.string(),
+  triggeredAt: v.string(),
+  state: v.optional(v.union(v.literal("active"), v.literal("resolved"), v.literal("muted"))),
+  // Only used for the Discord message; not stored on the alert.
+  failingStep: v.optional(v.string()),
+};
 
 /** Sends an alert to the project's Discord, Slack and Teams channels, whichever are set up. */
 async function scheduleDelivery(
@@ -57,40 +69,52 @@ export const deliverIfStillFailed = internalMutation({
   },
 });
 
+async function recordAlert(
+  ctx: MutationCtx,
+  { failingStep, ...args }: { projectId: Id<"projects">; runId: string; type: string; message: string; triggeredAt: string; state?: "active" | "resolved" | "muted"; failingStep?: string },
+) {
+  const sameRun = await ctx.db
+    .query("alerts")
+    .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", args.projectId).eq("runId", args.runId))
+    .take(50);
+
+  const duplicate = sameRun.find((alert) => alert.type === args.type);
+
+  // `created` tells callers whether this is a new alert, so a run with many error spans notifies once.
+  if (duplicate) {
+    return { alertId: duplicate._id, created: false };
+  }
+
+  const alertId = await ctx.db.insert("alerts", { ...args, state: args.state ?? "active" });
+
+  // Only a newly recorded alert is delivered, so a run that raises several error spans posts once.
+  // A failed-run alert waits for a retry in the same run first, like "a run fails" automations do.
+  if (args.type === "run_failed") {
+    await ctx.scheduler.runAfter(FAILURE_ANNOUNCE_DELAY_MS, internal.alerts.deliverIfStillFailed, { alertId, failingStep });
+  } else {
+    await scheduleDelivery(ctx, args, failingStep);
+  }
+  return { alertId, created: true };
+}
+
+/** Creates an alert from the dashboard: the caller must belong to the project. */
 export const create = mutation({
-  args: {
-    projectId: v.id("projects"),
-    runId: v.string(),
-    type: v.string(),
-    message: v.string(),
-    triggeredAt: v.string(),
-    state: v.optional(v.union(v.literal("active"), v.literal("resolved"), v.literal("muted"))),
-    // Only used for the Discord message; not stored on the alert.
-    failingStep: v.optional(v.string()),
+  args: alertArgs,
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthorized");
+    const project = await ctx.db.get(args.projectId);
+    if (!project || !canAccessProject(project, identity)) throw new Error("Unauthorized");
+    return await recordAlert(ctx, args);
   },
-  handler: async (ctx, { failingStep, ...args }) => {
-    const sameRun = await ctx.db
-      .query("alerts")
-      .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", args.projectId).eq("runId", args.runId))
-      .take(50);
+});
 
-    const duplicate = sameRun.find((alert) => alert.type === args.type);
-
-    // `created` tells callers whether this is a new alert, so a run with many error spans notifies once.
-    if (duplicate) {
-      return { alertId: duplicate._id, created: false };
-    }
-
-    const alertId = await ctx.db.insert("alerts", { ...args, state: args.state ?? "active" });
-
-    // Only a newly recorded alert is delivered, so a run that raises several error spans posts once.
-    // A failed-run alert waits for a retry in the same run first, like "a run fails" automations do.
-    if (args.type === "run_failed") {
-      await ctx.scheduler.runAfter(FAILURE_ANNOUNCE_DELAY_MS, internal.alerts.deliverIfStillFailed, { alertId, failingStep });
-    } else {
-      await scheduleDelivery(ctx, args, failingStep);
-    }
-    return { alertId, created: true };
+/** Creates an alert on behalf of the web server (alert pipeline); needs the server secret. */
+export const createFromServer = mutation({
+  args: { serverSecret: v.string(), ...alertArgs },
+  handler: async (ctx, { serverSecret, ...args }) => {
+    requireServer(serverSecret);
+    return await recordAlert(ctx, args);
   },
 });
 

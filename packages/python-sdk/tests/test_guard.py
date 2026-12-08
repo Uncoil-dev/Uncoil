@@ -1,4 +1,6 @@
 import asyncio
+import json
+import pathlib
 import time
 import pytest
 import uncoil
@@ -213,6 +215,21 @@ class TestInTracedRun:
             self.agent("safe", pricey)
         assert (cost.value.receipt["reason"], cost.value.receipt["threshold"]) == ("max_cost_usd", 5)
 
+    def test_dry_run_records_the_would_have_stopped_span_once_and_lets_the_run_finish(self, capsys):
+        seen = []
+
+        def body():
+            for i in range(5):
+                with uncoil.span("step", type="tool", input=i, client=self.client):
+                    pass
+            return "done"
+        assert self.agent(GuardPolicy(max_steps=2, dry_run=True, on_stop=seen.append), body) == "done"
+        stops = [s for s in self.client.sent if s.get("toolName") == "guard_stop"]
+        assert len(stops) == 1 and len(seen) == 1
+        assert stops[0]["metadata"]["dry_run"] is True and stops[0]["metadata"]["guardReceipt"]["reason"] == "max_steps"
+        assert "errorType" not in stops[0]
+        assert capsys.readouterr().err.count("dry run") == 1
+
     def test_rejects_a_guard_value_that_is_neither_safe_nor_a_policy(self):
         with pytest.raises(TypeError):
             uncoil.guard.resolve_guard("strict")
@@ -388,6 +405,26 @@ class TestRemoteKillSwitch:
             return "done"
         assert remote_run(client, "run-ok", body, True) == "done"
 
+    def test_applies_the_lower_of_the_project_cap_and_its_own_and_keeps_the_last_cap_when_a_check_fails(self):
+        replies = [Reply({"halted": False, "maxCostUsd": 1.0}), Reply({"halted": False, "maxCostUsd": 1.0})]
+        def answer():
+            if replies: return replies.pop(0)
+            raise ConnectionError("down")
+        client = RemoteClient(answer)
+        def body():
+            with uncoil.span("llm", type="llm", client=client) as s:
+                s.set(cost_usd=0.6)
+            with uncoil.span("llm", type="llm", client=client) as s:
+                s.set(cost_usd=0.6)
+            with uncoil.span("never", type="tool", client=client):
+                pass
+        policy = GuardPolicy(max_cost_usd=5, remote_kill_switch={"refresh_ms": 5, "max_stale_ms": 60000})
+        with pytest.raises(GuardStopError) as caught:
+            with uncoil.span("planner", type="agent", client=client, run_id="run-cap", root=True, guard=policy):
+                time.sleep(0.05)  # background checks run, then start failing
+                body()
+        assert (caught.value.receipt["reason"], caught.value.receipt["threshold"]) == ("max_cost_usd", 1.0)
+
     def test_a_remote_check_object_is_accepted_directly(self):
         guard = SpendGuard(GuardPolicy(remote=RemoteKillSwitch(check=lambda: {"halted": True, "scope": "project", "reason": "paused"})))
         guard.start()
@@ -449,3 +486,106 @@ class TestStopErrorFields:
         guard = SpendGuard(GuardPolicy(max_cost_usd=1, estimate_cost_usd=broken))
         error = self.error_of(lambda: guard.before_step(GuardStep("chat", "llm", "x")))
         assert (error.reason, error.failed_closed) == ("check_failed", True)
+
+
+class TestPerUserAndSessionCaps:
+    @pytest.fixture(autouse=True)
+    def fresh_ledgers(self):
+        uncoil.reset_guard_spend()
+        yield
+        uncoil.reset_guard_spend()
+
+    def test_stops_a_user_across_runs_until_the_window_passes(self, monkeypatch):
+        now = [1_000_000.0]
+        monkeypatch.setattr(guard_module, "_now_ms", lambda: now[0])
+        policy = GuardPolicy(max_cost_per_user_usd=1, user_window_ms=60_000)
+        first = SpendGuard(policy, user_id="u1")
+        run(first, LLM, cost_usd=0.6, output="a")
+        run(first, tool(2), cost_usd=0.5, output="b")
+        receipt = stop_of(lambda: SpendGuard(policy, user_id="u1").before_step(tool(3)))
+        assert (receipt["primitive"], receipt["reason"], receipt["threshold"]) == ("cost_cap", "user_cap", 1)
+        assert receipt["observed"] == pytest.approx(1.1)
+        # Another user and a run with no user id are unaffected.
+        SpendGuard(policy, user_id="u2").before_step(tool(4))
+        SpendGuard(policy).before_step(tool(5))
+        now[0] += 60_001
+        SpendGuard(policy, user_id="u1").before_step(tool(6))
+
+    def test_caps_a_session_without_a_window(self):
+        policy = GuardPolicy(max_cost_per_session_usd=0.5)
+        run(SpendGuard(policy, session_id="s1"), LLM, cost_usd=0.5, output="a")
+        assert stop_of(lambda: SpendGuard(policy, session_id="s1").before_step(tool(2)))["reason"] == "session_cap"
+        SpendGuard(policy, session_id="s2").before_step(tool(2))
+
+    def test_tracks_at_most_1000_users_forgetting_the_least_recently_used(self):
+        policy = GuardPolicy(max_cost_per_user_usd=1)
+        for i in range(1001):
+            run(SpendGuard(policy, user_id=f"user-{i}"), tool(i), cost_usd=2, output=i)
+        SpendGuard(policy, user_id="user-0").before_step(tool(0))
+        assert stop_of(lambda: SpendGuard(policy, user_id="user-1000").before_step(tool(0)))["reason"] == "user_cap"
+
+    def test_trace_agent_keys_caps_by_the_clients_end_user_id(self):
+        client = uncoil.UncoilClient(api_key="uncoil_sk_live_xxxxxxxxxxxx", end_user_id="user-9", enabled=False)
+        policy = GuardPolicy(max_cost_per_user_usd=0.5)
+
+        def chat():
+            with uncoil.span("planner", type="agent", client=client, root=True, guard=policy):
+                with uncoil.span("llm", type="llm") as step:
+                    step.set(cost_usd=0.6)
+
+        chat()
+        with pytest.raises(GuardStopError) as caught:
+            chat()
+        assert caught.value.reason == "user_cap"
+
+
+PARITY = json.loads((pathlib.Path(__file__).resolve().parents[2] / "guard-parity.json").read_text())
+
+
+@pytest.mark.parametrize("case", PARITY["fingerprints"])
+def test_fingerprints_match_the_shared_cases(case):
+    if "hash" in case:
+        assert fingerprint(case["value"]) == case["hash"]
+    if "same_as" in case:
+        assert fingerprint(case["value"]) == fingerprint(case["same_as"])
+
+
+def _policy(spec):
+    if spec == "safe":
+        return uncoil.resolve_guard("safe")
+    names = {"maxCostUsd": "max_cost_usd", "maxTokens": "max_tokens", "maxSteps": "max_steps", "maxDurationMs": "max_duration_ms"}
+    kwargs = {names[k]: v for k, v in spec.items() if k in names}
+    if "loop" in spec:
+        loop = spec["loop"]
+        kwargs["loop"] = loop if loop is False else {"max_repeats": loop["maxRepeats"]}
+    if "estimateCostUsd" in spec:
+        kwargs["estimate_cost_usd"] = lambda step, value=spec["estimateCostUsd"]: value
+    return GuardPolicy(**kwargs)
+
+
+@pytest.mark.parametrize("case", PARITY["cases"], ids=lambda c: c["name"])
+def test_stops_like_the_typescript_sdk(case):
+    guard = SpendGuard(_policy(case["policy"]))
+    if isinstance(case["policy"], dict) and case["policy"].get("killed"):
+        guard.kill(case["policy"]["killed"])
+    steps = [{"name": "s", "type": "tool", "input": i, "output": f"r{i}"} for i in range(101)] if case["steps"] == "repeat:101" else case["steps"]
+    stopped_at, receipt = None, None
+    for i, s in enumerate(steps):
+        step = GuardStep(s["name"], s["type"], s.get("input"))
+        try:
+            reserved = guard.before_step(step)
+            guard.after_step(step, {"cost_usd": s.get("costUsd"), "input_tokens": s.get("inputTokens"), "output_tokens": s.get("outputTokens"),
+                                    "output": s.get("output"), "error": Exception(s["error"]) if "error" in s else None}, reserved)
+        except GuardStopError as stop:
+            stopped_at, receipt = i, stop.receipt
+            break
+    assert stopped_at == case["stopAt"]
+    if case["stopAt"] is None:
+        return
+    assert receipt["primitive"] == case["primitive"] and receipt["reason"] == case["reason"]
+    assert receipt["failedClosed"] == case.get("failedClosed", False)
+    for key in ("threshold", "observed", "scope"):
+        if key in case:
+            assert receipt[key] == case[key]
+    for key, value in case.get("spent", {}).items():
+        assert receipt["spent"][key] == value

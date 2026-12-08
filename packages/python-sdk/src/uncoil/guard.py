@@ -6,6 +6,7 @@ import math
 import re
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Union
@@ -24,7 +25,7 @@ class GuardStep:
 @dataclass
 class RemoteKillSwitch:
     """A kill switch held outside this process, refreshed in the background."""
-    # Asks whether this run is halted: returns {"halted": bool, "scope": ..., "reason": ...}. Raising counts as a failed check.
+    # Asks whether this run is halted: returns {"halted": bool, "scope": ..., "reason": ...}, and may add "max_cost_usd", a project-wide cost cap per run (the run applies the lower of it and its own cap). Raising counts as a failed check.
     check: Callable[[], Dict[str, Any]]
     refresh_ms: float = 2000  # how often to ask
     max_stale_ms: float = 10000  # stop the run when no check has succeeded for this long (fail closed)
@@ -36,11 +37,17 @@ class GuardPolicy:
     max_tokens: Optional[int] = None  # hard ceiling on input plus output tokens
     max_steps: Optional[int] = None  # hard ceiling on guarded steps (model calls, tool calls, nested steps)
     max_duration_ms: Optional[float] = None  # hard ceiling on wall-clock time
+    max_cost_per_user_usd: Optional[float] = None  # dollars one end user may spend across runs in this process within user_window_ms
+    user_window_ms: float = 86_400_000  # rolling window for max_cost_per_user_usd (24 hours)
+    max_cost_per_session_usd: Optional[float] = None  # dollars one session may spend across runs in this process
     # Cost reserved for a step before it runs. Defaults to the most expensive model call so far for type "llm", else 0.
     estimate_cost_usd: Optional[Callable[[GuardStep], float]] = None
     # None or a dict (max_repeats, window) keeps loop stop on; False turns it off.
     loop: Union[None, bool, Dict[str, int]] = None
-    on_stop: Optional[Callable[[Dict[str, Any]], None]] = None  # called once when the guard stops the run
+    on_stop: Optional[Callable[[Dict[str, Any]], None]] = None  # called once when the guard stops the run (or would, with dry_run)
+    # Try limits without enforcing them: a limit that would stop the run records one receipt (dryRun: True),
+    # calls on_stop and lets the run carry on. Nothing is raised.
+    dry_run: bool = False
     # With trace_agent or a root span: obey the run, agent and project kill switch on your Uncoil project.
     remote_kill_switch: Union[bool, Dict[str, float]] = False
     remote: Optional[RemoteKillSwitch] = None
@@ -66,6 +73,8 @@ _UNITS = {
     "max_cost_usd": lambda n: f"${round(n, 4):g}",
     "max_duration_ms": lambda n: f"{round(n):g} ms",
     "max_tokens": lambda n: f"{n:g} tokens",
+    "user_cap": lambda n: f"${round(n, 4):g}",
+    "session_cap": lambda n: f"${round(n, 4):g}",
     "max_steps": lambda n: f"{n:g} steps",
 }
 
@@ -209,11 +218,55 @@ def resume_all() -> None:
         _killed_agents.clear()
 
 
+MAX_TRACKED = 1000
+
+
+class _SpendLedger:
+    """Spend per key as (time, dollars) entries. The least recently used key is evicted past MAX_TRACKED, so memory stays bounded."""
+
+    def __init__(self) -> None:
+        self._map: "OrderedDict[str, List[tuple]]" = OrderedDict()
+
+    def total(self, key: str, window_ms: float, now: float) -> float:
+        with _lock:
+            entries = self._map.get(key)
+            if entries is None:
+                return 0.0
+            self._map.move_to_end(key)
+            return sum(cost for at, cost in entries if now - at < window_ms)
+
+    def add(self, key: str, cost: float, window_ms: float, now: float) -> None:
+        with _lock:
+            kept = [e for e in self._map.get(key, []) if now - e[0] < window_ms]
+            kept.append((now, cost))
+            self._map[key] = kept
+            self._map.move_to_end(key)
+            if len(self._map) > MAX_TRACKED:
+                self._map.popitem(last=False)
+
+    def clear(self) -> None:
+        with _lock:
+            self._map.clear()
+
+
+_user_spend = _SpendLedger()
+_session_spend = _SpendLedger()
+
+
+def reset_guard_spend() -> None:
+    """Forget all per-user and per-session spend, for tests and processes that reset state."""
+    _user_spend.clear()
+    _session_spend.clear()
+
+
 class SpendGuard:
-    def __init__(self, policy: Optional[GuardPolicy] = None, run_id: Optional[str] = None, agent: Optional[str] = None):
+    def __init__(self, policy: Optional[GuardPolicy] = None, run_id: Optional[str] = None, agent: Optional[str] = None,
+                 user_id: Optional[str] = None, session_id: Optional[str] = None):
         self.policy = policy or GuardPolicy()
         self.run_id = run_id
         self.agent = agent
+        self.user_id = user_id or None
+        self.session_id = session_id or None
         self.stopped_event = threading.Event()  # set when the guard stops the run, so in-flight work can watch it
         self._lock = threading.RLock()
         self._started_at = _now_ms()
@@ -226,7 +279,9 @@ class SpendGuard:
         self._window: List[Dict[str, Any]] = []
         self._checkpoint: Any = None
         self._receipt: Optional[Dict[str, Any]] = None
+        self._would_stop: Optional[Dict[str, Any]] = None  # dry run: the first stop the guard would have made
         self._remote_ok_at = 0.0
+        self._remote_cap: Optional[float] = None
         self._timer: Optional[threading.Timer] = None
         # Set when the run ends: background checks and the deadline timer must not stop a finished run.
         self._closed = False
@@ -291,6 +346,9 @@ class SpendGuard:
             self._remote_ok_at = _now_ms()
             if self._closed:
                 return
+            cap = answer.get("max_cost_usd") if answer else None
+            # A failed check never reaches this line, so the last cap seen stays in force.
+            self._remote_cap = cap if isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap > 0 else None
             if answer and answer.get("halted"):
                 self.kill(answer.get("reason") or "Stopped by kill switch.", answer.get("scope"))
         except Exception as error:
@@ -338,12 +396,21 @@ class SpendGuard:
                 reserve = p.estimate_cost_usd(step) if p.estimate_cost_usd else self._max_step_cost if step.type == "llm" else 0
                 if isinstance(reserve, bool) or not isinstance(reserve, (int, float)) or not math.isfinite(reserve) or reserve < 0:
                     raise ValueError(f"estimate_cost_usd returned {reserve!r}")
-                if p.max_cost_usd is not None:
+                max_cost = p.max_cost_usd if self._remote_cap is None else min(p.max_cost_usd if p.max_cost_usd is not None else math.inf, self._remote_cap)
+                if max_cost is not None:
                     projected = self._cost + self._reserved + reserve
-                    if self._cost >= p.max_cost_usd or (reserve > 0 and projected > p.max_cost_usd):
-                        self._limit(step, "max_cost_usd", p.max_cost_usd, projected, "The next step could take the run over its cost cap.")
+                    if self._cost >= max_cost or (reserve > 0 and projected > max_cost):
+                        self._limit(step, "max_cost_usd", max_cost, projected, "The next step could take the run over its cost cap.")
                 if p.max_tokens is not None and self._tokens >= p.max_tokens:
                     self._limit(step, "max_tokens", p.max_tokens, self._tokens, "The run has used its token budget.")
+                if p.max_cost_per_user_usd is not None and self.user_id is not None:
+                    spent = _user_spend.total(self.user_id, p.user_window_ms, _now_ms())
+                    if spent >= p.max_cost_per_user_usd:
+                        self._limit(step, "user_cap", p.max_cost_per_user_usd, spent, "This user has used up their spend allowance.")
+                if p.max_cost_per_session_usd is not None and self.session_id is not None:
+                    spent = _session_spend.total(self.session_id, math.inf, _now_ms())
+                    if spent >= p.max_cost_per_session_usd:
+                        self._limit(step, "session_cap", p.max_cost_per_session_usd, spent, "This session has used up its spend allowance.")
                 primitive = "loop_stop"
                 self._check_loop(step)
                 self._steps += 1
@@ -352,7 +419,11 @@ class SpendGuard:
             except GuardStopError:
                 raise
             except Exception as error:
-                raise self._trip(primitive, "check_failed", f"A guard check failed, so the run was stopped to be safe: {_error_text(error)}", failed_closed=True, step=step) from error
+                stop = self._trip(primitive, "check_failed", f"A guard check failed, so the run was stopped to be safe: {_error_text(error)}", failed_closed=True, step=step)
+                if self.policy.dry_run:
+                    self._steps += 1
+                    return 0
+                raise stop from error
 
     def after_step(self, step: GuardStep, result: Optional[Dict[str, Any]] = None, reserved: float = 0) -> None:
         """Record what a step cost and returned (keys: cost_usd, input_tokens, output_tokens, output, error).
@@ -371,6 +442,12 @@ class SpendGuard:
             self._reserved = max(0.0, self._reserved - reserved)
             self._cost += cost
             self._max_step_cost = max(self._max_step_cost, cost)
+            if cost:
+                now = _now_ms()
+                if self.user_id is not None and self.policy.max_cost_per_user_usd is not None:
+                    _user_spend.add(self.user_id, cost, self.policy.user_window_ms, now)
+                if self.session_id is not None and self.policy.max_cost_per_session_usd is not None:
+                    _session_spend.add(self.session_id, cost, math.inf, now)
             for key in ("input_tokens", "output_tokens"):
                 value = result.get(key)
                 self._tokens += int(value) if isinstance(value, (int, float)) and math.isfinite(value) else 0
@@ -403,13 +480,17 @@ class SpendGuard:
             self._limit(step, "repeated_error", repeats, repeats, f"The run hit the same error {repeats} times: {last[0]['error']}", "loop_stop")
 
     def _limit(self, step: GuardStep, reason: str, threshold: float, observed: float, message: str, primitive: str = "cost_cap"):
-        raise self._trip(primitive, reason, message, threshold=threshold, observed=observed, step=step)
+        stop = self._trip(primitive, reason, message, threshold=threshold, observed=observed, step=step)
+        if not self.policy.dry_run:
+            raise stop
 
     def _trip(self, primitive: str, reason: str, message: str, threshold: Optional[float] = None, observed: Optional[float] = None,
               failed_closed: bool = False, scope: Optional[str] = None, step: Optional[GuardStep] = None) -> GuardStopError:
         with self._lock:
             if self._receipt:
                 return GuardStopError(self._receipt)
+            if self.policy.dry_run and self._would_stop:
+                return GuardStopError(self._would_stop)
             receipt: Dict[str, Any] = {"primitive": primitive, "reason": reason, "message": message, "failedClosed": failed_closed}
             if scope is not None: receipt["scope"] = scope
             if threshold is not None: receipt["threshold"] = threshold
@@ -419,8 +500,18 @@ class SpendGuard:
             receipt["spent"] = {"costUsd": self._cost, "tokens": self._tokens, "steps": self._steps, "durationMs": _now_ms() - self._started_at}
             receipt["trail"] = list(self._trail)
             if self._checkpoint is not None: receipt["checkpoint"] = self._checkpoint
+            if self.policy.dry_run: receipt["dryRun"] = True
             receipt["stoppedAt"] = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-            self._receipt = receipt
+            if self.policy.dry_run:
+                self._would_stop = receipt
+            else:
+                self._receipt = receipt
+        if self.policy.dry_run:
+            try:
+                if self.policy.on_stop: self.policy.on_stop(receipt)
+            except Exception:
+                pass
+            return GuardStopError(receipt)
         self._cancel_timer()
         self.stopped_event.set()
         try:

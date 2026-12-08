@@ -18,9 +18,14 @@ export type Plan = {
 
 export const plans: readonly Plan[] = [
   { id: "free", name: "Free", monthly: 0, spanLimit: 10_000, spans: "10k", retention: "7 days", members: "1", projects: "2", line: "Try it on a real agent.", features: ["Trace viewer", "Cost visibility", "Ready-made Ask AI questions", "Community support"] },
-  { id: "pro", name: "Pro", monthly: 19, spanLimit: 200_000, spans: "200k", retention: "30 days", members: "3", projects: "3", line: "For a builder shipping agents.", features: ["Alerts (email + Slack)", "Ask AI, any question", "Evaluations + datasets", "Prompt versions"] },
-  { id: "team", name: "Team", monthly: 39, spanLimit: 1_000_000, spans: "1m", retention: "90 days", members: "10", projects: "Unlimited", line: "For teams running agents in prod.", features: ["Release gates", "Collaboration + reviews", "Priority support"] },
+  { id: "pro", name: "Pro", monthly: 19, spanLimit: 200_000, spans: "200k", retention: "30 days", members: "3", projects: "1", line: "For a builder shipping agents.", features: ["Alerts (email + Slack)", "Ask AI, any question", "Evaluations + datasets", "Prompt versions"] },
+  { id: "team", name: "Team", monthly: 39, spanLimit: 1_000_000, spans: "1m", retention: "90 days", members: "10", projects: "1", line: "For teams running agents in prod.", features: ["Release gates", "Collaboration + reviews", "Priority support"] },
 ];
+
+/** "2 projects" or "1 project": a paid plan covers the one project picked at checkout. */
+export function projectsLabel(plan: Plan) {
+  return `${plan.projects} project${plan.projects === "1" ? "" : "s"}`;
+}
 
 /** Pricing page title; the free span allowance comes from the Free plan. */
 export function pricingPageTitle() {

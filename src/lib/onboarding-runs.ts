@@ -35,3 +35,10 @@ export function firstTraceProperties({
     region,
   };
 }
+
+/** Minutes from project creation to the first run the agent sent, to one decimal. Null until both times are known. */
+export function minutesToFirstTrace(createdAtMs: number | null | undefined, firstRunAtMs: number | null | undefined): number | null {
+  if (createdAtMs == null || firstRunAtMs == null) return null;
+  if (!Number.isFinite(createdAtMs) || !Number.isFinite(firstRunAtMs)) return null;
+  return Math.round((Math.max(0, firstRunAtMs - createdAtMs) / 60_000) * 10) / 10;
+}

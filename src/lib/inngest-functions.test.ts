@@ -5,7 +5,7 @@ import test from "node:test";
 // inngest-functions.ts imports path-aliased modules that plain Node cannot resolve,
 // so a resolve hook swaps them for stubs.
 const stubs: Record<string, string> = {
-  "convex/_generated/api": `export const api = { alerts: { create: "alerts.create" } };`,
+  "convex/_generated/api": `export const api = { alerts: { createFromServer: "alerts.createFromServer" } };`,
   "@/lib/convex": `export const getConvexClient = () => ({});`,
   "@/lib/inngest": `export const inngest = { createFunction: (config, handler) => ({ config, handler }), send: async () => {} };`,
   "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
@@ -52,4 +52,19 @@ test("retrying a span after the Convex write failed does not store the ClickHous
   await processSpan.handler({ event, step: durableStep });
 
   assert.deepEqual({ rows: spanWrites.rows, runs: spanWrites.runs, sessions: spanWrites.sessions }, { rows: 1, runs: 1, sessions: 1 });
+});
+
+test("the online evaluation call to Convex is bounded by a timeout", async () => {
+  const env = process.env;
+  const realFetch = globalThis.fetch;
+  let signal: AbortSignal | null | undefined;
+  process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "fake-secret" };
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => { signal = init?.signal; return new Response(JSON.stringify({ noEvaluators: false }), { status: 200 }); }) as typeof fetch;
+  try {
+    await processSpan.handler({ event: { data: { spanId: "s2", runId: "run-4", projectDocId: "p-timeout", spanType: "llm_call", persisted: true } }, step });
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+  assert.ok(signal, "fetch was called with an abort signal");
 });

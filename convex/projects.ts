@@ -191,6 +191,7 @@ function validateProjectSettings(args: {
     enforcementMode?: "observe" | "enforce";
     maxCostPerRun?: number;
     maxCostPerDay?: number;
+    maxCostPerUserPerDay?: number;
     fallbackChain?: string[];
     retryPolicy?: {
       maxAttempts: number;
@@ -261,6 +262,7 @@ function validateRuntimePolicy(policy: {
   enforcementMode?: "observe" | "enforce";
   maxCostPerRun?: number;
   maxCostPerDay?: number;
+  maxCostPerUserPerDay?: number;
   fallbackChain?: string[];
   retryPolicy?: {
     maxAttempts: number;
@@ -280,6 +282,11 @@ function validateRuntimePolicy(policy: {
   if (policy.maxCostPerDay !== undefined) {
     if (!Number.isFinite(policy.maxCostPerDay) || policy.maxCostPerDay <= 0) {
       throw new Error("maxCostPerDay must be a positive number");
+    }
+  }
+  if (policy.maxCostPerUserPerDay !== undefined) {
+    if (!Number.isFinite(policy.maxCostPerUserPerDay) || policy.maxCostPerUserPerDay <= 0) {
+      throw new Error("maxCostPerUserPerDay must be a positive number");
     }
   }
   if (policy.latencyBudgetMs !== undefined) {
@@ -317,6 +324,7 @@ function validateRuntimePolicy(policy: {
     enforcementMode,
     maxCostPerRun: policy.maxCostPerRun,
     maxCostPerDay: policy.maxCostPerDay,
+    maxCostPerUserPerDay: policy.maxCostPerUserPerDay,
     fallbackChain: policy.fallbackChain ?? [],
     retryPolicy: policy.retryPolicy ?? {
       maxAttempts: 0,
@@ -927,6 +935,7 @@ export const updateProject = mutation({
       enforcementMode: v.union(v.literal("observe"), v.literal("enforce")),
       maxCostPerRun: v.optional(v.number()),
       maxCostPerDay: v.optional(v.number()),
+      maxCostPerUserPerDay: v.optional(v.number()),
       fallbackChain: v.array(v.string()),
       retryPolicy: v.object({
         maxAttempts: v.number(),

@@ -1,3 +1,5 @@
+import { webhookBlockReason, type Resolver } from "./webhookGuard";
+
 /** Sending helpers shared by alert rules, cost budgets and the weekly summary. */
 
 export function escapeHtml(value: string) {
@@ -28,7 +30,11 @@ export function explainFailure(kind: string, status: number | undefined, body: s
  * Posts JSON once and says how it went. Never throws, so one failed destination cannot stop the others.
  * Retries one time on network errors and 5xx. Slack answers 200 with an error word in the body for some problems, so the body is checked too.
  */
-export async function postJson(kind: string, url: string, body: unknown): Promise<DeliveryResult> {
+export async function postJson(kind: string, url: string, body: unknown, resolve?: Resolver): Promise<DeliveryResult> {
+  if (kind === "webhook") {
+    const blocked = await webhookBlockReason(url, resolve);
+    if (blocked) return { ok: false, error: blocked };
+  }
   let last: DeliveryResult = { ok: false, error: "Not sent" };
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -51,14 +57,14 @@ export async function postJson(kind: string, url: string, body: unknown): Promis
  * Sends through Resend, with replies going to the founder, and says how it went. Never throws.
  * Without RESEND_API_KEY it logs and skips, so nothing breaks before the key is added.
  */
-export async function sendEmail(args: { to: string[]; subject: string; text: string; html: string; idempotencyKey: string }): Promise<DeliveryResult> {
+export async function sendEmail(args: { to: string[]; subject: string; text: string; html: string; idempotencyKey: string; headers?: Record<string, string> }): Promise<DeliveryResult> {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) { console.info("[alerts] no RESEND_API_KEY set, email skipped:", args.subject); return { ok: false, error: "Email is not set up" }; }
   try {
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "Idempotency-Key": args.idempotencyKey },
-      body: JSON.stringify({ from: process.env.EMAIL_FROM || "Uncoil <alerts@uncoil.dev>", reply_to: process.env.EMAIL_REPLY_TO || "kb@uncoil.dev", to: args.to, subject: args.subject, text: args.text, html: args.html }),
+      body: JSON.stringify({ from: process.env.EMAIL_FROM || "Uncoil <alerts@uncoil.dev>", reply_to: process.env.EMAIL_REPLY_TO || "kb@uncoil.dev", to: args.to, subject: args.subject, text: args.text, html: args.html, ...(args.headers ? { headers: args.headers } : {}) }),
       signal: AbortSignal.timeout(10_000),
     });
     if (response.ok) return { ok: true, status: response.status };

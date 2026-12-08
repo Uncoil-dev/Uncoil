@@ -76,7 +76,11 @@ const VIEWS: readonly { at: string; title: string; text: string; body: ReactNode
 ];
 
 /** Faint dot matrix behind the band, the same pitch as the paper grid. */
-export const DOTS = { backgroundImage: "radial-gradient(rgba(236,234,227,0.09) 1px, transparent 1.2px)", backgroundSize: "12px 12px" } as const;
+/**
+ * The dot field on the dark sections. Pinned to the screen, so wherever it shows (this section,
+ * the seam above it, the dark side of the cost section below) the dots line up as one field.
+ */
+export const DOTS = { backgroundImage: "radial-gradient(rgba(236,234,227,0.09) 1px, transparent 1.2px)", backgroundSize: "12px 12px", backgroundAttachment: "fixed" } as const;
 
 /**
  * When it is live. A full-width dark band with one diagram of a failure in production: five

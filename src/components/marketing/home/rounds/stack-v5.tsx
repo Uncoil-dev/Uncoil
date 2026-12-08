@@ -198,7 +198,7 @@ export function StackV5() {
         <span aria-hidden="true" className="absolute inset-y-0 left-full hidden w-[50vw] bg-[#090909] lg:block" />
         {/* The same pixel fade as the other dark sections, run out under the block's extension to the right. */}
         <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 right-0 lg:right-[-50vw]">
-          <DarkField edges="bottom" />
+          <DarkField />
         </span>
         <Corners />
 

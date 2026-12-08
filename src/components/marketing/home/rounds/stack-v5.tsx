@@ -16,8 +16,25 @@ import { Sprite, type ArtName } from "./stack-art";
 // right half of the trace name the tools behind each kind of step. They take turns: the active one
 // draws its leader line onto its rows, the yellow frames slide there and the rest of the run dims.
 
-/** Captured at four times the screen's own size, so its text stays sharp at the bigger size. */
-const SRC = "/images/product-screens/trace-tree-4x.webp";
+/**
+ * The same failed run in each of the trace's three views, captured from the live demo at four
+ * times the screen's own size, so its text stays sharp at the bigger size. All three share one
+ * frame, so switching views never changes the picture's size.
+ */
+const VIEWS = {
+  tree: { label: "Tree", src: "/images/product-screens/trace-tree-4x.webp", alt: "The step tree of an order-status run in Uncoil: the agent run, two model calls, two tool calls and the step that failed." },
+  timeline: { label: "Timeline", src: "/images/product-screens/trace-timeline-4x.webp", alt: "The same run as a timeline: each step as a bar on a time axis, the failed lookup_order step taking 4 of its 5.4 seconds." },
+  graph: { label: "Graph", src: "/images/product-screens/trace-graph-4x.webp", alt: "The same run as a graph: the order-status agent with arrows to each step it called, the failed one marked in red." },
+} as const;
+type View = keyof typeof VIEWS;
+/** The Tree, Timeline and Graph tabs on the picture, in half-size pixels, made clickable. */
+const TABS: readonly { view: View; x: number; w: number }[] = [
+  { view: "tree", x: 18, w: 86 },
+  { view: "timeline", x: 104, w: 120 },
+  { view: "graph", x: 224, w: 104 },
+];
+const TAB_Y = 14;
+const TAB_H = 50;
 /** Every box below is in half-size pixels of the picture: 1262 by 690. */
 const W = 1262;
 const H = 690;
@@ -51,6 +68,11 @@ const CALLOUTS: readonly Callout[] = [
       { label: "Vercel AI SDK", href: "/integrations/vercel-ai-sdk" },
       { label: "OpenAI Agents SDK", href: "/integrations/openai-agents-sdk" },
       { label: "CrewAI", href: "/integrations/crewai" },
+      { label: "LlamaIndex", href: "/integrations/llamaindex" },
+      { label: "Mastra", href: "/integrations/mastra" },
+      { label: "Pydantic AI", href: "/integrations/pydantic-ai" },
+      { label: "AutoGen", href: "/integrations/autogen" },
+      { label: "DSPy", href: "/integrations/dspy" },
     ],
     rows: [RUN],
     top: 230,
@@ -65,6 +87,11 @@ const CALLOUTS: readonly Callout[] = [
       { label: "AWS Bedrock", href: "/integrations/aws-bedrock" },
       { label: "Mistral", href: "/integrations/mistral" },
       { label: "LiteLLM", href: "/integrations/litellm" },
+      { label: "Azure OpenAI", href: "/integrations/azure-openai" },
+      { label: "Groq", href: "/integrations/groq" },
+      { label: "Ollama", href: "/integrations/ollama" },
+      { label: "OpenRouter", href: "/integrations/openrouter" },
+      { label: "DeepSeek", href: "/integrations/deepseek" },
     ],
     rows: [MINI, BIG],
     top: 336,
@@ -75,6 +102,7 @@ const CALLOUTS: readonly Callout[] = [
     tools: [
       { label: "Python SDK", href: "/docs/python" },
       { label: "TypeScript SDK", href: "/docs/typescript" },
+      { label: "Next.js", href: "/integrations/nextjs" },
     ],
     rows: [CUSTOMER, LOOKUP],
     top: 452,
@@ -153,12 +181,14 @@ export function StackV5() {
   const calm = useCalm();
   const [on, setOn] = useState(0);
   const [held, setHeld] = useState(false);
+  const [view, setView] = useState<View>("tree");
+  const tree = view === "tree";
 
   useEffect(() => {
-    if (held || calm) return;
+    if (held || calm || !tree) return;
     const t = setInterval(() => setOn((i) => (i + 1) % CALLOUTS.length), 3000);
     return () => clearInterval(t);
-  }, [held, calm]);
+  }, [held, calm, tree]);
 
   const pick = (i: number) => {
     setOn(i);
@@ -237,16 +267,38 @@ export function StackV5() {
           {/* On narrow screens only the tree's half of the picture shows, so its rows stay readable. */}
           <div className="relative aspect-[600/690] overflow-hidden bg-[#0d0f13] lg:aspect-[1262/690]">
             <div className="absolute inset-y-0 left-0 w-[210.33%] lg:w-full">
-              <Image
-                src={SRC}
-                alt="The step tree of an order-status run in Uncoil: the agent run, two model calls, two tool calls and the step that failed."
-                width={W * 2}
-                height={H * 2}
-                unoptimized
-                className="block h-auto w-full"
-              />
+              {/* All three views are loaded and laid on top of each other; the picked one shows. */}
+              <div className="grid">
+                {(Object.keys(VIEWS) as View[]).map((v) => (
+                  <Image
+                    key={v}
+                    src={VIEWS[v].src}
+                    alt={VIEWS[v].alt}
+                    aria-hidden={v !== view}
+                    width={W * 2}
+                    height={H * 2}
+                    unoptimized
+                    className={`block h-auto w-full [grid-area:1/1] ${v === view ? "" : "invisible"}`}
+                  />
+                ))}
+              </div>
 
-              <svg aria-hidden="true" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full">
+              {/* The view tabs on the picture work: click Timeline or Graph to see the run that way. */}
+              <div role="group" aria-label="Trace view" className="absolute inset-0">
+                {TABS.map((t) => (
+                  <button
+                    key={t.view}
+                    type="button"
+                    aria-pressed={view === t.view}
+                    aria-label={`Show the ${VIEWS[t.view].label} view`}
+                    onClick={() => setView(t.view)}
+                    className="absolute cursor-pointer rounded-[3px] outline-offset-2 hover:bg-[#eceae3]/10 focus-visible:outline-2 focus-visible:outline-[#f4d44d]"
+                    style={{ left: `${(t.x / W) * 100}%`, top: `${(TAB_Y / H) * 100}%`, width: `${(t.w / W) * 100}%`, height: `${(TAB_H / H) * 100}%` }}
+                  />
+                ))}
+              </div>
+
+              <svg aria-hidden="true" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={`pointer-events-none absolute inset-0 size-full ${tree ? "" : "hidden"}`}>
                 <motion.path initial={false} animate={{ d: dim }} transition={move} fill="rgba(9,9,9,0.6)" fillRule="evenodd" />
                 {[a, b].map((f, k) => (
                   <motion.rect
@@ -292,7 +344,7 @@ export function StackV5() {
               </svg>
 
               {/* The callouts, written onto the empty right half of the trace. */}
-              <ul className="absolute inset-0 hidden xl:block [&_button]:!text-[15px] [&_button]:!leading-6 [&_p]:!text-[12px] [&_p]:!leading-5">
+              <ul className={`pointer-events-none absolute inset-0 hidden [&_li]:pointer-events-auto [&_button]:!text-[15px] [&_button]:!leading-6 [&_p]:!text-[12px] [&_p]:!leading-5 ${tree ? "xl:block" : ""}`}>
                 {CALLOUTS.map((c, i) => (
                   <li
                     key={c.title}

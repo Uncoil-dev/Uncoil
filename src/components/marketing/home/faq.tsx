@@ -33,7 +33,7 @@ function Toggle() {
 
 export function Faq() {
   return (
-    <section id="faq" className={`scroll-mt-16 bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="mix-faq-title">
+    <section id="faq" className={`scroll-mt-16 text-[#090909] ${SECTION}`} aria-labelledby="mix-faq-title">
       <div className={WRAP}>
         <Eyebrow n="08" on="cream">Questions</Eyebrow>
         <div className={`${AFTER_EYEBROW} grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16`}>

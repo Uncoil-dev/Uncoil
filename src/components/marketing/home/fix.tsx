@@ -50,7 +50,7 @@ export function Fix() {
   const after = calm || passed;
 
   return (
-    <section id="fix" className={`relative scroll-mt-16 bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="ed-fix-title">
+    <section id="fix" className={`relative scroll-mt-16 text-[#090909] ${SECTION}`} aria-labelledby="ed-fix-title">
       <div className={WRAP}>
         <Eyebrow n="03" on="cream">Fix and verify</Eyebrow>
         <div className={`${AFTER_EYEBROW} grid gap-10 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-14`}>

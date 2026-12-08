@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { YELLOW, pines, type Scene } from "@/components/marketing/home/pixels";
+import { YELLOW, type Scene } from "@/components/marketing/home/pixels";
 import { bridgeArt, groundArt, robotInFront } from "@/components/marketing/home/hero-art";
 import { landscapeUnder } from "@/components/marketing/home/sky";
 import { useCalm } from "@/components/marketing/home/use-calm";
@@ -59,7 +59,6 @@ export function StoppedScene({ kind, under, at = 0.5, className = "" }: Props) {
 
       const s: Scene = { px, cam: 0, groundY, t: seconds };
       landscapeUnder(s, 0.8, 0.5, [], { stars: 60, sun: -1, bands: 0 });
-      pines(s, [[x0, x1]], 1);
       groundArt(s, [[x0, x1]], (wx) => (wx < rx + 4 ? YELLOW : undefined));
       if (kind === "bridge") bridgeArt(px, x0, x1, groundY, 1);
       // The "!" comes up a beat after the robot stops, and stays.

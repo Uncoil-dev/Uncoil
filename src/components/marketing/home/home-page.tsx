@@ -18,7 +18,6 @@ import { Money } from "./rounds/money";
 import { ProofStrip } from "./rounds/proof-strip";
 import { Security } from "./rounds/security";
 import { StackV5 } from "./rounds/stack-v5";
-import { CasePicker } from "./case-picker";
 import { Price } from "./price";
 import { Setup } from "./setup";
 
@@ -34,9 +33,8 @@ function CaseAnnouncer() {
 }
 
 /**
- * The homepage. The hero shows the headline over the live demo dashboard; just below it the
- * visitor picks one example run (an empty search, a retry loop, a hung tool or the wrong tool)
- * and the rest of the page tells that one. Each section answers one buyer question, and
+ * The homepage. The hero, one screen tall, shows the headline over the live demo dashboard;
+ * the page then tells one example run (an `?case=` link can pick another). Each section answers one buyer question, and
  * neighbours differ in shape: where it broke at night, the sun comes up, the fix proven in
  * Compare, what it costs and how runaway spend is stopped, what happens when it fails in
  * production, the stack it works with, setup, security, the price and who it is for, answers,
@@ -53,14 +51,13 @@ export function HomePage() {
         <PaperGround marks="facts">
           <ProofStrip />
         </PaperGround>
-        <div className="bg-[#090909] pt-6 text-[#eceae3]">
-          <CasePicker />
-        </div>
         <PaperGround marks="broke" rich>
           <BrokeBento />
         </PaperGround>
         <Dawn />
-        <Fix />
+        <PaperGround marks="fix">
+          <Fix />
+        </PaperGround>
         <Live />
         <PaperGround marks="costs">
           <Money />
@@ -68,14 +65,22 @@ export function HomePage() {
         <PaperGround marks="works" rich>
           <StackV5 />
         </PaperGround>
-        <Setup />
+        <PaperGround marks="setup">
+          <Setup />
+        </PaperGround>
         <PaperGround marks="secure">
           <Security />
         </PaperGround>
-        <Price />
-        <ForYou />
-        <Faq />
-        <FounderNote />
+        <PaperGround marks="price" rich>
+          <Price />
+          <ForYou />
+        </PaperGround>
+        <PaperGround marks="answers">
+          <Faq />
+        </PaperGround>
+        <PaperGround marks="note" rich>
+          <FounderNote />
+        </PaperGround>
         <ClosingWorld />
       </div>
     </MotionConfig>

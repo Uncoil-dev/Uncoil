@@ -31,9 +31,9 @@ const GRID_RICH: CSSProperties = {
   ].join(","),
 };
 
-/** Paper grain: fine ink noise at very low strength, so a flat cream area never reads as empty. */
+/** Paper grain: fine ink noise, faint enough to feel rather than see, so a flat cream area never reads as empty. */
 export const GRAIN: CSSProperties = {
-  backgroundImage: `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.035 0 0 0 0 0.035 0 0 0 0 0.035 0 0 0 0.3 -0.1'/></filter><rect width='180' height='180' filter='url(%23g)'/></svg>")`,
+  backgroundImage: `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.035 0 0 0 0 0.035 0 0 0 0 0.035 0 0 0 0.12 -0.05'/></filter><rect width='180' height='180' filter='url(%23g)'/></svg>")`,
 };
 
 /** Diagonal line shading. Put it behind a block of text with `style={SHADE}`. */
@@ -111,6 +111,33 @@ const SETS = {
   broke: [
     { kind: "crop", top: "5%", left: "82%", w: 170, strong: true },
     { kind: "ruler", top: "calc(100% - 60px)", left: "6%", w: 200, strong: true },
+  ],
+  // The sections that once sat on flat cream, each with its own quiet set.
+  fix: [
+    { kind: "crop", top: "4%", left: "84%", w: 160, strong: true },
+    { kind: "steps", top: "38%", left: "-5%", w: 240 },
+    { kind: "ruler", top: "6%", left: "8%", w: 200 },
+  ],
+  setup: [
+    { kind: "plug", top: "5%", left: "86%", w: 220 },
+    { kind: "ruler", top: "3%", left: "6%", w: 220, strong: true },
+    { kind: "arcs", top: "52%", left: "-6%", w: 260 },
+  ],
+  price: [
+    { kind: "frames", top: "3%", left: "82%", w: 260 },
+    { kind: "spans", top: "14%", left: "3%", w: 180, strong: true },
+    { kind: "hatch", top: "calc(100% - 36px)", left: "8%", w: 420, strong: true },
+    { kind: "crop", top: "calc(100% - 120px)", left: "84%", w: 150, strong: true },
+  ],
+  answers: [
+    { kind: "bracket", top: "18%", left: "calc(100% - 80px)", w: 56, strong: true },
+    { kind: "fan", top: "-8%", left: "-3%", w: 320 },
+    { kind: "steps", top: "62%", left: "-4%", w: 200, flip: true },
+  ],
+  note: [
+    { kind: "band", top: "12%", left: "-5%", w: 320 },
+    { kind: "arcs", top: "40%", left: "84%", w: 260, flip: true },
+    { kind: "ruler", top: "calc(100% - 50px)", left: "40%", w: 220, strong: true },
   ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },

@@ -5,7 +5,7 @@ import { useRef } from "react";
 import { ArrowRight } from "lucide-react";
 import { useInView } from "framer-motion";
 import { appHref } from "@/lib/app-links";
-import { YELLOW, flag, pines, type Scene } from "./pixels";
+import { YELLOW, flag, type Scene } from "./pixels";
 import { bridgeArt, gantrySign, groundArt, robotInFront, stoneSign } from "./hero-art";
 import { useGridCanvas } from "./use-grid";
 import { clamp01, ease } from "./math";
@@ -82,7 +82,6 @@ export function ClosingWorld() {
       }
       landscapeUnder(s, spot.cx / px.w, narrow ? 0.45 : 0.7, words, day, spot.r);
       clearStars(px, toBuffer(copy.current, scale, 10));
-      pines(s, [[gap0 - 30, gap1 + 4], [goal - 14, goal + 30]], 1);
       groundArt(s, [[gap0, gap1]], (wx) => (wx >= start && wx < rx + 6 ? YELLOW : undefined));
       bridgeArt(px, gap0, gap1, groundY, -1);
       // The run's marked steps, whole now: the cause fixed in yellow, step 06 passing.

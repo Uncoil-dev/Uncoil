@@ -13,10 +13,10 @@ export const BODY = "text-base leading-7 md:text-lg md:leading-8";
 /** Small mono labels: eyebrows, captions, meta. */
 export const LABEL = "font-mono text-[10px] uppercase tracking-[0.16em]";
 
-/** Section rhythm: the pixel seams already give the space above, so the top pad is shorter. */
-export const SECTION = "px-5 pb-14 pt-8 md:px-10 md:pb-16 md:pt-10";
+/** Section rhythm, shared with the newer full-height sections; the top pad is a little shorter. */
+export const SECTION = "px-5 pb-24 pt-20 md:px-10 md:pb-32 md:pt-28";
 /** A section whose bottom edge is a strip of art: no bottom padding of its own. */
-export const SECTION_FLUSH = "px-5 pb-0 pt-8 md:px-10 md:pt-10";
+export const SECTION_FLUSH = "px-5 pb-0 pt-20 md:px-10 md:pt-28";
 export const WRAP = "mx-auto w-full max-w-[1280px]";
 /** Gap between the section eyebrow and its headline, and between the headline and its art. */
 export const AFTER_EYEBROW = "mt-8 md:mt-10";

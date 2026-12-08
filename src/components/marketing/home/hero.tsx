@@ -231,16 +231,17 @@ export function Hero() {
   useStreaks(ref, sparkTags(story), calm);
   const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
 
+  // One screen tall under the fixed 4rem nav: the dashboard runs off the bottom edge, cut by an ink rule.
   return (
-    <section className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="hero-title">
+    <section className="relative isolate flex h-[calc(100svh-4rem)] min-h-[36rem] flex-col overflow-hidden border-b-2 border-[#090909] text-[#090909]" style={PAPER} aria-labelledby="hero-title">
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
       <HeroMarks />
       <canvas ref={ref} className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true" />
-      <div className="relative mx-auto w-full max-w-[1360px] px-5 pt-16 md:px-10 md:pt-24">
+      <div className="relative mx-auto w-full max-w-[1360px] shrink-0 px-5 pt-10 md:px-10 md:pt-[clamp(2.5rem,7svh,5rem)]">
         <motion.h1 {...fade(0.05)} id="hero-title" className="max-w-[12ch] font-pixel text-[clamp(3rem,7vw,7rem)] normal-case leading-[0.88] tracking-[-0.07em]">
           See the step that broke<span className="[text-shadow:3px_3px_0_#f4d44d]">.</span>
         </motion.h1>
-        <motion.p {...fade(0.18)} className="mt-6 max-w-[34rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
+        <motion.p {...fade(0.18)} className="mt-5 max-w-[34rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
           Uncoil records every step your AI agent takes, then points at the one that caused the failure, what it cost, and how to fix it.
         </motion.p>
         <motion.div {...fade(0.28)} className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
@@ -254,7 +255,7 @@ export function Hero() {
         initial={calm ? false : { opacity: 0, y: 60 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 1.1, delay: 0.45, ease: EASE }}
-        className="relative mx-auto mt-14 w-full max-w-[1360px] px-5 pb-16 md:px-10 md:pb-24"
+        className="relative mx-auto mt-[clamp(1.5rem,5svh,3.5rem)] min-h-0 w-full max-w-[1360px] flex-1 px-5 md:px-10"
       >
         <LiveDashboard />
       </motion.div>

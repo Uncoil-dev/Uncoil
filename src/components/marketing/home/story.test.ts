@@ -13,7 +13,7 @@ import { snapCell, targetCell } from "./grid.ts";
 import { flagKeepOut, placeSun, signKeepOut, skySun } from "./sun.ts";
 import { CARRY_FROM, carrierX, exitProgress, riseOf, standingX } from "./handoff.ts";
 import { compare } from "./compare.ts";
-import { planAction, planPath } from "./price-links.ts";
+import { planAction, planPath, retentionDays, spanBlocks } from "./price-links.ts";
 import { plans } from "../../../lib/pricing-plans.ts";
 import { drawGround } from "./morning.ts";
 import { PALE, INK, YELLOW, Px } from "./pixels.ts";
@@ -539,4 +539,13 @@ test("the hero's sparks name one failed step in red and its cause in yellow, wit
     assert.match(yellow[0].text, new RegExp(`${c.steps[(c.cause === 6 ? 4 : c.cause) - 1].name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
     for (const t of tags) assert.doesNotMatch(t.text, /\b0[1-6]\b/, `${c.id}: no step numbers in the hero`);
   }
+});
+
+test("the price section draws each plan's allowance: more spans fill more blocks, and the day strip keeps the plan's days", () => {
+  const blocks = plans.map((p) => spanBlocks(p.spanLimit));
+  for (let i = 1; i < blocks.length; i++) assert.ok(blocks[i] > blocks[i - 1], `${plans[i].name} should fill more blocks than ${plans[i - 1].name}`);
+  assert.equal(blocks.at(-1), 12);
+  assert.ok(blocks[0] >= 1);
+  assert.deepEqual(plans.map(retentionDays), [7, 30, 90]);
+  for (const p of plans) assert.ok(retentionDays(p) <= 90, `${p.name} keeps more days than the strip shows`);
 });

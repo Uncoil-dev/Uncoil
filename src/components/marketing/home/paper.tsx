@@ -41,7 +41,7 @@ export const SHADE: CSSProperties = {
   backgroundImage: "repeating-linear-gradient(135deg, rgba(9,9,9,0.08) 0 1px, transparent 1px 6px)",
 };
 
-type Kind = "steps" | "arcs" | "band" | "notch" | "ruler" | "fan" | "frames" | "plug" | "spans" | "scale" | "crop" | "bracket" | "hatch";
+type Kind = "steps" | "arcs" | "band" | "notch" | "ruler" | "fan" | "frames" | "plug" | "spans" | "crop" | "bracket" | "hatch";
 type Mark = { kind: Kind; top: string; left: string; w: number; flip?: boolean; strong?: boolean };
 /** Placed down the page: top in percent of its height, left in percent of its width, width in px. */
 const SHAPES: readonly Mark[] = [
@@ -98,9 +98,8 @@ const SETS = {
     { kind: "plug", top: "64%", left: "90%", w: 200, flip: true },
     { kind: "arcs", top: "90%", left: "18%", w: 200 },
   ],
-  // Marks that echo a trace: hatched span bars, a timing scale, crop marks, a stepped bracket.
+  // Marks that echo a trace: hatched span bars, crop marks, a stepped bracket.
   works: [
-    { kind: "scale", top: "34px", left: "6%", w: 440, strong: true },
     { kind: "hatch", top: "22px", left: "58%", w: 420, strong: true },
     { kind: "crop", top: "14px", left: "86%", w: 150, strong: true },
     { kind: "bracket", top: "calc(100% - 330px)", left: "calc(100% - 70px)", w: 56, strong: true },
@@ -116,10 +115,7 @@ const SETS = {
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";
-const H: Record<Kind, number> = { steps: 100, arcs: 100, band: 40, notch: 130, ruler: 12, fan: 70, frames: 80, plug: 60, spans: 64, scale: 9, crop: 60, bracket: 150, hatch: 8 };
-/** The timing scale's labels, like the axis over a trace waterfall. */
-const SCALE = ["0", "250", "500", "750", "1000 ms"];
-
+const H: Record<Kind, number> = { steps: 100, arcs: 100, band: 40, notch: 130, ruler: 12, fan: 70, frames: 80, plug: 60, spans: 64, crop: 60, bracket: 150, hatch: 8 };
 /** Marks for a section whose paper only shows in margins draw a little darker, so they still read. */
 const LINE_STRONG = "rgba(9,9,9,0.24)";
 
@@ -154,17 +150,6 @@ function Shape({ kind, w, flip, strong }: { kind: Kind; w: number; flip?: boolea
             [64, 42, 36],
             [70, 56, 10],
           ].map(([x, y, bw]) => <path key={y} d={`M${x} ${y} H${x + bw} V${y + 7} H${x} Z`} fill={fill} />)}
-        {kind === "scale" && (
-          <>
-            <path d="M0 9 H100" />
-            {Array.from({ length: 41 }, (_, i) => <path key={i} d={`M${i * 2.5} 9 V${i % 10 === 0 ? 4 : i % 2 === 0 ? 6.5 : 7.8}`} />)}
-            {SCALE.map((t, i) => (
-              <text key={t} x={i * 25 + 0.8} y={3.2} fill="rgba(9,9,9,0.5)" stroke="none" fontSize={2.6} fontFamily="var(--font-geist-mono), ui-monospace, monospace" textAnchor={i === SCALE.length - 1 ? "end" : "start"} dx={i === SCALE.length - 1 ? -1.4 : 0}>
-                {t}
-              </text>
-            ))}
-          </>
-        )}
         {kind === "crop" && <path d="M0 10 H8 M10 0 V8 M100 10 H92 M90 0 V8 M0 50 H8 M10 60 V52 M100 50 H92 M90 60 V52" />}
         {kind === "bracket" && <path d="M100 0 H40 V30 H20 V60 H0 V90 H20 V120 H40 V150 H100" />}
         {kind === "hatch" && <path d="M4 0 H100 L96 8 H0 Z" fill={fill} stroke="none" />}

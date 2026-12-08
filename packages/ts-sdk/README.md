@@ -187,6 +187,16 @@ try { await agent(task); } catch (error) {
 // From anywhere in the same process: killAgent("planner");
 ```
 
+### Spend caps shared across servers
+
+The Spend Guard counts spend inside one process. To hold a cap across every server or serverless instance,
+call models through `client.orchestrate({ policy, model, call })` with `enforcementMode: "enforce"`. Before
+each call it asks Uncoil once, and the shared counters on the server check `maxCostPerRun`, `maxCostPerDay`
+and `maxCostPerUserPerDay`. The per-user cap applies to the `endUserId` passed to `orchestrate`, or the
+client's `endUserId`; calls without one are not limited per user. A refused call throws `CostCeilingError`
+with `reason` set to `cost_ceiling`, `daily_cost_ceiling` or `user_cap`, and a blocked step is added to the
+trace. If Uncoil cannot be reached, the call goes ahead (fail open).
+
 ## Features
 
 - **traceAgent Wrapper:** Automatically captures run lifecycle and errors.

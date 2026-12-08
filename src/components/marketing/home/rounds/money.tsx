@@ -68,15 +68,27 @@ export function Money() {
   }, [calm, held]);
 
   return (
-    <section id="money" className="scroll-mt-16 px-5 py-10 text-[#090909] md:px-10 md:py-14" aria-labelledby="money-title">
+    <section id="money" className="relative isolate scroll-mt-16 px-5 py-10 text-[#090909] md:px-10 md:py-14 lg:py-0" aria-labelledby="money-title">
+      {/* On wide screens the dark section above carries on down the right side, behind the answer,
+          out to the edge of the screen: the eye follows it from the 2 a.m. story straight into the
+          answer, while the questions sit on the paper beside it. Its left edge lines up with the
+          answer column (the same 1280px container, 40px padding and 48px gap as the grid below). */}
+      <span
+        aria-hidden="true"
+        className="absolute inset-y-0 right-0 -z-10 hidden bg-[#090909] lg:block"
+        style={{ left: "calc((100% - min(1280px, 100% - 80px)) / 2 + (min(1280px, 100% - 80px) - 48px) / 3 + 48px)" }}
+      >
+        <span className="absolute inset-0" style={DOTS} />
+      </span>
       <div className="mx-auto w-full max-w-[1280px]">
-        <h2 id="money-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em] text-balance">
-          Know what it costs.
-          <span className="mt-1 block text-black/40">Stop what loops.</span>
-        </h2>
-
-        <div className="mt-8 grid gap-10 md:mt-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>
-          <ul className="grid content-start gap-2">
+        <div className="grid gap-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>
+          <ul className="grid content-start gap-2 lg:py-14">
+            <li className="mb-6 md:mb-8">
+              <h2 id="money-title" className="font-pixel text-[clamp(2.4rem,3.4vw,3.5rem)] leading-[0.9] tracking-[-0.07em] text-balance">
+                Know what it costs.
+                <span className="mt-1 block text-black/40">Stop what loops.</span>
+              </h2>
+            </li>
             {QUESTIONS.map((x, i) => (
               <li key={x.tag}>
                 <button
@@ -120,8 +132,8 @@ export function Money() {
             </li>
           </ul>
 
-          <div className="relative flex items-center bg-[#090909] px-5 py-10 md:px-10 md:py-12">
-            <span aria-hidden="true" className="absolute inset-0" style={DOTS} />
+          <div className="relative flex items-center bg-[#090909] px-5 py-10 md:px-10 md:py-12 lg:bg-transparent lg:py-20 lg:pl-4 lg:pr-0">
+            <span aria-hidden="true" className="absolute inset-0 lg:hidden" style={DOTS} />
             {/* Every answer sits in the same cell, only the open one shown, so the block keeps the
                 height of the tallest and the page below never moves as the questions step on. */}
             <div aria-live="polite" className="relative grid w-full">

@@ -55,16 +55,14 @@ export function HomePage() {
         <Hero />
         <SeamBand from={CREAM} to={INK} seed={1} />
         <ProofStrip />
-        <SeamBand from={INK} to={PAPER} seed={2} />
         <PaperGround marks="broke" rich>
           <BrokeBento />
         </PaperGround>
         <PaperGround marks="fix">
           <Fix />
         </PaperGround>
-        <SeamBand from={PAPER} to={INK} seed={5} />
+        <SeamBand from={PAPER} to={INK} kind="stairs" />
         <Live />
-        <SeamBand from={INK} to={PAPER} seed={6} />
         <PaperGround marks="costs">
           <Money />
         </PaperGround>

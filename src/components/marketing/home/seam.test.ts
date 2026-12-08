@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SEAM_COLS, SEAM_ROWS, drips } from "./seam";
+import { SEAM_COLS, SEAM_ROWS, drips, stairs } from "./seam";
 
 const total = (p: number) => drips(p, 3).reduce((n, d) => n + d.len, 0);
 
@@ -17,5 +17,14 @@ describe("melting seam", () => {
     expect(all).toHaveLength(SEAM_COLS);
     expect(all.every((d) => d.len >= 0 && d.len < SEAM_ROWS - 1 && (d.drop === null || (d.drop > d.len && d.drop < SEAM_ROWS - 1)))).toBe(true);
     expect(all.some((d) => d.drop !== null)).toBe(true);
+  });
+});
+
+describe("stairs seam", () => {
+  it("climbs to the right and grows with the scroll", () => {
+    const full = stairs(1);
+    expect(full.every((h, i) => i === 0 || h >= full[i - 1])).toBe(true);
+    expect(full[full.length - 1]).toBe(SEAM_ROWS - 1);
+    expect(stairs(0).every((h) => h === 1)).toBe(true);
   });
 });

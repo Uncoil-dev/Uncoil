@@ -30,3 +30,13 @@ export function drips(p: number, seed = 1, cols = SEAM_COLS, rows = SEAM_ROWS): 
   }
   return out;
 }
+
+/**
+ * A pixel staircase for a stairs seam at rise `p` (0 flat, 1 full): `steps` blocks across the band,
+ * each a whole number of cells taller than the one to its left, so the colour below climbs up to
+ * the right as you scroll. Returns the height of the lower colour in each block, in cells.
+ */
+export function stairs(p: number, steps = 8, rows = SEAM_ROWS): number[] {
+  const rise = Math.min(1, Math.max(0, p));
+  return Array.from({ length: steps }, (_, k) => 1 + Math.round(rise * (rows - 2) * ((k + 1) / steps)));
+}

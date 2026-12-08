@@ -36,8 +36,10 @@ except ImportError:
 
 import requests as _requests_fallback
 
-from .privacy import resolve_capture_content, resolve_enabled, strip_feedback_content, strip_span_content
+from .privacy import resolve_capture_content, resolve_enabled, strip_feedback_content, strip_span_content, with_error_code
 
+# Seconds to wait on each span sent to ingest, with or without httpx installed.
+INGEST_TIMEOUT_SECONDS = 10
 
 
 # The current run and step for this thread or async task. Context variables keep concurrent runs apart, so
@@ -113,8 +115,12 @@ def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: O
         return None
 
     def _card(match: "re.Match[str]") -> str:
-        digits = re.sub(r"\D", "", match.group(0))
-        return replacement if len(digits) >= 13 and _passes_luhn(digits) else match.group(0)
+        text = match.group(0)
+        digits = re.sub(r"\D", "", text)
+        if len(digits) < 13 or not _passes_luhn(digits):
+            return text
+        # The pattern can end on a separator; keep it so the next word stays apart.
+        return replacement + text[len(text.rstrip(" -")):]
 
     def redact(text: str) -> str:
         if pii:
@@ -147,6 +153,24 @@ def _payload(value: Any) -> str:
     if len(value) > MAX_PAYLOAD_CHARS:
         value = value[:MAX_PAYLOAD_CHARS] + f"… [truncated {len(value) - MAX_PAYLOAD_CHARS} chars]"
     return value
+
+
+def _cap_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
+    """Cut metadata values longer than the payload cap so one oversized value cannot push the span past the server's body limit."""
+    capped: Dict[str, Any] = {}
+    for key, value in metadata.items():
+        text: Optional[str] = None
+        if isinstance(value, str):
+            text = value
+        elif isinstance(value, (dict, list, tuple)):
+            try:
+                text = json.dumps(value, default=str, separators=(",", ":"), ensure_ascii=False)
+            except Exception:
+                text = None
+        if text is not None and len(text) > MAX_PAYLOAD_CHARS:
+            value = text[:MAX_PAYLOAD_CHARS] + f"… [truncated {len(text) - MAX_PAYLOAD_CHARS} chars]"
+        capped[key] = value
+    return capped
 
 
 def current_run_id() -> str:
@@ -382,7 +406,8 @@ def load_uncoil_env(cwd: Optional[str] = None) -> None:
             match = re.match(r"^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$", line)
             if match and not os.environ.get(match.group(1)):
                 value = match.group(2)
-                os.environ[match.group(1)] = value[1:-1] if re.match(r"^([\"']).*\1$", value) else re.sub(r"\s+#.*$", "", value)
+                quoted = re.match(r"^([\"'])(.*?)\1(?:\s+#.*)?$", value)
+                os.environ[match.group(1)] = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", value)
 
 
 def _retry_after_seconds(response: Any, cap: float = 5.0) -> float:
@@ -467,7 +492,7 @@ class UncoilClient:
         self.debug = debug if debug is not None else (os.environ.get("UNCOIL_DEBUG") or "").strip().lower() in ("1", "true", "yes", "on")
         self.ingest_url = f"{self.host}/api/ingest"
         self.check_cost_url = f"{self.host}/api/orchestration/check-cost"
-        self._http = httpx.Client(timeout=10) if _HAS_HTTPX else None
+        self._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS) if _HAS_HTTPX else None
         self._last_fail_open = False
         self._prompt_cache: Dict[str, Any] = {}
         self._queue: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
@@ -633,7 +658,7 @@ class UncoilClient:
                 if self._http:
                     response = self._http.post(self.ingest_url, headers=headers, json=span)
                 else:
-                    response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=2)
+                    response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=INGEST_TIMEOUT_SECONDS)
                 status = getattr(response, "status_code", 200)
                 self._log(f"ingest responded with status {status}")
                 if status == 503 and attempt == 0:
@@ -699,6 +724,8 @@ class UncoilClient:
             span = strip_span_content(span)
         if self.metadata:
             span["metadata"] = {**self.metadata, **(span.get("metadata") or {})}
+        if isinstance(span.get("metadata"), dict):
+            span["metadata"] = _cap_metadata(span["metadata"])
         for key, value in _trace_fields.get().items():
             span.setdefault(key, value)
         span.setdefault("release", self.release or (os.environ.get("UNCOIL_RELEASE") or os.environ.get("TRACIFY_RELEASE")))
@@ -1184,6 +1211,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         if error is not None:
             payload["errorType"] = error.__class__.__name__
             payload["errorMessage"] = _payload(str(error))
+            payload["metadata"] = with_error_code(payload["metadata"], error)
             if root:
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)
             else:
@@ -1399,6 +1427,14 @@ def langgraph_callback(**options: Any) -> Any:
     """Create a LangGraph callback; install uncoil-sdk[langgraph] first."""
     from .langgraph import UncoilCallbackHandler
     return UncoilCallbackHandler(**options)
+def llamaindex_instrument(**options: Any) -> Any:
+    """Trace LlamaIndex queries, retrievals, LLM and tool calls; install uncoil-sdk[llamaindex] first."""
+    from .llamaindex import instrument
+    return instrument(**options)
+def smolagents_callback(**options: Any) -> Any:
+    """Create a smolagents step callback; install uncoil-sdk[smolagents] first."""
+    from .smolagents import UncoilStepCallback
+    return UncoilStepCallback(**options)
 
 def claude_agent_tracer(**options: Any) -> Any:
     """Create a Claude Agent SDK tracer; install uncoil-sdk[claude-agent] first."""

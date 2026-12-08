@@ -8,7 +8,7 @@ import { isJobAuthorized } from "./retention";
 import { MAX_RUNS_SCANNED } from "./budgets";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
-import { bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
+import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
 
 const runStatusValidator = v.union(
   v.literal("running"),
@@ -273,9 +273,6 @@ export const getRecentRunsByProject = query({
   },
 });
 
-/** Most runs the overview trend reads; past this the range shows its newest runs and says it is capped. */
-const RUN_TREND_LIMIT = 2000;
-
 /** Per-day run and failure counts plus p95 duration over the overview's whole date range. */
 export const getRunTrendByProject = query({
   args: { projectId: v.id("projects"), days: v.number(), limit: v.optional(v.number()) },
@@ -370,13 +367,17 @@ export const getRunsPageByProject = query({
         .paginate(paginationOpts));
     }
 
-    return withinWindow(await ctx.db
-      .query("agentRuns")
-      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
+    // Pick the narrowest index for the equality filters so the page does not scan every run in the project.
+    const base = ctx.db.query("agentRuns");
+    const indexed = sessionId
+      ? base.withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId))
+      : environment
+        ? base.withIndex("by_projectId_environment_createdAt", (q) => q.eq("projectId", projectId).eq("environment", environment))
+        : base.withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId));
+    return withinWindow(await indexed
       .filter((q) => q.and(
         ...(primaryModel ? [q.eq(q.field("primaryModel"), primaryModel)] : []),
-        ...(sessionId ? [q.eq(q.field("sessionId"), sessionId)] : []),
-        ...(environment ? [q.eq(q.field("environment"), environment)] : []),
+        ...(sessionId && environment ? [q.eq(q.field("environment"), environment)] : []),
         ...(release ? [q.eq(q.field("release"), release)] : []),
         ...(startedAtAfter ? [q.gte(q.field("startedAt"), startedAtAfter)] : []),
         ...(minCostUsd !== undefined ? [q.gte(q.field("totalCostUsd"), minCostUsd)] : []),

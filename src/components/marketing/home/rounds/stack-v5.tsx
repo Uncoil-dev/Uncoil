@@ -178,8 +178,17 @@ export function StackV5() {
   const dim = `M0 ${HEAD} H${W} V${H} H0 Z ${hole(a)} ${hole(b)}`;
 
   return (
-    <section id="works-with" className="px-5 pb-12 pt-12 md:px-10 md:pb-16 md:pt-16" aria-labelledby="stack-v5-title">
+    <section id="works-with" className="relative px-5 pb-12 pt-12 md:px-10 md:pb-16 md:pt-16" aria-labelledby="stack-v5-title">
+      {/* On wide screens the dark right side of the cost section above runs on down into this
+          block, and the block runs out to the right edge of the screen: one dark path from the
+          2 a.m. story to here. The connector's left edge matches the cost section's answer column. */}
+      <span
+        aria-hidden="true"
+        className="absolute right-0 top-0 hidden h-12 bg-[#090909] md:h-16 lg:block"
+        style={{ left: "calc((100% - min(1280px, 100% - 80px)) / 2 + (min(1280px, 100% - 80px) - 48px) / 3 + 48px)" }}
+      />
       <div className="relative mx-auto flow-root w-full max-w-[1360px] bg-[#090909] px-5 pt-10 text-[#eceae3] md:px-16 md:pt-14">
+        <span aria-hidden="true" className="absolute inset-y-0 left-full hidden w-[50vw] bg-[#090909] lg:block" style={WATERFALL} />
         <span aria-hidden="true" className="absolute inset-0" style={WATERFALL} />
         <Corners />
 

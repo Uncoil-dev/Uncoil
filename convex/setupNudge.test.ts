@@ -1,5 +1,9 @@
+import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
-import { selectNudgeDue } from "./setupNudge";
+import { internal } from "./_generated/api";
+import schema from "./schema";
+import { selectNudgeDue, setupNudgeEmail } from "./setupNudge";
+const modules = import.meta.glob("./**/*.ts");
 
 const HOUR = 60 * 60_000;
 const now = Date.UTC(2026, 11, 7, 12);
@@ -25,4 +29,31 @@ test("skips projects with a run, a previous nudge, or an unsubscribed owner", ()
     { id: "unknown", ...aged(30) },
   ];
   expect(selectNudgeDue(projects, now).map((p) => p.id)).toEqual(["optedIn", "unknown"]);
+});
+
+test("the email points at the checklist and the test trace command, with no tracking", () => {
+  const email = setupNudgeEmail({ name: "Demo <agent>", projectId: "abc123" });
+  expect(email.text).toContain("npx @uncoil.dev/sdk test-trace");
+  expect(email.text).toContain("/docs/troubleshooting");
+  expect(email.html).toContain("Demo &lt;agent&gt;");
+  expect(email.html).not.toMatch(/<img/i);
+});
+
+test("due picks only quiet, unnudged projects in the window, and a claim works once", async () => {
+  const now = Date.now();
+  const t = convexTest(schema, modules);
+  const day = 24 * HOUR;
+  const mk = (name: string, ageHours: number, extra: Record<string, unknown> = {}) =>
+    t.run((ctx) => ctx.db.insert("projects", { name, ownerId: `o-${name}`, createdAt: now - ageHours * HOUR, ...extra }));
+  const quiet = await mk("quiet", 30);
+  await mk("young", 5);
+  await mk("old", 4 * day / HOUR);
+  await mk("nudged", 30, { nudgedAt: now - HOUR });
+  const busy = await mk("busy", 30);
+  await t.run((ctx) => ctx.db.insert("agentRuns", { runId: "r1", status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: new Date().toISOString(), createdAt: new Date().toISOString(), projectId: busy }));
+  const due = await t.query(internal.setupNudge.due, { now });
+  expect(due.map((item) => item.name)).toEqual(["quiet"]);
+  expect(await t.mutation(internal.setupNudge.claim, { projectId: quiet, now })).toBe(true);
+  expect(await t.mutation(internal.setupNudge.claim, { projectId: quiet, now })).toBe(false);
+  expect(await t.query(internal.setupNudge.due, { now })).toEqual([]);
 });

@@ -45,6 +45,18 @@ test("the setup prompt keeps its own step numbers and gains no second numbering"
   assert.equal(lines[0].num, "");
 });
 
+test("the setup prompt only names CLI commands that both SDKs have", () => {
+  const prompt = promptFor("Cursor");
+  const tsHelp = readFileSync("packages/ts-sdk/src/cli.ts", "utf8");
+  const pyMain = readFileSync("packages/python-sdk/src/uncoil/__main__.py", "utf8");
+  const ts = [...prompt.matchAll(/npx @uncoil\.dev\/sdk ([a-z-]+)/g)].map((m) => m[1]);
+  const py = [...prompt.matchAll(/(?<!sdk )`uncoil ([a-z-]+)/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(ts)], ["login", "doctor"], "JavaScript route: sign in, then check");
+  assert.deepEqual([...new Set(py)], ["login", "doctor"], "Python route: sign in, then check");
+  for (const cmd of ts) assert.match(tsHelp, new RegExp(`uncoil ${cmd} \\[`), `TypeScript CLI has no "${cmd}"`);
+  for (const cmd of py) assert.ok(pyMain.includes(`("${cmd}", "`), `Python CLI has no "${cmd}"`);
+});
+
 test("every model call is priced from its tokens with the repo's price table", () => {
   const runs: [string, readonly ExampleSpan[]][] = [["run A", RUN_A], ["run B", RUN_B], ...CASES.flatMap((c): [string, readonly ExampleSpan[]][] => [[c.id, c.run], [`${c.id} fixed`, c.fix.after]])];
   for (const [name, run] of runs) {

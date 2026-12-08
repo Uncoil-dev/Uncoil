@@ -1,3 +1,6 @@
+import { RUN_TREND_LIMIT, bucketRunsByDay, lastDays, utcDayKey } from "@/lib/run-trend";
+import { formatErrorRate } from "./tracing/format";
+
 /** Caption under the overview Spend tile: the window the figure covers, or its source when analytics are unavailable. */
 export function spendDetail(rangeDays: number, fromSavedSummary: boolean) {
   return fromSavedSummary ? "Saved summary" : `Last ${rangeDays} days`;
@@ -19,20 +22,6 @@ export function buildLaunchPlan(
     { label: "Add an evaluation", complete: state.hasEvaluation, href: `/dashboard/${projectId}/evaluators` },
     { label: "Set alert coverage", complete: state.hasAlerts, href: `/dashboard/${projectId}/alerts` },
   ];
-}
-
-/** UTC calendar day (YYYY-MM-DD) of a timestamp, or null when it is not a valid date. */
-function utcDayKey(value: string | number | Date): string | null {
-  const time = new Date(value).getTime();
-  return Number.isNaN(time) ? null : new Date(time).toISOString().slice(0, 10);
-}
-
-/** The last `range` UTC calendar days ending at `now`, oldest first. */
-function lastDays(range: number, now: Date): string[] {
-  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  return Array.from({ length: range }, (_, index) =>
-    new Date(end - (range - 1 - index) * 86_400_000).toISOString().slice(0, 10),
-  );
 }
 
 /** Axis label for a YYYY-MM-DD chart bucket. Buckets are UTC days, so format in UTC to avoid showing the previous day west of UTC. */
@@ -62,23 +51,38 @@ export function buildRunTrendSeries(
   runs: Array<{ startedAt: string; status: string }>,
   now: Date = new Date(),
 ) {
-  const byDay = new Map<string, { total: number; failed: number }>();
-  for (const run of runs) {
-    const key = utcDayKey(run.startedAt);
-    if (!key) continue;
-    const entry = byDay.get(key) ?? { total: 0, failed: 0 };
-    entry.total += 1;
-    if (run.status === "failed") entry.failed += 1;
-    byDay.set(key, entry);
-  }
-  return lastDays(range, now).map((day) => {
-    const entry = byDay.get(day);
-    return {
-      day,
-      runs: entry?.total ?? 0,
-      failureRate: entry ? Math.round((entry.failed / entry.total) * 100) : 0,
-    };
-  });
+  return toRunTrendPoints(bucketRunsByDay(range, runs, now));
+}
+
+function toRunTrendPoints(days: Array<{ day: string; runs: number; failed: number }>) {
+  return days.map(({ day, runs: total, failed }) => ({
+    day,
+    runs: total,
+    failureRate: total ? Math.round((failed / total) * 100) : 0,
+  }));
+}
+
+/** Run chart, failure rate and card note for the overview from the per-day counts of the whole range. */
+export function summarizeRunTrend(
+  range: number,
+  trend: { days: Array<{ day: string; runs: number; failed: number }>; capped: boolean } | null | undefined,
+  now: Date = new Date(),
+) {
+  const days = trend?.days ?? bucketRunsByDay(range, [], now);
+  const totalRuns = days.reduce((sum, point) => sum + point.runs, 0);
+  const failedRuns = days.reduce((sum, point) => sum + point.failed, 0);
+  const window = `in the last ${plural(range, "day")}`;
+  return {
+    series: toRunTrendPoints(days),
+    totalRuns,
+    failedRuns,
+    failureRate: formatErrorRate(failedRuns, totalRuns),
+    note: trend?.capped
+      ? `From the latest ${RUN_TREND_LIMIT.toLocaleString("en-US")} runs`
+      : totalRuns
+        ? `${plural(totalRuns, "run")} ${window}`
+        : `No runs ${window}`,
+  };
 }
 
 export function buildQualityTrendSeries(

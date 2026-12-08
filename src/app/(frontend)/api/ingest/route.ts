@@ -1,4 +1,5 @@
 import { after, type NextRequest } from "next/server";
+import { recordKeyUse } from "@/lib/api-key-last-used";
 import { reportHandledError } from "@/lib/crash-report";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -143,15 +144,14 @@ async function handlePost(request: NextRequest) {
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
 
-  // "Key last used" only needs minute accuracy; writing it on every span costs a Convex call each time.
-  if (!project.apiKeyLastUsedAt || now - project.apiKeyLastUsedAt >= 60_000) {
-    await convex.mutation(api.projects.markApiKeyUsed, {
-      projectId: projectDocId,
-      apiKeyHash,
-      lastUsedAt: now,
-    });
-    project.apiKeyLastUsedAt = now;
-  }
+  // "Key last used" is rewritten at most once per interval; the write also confirms the key is still active.
+  const keyUse = await recordKeyUse(
+    project,
+    now,
+    () => convex.mutation(api.projects.markApiKeyUsed, { projectId: projectDocId, apiKeyHash, lastUsedAt: now }),
+    () => apiKeyProjectCache.delete(apiKeyHash),
+  );
+  if (keyUse === "revoked") return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
 
   const spanEvent: SpanEvent = {
         spanId: payload.spanId,
@@ -206,6 +206,7 @@ async function handlePost(request: NextRequest) {
           sessionId: payload.sessionId,
           environment: payload.environment,
           release: payload.release,
+          latencyMs: payload.latencyMs,
         });
         await convex.mutation(api.analyticsCache.upsertRunSpanCache, {
           projectId: projectDocId,

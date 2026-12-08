@@ -2,7 +2,6 @@
 
 Checks the API key, region and network, then sends one test trace.
 """
-import argparse
 import json
 import os
 import re
@@ -12,6 +11,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
+from ._cli import Parser
 from .version import __version__
 
 REGION_HOSTS = {
@@ -42,6 +42,7 @@ def _key_region(api_key: str) -> Optional[str]:
 
 def _request(method: str, url: str, timeout: float, headers: Optional[Dict[str, str]] = None, body: Optional[Dict[str, Any]] = None) -> int:
     """Returns the HTTP status; raises on network trouble. Uses httpx or requests, whichever the SDK already needs."""
+    response: Any
     try:
         import httpx
         response = httpx.request(method, url, headers=headers, json=body, timeout=timeout, follow_redirects=False)
@@ -54,6 +55,7 @@ def _request(method: str, url: str, timeout: float, headers: Optional[Dict[str, 
 def _get_json(url: str, timeout: float, headers: Optional[Dict[str, str]] = None) -> Optional[Dict[str, Any]]:
     """Returns the JSON body of a successful GET, or None for any other answer or error."""
     try:
+        response: Any
         try:
             import httpx
             response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=False)
@@ -191,7 +193,7 @@ def format_report(result: Dict[str, Any]) -> str:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="uncoil-doctor", description="Checks your API key, region and network, then sends one test trace.")
+    parser = Parser(argv=argv, prog="uncoil-doctor", description="Checks your API key, region and network, then sends one test trace.")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: UNCOIL_REGION, else from the key)")
     parser.add_argument("--host", help="Custom host (default: UNCOIL_HOST)")
@@ -199,6 +201,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--json", action="store_true", help="Print the result as JSON")
     args = parser.parse_args(argv)
     result = run_doctor(api_key=args.key, region=args.region, host=args.host, send=not args.no_send)
+    if args.json and not result["ok"]:
+        result["error"] = {"code": "doctor_failed", "message": next((c["message"] for c in result["checks"] if c["status"] == "fail"), "Check failed.")}
     print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else format_report(result))
     return 0 if result["ok"] else 1
 

@@ -5,6 +5,7 @@ import { usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { parsePageIndexParam, startedAtAfterForDays } from "@/lib/runs-url-params";
+import { runsSortTracingHref } from "@/lib/tracing-href";
 import {
   Table,
   TableBody,
@@ -27,7 +28,7 @@ import type { SavedRunView } from "./dashboard-contracts";
 import { FilterBuilder, type FilterCondition, type FilterColumnDef } from "./filter-builder";
 import { ColumnVisibilityMenu, useColumnVisibility, type ColumnVisibilityDef } from "./column-visibility-menu";
 import { EmptyState } from "./empty/empty-state";
-import { downloadFile, runsToCsv, parseRunStatusFilter } from"./tracing/format";
+import { downloadFile, runsToCsv, parseRunStatusFilter, hasRunsNarrowingFilter, runsPageTotalLabel, type RunStatusFilter } from "./tracing/format";
 import { SampleRuns } from "./empty/samples";
 
 const RUNS_TABLE_COLUMNS: ColumnVisibilityDef[] = [
@@ -188,9 +189,19 @@ export function RunsTable({ projectId }: RunsTableProps) {
       : "skip",
     { initialNumItems: pageSize },
   );
+  const narrowingFilters = {
+    q: search,
+    days,
+    model: modelFilter,
+    session: sessionFilter,
+    environment: environmentFilter,
+    release: releaseFilter,
+    minCost,
+    minSpans,
+  };
   const runCounts = useQuery(
     api.agentRuns.getRunCountsByProject,
-    projectId ? { projectId: projectId as Id<"projects"> } : "skip",
+    projectId && !hasRunsNarrowingFilter(narrowingFilters) ? { projectId: projectId as Id<"projects"> } : "skip",
   );
   const exactRun = useQuery(
     api.agentRuns.getByRunIdForViewer,
@@ -322,12 +333,13 @@ export function RunsTable({ projectId }: RunsTableProps) {
   const hasLoadedNextPage = sortedRuns.length > (currentPageIndex + 1) * pageSize;
   const canLoadNextPage = runsPage.status === "CanLoadMore";
   const canGoNext = hasLoadedNextPage || canLoadNextPage;
-  const totalRunsForStatus =
-    runCounts?.[statusFilter as keyof Omit<typeof runCounts, "capped">] ?? null;
-  const totalPages =
-    typeof totalRunsForStatus === "number"
-      ? Math.max(1, Math.ceil(totalRunsForStatus / pageSize))
-      : null;
+  const allRunsSortHref = runsSortTracingHref(projectId, sort, days);
+  const pageTotalLabel = runsPageTotalLabel({
+    counts: runCounts,
+    status: statusFilter as RunStatusFilter,
+    pageSize,
+    filters: narrowingFilters,
+  });
 
   function handleNextPage() {
     if (hasLoadedNextPage) {
@@ -418,6 +430,14 @@ export function RunsTable({ projectId }: RunsTableProps) {
           >
             Save view
           </button>
+          {allRunsSortHref && canLoadNextPage ? (
+            <span className="font-mono text-[10px] text-black/55">
+              Sorted within the {runsPage.results.length} loaded runs.{" "}
+              <Link href={allRunsSortHref} className="text-black underline underline-offset-2 hover:no-underline">
+                Sort all runs in Tracing
+              </Link>
+            </span>
+          ) : null}
         </div>
         <div className="relative w-full md:w-64">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-black/55" />
@@ -505,7 +525,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
           </button>
           <span className="min-w-32 text-center font-mono text-[10px] uppercase tracking-widest text-black/55">
             Page {currentPageIndex + 1}
-            {totalPages ? ` of ${totalPages}${runCounts?.capped ? "+" : ""}` : ""}
+            {pageTotalLabel}
           </span>
           <button
             type="button"

@@ -1,12 +1,14 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { paginationOptsValidator } from "convex/server";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
+import { MAX_RUNS_SCANNED } from "./budgets";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
+import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
 
 const runStatusValidator = v.union(
   v.literal("running"),
@@ -28,10 +30,39 @@ function canAccessProject(
   return typeof project.clerkUserId === "string" && project.clerkUserId === identity.subject;
 }
 
-/** Tells any "a run fails" automation. Scheduled, so ingestion never waits on someone else's server. */
-async function announceFailure(ctx: MutationCtx, projectId: Id<"projects">, runId: string, environment?: string) {
-  await ctx.scheduler.runAfter(0, internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "A run failed", message: `Run ${runId} ended in an error${environment ? ` in ${environment}` : ""}.`, data: { runId, environment } });
+/**
+ * How long a failed run waits before "a run fails" automations hear about it. A retry in the same run
+ * often succeeds within seconds, so the run is checked again after this delay and only announced if it
+ * is still failed.
+ */
+export const FAILURE_ANNOUNCE_DELAY_MS = 90_000;
+
+/**
+ * Schedules the failure check, so ingestion never waits on someone else's server. Returns the check's
+ * number, which the caller stores on the run as `failureCheck`.
+ *
+ * Re-fail rule: every time a run turns failed it gets a new check, so a run that recovered and later
+ * fails again is announced again, once. Only the newest check may announce, so a fail, recover, fail
+ * inside the grace period sends one announcement for the final failure, not one per failure.
+ */
+async function scheduleFailureCheck(ctx: MutationCtx, runDocId: Id<"agentRuns">, previousCheck: number | undefined) {
+  const check = (previousCheck ?? 0) + 1;
+  await ctx.scheduler.runAfter(FAILURE_ANNOUNCE_DELAY_MS, internal.agentRuns.announceFailureIfStillFailed, { runDocId, check });
+  return check;
 }
+
+/** Tells any "a run fails" automation, unless a retry has completed the run or a newer check replaced this one. */
+export const announceFailureIfStillFailed = internalMutation({
+  args: { runDocId: v.id("agentRuns"), check: v.optional(v.number()) },
+  handler: async (ctx, { runDocId, check }) => {
+    const run = await ctx.db.get(runDocId);
+    if (!run || run.status !== "failed") return false;
+    if (check !== undefined && run.failureCheck !== check) return false;
+    const { projectId, runId, environment } = run;
+    await ctx.scheduler.runAfter(0, internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "A run failed", message: `Run ${runId} ended in an error${environment ? ` in ${environment}` : ""}.`, data: { runId, environment } });
+    return true;
+  },
+});
 
 async function upsertRunSummary(
   ctx: MutationCtx,
@@ -46,13 +77,18 @@ async function upsertRunSummary(
     environment?: string;
     release?: string;
     spanId?: string;
+    latencyMs?: number;
   },
 ) {
   const sessionId = args.sessionId?.trim() || undefined;
   const isFailed = args.spanType === "error";
   const isCompleted = args.spanType === "run_end";
   const status = isFailed ? "failed" : isCompleted ? "completed" : "running";
-  const finishedAt = isFailed || isCompleted ? args.createdAt : undefined;
+  // createdAt is when a step started, so a terminal span ends after its latency. The root that closes a
+  // run starts first and ends last, so comparing end times lets it outrank the errors recorded inside it.
+  const latencyMs = Number.isFinite(args.latencyMs) && (args.latencyMs ?? 0) > 0 ? args.latencyMs! : 0;
+  const endsAt = latencyMs ? new Date(Date.parse(args.createdAt) + latencyMs).toISOString() : args.createdAt;
+  const finishedAt = isFailed || isCompleted ? endsAt : undefined;
 
   const existing = await ctx.db
     .query("agentRuns")
@@ -85,28 +121,42 @@ async function upsertRunSummary(
       environment: args.environment,
       release: args.release,
       recentSpanIds,
+      errorCount: isFailed ? 1 : undefined,
     });
-    if (status === "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment);
+    if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
     return { id, created: true };
   }
 
+  // A run's status follows its latest terminal span by time, so a retry that succeeds after an
+  // error completes the run, and spans that arrive out of order cannot undo a later outcome.
+  // Runs stored before errorCount existed count their earlier failure as one error.
+  const priorErrors = existing.errorCount ?? (existing.status === "failed" ? 1 : 0);
+  const errorCount = isFailed ? priorErrors + 1 : existing.errorCount;
+  const isLaterTerminal =
+    finishedAt !== undefined && (existing.finishedAt === undefined || finishedAt > existing.finishedAt);
   const nextStatus =
-    existing.status === "failed" ||
-    existing.status === "completed" ||
     existing.status === "cancelled"
       ? existing.status
-      : status;
+      : existing.status === "running" || isLaterTerminal
+        ? status
+        : existing.status;
 
   // Spans can be stored out of order, so the run's time range only ever widens.
   const isLater = args.createdAt >= (existing.lastSpanAt ?? "");
-  if (nextStatus === "failed" && existing.status !== "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment ?? existing.environment);
+  // Each time the run turns failed it gets a new failure check; the check stays quiet if a retry recovers the run first.
+  const failureCheck =
+    nextStatus === "failed" && existing.status !== "failed"
+      ? await scheduleFailureCheck(ctx, existing._id, existing.failureCheck)
+      : existing.failureCheck;
   await ctx.db.patch(existing._id, {
     status: nextStatus,
     spanCount: existing.spanCount + 1,
     totalCostUsd: existing.totalCostUsd + args.costUsd,
     startedAt: args.createdAt < existing.startedAt ? args.createdAt : existing.startedAt,
     lastSpanAt: isLater ? args.createdAt : existing.lastSpanAt,
-    finishedAt: finishedAt ?? existing.finishedAt,
+    finishedAt: isLaterTerminal ? finishedAt : existing.finishedAt,
+    errorCount,
+    failureCheck,
     primaryModel: existing.primaryModel ?? args.modelId ?? undefined,
     sessionId: existing.sessionId || sessionId,
     environment: existing.environment ?? args.environment,
@@ -130,6 +180,7 @@ export const upsertRunFromSpan = mutation({
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
     spanId: v.optional(v.string()),
+    latencyMs: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     return await upsertRunSummary(ctx, args);
@@ -222,6 +273,35 @@ export const getRecentRunsByProject = query({
   },
 });
 
+/** Per-day run and failure counts plus p95 duration over the overview's whole date range. */
+export const getRunTrendByProject = query({
+  args: { projectId: v.id("projects"), days: v.number(), limit: v.optional(v.number()) },
+  handler: async (ctx, { projectId, days, limit }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return null;
+
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) return null;
+
+    const range = Math.min(Math.max(Math.floor(days) || 1, 1), 90);
+    const cap = Math.min(Math.max(Math.floor(limit ?? RUN_TREND_LIMIT), 1), RUN_TREND_LIMIT);
+    const now = new Date();
+    const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - (range - 1) * 86_400_000).toISOString();
+    const runs = await ctx.db
+      .query("agentRuns")
+      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gte("createdAt", since))
+      .order("desc")
+      .take(cap + 1);
+    const counted = runs.slice(0, cap);
+
+    return {
+      days: bucketRunsByDay(range, counted, now),
+      p95DurationMs: p95DurationMs(counted),
+      capped: runs.length > cap,
+    };
+  },
+});
+
 export const getRunsPageByProject = query({
   args: {
     projectId: v.id("projects"),
@@ -287,13 +367,17 @@ export const getRunsPageByProject = query({
         .paginate(paginationOpts));
     }
 
-    return withinWindow(await ctx.db
-      .query("agentRuns")
-      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId))
+    // Pick the narrowest index for the equality filters so the page does not scan every run in the project.
+    const base = ctx.db.query("agentRuns");
+    const indexed = sessionId
+      ? base.withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId))
+      : environment
+        ? base.withIndex("by_projectId_environment_createdAt", (q) => q.eq("projectId", projectId).eq("environment", environment))
+        : base.withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId));
+    return withinWindow(await indexed
       .filter((q) => q.and(
         ...(primaryModel ? [q.eq(q.field("primaryModel"), primaryModel)] : []),
-        ...(sessionId ? [q.eq(q.field("sessionId"), sessionId)] : []),
-        ...(environment ? [q.eq(q.field("environment"), environment)] : []),
+        ...(sessionId && environment ? [q.eq(q.field("environment"), environment)] : []),
         ...(release ? [q.eq(q.field("release"), release)] : []),
         ...(startedAtAfter ? [q.gte(q.field("startedAt"), startedAtAfter)] : []),
         ...(minCostUsd !== undefined ? [q.gte(q.field("totalCostUsd"), minCostUsd)] : []),
@@ -360,6 +444,13 @@ export const getRunCountsByProject = query({
         completed.length > MAX_COUNTABLE_RUNS ||
         failed.length > MAX_COUNTABLE_RUNS ||
         cancelled.length > MAX_COUNTABLE_RUNS,
+      cappedByStatus: {
+        all: all.length > MAX_COUNTABLE_RUNS,
+        running: running.length > MAX_COUNTABLE_RUNS,
+        completed: completed.length > MAX_COUNTABLE_RUNS,
+        failed: failed.length > MAX_COUNTABLE_RUNS,
+        cancelled: cancelled.length > MAX_COUNTABLE_RUNS,
+      },
     };
   },
 });
@@ -486,7 +577,8 @@ export const listByProject = query({
   },
 });
 
-export const getByRunId = query({
+/** Unchecked lookup for the beta smoke script (run through the Convex CLI). Dashboards use `getByRunIdForViewer`. */
+export const getByRunId = internalQuery({
   args: { runId: v.string(), projectId: v.id("projects") },
   handler: async (ctx, { runId, projectId }) => {
     return await ctx.db
@@ -515,3 +607,69 @@ export const getByRunIdForViewer = query({
       .unique();
   },
 });
+
+/** Longest window one end-user cost report covers: a full quarter. */
+export const MAX_END_USER_RANGE_DAYS = 92;
+
+/**
+ * Cost per end user for runs created in [from, to), so builders can bill their own users.
+ * A run belongs to the end user of its session; runs without one are summed under `null`.
+ * At most `scanLimit` runs are read; `truncated` says the totals are a lower bound.
+ */
+export const endUserCosts = internalQuery({
+  args: { projectId: v.id("projects"), from: v.string(), to: v.string(), scanLimit: v.optional(v.number()) },
+  handler: (ctx, { projectId, from, to, scanLimit }) => sumEndUserCosts(ctx, projectId, from, to, scanLimit),
+});
+
+/**
+ * The same report for the project an active API key belongs to. Runs older than the project keeps
+ * (plan or own retention window) are left out, so the report matches what the dashboard shows.
+ */
+export const endUserCostsByApiKey = query({
+  args: { apiKeyHash: v.string(), from: v.string(), to: v.string() },
+  handler: async (ctx, { apiKeyHash, from, to }) => {
+    const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
+    if (!project || project.apiKeyStatus !== "active") return null;
+    const days = effectiveRetentionDays(project.planTier, project.retentionDays);
+    const fromMs = Date.parse(from);
+    const keptFromMs = days === null ? fromMs : Math.max(fromMs, Date.now() - days * 24 * 60 * 60_000);
+    if (keptFromMs >= Date.parse(to)) return { users: [], truncated: false };
+    return await sumEndUserCosts(ctx, project._id, new Date(keptFromMs).toISOString(), to);
+  },
+});
+
+async function sumEndUserCosts(ctx: QueryCtx, projectId: Id<"projects">, from: string, to: string, scanLimit?: number) {
+  const fromMs = Date.parse(from);
+  const toMs = Date.parse(to);
+  if (Number.isNaN(fromMs) || Number.isNaN(toMs) || toMs <= fromMs) throw new Error("from must be a date before to");
+  if (toMs - fromMs > MAX_END_USER_RANGE_DAYS * 24 * 60 * 60_000) throw new Error(`The range can be at most ${MAX_END_USER_RANGE_DAYS} days`);
+  const limit = Math.min(scanLimit ?? MAX_RUNS_SCANNED, MAX_RUNS_SCANNED);
+  const fromIso = new Date(fromMs).toISOString();
+  const toIso = new Date(toMs).toISOString();
+  const runs = await ctx.db.query("agentRuns")
+    .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gte("createdAt", fromIso).lt("createdAt", toIso))
+    .take(limit + 1);
+  const truncated = runs.length > limit;
+
+  const endUserBySession = new Map<string, string | null>();
+  const totals = new Map<string | null, { endUserId: string | null; costUsd: number; runs: number; failedRuns: number }>();
+  for (const run of runs.slice(0, limit)) {
+    let endUserId: string | null = null;
+    if (run.sessionId) {
+      if (!endUserBySession.has(run.sessionId)) {
+        const session = await ctx.db.query("sessions")
+          .withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", run.sessionId!))
+          .first();
+        endUserBySession.set(run.sessionId, session?.endUserId ?? null);
+      }
+      endUserId = endUserBySession.get(run.sessionId) ?? null;
+    }
+    const row = totals.get(endUserId) ?? { endUserId, costUsd: 0, runs: 0, failedRuns: 0 };
+    row.costUsd += run.totalCostUsd;
+    row.runs += 1;
+    if (run.status === "failed") row.failedRuns += 1;
+    totals.set(endUserId, row);
+  }
+  const users = [...totals.values()].sort((a, b) => b.costUsd - a.costUsd);
+  return { users, truncated };
+}

@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
   quota: { allowed: true, remaining: 5, retryAfterSeconds: 42 },
   afterResponse: [] as Array<() => unknown>,
   noEvaluators: new Map<string, true>(),
+  markUsed: vi.fn(),
 }));
 
 // Outside a Next.js request there is no response to run after, so queue the work and run it by hand.
@@ -15,7 +16,7 @@ vi.mock("next/server", async (importOriginal) => ({
 
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
 vi.mock("@/lib/convex", () => ({
-  getConvexClient: () => ({ query: vi.fn(async () => false), mutation: vi.fn() }),
+  getConvexClient: () => ({ query: vi.fn(async () => false), mutation: state.markUsed }),
 }));
 vi.mock("@/lib/inngest", () => ({ inngest: { send: vi.fn() } }));
 import { inngest } from "@/lib/inngest";
@@ -130,6 +131,23 @@ describe("POST /api/ingest rejections", () => {
     expect(Number(res.headers.get("X-RateLimit-Limit"))).toBeGreaterThan(57);
     expect(res.headers.get("X-RateLimit-Remaining")).toBe("57");
     expect(res.headers.get("X-RateLimit-Reset")).toBe("33");
+  });
+
+  it("rejects with 401 when the last-used write reports the key is revoked", async () => {
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: 0 };
+    state.markUsed.mockRejectedValueOnce(new Error("Invalid API key"));
+    const res = await call(JSON.stringify(span));
+    expect(res.status).toBe(401);
+    expect(inngest.send).not.toHaveBeenCalled();
+  });
+
+  it("still accepts the span when the last-used write fails for another reason", async () => {
+    state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: 0 };
+    state.markUsed.mockRejectedValueOnce(new Error("Convex unavailable"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await call(JSON.stringify(span));
+    expect(res.status).toBe(202);
+    warn.mockRestore();
   });
 
   it("202 answers without waiting for the background queue", async () => {

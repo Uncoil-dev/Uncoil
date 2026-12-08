@@ -101,3 +101,10 @@ test("getProjectLlm swallows decrypt failures, including non-Error throws", asyn
   assert.equal(result, null);
   assert.equal(warnings[0][1], "bad-cipher");
 });
+
+test("getProjectLlm refuses stored addresses that are not public https, without decrypting", async () => {
+  for (const baseUrl of ["http://llm.example.test/v1", "https://169.254.169.254/latest", "https://localhost/v1", "https://10.0.0.5/v1", "https://db.internal/v1", "not a url"]) {
+    assert.equal(await getProjectLlm(fakeClient(async () => ({ ...secret, baseUrl })), "p1"), null, baseUrl);
+  }
+  assert.equal(g.__decrypts.length, 0);
+});

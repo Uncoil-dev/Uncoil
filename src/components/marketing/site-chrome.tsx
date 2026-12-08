@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 import { SiteFooter } from "@/components/marketing/chrome/site-footer";
+import { MainLandmark, SkipLink } from "@/components/marketing/chrome/main-landmark";
 import { LandingNav } from "@/components/marketing/landing/landing-nav";
 import { DocAlign } from "@/components/marketing/home/doc-align";
 import { isAuthRoute } from "@/lib/auth-routes";
@@ -25,8 +26,9 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   if (usesOverlayNav(pathname)) {
     return (
       <>
+        <SkipLink />
         <LandingNav />
-        {children}
+        <MainLandmark>{children}</MainLandmark>
         <SiteFooter />
         <DocAlign />
         <SiteAssistant />
@@ -36,9 +38,10 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
 
   return (
     <>
+      <SkipLink />
       <LandingNav solidAlways />
       <div className="h-16 bg-[#090909]" aria-hidden="true" />
-      {children}
+      <MainLandmark>{children}</MainLandmark>
       <SiteFooter />
       <DocAlign />
       <SiteAssistant />

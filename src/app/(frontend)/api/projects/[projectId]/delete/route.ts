@@ -4,6 +4,8 @@ import type { Id } from "convex/_generated/dataModel";
 import { isAuthenticated } from "@/lib/auth-server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { deleteProjectAnalytics } from "@/lib/tinybird";
+import { getStripe } from "@/lib/stripe";
+import { cancelProjectSubscription } from "@/lib/cancel-project-subscription";
 
 /** Permanently deletes a project and all of its data. Needs the exact project name and the word DELETE. */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
@@ -33,11 +35,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     console.error("Project analytics deletion failed:", error);
     return NextResponse.json({ error: "Trace storage could not be cleared, so nothing was deleted. Try again in a moment." }, { status: 503 });
   }
+  // Read the subscription id before the project row disappears.
+  const billing = await convex.query(api.projects.getProjectForAdmin, { projectId: id }).catch(() => null);
   try {
     await convex.mutation(api.projects.deleteProject, { projectId: id, confirmationName: body.confirmationName, confirmationWord: body.confirmationWord });
   } catch (error) {
     console.error("Project deletion failed:", error);
     return NextResponse.json({ error: "The project could not be deleted. Try again." }, { status: 500 });
+  }
+  // Stop renewal once the project is gone; a Stripe failure is logged and does not undo the deletion.
+  if (billing?.stripeSubscriptionId) {
+    await cancelProjectSubscription(process.env.STRIPE_SECRET_KEY ? getStripe() : null, billing.stripeSubscriptionId, projectId);
   }
   return NextResponse.json({ ok: true });
 }

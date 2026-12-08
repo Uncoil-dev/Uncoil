@@ -45,6 +45,7 @@ export const openApiV1 = {
           { name: "minCostUsd", in: "query", schema: { type: "number", minimum: 0 } },
           { name: "minDurationMs", in: "query", schema: { type: "number", minimum: 0 } },
           { name: "model", in: "query", schema: { type: "string" } },
+          { name: "release", in: "query", description: "Only runs tagged with this release.", schema: { type: "string", maxLength: 200 } },
           { name: "cursor", in: "query", description: "The next_cursor value from the previous page.", schema: { type: "string" } },
         ],
         responses: {
@@ -54,6 +55,33 @@ export const openApiV1 = {
           },
           "400": { $ref: "#/components/responses/Error" },
           "401": { $ref: "#/components/responses/Error" },
+          "503": { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/users/costs": {
+      get: {
+        operationId: "listEndUserCosts",
+        summary: "Cost per end user for a date range",
+        description: "Sums cost, runs and failed runs per end user (the user on the run's session; null when none) for whole UTC days. Runs older than the project keeps are not counted. truncated means the totals are a lower bound.",
+        parameters: [
+          { name: "from", in: "query", description: "First day, YYYY-MM-DD. Default: first day of last calendar month.", schema: { type: "string", format: "date" } },
+          { name: "to", in: "query", description: "Last day, YYYY-MM-DD, at most 92 days after from. Default: last day of last calendar month.", schema: { type: "string", format: "date" } },
+          { name: "format", in: "query", description: "csv returns text/csv with a header row.", schema: { type: "string", enum: ["json", "csv"], default: "json" } },
+        ],
+        responses: {
+          "200": {
+            description: "Cost per end user, most expensive first.",
+            content: {
+              "application/json": {
+                schema: { type: "object", properties: { from: { type: "string" }, to: { type: "string" }, truncated: { type: "boolean" }, users: { type: "array", items: { type: "object", properties: { endUserId: { type: ["string", "null"] }, costUsd: { type: "number" }, runs: { type: "integer" }, failedRuns: { type: "integer" } }, required: ["endUserId", "costUsd", "runs", "failedRuns"] } } }, required: ["from", "to", "truncated", "users"] },
+                example: { from: "2026-11-01", to: "2026-11-30", truncated: false, users: [{ endUserId: "user_42", costUsd: 1.84, runs: 120, failedRuns: 3 }] },
+              },
+              "text/csv": { schema: { type: "string" }, example: "endUserId,costUsd,runs,failedRuns\nuser_42,1.84,120,3\n" },
+            },
+          },
+          "401": { $ref: "#/components/responses/Error" },
+          "422": { $ref: "#/components/responses/Error" },
           "503": { $ref: "#/components/responses/Error" },
         },
       },
@@ -106,6 +134,22 @@ export const openApiV1 = {
             content: { "application/json": { schema: { type: "object", properties: { runId: { type: "string" }, total: { type: "integer" }, spans: { type: "array", items: { type: "object" } } }, required: ["runId", "total", "spans"] }, example: { runId: "run_01example", total: 1, spans: [{ spanId: "span_01example", name: "search_orders" }] } } },
           },
           "400": { $ref: "#/components/responses/Error" },
+          "401": { $ref: "#/components/responses/Error" },
+          "404": { $ref: "#/components/responses/Error" },
+          "503": { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/runs/{runId}/cost": {
+      get: {
+        operationId: "getRunCost",
+        summary: "One run's cost breakdown: per-step shares, wasted repeated calls and input-token growth",
+        parameters: [{ name: "runId", in: "path", required: true, schema: { type: "string" } }],
+        responses: {
+          "200": {
+            description: "The run's cost breakdown.",
+            content: { "application/json": { schema: { type: "object", properties: { runId: { type: "string" }, totalUsd: { type: "number" }, wastedUsd: { type: "number" }, wastedShare: { type: "number" }, steps: { type: "array", items: { type: "object" } }, mostExpensive: { type: ["object", "null"] }, contextGrowth: { type: "array", items: { type: "object" } } }, required: ["runId", "totalUsd", "steps"] }, example: { runId: "run_01example", totalUsd: 0.04, steps: [{ spanId: "span_01example", name: "search_orders", costUsd: 0.03, share: 0.75, repeated: false }, { spanId: "span_02example", name: "search_orders", costUsd: 0.01, share: 0.25, repeated: true }], wastedUsd: 0.01, wastedShare: 0.25, mostExpensive: { spanId: "span_01example", name: "search_orders", costUsd: 0.03, share: 0.75, repeated: false }, contextGrowth: [] } } },
+          },
           "401": { $ref: "#/components/responses/Error" },
           "404": { $ref: "#/components/responses/Error" },
           "503": { $ref: "#/components/responses/Error" },

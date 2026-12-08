@@ -5,6 +5,7 @@ import { usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { parsePageIndexParam, startedAtAfterForDays } from "@/lib/runs-url-params";
+import { runsSortTracingHref } from "@/lib/tracing-href";
 import {
   Table,
   TableBody,
@@ -333,6 +334,7 @@ export function RunsTable({ projectId }: RunsTableProps) {
   const hasLoadedNextPage = sortedRuns.length > (currentPageIndex + 1) * pageSize;
   const canLoadNextPage = runsPage.status === "CanLoadMore";
   const canGoNext = hasLoadedNextPage || canLoadNextPage;
+  const allRunsSortHref = runsSortTracingHref(projectId, sort, days);
   const pageTotalLabel = runsPageTotalLabel({
     counts: runCounts,
     status: statusFilter as RunStatusFilter,
@@ -429,6 +431,14 @@ export function RunsTable({ projectId }: RunsTableProps) {
           >
             Save view
           </button>
+          {allRunsSortHref && canLoadNextPage ? (
+            <span className="font-mono text-[10px] text-black/55">
+              Sorted within the {runsPage.results.length} loaded runs.{" "}
+              <Link href={allRunsSortHref} className="text-black underline underline-offset-2 hover:no-underline">
+                Sort all runs in Tracing
+              </Link>
+            </span>
+          ) : null}
         </div>
         <div className="relative w-full md:w-64">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-black/55" />

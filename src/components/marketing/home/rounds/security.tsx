@@ -80,12 +80,12 @@ export function Security() {
   }, [calm]);
 
   return (
-    <section className="px-5 pb-36 pt-12 md:px-10 md:pb-44 md:pt-16" aria-labelledby="security-title">
-      <div className="relative mx-auto flow-root w-full max-w-[1360px] bg-[#090909] px-6 pt-10 text-[#eceae3] md:px-16 md:pt-14">
+    <section className="px-5 pb-32 pt-10 md:px-10 md:pb-40 md:pt-12" aria-labelledby="security-title">
+      <div className="relative mx-auto flow-root w-full max-w-[1360px] bg-[#090909] px-6 pt-8 text-[#eceae3] md:px-14 md:pt-10">
         <span aria-hidden="true" className="absolute inset-0" style={MESH} />
         <Corners />
         <div className="relative grid items-end gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-          <h2 id="security-title" className="font-pixel text-[clamp(3rem,6.4vw,6.5rem)] leading-[0.88] tracking-[-0.06em] text-balance">
+          <h2 id="security-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.06em] text-balance">
             Secure by default.
             <span className="block text-[#eceae3]/40">Open to check.</span>
           </h2>
@@ -105,13 +105,13 @@ export function Security() {
           </div>
         </div>
 
-        <ul className="relative mt-10 grid gap-x-16 gap-y-9 border-t border-[#eceae3]/15 pt-8 md:mt-12 md:grid-cols-2">
+        <ul className="relative mt-8 grid gap-x-10 gap-y-6 border-t border-[#eceae3]/15 pt-6 md:grid-cols-2 lg:grid-cols-3">
           {FACTS.map((f) => (
             <li key={f.title} className="grid grid-cols-[1.75rem_1fr] gap-x-4">
               <Icon icon={f.icon} />
               <span>
-                <span className="block text-xl font-medium">{f.title}</span>
-                <span className="mt-1 block text-[#eceae3]/65">{f.text}</span>
+                <span className="block text-lg font-medium">{f.title}</span>
+                <span className="mt-1 block text-[15px] leading-6 text-[#eceae3]/65">{f.text}</span>
               </span>
             </li>
           ))}
@@ -122,13 +122,13 @@ export function Security() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: "-80px" }}
           transition={{ duration: 0.7, ease: EASE }}
-          className="relative -mb-24 mt-10 grid bg-[#eceae3] text-[#090909] shadow-[10px_10px_0_0_#f4d44d] md:-mb-28 md:mt-12 md:grid-cols-2"
+          className="relative -mb-24 mt-8 grid bg-[#eceae3] text-[#090909] shadow-[10px_10px_0_0_#f4d44d] md:-mb-28 md:mt-10 md:grid-cols-2"
         >
-          <div className="p-6 md:p-8">
+          <div className="p-5 md:p-6">
             <p className="text-[15px] font-medium">What your agent sent</p>
             <pre className="mt-4 whitespace-pre-wrap font-mono text-[13px] leading-7 text-black/75">{SENT.join("\n")}</pre>
           </div>
-          <div className="bg-[#14161a] p-6 text-[#eceae3] md:p-8">
+          <div className="bg-[#14161a] p-5 text-[#eceae3] md:p-6">
             <p className="flex items-center justify-between text-[15px] font-medium">
               What Uncoil stores
               <span className="text-[13px] font-normal text-[#eceae3]/55" aria-hidden="true">

@@ -61,7 +61,7 @@ export function Closing() {
     }, 700);
     // Now and then one cell low in the field is marked yellow for a moment: the cause.
     const m = setInterval(() => {
-      const r = ROWS - 1 - Math.floor(Math.random() * 3);
+      const r = ROWS - 2 - Math.floor(Math.random() * 3);
       const c = 4 + Math.floor(Math.random() * (COLS - 8));
       setCause(r * COLS + c);
       setTimeout(() => setCause(-1), 1800);
@@ -91,13 +91,13 @@ export function Closing() {
         </div>
       </div>
 
-      {/* The dissolving field. Decorative: the words above say it. Faded at the top and sides so
-          it rises out of the dark rather than sitting in a box. */}
+      {/* The dissolving field. Decorative: the words above say it. Faded at every edge so it rises
+          out of the dark and sinks into the footer rather than sitting in a box. */}
       <div
         aria-hidden="true"
         className="relative mx-auto -mt-6 w-full max-w-[1280px] md:-mt-10"
         style={{
-          maskImage: "linear-gradient(180deg, transparent 0%, black 45%), linear-gradient(90deg, transparent 0%, black 18%, black 82%, transparent 100%)",
+          maskImage: "linear-gradient(180deg, transparent 0%, black 45%, black 72%, transparent 100%), linear-gradient(90deg, transparent 0%, black 18%, black 82%, transparent 100%)",
           maskComposite: "intersect",
           WebkitMaskComposite: "source-in",
         }}

@@ -18,6 +18,8 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
   const isCloudDirectory = pathname.startsWith("/cloud");
   const isCheckout = pathname.startsWith("/pricing/checkout") || pathname.startsWith("/health-report/r/");
   const isAuth = isAuthRoute(pathname);
+  // The homepage ends on its own call to start, so its footer leaves that out.
+  const footerCta = pathname !== "/";
 
   if (isDashboard || isPlayground || isOnboarding || isCheckout || isAuth || isCloudDirectory) return <>{children}</>;
 
@@ -26,7 +28,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
       <>
         <LandingNav />
         {children}
-        <SiteFooter />
+        <SiteFooter cta={footerCta} />
         <SiteAssistant />
       </>
     );
@@ -37,7 +39,7 @@ export function SiteChrome({ children }: { children: React.ReactNode }) {
       <LandingNav solidAlways />
       <div className="h-16 bg-[#090909]" aria-hidden="true" />
       {children}
-      <SiteFooter />
+      <SiteFooter cta={footerCta} />
       <SiteAssistant />
     </>
   );

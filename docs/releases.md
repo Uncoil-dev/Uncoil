@@ -86,6 +86,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - Links to the pricing page shared in chat apps and social posts now show the page's own title and description instead of an older summary.
 
 ### SDK changes
+- TypeScript SDK: `uncoil users costs` prints cost, runs and failed runs per end user for a month (`--month 2026-11`) or date range (`--from`, `--to`), with a total line. `--csv` prints the CSV file and `--json` the JSON. Defaults to last calendar month.
 - TypeScript SDK: setting `UNCOIL_CAPTURE_CONTENT=false` (or `captureContent: false` on the client) keeps prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text out of everything the SDK sends. Names, timings, tokens, cost, status and error type are still recorded. Metadata you attach yourself is still sent.
 - Python SDK: setting `UNCOIL_CAPTURE_CONTENT=false` (or `capture_content=False` on the client) keeps prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text out of everything the SDK sends. Names, timings, tokens, cost, status and error type are still recorded. Metadata you attach yourself is still sent.
 - Python SDK: `uncoil tail` prints the runs from the last hour, then each new run as it arrives, with the first error under a failed run. It accepts `--key`, `--region`, `--host` and `--json`.

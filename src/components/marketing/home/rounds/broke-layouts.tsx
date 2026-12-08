@@ -563,6 +563,181 @@ function Sheet() {
   );
 }
 
+/** 10. Running order: the picked run's six steps as a numbered order read back from the failure to the cause, with the real answer beside it. */
+function RunningOrder() {
+  const c = useCase();
+  const calm = useCalm();
+  // The read-back marker walks up from step 6 to the cause, then rests there.
+  const [at, setAt] = useState(calm ? c.cause : 6);
+  useEffect(() => {
+    if (calm) return;
+    let k = 7;
+    const t = setInterval(() => {
+      k = k > c.cause ? k - 1 : 6;
+      setAt(k);
+    }, 900);
+    return () => clearInterval(t);
+  }, [c.cause, calm]);
+  return (
+    <Section>
+      <div className="mx-auto grid w-full max-w-[1360px] items-start gap-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <ol className="relative border-l-2 border-dashed border-[#090909]/35 pl-0" aria-label="The run, step by step">
+          {c.steps.map((st, i) => {
+            const n = i + 1;
+            const failed = n === 6;
+            const cause = n === c.cause;
+            const lit = n === at;
+            return (
+              <li key={n} className="relative -ml-px flex items-center gap-5 py-3">
+                <span aria-hidden="true" className={`-ml-[17px] grid size-8 shrink-0 place-items-center border-2 font-mono text-[13px] transition-colors duration-300 ${failed ? "border-[#ff4d3d] bg-[#ff4d3d] text-[#090909]" : cause ? "border-[#090909] bg-[#f4d44d] text-[#090909]" : "border-[#090909] bg-[#e7e5dd]"}`}>
+                  {n}
+                </span>
+                <span className={`flex min-w-0 flex-1 items-baseline justify-between gap-4 border-2 px-4 py-3 transition-[border-color,box-shadow,opacity] duration-300 ${lit ? "border-[#090909] bg-[#eceae3] shadow-[5px_5px_0_0_#090909]" : "border-transparent"} ${failed || cause || lit ? "" : "opacity-60"}`}>
+                  <span className="min-w-0">
+                    <span className="block truncate font-mono text-[15px]">{st.name}</span>
+                    <span className="block truncate text-sm text-black/60">{st.note}</span>
+                  </span>
+                  <span className={`shrink-0 font-mono text-[11px] uppercase tracking-[0.14em] ${failed ? "text-[#c22d1f]" : cause ? "text-[#090909]" : "text-black/40"}`}>{failed ? (cause ? "failed · the cause" : "failed here") : cause ? "the cause" : "ok"}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+        <div>
+          <Heading className="text-[clamp(2.8rem,5vw,5.25rem)]" dim="text-black/40" />
+          <p className="mt-6 max-w-[44ch] text-lg leading-8 text-black/75">{SENTENCE}</p>
+          <div className="mt-8">
+            <Caption icon={SAYS}>What Uncoil says on a real failed run</Caption>
+            <Crop box={PART.answer} alt="Ask AI's answer on a real failed run: the first thing to fail was lookup_order with a ValidationError; start there." className="bg-[#0b0d10] shadow-[10px_10px_0_0_#f4d44d]" />
+          </div>
+          <div className="mt-10">
+            <Button on="cream" />
+          </div>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+/** 11. Incident card: the run told like an incident, from the failure back to the cause, with the real answer as the last entry. */
+function Incident() {
+  const c = useCase();
+  const failed = c.steps[5];
+  const cause = c.steps[c.cause - 1];
+  const entries = [
+    { dot: "bg-[#ff4d3d]", tag: "failed", when: "step 6", text: `${failed.name} · ${c.failShort}` },
+    { dot: "bg-[#090909]/40", tag: "read back", when: c.cause < 6 ? `steps 5 to ${c.cause}` : "step 6", text: "Uncoil walks the run back from the error." },
+    { dot: "bg-[#f4d44d] ring-2 ring-[#090909]", tag: "cause found", when: `step ${c.cause}`, text: `${cause.name} · ${c.causeShort}` },
+  ];
+  return (
+    <Section>
+      <div className="mx-auto grid w-full max-w-[1280px] items-center gap-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <div>
+          <Heading className="text-[clamp(2.8rem,5vw,5rem)]" dim="text-black/40" />
+          <p className="mt-6 max-w-[38ch] text-lg leading-8 text-black/75">{SENTENCE}</p>
+          <div className="mt-8"><Button on="cream" /></div>
+        </div>
+        <div className="border-2 border-[#090909] bg-[#eceae3] shadow-[8px_8px_0_0_#090909]">
+          <div className="flex items-start justify-between gap-4 border-b-2 border-[#090909] p-5 md:p-6">
+            <div className="flex items-start gap-3">
+              <Icon icon={FLAG} />
+              <div>
+                <p className="font-medium">{failed.name} failed</p>
+                <p className="font-mono text-[12px] text-black/55">one run · example data</p>
+              </div>
+            </div>
+            <span className="font-mono text-[11px] uppercase tracking-[0.14em]">cause found</span>
+          </div>
+          <ol className="relative p-5 md:p-6">
+            <span aria-hidden="true" className="absolute bottom-8 left-[29px] top-8 w-px bg-[#090909]/25 md:left-[33px]" />
+            {entries.map((e) => (
+              <li key={e.tag} className="relative flex gap-4 pb-5">
+                <span aria-hidden="true" className={`relative mt-1.5 size-2.5 shrink-0 ${e.dot}`} />
+                <div>
+                  <p className="font-mono text-[11px] uppercase tracking-[0.14em]">{e.tag} <span className="text-black/45">· {e.when}</span></p>
+                  <p className="mt-1 text-black/75">{e.text}</p>
+                </div>
+              </li>
+            ))}
+            <li className="relative flex gap-4">
+              <span aria-hidden="true" className="relative mt-1.5 size-2.5 shrink-0 bg-[#090909]" />
+              <div className="min-w-0 flex-1">
+                <p className="font-mono text-[11px] uppercase tracking-[0.14em]">uncoil says <span className="text-black/45">· on a real failed run</span></p>
+                <Crop box={PART.answer} alt="Ask AI's answer on a real failed run: the first thing to fail was lookup_order; start there." className="mt-3 bg-[#0b0d10]" />
+              </div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+/** 12. Before and after: drag the line to swap the raw error for Uncoil's answer. */
+function Slider() {
+  const [x, setX] = useState(50);
+  return (
+    <Section>
+      <div className="mx-auto grid w-full max-w-[1280px] items-center gap-12 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)]">
+        <div>
+          <Heading className="text-[clamp(2.6rem,4.4vw,4.5rem)]" dim="text-black/40" />
+          <p className="mt-6 max-w-[34ch] text-lg leading-8 text-black/75">Drag the line. On the left, what your logs give you. On the right, what Uncoil tells you about the same kind of failure.</p>
+          <div className="mt-8"><Button on="cream" /></div>
+        </div>
+        <div className="relative select-none border-2 border-[#090909] bg-[#0b0d10] shadow-[10px_10px_0_0_#f4d44d]" style={{ aspectRatio: `${PART.answer.w} / ${PART.answer.h}` }}>
+          <Crop box={PART.answer} alt="Uncoil's answer: the first thing to fail was lookup_order; start there." className="absolute inset-0" />
+          <div className="absolute inset-0 bg-[#0b0d10] p-6 font-mono text-[13px] leading-6 text-[#eceae3]/80 md:p-8" style={{ clipPath: `inset(0 ${100 - x}% 0 0)` }} aria-hidden="true">
+            <p className="text-[#eceae3]/45">[agent] support-agent run started</p>
+            <p className="text-[#eceae3]/45">[tool] get_customer ok 183ms</p>
+            <p className="text-[#ff4d3d]">ValidationError: order_id &apos;ORD-73587&apos; was not found for customer cust_69x1t.</p>
+            <p className="text-[#eceae3]/45">&nbsp;&nbsp;at lookup_order (agent/tools/lookup_order.ts:27)</p>
+            <p className="text-[#eceae3]/45">[llm] gpt-4.1 846ms</p>
+            <p className="text-[#eceae3]/45">[agent] reply sent</p>
+          </div>
+          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 w-0.5 bg-[#f4d44d]" style={{ left: `${x}%` }}>
+            <span className="absolute left-1/2 top-1/2 grid size-9 -translate-x-1/2 -translate-y-1/2 place-items-center border-2 border-[#090909] bg-[#f4d44d] font-mono text-[12px] text-[#090909]">&lt;&gt;</span>
+          </span>
+          <span className="absolute left-3 top-3 bg-[#eceae3] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[#090909]">your logs</span>
+          <span className="absolute right-3 top-3 bg-[#f4d44d] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[#090909]">uncoil</span>
+          <input type="range" min={0} max={100} value={x} onChange={(e) => setX(Number(e.target.value))} aria-label="Compare your logs with Uncoil's answer" className="absolute inset-0 size-full cursor-ew-resize opacity-0" />
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+/** 13. A list that drives a live card: pick a line on the left and the real run on the right shows that part. */
+function ListCard() {
+  const { on, pick } = useTurns(3);
+  const boxes = [PART.failed, PART.answer, PART.step];
+  return (
+    <Section>
+      <div className="mx-auto w-full max-w-[1280px]">
+        <Heading className="max-w-[16ch] text-[clamp(2.8rem,5vw,5rem)]" dim="text-black/40" />
+        <p className="mt-6 max-w-[52ch] text-lg leading-8 text-black/75">{SENTENCE}</p>
+        <div className="mt-14 grid items-center gap-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)]">
+          <ol>
+            {NOTES.map((n, i) => (
+              <li key={n.key}>
+                <button type="button" aria-pressed={on === i} onMouseEnter={() => pick(i)} onFocus={() => pick(i)} onClick={() => pick(i)} className={`block w-full border-l-2 py-4 pl-5 text-left transition-[opacity,border-color] duration-300 ${on === i ? "border-[#090909]" : "border-[#090909]/15 opacity-50"}`}>
+                  <span className="flex items-center gap-3 font-medium"><Icon icon={n.icon} /> {n.title}</span>
+                  <span className="mt-1 block text-black/70">{n.text}</span>
+                </button>
+              </li>
+            ))}
+            <li className="mt-6 pl-5"><Button on="cream" /></li>
+          </ol>
+          <div className="grid min-h-[360px] place-items-center border-2 border-[#090909] bg-[#090909] p-6 shadow-[10px_10px_0_0_#f4d44d] md:p-10" style={BACK}>
+            <motion.div key={on} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: EASE }} className="w-full">
+              <Crop box={boxes[on]} alt={NOTES[on].text} className="w-full bg-[#0b0d10]" />
+            </motion.div>
+          </div>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
 export function BrokeLayouts({ v }: { v: number }) {
   if (v === 2) return <Backwards />;
   if (v === 3) return <Question />;
@@ -572,5 +747,9 @@ export function BrokeLayouts({ v }: { v: number }) {
   if (v === 7) return <Conversation />;
   if (v === 8) return <Board />;
   if (v === 9) return <Sheet />;
+  if (v === 10) return <RunningOrder />;
+  if (v === 11) return <Incident />;
+  if (v === 12) return <Slider />;
+  if (v === 13) return <ListCard />;
   return <Callouts />;
 }

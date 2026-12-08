@@ -48,6 +48,7 @@ export function guardStopOf(span: Pick<SpanEvent, "toolName" | "metadata">) {
 
 export async function recordRunSummary(span: SpanEvent) {
   return getConvexClient().mutation(api.agentRuns.upsertRunFromSpan, {
+    serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
     runId: span.runId, projectId: span.projectDocId as Id<"projects">, costUsd: span.costUsd, spanType: span.spanType, createdAt: span.createdAt,
     modelId: span.modelId || undefined, sessionId: span.sessionId || undefined,
     environment: span.environment || undefined, release: span.release || undefined,
@@ -60,6 +61,7 @@ export async function recordSessionSummary(span: SpanEvent, isNewTrace: boolean)
   if (span.sessionId) {
     const status = span.spanType === "error" ? "failed" : span.spanType === "run_end" ? "completed" : "running";
     await getConvexClient().mutation(api.sessions.upsertFromSpan, {
+      serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
       projectId: span.projectDocId as Id<"projects">, sessionId: span.sessionId, endUserId: span.endUserId || undefined,
       environment: span.environment || undefined, release: span.release || undefined,
       traceName: span.traceName || undefined, tags: span.tags ?? [], createdAt: span.createdAt,

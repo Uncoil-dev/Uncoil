@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { GuardStopError, SpendGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
-import { UncoilClient, span } from "../src/index";
+import { GuardStopError, SpendGuard, resetGuardSpend, resolveGuard, fingerprint, killAgent, killRun, resumeAgent, resumeAll, type GuardPolicy, type GuardStep } from "../src/guard";
+import { UncoilClient, UncoilLangGraphHandler, UncoilTracingProcessor, span } from "../src/index";
 import { wrapOpenAI } from "../src/integrations/providers";
 
 const llm: GuardStep = { name: "chat", type: "llm", input: "plan the trip" };
@@ -201,6 +202,45 @@ describe("in a traced run", () => {
     expect(JSON.stringify(stop.metadata)).not.toContain("secret customer text");
   });
 
+  it('guard: "safe" stops a run at 100 steps and at 3 identical repeats, and expensive calls at $5', async () => {
+    const { client } = setup();
+    const runWith = (body: () => Promise<unknown>) => span("planner", body, { type: "agent", client, runId: `run-${Math.random()}`, root: true, guard: "safe" });
+    await expect(runWith(async () => {
+      for (let i = 0; i < 101; i++) await span("step", () => i, { type: "tool", input: i });
+    })).rejects.toMatchObject({ receipt: { reason: "max_steps", threshold: 100 } });
+    await expect(runWith(async () => {
+      for (let i = 0; i < 4; i++) await span("lookup", () => "same", { type: "tool", input: "q" });
+    })).rejects.toMatchObject({ receipt: { reason: "repeated_action", threshold: 3 } });
+    await expect(runWith(async () => {
+      await span("big", (step) => { step.set({ costUsd: 5 }); }, { type: "llm", input: "a" });
+      await span("next", () => 1, { type: "tool", input: "b" });
+    })).rejects.toMatchObject({ receipt: { reason: "max_cost_usd", threshold: 5 } });
+  });
+
+  it("dryRun records the would-have-stopped span once and lets the run finish", async () => {
+    const { client, sent } = setup();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const onStop = vi.fn();
+    const result = await span("planner", async () => {
+      for (let i = 0; i < 5; i++) await span("step", () => i, { type: "tool", input: i });
+      return "done";
+    }, { type: "agent", client, runId: "run-dry", root: true, guard: { maxSteps: 2, dryRun: true, onStop } });
+    expect(result).toBe("done");
+    const stops = sent.filter((s) => s.toolName === "guard_stop");
+    expect(stops).toHaveLength(1);
+    expect(stops[0].metadata).toMatchObject({ dry_run: true, guardReceipt: { reason: "max_steps", dryRun: true } });
+    expect(stops[0].errorType).toBeUndefined();
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it("rejects a guard value that is neither safe nor a policy", () => {
+    expect(() => resolveGuard("strict" as never)).toThrow(TypeError);
+    expect(resolveGuard(undefined)).toBeUndefined();
+    expect(resolveGuard({ maxCostUsd: 1 })).toEqual({ maxCostUsd: 1 });
+  });
+
   it("fails closed and records the receipt when a check breaks", async () => {
     const { create, openai, agent, stop, sent } = setup();
     const run = agent({ maxCostUsd: 1, estimateCostUsd: () => { throw new Error("no price for model"); } }, async () => {
@@ -291,5 +331,181 @@ describe("after the run ends", () => {
     answer({ halted: true });
     await started;
     expect(guard.stopped).toBeUndefined();
+  });
+});
+
+describe("stop error fields", () => {
+  function errorOf(fn: () => unknown): GuardStopError {
+    try { fn(); } catch (error) { return error as GuardStopError; }
+    throw new Error("expected the guard to stop the run");
+  }
+
+  it("names the cost limit, the value reached and the spend so far", () => {
+    const guard = new SpendGuard({ maxCostUsd: 1 });
+    run(guard, llm, { costUsd: 0.4, inputTokens: 10, outputTokens: 5, output: "a" });
+    const error = errorOf(() => { run(guard, { ...llm, input: "b" }, { costUsd: 0.3, output: "b" }); guard.beforeStep({ ...llm, input: "c" }); });
+    expect(error).toMatchObject({ primitive: "cost_cap", reason: "max_cost_usd", limit: 1, failedClosed: false });
+    expect(error.observed).toBeCloseTo(1.1);
+    expect(error.message).toContain("limit $1; reached $1.1");
+    expect(error.message).toContain("spent $0.7, 15 tokens, 2 steps");
+    expect(error.message).toContain("https://uncoil.dev/docs/spend-guard");
+  });
+
+  it("names the step limit", () => {
+    const guard = new SpendGuard({ maxSteps: 1 });
+    run(guard, tool("a"));
+    const error = errorOf(() => guard.beforeStep(tool("b")));
+    expect(error).toMatchObject({ reason: "max_steps", limit: 1, observed: 2 });
+    expect(error.message).toContain("limit 1 steps; reached 2 steps");
+  });
+
+  it("names a loop stop", () => {
+    const guard = new SpendGuard({ loop: { maxRepeats: 2 } });
+    const error = errorOf(() => { for (let i = 0; i < 5; i++) run(guard, tool("same"), { output: "same" }); });
+    expect(error).toMatchObject({ primitive: "loop_stop", reason: "repeated_action", limit: 2, observed: 2 });
+  });
+
+  it("names the kill switch scope and reason", () => {
+    const guard = new SpendGuard({}, { agent: "planner" });
+    guard.kill("Paused from the dashboard.", "agent");
+    const error = errorOf(() => guard.beforeStep(tool("x")));
+    expect(error).toMatchObject({ primitive: "kill_switch", reason: "killed", scope: "agent", limit: undefined });
+    expect(error.message).toContain("Paused from the dashboard. [reason killed; scope agent;");
+  });
+
+  it("marks a check that could not run as failed closed", () => {
+    const guard = new SpendGuard({ estimateCostUsd: () => { throw new Error("no price"); }, maxCostUsd: 1 });
+    const error = errorOf(() => guard.beforeStep(llm));
+    expect(error).toMatchObject({ reason: "check_failed", failedClosed: true });
+  });
+});
+
+describe("per-user and per-session caps", () => {
+  const ask = (n: number): GuardStep => ({ name: "chat", type: "llm", input: `q${n}` });
+
+  it("stops a user across runs inside the window and lets them back in after it passes", () => {
+    vi.useFakeTimers();
+    try {
+      resetGuardSpend();
+      const policy: GuardPolicy = { maxCostPerUserUsd: 1, userWindowMs: 60_000 };
+      const first = new SpendGuard(policy, { userId: "u1" });
+      run(first, ask(1), { costUsd: 0.6, output: "a" });
+      run(first, ask(2), { costUsd: 0.5, output: "b" });
+      const receipt = stopOf(() => new SpendGuard(policy, { userId: "u1" }).beforeStep(ask(3)));
+      expect(receipt).toMatchObject({ primitive: "cost_cap", reason: "user_cap", threshold: 1 });
+      expect(receipt.observed).toBeCloseTo(1.1);
+      // Another user and a run with no user id are unaffected.
+      expect(() => new SpendGuard(policy, { userId: "u2" }).beforeStep(ask(4))).not.toThrow();
+      expect(() => new SpendGuard(policy).beforeStep(ask(5))).not.toThrow();
+      vi.advanceTimersByTime(60_001);
+      expect(() => new SpendGuard(policy, { userId: "u1" }).beforeStep(ask(6))).not.toThrow();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("caps a session without a window and ignores other sessions", () => {
+    resetGuardSpend();
+    const policy: GuardPolicy = { maxCostPerSessionUsd: 0.5 };
+    run(new SpendGuard(policy, { sessionId: "s1" }), ask(1), { costUsd: 0.5, output: "a" });
+    expect(stopOf(() => new SpendGuard(policy, { sessionId: "s1" }).beforeStep(ask(2))).reason).toBe("session_cap");
+    expect(() => new SpendGuard(policy, { sessionId: "s2" }).beforeStep(ask(2))).not.toThrow();
+  });
+
+  it("tracks at most 1000 users, forgetting the least recently used first", () => {
+    resetGuardSpend();
+    const policy: GuardPolicy = { maxCostPerUserUsd: 1 };
+    for (let i = 0; i <= 1000; i++) run(new SpendGuard(policy, { userId: `user-${i}` }), ask(i), { costUsd: 2, output: i });
+    expect(() => new SpendGuard(policy, { userId: "user-0" }).beforeStep(ask(0))).not.toThrow();
+    expect(stopOf(() => new SpendGuard(policy, { userId: "user-1000" }).beforeStep(ask(0))).reason).toBe("user_cap");
+  });
+});
+
+describe("framework integrations", () => {
+  function setup() {
+    const client = new UncoilClient({ apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", failureLinks: false });
+    client.ingest = vi.fn(async () => {}) as any;
+    const calculateCost = () => 0.4;
+    const agent = (guard: GuardPolicy, body: () => Promise<unknown>) => span("agent", body, { type: "agent", client, runId: `run-${Math.random()}`, root: true, guard });
+    return { client, calculateCost, agent };
+  }
+
+  it("OpenAI Agents processor spans count toward the cost cap and a stop reaches the caller", async () => {
+    const { client, calculateCost, agent } = setup();
+    const processor = new UncoilTracingProcessor({ client, calculateCost });
+    let started = 0;
+    await expect(agent({ maxCostUsd: 1 }, async () => {
+      for (let i = 0; i < 5; i++) {
+        const s = { spanId: `m${i}`, traceId: "t", parentId: null, spanData: { type: "response", _response: { model: "m", usage: { input_tokens: 1, output_tokens: 1 }, output: [] } }, error: null };
+        await processor.onSpanStart(s);
+        started++;
+        await processor.onSpanEnd(s);
+      }
+    })).rejects.toBeInstanceOf(GuardStopError);
+    expect(started).toBe(2);
+  });
+
+  it("LangGraph handler model calls count toward the step limit and surface the stop", async () => {
+    const { client, calculateCost, agent } = setup();
+    const handler = new UncoilLangGraphHandler({ client, calculateCost });
+    let started = 0;
+    await expect(agent({ maxSteps: 2, loop: false }, async () => {
+      expect(handler.raiseError).toBe(true);
+      for (let i = 0; i < 5; i++) {
+        await handler.handleLLMStart({}, ["hi"], `r${i}`, undefined, undefined, undefined, undefined, undefined);
+        started++;
+        await handler.handleLLMEnd({ generations: [[{ text: "ok" }]] }, `r${i}`);
+      }
+    })).rejects.toBeInstanceOf(GuardStopError);
+    expect(started).toBe(2);
+  });
+
+  it("LangGraph handler swallows ordinary handler errors inside a guarded run", async () => {
+    const { client, calculateCost, agent } = setup();
+    const handler = new UncoilLangGraphHandler({ client, calculateCost });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const malformed = { get generations(): never { throw new Error("malformed output"); } };
+    await agent({ maxSteps: 5, loop: false }, async () => {
+      handler.handleLLMStart({}, ["hi"], "r0", undefined, undefined, undefined, undefined, undefined);
+      expect(() => handler.handleLLMEnd(malformed, "r0")).not.toThrow();
+    });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
+interface ParityCase {
+  name: string; policy: GuardPolicy | "safe" | { killed?: string; estimateCostUsd?: number; [key: string]: unknown };
+  steps: string | Array<{ name: string; type: string; input?: unknown; output?: unknown; error?: string; costUsd?: number; inputTokens?: number; outputTokens?: number }>;
+  stopAt: number | null; primitive?: string; reason?: string; threshold?: number; observed?: number; scope?: string; failedClosed?: boolean; spent?: { tokens: number; steps: number };
+}
+const parity = JSON.parse(readFileSync(new URL("../../guard-parity.json", import.meta.url), "utf8")) as {
+  fingerprints: Array<{ value: unknown; hash?: string; same_as?: unknown }>; cases: ParityCase[];
+};
+
+describe("parity with the Python SDK (shared cases in packages/guard-parity.json)", () => {
+  it.each(parity.fingerprints)("fingerprints $value the same as Python", ({ value, hash, same_as }) => {
+    if (hash) expect(fingerprint(value)).toBe(hash);
+    if (same_as !== undefined) expect(fingerprint(value)).toBe(fingerprint(same_as));
+  });
+
+  it.each(parity.cases)("$name", (c) => {
+    const policy = resolveGuard(c.policy as GuardPolicy | "safe")!;
+    const { killed, estimateCostUsd, ...limits } = policy as GuardPolicy & { killed?: string; estimateCostUsd?: unknown };
+    const guard = new SpendGuard({ ...limits, ...(estimateCostUsd !== undefined ? { estimateCostUsd: () => estimateCostUsd as number } : {}) });
+    if (killed) guard.kill(killed);
+    const steps = c.steps === "repeat:101" ? Array.from({ length: 101 }, (_, i) => ({ name: "s", type: "tool", input: i, output: `r${i}` })) : c.steps as Exclude<ParityCase["steps"], string>;
+    let stoppedAt: number | null = null;
+    let receipt: GuardStopError["receipt"] | undefined;
+    for (const [i, s] of steps.entries()) {
+      const step: GuardStep = { name: s.name, type: s.type, input: s.input };
+      try {
+        const reserved = guard.beforeStep(step);
+        guard.afterStep(step, { costUsd: s.costUsd, inputTokens: s.inputTokens, outputTokens: s.outputTokens, output: s.output, error: s.error === undefined ? undefined : new Error(s.error) }, reserved);
+      } catch (error) { stoppedAt = i; receipt = (error as GuardStopError).receipt; break; }
+    }
+    expect(stoppedAt).toBe(c.stopAt);
+    if (c.stopAt === null) return;
+    expect(receipt).toMatchObject({ primitive: c.primitive, reason: c.reason, failedClosed: c.failedClosed ?? false });
+    for (const key of ["threshold", "observed", "scope"] as const) if (c[key] !== undefined) expect(receipt![key]).toBe(c[key]);
+    if (c.spent) expect(receipt!.spent).toMatchObject(c.spent);
   });
 });

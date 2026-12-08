@@ -1,13 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, stripSpanContent } from "./privacy";
+import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
-import { GuardStopError, SpendGuard, type GuardPolicy, type GuardReceipt } from "./guard";
+import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
-export { GuardStopError, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
+export { GuardStopError, SAFE_GUARD, resetGuardSpend, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
 
 export interface UncoilConfig {
   apiKey?: string;
@@ -346,6 +346,9 @@ function createId() {
 const REQUEST_TIMEOUT_MS = 10_000;
 /** Most spans one client keeps in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
 export const MAX_IN_FLIGHT_SPANS = 1_000;
+/** Most tags, and longest tag, the ingest route accepts on one span. */
+const MAX_TAGS = 20;
+const MAX_TAG_LENGTH = 64;
 
 /** Delay before the single ingest retry: Retry-After as seconds or an HTTP date, defaulting to 1s and capped at 5s. */
 function retryAfterMs(header: string | null): number {
@@ -526,6 +529,13 @@ export class UncoilClient {
     if (this.debug) console.debug(`Uncoil debug: ${message}`);
   }
 
+  /** Ingest rejects a span with more than 20 tags or a tag over 64 characters, so trim them here and say so once. */
+  private limitTags(tags: string[] | undefined) {
+    if (!Array.isArray(tags) || (tags.length <= MAX_TAGS && tags.every((tag) => typeof tag !== "string" || tag.length <= MAX_TAG_LENGTH))) return tags;
+    this.report(new UncoilError("bad_tags", `Some tags were over Uncoil's limits (${MAX_TAGS} tags of up to ${MAX_TAG_LENGTH} characters), so only the first ${MAX_TAGS} are sent and longer ones are cut.`, "Use fewer, shorter tags; put longer values in metadata instead."));
+    return tags.slice(0, MAX_TAGS).map((tag) => (typeof tag === "string" ? tag.slice(0, MAX_TAG_LENGTH) : tag));
+  }
+
   /** Tell the app about a problem once per kind: through `onError` if given, otherwise as a console warning. */
   report(error: UncoilError) {
     if (this.warned.has(error.code)) return;
@@ -570,7 +580,9 @@ export class UncoilClient {
     const status = response.status;
     if (status === 429) {
       // Every rejected request counts toward pausing the key, so wait out Retry-After (at most an hour) instead of sending more.
-      const retryAfter = Number(response.headers.get("Retry-After"));
+      const header = response.headers.get("Retry-After")?.trim();
+      let retryAfter = header ? Number(header) : NaN;
+      if (header && Number.isNaN(retryAfter)) retryAfter = (Date.parse(header) - Date.now()) / 1000;
       if (Number.isFinite(retryAfter) && retryAfter > 0) this.ingestPausedUntil = Date.now() + Math.min(retryAfter, 3600) * 1000;
     }
     // 4xx bodies carry `{ error }` saying what was wrong with the span; show it so the fix is obvious.
@@ -617,7 +629,7 @@ export class UncoilClient {
       deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,
       sessionId: data.sessionId ?? this.sessionId,
       endUserId: data.endUserId ?? this.endUserId,
-      tags: data.tags ?? this.tags,
+      tags: this.limitTags(data.tags ?? this.tags),
     };
     const span = this.captureContent ? built : stripSpanContent(built);
 
@@ -706,6 +718,9 @@ export class UncoilClient {
     this.report(new UncoilError("missing_project_id", "Feedback and scores were not sent because no project id is set.", "Pass { projectId } to the client or set the UNCOIL_PROJECT_ID environment variable. You can copy the project id from your project settings."));
     return false;
   }
+
+  /** The end user and session ids this client stamps on spans; Spend Guard per-user and per-session caps are keyed by them. */
+  identity() { return { userId: this.endUserId, sessionId: this.sessionId }; }
 
   /** Attach end-user feedback to a trace or span. The request is fire-and-forget like span ingestion. */
   feedback(traceId: string, value: boolean | number | string, options: FeedbackOptions = {}) {
@@ -999,14 +1014,21 @@ export interface StepOptions {
   root?: boolean;
   /** With `root`: stop the run once it starts more than this many steps (nested steps count). */
   maxSteps?: number;
-  /** With `root`: Spend Guard limits (cost cap, loop stop, kill switch) checked before every step of the run. */
-  guard?: GuardPolicy;
+  /** With `root`: Spend Guard limits (cost cap, loop stop, kill switch) checked before every step of the run. `"safe"` uses the default limits. */
+  guard?: GuardPolicy | 'safe';
 }
 
 let defaultClientInstance: UncoilClient | undefined;
 /** The shared client used when no client is passed and no trace is active, so setup warnings print once. */
 export function defaultClient() {
-  return (defaultClientInstance ??= new UncoilClient());
+  if (defaultClientInstance) return defaultClientInstance;
+  try {
+    return (defaultClientInstance = new UncoilClient());
+  } catch (error) {
+    // Bad environment settings (host, region, key region) must not crash the app that only called span(): print the problem once and record nothing.
+    console.warn(`Uncoil Warning: ${error instanceof Error ? error.message : String(error)} Nothing will be recorded.`);
+    return (defaultClientInstance = new UncoilClient({ enabled: false, region: "eu", host: UNCOIL_REGION_HOSTS.eu }));
+  }
 }
 
 /**
@@ -1023,7 +1045,8 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const runId = inheritedRun === "unknown" ? createId() : inheritedRun;
   const started = Date.now();
   const stepLimit = options.root ? createStepLimit(options.maxSteps) : parent?.runId === runId ? parent.stepLimit : undefined;
-  const guard = options.root ? (options.guard ? startGuard(options.guard, runId, name, step.id, client) : undefined) : parent?.runId === runId ? parent.guard : undefined;
+  const guardPolicy = options.root ? resolveGuard(options.guard) : undefined;
+  const guard = options.root ? (guardPolicy ? startGuard(guardPolicy, runId, name, step.id, client) : undefined) : parent?.runId === runId ? parent.guard : undefined;
   const guardStep = { name, type: step.type, input: options.input };
   let reserved = 0;
   const finish = (error?: unknown) => {
@@ -1042,7 +1065,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
-      metadata: options.root ? { ...step.metadata, stepType: step.type } : step.metadata,
+      metadata: withErrorCode(options.root ? { ...step.metadata, stepType: step.type } : step.metadata, failed ? error : undefined),
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
@@ -1068,8 +1091,8 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     if (guard && !options.root) {
       try { reserved = guard.beforeStep(guardStep); } catch (stop) { markFailedStep(stop, name); throw stop; }
     }
-    const deadline = guard && options.root && options.guard?.maxDurationMs !== undefined
-      ? setTimeout(() => guard.enforceDeadline(), options.guard.maxDurationMs) : undefined;
+    const deadline = guard && options.root && guardPolicy?.maxDurationMs !== undefined
+      ? setTimeout(() => guard.enforceDeadline(), guardPolicy!.maxDurationMs) : undefined;
     (deadline as { unref?: () => void } | undefined)?.unref?.();
     try {
       // A run whose agent was killed earlier refuses to start until someone resumes that agent.
@@ -1103,20 +1126,21 @@ function startGuard(policy: GuardPolicy, runId: string, agent: string, rootSpanI
     ...(remote ? { remote: { ...(typeof remote === 'object' ? remote : {}), check: () => client.guardHalt(runId, agent) } } : {}),
     onStop: (receipt: GuardReceipt) => {
       client.ingest({
-        spanId: createId(), runId, parentSpanId: rootSpanId, spanType: 'error', toolName: 'guard_stop',
+        spanId: createId(), runId, parentSpanId: rootSpanId, spanType: receipt.dryRun ? 'tool' : 'error', toolName: 'guard_stop',
         // Saved state and error text are content, so they go in the output, which follows captureContent and redaction.
         output: { message: receipt.message, checkpoint: receipt.checkpoint, errors: receipt.trail.flatMap((e) => e.error ? [e.error] : []) },
         latencyMs: 0, costUsd: 0, createdAt: receipt.stoppedAt,
         metadata: {
-          reason: 'guard_stop', primitive: receipt.primitive,
+          reason: 'guard_stop', primitive: receipt.primitive, ...(receipt.dryRun ? { dry_run: true } : {}),
           // The message can quote error text, so it stays out of metadata, which captureContent does not strip.
           guardReceipt: { ...receipt, message: undefined, checkpoint: undefined, trail: receipt.trail.map(({ error: _error, ...entry }) => entry) },
         },
-        errorType: 'GuardStopError', errorMessage: receipt.message,
+        ...(receipt.dryRun ? {} : { errorType: 'GuardStopError', errorMessage: receipt.message }),
       });
+      if (receipt.dryRun) console.warn(`Uncoil Spend Guard dry run: would have stopped "${agent}" (${receipt.reason}). ${describeStop(receipt)}`);
       policy.onStop?.(receipt);
     },
-  }, { runId, agent });
+  }, { runId, agent, ...client.identity() });
 }
 
 // The innermost step that threw tags the error with its name, so the run's root can say where it failed.
@@ -1143,7 +1167,7 @@ export function observe<A extends any[], R>(fn: (...args: A) => R | Promise<R>, 
  */
 export function traceAgent<T extends (...args: any[]) => Promise<any>>(
   func: T,
-  config: UncoilConfig & { name?: string; maxSteps?: number; guard?: GuardPolicy } = {}
+  config: UncoilConfig & { name?: string; maxSteps?: number; guard?: GuardPolicy | 'safe' } = {}
 ): T {
   const client = new UncoilClient(config);
   const name = config.name || func.name || 'agent';
@@ -1171,5 +1195,6 @@ export { UncoilMastraExporter } from "./integrations/mastra";
 export { uncoilMiddleware } from "./integrations/vercel-ai";
 export { traceTools } from "./integrations/tools";
 export { UncoilTracingProcessor } from "./integrations/openai-agents";
+export { UncoilClaudeAgent } from "./integrations/claude-agent";
 export { init, uninit } from "./integrations/auto";
 export { runDoctor, formatReport, maskKey, type DoctorReport, type DoctorCheck, type DoctorOptions } from "./doctor";

@@ -41,12 +41,12 @@ function useCoarse() {
 
 /** The live demo dashboard, framed, with tabs for three of its pages. */
 /** A pixel padlock on the page's square grid. */
-function Lock() {
+function Lock({ body = "#f4d44d" }: { body?: string }) {
   return (
     <svg viewBox="0 0 9 10" shapeRendering="crispEdges" className="size-5" aria-hidden="true">
       <path d="M2 0h5v1h-5z M1 1h1v3h-1z M7 1h1v3h-1z" fill="currentColor" />
-      <path d="M0 4h9v6h-9z" fill="#f4d44d" />
-      <path d="M4 6h1v2h-1z" fill="#090909" />
+      <path d="M0 4h9v6h-9z" fill={body} />
+      <path d="M4 6h1v2h-1z" fill={body === "#090909" ? "#f4d44d" : "#090909"} />
     </svg>
   );
 }
@@ -57,6 +57,13 @@ function LiveDashboard() {
   // Locked until clicked, so a scroll over the hero moves the page, not the demo inside it.
   const [open, setOpen] = useState(false);
   const locked = !coarse && !open;
+  // Escape locks it again too, for keyboard users and anyone whose mouse is still over it.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
   const src = appHref(TABS[tab][1]);
   return (
     // It locks again as soon as the pointer leaves it, so the page always scrolls past it.
@@ -71,9 +78,15 @@ function LiveDashboard() {
             </button>
           ))}
         </div>
-        <a href={src} className="hidden items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-[#eceae3]/60 hover:text-[#f4d44d] sm:inline-flex">
-          <span className="size-1.5 animate-pulse bg-[#f4d44d]" />Live demo, click around <ArrowUpRight className="size-3.5" aria-hidden="true" />
-        </a>
+        {open && !coarse ? (
+          <button type="button" onClick={() => setOpen(false)} className="inline-flex min-h-9 items-center gap-2 bg-[#f4d44d] px-3 font-mono text-[10px] uppercase tracking-[0.16em] text-[#090909] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#eceae3]">
+            <Lock body="#090909" /> Done, back to scrolling
+          </button>
+        ) : (
+          <a href={src} className="hidden items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-[#eceae3]/60 hover:text-[#f4d44d] sm:inline-flex">
+            <span className="size-1.5 animate-pulse bg-[#f4d44d]" />Live demo, click around <ArrowUpRight className="size-3.5" aria-hidden="true" />
+          </a>
+        )}
       </div>
       <div className="relative">
         <iframe key={src} src={src} title="Uncoil live demo dashboard" loading="lazy" tabIndex={coarse || locked ? -1 : 0} className={`block h-[60svh] w-full md:h-[min(72svh,720px)] bg-[#090909] ${coarse || locked ? "pointer-events-none" : ""}`} />

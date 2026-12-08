@@ -1,3 +1,5 @@
+import { bucketRunsByDay, lastDays, utcDayKey } from "@/lib/run-trend";
+
 /** Caption under the overview Spend tile: the window the figure covers, or its source when analytics are unavailable. */
 export function spendDetail(rangeDays: number, fromSavedSummary: boolean) {
   return fromSavedSummary ? "Saved summary" : `Last ${rangeDays} days`;
@@ -19,20 +21,6 @@ export function buildLaunchPlan(
     { label: "Add an evaluation", complete: state.hasEvaluation, href: `/dashboard/${projectId}/evaluators` },
     { label: "Set alert coverage", complete: state.hasAlerts, href: `/dashboard/${projectId}/alerts` },
   ];
-}
-
-/** UTC calendar day (YYYY-MM-DD) of a timestamp, or null when it is not a valid date. */
-function utcDayKey(value: string | number | Date): string | null {
-  const time = new Date(value).getTime();
-  return Number.isNaN(time) ? null : new Date(time).toISOString().slice(0, 10);
-}
-
-/** The last `range` UTC calendar days ending at `now`, oldest first. */
-function lastDays(range: number, now: Date): string[] {
-  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  return Array.from({ length: range }, (_, index) =>
-    new Date(end - (range - 1 - index) * 86_400_000).toISOString().slice(0, 10),
-  );
 }
 
 /** Axis label for a YYYY-MM-DD chart bucket. Buckets are UTC days, so format in UTC to avoid showing the previous day west of UTC. */
@@ -62,23 +50,11 @@ export function buildRunTrendSeries(
   runs: Array<{ startedAt: string; status: string }>,
   now: Date = new Date(),
 ) {
-  const byDay = new Map<string, { total: number; failed: number }>();
-  for (const run of runs) {
-    const key = utcDayKey(run.startedAt);
-    if (!key) continue;
-    const entry = byDay.get(key) ?? { total: 0, failed: 0 };
-    entry.total += 1;
-    if (run.status === "failed") entry.failed += 1;
-    byDay.set(key, entry);
-  }
-  return lastDays(range, now).map((day) => {
-    const entry = byDay.get(day);
-    return {
-      day,
-      runs: entry?.total ?? 0,
-      failureRate: entry ? Math.round((entry.failed / entry.total) * 100) : 0,
-    };
-  });
+  return bucketRunsByDay(range, runs, now).map(({ day, runs: total, failed }) => ({
+    day,
+    runs: total,
+    failureRate: total ? Math.round((failed / total) * 100) : 0,
+  }));
 }
 
 export function buildQualityTrendSeries(

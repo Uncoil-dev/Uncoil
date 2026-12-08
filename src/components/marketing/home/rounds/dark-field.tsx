@@ -3,22 +3,21 @@
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from "react";
 import { INK_GRID } from "../paper";
 import { useCalm } from "../use-calm";
-import { LogRain } from "./log-rain";
 
-export const LOOKS = ["rain", "grid", "pixels", "scan"] as const;
+export const LOOKS = ["pixels", "grid", "scan"] as const;
 export type Look = (typeof LOOKS)[number];
 
 /** The look picked with `?dark=` in the address, so each can be compared on the real page. */
 export function pickLook(search: string): Look {
   const v = new URLSearchParams(search).get("dark");
-  return (LOOKS as readonly string[]).includes(v ?? "") ? (v as Look) : "rain";
+  return (LOOKS as readonly string[]).includes(v ?? "") ? (v as Look) : "pixels";
 }
 
 const useLook = () =>
   useSyncExternalStore(
     () => () => {},
     () => pickLook(window.location.search),
-    () => "rain" as Look,
+    () => "pixels" as Look,
   );
 
 /**
@@ -91,7 +90,7 @@ function Scan() {
 }
 
 /**
- * The ground of a dark section. Log rain by default; `?dark=grid`, `?dark=pixels` or `?dark=scan`
+ * The ground of a dark section. Blinking pixels by default; `?dark=grid` or `?dark=scan`
  * in the address shows one of the other looks, to compare them on the real page.
  */
 export function DarkField() {
@@ -100,7 +99,6 @@ export function DarkField() {
   return (
     <>
       <span aria-hidden="true" className="absolute inset-0" style={DOTS} />
-      {look === "rain" && <LogRain />}
       {look === "pixels" && <Pixels />}
       {look === "scan" && <Scan />}
     </>

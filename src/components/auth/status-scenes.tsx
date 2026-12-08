@@ -13,21 +13,6 @@ const clamp = (p: number) => Math.min(1, Math.max(0, p));
 type Caption = { left: [string, string]; mid: [string, string]; right: [string, string]; aria: string };
 
 /** The words under each scene; what each shape is, written out. */
-export const RECOVERY_CAPTIONS: Record<"request" | "reset", Caption> = {
-  request: {
-    aria: "A key travels from your inbox to the lock on your account. The reset link is on its way; the account stays locked until you use it.",
-    left: ["Your inbox", "Reset link"],
-    mid: ["Key →", "Link by email"],
-    right: ["Your account", "Locked until then"],
-  },
-  reset: {
-    aria: "The key from your reset link reaches the lock on your account and opens it, so you can choose a new password.",
-    left: ["Your reset link", "One-time key"],
-    mid: ["Key →", "Fits the lock"],
-    right: ["Your account", "Opens, new password"],
-  },
-};
-
 export const INVITE_CAPTIONS: Caption = {
   aria: "An invitation envelope travels to your team's table and takes the empty seat.",
   left: ["Invitation", "Sent to your email"],
@@ -41,15 +26,6 @@ export const LINK_ERROR_CAPTIONS: Caption = {
   mid: ["Link broken", "No changes made"],
   right: ["Your account", "Untouched"],
 };
-
-/** The key's position along the line (0 to 1), whether the lock is open, and how far the reset email has flown into the inbox (request page only). */
-export function recoveryBeat(seconds: number, still: boolean, unlocks: boolean) {
-  if (still) return { key: unlocks ? 0.88 : 0.5, open: unlocks, mail: 1 };
-  const t = seconds % LOOP;
-  const mail = unlocks ? 1 : ease(clamp(t / 1.8));
-  const key = ease(clamp((t - (unlocks ? 0 : 2)) / 2.8)) * 0.88;
-  return { key, open: unlocks && t >= 3.2 && t < 6.4, mail };
-}
 
 /** The envelope's position (0 to 1), how far the invited person has walked from the door to the empty seat (0 to 1), and whether the seat is taken. */
 export function inviteBeat(seconds: number, still: boolean) {
@@ -77,7 +53,6 @@ function dotted(px: Px, x0: number, x1: number, y: number) {
   for (let x = x0; x < x1; x += 3) px.set(x, y, CREAM);
 }
 
-const KEY = [".YYY......", "Y...Y.....", "Y...YYYYYY", "Y...Y..Y.Y", ".YYY......"];
 const ENVELOPE = ["CCCCCCCCCCCC", "CC........CC", "C.C......C.C", "C..C....C..C", "C...C..C...C", "C....CC....C", "C..........C", "CCCCCCCCCCCC"];
 
 function SceneFigure({ draw, still, captions }: { draw: (f: Frame) => void; still: boolean; captions: Caption }) {
@@ -106,49 +81,6 @@ function SceneFigure({ draw, still, captions }: { draw: (f: Frame) => void; stil
         </div>
       </figcaption>
     </figure>
-  );
-}
-
-/** Forgot and reset password: a key travels to a lock; on the reset page the lock opens. */
-export function RecoveryScene({ stage }: { stage: "request" | "reset" }) {
-  const still = useCalm();
-  const unlocks = stage === "reset";
-  return (
-    <SceneFigure
-      still={still}
-      captions={RECOVERY_CAPTIONS[stage]}
-      draw={({ px, seconds }) => {
-        const { w: W, h: H } = px;
-        px.clear(INK);
-        const beat = recoveryBeat(seconds, still, unlocks);
-        const ly = Math.round(H * 0.5);
-        const [bx0, bx1] = [Math.round(W * 0.7), Math.round(W * 0.9)];
-        const top = ly - 2;
-        const color = beat.open ? YELLOW : CREAM;
-        // The lock: a body with a keyhole, and a shackle that lifts away when it opens.
-        frame(px, bx0, top, bx1, top + 14, color);
-        px.rect(bx0 + 1, top + 1, bx1 - bx0 - 2, 12, beat.open ? YELLOW : INK);
-        const kx = Math.round((bx0 + bx1) / 2);
-        px.rect(kx - 1, top + 5, 3, 3, beat.open ? INK : color);
-        px.rect(kx, top + 8, 1, 3, beat.open ? INK : color);
-        const lift = beat.open ? 3 : 0;
-        px.rect(bx0 + 3, top - 7 - lift, 1, 7, CREAM);
-        px.rect(bx0 + 3, top - 8 - lift, bx1 - bx0 - 6, 1, CREAM);
-        if (!beat.open) px.rect(bx1 - 4, top - 7, 1, 7, CREAM);
-        // The path and the key on it.
-        const x0 = Math.round(W * 0.12);
-        const x1 = bx0 - 3;
-        dotted(px, x0, x1, ly + 5);
-        px.sprite(KEY, Math.round(x0 + (x1 - x0 - 10) * (beat.key / 0.88)), ly + 3, { Y: YELLOW });
-        // The inbox: a small tray. On the request page the reset email flies into it before the key sets off.
-        const [ix, iy] = [Math.round(W * 0.03), ly];
-        frame(px, ix, iy, ix + 9, iy + 10, CREAM);
-        if (!unlocks) {
-          // It lands on the path just right of the inbox and stays there while the key goes by.
-          px.sprite(ENVELOPE, Math.round(ix + 13 + 40 * (1 - beat.mail)), Math.round(iy - 7 - 12 * (1 - beat.mail)), { C: CREAM });
-        }
-      }}
-    />
   );
 }
 

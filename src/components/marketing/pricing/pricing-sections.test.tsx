@@ -25,6 +25,11 @@ describe("pricing page server sections", () => {
     expect(html).toContain("hello@uncoil.dev");
   });
 
+  it("links the startup, student and open-source discounts from the builder's note", () => {
+    const html = renderToStaticMarkup(createElement(PricingPage));
+    expect(html).toMatch(/<a[^>]+href="\/startups"[^>]*>Startups, students and open source<\/a>/);
+  });
+
   it("shows the live demo dashboard right after the plans", () => {
     const html = renderToStaticMarkup(createElement(PricingPage));
     expect(html).toMatch(/<iframe[^>]+src="\/demo\/project\/tracing"/);

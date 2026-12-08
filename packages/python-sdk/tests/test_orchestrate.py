@@ -131,6 +131,19 @@ class TestUncoilClient:
         assert payload["latencyMs"] == 100
 
     @patch(MOCK_TARGET)
+    def test_exit_flush_skips_clients_that_turned_it_off(self, mock_http):
+        mock_http.return_value = MagicMock(status_code=202)
+        kept = UncoilClient(api_key="test-key")
+        manual = UncoilClient(api_key="test-key", flush_on_exit=False)
+        with patch.object(kept, "flush", wraps=kept.flush) as kept_flush, patch.object(manual, "flush", wraps=manual.flush) as manual_flush:
+            kept.ingest(runId="run-1", spanType="llm_call")
+            manual.ingest(runId="run-2", spanType="llm_call")
+            uncoil._flush_at_exit(5)
+        kept_flush.assert_called_once()
+        manual_flush.assert_not_called()
+        manual.flush()
+
+    @patch(MOCK_TARGET)
     def test_ingest_does_not_wait_for_a_slow_network(self, mock_http):
         mock_http.side_effect = lambda *args, **kwargs: (time.sleep(1), MagicMock(status_code=202))[1]
         client = UncoilClient(api_key="test-key")

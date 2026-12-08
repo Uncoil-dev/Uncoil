@@ -95,7 +95,7 @@ export function HomePage() {
         <PaperGround marks="note" rich>
           <FounderNote />
         </PaperGround>
-        <SeamBand from={SKIN.paperRich} to={SKIN.close} kind="scan" />
+        <SeamBand from={SKIN.paperRich} to={SKIN.close} kind="dissolve" seed={5} />
         <Closing />
       </div>
     </MotionConfig>

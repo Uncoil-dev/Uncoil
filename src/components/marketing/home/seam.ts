@@ -50,3 +50,17 @@ export function blinds(p: number, rows = SEAM_ROWS): number[] {
   const shut = Math.min(1, Math.max(0, p));
   return Array.from({ length: rows }, (_, r) => (r === rows - 1 ? 1 : Math.min(1, Math.max(0, 0.15 + shut * 1.3 - ((rows - 1 - r) / rows) * 1.1))));
 }
+
+/**
+ * A dissolve seam at `p` (0 straight, 1 fully dissolved), like the logo's pixel bars: which cells
+ * of a `cols` × `rows` band belong to the section below. The bottom row is always solid; going up,
+ * cells thin out at random, and scrolling grows the dissolve upward. Deterministic per seed.
+ */
+export function dissolveCells(p: number, seed = 1, cols = SEAM_COLS / 2, rows = SEAM_ROWS): boolean[][] {
+  const grow = Math.min(1, Math.max(0, p));
+  return Array.from({ length: rows }, (_, r) => {
+    const up = (rows - 1 - r) / (rows - 1); // 0 at the bottom row, 1 at the top
+    const keep = r === rows - 1 ? 1 : Math.max(0, Math.min(1, 0.2 + grow * 1.1 - up * 1.05));
+    return Array.from({ length: cols }, (_, c) => hash01(c * 7.3 + r * 31.1 + seed * 13) < keep);
+  });
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SEAM_COLS, SEAM_ROWS, blinds, drips, stairs } from "./seam";
+import { SEAM_COLS, SEAM_ROWS, blinds, dissolveCells, drips, stairs } from "./seam";
 
 const total = (p: number) => drips(p, 3).reduce((n, d) => n + d.len, 0);
 
@@ -39,5 +39,17 @@ describe("scan seam", () => {
     open.forEach((f, r) => expect(shut[r]).toBeGreaterThanOrEqual(f));
     // Bars thin out going up.
     for (let r = 1; r < SEAM_ROWS; r++) expect(shut[r]).toBeGreaterThanOrEqual(shut[r - 1]);
+  });
+});
+
+describe("dissolve seam", () => {
+  it("keeps the bottom row solid and only adds cells as it grows", () => {
+    const low = dissolveCells(0.2);
+    const high = dissolveCells(0.9);
+    expect(low).toHaveLength(SEAM_ROWS);
+    expect(low[SEAM_ROWS - 1].every(Boolean)).toBe(true);
+    low.forEach((row, r) => row.forEach((on, c) => on && expect(high[r][c]).toBe(true)));
+    const count = (g: boolean[][]) => g.flat().filter(Boolean).length;
+    expect(count(high)).toBeGreaterThan(count(low));
   });
 });

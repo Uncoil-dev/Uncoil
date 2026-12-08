@@ -2,7 +2,7 @@
 
 import { useRef, useState, type CSSProperties } from "react";
 import { useMotionValueEvent, useScroll } from "framer-motion";
-import { SEAM_COLS, SEAM_ROWS, blinds, drips, stairs } from "./seam";
+import { SEAM_COLS, SEAM_ROWS, blinds, dissolveCells, drips, stairs } from "./seam";
 import { useCalm } from "./use-calm";
 
 /** Melt steps: the edge grows in whole steps, so the band only redraws a few dozen times. */
@@ -11,9 +11,30 @@ const STEPS = 24;
 type Rect = { x: number; y: number; w: number; h: number };
 
 /** The cells that belong to the section below, as rects in band cells. */
-type Kind = "melt" | "stairs" | "scan";
+type Kind = "melt" | "stairs" | "scan" | "dissolve";
 
 function lowerShape(kind: Kind, p: number, seed: number): { rects: Rect[]; accents: Rect[] } {
+  if (kind === "dissolve") {
+    // Cells two band columns wide, runs merged so the mask stays small; a few yellow cells sit on
+    // the loose edge, like the logo's bars.
+    const grid = dissolveCells(p, seed);
+    const rects: Rect[] = [];
+    const accents: Rect[] = [];
+    grid.forEach((row, r) => {
+      let start = -1;
+      row.forEach((on, c) => {
+        if (on && start < 0) start = c;
+        if ((!on || c === row.length - 1) && start >= 0) {
+          const end = on ? c + 1 : c;
+          rects.push({ x: start * 2, y: r, w: (end - start) * 2 + 0.02, h: 1 });
+          start = -1;
+        }
+      });
+      // A lone cell with nothing under it in the next row up is on the edge: some of those go yellow.
+      if (r > 0 && r < grid.length - 2) row.forEach((on, c) => on && !grid[r - 1][c] && (c * 13 + r * 7 + seed) % 23 === 0 && accents.push({ x: c * 2, y: r - 1, w: 2, h: 1 }));
+    });
+    return { rects, accents };
+  }
   if (kind === "scan") {
     const fs = blinds(p);
     const rects = fs.map((f, r) => ({ x: 0, y: r + 1 - f, w: SEAM_COLS, h: f })).filter((r) => r.h > 0);
@@ -52,11 +73,12 @@ const url = (s: string) => `url("data:image/svg+xml,${encodeURIComponent(s)}")`;
 
 /**
  * A seam between a light and a dark section, drawn with both sections' own textures (paper grid,
- * dot field, scanlines), so the edge looks cut from the pages themselves. Three kinds, so
+ * dot field, scanlines), so the edge looks cut from the pages themselves. Several kinds, so
  * neighbouring edges differ. "melt": the section above drips down into the one below, the drips
  * lengthening as you scroll, a few droplets yellow. "stairs": the section below climbs up to the
  * right in big pixel steps as you scroll, a yellow pixel on the top step. "scan": the section below
- * closes over the one above in horizontal bars, like scanlines, a yellow tick on the top bar. Decorative.
+ * closes over the one above in horizontal bars, like scanlines, a yellow tick on the top bar.
+ * "dissolve": the section below rises into the one above in loose pixels, like the logo's bars. Decorative.
  */
 export function SeamBand({ from, to, seed = 1, kind = "melt" }: { from: CSSProperties; to: CSSProperties; seed?: number; kind?: Kind }) {
   const ref = useRef<HTMLDivElement>(null);

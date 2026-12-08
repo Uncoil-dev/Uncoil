@@ -41,7 +41,7 @@ export function Fix() {
   const c = useCase();
   const ref = useRef<HTMLDivElement>(null);
   const calm = useCalm();
-  const { scrollYProgress } = useScroll({ target: ref, offset: ["start 0.85", "center 0.45"] });
+  const { scrollYProgress } = useScroll({ target: ref, offset: ["start 0.95", "center 0.55"] });
   const scrolled = useTransform(scrollYProgress, (p) => segment(p, 0.25, 0.95));
   const done = useMotionValue(1);
   const [passed, setPassed] = useState(false);
@@ -71,19 +71,20 @@ export function Fix() {
             </p>
           </div>
 
-          <div ref={ref} className="min-w-0">
-            <div className={`flex flex-col gap-1 text-black/60 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4 ${LABEL}`}>
-              <span className="shrink-0 whitespace-nowrap">{c.fix.metric}</span>
-              <span className="min-w-0 sm:truncate sm:text-right">{after ? "after the fix" : `before: ${c.fix.why}`}</span>
-            </div>
-            {/* Two screen pixels per dissolve pixel on wide screens, so every pixel of the number is the same size. */}
-            <div className="mt-2 max-w-[480px]">
-              <DissolveCanvas width={W} height={H} build={buildFor(c)} progress={calm ? done : scrolled} label={`${c.fix.metric}: ${c.fix.before} before the fix, ${c.fix.afterValue} after, in this example.`} />
-            </div>
-            <div className="mt-6">
-              <CompareWindow c={c} rows={6} />
-            </div>
+          <div className="min-w-0">
+            <CompareWindow c={c} rows={6} />
             <p className={`mt-3 text-black/55 ${LABEL}`}>The Compare view, two runs · example data</p>
+            {/* The price sits under the proof, so it dissolves from before to after as you reach it. */}
+            <div ref={ref} className="mt-10">
+              <div className={`flex flex-col gap-1 text-black/60 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4 ${LABEL}`}>
+                <span className="shrink-0 whitespace-nowrap">{c.fix.metric}</span>
+                <span className="min-w-0 sm:truncate sm:text-right">{after ? "after the fix" : `before: ${c.fix.why}`}</span>
+              </div>
+              {/* Two screen pixels per dissolve pixel on wide screens, so every pixel of the number is the same size. */}
+              <div className="mt-2 max-w-[480px]">
+                <DissolveCanvas width={W} height={H} build={buildFor(c)} progress={calm ? done : scrolled} label={`${c.fix.metric}: ${c.fix.before} before the fix, ${c.fix.afterValue} after, in this example.`} />
+              </div>
+            </div>
             <MoreLinks links={SECTION_LINKS.fix} on="cream" className="mt-2" />
           </div>
         </div>

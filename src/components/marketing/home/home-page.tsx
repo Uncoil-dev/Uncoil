@@ -13,6 +13,7 @@ import { FounderNote } from "./founder";
 import { Hero } from "./hero";
 import { PaperGround } from "./paper";
 import { Night } from "./rounds/broke-wild";
+import { Alerts } from "./rounds/alerts";
 import { CostsNight } from "./rounds/costs-night";
 import { ErrorGroups } from "./rounds/error-groups";
 import { ProofStrip } from "./rounds/proof-strip";
@@ -71,6 +72,9 @@ export function HomePage() {
         </PaperGround>
         <PaperGround marks="errors">
           <ErrorGroups />
+        </PaperGround>
+        <PaperGround marks="alerts">
+          <Alerts />
         </PaperGround>
         <AfterSignup />
         <Inventory />

@@ -63,6 +63,11 @@ const SETS = {
     { kind: "arcs", top: "60%", left: "88%", w: 260, flip: true },
     { kind: "ruler", top: "95%", left: "12%", w: 220 },
   ],
+  alerts: [
+    { kind: "band", top: "8%", left: "-6%", w: 320 },
+    { kind: "steps", top: "74%", left: "86%", w: 240 },
+    { kind: "fan", top: "88%", left: "30%", w: 220 },
+  ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },

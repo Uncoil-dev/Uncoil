@@ -178,6 +178,15 @@ except GuardStopError as stop:
 # From anywhere in the same process: uncoil.kill_agent("planner")
 ```
 
+### Server-side cost caps across servers
+
+`client.orchestrate(policy=RuntimePolicy(enforcement_mode="enforce", ...), ...)` asks your Uncoil project
+before each model call, so caps hold across every server that uses the same key. `max_cost_per_run` and
+`max_cost_per_day` cap a run and the whole project for the UTC day. `max_cost_per_user_per_day` caps each end
+user for the UTC day; it applies when the call has an end user (`end_user_id=` on `orchestrate`, on
+`trace_agent` or on the client). A stopped call raises `CostCeilingExceeded` and is recorded with reason
+`cost_ceiling`, `daily_cost_ceiling` or `user_cap`.
+
 ## Features
 
 - **@trace_agent Decorator:** Automatically captures run lifecycle and errors.

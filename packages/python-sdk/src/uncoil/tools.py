@@ -21,6 +21,7 @@ def _mcp_error(value: Any) -> Optional[Exception]:
 def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
     from . import _client, _payload  # imported late: this module is loaded from the package itself
     from .guard import GuardStep, current_guard
+    from .privacy import with_error_code
 
     def describe(args, kwargs):
         return {"args": list(args), "kwargs": kwargs} if kwargs or len(args) != 1 else args[0]
@@ -44,6 +45,7 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
         if error is not None:
             data["errorType"] = type(error).__name__
             data["errorMessage"] = _payload(str(error))
+            data["metadata"] = with_error_code(None, error)
         guard, step, reserved = guarded
         if guard:
             guard.after_step(step, {"output": output, "error": error}, reserved)

@@ -29,44 +29,32 @@ const GRAIN = {
  * The site footer. The homepage's night path runs across it: the robot keeps walking, lighting
  * each stone it crosses, and the logo forms edge to edge in the dark ground underneath.
  */
-export function SiteFooter({ cta = true }: { cta?: boolean }) {
+export function SiteFooter() {
   return (
     <footer className="relative isolate [overflow:clip] bg-[#090909] text-[#eceae3]">
       {/* The same drafting grid and grain as the light sections, drawn in cream. */}
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={TEXTURE} />
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />
       <div className={`${WRAP} pt-14 md:pt-20`}>
-        {cta ? (
-          <div className="grid items-end gap-10 lg:grid-cols-[1.3fr_0.7fr]">
-            <div>
-              <h2 className={H2}>See every step<br />your agent takes.</h2>
-              <p className={`mt-5 max-w-xl text-[#eceae3]/75 ${BODY}`}>Every run recorded. When one fails, the step that caused it is marked.</p>
-              <div className="mt-8 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap">
-                <Link href={appHref("/sign-up")} className={primary("ink")}>
-                  Start tracing free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
-                </Link>
-                <Link href="/docs" className={secondary("ink")}>
-                  Read the docs
-                </Link>
-              </div>
-            </div>
-            <div className="grid content-start gap-4 border-2 border-[#eceae3] bg-[#090909] p-6 shadow-[6px_6px_0_0_#f4d44d]">
-              <p className={LABEL}>The dispatch · one email a month</p>
-              <p className="font-pixel text-[1.75rem] leading-none tracking-[-0.05em]">Notes on debugging agents, plus what shipped.</p>
-              <NewsletterCapture />
+        <div className="grid items-end gap-10 lg:grid-cols-[1.3fr_0.7fr]">
+          <div>
+            <h2 className={H2}>See every step<br />your agent takes.</h2>
+            <p className={`mt-5 max-w-xl text-[#eceae3]/75 ${BODY}`}>Every run recorded. When one fails, the step that caused it is marked.</p>
+            <div className="mt-8 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap">
+              <Link href={appHref("/sign-up")} className={primary("ink")}>
+                Start tracing free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+              </Link>
+              <Link href="/docs" className={secondary("ink")}>
+                Read the docs
+              </Link>
             </div>
           </div>
-        ) : (
-          // A page that already ends on its own call to start: the footer keeps only the newsletter,
-          // as one quiet row, so the same ask never shows twice in a row.
-          <div className="grid items-center gap-6 border-b border-[#eceae3]/15 pb-10 md:grid-cols-[1fr_minmax(0,420px)]">
-            <div>
-              <p className={`text-[#eceae3]/55 ${LABEL}`}>The dispatch · one email a month</p>
-              <p className="mt-3 font-pixel text-[1.75rem] leading-none tracking-[-0.05em]">Notes on debugging agents, plus what shipped.</p>
-            </div>
+          <div className="grid content-start gap-4 border-2 border-[#eceae3] bg-[#090909] p-6 shadow-[6px_6px_0_0_#f4d44d]">
+            <p className={LABEL}>The dispatch · one email a month</p>
+            <p className="font-pixel text-[1.75rem] leading-none tracking-[-0.05em]">Notes on debugging agents, plus what shipped.</p>
             <NewsletterCapture />
           </div>
-        )}
+        </div>
         {/* Each group sits under a label and a full-strength rule, the way the homepage opens a section. */}
         <nav aria-label="Footer" className="mt-16 grid grid-cols-2 gap-x-8 gap-y-10 md:grid-cols-5">
           {FOOTER_GROUPS.map(([title, links]) => (

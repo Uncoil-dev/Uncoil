@@ -1,18 +1,15 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import Link from "next/link";
-import { ArrowRight } from "lucide-react";
-import { appHref } from "@/lib/app-links";
-import { CopyPromptButton } from "./copy-prompt";
-import { BODY, LABEL, primary, secondary } from "./ui";
+import { LABEL } from "./ui";
 import { useCalm } from "./use-calm";
 
-// The closing scene: one big centered line and the two ways to start, over a field of square
+// The closing scene: one big centered line over a field of square
 // cells shaped like the logo's dissolve, dense at the bottom and scattering upward. A playhead
 // sweeps across and records the field like a run, one cell fails and flashes cream, then a yellow
 // line walks back to the cell that caused it, which turns yellow. The field dissolves and the run
-// plays again. Cells near the pointer brighten, so the field answers the visitor.
+// plays again. Cells near the pointer brighten, so the field answers the visitor. The buttons
+// to start sit right under it, in the footer, so the page asks once.
 
 /** The faint scanlines on the closing panel; the seam above it draws them too. */
 export const SCANLINES = { backgroundImage: "repeating-linear-gradient(0deg, rgba(236,234,227,0.035) 0 1px, transparent 1px 6px)" } as const;
@@ -253,13 +250,6 @@ export function Closing() {
           Know which step broke.
           <span className="block text-[#eceae3]/40">Before your users do.</span>
         </h2>
-        <p className={`mt-6 max-w-lg text-balance text-[#eceae3]/70 ${BODY}`}>Every run recorded, the step that caused a failure marked. Free to start, about five minutes to set up.</p>
-        <div className="mt-8 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap sm:justify-center">
-          <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("ink")}`}>
-            Start tracing free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
-          </Link>
-          <CopyPromptButton wide className={secondary("ink")} />
-        </div>
       </div>
       <Field />
     </section>

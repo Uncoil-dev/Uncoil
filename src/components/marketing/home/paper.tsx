@@ -15,6 +15,8 @@ export const GRID: CSSProperties = {
   ].join(","),
   backgroundSize: "96px 96px, 96px 96px, 12px 12px, 12px 12px",
   backgroundPosition: "center top",
+  // Pinned to the screen, so the grid runs on unbroken from one light section into the next.
+  backgroundAttachment: "fixed",
 };
 
 /**
@@ -272,7 +274,17 @@ export function PaperGround({
           </span>
         ))}
         <span className="absolute inset-y-0 left-1/2 w-full max-w-[calc(1280px+2px)] -translate-x-1/2 border-x border-[#090909]/[0.07]" />
-        <span className="absolute inset-x-0 top-0 h-px bg-[#090909]/20" />
+        {/* Where one sheet meets the next, no rule across the page: print registration marks instead,
+            a tick on each column edge and a small target in the middle, so the paper reads as one
+            continuous sheet with a quiet join. */}
+        <span className="absolute left-1/2 top-0 w-full max-w-[calc(1280px+2px)] -translate-x-1/2">
+          <span className="absolute -left-3 top-0 h-px w-6 bg-[#090909]/30" />
+          <span className="absolute -right-3 top-0 h-px w-6 bg-[#090909]/30" />
+          <svg viewBox="0 0 16 16" className="absolute left-1/2 top-0 size-4 -translate-x-1/2 -translate-y-1/2 text-[#090909]/30">
+            <circle cx="8" cy="8" r="4.5" fill="none" stroke="currentColor" />
+            <path d="M8 0 V16 M0 8 H16" stroke="currentColor" />
+          </svg>
+        </span>
       </div>
       {children}
     </div>

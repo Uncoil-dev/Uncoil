@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { budgetLevel, buildWeeklySummary, describeBudget, periodBounds, projectSpend, renderSummaryEmail, summaryLines } from "./spendMetrics";
+import { budgetLevel, spendBetween, buildWeeklySummary, describeBudget, periodBounds, projectSpend, renderSummaryEmail, summaryLines } from "./spendMetrics";
 
 test("period bounds: week starts Monday, month on the 1st (UTC)", () => {
   const wed = Date.UTC(2026, 9, 14, 12);
@@ -51,4 +51,19 @@ test("weekly summary lists the five costliest runs of the week with links", () =
   const email = renderSummaryEmail("Demo", s, [], "https://x.test/dashboard/p1");
   expect(email.text).toContain("https://x.test/dashboard/p1/runs/run%206");
   expect(email.html).toContain('href="https://x.test/dashboard/p1/runs/run%206"');
+});
+
+test("a run with a non-finite cost counts as zero in spend totals and the weekly summary", () => {
+  const now = Date.parse("2026-12-07T12:00:00Z");
+  const at = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
+  const runs = [
+    { runId: "a", status: "completed" as const, totalCostUsd: 3, startedAt: at(1), primaryModel: "m1" },
+    { runId: "b", status: "completed" as const, totalCostUsd: Number.NaN, startedAt: at(2), primaryModel: "m1" },
+    { runId: "c", status: "completed" as const, totalCostUsd: Number.POSITIVE_INFINITY, startedAt: at(3), primaryModel: "m1" },
+  ];
+  expect(spendBetween(runs, now - 86_400_000, now)).toBe(3);
+  const summary = buildWeeklySummary(runs, now);
+  expect(summary.current.costUsd).toBe(3);
+  expect(summary.topModels[0].costUsd).toBe(3);
+  expect(summary.topRuns.map((r) => r.runId)).toEqual(["a"]);
 });

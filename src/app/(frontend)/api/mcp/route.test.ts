@@ -116,11 +116,12 @@ describe("POST /api/mcp", () => {
     expect(listTraces).not.toHaveBeenCalled();
   });
 
-  it("truncates tool output past 20 KB and marks it", async () => {
+  it("truncates tool output past 20 KB inside the untrusted frame and marks it", async () => {
     getSpansForRun.mockResolvedValue(Array.from({ length: 5 }, (_, i) => ({ spanId: String(i), spanType: "tool", toolName: "t".repeat(9000), errorType: "E" })));
     const output = (await (await tool("get_run", { runId: "run_1" })).json()).result.content[0].text as string;
     expect(output).toContain("[truncated: output limited to 20 KB]");
-    expect(Buffer.byteLength(output)).toBeLessThan(21_500);
+    expect(output.trimEnd().endsWith("UNCOIL_TRACE_DATA>>>")).toBe(true);
+    expect(Buffer.byteLength(output)).toBeLessThan(20_800);
   });
 
   it("rejects oversized bodies and malformed tool params", async () => {

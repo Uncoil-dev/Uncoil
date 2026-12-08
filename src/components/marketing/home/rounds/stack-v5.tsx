@@ -184,13 +184,13 @@ export function StackV5() {
         <Corners />
 
         <div className="relative grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-12">
-          <h2 id="stack-v5-title" className="font-pixel text-[clamp(2.75rem,5.6vw,5.75rem)] leading-[0.9] tracking-[-0.07em] text-balance">
+          <h2 id="stack-v5-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em] text-balance">
             Works with your stack.
-            <span className="mt-2 block text-[#eceae3]/40">Every step has a way&nbsp;in.</span>
+            <span className="mt-1 block text-[#eceae3]/40">Every step has a way&nbsp;in.</span>
           </h2>
           {/* The sentence starts level with the heading's first line and the button ends on its last. */}
           <div className="flex flex-col justify-between gap-8 lg:pb-2 lg:pt-3">
-            <p className="max-w-[40ch] text-pretty text-lg leading-8 text-[#eceae3]/85 xl:text-xl xl:leading-9">
+            <p className="max-w-[40ch] text-pretty text-lg leading-8 text-[#eceae3]/85">
               This is one real run in Uncoil. Each kind of step comes in from something you already use: your agent framework, your model provider, our SDK or OpenTelemetry.
             </p>
             <Link href="/integrations" className={`${primary("ink")} self-start`}>
@@ -222,7 +222,7 @@ export function StackV5() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: "-80px" }}
           transition={{ duration: 0.7, ease: EASE, delay: 0.1 }}
-          className="relative -mb-24 mt-8 shadow-[10px_10px_0_0_#f4d44d] md:-mb-32 md:mt-10 xl:mt-10"
+          className="relative mx-auto -mb-24 mt-8 max-w-[1080px] shadow-[10px_10px_0_0_#f4d44d] md:-mb-32 md:mt-10 xl:mt-10"
           {...release}
         >
           {/* On narrow screens only the tree's half of the picture shows, so its rows stay readable. */}
@@ -283,7 +283,7 @@ export function StackV5() {
               </svg>
 
               {/* The callouts, written onto the empty right half of the trace. */}
-              <ul className="absolute inset-0 hidden xl:block">
+              <ul className="absolute inset-0 hidden xl:block [&_button]:!text-base [&_p]:!text-[13px] [&_p]:!leading-6">
                 {CALLOUTS.map((c, i) => (
                   <li
                     key={c.title}

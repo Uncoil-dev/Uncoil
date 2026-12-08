@@ -42,6 +42,7 @@ def _key_region(api_key: str) -> Optional[str]:
 
 def _request(method: str, url: str, timeout: float, headers: Optional[Dict[str, str]] = None, body: Optional[Dict[str, Any]] = None) -> int:
     """Returns the HTTP status; raises on network trouble. Uses httpx or requests, whichever the SDK already needs."""
+    response: Any
     try:
         import httpx
         response = httpx.request(method, url, headers=headers, json=body, timeout=timeout, follow_redirects=False)
@@ -54,6 +55,7 @@ def _request(method: str, url: str, timeout: float, headers: Optional[Dict[str, 
 def _get_json(url: str, timeout: float, headers: Optional[Dict[str, str]] = None) -> Optional[Dict[str, Any]]:
     """Returns the JSON body of a successful GET, or None for any other answer or error."""
     try:
+        response: Any
         try:
             import httpx
             response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=False)

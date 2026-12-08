@@ -3,6 +3,7 @@
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from "react";
 import { INK_GRID } from "../paper";
 import { useCalm } from "../use-calm";
+import { DASHES } from "./broke-simple";
 
 export const LOOKS = ["pixels", "grid", "scan"] as const;
 export type Look = (typeof LOOKS)[number];
@@ -21,10 +22,10 @@ const useLook = () =>
   );
 
 /**
- * The dot field on the dark sections. Pinned to the screen, so wherever it shows (the 2 a.m. section,
- * the seam above it, the dark side of the cost section) the dots line up as one field.
+ * The ground of the dark sections: the same dash rows as the proof strip and the step-6 panel, so
+ * every dark part of the page reads as one surface.
  */
-export const DOTS = { backgroundImage: "radial-gradient(rgba(236,234,227,0.09) 1px, transparent 1.2px)", backgroundSize: "12px 12px", backgroundAttachment: "fixed" } as const;
+export const DOTS = DASHES;
 
 const PITCH = 12;
 

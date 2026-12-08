@@ -68,9 +68,23 @@ type ProjectTable = ExportableTable | keyof typeof PURGE_ONLY_TABLES;
 const TABLE_INDEXES: Record<ProjectTable, string> = { ...PROJECT_TABLES, ...PURGE_ONLY_TABLES };
 const TABLE_NAMES = Object.keys(PROJECT_TABLES) as ExportableTable[];
 const PURGE_NAMES = Object.keys(TABLE_INDEXES) as ProjectTable[];
-const EXPORT_TABLES = TABLE_NAMES.filter(
-  (name) => name !== "analyticsStatsCache" && name !== "runSpanCache" && name !== "llmConnections",
-);
+const NOT_EXPORTED: ExportableTable[] = ["analyticsStatsCache", "runSpanCache", "costCounters", "llmConnections"];
+const EXPORT_TABLES = TABLE_NAMES.filter((name) => !NOT_EXPORTED.includes(name));
+
+/** Webhook addresses often carry a token in the URL, so exports leave them out. */
+function withoutWebhooks(table: ExportableTable, row: unknown): Record<string, unknown> {
+  const safe: Record<string, unknown> = { ...(row as Record<string, unknown>) };
+  if (table === "alertRules") {
+    delete safe.slackUrl;
+    delete safe.webhookUrl;
+  }
+  // Delivery errors can quote the destination, so they go with it.
+  if (table === "automations" && safe.actionType !== "github_dispatch") {
+    delete safe.destination;
+    delete safe.lastError;
+  }
+  return safe;
+}
 
 /** Which tables a data export contains, in order. */
 export const exportTables = query({
@@ -107,7 +121,7 @@ export const exportPage = query({
     if (!canAdminProject(project, identity)) throw new Error("Admin access required");
     if (!(EXPORT_TABLES as string[]).includes(table)) throw new Error("Unknown table");
     const result = await projectRows(ctx, table as ExportableTable, projectId).paginate({ numItems: 200, cursor });
-    return { rows: result.page as unknown[], isDone: result.isDone as boolean, cursor: result.continueCursor as string };
+    return { rows: result.page.map((row) => withoutWebhooks(table as ExportableTable, row)), isDone: result.isDone as boolean, cursor: result.continueCursor as string };
   },
 });
 

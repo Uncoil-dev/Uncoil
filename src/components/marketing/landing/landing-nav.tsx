@@ -25,14 +25,14 @@ const mono = "font-mono uppercase tracking-[0.14em]";
 const ring = "focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-offset-[-1px] focus-visible:outline-[#f4d44d]";
 
 /**
- * The Dissolve lockup at one logo pixel per CSS pixel, so it stays sharp. Between 1024 and 1179px
- * wide the bar shows only its three bars, which frees the room the menu needs there.
+ * The Dissolve lockup, drawn small and light from the vector logo so the bar reads sleek. It is
+ * narrow enough to keep its full name at every width beside the menu.
  */
 function Logo() {
   return (
     <Link href="/" aria-label="Uncoil home" className={`flex h-11 shrink-0 items-center ${ring} outline-offset-4`}>
-      <span className="block w-[204px] overflow-hidden lg:max-[1179px]:w-[46px]">
-        <Image src="/logos/uncoil/uncoil-logo-crisp-on-dark.svg" alt="Uncoil" width={204} height={38} unoptimized loading="eager" className="block h-[38px] w-[204px] max-w-none" />
+      <span className="block w-[101px] overflow-hidden">
+        <Image src="/logos/uncoil/uncoil-logo-on-dark.svg" alt="Uncoil" width={101} height={26} unoptimized loading="eager" className="block h-[26px] w-[101px] max-w-none" />
       </span>
     </Link>
   );

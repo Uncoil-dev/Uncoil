@@ -16,11 +16,12 @@ def _post(url: str, key: str, payload: Dict[str, Any], timeout: float):
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     try:
         import httpx
-        response = httpx.post(url, headers=headers, json=payload, timeout=timeout, follow_redirects=False)
+        sent = httpx.post(url, headers=headers, json=payload, timeout=timeout, follow_redirects=False)
+        return sent.status_code, sent.text
     except ImportError:
         import requests
-        response = requests.post(url, headers=headers, json=payload, timeout=timeout, allow_redirects=False)
-    return response.status_code, response.text
+        fallback = requests.post(url, headers=headers, json=payload, timeout=timeout, allow_redirects=False)
+        return fallback.status_code, fallback.text
 
 
 def run_fix(run_id: str, note: str, api_key: Optional[str] = None, region: Optional[str] = None, host: Optional[str] = None, timeout: float = 10.0) -> Dict[str, Any]:

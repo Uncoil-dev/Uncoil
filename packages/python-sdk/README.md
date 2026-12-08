@@ -10,7 +10,7 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
-Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph`, `openai-agents` and `claude-agent`), or install `openai` and the others yourself.
+Requires Python 3.8 or newer. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `langgraph`, `smolagents`, `claude-agent` and `openai-agents`), or install `openai` and the others yourself.
 
 ## Quickstart
 
@@ -130,7 +130,7 @@ except uncoil.StepLimitError:
 ### Spend Guard: cost cap, loop stop, kill switch
 
 Pass `guard` to `trace_agent` (or `span(..., root=True, guard=...)`) and every step, wrapped model call and
-wrapped tool call in the run is checked in your code *before* it runs. The model never decides whether to stop.
+wrapped tool call in the run is checked in your code *before* it runs. The model never decides whether to stop. Model and tool steps reported by the OpenAI Agents, LangGraph and Claude Agent integrations count too; for LangGraph the stop is raised to your caller.
 
 If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
 
@@ -178,7 +178,7 @@ except GuardStopError as stop:
 - **Granular Spans:** Manually record LLMs, tools, and custom decisions.
 - **Cost Tracking:** Monitor your infrastructure spend in real-time.
 - **Asynchronous & Synchronous Support:** Works with `async/await` or standard functions.
-- **Session context:** Attach `session_id`, `end_user_id`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each. Pass `metadata` to the client (for example `metadata={"service": "checkout", "customer_tier": "pro"}`) to add the same keys to every span; metadata on a span wins for the same key.
+- **Session context:** Attach `session_id`, `end_user_id`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each. Pass `metadata` to the client (for example `metadata={"service": "checkout", "customer_tier": "pro"}`) to add the same keys to every span; metadata on a span wins for the same key. A metadata value (string, dict or list) longer than 10,000 characters is cut to 10,000 and marked `… [truncated N chars]`, as in the TypeScript SDK, so one large value cannot get the span rejected.
 - **Environment default:** When `environment` is not set, spans use `UNCOIL_ENVIRONMENT`.
 - **Automatic release:** When `release` is not set, the client uses `UNCOIL_RELEASE`, then the commit variable of the deploy platform (Vercel, Railway, Render, Netlify, Cloudflare Pages, GitHub Actions, GitLab CI), then the short commit of the local git checkout. The local lookup runs once, times out quickly and is skipped when git is missing.
 
@@ -228,6 +228,18 @@ client.ingest(spanType="llm", input=question, output=answer, promptVersionId=dep
 
 Prompt responses are cached for 60 seconds by default. Use `cache_ttl_seconds=0` or provide a `fallback` for development and guaranteed-availability behavior. When a prompt cannot be resolved and there is no cached copy or fallback, `get_prompt` raises `UncoilError` with `code` (`prompt_not_found` for a 404, `prompt_failed` otherwise), `status` and a `hint`.
 
+## Running the tests
+
+Install the SDK with its `test` extra before running pytest, from `packages/python-sdk`:
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e ".[test]"
+python -m pytest tests -q
+```
+
+This is what CI runs. Running pytest against a Python that does not have the SDK installed fails with `ModuleNotFoundError` (for example `No module named 'httpx'`), because the tests import the SDK's own dependencies.
+
 ## License
 
 MIT
@@ -256,6 +268,8 @@ with anthropic.messages.stream(model=MODEL, max_tokens=100,
 # Add a callback to a compiled LangGraph invocation.
 graph.invoke(inputs, config={"callbacks": [uncoil.langgraph_callback()]})
 
+# Trace a smolagents agent through its step callbacks (pip install 'uncoil-sdk[smolagents]').
+agent = ToolCallingAgent(tools=tools, model=model, step_callbacks=uncoil.smolagents_callback().step_callbacks)
 # Trace OpenAI Agents SDK runs: each trace becomes one run with agent, tool, handoff and model steps.
 from agents import add_trace_processor
 add_trace_processor(uncoil.openai_agents_processor())
@@ -279,7 +293,7 @@ resources and unsupported convenience methods are passed through without instrum
 
 Calls inside `trace_agent`/`span` inherit their run/parent and custom client. Standalone calls receive
 an independent completed root. LangGraph callbacks preserve graph/node/tool/retriever/model parent IDs and
-concurrent runs, and record retriever calls as retrieval steps with the query and returned documents. A LangGraph `interrupt()` ends the run as paused (`metadata.interrupted`), not failed. The OpenAI Agents processor (`pip install 'uncoil-sdk[openai-agents]'`) records agent, function-tool, handoff and model-call spans with token usage; model errors on a span are recorded as that step's error. Avoid using both framework model callbacks and a provider wrapper (or `uncoil.init()`) for the same call.
+concurrent runs, and record retriever calls as retrieval steps with the query and returned documents. A LangGraph `interrupt()` ends the run as paused (`metadata.interrupted`), not failed. The smolagents callback records one run per agent run, a model step for each action or planning step, and a tool step for each tool call; reaching the step limit ends the run as failed. Pass `step_callbacks` as the dict the callback provides, so planning steps and the final answer are seen too. The OpenAI Agents processor (`pip install 'uncoil-sdk[openai-agents]'`) records agent, function-tool, handoff and model-call spans with token usage; model errors on a span are recorded as that step's error. Avoid using both framework model callbacks and a provider wrapper (or `uncoil.init()`) for the same call.
 Provider packages remain optional; newer framework extras may require a newer Python than the core SDK.
 
 Options: `client=custom_client`, `name="my-agent"`, `capture_input=False`, `capture_output=False`.
@@ -339,6 +353,18 @@ If no API key is set, the client prints one warning and records nothing; decorat
 
 Spans that report an error are kept even when their run was not sampled (`keep_errors=False` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, pass `redact={"pii": False}`.
 
+## Runtime policy, helpers and errors
+
+Names the package exports beyond the client and decorators:
+
+- `uncoil.RuntimePolicy` sets limits for a call: `max_cost_per_run`, `max_cost_per_day`, `fallback_chain`, `max_attempts`, `backoff_ms` and `latency_budget_ms`. It only blocks calls when `enforcement_mode="enforce"`; the default `"observe"` just records.
+- `uncoil.CostCeilingExceeded` is raised when a cost limit stops a call (`ceiling`, `current_cost` in USD, and `daily`). `uncoil.LatencyBudgetExceeded` is raised when a call goes over its latency budget.
+- `uncoil.CancellationToken` is handed to your call function so it can stop early: check `token.is_cancelled` or call `token.check()` in long loops.
+- `uncoil.current_run_id()` and `uncoil.current_span_id()` return the ids of the run and step you are inside, for logs and feedback.
+- `uncoil.build_redactor(pii=True, patterns=None, fn=None)` builds the same clean-up the client applies to prompts and answers.
+- `uncoil.sample_bucket(run_id)` returns a stable number from 0 to 1 for a run id; a run is kept when it is below `sample_rate`.
+- `uncoil.load_uncoil_env()` copies `UNCOIL_*` lines from `.env.local` and `.env` into the environment. Values already set win.
+
 ## Turn tracing off
 
 Set `UNCOIL_DISABLED=1` (also `true`, `yes` or `on`, any case) in staging, unit tests or CI to make the client a no-op. Your code still runs, but nothing is sent to Uncoil and no warnings are printed, even without an API key. Any other value, or no value, leaves tracing on.
@@ -351,7 +377,7 @@ An explicit option wins over the environment variable, so `enabled=True` turns t
 
 ## Keep message content out
 
-Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status and the error type are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
+Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status, the error type and a safe error code (`metadata.errorCode`: an HTTP status such as `429`, or a short code such as `ECONNRESET`, never message text) are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
 ```python
 client = uncoil.UncoilClient(capture_content=False)  # overrides the environment variable
@@ -400,7 +426,7 @@ uncoil doctor            # or: uncoil-doctor, or python -m uncoil doctor
 
 It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. If the key is missing from the environment, the check reads it from `.env.local` or `.env` in the current folder, the same as the client. It never prints the key. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. It also tells you which project traces will land in (`Traces will land in: <name>`). The text report ends with a link to the troubleshooting guide for traces that do not appear.
 
-`uncoil status` is the quick look: it shows which project, API key prefix (never the full key) and host this folder uses, and whether the host accepts the key and has received traces in the last 24 hours. It accepts `--key`, `--region`, `--host` and `--json`, and exits 1 when the key is missing or rejected or the host cannot be reached. It sends no trace.
+`uncoil status` is the quick look: it shows which project, API key prefix (never the full key) and host this folder uses, and whether the host accepts the key and has received traces in the last 24 hours. It accepts `--key`, `--region`, `--host` and `--json`, and exits 1 when the key is missing or rejected or the host cannot be reached. It sends no trace. With `--json`, stdout holds only JSON; a failure prints `{"ok": false, "error": {"code": "...", "message": "..."}}` instead. Exit codes: 0 ok, 1 failure, 2 usage mistake.
 
 `uncoil topics` lists what your traces are about: topic names, counts and sample trace ids. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`.
 
@@ -411,6 +437,9 @@ It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells yo
 `uncoil tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 
 `uncoil guard simulate --max-cost 2 --max-steps 50` replays your most recent runs (100 by default, up to 500 with `--last`) against a cost cap and/or a step limit and prints how many runs the guard would have stopped, the estimated spend avoided and the three costliest stops. It is read-only: it only calls `GET /api/v1/runs` with your key and changes nothing. Run summaries hold totals, so the estimate assumes spend grows evenly across a run's steps. It accepts `--key`, `--region`, `--host` and `--json`.
+
+`uncoil runs` lists recent runs, newest first: date and time in UTC, status, duration, cost, run id and name, with the first error (trimmed) under a failed run. `--failed` keeps only failed runs, `--since 30m|24h|7d` sets the window (default 24h), `--limit` sets the count (1 to 20, default 20), and `--json` prints the runs as a JSON array. It also accepts `--key`, `--region` and `--host`, and uses `GET /api/v1/runs`.
+
 `uncoil report <run_id>` prints a Markdown postmortem of one run to paste into an issue or PR: the first failing step, its trimmed error, cost, duration, a link to the run, and the known fix when the host returns one. Payloads are left out; `--include-io` adds the failing step's input and output, each trimmed to 2 KB. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region` and `--host`. It uses `GET /api/v1/runs/{run_id}`.
 
 `uncoil open [run_id]` opens your dashboard in the default browser: the run in the trace viewer when you pass a run id, otherwise the project's runs list. The project comes from `UNCOIL_PROJECT_ID` (read from `.env.local`/`.env` too); without it the dashboard root opens. Use `--print` to print the address instead, and `--region` or `--host` to pick the host.

@@ -33,10 +33,12 @@ export type SpanPayload = {
   timedOut?: boolean;
   timeoutMs?: number;
   promptVersionId?: string;
+  deploymentId?: string;
 };
 
 const MAX_ID_LENGTH = 200;
 const MAX_METADATA_KEYS = 100;
+const MAX_DEPLOYMENT_ID_LENGTH = 128;
 
 function isIsoString(value: string) {
   return !Number.isNaN(Date.parse(value));
@@ -129,6 +131,13 @@ export function validatePayload(body: Record<string, unknown>):
     return { ok: false, error: "metadata must be an object" };
   }
 
+  if (
+    body.deploymentId !== undefined &&
+    (typeof body.deploymentId !== "string" || body.deploymentId.length > MAX_DEPLOYMENT_ID_LENGTH)
+  ) {
+    return { ok: false, error: `deploymentId must be a string of at most ${MAX_DEPLOYMENT_ID_LENGTH} characters` };
+  }
+
   // Redaction and storage serialize these fields; nesting deep enough to overflow the stack would otherwise surface as a 500.
   for (const key of ["input", "output", "attachments", "metadata"] as const) {
     try {
@@ -136,6 +145,11 @@ export function validatePayload(body: Record<string, unknown>):
     } catch {
       return { ok: false, error: `${key} is nested too deeply to store; flatten it or send it as a string` };
     }
+  }
+
+  // Both SDKs send deploymentId as a top-level field; storage keeps metadata, so it is folded in first (surviving the key cap) unless metadata sets its own.
+  if (typeof body.deploymentId === "string" && (body.metadata as Record<string, unknown> | undefined)?.deploymentId === undefined) {
+    body.metadata = { deploymentId: body.deploymentId, ...(body.metadata as Record<string, unknown> | undefined) };
   }
 
   // Extra metadata keys are dropped (first keys kept) so an over-cap span is still stored; a marker records the trim.

@@ -28,6 +28,7 @@ test("a rule opens one alert when it goes over its limit and resolves it on reco
 
   const first = await t.mutation(internal.alertRules.evaluate, { ruleId });
   expect(first).toMatchObject({ fired: true, emailTo: ["me@example.com"] });
+  expect(first.fired && first.runs.map((run) => run.status)).toEqual(["failed", "failed", "failed"]);
   expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toEqual({ fired: false });
   expect(await t.run((ctx) => ctx.db.query("alerts").collect())).toHaveLength(1);
 

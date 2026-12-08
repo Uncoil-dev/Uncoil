@@ -79,8 +79,8 @@ export function Money() {
         className="absolute inset-y-0 right-0 -z-10 hidden bg-[#090909] lg:block"
         style={{ left: "calc((100% - min(1280px, 100% - 80px)) / 2 + (min(1280px, 100% - 80px) - 48px) / 3 + 48px)" }}
       >
-        {/* The same dot field as the 2 a.m. section it continues, so the dark reads as one surface. */}
-        <DarkField />
+        {/* The same pixel fade as the 2 a.m. section it continues; its bottom joins Works with your stack, which carries the band across the join. */}
+        <DarkField edges="top" />
       </span>
       <div className="mx-auto w-full max-w-[1280px]">
         <div className="grid gap-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>

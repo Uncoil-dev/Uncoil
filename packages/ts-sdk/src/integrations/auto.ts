@@ -54,7 +54,7 @@ export function initTargets(targets: Target[], options: IntegrationOptions = {})
     );
   }
   const ready = Promise.all(pending).then(() => {
-    if (!found) console.warn("Uncoil Warning: init() found no supported model library (openai, @anthropic-ai/sdk), so nothing is traced. Install one, or use the manual API (wrapOpenAI, wrapAnthropic, or trace).");
+    if (!found) console.warn("Uncoil Warning: init() found no supported model library (openai, @anthropic-ai/sdk), so nothing is traced. Install one, or record calls yourself with wrapOpenAI/wrapAnthropic, or traceAgent + span: https://uncoil.dev/docs/typescript");
   });
   return Object.assign(() => uninit(), { ready });
 }

@@ -20,5 +20,5 @@ export default async function UseCasePage({ params }: { params: Promise<{ slug: 
 
   const schema = [breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: page.title, path: `/use-cases/${slug}` }])];
 
-  return <main className="overflow-x-clip bg-[#090909]"><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} /><UseCaseView slug={slug as UseCaseSlug} /></main>;
+  return <div className="overflow-x-clip bg-[#090909]"><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} /><UseCaseView slug={slug as UseCaseSlug} /></div>;
 }

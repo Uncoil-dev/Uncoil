@@ -58,6 +58,7 @@ export default defineSchema({
       enforcementMode: v.union(v.literal("observe"), v.literal("enforce")),
       maxCostPerRun: v.optional(v.number()),
       maxCostPerDay: v.optional(v.number()),
+      maxCostPerUserPerDay: v.optional(v.number()),
       fallbackChain: v.array(v.string()),
       retryPolicy: v.object({
         maxAttempts: v.number(),

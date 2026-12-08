@@ -202,10 +202,10 @@ export function StackV5() {
           Clipped to the dark shape (connector, then the block below it). */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 z-10 hidden h-[120px] overflow-hidden lg:block"
+        className="pointer-events-none absolute inset-x-0 top-0 z-10 hidden h-[216px] overflow-hidden lg:block"
         style={{ clipPath: `polygon(${JOIN} 0, 100% 0, 100% 100%, max(40px, (100% - 1360px) / 2) 100%, max(40px, (100% - 1360px) / 2) 64px, ${JOIN} 64px)` }}
       >
-        <Band at="top" seed={7} />
+        <Band at="top" seed={7} rows={18} />
       </span>
       <div className="relative mx-auto flow-root w-full max-w-[1360px] bg-[#090909] px-5 pt-10 text-[#eceae3] md:px-16 md:pt-14">
         <span aria-hidden="true" className="absolute inset-y-0 left-full hidden w-[50vw] bg-[#090909] lg:block" />
@@ -215,7 +215,7 @@ export function StackV5() {
         </span>
         <Corners />
 
-        <div className="relative grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-12">
+        <div className="relative z-20 grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-12">
           <h2 id="stack-v5-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em] text-balance">
             Works with your stack.
             <span className="mt-1 block text-[#eceae3]/40">Every step has a way&nbsp;in.</span>

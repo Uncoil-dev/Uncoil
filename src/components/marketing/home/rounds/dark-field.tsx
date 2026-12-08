@@ -15,20 +15,21 @@ type Edges = "both" | "top" | "bottom";
 const BAND_COLS = 200, BAND_ROWS = 10, CELL = 12;
 
 /** The squares of one fade band, thick at the outer edge and thinning inward, the same on every visit. */
-export function bandCells(at: "top" | "bottom", seed: number) {
+export function bandCells(at: "top" | "bottom", seed: number, rows = BAND_ROWS) {
   const r = rand(seed);
   const cells: { x: number; y: number; yl: boolean }[] = [];
-  for (let y = 0; y < BAND_ROWS; y++) for (let x = 0; x < BAND_COLS; x++) {
-    const d = at === "top" ? y : BAND_ROWS - 1 - y;
-    if (r() < Math.max(0, 0.32 - d * 0.035)) cells.push({ x, y, yl: r() < 0.06 });
+  for (let y = 0; y < rows; y++) for (let x = 0; x < BAND_COLS; x++) {
+    const d = at === "top" ? y : rows - 1 - y;
+    // Thins out over the band's depth, so a taller band fades more slowly.
+    if (r() < Math.max(0, 0.32 - (d * 0.35) / rows)) cells.push({ x, y, yl: r() < 0.06 });
   }
   return cells;
 }
 
 /** One band of squares, drawn at a fixed pixel size so the squares stay square. */
-export function Band({ at, seed }: { at: "top" | "bottom"; seed: number }) {
-  const cells = bandCells(at, seed);
-  const w = BAND_COLS * CELL, h = BAND_ROWS * CELL;
+export function Band({ at, seed, rows = BAND_ROWS }: { at: "top" | "bottom"; seed: number; rows?: number }) {
+  const cells = bandCells(at, seed, rows);
+  const w = BAND_COLS * CELL, h = rows * CELL;
   return (
     <svg aria-hidden="true" width={w} height={h} viewBox={`0 0 ${w} ${h}`} shapeRendering="crispEdges" className={`pointer-events-none absolute left-1/2 -translate-x-1/2 ${at === "top" ? "top-0" : "bottom-0"}`}>
       {cells.map((c, i) => <rect key={i} x={c.x * CELL} y={c.y * CELL} width={CELL} height={CELL} fill={c.yl ? "rgba(244,212,77,0.5)" : "rgba(236,234,227,0.06)"} />)}

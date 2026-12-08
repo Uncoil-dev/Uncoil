@@ -105,7 +105,7 @@ export function PaperGround({ children, className = "", marks = "page" }: { chil
   return (
     <div className={`relative isolate overflow-x-clip text-[#090909] ${className}`} style={GRID}>
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 hidden md:block">
-        {SETS[marks].map((s, i) => (
+        {(SETS[marks] as readonly Mark[]).map((s, i) => (
           <span key={i} className="absolute" style={{ top: s.top, left: s.left }}>
             <Shape kind={s.kind} w={s.w} flip={s.flip} />
           </span>

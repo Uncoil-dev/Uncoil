@@ -9,6 +9,7 @@ describe("static image cache headers", () => {
     for (const rule of rules) {
       const value = rule.headers.find((h) => h.key === "Cache-Control")?.value ?? "";
       expect(value).toMatch(/max-age=86400/);
+      expect(value).toMatch(/stale-while-revalidate=86400(?!\d)/);
       expect(value).not.toMatch(/immutable/);
     }
   });

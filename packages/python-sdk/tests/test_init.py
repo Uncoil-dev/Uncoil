@@ -48,3 +48,20 @@ def test_env_file_hint_depends_on_gitignore(tmp_path, capsys):
     main(["init", str(tmp_path)])
     out = capsys.readouterr().out
     assert "put it in .env.local" in out and "add .env.local to .gitignore" not in out
+
+
+def test_gitignore_in_a_parent_folder_up_to_the_git_root_counts(tmp_path, capsys):
+    root = tmp_path / "mono"
+    app = root / "services" / "agent"
+    app.mkdir(parents=True)
+    (root / ".git").mkdir()
+    (app / "requirements.txt").write_text("flask\n")
+    (tmp_path / ".gitignore").write_text(".env*\n")  # above the git root: must not count
+    main(["init", str(app)])
+    assert "add .env.local to .gitignore" in capsys.readouterr().out
+    (root / ".gitignore").write_text(".env*\n/.env\n")
+    main(["init", str(app)])
+    assert "put it in .env.local" in capsys.readouterr().out
+    (app / ".gitignore").write_text("!.env*\n")  # a nearer file can un-ignore
+    main(["init", str(app)])
+    assert "add .env.local to .gitignore" in capsys.readouterr().out

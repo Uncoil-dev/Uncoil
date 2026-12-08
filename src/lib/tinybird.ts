@@ -1083,6 +1083,8 @@ function stepsWhere(projectId: string, filters: TraceListFilters, excluding?: Fa
   if(filters.maxTokens!==undefined)clauses.push(`inputTokens + outputTokens <= ${Number(filters.maxTokens)}`);
   return clauses.join(" AND ");
 }
+/** The only columns the grouped step list aggregates; input and output text is never read for it. */
+export const GROUPED_STEP_COLUMNS = "spanId, runId, spanType, toolName, modelId, traceName, errorType, createdAt, latencyMs, costUsd, inputTokens, outputTokens";
 export async function traceSteps(projectId: string, filters: TraceListFilters, grouped = false, withFacets = false) {
   const where=stepsWhere(projectId,filters), page=Math.max(0,Math.floor(filters.page??0)), pageSize=Math.min(200,Math.max(10,Math.floor(filters.pageSize??50)));
   const sort=validStepSort(filters.sort), dir=filters.direction==="asc"?"ASC":"DESC";
@@ -1090,7 +1092,7 @@ export async function traceSteps(projectId: string, filters: TraceListFilters, g
   const query=grouped ? `SELECT ${qualify(STEP_TYPE)} AS type, ${qualify(STEP_NAME)} AS name, argMin(source.spanId, tuple(source.createdAt,source.spanId)) AS spanId, argMin(source.runId, tuple(source.createdAt,source.spanId)) AS runId,
     any(source.traceName) AS traceName, any(source.modelId) AS modelId, min(source.createdAt) AS createdAt, count() AS calls, countIf(${qualify(IS_ERROR)}) AS errors, quantileExact(0.5)(source.latencyMs) AS latencyMs,
     latencyMs AS p50LatencyMs, quantileExact(0.95)(source.latencyMs) AS p95LatencyMs, sum(source.costUsd) AS costUsd, sum(source.inputTokens) AS inputTokens, sum(source.outputTokens) AS outputTokens, '' AS errorType, '' AS errorMessage
-    FROM (SELECT * FROM spans WHERE ${where}) AS source GROUP BY type,name` : `SELECT spanId,runId,${STEP_TYPE} AS type,${STEP_NAME} AS name,traceName,modelId,createdAt,latencyMs,costUsd,inputTokens,outputTokens,errorType,substring(errorMessage,1,280) AS errorMessage,1 AS calls,toUInt8(${IS_ERROR}) AS errors,latencyMs AS p50LatencyMs,latencyMs AS p95LatencyMs FROM spans WHERE ${where}`;
+    FROM (SELECT ${GROUPED_STEP_COLUMNS} FROM spans WHERE ${where}) AS source GROUP BY type,name` : `SELECT spanId,runId,${STEP_TYPE} AS type,${STEP_NAME} AS name,traceName,modelId,createdAt,latencyMs,costUsd,inputTokens,outputTokens,errorType,substring(errorMessage,1,280) AS errorMessage,1 AS calls,toUInt8(${IS_ERROR}) AS errors,latencyMs AS p50LatencyMs,latencyMs AS p95LatencyMs FROM spans WHERE ${where}`;
   const facetKeys: FacetKey[]=["traceName","spanType","toolName","modelId","environment","errorType"];
   const [rows,totals,stats,facets]=await Promise.all([
     tinybirdRows<StepListRow>(`SELECT * FROM (${query}) ORDER BY ${STEP_SORT[sort]} ${dir}, runId, spanId LIMIT ${pageSize} OFFSET ${page*pageSize}`),

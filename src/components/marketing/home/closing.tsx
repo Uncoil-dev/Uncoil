@@ -8,7 +8,7 @@ import { MAIL } from "./founder";
 import { BODY, LABEL, primary, secondary } from "./ui";
 import { INK_GRID, InkMarks } from "./paper";
 import { Shot } from "./rounds/shot";
-import { DarkField } from "./rounds/dark-field";
+import { Band } from "./rounds/dark-field";
 
 const TRACE = "/images/product-screens/trace-2.webp";
 
@@ -19,12 +19,13 @@ const TRACE = "/images/product-screens/trace-2.webp";
 
 export function Closing() {
   return (
-    <section id="close" data-doc-grid="" style={INK_GRID} className="relative isolate overflow-hidden px-5 pb-24 pt-16 text-[#eceae3] md:px-10 md:pb-32 md:pt-24" aria-labelledby="close-title">
+    <section id="close" data-doc-grid="" style={INK_GRID} className="relative isolate z-10 overflow-x-clip px-5 pb-24 pt-16 text-[#eceae3] md:px-10 md:pb-32 md:pt-24" aria-labelledby="close-title">
       {/* The light sheets' drafting grid, grain and marks, drawn in cream; the footer below shares them. */}
       <InkMarks marks="close" />
-      {/* The dark sections' pixel fade along the bottom, under the screen, melting into the footer. */}
-      <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[192px]">
-        <DarkField edges="bottom" />
+      {/* One pixel band across the join with the footer: thickest on the join, thinning up into this
+          section and down into the footer, so neither edge is a flat line. */}
+      <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 -bottom-[132px] h-[264px] overflow-hidden">
+        <Band at="mid" seed={13} rows={22} />
       </span>
       <div className="relative z-10 mx-auto w-full max-w-[1280px]">
         <p className={`text-[#eceae3]/55 ${LABEL}`}>Your next failed run</p>

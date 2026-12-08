@@ -1,24 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import { appHref } from "@/lib/app-links";
 import { pricingCheckoutHref, type BillingInterval } from "@/lib/billing-links";
-import { formatPrice, monthlyPrice, plans, type Plan } from "@/lib/pricing-plans";
+import { formatPrice, monthlyPrice, plans, projectsLabel, type Plan } from "@/lib/pricing-plans";
 import { getCopy } from "@/lib/i18n";
 import { spritePaths } from "@/components/marketing/home/kit";
-
-import { BODY, HERO, LABEL, primary, secondary } from "@/components/marketing/home/ui";
-import { TrailScene } from "@/components/marketing/chrome/trail-scene";
+import { DarkField } from "@/components/marketing/home/rounds/dark-field";
+import { BODY, LABEL, primary, secondary } from "@/components/marketing/home/ui";
 
 type T = ReturnType<typeof getCopy>["pricing"];
 export type HeroProps = { interval: BillingInterval; onInterval: (v: BillingInterval) => void; t: T; founding: boolean };
 
-const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
+const WRAP = "mx-auto w-full max-w-[1280px] px-5 md:px-10";
 const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[#f4d44d]";
 const href = (plan: Plan, interval: BillingInterval) => (plan.id === "free" ? appHref("/sign-up") : appHref(pricingCheckoutHref(plan.id, interval)));
-const price = (plan: Plan, interval: BillingInterval) => formatPrice(monthlyPrice(plan, interval));
 const action = (plan: Plan, t: T) => (plan.id === "free" ? t.startFree : t.getPlan(plan.name));
 const Arrow = () => <ArrowRight className="size-4 transition-transform group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden="true" />;
 
@@ -39,12 +37,12 @@ export function Icon({ id, size = 44, yellow = "#f4d44d" }: { id: string; size?:
   );
 }
 
-/** The billing switch, kept small: the chosen side is cream so yellow stays for the one action. */
+/** The billing switch: the chosen side is cream, so yellow stays for the one action. */
 function Toggle({ interval, onInterval, t }: Pick<HeroProps, "interval" | "onInterval" | "t">) {
   return (
-    <div className={`flex w-fit border-2 border-[#eceae3] ${LABEL}`}>
+    <div role="group" aria-label="Billing period" className={`flex w-fit border-2 border-[#eceae3] ${LABEL}`}>
       {(["monthly", "annual"] as const).map((value) => (
-        <button key={value} type="button" aria-pressed={value === interval} onClick={() => onInterval(value)} className={`min-h-10 px-4 transition-colors ${value === interval ? "bg-[#eceae3] text-[#090909]" : "hover:bg-[#eceae3]/15"} ${ring}`}>
+        <button key={value} type="button" aria-pressed={value === interval} onClick={() => onInterval(value)} className={`min-h-11 px-4 transition-colors ${value === interval ? "bg-[#eceae3] text-[#090909]" : "hover:bg-[#eceae3]/15"} ${ring}`}>
           {value === "monthly" ? t.monthly : t.annual}
         </button>
       ))}
@@ -52,137 +50,139 @@ function Toggle({ interval, onInterval, t }: Pick<HeroProps, "interval" | "onInt
   );
 }
 
-/** The quiet facts under every opening: no card, never billed extra, the founding deal, Enterprise. */
-function Fine({ t, founding, className = "", enterprise = true }: { t: T; founding: boolean; className?: string; enterprise?: boolean }) {
-  return (
-    <div className={`flex flex-wrap items-center gap-x-8 gap-y-3 text-[14px] text-[#eceae3]/70 ${className}`}>
-      <span>No card for Free · never billed extra</span>
-      {founding && (
-        <span className="flex items-center gap-2">
-          <span className="size-2 bg-[#f4d44d]" aria-hidden="true" />
-          Founding members: 40% off for life, first 20 teams
-        </span>
-      )}
-      {enterprise && (
-        <Link href="/contact" className={`group ml-auto inline-flex items-center gap-2 text-[#eceae3] underline-offset-4 hover:underline ${ring}`}>
-          {t.enterprise.name}? {t.enterprise.cta} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" aria-hidden="true" />
-        </Link>
-      )}
-    </div>
-  );
-}
+/** One column of the plan grid. Every row is the same fact for every plan, so plans read across. */
+type Column = { id: string; name: string; line: string; price: string; per: boolean; rows: readonly string[]; features: readonly string[]; cta: ReactNode };
 
-function Headline({ t, children }: { t: T; children?: ReactNode }) {
-  return (
-    <div>
-      <p className={`text-[#eceae3]/60 ${LABEL}`}>{t.eyebrow}</p>
-      <h1 className={`mt-4 ${HERO} !text-[clamp(2.8rem,6vw,5.75rem)]`}>Start free.<br />Pay as you grow.</h1>
-      <p className={`mt-4 max-w-xl text-[#eceae3]/70 ${BODY}`}>Every plan records every step your agent takes.</p>
-      {children}
-    </div>
-  );
-}
+/** The row names on the left of the grid, and on phones beside each value. */
+const ROWS = ["Spans a month", "History", "Members", "Projects"] as const;
 
-/** A plan as a ruled box. `lit` is the one plan the page points at. */
-function PlanBox({ plan, interval, t, lit, tone = "cream", cta = false }: { plan: Plan; interval: BillingInterval; t: T; lit: boolean; tone?: "cream" | "yellow"; cta?: boolean }) {
-  const on = lit ? (tone === "yellow" ? "bg-[#f4d44d] text-[#090909]" : "bg-[#eceae3] text-[#090909]") : "";
-  return (
-    <div className={`flex h-full flex-col p-6 transition-colors duration-500 md:p-7 ${on}`}>
-      <div className="flex items-center gap-4">
-        <Icon id={plan.id} yellow={lit && tone === "yellow" ? "#090909" : "#f4d44d"} />
-        <div>
-          <h2 className="font-pixel text-[2.25rem] leading-none tracking-[-0.05em]">{plan.name}</h2>
-          <p className="mt-1 text-[14px] opacity-75">{t.plans[plan.id].line}</p>
-        </div>
-      </div>
-      <p className="mt-6 flex items-end gap-2">
-        <span className="font-pixel text-[clamp(4.25rem,6.5vw,6rem)] leading-[0.8] tracking-[-0.08em]">{price(plan, interval)}</span>
-        <span className={`pb-1 opacity-60 ${LABEL}`}>{t.perMonth}</span>
-      </p>
-      <p className={`mt-3 opacity-60 ${LABEL}`}>{plan.spans} spans · {plan.retention} of history</p>
-      <ul className="mt-6 grid gap-1.5 text-[14px] leading-5">
-        {t.plans[plan.id].features.slice(0, 3).map((f) => (
-          <li key={f} className="flex gap-2.5"><span className="mt-[7px] size-1.5 shrink-0 bg-current opacity-50" aria-hidden="true" />{f}</li>
-        ))}
-      </ul>
-      <Link
-        href={href(plan, interval)}
-        className={`mt-auto w-full ${lit ? (tone === "yellow" ? `group inline-flex min-h-14 items-center justify-center gap-3 bg-[#090909] px-7 font-mono text-[11px] uppercase tracking-[0.14em] text-[#eceae3] hover:text-[#f4d44d] ${ring}` : primary("cream")) : cta ? primary("ink") : secondary("ink")}`}
-        style={{ marginTop: "2rem" }}
-      >
+const ENTERPRISE_ROWS = ["Custom", "Custom", "Unlimited", "Custom"] as const;
+
+function columns(interval: BillingInterval, t: T): Column[] {
+  const paid = plans.map<Column>((plan) => ({
+    id: plan.id,
+    name: plan.name,
+    line: t.plans[plan.id].line,
+    price: formatPrice(monthlyPrice(plan, interval)),
+    per: true,
+    rows: [plan.spans, plan.retention, plan.members, projectsLabel(plan)],
+    features: t.plans[plan.id].features.slice(0, 3),
+    cta: (
+      <Link href={href(plan, interval)} className={`w-full ${plan.id === "pro" ? primary("cream") : secondary("ink")}`}>
         {action(plan, t)} <Arrow />
       </Link>
-    </div>
+    ),
+  }));
+  const enterprise: Column = {
+    id: "enterprise",
+    name: t.enterprise.name,
+    line: t.enterprise.line,
+    price: t.enterprise.price,
+    per: false,
+    rows: ENTERPRISE_ROWS,
+    features: t.enterprise.features.slice(0, 3),
+    cta: (
+      <Link href="/contact" className={`w-full ${secondary("ink")}`}>
+        {t.enterprise.cta} <Arrow />
+      </Link>
+    ),
+  };
+  return [...paid, enterprise];
+}
+
+/** The grid has eight rows: head, price, four facts, features and the way in. Columns share them through subgrid. */
+const SPAN = "lg:row-span-8 lg:grid lg:grid-rows-subgrid";
+
+function PlanColumn({ c, t }: { c: Column; t: T }) {
+  const lit = c.id === "pro";
+  return (
+    <li
+      aria-label={c.name}
+      className={`relative flex flex-col gap-5 p-6 ${SPAN} lg:gap-0 lg:px-6 lg:py-0 ${lit ? "bg-[#eceae3] text-[#090909] max-lg:order-first lg:-my-5 lg:py-5" : "border-[#eceae3]/20 text-[#eceae3] max-lg:border-2 lg:border-l"}`}
+    >
+      <div className="flex items-center gap-4 lg:pb-6 lg:pt-7">
+        <Icon id={c.id} size={40} yellow={lit ? "#090909" : "#f4d44d"} />
+        <div>
+          <h2 className="font-pixel text-[2rem] leading-none tracking-[-0.05em]">{c.name}</h2>
+          <p className={`mt-1 text-[14px] leading-5 ${lit ? "text-black/65" : "text-[#eceae3]/60"}`}>{c.line}</p>
+        </div>
+      </div>
+      <p className="flex items-end gap-2 lg:pb-6">
+        <span className="font-pixel text-[clamp(3.25rem,4.6vw,4.5rem)] leading-[0.8] tracking-[-0.08em]">{c.price}</span>
+        {c.per && <span className={`pb-1 opacity-60 ${LABEL}`}>{t.perMonth}</span>}
+      </p>
+      {c.rows.map((v, i) => (
+        <p key={ROWS[i]} className={`flex items-baseline justify-between gap-4 border-t py-3 text-[15px] ${lit ? "border-black/15" : "border-[#eceae3]/15"}`}>
+          <span className={`lg:sr-only ${LABEL} opacity-60`}>{ROWS[i]}</span>
+          <span className="font-mono text-[14px]">{v}</span>
+        </p>
+      ))}
+      <ul className={`grid content-start gap-1.5 border-t pt-4 text-[14px] leading-5 lg:pb-6 ${lit ? "border-black/15" : "border-[#eceae3]/15"}`}>
+        {c.features.map((f) => (
+          <li key={f} className="flex gap-2.5">
+            <span className={`mt-[7px] size-1.5 shrink-0 ${lit ? "bg-[#090909]" : "bg-[#f4d44d]"}`} aria-hidden="true" />
+            {f}
+          </li>
+        ))}
+      </ul>
+      <div className="lg:pb-7">{c.cta}</div>
+    </li>
   );
 }
 
-/** Enterprise as a full card beside the paid plans: no number, a conversation. */
-function EnterpriseBox({ t }: { t: T }) {
+/** The left column of the grid: the name of each row, lined up with the plans' values. */
+function RowNames() {
   return (
-    <div className="flex h-full flex-col p-6 md:p-7">
-      <div className="flex items-center gap-4">
-        <Icon id="enterprise" />
-        <div>
-          <h2 className="font-pixel text-[2.25rem] leading-none tracking-[-0.05em]">{t.enterprise.name}</h2>
-          <p className="mt-1 text-[14px] opacity-75">{t.enterprise.line}</p>
-        </div>
-      </div>
-      <p className="mt-6 font-pixel text-[clamp(3.25rem,5vw,4.5rem)] leading-[0.8] tracking-[-0.07em]">{t.enterprise.price}</p>
-      <p className={`mt-3 opacity-60 ${LABEL}`}>{t.enterprise.spans}</p>
-      <ul className="mt-6 grid gap-1.5 text-[14px] leading-5">
-        {t.enterprise.features.slice(0, 3).map((f) => (
-          <li key={f} className="flex gap-2.5"><span className="mt-[7px] size-1.5 shrink-0 bg-current opacity-50" aria-hidden="true" />{f}</li>
-        ))}
-      </ul>
-      <Link href="/contact" className={`mt-auto w-full ${secondary("ink")}`} style={{ marginTop: "2rem" }}>
-        {t.enterprise.cta} <Arrow />
-      </Link>
-    </div>
+    <li aria-hidden="true" className={`hidden text-[#eceae3]/55 ${SPAN} lg:pr-6`}>
+      <span />
+      <span className={`self-end pb-7 ${LABEL}`}>Per month</span>
+      {ROWS.map((r) => (
+        <span key={r} className={`flex items-center border-t border-[#eceae3]/15 py-3 ${LABEL}`}>{r}</span>
+      ))}
+      <span className={`border-t border-[#eceae3]/15 pt-4 ${LABEL}`}>Stand-outs</span>
+      <span />
+    </li>
   );
 }
 
 /**
- * Pro, Team and Enterprise as three cards, with Free as one wide card under all three. The
- * robot walks the night path inside Free: that is where everyone starts.
+ * The top of the pricing page: the headline and billing switch over one wide grid, with the row
+ * names down the left and every plan lined up row by row, so a visitor compares spans, history,
+ * members and projects straight across. Pro is the one cream column, standing out above and below
+ * the grid. The founding deal shows under it while it runs.
  */
 export function PricingHero({ interval, onInterval, t, founding }: HeroProps) {
-  const free = plans.find((p) => p.id === "free")!;
   return (
-    <section id="plans" className="[overflow:clip] bg-[#090909] text-[#eceae3]">
-      <div className={`${WRAP} pb-12 pt-10 md:pt-14`}>
-        <div className="flex flex-wrap items-end justify-between gap-8">
-          <Headline t={t} />
-          <Toggle interval={interval} onInterval={onInterval} t={t} />
+    <section id="plans" aria-labelledby="plans-title" className="relative isolate bg-[#090909] text-[#eceae3]">
+      <DarkField edges="top" />
+      <div className={`${WRAP} pb-16 pt-12 md:pb-20 md:pt-16`}>
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+          <div>
+            <p className={`text-[#eceae3]/55 ${LABEL}`}>{t.eyebrow}</p>
+            <h1 id="plans-title" className="mt-4 font-pixel normal-case text-[clamp(2.8rem,6.4vw,6rem)] leading-[0.88] tracking-[-0.07em]">
+              Start free.<br />Pay as you grow<span className="text-[#f4d44d]">.</span>
+            </h1>
+          </div>
+          <div className="grid gap-4 lg:justify-items-end">
+            <p className={`max-w-sm text-[#eceae3]/70 lg:text-right ${BODY}`}>One price a month per project. Never a bill for going over.</p>
+            <Toggle interval={interval} onInterval={onInterval} t={t} />
+          </div>
         </div>
-        <ul className="mt-10 grid border-l-2 border-t-2 border-[#eceae3] md:grid-cols-3">
-          {plans.filter((p) => p.id !== "free").map((plan) => (
-            <li key={plan.id} className="border-b-2 border-r-2 border-[#eceae3]"><PlanBox plan={plan} interval={interval} t={t} lit={plan.id === "pro"} /></li>
+        <ul className="mt-12 grid gap-4 lg:mt-14 lg:grid-cols-[150px_repeat(4,minmax(0,1fr))] lg:grid-rows-[repeat(8,auto)] lg:gap-0 lg:border-y lg:border-[#eceae3]/20">
+          <RowNames />
+          {columns(interval, t).map((c) => (
+            <PlanColumn key={c.id} c={c} t={t} />
           ))}
-          <li className="border-b-2 border-r-2 border-[#eceae3]"><EnterpriseBox t={t} /></li>
-          <li className="border-b-2 border-r-2 border-[#eceae3] md:col-span-3">
-            <div className="grid items-center gap-6 p-6 md:grid-cols-[minmax(0,1.1fr)_auto_minmax(0,1.2fr)_auto] md:gap-10 md:p-7">
-              <div className="flex items-center gap-4">
-                <Icon id="free" />
-                <div>
-                  <h2 className="font-pixel text-[2.25rem] leading-none tracking-[-0.05em]">{free.name}</h2>
-                  <p className="mt-1 text-[14px] opacity-75">{t.plans.free.line} No card needed.</p>
-                </div>
-              </div>
-              <p className="flex items-end gap-2">
-                <span className="font-pixel text-[clamp(4.25rem,6.5vw,6rem)] leading-[0.8] tracking-[-0.08em]">$0</span>
-                <span className={`pb-1 opacity-60 ${LABEL}`}>{t.perMonth}</span>
-              </p>
-              <ul className="grid gap-1.5 text-[14px] leading-5 sm:grid-cols-2">
-                {[`${free.spans} spans a month`, `${free.retention} of history`, ...t.plans.free.features.slice(0, 2)].map((f) => (
-                  <li key={f} className="flex gap-2.5"><span className="mt-[7px] size-1.5 shrink-0 bg-current opacity-50" aria-hidden="true" />{f}</li>
-                ))}
-              </ul>
-              <Link href={href(free, interval)} className={secondary("ink")}>{t.startFree} <Arrow /></Link>
-            </div>
-            <TrailScene loop flagAt={0.94} className="h-[84px] md:h-[104px]" />
-          </li>
         </ul>
-        <Fine t={t} founding={founding} enterprise={false} className="mt-6" />
+        <div className="mt-10 flex flex-wrap items-center gap-x-8 gap-y-3 text-[14px] text-[#eceae3]/70">
+          <span>No card for Free. Pro and Team start with 7 days free.</span>
+          {founding && (
+            <span className="flex items-center gap-2 text-[#eceae3]">
+              <span className="size-2 bg-[#f4d44d]" aria-hidden="true" />
+              Founding members: 40% off for life, first 20 teams
+            </span>
+          )}
+        </div>
       </div>
     </section>
   );

@@ -1,5 +1,6 @@
 import { PLAN_RETENTION_DAYS } from "@/lib/retention";
 import { plans } from "@/lib/pricing-plans";
+import { BACKUP_DAYS, TRACE_STORE_LOCATION } from "@/lib/data-locations";
 
 type Entry = readonly [string, string];
 type FaqCopy = { faqs: readonly Entry[]; foundingFaq: Entry };
@@ -30,10 +31,16 @@ export function pricingFaqItems(copy: FaqCopy, founding: boolean) {
   return pricingFaqEntries(copy, founding).map(([q, a]) => ({ q, a }));
 }
 
+/** Where a span goes, matching the security page; the US queue is named on purpose. */
+export const dataFaq: Entry = [
+  "Where is my data kept?",
+  `Emails, phone numbers, card numbers and API keys are scrubbed out in the EU before anything moves on. The queue that hands spans on runs in the US, so we don't claim everything stays in the EU. Traces are stored on a server we run ourselves${TRACE_STORE_LOCATION ? ` in ${TRACE_STORE_LOCATION}` : ""}, accounts are in Ireland, and backups stay in the EU for ${BACKUP_DAYS} days.`,
+];
+
 /** Questions the pricing page answers in its own sections (spans, setup, leaving), so its FAQ leaves them out. */
 const ANSWERED_ON_PAGE = new Set(["What is a span?", "What can I send traces from?", "Can I change or cancel later?", "How many spans will I use?", "How many people can join a project?"]);
 
 /** The questions the pricing page's FAQ shows, the same list its structured data describes. */
 export function pricingPageFaqEntries(copy: FaqCopy, founding: boolean) {
-  return pricingFaqEntries(copy, founding).filter(([q]) => !ANSWERED_ON_PAGE.has(q));
+  return [...pricingFaqEntries(copy, founding).filter(([q]) => !ANSWERED_ON_PAGE.has(q)), dataFaq];
 }

@@ -88,6 +88,30 @@ describe("POST /api/mcp", () => {
     expect(missing.isError).toBe(true);
   });
 
+  it("get_run adds the first failing step and the newest fix note saved for the same failure", async () => {
+    query.mockImplementation(async (_fn: unknown, args: { apiKeyHash?: string; fingerprint?: string }) => {
+      if (args.fingerprint) return [{ note: "raise the search timeout to 30s with sk-abcdefghijklmnopqrstuvwxyz123456", runId: "run_0", createdAt: 1 }];
+      return { _id: "proj_A" };
+    });
+    const output = (await (await tool("get_run", { runId: "run_1" })).json()).result.content[0].text as string;
+    expect(output).toContain("first failure: step 2 search");
+    expect(output).toContain("known fix: this failed before and was fixed by: raise the search timeout to 30s");
+    expect(output).toContain("(run run_0)");
+    expect(output).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
+    const lookup = query.mock.calls.find(([, args]) => args.fingerprint)![1];
+    expect(lookup.fingerprint).toMatch(/^[0-9a-f]{12}$/);
+  });
+
+  it("get_run omits the fix line when no note exists or the lookup fails", async () => {
+    query.mockImplementation(async (_fn: unknown, args: { fingerprint?: string }) => {
+      if (args.fingerprint) throw new Error("down");
+      return { _id: "proj_A" };
+    });
+    const output = (await (await tool("get_run", { runId: "run_1" })).json()).result.content[0].text as string;
+    expect(output).toContain("first failure: step 2 search");
+    expect(output).not.toContain("known fix");
+  });
+
   it("get_span returns one redacted, trimmed step with its parent chain", async () => {
     getSpansForRun.mockResolvedValue([
       { spanId: "root", spanType: "agent", toolName: "planner", latencyMs: 10 },

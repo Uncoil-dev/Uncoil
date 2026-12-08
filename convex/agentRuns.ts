@@ -577,7 +577,8 @@ export const listByProject = query({
   },
 });
 
-export const getByRunId = query({
+/** Unchecked lookup for the beta smoke script (run through the Convex CLI). Dashboards use `getByRunIdForViewer`. */
+export const getByRunId = internalQuery({
   args: { runId: v.string(), projectId: v.id("projects") },
   handler: async (ctx, { runId, projectId }) => {
     return await ctx.db

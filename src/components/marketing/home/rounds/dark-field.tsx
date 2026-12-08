@@ -96,7 +96,7 @@ function Scan() {
  */
 export function DarkField() {
   const look = useLook();
-  if (look === "grid") return <span aria-hidden="true" className="absolute inset-0" style={{ ...INK_GRID, backgroundAttachment: "fixed" }} />;
+  if (look === "grid") return <span aria-hidden="true" data-doc-grid="" className="absolute inset-0" style={INK_GRID} />;
   return (
     <>
       <span aria-hidden="true" className="absolute inset-0" style={DOTS} />

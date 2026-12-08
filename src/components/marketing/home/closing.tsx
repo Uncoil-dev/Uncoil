@@ -297,7 +297,7 @@ export function Closing() {
   const fail = c.steps[5];
 
   return (
-    <section id="close" style={INK_GRID} className="relative isolate overflow-hidden px-5 pb-10 pt-14 text-[#eceae3] md:px-10 md:pb-16 md:pt-20" aria-labelledby="close-title">
+    <section id="close" data-doc-grid="" style={INK_GRID} className="relative isolate overflow-hidden px-5 pb-10 pt-14 text-[#eceae3] md:px-10 md:pb-16 md:pt-20" aria-labelledby="close-title">
       {/* The light sheets' drafting grid, grain and marks, drawn in cream; the footer below shares them. */}
       <InkMarks marks="close" />
       <div className="relative z-10 mx-auto flex max-w-[1200px] flex-col items-center text-center">

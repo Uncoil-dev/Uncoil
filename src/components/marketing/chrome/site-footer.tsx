@@ -17,7 +17,7 @@ const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
  */
 export function SiteFooter() {
   return (
-    <footer style={INK_GRID} className="relative isolate [overflow:clip] text-[#eceae3]">
+    <footer data-doc-grid="" style={INK_GRID} className="relative isolate [overflow:clip] text-[#eceae3]">
       {/* The light sheets' drafting grid, grain and marks, drawn in cream, so the footer is part of the page. */}
       <InkMarks marks="footer" />
       <div className={`${WRAP} pt-14 md:pt-20`}>

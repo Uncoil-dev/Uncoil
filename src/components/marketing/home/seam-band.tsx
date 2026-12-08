@@ -69,6 +69,9 @@ const svg = (rects: Rect[], fill: string) =>
   `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${SEAM_COLS} ${SEAM_ROWS}' preserveAspectRatio='xMidYMid slice' shape-rendering='crispEdges'><g fill='${fill}'>${rects
     .map((r) => `<rect x='${r.x}' y='${r.y}' width='${r.w}' height='${r.h}'/>`)
     .join("")}</g></svg>`;
+/** A drafting grid (centered at the top) is lined up with the page; other grounds are left alone. */
+const onPage = (s: CSSProperties) => (s.backgroundPosition === "center top" ? "" : undefined);
+
 const url = (s: string) => `url("data:image/svg+xml,${encodeURIComponent(s)}")`;
 
 /**
@@ -91,8 +94,8 @@ export function SeamBand({ from, to, seed = 1, kind = "melt" }: { from: CSSPrope
   const mask = url(svg(rects, "white"));
   return (
     <div ref={ref} aria-hidden="true" className="relative -my-px h-14 w-full md:h-24">
-      <span className="absolute inset-0" style={from} />
-      <span className="absolute inset-0" style={{ ...to, maskImage: mask, WebkitMaskImage: mask, maskSize: "100% 100%", WebkitMaskSize: "100% 100%" }} />
+      <span className="absolute inset-0" data-doc-grid={onPage(from)} style={from} />
+      <span className="absolute inset-0" data-doc-grid={onPage(to)} style={{ ...to, maskImage: mask, WebkitMaskImage: mask, maskSize: "100% 100%", WebkitMaskSize: "100% 100%" }} />
       {accents.length > 0 && <span className="absolute inset-0" style={{ backgroundImage: url(svg(accents, "#f4d44d")), backgroundSize: "100% 100%" }} />}
     </div>
   );

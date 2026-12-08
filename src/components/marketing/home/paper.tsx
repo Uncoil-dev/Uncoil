@@ -16,7 +16,6 @@ export const GRID: CSSProperties = {
   backgroundSize: "96px 96px, 96px 96px, 12px 12px, 12px 12px",
   backgroundPosition: "center top",
   // Pinned to the screen, so the grid runs on unbroken from one light section into the next.
-  backgroundAttachment: "fixed",
 };
 
 /**
@@ -52,7 +51,6 @@ export const INK_GRID: CSSProperties = {
   ].join(","),
   backgroundSize: "96px 96px, 96px 96px, 12px 12px, 12px 12px",
   backgroundPosition: "center top",
-  backgroundAttachment: "fixed",
 };
 
 /** Grain in cream, for the ink ground. */
@@ -265,7 +263,7 @@ export function PaperGround({
   rich?: boolean;
 }) {
   return (
-    <div className={`relative isolate overflow-x-clip text-[#090909] ${className}`} style={rich ? GRID_RICH : GRID}>
+    <div data-doc-grid="" className={`relative isolate overflow-x-clip text-[#090909] ${className}`} style={rich ? GRID_RICH : GRID}>
       {rich && <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 hidden md:block">
         {(SETS[marks] as readonly Mark[]).map((s, i) => (

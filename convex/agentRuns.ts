@@ -10,6 +10,7 @@ import { MAX_RUNS_SCANNED } from "./budgets";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
 import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
 const MAX_COUNTABLE_RUNS = 1000;
 /** How many recent span ids a run remembers to recognise a span that is delivered again. */
@@ -290,7 +291,7 @@ export const getRunsPageByProject = query({
     }
 
     // Runs past the plan's history window stay hidden even before the daily purge removes them.
-    const days = effectiveRetentionDays(project.planTier, project.retentionDays);
+    const days = effectiveRetentionDays(projectPlanTier(project, Date.now()), project.retentionDays);
     const now = Date.now();
     const withinWindow = <T extends { page: { createdAt?: string; startedAt: string }[] }>(result: T): T => ({
       ...result,
@@ -579,7 +580,7 @@ export const endUserCostsByApiKey = query({
   handler: async (ctx, { apiKeyHash, from, to }) => {
     const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
     if (!project || project.apiKeyStatus !== "active") return null;
-    const days = effectiveRetentionDays(project.planTier, project.retentionDays);
+    const days = effectiveRetentionDays(projectPlanTier(project, Date.now()), project.retentionDays);
     const fromMs = Date.parse(from);
     const keptFromMs = days === null ? fromMs : Math.max(fromMs, Date.now() - days * 24 * 60 * 60_000);
     if (keptFromMs >= Date.parse(to)) return { users: [], truncated: false };

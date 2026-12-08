@@ -3,6 +3,7 @@ import { internalQuery, mutation, query, type QueryCtx } from "./_generated/serv
 import { components } from "./_generated/api";
 import { canAccessProject } from "./projects";
 import { trialDaysFor } from "../src/lib/checkout-trial";
+import { nextPastDueSince, projectPlanTier } from "../src/lib/past-due-grace";
 import { memberLimit, memberLimitMessage } from "../src/lib/plan-limits";
 
 function requireSyncSecret(value: string) {
@@ -86,6 +87,7 @@ export const syncSubscription = mutation({
       stripeSubscriptionId: args.stripeSubscriptionId,
       lastStripeEventBySubscription: nextMarkers,
       stripeSubscriptionStatus: args.status,
+      pastDueSince: nextPastDueSince(args.status, project.pastDueSince, Date.now()),
       stripePriceId: args.stripePriceId,
       planTier: active ? (args.planTier ?? project.planTier ?? "free") : "free",
       subscriptionCurrentPeriodEnd: args.currentPeriodEnd,
@@ -115,7 +117,7 @@ export const getMonthlyUsage = query({
       .take(USAGE_RUN_SCAN_LIMIT + 1);
     const truncated = runs.length > USAGE_RUN_SCAN_LIMIT;
     const spans = runs.slice(0, USAGE_RUN_SCAN_LIMIT).reduce((sum, run) => sum + run.spanCount, 0);
-    return { spans, truncated, planTier: project.planTier ?? "free", trialAvailable: trialDaysFor(project) > 0 };
+    return { spans, truncated, planTier: projectPlanTier(project, Date.now()), trialAvailable: trialDaysFor(project) > 0 };
   },
 });
 

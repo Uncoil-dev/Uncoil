@@ -3,7 +3,7 @@ import { ArrowRight } from "lucide-react";
 import { BACKUP_DAYS } from "@/lib/data-locations";
 import { plans } from "@/lib/pricing-plans";
 import { Eyebrow } from "./eyebrow";
-import { AFTER_EYEBROW, H2, LABEL, SECTION, WRAP } from "./ui";
+import { AFTER_EYEBROW, LABEL, WRAP } from "./ui";
 
 const plan = (id: string) => plans.find((p) => p.id === id)!;
 const [free, pro, team] = [plan("free"), plan("pro"), plan("team")];
@@ -24,7 +24,7 @@ export const FAQS: readonly (readonly [string, string])[] = [
 /** A pixel plus that turns into a minus when its question is open. */
 function Toggle() {
   return (
-    <svg viewBox="0 0 7 7" shapeRendering="crispEdges" className="size-[21px] shrink-0 md:size-[28px]" aria-hidden="true">
+    <svg viewBox="0 0 7 7" shapeRendering="crispEdges" className="size-[14px] shrink-0 md:size-[21px]" aria-hidden="true">
       <rect y="3" width="7" height="1" fill="currentColor" />
       <rect x="3" width="1" height="7" fill="currentColor" className="group-open:hidden" />
     </svg>
@@ -33,30 +33,29 @@ function Toggle() {
 
 export function Faq() {
   return (
-    <section id="faq" className={`scroll-mt-16 text-[#090909] ${SECTION}`} aria-labelledby="mix-faq-title">
+    <section id="faq" className="scroll-mt-16 px-5 py-10 text-[#090909] md:px-10 md:py-14" aria-labelledby="mix-faq-title">
       <div className={WRAP}>
         <Eyebrow n="08" on="cream">Questions</Eyebrow>
-        <div className={`${AFTER_EYEBROW} grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16`}>
-          <div className="flex flex-col">
-            <h2 id="mix-faq-title" className={H2}>Quick answers.</h2>
-            <Link href="/docs" className={`mt-6 inline-flex min-h-11 w-fit items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`}>
-              More in the docs <ArrowRight className="size-3.5" aria-hidden="true" />
-            </Link>
-          </div>
-          <div className="border-t border-[#090909]">
-            {FAQS.map(([q, a], i) => (
-              <details key={q} className="group border-b border-black/25">
-                <summary className="flex cursor-pointer list-none items-center gap-4 py-4 marker:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] md:gap-6 [&::-webkit-details-marker]:hidden">
-                  <span className="w-7 shrink-0 font-mono text-[10px] text-black/50 group-open:text-black">{String(i + 1).padStart(2, "0")}</span>
-                  <span className="flex-1 font-pixel text-[clamp(1.35rem,2.4vw,2rem)] leading-[1.05] tracking-[-0.05em]">
-                    <span className="bg-[linear-gradient(#f4d44d,#f4d44d)] bg-[length:0%_45%] bg-left-bottom bg-no-repeat transition-[background-size] duration-300 group-open:bg-[length:100%_45%] group-hover:bg-[length:100%_45%]">{q}</span>
-                  </span>
-                  <Toggle />
-                </summary>
-                <p className="max-w-2xl pb-6 pl-11 text-base leading-7 text-black/75 md:pl-[3.25rem]">{a}</p>
-              </details>
-            ))}
-          </div>
+        {/* Compact: the heading and docs link on one line, the questions in two columns below. */}
+        <div className={`${AFTER_EYEBROW} flex flex-wrap items-end justify-between gap-x-10 gap-y-3`}>
+          <h2 id="mix-faq-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em]">Quick answers.</h2>
+          <Link href="/docs" className={`inline-flex min-h-11 w-fit items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`}>
+            More in the docs <ArrowRight className="size-3.5" aria-hidden="true" />
+          </Link>
+        </div>
+        <div className="mt-8 grid items-start gap-x-12 border-t border-[#090909] md:grid-cols-2">
+          {FAQS.map(([q, a], i) => (
+            <details key={q} className="group border-b border-black/25">
+              <summary className="flex cursor-pointer list-none items-center gap-3 py-3.5 marker:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] [&::-webkit-details-marker]:hidden">
+                <span className="w-6 shrink-0 font-mono text-[10px] text-black/50 group-open:text-black">{String(i + 1).padStart(2, "0")}</span>
+                <span className="flex-1 font-pixel text-[clamp(1.15rem,1.6vw,1.4rem)] leading-[1.1] tracking-[-0.04em]">
+                  <span className="bg-[linear-gradient(#f4d44d,#f4d44d)] bg-[length:0%_45%] bg-left-bottom bg-no-repeat transition-[background-size] duration-300 group-open:bg-[length:100%_45%] group-hover:bg-[length:100%_45%]">{q}</span>
+                </span>
+                <Toggle />
+              </summary>
+              <p className="pb-4 pl-9 text-[15px] leading-6 text-black/75">{a}</p>
+            </details>
+          ))}
         </div>
       </div>
     </section>

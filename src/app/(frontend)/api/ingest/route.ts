@@ -206,6 +206,7 @@ async function handlePost(request: NextRequest) {
           sessionId: payload.sessionId,
           environment: payload.environment,
           release: payload.release,
+          latencyMs: payload.latencyMs,
         });
         await convex.mutation(api.analyticsCache.upsertRunSpanCache, {
           projectId: projectDocId,

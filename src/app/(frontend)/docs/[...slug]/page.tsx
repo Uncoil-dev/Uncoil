@@ -57,7 +57,7 @@ export default async function DocsArticlePage({ params }: { params: Promise<{ sl
       </header>
       <div className="mx-auto grid max-w-[1440px] lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_260px]">
         <DocsSidebar docs={navigationDocs} activeSlug={doc.slug} />
-        <main className="min-w-0 px-5 py-10 md:px-10 lg:border-l-2 lg:border-[#090909] lg:px-14 lg:py-14">
+        <div className="min-w-0 px-5 py-10 md:px-10 lg:border-l-2 lg:border-[#090909] lg:px-14 lg:py-14">
           <div className="mb-10 xl:hidden"><DocsActions markdown={markdown} installUrl="/docs/mcp-server" /></div>
           <article><MarkdocDoc content={doc.content} /></article>
           <nav aria-label="Previous and next guide" className="mt-16 grid max-w-[760px] border-l-2 border-t-2 border-[#090909] sm:grid-cols-2">
@@ -74,7 +74,7 @@ export default async function DocsArticlePage({ params }: { params: Promise<{ sl
               </Link>
             ) : null}
           </nav>
-        </main>
+        </div>
         <aside className="hidden border-l-2 border-[#090909] px-6 py-10 xl:block">
           <div className="sticky top-28">
             {toc.length > 1 ? <div className="mb-10 max-h-[45vh] overflow-y-auto"><LegalToc items={toc} /></div> : null}

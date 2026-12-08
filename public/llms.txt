@@ -14,6 +14,8 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Python SDK](https://www.uncoil.dev/docs/python): Python installation and instrumentation guidance.
 - [OpenAI, Anthropic and LangGraph](https://www.uncoil.dev/docs/provider-integrations): Wrap provider clients to record model calls, tokens, latency and errors.
 - [Pydantic AI tracing](https://www.uncoil.dev/docs/pydantic-ai): Add the Uncoil capability to a Pydantic AI agent to record each run, model request and tool call as steps in one trace.
+- [Claude Agent SDK tracing](https://www.uncoil.dev/docs/claude-agent-sdk): Trace Claude Agent SDK runs from Python with tool hooks and the message stream.
+- [Mastra tracing](https://www.uncoil.dev/docs/mastra): Send Mastra agent, workflow, model and tool traces to Uncoil with an observability exporter.
 - [What is in a trace](https://www.uncoil.dev/docs/trace-anatomy): The fields on every run and span.
 - [Feedback and scores](https://www.uncoil.dev/docs/feedback-and-scores): Attach end-user feedback and typed scores to traces.
 - [Troubleshoot your first trace](https://www.uncoil.dev/docs/troubleshooting): Fix missing runs, zero cost and duplicate calls.
@@ -26,6 +28,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Integrations](https://www.uncoil.dev/docs/integrations): Implementation guidance for supported integrations.
 - [Self-hosting](https://www.uncoil.dev/docs/self-hosting): Self-hosting guidance and constraints.
 - More guides: [Trace and inspect agent runs](https://www.uncoil.dev/docs/observability), [API and data platform](https://www.uncoil.dev/docs/api-platform), [Public API](https://www.uncoil.dev/docs/public-api), [MCP and agent access](https://www.uncoil.dev/docs/mcp-server), [AI engineering lifecycle](https://www.uncoil.dev/docs/lifecycle), [Prompt caching and reuse](https://www.uncoil.dev/docs/prompt-caching), [Playwright agent observability](https://www.uncoil.dev/docs/playwright).
+- Fix failures: [Let your coding agent read failed runs](https://www.uncoil.dev/docs/coding-agent-trace-tool), [Save what fixed a failure](https://www.uncoil.dev/docs/fix-ledger), [Migrate from proxy-based LLM logging](https://www.uncoil.dev/docs/migrate-from-proxy-logging).
 - [Docs MCP server](https://www.uncoil.dev/api/docs/mcp): Read-only Model Context Protocol server exposing Uncoil's documentation as structured resources for MCP-compatible agent clients.
 
 ## Compare and learn

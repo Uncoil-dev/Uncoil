@@ -14,3 +14,12 @@ describe("bandCells", () => {
     expect(rowCount(bottom, 9)).toBeGreaterThan(rowCount(bottom, 1));
   });
 });
+
+describe("bandCells edge", () => {
+  it("has a ragged inner edge: columns stop at different depths", () => {
+    const cells = bandCells("bottom", 11, 16);
+    const deepest = new Map<number, number>();
+    for (const c of cells) deepest.set(c.x, Math.min(deepest.get(c.x) ?? 99, c.y));
+    expect(new Set(deepest.values()).size).toBeGreaterThan(5);
+  });
+});

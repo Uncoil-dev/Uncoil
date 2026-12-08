@@ -14,14 +14,23 @@ type Edges = "both" | "top" | "bottom";
 
 const BAND_COLS = 200, BAND_ROWS = 16, CELL = 12;
 
-/** The squares of one fade band, thick at the outer edge and thinning inward, the same on every visit. */
+/**
+ * The squares of one fade band, thick at the outer edge and thinning inward, the same on every visit.
+ * Each column reaches its own depth, wandering up and down, so the inner edge is ragged, never a straight line.
+ */
 export function bandCells(at: "top" | "bottom", seed: number, rows = BAND_ROWS) {
   const r = rand(seed);
+  const reach: number[] = [];
+  let walk = 0.7;
+  for (let x = 0; x < BAND_COLS; x++) {
+    walk = Math.min(1, Math.max(0.3, walk + (r() - 0.5) * 0.35));
+    reach.push(rows * walk);
+  }
   const cells: { x: number; y: number; yl: boolean }[] = [];
   for (let y = 0; y < rows; y++) for (let x = 0; x < BAND_COLS; x++) {
     const d = at === "top" ? y : rows - 1 - y;
-    // Thins out over the band's depth, so a taller band fades more slowly.
-    if (r() < Math.max(0, 0.32 - (d * 0.35) / rows)) cells.push({ x, y, yl: r() < 0.06 });
+    const left = 1 - d / reach[x];
+    if (left > 0 && r() < 0.34 * left) cells.push({ x, y, yl: r() < 0.06 });
   }
   return cells;
 }

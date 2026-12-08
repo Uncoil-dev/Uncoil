@@ -12,6 +12,8 @@ npm install @uncoil.dev/sdk
 yarn add @uncoil.dev/sdk
 ```
 
+Requires Node 20 or newer. CI runs the full test suite on Node 24 and checks that the built package loads on Node 20.
+
 ## Quickstart
 
 1. Get an API key. The fastest way is to [sign in from the terminal](#sign-in-from-the-terminal), which saves the key to `.env.local` for you:

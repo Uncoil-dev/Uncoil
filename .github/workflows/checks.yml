@@ -278,6 +278,39 @@ jobs:
         working-directory: packages/ts-sdk
       - run: pip install -e ".[test]" && python -m mypy && python -m pytest tests -q
         working-directory: packages/python-sdk
+      # Oldest supported Node: the built package must load. The full test
+      # suites need newer tooling than the declared minimums.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+      - run: node -e "require('./packages/ts-sdk/dist/index.js')"
+
+  # Python 3.8 has no build on the latest runner image, so its install check
+  # runs on a pinned older image.
+  sdk-python-floor:
+    name: Python SDK installs on 3.8
+    needs: [precheck]
+    if: ${{ !contains(needs.precheck.outputs.skipped, ',sdks,') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The package metadata needs a recent build tool, so the wheel is built
+      # on a current Python and installed on the oldest supported one.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip wheel --no-deps -w "$RUNNER_TEMP/dist" "$GITHUB_WORKSPACE/packages/python-sdk"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.8"
+      - run: python -m pip install "$RUNNER_TEMP"/dist/*.whl
+        working-directory: ${{ runner.temp }}
+      # Integration modules need their extras, so only the core is imported.
+      - run: python -c "import uncoil, uncoil.doctor, uncoil.__main__"
+        working-directory: ${{ runner.temp }}
 
   # Code changes need a test. Pull requests only; other events pass at once.
   # Add the no-tests-needed label (or write "No new test needed: <reason>" in

@@ -72,6 +72,7 @@ async function upsertRunSummary(
     environment?: string;
     release?: string;
     spanId?: string;
+    guardStop?: string;
     latencyMs?: number;
   },
 ) {
@@ -116,6 +117,7 @@ async function upsertRunSummary(
       environment: args.environment,
       release: args.release,
       recentSpanIds,
+      guardStop: args.guardStop,
       errorCount: isFailed ? 1 : undefined,
     });
     if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
@@ -158,6 +160,7 @@ async function upsertRunSummary(
     release: existing.release ?? args.release,
     updatedAt: isLater ? args.createdAt : existing.updatedAt,
     recentSpanIds,
+    guardStop: existing.guardStop ?? args.guardStop,
   });
 
   return { id: existing._id, created: false };
@@ -176,6 +179,7 @@ export const upsertRunFromSpan = mutation({
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
     spanId: v.optional(v.string()),
+    guardStop: v.optional(v.string()),
     latencyMs: v.optional(v.number()),
   },
   handler: async (ctx, { serverSecret, ...args }) => {

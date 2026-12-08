@@ -113,3 +113,21 @@ test("pricing comparison tables in every language match the plan config and enfo
     assert.deepEqual(retentionCells.map(digits), plans.map((plan) => planRetentionDays(plan.id)));
   }
 });
+
+test("pricing feature rows mark a plan as missing a feature only where the backend gates it", async () => {
+  const { readFile } = await import("node:fs/promises");
+  // Backend modules behind each "What you can do" row, in table order.
+  const modules = [
+    [], [], ["costs.ts"], ["datasets.ts", "evaluation.ts"], ["guardHalts.ts"], ["prompts.ts"],
+    ["alertRules.ts"], [], ["experiments.ts"], ["comments.ts", "annotations.ts"], [],
+  ];
+  const gated = await Promise.all(modules.map(async (files) => {
+    const sources = await Promise.all(files.map((file) => readFile(new URL(`../../../convex/${file}`, import.meta.url), "utf8").catch(() => "")));
+    return sources.some((source) => /planTier \?\? "free"\) === "free"/.test(source));
+  }));
+  for (const dict of [en, de, no]) {
+    const rows = dict.pricing.compareGroups[2].rows;
+    assert.equal(rows.length, modules.length);
+    rows.forEach((row, i) => assert.equal(row.slice(1, 4).includes("—"), gated[i], `${row[0]} must show "—" only when gated`));
+  }
+});

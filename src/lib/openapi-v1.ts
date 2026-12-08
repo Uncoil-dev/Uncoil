@@ -147,7 +147,22 @@ export const openApiV1 = {
         responses: {
           "200": {
             description: "The run's cost breakdown.",
-            content: { "application/json": { schema: { type: "object", properties: { runId: { type: "string" }, totalUsd: { type: "number" }, wastedUsd: { type: "number" }, wastedShare: { type: "number" }, steps: { type: "array", items: { type: "object" } }, mostExpensive: { type: ["object", "null"] }, contextGrowth: { type: "object" } }, required: ["runId", "totalUsd", "steps"] } } },
+            content: { "application/json": { schema: { type: "object", properties: { runId: { type: "string" }, totalUsd: { type: "number" }, wastedUsd: { type: "number" }, wastedShare: { type: "number" }, steps: { type: "array", items: { type: "object" } }, mostExpensive: { type: ["object", "null"] }, contextGrowth: { type: "array", items: { type: "object" } } }, required: ["runId", "totalUsd", "steps"] },
+              example: {
+                runId: "run_8f2c1a",
+                totalUsd: 0.042,
+                steps: [
+                  { spanId: "span_2", name: "gpt-4o", costUsd: 0.03, share: 0.714, repeated: false },
+                  { spanId: "span_3", name: "gpt-4o", costUsd: 0.012, share: 0.286, repeated: true },
+                ],
+                wastedUsd: 0.012,
+                wastedShare: 0.286,
+                mostExpensive: { spanId: "span_2", name: "gpt-4o", costUsd: 0.03, share: 0.714, repeated: false },
+                contextGrowth: [
+                  { spanId: "span_2", index: 0, inputTokens: 1200, ratio: 1, grown: false },
+                  { spanId: "span_3", index: 1, inputTokens: 1250, ratio: 1.042, grown: false },
+                ],
+              } } },
           },
           "401": { $ref: "#/components/responses/Error" },
           "404": { $ref: "#/components/responses/Error" },

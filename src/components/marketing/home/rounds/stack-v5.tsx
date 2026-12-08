@@ -255,7 +255,7 @@ export function StackV5() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: "-80px" }}
           transition={{ duration: 0.7, ease: EASE, delay: 0.1 }}
-          className="relative mx-auto -mb-16 mt-8 max-w-[880px] shadow-[10px_10px_0_0_#f4d44d] md:-mb-20 md:mt-10 xl:mt-8"
+          className="relative z-20 mx-auto -mb-16 mt-8 max-w-[880px] shadow-[10px_10px_0_0_#f4d44d] md:-mb-20 md:mt-10 xl:mt-8"
           {...release}
         >
           {/* On narrow screens only the tree's half of the picture shows, so its rows stay readable. */}

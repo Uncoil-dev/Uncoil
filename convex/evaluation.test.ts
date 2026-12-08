@@ -129,3 +129,24 @@ test("dashboard feedback rejects values that do not fit the feedback kind", asyn
   await owner.mutation(api.evaluationEngine.recordFeedback, { ...base, kind: "star", value: 4 });
   expect(await owner.query(api.evaluation.listScores, { projectId })).toHaveLength(1);
 });
+
+test("evaluation results can be narrowed by trace or job without leaking another project's rows", async () => {
+  const { t, owner, projectId } = await setup();
+  const evaluatorId = await owner.mutation(api.evaluationEngine.createEvaluator, { projectId, name: "one", type: "code", criteria: "not_empty", target: "trace", scoreType: "boolean", rule: "not_empty", sampleRate: 0, enabledOnline: false });
+  const seeded = await t.run(async (ctx) => {
+    const otherProject = await ctx.db.insert("projects", { name: "Other", clerkOrgId: "org2", clerkUserId: "other" });
+    const job = (pid: Id<"projects">) => ctx.db.insert("evaluationJobs", { projectId: pid, mode: "offline", status: "completed", itemCount: 1, completedCount: 1, failedCount: 0, createdBy: "owner", createdAt: 1 });
+    const [jobA, jobB, otherJob] = [await job(projectId), await job(projectId), await job(otherProject)];
+    const row = (pid: Id<"projects">, jobId: Id<"evaluationJobs">, traceId: string) =>
+      ctx.db.insert("evaluationResults", { projectId: pid, jobId, evaluatorId, evaluatorVersion: 1, traceId, value: true, dataType: "boolean", status: "passed", createdAt: 1 });
+    await row(projectId, jobA, "t1");
+    await row(projectId, jobB, "t2");
+    await row(otherProject, otherJob, "t1");
+    return { jobA };
+  });
+  expect(await owner.query(api.evaluationEngine.results, { projectId })).toHaveLength(2);
+  const byTrace = await owner.query(api.evaluationEngine.results, { projectId, traceId: "t1" });
+  expect(byTrace.map((r) => r.traceId)).toEqual(["t1"]);
+  const byJob = await owner.query(api.evaluationEngine.results, { projectId, jobId: seeded.jobA });
+  expect(byJob.map((r) => r.traceId)).toEqual(["t1"]);
+});

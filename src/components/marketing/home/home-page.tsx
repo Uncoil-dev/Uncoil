@@ -21,7 +21,6 @@ import { Price } from "./price";
 import { Setup } from "./setup";
 import { SeamBand } from "./seam-band";
 import { PAPER as HERO_PAPER } from "./hero";
-import { DOTS } from "./rounds/live";
 import { DASHES } from "./rounds/broke-simple";
 import { GRID, GRID_RICH, INK_GRID } from "./paper";
 
@@ -32,7 +31,7 @@ const SKIN = {
   proof: { ...DASHES, backgroundColor: INK },
   paper: GRID,
   paperRich: GRID_RICH,
-  live: { ...DOTS, backgroundColor: INK },
+  live: { backgroundColor: INK },
   close: INK_GRID,
 };
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { DarkField } from "./dark-field";
 import { Fragment, useEffect, useState, type FocusEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -138,11 +139,6 @@ function frames(c: Callout): [Box, Box] {
 
 const hole = (b: Box) => `M${b.x} ${b.y} V${b.y + b.h} H${b.x + b.w} V${b.y} Z`;
 
-/** The panel's own texture: faint bars stepping down and right, like spans in a waterfall. */
-const WATERFALL = {
-  backgroundImage: `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='132' height='48'><g fill='%23eceae3'><rect x='0' y='0' width='46' height='2' opacity='0.1'/><rect x='18' y='12' width='58' height='2' opacity='0.07'/><rect x='44' y='24' width='30' height='2' opacity='0.1'/><rect x='70' y='36' width='50' height='2' opacity='0.06'/></g></svg>")`,
-} as const;
-
 /** A light strip's own surface: very fine diagonal lines over a touch of grain, never flat cream. */
 const SHADE_FINE = {
   backgroundImage: `repeating-linear-gradient(135deg, rgba(9,9,9,0.035) 0 1px, transparent 1px 5px), ${GRAIN.backgroundImage}`,
@@ -218,8 +214,11 @@ export function StackV5() {
         style={{ left: "calc((100% - min(1280px, 100% - 80px)) / 2 + (min(1280px, 100% - 80px) - 48px) / 3 + 48px)" }}
       />
       <div className="relative mx-auto flow-root w-full max-w-[1360px] bg-[#090909] px-5 pt-10 text-[#eceae3] md:px-16 md:pt-14">
-        <span aria-hidden="true" className="absolute inset-y-0 left-full hidden w-[50vw] bg-[#090909] lg:block" style={WATERFALL} />
-        <span aria-hidden="true" className="absolute inset-0" style={WATERFALL} />
+        <span aria-hidden="true" className="absolute inset-y-0 left-full hidden w-[50vw] bg-[#090909] lg:block" />
+        {/* The same pixel fade as the other dark sections, run out under the block's extension to the right. */}
+        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 right-0 lg:right-[-50vw]">
+          <DarkField />
+        </span>
         <Corners />
 
         <div className="relative grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-12">

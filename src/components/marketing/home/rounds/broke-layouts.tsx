@@ -333,10 +333,110 @@ function Zoom() {
   );
 }
 
+/** The panel texture: faint chevrons pointing back, like reading a run from its end. */
+const BACK = {
+  backgroundImage: `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='56' height='40'><g fill='none' stroke='%23eceae3' stroke-width='1.4' opacity='0.07'><path d='M20 6 L12 12 L20 18'/><path d='M48 26 L40 32 L48 38'/></g></svg>")`,
+} as const;
+
+/** Per note: its pin, the part it frames, where its label sits, and the phone zoom window (all % of the picture). */
+const PINS = [
+  { pin: { x: 72, y: 20.5 }, label: "right", view: { left: 0, top: 4, width: 52 } },
+  { pin: { x: 62, y: 34 }, label: "left", view: { left: 52, top: 18.9, width: 48 } },
+  { pin: { x: 40, y: 82 }, label: "right", view: { left: 0, top: 8.8, width: 54 } },
+] as const;
+
+/** 4b. Picture first, pushed further: the run hangs out of a textured dark band; pins frame their part and name it. */
+export function PictureFirstPlus() {
+  const { on, pick, release } = useTurns(3);
+  const spot = SPOTS[on];
+  const view = PINS[on].view;
+  return (
+    <section id="break" className="scroll-mt-16 pb-24 pt-24 md:pb-32 md:pt-32" aria-labelledby="ed-break-title" data-layout="pins">
+      <div className="relative bg-[#090909] px-5 pt-10 md:px-10 md:pt-12">
+        <span aria-hidden="true" className="absolute inset-0" style={BACK} />
+        <div className="relative mx-auto w-full max-w-[1280px]">
+          <Corners />
+          <motion.div
+            initial={{ opacity: 0, y: 24 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, margin: "-80px" }}
+            transition={{ duration: 0.7, ease: EASE }}
+            className="relative top-16 mx-auto shadow-[12px_12px_0_0_#f4d44d] md:top-32 md:w-[92%]"
+            onMouseLeave={release}
+          >
+            <div className="relative aspect-[16/11] overflow-hidden md:hidden">
+              <motion.div className="absolute left-0 top-0" initial={false} animate={{ width: `${10000 / view.width}%`, x: `-${view.left}%`, y: `-${view.top}%` }} transition={{ duration: 0.7, ease: EASE }}>
+                <Image src={SRC} alt={ALT} width={W} height={H} sizes="250vw" className="block h-auto w-full" />
+                <motion.span aria-hidden="true" initial={false} animate={{ left: `${spot.left}%`, top: `${spot.top}%`, width: `${spot.width}%`, height: `${spot.height}%` }} transition={{ duration: 0.6, ease: EASE }} className="absolute border-2 border-[#f4d44d]" />
+              </motion.div>
+            </div>
+            <div className="relative hidden md:block">
+              <div className="relative overflow-hidden">
+                <Image src={SRC} alt={ALT} width={W} height={H} sizes="(min-width: 1280px) 1180px, 100vw" className="block h-auto w-full" />
+                <motion.span
+                  aria-hidden="true"
+                  initial={false}
+                  animate={{ left: `${spot.left}%`, top: `${spot.top}%`, width: `${spot.width}%`, height: `${spot.height}%` }}
+                  transition={{ duration: 0.6, ease: EASE }}
+                  className="absolute border-2 border-[#f4d44d] shadow-[0_0_0_9999px_rgba(9,9,9,0.45)]"
+                />
+              </div>
+              {PINS.map((p, i) => (
+                <div key={i} className="absolute -translate-y-1/2" style={{ left: `${p.pin.x}%`, top: `${p.pin.y}%` }}>
+                  <button
+                    type="button"
+                    aria-label={NOTES[i].title}
+                    aria-pressed={on === i}
+                    onMouseEnter={() => pick(i)}
+                    onFocus={() => pick(i)}
+                    onClick={() => pick(i)}
+                    className={`relative grid size-11 -translate-x-1/2 place-items-center border-2 transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#eceae3] ${on === i ? "border-[#090909] bg-[#f4d44d]" : "border-[#f4d44d] bg-[#090909]"}`}
+                  >
+                    <Icon icon={NOTES[i].icon} ink={on === i ? "#090909" : "#eceae3"} />
+                  </button>
+                  <span
+                    aria-hidden="true"
+                    className={`absolute top-1/2 -translate-y-1/2 whitespace-nowrap bg-[#eceae3] px-3 py-1.5 font-mono text-[12px] uppercase tracking-[0.12em] text-[#090909] shadow-[3px_3px_0_0_#090909] transition-opacity duration-300 ${p.label === "right" ? "left-8" : "right-8"} ${on === i ? "opacity-100" : "opacity-0"}`}
+                  >
+                    {NOTES[i].title}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </motion.div>
+        </div>
+      </div>
+      <div className="mx-auto grid w-full max-w-[1280px] gap-10 px-5 pt-32 md:px-10 md:pt-52 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <Heading className="text-[clamp(2.8rem,5.8vw,6rem)]" dim="text-black/40" />
+        <div>
+          <p className="max-w-[40ch] text-lg leading-8 text-black/75">{SENTENCE}</p>
+          <ol className="mt-8 border-t-2 border-[#090909]" onMouseLeave={release}>
+            {NOTES.map((n, i) => (
+              <li key={n.key} className="border-b border-[#090909]/15">
+                <button type="button" aria-pressed={on === i} onMouseEnter={() => pick(i)} onFocus={() => pick(i)} onClick={() => pick(i)} className={`grid w-full grid-cols-[2.25rem_1fr] gap-x-3 py-3 text-left transition-opacity duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${on === i ? "" : "opacity-45"}`}>
+                  <Icon icon={n.icon} />
+                  <span>
+                    <span className="block font-medium">{n.title}</span>
+                    {on === i && <span className="mt-0.5 block text-black/70">{n.text}</span>}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          <div className="mt-8">
+            <Button on="cream" />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function BrokeLayouts({ v }: { v: number }) {
   if (v === 2) return <Backwards />;
   if (v === 3) return <Question />;
   if (v === 4) return <PictureFirst />;
   if (v === 5) return <Zoom />;
+  if (v === 6) return <PictureFirstPlus />;
   return <Callouts />;
 }

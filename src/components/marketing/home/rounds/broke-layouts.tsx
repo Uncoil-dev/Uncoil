@@ -507,6 +507,62 @@ function Board() {
   );
 }
 
+/** A crosshair at a corner of a ruled cell. */
+function Cross({ className }: { className: string }) {
+  return (
+    <span aria-hidden="true" className={`absolute size-3 ${className}`}>
+      <span className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-[#090909]/60" />
+      <span className="absolute left-0 top-1/2 h-px w-full -translate-y-1/2 bg-[#090909]/60" />
+    </span>
+  );
+}
+
+/** One cell of the ruled sheet: dashed rules on its edges and crosshairs at its corners. */
+function Cell({ className = "", children }: { className?: string; children: ReactNode }) {
+  return (
+    <div className={`relative border border-dashed border-[#090909]/30 p-6 md:p-8 ${className}`}>
+      <Cross className="-left-1.5 -top-1.5" />
+      <Cross className="-right-1.5 -top-1.5" />
+      <Cross className="-bottom-1.5 -left-1.5" />
+      <Cross className="-bottom-1.5 -right-1.5" />
+      {children}
+    </div>
+  );
+}
+
+/** 9. A ruled sheet: dashed cells with crosshairs, the parts of the run in the cells, and the heading set last in the bottom corner. */
+function Sheet() {
+  return (
+    <Section>
+      <div className="mx-auto grid w-full max-w-[1360px] md:grid-cols-12 [&>div]:-ml-px [&>div]:-mt-px">
+        <Cell className="md:col-span-5">
+          <Caption icon={FLAG}>It failed here</Caption>
+          <Crop box={PART.failed} alt="The Failed line: lookup_order, ValidationError, order not found for this customer." className="bg-[#0b0d10] shadow-[6px_6px_0_0_#090909]" />
+          <p className="mt-5 max-w-[36ch] text-black/70">The run is marked failed, with the step and its error on one line.</p>
+        </Cell>
+        <Cell className="md:col-span-7 md:row-span-2">
+          <Caption icon={SAYS}>Uncoil says why</Caption>
+          <Crop box={PART.answer} alt="Ask AI's answer: the first thing to fail was lookup_order with a ValidationError; start there." className="bg-[#0b0d10] shadow-[10px_10px_0_0_#f4d44d]" />
+          <p className="mt-6 max-w-[44ch] text-black/70">Ask what went wrong and get a plain answer about the first step that failed, with a link to it.</p>
+        </Cell>
+        <Cell className="md:col-span-5">
+          <Caption icon={JUMP}>One click to the step</Caption>
+          <Crop box={PART.step} alt="The step tree with lookup_order marked as the failed step." className="bg-[#0b0d10] shadow-[6px_6px_0_0_#090909]" />
+        </Cell>
+        <Cell className="flex flex-col justify-end md:col-span-5">
+          <p className="max-w-[36ch] text-lg leading-8 text-black/75">The error shows up at the end, but the cause is often earlier.</p>
+          <div className="mt-6">
+            <Button on="cream" />
+          </div>
+        </Cell>
+        <Cell className="order-first flex items-end justify-end md:order-none md:col-span-7">
+          <Heading className="text-right text-[clamp(2.6rem,4.8vw,5rem)]" dim="text-black/40" />
+        </Cell>
+      </div>
+    </Section>
+  );
+}
+
 export function BrokeLayouts({ v }: { v: number }) {
   if (v === 2) return <Backwards />;
   if (v === 3) return <Question />;
@@ -515,5 +571,6 @@ export function BrokeLayouts({ v }: { v: number }) {
   if (v === 6) return <PictureFirstPlus />;
   if (v === 7) return <Conversation />;
   if (v === 8) return <Board />;
+  if (v === 9) return <Sheet />;
   return <Callouts />;
 }

@@ -1,6 +1,6 @@
 /**
  * Switch that keeps message content out of everything the SDK sends.
- * With content capture off, spans keep names, timings, token counts, cost, status and the error type;
+ * With content capture off, spans keep names, timings, token counts, cost, status, the error type and a safe error code;
  * prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text are left out. Metadata you attach yourself is still sent.
  */
 import { readEnv } from "./env";
@@ -37,6 +37,28 @@ export function stripSpanContent<T extends object>(span: T): T {
     });
   }
   return { ...copy, input: "", output: "", metadata: { ...metadata, contentRecorded: false } } as unknown as T;
+}
+
+const CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,40}$/;
+
+/**
+ * A short, content-free reason for a failure: an HTTP status (100-599) or a Node-style code such as ECONNRESET.
+ * Only those two shapes pass, so message text can never ride along, and it is sent whether capture is on or off.
+ */
+export function safeErrorCode(error: unknown): string | undefined {
+  if (error === null || typeof error !== "object") return undefined;
+  const source = error as Record<string, unknown>;
+  const response = source.response && typeof source.response === "object" ? (source.response as Record<string, unknown>) : {};
+  for (const value of [source.status, source.statusCode, response.status]) {
+    if (typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599) return String(value);
+  }
+  return typeof source.code === "string" && CODE_PATTERN.test(source.code) ? source.code : undefined;
+}
+
+/** Add the failure's safe error code to span metadata, when it has one. */
+export function withErrorCode(metadata: Record<string, unknown> | undefined, error: unknown): Record<string, unknown> | undefined {
+  const code = safeErrorCode(error);
+  return code ? { ...metadata, errorCode: code } : metadata;
 }
 
 const FEEDBACK_KEYS = ["projectId", "traceId", "spanId", "kind", "name", "value", "dataType", "endUserId", "dedupeKey"];

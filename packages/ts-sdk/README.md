@@ -12,6 +12,8 @@ npm install @uncoil.dev/sdk
 yarn add @uncoil.dev/sdk
 ```
 
+Requires Node 20 or newer. CI runs the full test suite on Node 24 and checks that the built package loads on Node 20.
+
 ## Quickstart
 
 1. Get an API key. The fastest way is to [sign in from the terminal](#sign-in-from-the-terminal), which saves the key to `.env.local` for you:
@@ -160,6 +162,11 @@ If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of 
   it is cleared, so stopped agents do not restart on their own. If the switch cannot be reached for 10 seconds
   (`maxStaleMs`), or at the start of a run, the run stops. Trouble sending traces never stops a run.
 
+- **Project cost cap (Pro and Team):** `npx @uncoil.dev/sdk guard set-cap 5` sets a cost cap per run for the
+  whole project (`guard set-cap off` removes it; over HTTP it is `PUT /api/guard/cap` with `{ "maxCostUsd": 5 }`).
+  Runs with `remoteKillSwitch` on fetch it with the kill switch check and apply the lower of it and their own
+  `maxCostUsd`. If the cap cannot be fetched, the last cap seen (or your own) stays in force.
+
 If a check itself fails, the run stops (fail closed). A stopped run throws `GuardStopError`. The error carries `reason`, `primitive`, `limit`, `observed`, `scope` and `failedClosed`,
 and its message names the limit, the value reached, what was spent and links to the docs. Its `receipt`
 says which limit tripped, the limit against the value seen, the last steps, what was spent, and the last
@@ -181,6 +188,16 @@ try { await agent(task); } catch (error) {
 }
 // From anywhere in the same process: killAgent("planner");
 ```
+
+### Spend caps shared across servers
+
+The Spend Guard counts spend inside one process. To hold a cap across every server or serverless instance,
+call models through `client.orchestrate({ policy, model, call })` with `enforcementMode: "enforce"`. Before
+each call it asks Uncoil once, and the shared counters on the server check `maxCostPerRun`, `maxCostPerDay`
+and `maxCostPerUserPerDay`. The per-user cap applies to the `endUserId` passed to `orchestrate`, or the
+client's `endUserId`; calls without one are not limited per user. A refused call throws `CostCeilingError`
+with `reason` set to `cost_ceiling`, `daily_cost_ceiling` or `user_cap`, and a blocked step is added to the
+trace. If Uncoil cannot be reached, the call goes ahead (fail open).
 
 ## Features
 
@@ -430,7 +447,7 @@ When a run wrapped in `traceAgent` fails, the SDK prints one line with the step 
 npx @uncoil.dev/sdk login
 ```
 
-Opens your browser so you can sign in (or create a free account), pick or create a project, and confirm the code shown in your terminal. The key is then saved to `.env.local` as `UNCOIL_API_KEY`, with `UNCOIL_PROJECT_ID` next to it (and `UNCOIL_REGION` for the US region). In a git repo the file is added to `.gitignore` if it is not already ignored. The key travels encrypted to your machine and is never printed. Options: `--region eu|us`, `--new <name>` (create a project with this name), `--no-browser` (only print the address and code), `--env-file <path>` and `--json`. Picking a project that already sends data replaces its key, and the browser asks you to confirm that first. If connecting fails, the browser page says what went wrong with a short code to quote to support, and nothing is changed; the terminal keeps waiting through brief server errors and reports a lasting one instead of timing out. The client reads `.env.local` (then `.env`) from the current folder when `UNCOIL_API_KEY` is not set in the environment.
+Opens your browser so you can sign in (or create a free account), pick or create a project, and confirm the code shown in your terminal. The key is then saved to `.env.local` as `UNCOIL_API_KEY`, with `UNCOIL_PROJECT_ID` next to it (and `UNCOIL_REGION` for the US region). In a git repo the file is added to `.gitignore` if it is not already ignored. The key travels encrypted to your machine and is never printed. Options: `--region eu|us`, `--new <name>` (create a project with this name), `--no-browser` (only print the address and code), `--env-file <path>` and `--json`. With `--json`, progress lines go to stderr and stdout holds only the final result: `{"ok": true, "message", "projectId", "projectName", "envFile"}`, or the shared error object on failure. Picking a project that already sends data replaces its key, and the browser asks you to confirm that first. If connecting fails, the browser page says what went wrong with a short code to quote to support, and nothing is changed; the terminal keeps waiting through brief server errors and reports a lasting one instead of timing out. The client reads `.env.local` (then `.env`) from the current folder when `UNCOIL_API_KEY` is not set in the environment.
 
 `npx @uncoil.dev/sdk <command>` runs the package's CLI directly. Once the package is installed, the same CLI is also available as `uncoil` and `uncoil-doctor`.
 
@@ -438,6 +455,8 @@ Opens your browser so you can sign in (or create a free account), pick or create
 `npx @uncoil.dev/sdk open [runId]` opens your dashboard in the default browser: the run in the trace viewer when you pass a run id, otherwise the project's runs list. The project comes from `UNCOIL_PROJECT_ID` (saved by `login`, read from `.env.local`/`.env`); without it the dashboard root opens. Use `--print` to print the address instead, and `--region` or `--host` to pick the host.
 
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
+
+`npx @uncoil.dev/sdk mcp install` adds the Uncoil trace MCP server to this project's coding agent config so it can read your runs. Claude Code is the default (`.mcp.json`); pass `--client cursor` for `.cursor/mcp.json`. The entry uses your region's host (`--region`, `--host`) and refers to the key as `UNCOIL_API_KEY` by name, so the key itself is never written. Existing servers in the file are kept, running it again changes nothing, and a file that is not valid JSON is left untouched. `--dry-run` prints the result without writing.
 
 ## Project check
 
@@ -460,12 +479,14 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 `npx @uncoil.dev/sdk users costs` prints cost, runs and failed runs per end user, most expensive first, with a total line, so you can bill your own users. Runs without an end user are grouped as `(no user)`. `--month 2026-11` picks a calendar month, `--from 2026-11-01 --to 2026-11-15` picks a date range (UTC, both days included, at most 92 days), and with neither it uses last calendar month. `--csv` prints the CSV file (`endUserId,costUsd,runs,failedRuns`) to stdout, so `> costs.csv` saves it, and `--json` prints the JSON. It also accepts `--key`, `--region` and `--host`, and uses `GET /api/v1/users/costs`.
 `npx @uncoil.dev/sdk tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 
+`npx @uncoil.dev/sdk check --release v1.4.0 --max-fail-rate 0.05 --max-p95 8000` reads the runs tagged with a release (or from the last `--since` window, default 24h, at most 7d) and passes or fails them against your limits, so a CI job can stop a bad release. Limits: `--max-fail-rate` (0 to 1), `--max-p95` (milliseconds), `--max-avg-cost` and `--max-cost-per-run` (USD). A check with no runs fails unless you pass `--allow-empty`. A limit that no run has data for (for example `--max-p95` when no run reported a duration) fails with a "no data" reason unless you pass `--allow-missing`. It prints PASS or FAIL with one line per broken limit (`--json` prints the result), and exits 0 on pass, 1 on fail and 2 on bad usage or a rejected key. It reads `UNCOIL_API_KEY` and accepts `--key`, `--region` and `--host`.
+
 `npx @uncoil.dev/sdk report <runId>` prints a Markdown postmortem of one run to paste into an issue or PR: the first failing step, its trimmed error, cost, duration, a link to the run, and the known fix when the host returns one. Payloads are left out; `--include-io` adds the failing step's input and output, each trimmed to 2 KB. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region` and `--host`. It uses `GET /api/v1/runs/{runId}`.
 
 
 ### Try the Spend Guard on your own runs
 
-`npx @uncoil.dev/sdk guard simulate --max-cost 2 --max-steps 50` replays your most recent runs (100 by default, up to 500 with `--last`) against a cost cap and/or a step limit and prints how many runs the guard would have stopped, the estimated spend avoided and the three costliest stops. It is read-only: it only calls `GET /api/v1/runs` with your key and changes nothing. Run summaries hold totals, so the estimate assumes spend grows evenly across a run's steps. It accepts `--key`, `--region`, `--host` and `--json`.
+`npx @uncoil.dev/sdk guard simulate --max-cost 2 --max-steps 50 --max-repeat 3` replays your most recent runs (100 by default, up to 500 with `--last`) against a cost cap, a step limit and/or a repeated-call rule and prints how many runs the guard would have stopped, the estimated spend avoided and the three costliest stops. It is read-only: it only calls `GET /api/v1/runs` with your key and changes nothing. Run summaries hold totals, so the estimate assumes spend grows evenly across a run's steps. `--max-repeat 3` stops a run on its fourth identical tool call (same tool, same arguments); it reads the spans of up to 100 runs that are long enough, 5 at a time, through `GET /api/v1/runs/{runId}/spans`. It accepts `--key`, `--region`, `--host` and `--json`.
 
 ### Import a gateway log export
 

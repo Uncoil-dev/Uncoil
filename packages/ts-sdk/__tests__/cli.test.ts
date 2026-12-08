@@ -1,7 +1,10 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HELP, main, optionValue, parseCommand, sdkVersion } from "../src/cli";
 import { runTestTrace } from "../src/test-trace";
+import { parseCap, runSetCap } from "../src/guard-cap";
 
 describe("package bin", () => {
   it("names a bin after the unscoped package name, so `npx @uncoil.dev/sdk <command>` can pick it", () => {
@@ -26,7 +29,7 @@ describe("CLI command parsing", () => {
   });
 
   it("rejects an unknown command instead of treating it as an option", () => {
-    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "open", "report", "import", "guard" or "users".' });
+    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard" or "users".' });
   });
 
   it("runs doctor with no arguments or only options", () => {
@@ -135,6 +138,29 @@ describe("test-trace", () => {
   });
 });
 
+describe("guard set-cap", () => {
+  it("parses dollars and off, and rejects anything else", () => {
+    expect(parseCap("5")).toBe(5);
+    expect(parseCap("$0.25")).toBe(0.25);
+    expect(parseCap("off")).toBeNull();
+    for (const bad of [undefined, "", "0", "abc", "Infinity"]) expect(typeof parseCap(bad)).toBe("string");
+    expect(parseCommand(["guard", "set-cap", "5"])).toEqual({ command: "guard", args: ["set-cap", "5"] });
+  });
+
+  it("sends the cap to the region host with the key, and reports a plan upgrade message", async () => {
+    const env = { UNCOIL_API_KEY: "uncoil_sk_live_xxxxxxxxxxxx" } as NodeJS.ProcessEnv;
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ maxCostUsd: 5 })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "A project cost cap is part of Pro and Team." }), { status: 402 }));
+    const ok = await runSetCap("5", { env, fetch: fetchMock });
+    expect(ok).toMatchObject({ ok: true });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/\/api\/guard\/cap$/);
+    expect(init).toMatchObject({ method: "PUT", body: JSON.stringify({ maxCostUsd: 5 }) });
+    expect(await runSetCap("5", { env, fetch: fetchMock })).toEqual({ ok: false, message: "A project cost cap is part of Pro and Team." });
+  });
+});
+
 describe("--json output", () => {
   const key = "uncoil_sk_live_eu_xxxxxxxxxxxx";
   async function run(argv: string[]) {
@@ -163,6 +189,21 @@ describe("--json output", () => {
       expect(code, argv.join(" ")).toBe(1);
       expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: { message: expect.any(String) } });
     }
+  });
+
+  it("keeps login progress off stdout so stdout is one JSON document", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "uncoil-login-"));
+    const cwd = process.cwd();
+    process.chdir(dir);
+    vi.stubGlobal("fetch", async (url: string) => String(url).endsWith("/start")
+      ? Response.json({ deviceCode: "d", userCode: "ABCD", verificationUrl: "https://example.test/cli", expiresAt: Date.now() + 60_000, interval: 0 })
+      : Response.json({ status: "denied" }));
+    try {
+      const { code, stdout, stderr } = await run(["login", "--json", "--no-browser"]);
+      expect(code).toBe(1);
+      expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: { code: "login_failed" } });
+      expect(JSON.parse(stderr.split("\n")[0])).toMatchObject({ event: "waiting", code: "ABCD" });
+    } finally { process.chdir(cwd); }
   });
 
   it("keeps stdout to valid JSON when a command succeeds", async () => {

@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, close_limit, count_step
-from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
+from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, reset_guard_spend, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
 from .version import __version__
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -48,8 +48,8 @@ _current_run: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("
 _last_run: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("uncoil_last_run", default=None)
 _current_span: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("uncoil_span", default=None)
 
-_current_client = contextvars.ContextVar("uncoil_client", default=None)
-_current_trace = contextvars.ContextVar("uncoil_trace", default=None)
+_current_client: "contextvars.ContextVar[Optional[UncoilClient]]" = contextvars.ContextVar("uncoil_client", default=None)
+_current_trace: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("uncoil_trace", default=None)
 # Identity fields (sessionId, endUserId, ...) given to trace_agent for the current call; they apply to every step in it.
 _trace_fields: "contextvars.ContextVar[Dict[str, Any]]" = contextvars.ContextVar("uncoil_trace_fields", default={})
 
@@ -197,7 +197,7 @@ class LatencyBudgetExceeded(Exception):
 class CostCeilingExceeded(Exception):
     """Raised when a per-run or daily cost ceiling stops a call.
 
-    ``ceiling`` and ``current_cost`` are in USD; ``daily`` is True for the daily ceiling.
+    ``ceiling`` and ``current_cost`` are in USD; ``daily`` is True for the daily and per-user daily ceilings.
     """
 
     def __init__(self, message: str, ceiling: Optional[float] = None, current_cost: float = 0, daily: bool = False):
@@ -255,6 +255,8 @@ class RuntimePolicy:
     enforcement_mode: str = "observe"  # "observe" | "enforce"
     max_cost_per_run: Optional[float] = None
     max_cost_per_day: Optional[float] = None
+    # Counted per end user and UTC day on the server; needs end_user_id on the client or the call.
+    max_cost_per_user_per_day: Optional[float] = None
     fallback_chain: List[str] = field(default_factory=list)
     max_attempts: int = 3
     backoff_ms: float = 1000
@@ -267,6 +269,7 @@ class RuntimePolicy:
             "enforcementMode": self.enforcement_mode,
             "maxCostPerRun": self.max_cost_per_run,
             "maxCostPerDay": self.max_cost_per_day,
+            "maxCostPerUserPerDay": self.max_cost_per_user_per_day,
             "fallbackChain": self.fallback_chain,
             "retryPolicy": {
                 "maxAttempts": self.max_attempts,
@@ -665,6 +668,7 @@ class UncoilClient:
                 "Content-Type": "application/json"
             }
             for attempt in range(2):
+                response: Any
                 if self._http:
                     response = self._http.post(self.ingest_url, headers=headers, json=span)
                 else:
@@ -768,7 +772,9 @@ class UncoilClient:
         body = response.json()
         if not isinstance(body, dict) or not isinstance(body.get("halted"), bool):
             raise UncoilError("kill_switch_failed", "The kill switch answer was not readable.", "Check the host setting.")
-        return {"halted": body["halted"], "scope": body.get("scope"), "reason": body["reason"] if isinstance(body.get("reason"), str) else None}
+        cap = body.get("maxCostUsd")
+        return {"halted": body["halted"], "scope": body.get("scope"), "reason": body["reason"] if isinstance(body.get("reason"), str) else None,
+                "max_cost_usd": cap if isinstance(cap, (int, float)) and not isinstance(cap, bool) else None}
 
     def get_prompt(self, name: str, environment: str = "production", cache_ttl_seconds: float = 60, fallback: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Resolve a deployed prompt, using a short-lived cache and stale/fallback recovery."""
@@ -823,24 +829,28 @@ class UncoilClient:
     def score(self, trace_id: str, name: str, value: Union[bool, float, int, str], data_type: Optional[str] = None, span_id: Optional[str] = None, comment: Optional[str] = None):
         self._send_feedback({"traceId": trace_id, "spanId": span_id, "kind": "text", "name": name, "value": value, "dataType": data_type, "comment": comment})
 
-    def _check_cost(self, run_id: str, increment_usd: float) -> Dict[str, Any]:
+    def _check_cost(self, run_id: str, increment_usd: float, end_user_id: Optional[str] = None) -> Dict[str, Any]:
         """Server-side cost check. Returns the server's decision."""
+        body: Dict[str, Any] = {"runId": run_id, "incrementUsd": increment_usd}
+        if end_user_id:
+            body["endUserId"] = end_user_id
         try:
             headers = {
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json"
             }
+            resp: Any
             if self._http:
                 resp = self._http.post(
                     self.check_cost_url,
                     headers=headers,
-                    json={"runId": run_id, "incrementUsd": increment_usd},
+                    json=body,
                 )
             else:
                 resp = _requests_fallback.post(
                     self.check_cost_url,
                     headers=headers,
-                    json={"runId": run_id, "incrementUsd": increment_usd},
+                    json=body,
                     timeout=5,
                 )
             if resp.status_code != 200:
@@ -852,6 +862,43 @@ class UncoilClient:
             self._last_fail_open = True
             return {"allowed": True, "reason": "network_error"}
 
+    def _cost_cap_stop(self, policy: RuntimePolicy, run_id: str, end_user_id: Optional[str], estimated_cost: float, span_id: str, attempt: int, current_model: str, model: str, input_data: Any) -> Optional[CostCeilingExceeded]:
+        """Ask the server about each cost cap the policy sets. Records and returns the first stop, if any."""
+        caps = [
+            (policy.max_cost_per_run, "maxCostPerRun", "cost_ceiling", False, "Cost ceiling"),
+            (policy.max_cost_per_day, "maxCostPerDay", "daily_cost_ceiling", True, "Daily cost ceiling"),
+            (policy.max_cost_per_user_per_day if end_user_id else None, "maxCostPerUserPerDay", "user_cap", True, "Per-user daily cost ceiling"),
+        ]
+        for limit, server_reason, reason, daily, label in caps:
+            if limit is None:
+                continue
+            check = self._check_cost(run_id, estimated_cost, end_user_id)
+            if check.get("allowed") or check.get("reason") != server_reason:
+                continue
+            self.ingest(
+                spanId=span_id,
+                runId=run_id,
+                spanType="llm_call",
+                input=json.dumps(input_data) if input_data is not None else "",
+                output=json.dumps({"blocked": True, "reason": reason}),
+                modelId=current_model,
+                costUsd=0,
+                latencyMs=0,
+                metadata={
+                    "orchestrationBlocked": True,
+                    "orchestrationReason": reason,
+                    "orchestrationAttempt": attempt,
+                    "orchestrationModel": current_model,
+                    "orchestrationOriginalModel": model,
+                    "orchestrationServerCost": check.get("currentCost"),
+                    "orchestrationCeiling": check.get("ceiling"),
+                    "orchestrationFailOpen": self._last_fail_open,
+                    "orchestrationPolicy": json.dumps(policy.to_dict()),
+                },
+            )
+            return CostCeilingExceeded(f"{label} reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}", check.get("ceiling"), check.get("currentCost", 0), daily)
+        return None
+
     def orchestrate(
         self,
         policy: RuntimePolicy,
@@ -860,7 +907,9 @@ class UncoilClient:
         input_data: Any = None,
         calculate_cost: Optional[Callable[[Any, str], float]] = None,
         run_id: Optional[str] = None,
+        end_user_id: Optional[str] = None,
     ) -> Any:
+        end_user_id = end_user_id or _trace_fields.get().get("endUserId") or self.end_user_id
         run_id = run_id or _current_run.get() or (os.environ.get("UNCOIL_CURRENT_RUN_ID") or os.environ.get("TRACIFY_CURRENT_RUN_ID")) or str(uuid.uuid4())
         all_models = [model] + [m for m in policy.fallback_chain if m != model]
         last_error: Optional[Exception] = None
@@ -886,77 +935,26 @@ class UncoilClient:
                 if policy.enforcement_mode == "enforce":
                     estimated_cost = 0.01 if calculate_cost else 0
 
-                    if policy.max_cost_per_run is not None:
-                        check = self._check_cost(run_id, estimated_cost)
-                        if not check.get("allowed") and check.get("reason") == "maxCostPerRun":
-                            self.ingest(
-                                spanId=span_id,
-                                runId=run_id,
-                                spanType="llm_call",
-                                input=json.dumps(input_data) if input_data is not None else "",
-                                output=json.dumps({"blocked": True, "reason": "cost_ceiling"}),
-                                modelId=current_model,
-                                costUsd=0,
-                                latencyMs=0,
-                                metadata={
-                                    "orchestrationBlocked": True,
-                                    "orchestrationReason": "cost_ceiling",
-                                    "orchestrationAttempt": attempt,
-                                    "orchestrationModel": current_model,
-                                    "orchestrationOriginalModel": model,
-                                    "orchestrationServerCost": check.get("currentCost"),
-                                    "orchestrationCeiling": check.get("ceiling"),
-                                    "orchestrationFailOpen": self._last_fail_open,
-                                    "orchestrationPolicy": json.dumps(policy.to_dict()),
-                                },
-                            )
-                            if model_index < len(all_models) - 1:
-                                last_error = CostCeilingExceeded(f"Cost ceiling reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}", check.get("ceiling"), check.get("currentCost", 0), False)
-                                break
-                            raise CostCeilingExceeded(f"Cost ceiling reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}", check.get("ceiling"), check.get("currentCost", 0), False)
-
-                    if policy.max_cost_per_day is not None:
-                        check = self._check_cost(run_id, estimated_cost)
-                        if not check.get("allowed") and check.get("reason") == "maxCostPerDay":
-                            self.ingest(
-                                spanId=span_id,
-                                runId=run_id,
-                                spanType="llm_call",
-                                input=json.dumps(input_data) if input_data is not None else "",
-                                output=json.dumps({"blocked": True, "reason": "daily_cost_ceiling"}),
-                                modelId=current_model,
-                                costUsd=0,
-                                latencyMs=0,
-                                metadata={
-                                    "orchestrationBlocked": True,
-                                    "orchestrationReason": "daily_cost_ceiling",
-                                    "orchestrationAttempt": attempt,
-                                    "orchestrationModel": current_model,
-                                    "orchestrationOriginalModel": model,
-                                    "orchestrationServerCost": check.get("currentCost"),
-                                    "orchestrationCeiling": check.get("ceiling"),
-                                    "orchestrationFailOpen": self._last_fail_open,
-                                    "orchestrationPolicy": json.dumps(policy.to_dict()),
-                                },
-                            )
-                            if model_index < len(all_models) - 1:
-                                last_error = CostCeilingExceeded(f"Daily cost ceiling reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}", check.get("ceiling"), check.get("currentCost", 0), True)
-                                break
-                            raise CostCeilingExceeded(f"Daily cost ceiling reached: ${check.get('currentCost', 0):.4f} >= ${check.get('ceiling')}", check.get("ceiling"), check.get("currentCost", 0), True)
+                    stop = self._cost_cap_stop(policy, run_id, end_user_id, estimated_cost, span_id, attempt, current_model, model, input_data)
+                    if stop is not None:
+                        if model_index < len(all_models) - 1:
+                            last_error = stop
+                            break
+                        raise stop
 
                 # Latency budget enforcement via cooperative cancellation
                 try:
                     timeout = policy.latency_budget_ms if policy.enforcement_mode == "enforce" else None
-                    result = _run_with_timeout(
-                        lambda token, m=current_model: call(m, token),
-                        timeout,
-                    )
+                    def attempt_call(token: CancellationToken, m: str = current_model) -> Any:
+                        return call(m, token)
+
+                    result = _run_with_timeout(attempt_call, timeout)
                     latency_ms = int((time.time() - start_time) * 1000)
                     cost_usd = calculate_cost(result, current_model) if calculate_cost else 0
 
                     # Report actual cost to server
                     if policy.enforcement_mode == "enforce" and cost_usd > 0:
-                        self._check_cost(run_id, cost_usd)
+                        self._check_cost(run_id, cost_usd, end_user_id)
 
                     self.ingest(
                         spanId=span_id,
@@ -1035,8 +1033,9 @@ def _client(client: Optional[UncoilClient]) -> UncoilClient:
     global _default_client
     if client is not None:
         return client
-    if _current_client.get() is not None:
-        return _current_client.get()
+    current = _current_client.get()
+    if current is not None:
+        return current
     if _default_client is None:
         try:
             _default_client = UncoilClient()
@@ -1126,7 +1125,7 @@ def _start_guard(policy: GuardPolicy, run_id: str, agent: str, root_span_id: str
             print(f'Uncoil Spend Guard dry run: would have stopped "{agent}" ({receipt["reason"]}). {describe_stop(receipt)}', file=sys.stderr)
         if original_on_stop: original_on_stop(receipt)
 
-    return SpendGuard(dataclasses.replace(policy, on_stop=on_stop), run_id, agent)
+    return SpendGuard(dataclasses.replace(policy, on_stop=on_stop), run_id, agent, client.end_user_id, client.session_id)
 
 
 @contextlib.contextmanager
@@ -1174,7 +1173,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             raise
     guard_token = _current_guard.set(guard_state) if root else None
     deadline = None
-    if guard_state and root and guard.max_duration_ms is not None:
+    if guard_state and root and guard and not isinstance(guard, str) and guard.max_duration_ms is not None:
         deadline = threading.Timer(guard.max_duration_ms / 1000, guard_state.enforce_deadline)
         deadline.daemon = True
         deadline.start()

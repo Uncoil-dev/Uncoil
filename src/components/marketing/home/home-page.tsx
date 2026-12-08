@@ -18,7 +18,7 @@ import { CostsNight } from "./rounds/costs-night";
 import { ErrorGroups } from "./rounds/error-groups";
 import { ProofStrip } from "./rounds/proof-strip";
 import { Security } from "./rounds/security";
-import { Stack } from "./rounds/stack";
+import { StackV5 } from "./rounds/stack-v5";
 import { SpendGuard } from "./rounds/spend-guard";
 import { CasePicker } from "./case-picker";
 import { Inventory } from "./inventory";
@@ -58,8 +58,8 @@ export function HomePage() {
         <PaperGround marks="facts">
           <ProofStrip />
         </PaperGround>
-        <PaperGround marks="stack">
-          <Stack />
+        <PaperGround marks="works" rich>
+          <StackV5 />
         </PaperGround>
         <div className="bg-[#090909] pt-6 text-[#eceae3]">
           <CasePicker />

@@ -2,14 +2,14 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { YELLOW, type Scene } from "@/components/marketing/home/pixels";
-import { bridgeArt, groundArt, robotInFront } from "@/components/marketing/home/hero-art";
+import { bridgeArt, groundArt } from "@/components/marketing/home/hero-art";
 import { landscapeUnder } from "@/components/marketing/home/sky";
 import { useCalm } from "@/components/marketing/home/use-calm";
 import { useGridCanvas } from "@/components/marketing/home/use-grid";
 
 /** Width of the cut in the path, in grid cells: room for three bridge planks. */
 const GAP = 36;
-/** Cells the robot walks per second. */
+/** Cells the light travels per second. */
 const SPEED = 26;
 
 type Props = {
@@ -23,8 +23,8 @@ type Props = {
 };
 
 /**
- * The homepage's night path, stopped: the robot walks in from the left, lighting the stones it
- * crosses, and halts at a cut in the path with its "!" up. Nothing past the cut is lit.
+ * The homepage's night path, stopped: the stones light up from the left, one after another, and
+ * stop at a cut in the path. Nothing past the cut is lit.
  */
 export function StoppedScene({ kind, under, at = 0.5, className = "" }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -50,20 +50,16 @@ export function StoppedScene({ kind, under, at = 0.5, className = "" }: Props) {
     ({ px, scale, seconds }) => {
       const groundY = px.h - Math.min(12, Math.round(px.h * 0.3));
       const mid = centre === null ? Math.round(at * px.w) : Math.round(centre / scale);
-      // Keep the cut on screen with room for the robot before it.
+      // Keep the cut on screen with some lit path before it.
       const x0 = Math.max(26, Math.min(px.w - GAP - 8, mid - GAP / 2));
       const x1 = x0 + GAP;
       const stop = x0 - 7;
       const rx = calm ? stop : Math.min(stop, Math.round(-8 + seconds * SPEED));
-      const arrived = rx >= stop;
 
       const s: Scene = { px, cam: 0, groundY, t: seconds };
       landscapeUnder(s, 0.8, 0.5, [], { stars: 60, sun: -1, bands: 0 });
       groundArt(s, [[x0, x1]], (wx) => (wx < rx + 4 ? YELLOW : undefined));
       if (kind === "bridge") bridgeArt(px, x0, x1, groundY, 1);
-      // The "!" comes up a beat after the robot stops, and stays.
-      const alert = arrived && (calm || seconds > (stop + 8) / SPEED + 0.25);
-      robotInFront(px, rx, groundY - 3, arrived ? 0 : Math.floor(seconds * 8), alert, false, { solid: true });
     },
     { still: calm, redraw: `${kind}:${centre}` },
   );

@@ -6,7 +6,6 @@ import { ArrowRight } from "lucide-react";
 import { motion } from "framer-motion";
 import { appHref } from "@/lib/app-links";
 import { PageIcon } from "@/components/marketing/chrome/page-icon";
-import { TrailScene } from "@/components/marketing/chrome/trail-scene";
 import { BODY, DUR, EASE, H2, LABEL, primary, secondary } from "@/components/marketing/home/ui";
 import { useCalm } from "@/components/marketing/home/use-calm";
 import { DitherSeam } from "@/components/marketing/pricing/dither-seam";
@@ -145,10 +144,10 @@ function BoxText({ title, body }: { title: string; body: string }) {
   );
 }
 
-/** The morning half under the top: a headline, a sheet of ways on, one line to the builder, and the path walked to its flag. */
+/** The morning half under the top: a headline, a sheet of ways on and one line to the builder. */
 function WayOn({ heading, lede, note, children }: { heading: string; lede: string; note: ReactNode; children: ReactNode }) {
   return (
-    <section className="bg-[#eceae3] pt-6 text-[#090909] md:pt-10" aria-labelledby="way-on">
+    <section className="bg-[#eceae3] pb-16 pt-6 text-[#090909] md:pb-20 md:pt-10" aria-labelledby="way-on">
       <div className={WRAP}>
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)] lg:items-end lg:gap-16">
           <h2 id="way-on" className={H2}>{heading}</h2>
@@ -157,7 +156,6 @@ function WayOn({ heading, lede, note, children }: { heading: string; lede: strin
         <div className="mt-10 md:mt-12">{children}</div>
         <p className="mt-8 text-[15px] leading-6 text-[#090909]/70">{note}</p>
       </div>
-      <TrailScene morning loop={false} target={0.86} flagAt={0.9} stars={0} relief={0.6} className="mt-10 h-[150px] md:h-[190px]" />
     </section>
   );
 }

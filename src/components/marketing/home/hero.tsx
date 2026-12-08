@@ -225,7 +225,7 @@ function useStreaks(ref: React.RefObject<HTMLCanvasElement | null>, tags: readon
 }
 
 /** The drafting sheet the hero sits on: the 12px and 96px grid, drawn a touch stronger than below. */
-const PAPER: React.CSSProperties = {
+export const PAPER: React.CSSProperties = {
   backgroundColor: "#eceae3",
   backgroundImage: [
     "linear-gradient(rgba(9,9,9,0.065) 1px, transparent 1px)",

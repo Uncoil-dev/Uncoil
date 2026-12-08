@@ -20,11 +20,22 @@ import { StackV5 } from "./rounds/stack-v5";
 import { Price } from "./price";
 import { Setup } from "./setup";
 import { SeamBand } from "./seam-band";
+import { PAPER as HERO_PAPER } from "./hero";
+import { DOTS } from "./rounds/live";
+import { DASHES } from "./rounds/broke-simple";
+import { SCANLINES } from "./closing";
+import { GRID, GRID_RICH } from "./paper";
 
 const INK = "#090909";
-const CREAM = "#eceae3";
-/** The paper the textured sections sit on. */
-const PAPER = "#e7e5dd";
+/** Each seam is drawn in the textures of the two sections it joins. */
+const SKIN = {
+  hero: HERO_PAPER,
+  proof: { ...DASHES, backgroundColor: INK },
+  paper: GRID,
+  paperRich: GRID_RICH,
+  live: { ...DOTS, backgroundColor: INK },
+  close: { ...SCANLINES, backgroundColor: INK },
+};
 
 /** One visually hidden live region: says which example the page now tells after the visitor picks one. */
 function CaseAnnouncer() {
@@ -53,7 +64,7 @@ export function HomePage() {
         <SmoothScroll />
         <CaseAnnouncer />
         <Hero />
-        <SeamBand from={CREAM} to={INK} seed={1} />
+        <SeamBand from={SKIN.hero} to={SKIN.proof} seed={1} />
         <ProofStrip />
         <PaperGround marks="broke" rich>
           <BrokeBento />
@@ -61,7 +72,7 @@ export function HomePage() {
         <PaperGround marks="fix">
           <Fix />
         </PaperGround>
-        <SeamBand from={PAPER} to={INK} kind="stairs" />
+        <SeamBand from={SKIN.paper} to={SKIN.live} kind="stairs" />
         <Live />
         <PaperGround marks="costs">
           <Money />
@@ -85,7 +96,7 @@ export function HomePage() {
         <PaperGround marks="note" rich>
           <FounderNote />
         </PaperGround>
-        <SeamBand from={PAPER} to={INK} seed={7} />
+        <SeamBand from={SKIN.paperRich} to={SKIN.close} seed={7} />
         <Closing />
       </div>
     </MotionConfig>

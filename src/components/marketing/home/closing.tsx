@@ -18,6 +18,9 @@ const two = (n: number) => String(n).padStart(2, "0");
 /** Each block lights this long after the one before it; the walk back starts after the last. */
 const STEP = 0.28;
 
+/** The faint scanlines on the closing panel; the seam above it draws them too. */
+export const SCANLINES = { backgroundImage: "repeating-linear-gradient(0deg, rgba(236,234,227,0.035) 0 1px, transparent 1px 6px)" } as const;
+
 export function Closing() {
   const c = useCase();
   const calm = useCalm();
@@ -46,7 +49,7 @@ export function Closing() {
   return (
     <section id="close" className="relative isolate overflow-hidden bg-[#090909] px-5 py-16 text-[#eceae3] md:px-10 md:py-24" aria-labelledby="close-title">
       {/* Faint scanlines, the same texture as the other ink panels on the page. */}
-      <span aria-hidden="true" className="absolute inset-0 -z-10 opacity-60 [background-image:repeating-linear-gradient(0deg,rgba(236,234,227,0.035)_0_1px,transparent_1px_6px)]" />
+      <span aria-hidden="true" className="absolute inset-0 -z-10 opacity-60" style={SCANLINES} />
       <div className="mx-auto w-full max-w-[1280px]">
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:items-end lg:gap-14">
           <div>

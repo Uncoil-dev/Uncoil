@@ -76,7 +76,7 @@ const VIEWS: readonly { at: string; title: string; text: string; body: ReactNode
 ];
 
 /** Faint dot matrix behind the band, the same pitch as the paper grid. */
-const DOTS = { backgroundImage: "radial-gradient(rgba(236,234,227,0.09) 1px, transparent 1.2px)", backgroundSize: "12px 12px" } as const;
+export const DOTS = { backgroundImage: "radial-gradient(rgba(236,234,227,0.09) 1px, transparent 1.2px)", backgroundSize: "12px 12px" } as const;
 
 /**
  * When it is live. A full-width dark band with one diagram of a failure in production: five

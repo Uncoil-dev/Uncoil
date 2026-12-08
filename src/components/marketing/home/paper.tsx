@@ -5,7 +5,7 @@ import type { CSSProperties, ReactNode } from "react";
 // quarter-circle arcs, a slanted band, a cut corner and a ruler. Ink only, at low strength.
 
 /** A 12px grid with a stronger line every 96px, in ink at very low strength. */
-const GRID: CSSProperties = {
+export const GRID: CSSProperties = {
   backgroundColor: "#e7e5dd",
   backgroundImage: [
     "linear-gradient(rgba(9,9,9,0.042) 1px, transparent 1px)",
@@ -21,7 +21,7 @@ const GRID: CSSProperties = {
  * The richer ground for a section whose paper shows in narrow margins: the same grid drawn a
  * little stronger, so it still reads at a glance between big panels.
  */
-const GRID_RICH: CSSProperties = {
+export const GRID_RICH: CSSProperties = {
   ...GRID,
   backgroundImage: [
     "linear-gradient(rgba(9,9,9,0.07) 1px, transparent 1px)",

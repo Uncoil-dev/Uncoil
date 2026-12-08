@@ -1,7 +1,7 @@
 import sys
 from typing import Callable, List, Optional, Tuple
 
-from . import doctor, guard_simulate, init_cmd, login, open_command, report, status, tail, test_trace, topics
+from . import doctor, guard_simulate, init_cmd, login, open_command, report, runs, status, tail, test_trace, topics
 from .version import __version__
 
 
@@ -20,6 +20,7 @@ COMMANDS: Tuple[Tuple[str, str, Callable[[List[str]], int]], ...] = (
     ("test-trace", "Send one small sample run and print its dashboard link.", lambda a: test_trace.main(a)),
     ("open", "Open your dashboard in the browser.", lambda a: open_command.main(a)),
     ("tail", "Print recent runs, then each new run as it arrives. Ctrl+C stops.", lambda a: tail.main(a)),
+    ("runs", "List recent runs, or only failed ones with --failed.", lambda a: runs.main(a)),
     ("topics", "List what your traces are about: topic names, counts and sample ids.", lambda a: topics.main(a)),
     ("report", "Print a Markdown postmortem of one run: uncoil report <run_id>.", lambda a: report.main(a)),
     ("init", "Look at this project and say where tracing goes. Changes no files.", lambda a: init_cmd.main(a)),

@@ -51,6 +51,18 @@ def test_readme_blocks_import_re_when_they_use_it():
         assert not ({"re"} & used) - imported, block
 
 
+def test_readme_mentions_every_public_name():
+    text = README.read_text(encoding="utf-8")
+    missing = [
+        name
+        for name, obj in vars(uncoil).items()
+        if not name.startswith("_")
+        and getattr(obj, "__module__", None) == "uncoil"
+        and not re.search(rf"\b{name}\b", text)
+    ]
+    assert missing == []
+
+
 def _is_uncoil_import(node):
     return isinstance(node, ast.ImportFrom) and node.module == "uncoil"
 

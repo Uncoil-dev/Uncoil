@@ -19,6 +19,7 @@ import { spansToJsonl } from "@/lib/trace-jsonl";
 import { escapeSearch } from "./search-escape";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
+import { RunRecoveredBadge } from "../run-recovered-badge";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
@@ -270,6 +271,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {/* Scores and share links live in the database, which the public demo project is not part of. */}
         {projectId === DEMO_PROJECT_ID ? null : (
           <>
+            <RunRecoveredBadge projectId={projectId} runId={runId} />
             <ScoreRunButton projectId={projectId} traceId={runId} className={toolButton} />
             <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
           </>

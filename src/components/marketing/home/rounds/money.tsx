@@ -5,7 +5,10 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { useCalm } from "../use-calm";
 import { Shot } from "./shot";
-import { DarkField } from "./dark-field";
+import { Band, DarkField } from "./dark-field";
+
+/** The answer column's left edge (1280px container, 40px padding, 48px gap), where the dark side starts. */
+const JOIN = "calc((100% - min(1280px, 100% - 80px)) / 2 + (min(1280px, 100% - 80px) - 48px) / 3 + 48px)";
 
 const TRACE = "/images/product-screens/trace-2.webp";
 const COSTS = "/images/product-screens/costs-2.webp";
@@ -77,10 +80,20 @@ export function Money() {
       <span
         aria-hidden="true"
         className="absolute inset-y-0 right-0 -z-10 hidden bg-[#090909] lg:block"
-        style={{ left: "calc((100% - min(1280px, 100% - 80px)) / 2 + (min(1280px, 100% - 80px) - 48px) / 3 + 48px)" }}
+        style={{ left: JOIN }}
       >
         {/* The same pixel fade as the 2 a.m. section it continues; its bottom joins Works with your stack, which carries the band across the join. */}
         <DarkField edges="top" />
+      </span>
+      {/* Where this dark side runs into Works with your stack, one pixel band crosses the join:
+          thickest on the join, thinning up into this section and down into the block below, so
+          neither edge is flat. Clipped to the dark shape; drawn here, under the answer pictures. */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 -bottom-[132px] hidden h-[264px] overflow-hidden lg:block"
+        style={{ clipPath: `polygon(${JOIN} 0, 100% 0, 100% 100%, max(40px, (100% - 1360px) / 2) 100%, max(40px, (100% - 1360px) / 2) 196px, ${JOIN} 196px)` }}
+      >
+        <Band at="mid" seed={7} rows={22} />
       </span>
       <div className="mx-auto w-full max-w-[1280px]">
         <div className="grid gap-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>

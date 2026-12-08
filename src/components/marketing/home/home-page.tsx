@@ -72,7 +72,7 @@ export function HomePage() {
         </PaperGround>
         <SeamBand from={SKIN.paper} to={SKIN.live} kind="stairs" />
         <Live />
-        <PaperGround marks="costs">
+        <PaperGround marks="costs" className="z-20">
           <Money />
         </PaperGround>
         <PaperGround marks="works" rich>

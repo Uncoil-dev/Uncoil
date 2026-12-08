@@ -80,7 +80,7 @@ export function Money() {
         style={{ left: "calc((100% - min(1280px, 100% - 80px)) / 2 + (min(1280px, 100% - 80px) - 48px) / 3 + 48px)" }}
       >
         {/* The same dot field as the 2 a.m. section it continues, so the dark reads as one surface. */}
-        <DarkField edges="top" />
+        <DarkField />
       </span>
       <div className="mx-auto w-full max-w-[1280px]">
         <div className="grid gap-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>

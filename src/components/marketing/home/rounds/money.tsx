@@ -5,8 +5,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { useCalm } from "../use-calm";
 import { Shot } from "./shot";
-import { DOTS as FIELD } from "./live";
-import { LogRain } from "./log-rain";
+import { DarkField } from "./dark-field";
 
 const TRACE = "/images/product-screens/trace-2.webp";
 const COSTS = "/images/product-screens/costs-2.webp";
@@ -81,8 +80,7 @@ export function Money() {
         style={{ left: "calc((100% - min(1280px, 100% - 80px)) / 2 + (min(1280px, 100% - 80px) - 48px) / 3 + 48px)" }}
       >
         {/* The same dot field as the 2 a.m. section it continues, so the dark reads as one surface. */}
-        <span className="absolute inset-0" style={FIELD} />
-        <LogRain />
+        <DarkField />
       </span>
       <div className="mx-auto w-full max-w-[1280px]">
         <div className="grid gap-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>

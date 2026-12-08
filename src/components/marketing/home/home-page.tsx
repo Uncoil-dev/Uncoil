@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { MotionConfig } from "framer-motion";
 import { SmoothScroll } from "@/components/marketing/landing/smooth-scroll";
-import { AfterSignup, ForMe } from "./after";
+import { ForMe } from "./after";
 import { ClosingWorld } from "./closing-world";
 import { syncCaseFromUrl, useCase, usePicks } from "./case-state";
 import { Dawn } from "./dawn";
@@ -80,7 +80,6 @@ export function HomePage() {
         <PaperGround marks="guard">
           <SpendGuard />
         </PaperGround>
-        <AfterSignup />
         <Inventory />
         <Setup />
         <ForMe />

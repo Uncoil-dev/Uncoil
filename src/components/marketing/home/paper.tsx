@@ -172,7 +172,7 @@ const SETS = {
     { kind: "arcs", top: "2%", left: "-6%", w: 300 },
     { kind: "frames", top: "4%", left: "88%", w: 220 },
     { kind: "ruler", top: "36%", left: "72%", w: 220, strong: true },
-    { kind: "hatch", top: "44%", left: "6%", w: 420, strong: true },
+    { kind: "hatch", top: "3%", left: "40%", w: 420, strong: true },
   ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },

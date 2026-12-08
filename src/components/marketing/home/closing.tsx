@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useCase } from "./case-state";
-import { BODY, LABEL } from "./ui";
+import { CopyPromptButton } from "./copy-prompt";
+import { MAIL } from "./founder";
+import { BODY, LABEL, primary, secondary } from "./ui";
 import { INK_GRID, InkMarks } from "./paper";
 import { useCalm } from "./use-calm";
 
@@ -16,7 +18,7 @@ const ROWS = 6;
 /** Seconds after the field comes into view: the playhead records, then the failure shows. */
 const REC = 2.8;
 /** Left alone this long after the failure shows, the scene finds the cause by itself. */
-const AUTO = 7;
+const AUTO = 3;
 const FADE = "radial-gradient(ellipse 50% 58% at 50% 50%, black 58%, transparent 100%)";
 const two = (n: number) => String(n).padStart(2, "0");
 
@@ -44,7 +46,7 @@ function build(cols: number, keep: number[]) {
 const ease = (x: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
 const spots = (cols: number, self: boolean) => ({ fail: { r: 2, c: Math.round(cols * 0.7) }, cause: self ? { r: 2, c: Math.round(cols * 0.7) } : { r: 4, c: Math.round(cols * 0.34) } });
 
-function Field({ solved, onSolve, failTag, causeTag, self, round }: { solved: boolean; onSolve: () => void; failTag: string; causeTag: string; self: boolean; round: number }) {
+function Field({ solved, onSolve, onSeen, failTag, causeTag, self, round }: { solved: boolean; onSolve: () => void; onSeen: () => void; failTag: string; causeTag: string; self: boolean; round: number }) {
   const calm = useCalm();
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -52,9 +54,11 @@ function Field({ solved, onSolve, failTag, causeTag, self, round }: { solved: bo
   // The draw loop reads these without restarting.
   const live = useRef({ solvedAt: solved ? 0 : -1, failTag, causeTag, self });
   const solve = useRef(onSolve);
+  const seen = useRef(onSeen);
   useEffect(() => {
     solve.current = onSolve;
-  }, [onSolve]);
+    seen.current = onSeen;
+  }, [onSolve, onSeen]);
   useEffect(() => {
     live.current = { ...live.current, failTag, causeTag, self };
   }, [failTag, causeTag, self]);
@@ -203,6 +207,7 @@ function Field({ solved, onSolve, failTag, causeTag, self, round }: { solved: bo
           // Left alone, it finds the cause by itself, timed from when it is first seen, so nobody
           // is left looking at an unsolved puzzle and nobody arrives to find it already solved.
           auto = setTimeout(() => solve.current(), (REC + AUTO) * 1000);
+          seen.current();
         }
         if (calm) draw(performance.now());
         else raf = requestAnimationFrame(frame);
@@ -262,10 +267,31 @@ function Field({ solved, onSolve, failTag, causeTag, self, round }: { solved: bo
   );
 }
 
+/**
+ * The agent's clock under the headline: it runs from 2:00 a.m. while the run records, fast, and
+ * stops at 2:01, in yellow, the moment the cause is found.
+ */
+function Clock({ seenAt, solved }: { seenAt: number | null; solved: boolean }) {
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    if (seenAt === null || solved) return;
+    const t = setInterval(() => setNow(performance.now()), 120);
+    return () => clearInterval(t);
+  }, [seenAt, solved]);
+  const secs = seenAt === null ? 0 : Math.min(55, Math.max(0, Math.floor(((now - seenAt) / 1000) * 6)));
+  return (
+    <p aria-hidden="true" className={`mt-6 flex items-baseline justify-center gap-3 transition-colors duration-300 ${solved ? "text-[#f4d44d]" : "text-[#eceae3]/75"}`}>
+      <span className="font-pixel text-[clamp(1.75rem,3vw,2.5rem)] tabular-nums leading-none tracking-[-0.04em]">{solved ? "02:01:00" : `02:00:${two(secs)}`}</span>
+      <span className={LABEL}>{solved ? "cause found" : "a.m. · agent running"}</span>
+    </p>
+  );
+}
+
 export function Closing() {
   const c = useCase();
   const [solved, setSolved] = useState(false);
   const [round, setRound] = useState(0);
+  const [seenAt, setSeenAt] = useState<number | null>(null);
   const self = c.cause === 6;
   const cause = c.steps[c.cause - 1];
   const fail = c.steps[5];
@@ -275,11 +301,12 @@ export function Closing() {
       {/* The light sheets' drafting grid, grain and marks, drawn in cream; the footer below shares them. */}
       <InkMarks marks="close" />
       <div className="relative z-10 mx-auto flex max-w-[1200px] flex-col items-center text-center">
-        <p className={`text-[#eceae3]/55 ${LABEL}`}>Try it</p>
-        <h2 id="close-title" className="mt-4 font-pixel text-[clamp(2.4rem,5vw,4.5rem)] leading-[0.9] tracking-[-0.07em]">
-          Your agent&apos;s next failure,
-          <span className="block text-[#eceae3]/40">found in one click.</span>
+        <p className={`text-[#eceae3]/55 ${LABEL}`}>Your next failed run</p>
+        <h2 id="close-title" className="mt-5 font-pixel text-[clamp(2.8rem,7vw,6.5rem)] leading-[0.88] tracking-[-0.07em]">
+          It breaks at 2 a.m.
+          <span className="block text-[#eceae3]/40">You know why by 2:01.</span>
         </h2>
+        <Clock seenAt={seenAt} solved={solved} />
       </div>
 
       <Field
@@ -287,6 +314,7 @@ export function Closing() {
         round={round}
         solved={solved}
         onSolve={() => setSolved(true)}
+        onSeen={() => setSeenAt(performance.now())}
         self={self}
         failTag={`06 · FAILED`}
         causeTag={self ? "06 · FAILED AND CAUSE" : `${two(c.cause)} · CAUSE`}
@@ -299,10 +327,10 @@ export function Closing() {
           <div aria-hidden={solved} className={`transition-opacity duration-500 ${solved ? "invisible opacity-0" : "opacity-100"}`}>
             <p className={`text-[#eceae3]/55 ${LABEL}`}>Your turn</p>
             <p className="mt-3 font-pixel text-[clamp(1.5rem,2.6vw,2.25rem)] leading-tight tracking-[-0.05em] text-balance">Click the pulsing square to find what broke it.</p>
-            <p className={`mt-3 text-[#eceae3]/70 ${BODY}`}>No sign-up. It is the example run from the top of the page.</p>
+            <p className={`mt-3 text-[#eceae3]/70 ${BODY}`}>Or wait a second. Uncoil finds it either way.</p>
           </div>
           <div aria-hidden={!solved} className={`transition-opacity duration-500 ${solved ? "opacity-100" : "invisible opacity-0"}`}>
-            <p className={`text-[#f4d44d] ${LABEL}`}>Found in one click · {fail.name} failed</p>
+            <p className={`text-[#f4d44d] ${LABEL}`}>Found at 2:01 · {fail.name} failed</p>
             <p className="mt-3 font-pixel text-[clamp(1.5rem,2.6vw,2.25rem)] leading-tight tracking-[-0.05em]">
               {self ? `It caused itself: ${c.failShort}.` : `Cause: step ${two(c.cause)}, ${cause.name}, ${c.causeShort}.`}
             </p>
@@ -321,6 +349,13 @@ export function Closing() {
               </button>
             </p>
           </div>
+        </div>
+        <div className="mt-8 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap sm:justify-center">
+          <CopyPromptButton wide label="Copy the setup prompt" className={primary("ink")} />
+          {/* While there are no customers yet, the founder sets it up with you: the fastest real start. */}
+          <a href={`mailto:${MAIL}?subject=${encodeURIComponent("Set up Uncoil with me")}`} className={secondary("ink")}>
+            Email me, I&apos;ll set it up with you
+          </a>
         </div>
       </div>
     </section>

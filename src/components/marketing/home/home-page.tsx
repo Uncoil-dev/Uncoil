@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { MotionConfig } from "framer-motion";
 import { SmoothScroll } from "@/components/marketing/landing/smooth-scroll";
-import { ForMe } from "./after";
+import { ForYou } from "./after";
 import { ClosingWorld } from "./closing-world";
 import { syncCaseFromUrl, useCase, usePicks } from "./case-state";
 import { Dawn } from "./dawn";
@@ -13,7 +13,6 @@ import { FounderNote } from "./founder";
 import { Hero } from "./hero";
 import { PaperGround } from "./paper";
 import { BrokeBento } from "./rounds/broke-bento";
-import { Night } from "./rounds/broke-wild";
 import { Alerts } from "./rounds/alerts";
 import { CostsNight } from "./rounds/costs-night";
 import { ErrorGroups } from "./rounds/error-groups";
@@ -22,7 +21,6 @@ import { Security } from "./rounds/security";
 import { StackV5 } from "./rounds/stack-v5";
 import { SpendGuard } from "./rounds/spend-guard";
 import { CasePicker } from "./case-picker";
-import { Inventory } from "./inventory";
 import { Price } from "./price";
 import { Setup } from "./setup";
 
@@ -40,12 +38,11 @@ function CaseAnnouncer() {
 /**
  * The homepage. The hero shows the headline over the live demo dashboard; just below it the
  * visitor picks one example run (an empty search, a retry loop, a hung tool or the wrong tool)
- * and the rest of the page tells that one. The page starts at night while the run is broken:
- * where it broke, the same run in your logs and in Uncoil's trace view. The sun comes up as the
- * cause is found, and the rest is morning: the fix proven in Compare, what you get, setup, the
- * price, answers, a note from the builder, and the closing scene in full daylight. The robot
- * is the one character in every scene: it stands on the cause, by the trace, carries the plank
- * across the dawn and crosses the closing bridge.
+ * and the rest of the page tells that one. Each section answers one buyer question, and
+ * neighbours differ in shape: where it broke at night, the sun comes up, the fix proven in
+ * Compare, what it costs and how runaway spend is stopped, what happens when it fails in
+ * production, the stack it works with, setup, security, the price and who it is for, answers,
+ * a note from the builder, and the closing scene in full daylight.
  */
 export function HomePage() {
   useEffect(() => syncCaseFromUrl(), []);
@@ -64,13 +61,13 @@ export function HomePage() {
         <PaperGround marks="broke" rich>
           <BrokeBento />
         </PaperGround>
-        <PaperGround marks="trace">
-          <Night />
-        </PaperGround>
         <Dawn />
         <Fix />
         <PaperGround marks="costs">
           <CostsNight />
+        </PaperGround>
+        <PaperGround marks="guard">
+          <SpendGuard />
         </PaperGround>
         <PaperGround marks="errors">
           <ErrorGroups />
@@ -78,19 +75,15 @@ export function HomePage() {
         <PaperGround marks="alerts">
           <Alerts />
         </PaperGround>
-        <PaperGround marks="guard">
-          <SpendGuard />
-        </PaperGround>
-        <Inventory />
         <PaperGround marks="works" rich>
           <StackV5 />
         </PaperGround>
         <Setup />
-        <ForMe />
         <PaperGround marks="secure">
           <Security />
         </PaperGround>
         <Price />
+        <ForYou />
         <Faq />
         <FounderNote />
         <ClosingWorld />

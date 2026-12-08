@@ -70,6 +70,13 @@ describe("/api/v1/fixes", () => {
     expect(mutation).not.toHaveBeenCalled();
   });
 
+  it("answers 429 when the project's stored notes are full", async () => {
+    mutation.mockRejectedValueOnce(new Error("Fix note limit reached (2000 per project)."));
+    const response = await post({ fingerprint: "abc123", note: "one more" });
+    expect(response.status).toBe(429);
+    expect((await response.json()).error).toContain("limit");
+  });
+
   it("rejects bad bodies", async () => {
     for (const body of ["not json", {}, { fingerprint: "a" }, { fingerprint: "a", note: "x".repeat(501) }, { fingerprint: "a", note: "ok", runId: 5 }]) {
       expect((await post(body)).status, JSON.stringify(body)).toBe(400);
@@ -86,7 +93,8 @@ describe("/api/v1/fixes", () => {
   });
 
   it("answers 429 with Retry-After once a project is over its allowance", async () => {
-    consumeRateLimit.mockResolvedValue({ allowed: false });
+    // Only the fix notes allowance is spent; the shared v1 key limit still has room.
+    consumeRateLimit.mockImplementation(async (key: string) => ({ allowed: !key.startsWith("v1-fixes-"), retryAfterSeconds: 60 }));
     const response = await post({ fingerprint: "a", note: "b" });
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("60");

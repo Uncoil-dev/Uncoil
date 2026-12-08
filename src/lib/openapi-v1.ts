@@ -12,6 +12,15 @@ const exampleRun = {
   firstError: "Tool search_orders timed out after 10000ms",
 };
 
+const exampleFix = {
+  id: "fix_01example",
+  fingerprint: "tool_error:search_orders:timeout",
+  note: "Raised the search_orders timeout to 30s.",
+  runId: "run_01example",
+  release: "v1.4.2",
+  createdAt: "2026-11-30T12:00:00.000Z",
+};
+
 const exampleFailure = {
   stepId: "span_01example",
   stepName: "search_orders",
@@ -146,7 +155,7 @@ export const openApiV1 = {
         description: "Returns the key's own project notes for one fingerprint, newest first (up to 20).",
         parameters: [{ name: "fingerprint", in: "query", required: true, schema: { type: "string", maxLength: 200 } }],
         responses: {
-          "200": { description: "The notes.", content: { "application/json": { schema: { type: "object", properties: { fixes: { type: "array", items: { $ref: "#/components/schemas/Fix" } } }, required: ["fixes"] } } } },
+          "200": { description: "The notes.", content: { "application/json": { schema: { type: "object", properties: { fixes: { type: "array", items: { $ref: "#/components/schemas/Fix" } } }, required: ["fixes"] }, example: { fixes: [exampleFix] } } } },
           "400": { $ref: "#/components/responses/Error" },
           "401": { $ref: "#/components/responses/Error" },
           "429": { $ref: "#/components/responses/Error" },
@@ -162,7 +171,7 @@ export const openApiV1 = {
           content: { "application/json": { schema: { type: "object", properties: { fingerprint: { type: "string", maxLength: 200 }, note: { type: "string", maxLength: 500 }, runId: { type: "string", maxLength: 200 }, release: { type: "string", maxLength: 200 } }, required: ["note"], description: "Send a fingerprint, or a runId that failed and the fingerprint is taken from its first failing step."  } } },
         },
         responses: {
-          "201": { description: "The saved note.", content: { "application/json": { schema: { type: "object", properties: { fix: { $ref: "#/components/schemas/Fix" } }, required: ["fix"] } } } },
+          "201": { description: "The saved note.", content: { "application/json": { schema: { type: "object", properties: { fix: { $ref: "#/components/schemas/Fix" } }, required: ["fix"] }, example: { fix: exampleFix } } } },
           "400": { $ref: "#/components/responses/Error" },
           "401": { $ref: "#/components/responses/Error" },
           "413": { $ref: "#/components/responses/Error" },

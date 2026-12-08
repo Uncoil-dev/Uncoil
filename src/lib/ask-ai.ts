@@ -168,7 +168,7 @@ export function quickAnswer(question: string, spans: AskSpan[]): AskAnswer | nul
     const bad = labeled.filter((item) => failed(item.span)).map((item) => item.span);
     if (!bad.length) return { answer: "Nothing in this trace failed. Every step finished without an error.", stepIds: [] };
     const first = bad[0]!;
-    const detail = `${first.errorType || "an error"}${first.errorMessage ? `: ${first.errorMessage.slice(0, 240)}` : ""}${first.timedOut ? ", and it timed out" : ""}`;
+    const detail = `${first.errorType || "an error"}${first.errorMessage ? `: ${first.errorMessage.slice(0, 240).replace(/[.\s]+$/, "")}` : ""}${first.timedOut ? ", and it timed out" : ""}`;
     const rest = bad.length > 1 ? ` ${bad.length - 1} more step${bad.length === 2 ? "" : "s"} failed after it.` : "";
     return { answer: `The first thing to fail was ${named(first)} with ${detail}.${rest} Start there: later failures are often just fallout from the first one.`, stepIds: bad.slice(0, 4).map((span) => span.spanId) };
   }

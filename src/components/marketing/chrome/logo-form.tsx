@@ -13,7 +13,7 @@ const YELLOW = "#f4d44d";
 const CREAM = "#eceae3";
 const RATIO = 218 / 845.5;
 /** Extra room above and below the logo for the dots to start in, as a share of the logo's height. */
-const ROOM = 0.34;
+const ROOM = 0.06;
 /** When the first dot turns yellow and when the last one does. */
 const TURN = [0.2, 0.85] as const;
 /** How far a yellow dot reaches for a dark one, in dots. */

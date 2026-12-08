@@ -7,7 +7,7 @@ import { NewsletterCapture } from "@/components/marketing/newsletter-capture";
 import { BODY, H2, LABEL, primary, secondary } from "@/components/marketing/home/ui";
 import { FINE_PRINT, FOOTER_GROUPS, GOOGLE_FAVORITES_URL } from "./links";
 import { LogoForm } from "./logo-form";
-import { TrailScene } from "./trail-scene";
+import { INK_GRID, InkMarks } from "@/components/marketing/home/paper";
 
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 
@@ -17,7 +17,9 @@ const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
  */
 export function SiteFooter() {
   return (
-    <footer className="[overflow:clip] bg-[#090909] text-[#eceae3]">
+    <footer data-doc-grid="" style={INK_GRID} className="relative isolate [overflow:clip] text-[#eceae3]">
+      {/* The light sheets' drafting grid, grain and marks, drawn in cream, so the footer is part of the page. */}
+      <InkMarks marks="footer" />
       <div className={`${WRAP} pt-14 md:pt-20`}>
         <div className="grid items-end gap-10 lg:grid-cols-[1.3fr_0.7fr]">
           <div>
@@ -56,9 +58,9 @@ export function SiteFooter() {
           ))}
         </nav>
       </div>
-      <TrailScene loop flagAt={0.9} className="mt-10 h-[168px] md:h-[204px]" />
-      <div className="px-2 pt-2 md:px-4">
-        <LogoForm />
+      {/* Edge to edge, as wide as the page, with only a thin band of room above and below. */}
+      <div className="px-2 pb-4 pt-12 md:px-4 md:pt-16">
+        <LogoForm className="-mb-[3.5%] -mt-[5%]" />
       </div>
       <div className={WRAP}>
         <div className={`flex flex-col gap-4 border-t border-[#eceae3]/15 py-6 text-[#eceae3]/55 md:flex-row md:items-center md:justify-between ${LABEL}`}>

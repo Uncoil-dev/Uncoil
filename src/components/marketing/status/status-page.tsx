@@ -6,12 +6,10 @@ import { ArrowRight } from "lucide-react";
 import { motion } from "framer-motion";
 import { appHref } from "@/lib/app-links";
 import { PageIcon } from "@/components/marketing/chrome/page-icon";
-import { TrailScene } from "@/components/marketing/chrome/trail-scene";
 import { BODY, DUR, EASE, H2, LABEL, primary, secondary } from "@/components/marketing/home/ui";
 import { useCalm } from "@/components/marketing/home/use-calm";
 import { DitherSeam } from "@/components/marketing/pricing/dither-seam";
 import { PixelField } from "./pixel-field";
-import { StoppedScene } from "./stopped-scene";
 
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 const MAIL = "hello@uncoil.dev";
@@ -83,14 +81,13 @@ type TopProps = {
   body: string;
   detail?: ReactNode;
   actions: ReactNode;
-  scene: "gap" | "bridge";
 };
 
-/** The night top: the code crumbling at its edge, what happened, and the path stopped under the broken step. */
-function Top({ code, reason, failedAt, title, body, detail, actions, scene }: TopProps) {
+/** The night top: the code crumbling at its edge, what happened, and the run line stopped at the broken step. */
+function Top({ code, reason, failedAt, title, body, detail, actions }: TopProps) {
   const cross = useRef<SVGSVGElement>(null);
   return (
-    <section className="bg-[#090909] pt-10 text-[#eceae3] md:pt-14" aria-labelledby="status-title">
+    <section className="bg-[#090909] pb-14 pt-10 text-[#eceae3] md:pb-20 md:pt-14" aria-labelledby="status-title">
       <div className={WRAP}>
         <p className={`flex items-center gap-3 text-[#f4d44d] ${LABEL}`}>
           <span className="size-2 bg-[#f4d44d]" aria-hidden="true" />
@@ -109,7 +106,6 @@ function Top({ code, reason, failedAt, title, body, detail, actions, scene }: To
           <RunLine failedAt={failedAt} cross={cross} />
         </div>
       </div>
-      <StoppedScene kind={scene} under={cross} at={failedAt / (STEPS.length - 1)} className="h-[180px] md:h-[228px]" />
     </section>
   );
 }
@@ -145,10 +141,10 @@ function BoxText({ title, body }: { title: string; body: string }) {
   );
 }
 
-/** The morning half under the top: a headline, a sheet of ways on, one line to the builder, and the path walked to its flag. */
+/** The morning half under the top: a headline, a sheet of ways on and one line to the builder. */
 function WayOn({ heading, lede, note, children }: { heading: string; lede: string; note: ReactNode; children: ReactNode }) {
   return (
-    <section className="bg-[#eceae3] pt-6 text-[#090909] md:pt-10" aria-labelledby="way-on">
+    <section className="bg-[#eceae3] pb-16 pt-6 text-[#090909] md:pb-20 md:pt-10" aria-labelledby="way-on">
       <div className={WRAP}>
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)] lg:items-end lg:gap-16">
           <h2 id="way-on" className={H2}>{heading}</h2>
@@ -157,7 +153,6 @@ function WayOn({ heading, lede, note, children }: { heading: string; lede: strin
         <div className="mt-10 md:mt-12">{children}</div>
         <p className="mt-8 text-[15px] leading-6 text-[#090909]/70">{note}</p>
       </div>
-      <TrailScene morning loop={false} target={0.86} flagAt={0.9} stars={0} relief={0.6} className="mt-10 h-[150px] md:h-[190px]" />
     </section>
   );
 }
@@ -172,7 +167,6 @@ export function NotFoundPage() {
         code="404"
         reason="page not found"
         failedAt={1}
-        scene="gap"
         title="This run stops here."
         body="The page you asked for moved, never existed, or belongs to a project you can't open. Everything else is where you left it."
         actions={
@@ -219,7 +213,6 @@ export function ErrorPage({ reference, onRetry }: { reference?: string; onRetry:
         code="500"
         reason="our mistake"
         failedAt={3}
-        scene="bridge"
         title="Something broke on our side."
         body="That one's on us. It has been logged, so there is nothing you need to send. Trying again often does it."
         detail={reference ? <p className={`mt-4 text-[#eceae3]/50 ${LABEL}`}>ref {reference}</p> : null}

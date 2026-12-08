@@ -8,11 +8,12 @@ import { SECTION_LINKS } from "./links";
 import { MoreLinks } from "./more-links";
 import { promptLines } from "./story";
 import { AGENTS, BY_HAND, promptFor, type Agent } from "./prompt";
-import { AFTER_EYEBROW, BODY, H2, LABEL, SECTION_FLUSH, WRAP } from "./ui";
-import { MorningGround } from "./morning-ground";
+import { AFTER_EYEBROW, BODY, H2, LABEL, SECTION, WRAP } from "./ui";
 
-function ByHand() {
-  const [lang, setLang] = useState<(typeof BY_HAND)[number]["id"]>("ts");
+type Lang = (typeof BY_HAND)[number]["id"];
+
+function ByHand({ start = "ts" }: { start?: Lang }) {
+  const [lang, setLang] = useState<Lang>(start);
   const { done, manual, copy, closeManual } = useCopy();
   const m = BY_HAND.find((b) => b.id === lang)!;
   const block = (id: "shell" | "code", text: string, body: ReactNode, label: string) => (
@@ -41,6 +42,39 @@ function ByHand() {
   );
 }
 
+/** The setup prompt, a line at a time, its steps numbered in yellow. */
+function PromptText({ prompt }: { prompt: string }) {
+  return (
+    <div className="p-5 font-mono text-[12px] leading-6 text-[#eceae3]/85 md:p-6">
+      {promptLines(prompt).map(({ num, text }, i) =>
+        num ? (
+          <p key={i} className="grid grid-cols-[1.5rem_minmax(0,1fr)]">
+            <span className="text-[#f4d44d]">{num}.</span>
+            <span>{text}</span>
+          </p>
+        ) : text ? (
+          <p key={i}>{text}</p>
+        ) : (
+          <span key={i} className="block h-3" aria-hidden="true" />
+        ),
+      )}
+    </div>
+  );
+}
+
+/** The copy bar's layout without its action, to hold its exact height under an unseen prompt. */
+function CopyBar() {
+  return (
+    <div className="flex w-full items-center justify-between gap-4 px-5 py-5 font-mono md:px-6">
+      <span className="min-w-0">
+        <span className="block text-[13px] uppercase tracking-[0.14em] md:text-[15px]">Copy setup prompt</span>
+        <span className="mt-1 block text-[10px] uppercase tracking-[0.12em]">Sign in when the browser opens. No account? Make one there.</span>
+      </span>
+      <span className="size-12 shrink-0" />
+    </div>
+  );
+}
+
 const TABS = [...AGENTS, "By hand"] as const;
 type Tab = (typeof TABS)[number];
 
@@ -61,7 +95,7 @@ export function Setup() {
   };
 
   return (
-    <section id="pw-setup" className={`scroll-mt-16 bg-[#eceae3] text-[#090909] ${SECTION_FLUSH}`} aria-labelledby="mix-setup-title">
+    <section id="pw-setup" className={`scroll-mt-16 text-[#090909] ${SECTION}`} aria-labelledby="mix-setup-title">
       <div className={WRAP}>
         <Eyebrow n="06" on="cream">Setup</Eyebrow>
         <div className={`${AFTER_EYEBROW} grid gap-8 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)] lg:gap-14`}>
@@ -95,26 +129,29 @@ export function Setup() {
                 </button>
               ))}
             </div>
-            <div id="setup-panel" role="tabpanel" aria-labelledby={`setup-tab-${TABS.indexOf(tab)}`} className="grid">
+            <div id="setup-panel" role="tabpanel" aria-labelledby={`setup-tab-${TABS.indexOf(tab)}`} className="grid [&>*]:[grid-area:1/1]">
+              {/* Every other tab is laid out unseen in the same cell, so the panel always has the
+                  height of the tallest tab and the page never jumps when you switch. */}
+              {TABS.filter((t) => t !== tab || t === "By hand").map((t) =>
+                t === "By hand" ? (
+                  BY_HAND.map((b) => (
+                    <div key={`${t}-${b.id}`} aria-hidden="true" inert className="invisible min-w-0">
+                      <ByHand start={b.id} />
+                    </div>
+                  ))
+                ) : (
+                  <div key={t} aria-hidden="true" inert className="invisible min-w-0">
+                    <PromptText prompt={promptFor(t)} />
+                    <CopyBar />
+                  </div>
+                ),
+              )}
               {tab === "By hand" ? (
                 <ByHand />
               ) : (
                 <>
                   <div className="relative flex min-w-0 flex-col">
-                    <div className="p-5 font-mono text-[12px] leading-6 text-[#eceae3]/85 md:p-6">
-                      {promptLines(prompt).map(({ num, text }, i) =>
-                        num ? (
-                          <p key={i} className="grid grid-cols-[1.5rem_minmax(0,1fr)]">
-                            <span className="text-[#f4d44d]">{num}.</span>
-                            <span>{text}</span>
-                          </p>
-                        ) : text ? (
-                          <p key={i}>{text}</p>
-                        ) : (
-                          <span key={i} className="block h-3" aria-hidden="true" />
-                        ),
-                      )}
-                    </div>
+                    <PromptText prompt={prompt} />
                     <button
                       type="button"
                       onClick={() => copy("prompt", prompt)}
@@ -138,8 +175,6 @@ export function Setup() {
         </div>
         </div>
       </div>
-      {/* A thin landscape between setup and price: the ridge and pines with a low yellow sun behind it. */}
-      <MorningGround rows={16} glow={0.45} hills={0.8} pines sun className="-mx-5 mt-3 md:-mx-10" />
     </section>
   );
 }

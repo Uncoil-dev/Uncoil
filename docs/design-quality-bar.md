@@ -24,3 +24,37 @@ What makes it the bar:
 3. Show the owner screenshots or a short video next to the preview link, and get explicit approval before merging (see the design exploration workflow in `AGENTS.md`).
 4. Never replace or water down benchmark work (the landing page, the Dissolve logo) without the owner explicitly asking for it.
 5. When a new design is approved as better than the current benchmark, update this file to point at it so the bar only ever goes up.
+
+## The design language (December 2026 homepage)
+
+The redesigned homepage in `src/components/marketing/home/` is the current bar. Build every new page and section from its parts, in this order of preference: reuse a part, extend a part, and only then add a new one that follows these rules.
+
+**Grounds**
+- Light sections sit on cream paper with a faint drafting grid and print marks (`PaperGround` in `paper.tsx`). Dark sections use the same grid in cream on near-black (`INK_GRID`, `InkMarks`). Grids carry `data-doc-grid` so `DocAlign` keeps them on one page-wide lattice; never use `background-attachment: fixed`.
+- Paper texture stays subtle. No text, logs or code used as texture.
+
+**Joins between sections**
+- No borders or rules between sections. A dark part meets the next one through the pixel fade band (`Band` / `DarkField` in `rounds/dark-field.tsx`): square cells, thick at the edge and thinning inward with a ragged inner edge.
+- Where a band crosses a join it uses `at="mid"`, thick on the join and thinning both ways. A band never ends on a flat line, top or bottom.
+- Product pictures sit in front of bands, never behind them (check stacking contexts across section wrappers).
+- The melt/dissolve seam is a highlight; use it sparingly.
+
+**Type**
+- Headlines: Geist Pixel, two lines, the second line dimmed (40-45% of the text colour). A yellow full stop may end the first line.
+- Labels: Geist Mono, 10-11px, uppercase, wide tracking (`LABEL` in `ui.ts`). Prose: Geist Sans (`BODY`).
+
+**Pictures**
+- Real product screens, cropped to the part that answers the question (`Shot` in `rounds/shot.tsx`), with the relevant area framed in yellow (`mark`).
+- Hung with a hard yellow offset shadow (8-10px, no blur) and a thin cream or ink border.
+
+**Buttons and calls to action**
+- One primary (yellow, hard offset shadow) and one secondary (outlined) from `primary()` / `secondary()` in `ui.ts`. The setup prompt is the usual secondary.
+- A call to action is a choice or an action, not a lecture: short headline, one line, buttons. The homepage closing asks which agent you run and names it on the button.
+- Do not repeat a closing that was already rejected: no step-tile run strips, no "click the square" mini games, no blurry glow fields.
+
+**Motion**
+- Purposeful and calm. Scenes play once when they come into view; never on every hover and never on a loop that keeps restarting what the reader is reading.
+- Respect reduced motion (`useCalm`).
+
+**Colour**
+- `#090909`, `#eceae3`, `#f4d44d` only (plus the single red exception above). Yellow is for accents (marks, shadows, a full stop, a single cell), never for body text.

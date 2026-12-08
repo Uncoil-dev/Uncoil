@@ -29,7 +29,7 @@ const ICONS: Record<string, readonly string[]> = {
   team: ["............", "....yyyy....", "....yyyy....", "............", "..########..", "..########..", "............", "############", "############", "............", "............", "............"],
 };
 
-function Icon({ id, size = 44, yellow = "#f4d44d" }: { id: string; size?: number; yellow?: string }) {
+export function Icon({ id, size = 44, yellow = "#f4d44d" }: { id: string; size?: number; yellow?: string }) {
   const { cream, yellow: y } = spritePaths(ICONS[id]);
   return (
     <svg viewBox="0 0 12 12" width={size} height={size} shapeRendering="crispEdges" className="shrink-0" aria-hidden="true">

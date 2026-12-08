@@ -21,10 +21,3 @@ export const FOR_YOU: readonly string[] = [
   `You want to buy it yourself. ${free.name} is $${free.monthly}, ${pro.name} $${pro.monthly} and ${team.name} $${team.monthly} a month, with no sales call.`,
   "You want the code in the open. It is MIT licensed, on GitHub.",
 ];
-
-/** The same three questions, answered by a log file and by Uncoil. */
-export const VERSUS: readonly (readonly [string, string, string])[] = [
-  ["What you see first", "The last error", "The step that caused it"],
-  ["What it cost", "Not in the log", "Per call and per run"],
-  ["After the fix", "Run it and hope", "Both runs, side by side"],
-];

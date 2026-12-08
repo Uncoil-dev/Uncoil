@@ -29,6 +29,11 @@ test("quick answers cover failures, slowness, cost", () => {
   assert.equal(quickAnswer("tell me a joke", spans), null);
 });
 
+test("the failure answer does not double the error message's own full stop", () => {
+  const answer = quickAnswer("What went wrong?", [{ spanId: "d", spanType: "tool", toolName: "lookup_order", errorType: "ValidationError", errorMessage: "order_id 'ORD-1' was not found." }])?.answer ?? "";
+  assert.match(answer, /was not found\. Start there/);
+});
+
 test("hides more kinds of private data", () => {
   const text = redactSecrets(`jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123 password="hunter2" card 4242 4242 4242 4242 call +49 170 1234567 ${"AK" + "IA"}ABCDEFGHIJKLMNOP`);
   assert.doesNotMatch(text, /eyJhbGci|hunter2|4242|1234567|AKIA/);

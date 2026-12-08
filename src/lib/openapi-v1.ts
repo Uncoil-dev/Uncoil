@@ -181,6 +181,22 @@ export const openApiV1 = {
         },
       },
     },
+    "/api/v1/runs/{runId}/cost": {
+      get: {
+        operationId: "getRunCost",
+        summary: "One run's cost breakdown: per-step shares, wasted repeated calls and input-token growth",
+        parameters: [{ name: "runId", in: "path", required: true, schema: { type: "string" } }],
+        responses: {
+          "200": {
+            description: "The run's cost breakdown.",
+            content: { "application/json": { schema: { type: "object", properties: { runId: { type: "string" }, totalUsd: { type: "number" }, wastedUsd: { type: "number" }, wastedShare: { type: "number" }, steps: { type: "array", items: { type: "object" } }, mostExpensive: { type: ["object", "null"] }, contextGrowth: { type: "array", items: { type: "object" } } }, required: ["runId", "totalUsd", "steps"] }, example: { runId: "run_01example", totalUsd: 0.04, steps: [{ spanId: "span_01example", name: "search_orders", costUsd: 0.03, share: 0.75, repeated: false }, { spanId: "span_02example", name: "search_orders", costUsd: 0.01, share: 0.25, repeated: true }], wastedUsd: 0.01, wastedShare: 0.25, mostExpensive: { spanId: "span_01example", name: "search_orders", costUsd: 0.03, share: 0.75, repeated: false }, contextGrowth: [] } } },
+          },
+          "401": { $ref: "#/components/responses/Error" },
+          "404": { $ref: "#/components/responses/Error" },
+          "503": { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/openapi.json": {
       get: {
         operationId: "getOpenApiDocument",

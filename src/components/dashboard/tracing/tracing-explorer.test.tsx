@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TracingExplorer } from "./tracing-explorer";
 
-// Only the Convex mutation hook is replaced; the toolbar itself renders for real.
+// Only the Convex hooks and the app router are replaced; the toolbar itself renders for real.
 vi.mock("convex/react", () => ({ useMutation: () => async () => undefined, useQuery: () => undefined }));
+vi.mock("next/navigation", async (original) => ({ ...(await original<typeof import("next/navigation")>()), useRouter: () => ({ push: () => undefined }) }));
 
 describe("TracingExplorer toolbar", () => {
   afterEach(() => vi.unstubAllGlobals());

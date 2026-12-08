@@ -432,6 +432,41 @@ describe("orchestrate: cost ceiling enforcement", () => {
     restore();
   });
 
+  it("stops one end user at the per-user daily cap while another user passes", async () => {
+    const bodies: Array<{ endUserId?: string }> = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      bodies.push(body);
+      const refused = body.endUserId === "user-a";
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve(refused
+          ? { allowed: false, reason: "maxCostPerUserPerDay", currentCost: 2, ceiling: 1 }
+          : { allowed: true }),
+      });
+    }) as typeof fetch;
+    const client = new UncoilClient({ apiKey: "test-key", host: "http://localhost:9999", endUserId: "user-b" });
+    const ingestSpy = vi.spyOn(client, "ingest").mockResolvedValue(undefined);
+    const policy = makePolicy({ enforcementMode: "enforce", maxCostPerUserPerDay: 1, fallbackChain: [] });
+
+    try {
+      const call = vi.fn().mockResolvedValue("ok");
+      await expect(client.orchestrate({ model: "gpt-4o", policy, call, endUserId: "user-a" })).rejects.toSatisfy(
+        (e: unknown) => e instanceof CostCeilingError && e.reason === "user_cap" && e.daily === true && e.ceiling === 1
+      );
+      expect(call).not.toHaveBeenCalled();
+      const blocked = ingestSpy.mock.calls.find((c) => c[0].metadata?.orchestrationBlocked === true);
+      expect(blocked![0].metadata!.orchestrationReason).toBe("user_cap");
+
+      await expect(client.orchestrate({ model: "gpt-4o", policy, call })).resolves.toBe("ok");
+      expect(bodies.map((b) => b.endUserId)).toEqual(["user-a", "user-b"]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("records cost ceiling block in span metadata", async () => {
     const client = makeClient();
     const ingestSpy = vi.spyOn(client, "ingest");
@@ -486,12 +521,10 @@ describe("orchestrate: fail-open monitoring", () => {
     const client = makeClient();
     const restore = mockFetchForCostCheck(
       { ok: false, status: 500 },
-      { ok: false, status: 500 },
-      { ok: true, body: { allowed: true } },
       { ok: true, body: { allowed: true } },
     );
 
-    // First call: both check-cost calls fail
+    // First call: the single check covering both ceilings fails
     await client.orchestrate({
       model: "gpt-4o",
       policy: makePolicy({
@@ -504,7 +537,7 @@ describe("orchestrate: fail-open monitoring", () => {
 
     expect((client as any)._lastFailOpen).toBe(true);
 
-    // Second call: both check-cost calls succeed (resets the flag)
+    // Second call: the check succeeds (resets the flag)
     await client.orchestrate({
       model: "gpt-4o",
       policy: makePolicy({

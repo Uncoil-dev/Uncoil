@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { api, components, internal } from "./_generated/api";
 import authSchema from "./betterAuth/schema";
 import schema from "./schema";
+import { AI_CHECK_TOPUP_DAYS } from "../src/lib/plan-limits";
 const modules = import.meta.glob("./**/*.ts");
 
 test("getMonthlyUsage only reports a trial for projects that never subscribed", async () => {
@@ -161,4 +162,19 @@ test("syncSubscription keeps ordering markers per subscription", async () => {
   project = await get();
   expect(project?.planTier).toBe("free");
   expect(project?.stripeSubscriptionStatus).toBe("canceled");
+});
+
+test("a paid AI check top-up is added once per checkout, even when Stripe delivers the event twice", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Topped", clerkOrgId: "org", clerkUserId: "owner" }));
+  const args = { syncSecret: "sync-secret-for-tests", projectId, pack: "30k", stripeCheckoutSessionId: "cs_1" };
+  await t.mutation(api.billing.addAiCheckTopup, args);
+  await t.mutation(api.billing.addAiCheckTopup, args);
+  await expect(t.mutation(api.billing.addAiCheckTopup, { ...args, pack: "unknown", stripeCheckoutSessionId: "cs_2" })).rejects.toThrow("Unknown AI check pack");
+  await expect(t.mutation(api.billing.addAiCheckTopup, { ...args, syncSecret: "wrong", stripeCheckoutSessionId: "cs_3" })).rejects.toThrow("Invalid billing sync secret");
+  const topups = await t.run((ctx) => ctx.db.query("aiCheckTopups").collect());
+  expect(topups).toHaveLength(1);
+  expect(topups[0]).toMatchObject({ checks: 30_000, remaining: 30_000 });
+  expect(topups[0].expiresAt - topups[0].createdAt).toBe(AI_CHECK_TOPUP_DAYS * 86_400_000);
 });

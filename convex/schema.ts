@@ -754,7 +754,9 @@ export default defineSchema({
     createdAt: v.number(),
     expiresAt: v.number(),
     stripeCheckoutSessionId: v.optional(v.string()),
-  }).index("by_projectId_and_expiresAt", ["projectId", "expiresAt"]),
+  })
+    .index("by_projectId_and_expiresAt", ["projectId", "expiresAt"])
+    .index("by_stripeCheckoutSessionId", ["stripeCheckoutSessionId"]),
 
   // AI checks all Free projects together have used on Uncoil's model key per UTC month.
   aiCheckBudget: defineTable({

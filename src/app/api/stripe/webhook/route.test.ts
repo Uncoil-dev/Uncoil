@@ -7,13 +7,19 @@ vi.mock("convex/browser", () => ({ ConvexHttpClient: class { mutation = mutation
 
 const SECRET = "whsec_test_xxxxxxxxxxxx";
 
-function signedRequest() {
-  const payload = JSON.stringify({
-    id: "evt_test_1",
-    object: "event",
-    type: "customer.subscription.updated",
-    data: { object: { id: "sub_1", customer: "cus_1", status: "active", cancel_at_period_end: false, metadata: { projectId: "p1" }, items: { data: [] } } },
-  });
+const subscriptionEvent = {
+  id: "evt_test_1",
+  object: "event",
+  type: "customer.subscription.updated",
+  data: { object: { id: "sub_1", customer: "cus_1", status: "active", cancel_at_period_end: false, metadata: { projectId: "p1" }, items: { data: [] } } },
+};
+
+function topupEvent(type: string, paymentStatus: string) {
+  return { id: "evt_topup", object: "event", type, data: { object: { id: "cs_topup", customer: "cus_1", mode: "payment", payment_status: paymentStatus, client_reference_id: "p1", metadata: { projectId: "p1", kind: "ai_checks", pack: "10k" } } } };
+}
+
+function signedRequest(event: object = subscriptionEvent) {
+  const payload = JSON.stringify(event);
   const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret: SECRET });
   return new Request("http://localhost/api/stripe/webhook", { method: "POST", body: payload, headers: { "stripe-signature": signature } });
 }
@@ -41,5 +47,15 @@ describe("stripe webhook", () => {
     mutation.mockRejectedValue(new Error("Convex unavailable"));
     const { POST } = await import("./route");
     await expect(POST(signedRequest())).rejects.toThrow("Convex unavailable");
+  });
+
+  test("a paid AI check top-up adds its pack once paid, and never touches the subscription", async () => {
+    mutation.mockResolvedValue({ added: true });
+    const { POST } = await import("./route");
+    await POST(signedRequest(topupEvent("checkout.session.completed", "unpaid")));
+    expect(mutation).not.toHaveBeenCalled();
+    await POST(signedRequest(topupEvent("checkout.session.async_payment_succeeded", "paid")));
+    expect(mutation).toHaveBeenCalledTimes(1);
+    expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", projectId: "p1", pack: "10k", stripeCheckoutSessionId: "cs_topup" });
   });
 });

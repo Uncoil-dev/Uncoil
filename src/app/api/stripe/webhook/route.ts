@@ -34,6 +34,21 @@ export async function POST(request: Request) {
   if (!convexUrl || !syncSecret) return new NextResponse("Billing sync not configured", { status: 503 });
   const client = new ConvexHttpClient(convexUrl);
 
+  // Prepaid AI check top-ups are one-time payments: add the pack once the money is in (cards at once, bank debits later).
+  if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
+    const session = event.data.object;
+    if (session.metadata?.kind === "ai_checks") {
+      if (session.payment_status !== "paid" || !session.client_reference_id) return NextResponse.json({ received: true });
+      const result = await client.mutation(api.billing.addAiCheckTopup, {
+        syncSecret,
+        projectId: session.client_reference_id as Id<"projects">,
+        pack: session.metadata.pack ?? "",
+        stripeCheckoutSessionId: session.id,
+      });
+      if (result.reason === "project-not-found") return skippedMissingProject(event);
+      return NextResponse.json({ received: true });
+    }
+  }
   if (event.type === "checkout.session.completed") {
     const session = event.data.object;
     // Pay-first checkout: no project exists yet. The welcome page claims it after sign-up.

@@ -4,7 +4,8 @@ import { components } from "./_generated/api";
 import { canAccessProject } from "./projects";
 import { trialDaysFor } from "../src/lib/checkout-trial";
 import { nextPastDueSince, projectPlanTier } from "../src/lib/past-due-grace";
-import { memberLimit, memberLimitMessage } from "../src/lib/plan-limits";
+import { AI_CHECK_TOPUP_DAYS, memberLimit, memberLimitMessage } from "../src/lib/plan-limits";
+import { aiCheckPack } from "../src/lib/ai-check-packs";
 
 function requireSyncSecret(value: string) {
   const expected = process.env.STRIPE_SYNC_SECRET;
@@ -95,6 +96,22 @@ export const syncSubscription = mutation({
       ...(args.eventCreated !== undefined ? { lastStripeEventAt: args.eventCreated } : {}),
       updatedAt: Date.now(),
     });
+  },
+});
+
+/** Adds a paid AI check pack to a project. Called by the Stripe webhook once a top-up checkout is paid; a repeated event for the same checkout adds nothing. */
+export const addAiCheckTopup = mutation({
+  args: { syncSecret: v.string(), projectId: v.id("projects"), pack: v.string(), stripeCheckoutSessionId: v.string() },
+  handler: async (ctx, args) => {
+    requireSyncSecret(args.syncSecret);
+    const pack = aiCheckPack(args.pack);
+    if (!pack) throw new Error("Unknown AI check pack");
+    if (!(await ctx.db.get(args.projectId))) return { added: false, reason: "project-not-found" as const };
+    const existing = await ctx.db.query("aiCheckTopups").withIndex("by_stripeCheckoutSessionId", (q) => q.eq("stripeCheckoutSessionId", args.stripeCheckoutSessionId)).first();
+    if (existing) return { added: false, reason: "already-added" as const };
+    const now = Date.now();
+    await ctx.db.insert("aiCheckTopups", { projectId: args.projectId, checks: pack.checks, remaining: pack.checks, createdAt: now, expiresAt: now + AI_CHECK_TOPUP_DAYS * 86_400_000, stripeCheckoutSessionId: args.stripeCheckoutSessionId });
+    return { added: true };
   },
 });
 

@@ -71,7 +71,7 @@ export function findPrice(modelId: string | undefined, prices: ModelPrice[] | un
 }
 
 /** The model id, lower-cased, plus the same id with gateway path segments and Bedrock region/vendor prefixes dropped. */
-function idCandidates(modelId: string | undefined): string[] {
+export function idCandidates(modelId: string | undefined): string[] {
   const id = modelId?.trim().toLowerCase();
   if (!id) return [];
   const candidates = [id];
@@ -87,7 +87,7 @@ function idCandidates(modelId: string | undefined): string[] {
 }
 
 /** What may follow a list-price model name: full release dates, Bedrock versions, "-latest" and "-preview" tags. A short tag such as "-2411" often names another model generation, so it never matches. */
-const VERSION_TAIL = /^(?:[-@](?:\d{4}-\d{2}-\d{2}|\d{8}|v\d+(?::\d+)?|latest|preview(?:-\d{2}-\d{2})?))+$/;
+export const VERSION_TAIL = /^(?:[-@](?:\d{4}-\d{2}-\d{2}|\d{8}|v\d+(?::\d+)?|latest|preview(?:-\d{2}-\d{2})?))+$/;
 
 /**
  * Finds a public list price for a model. Stricter than findPrice: the id must be the listed name, optionally followed by a

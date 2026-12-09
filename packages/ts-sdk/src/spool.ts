@@ -34,7 +34,8 @@ export class Spool {
       if (!node || !apiKey || option === false) return null;
       if (typeof option !== "string" && /^(0|false|no|off)$/i.test((readEnv("UNCOIL_SPOOL") ?? "").trim())) return null;
       const dir = typeof option === "string" && option ? option : readEnv("UNCOIL_SPOOL_DIR")?.trim() || node.path.join(node.os.homedir() || node.os.tmpdir(), ".uncoil", "spool");
-      const prefix = node.crypto.createHash("sha256").update(apiKey).digest("hex").slice(0, 12);
+      // Files are grouped by key without writing the key to disk; the Python SDK derives the same prefix.
+      const prefix = node.crypto.pbkdf2Sync(apiKey, "uncoil-spool", 10_000, 6, "sha256").toString("hex");
       const file = node.path.join(dir, `${prefix}.${process.pid}.${Date.now()}-${fileCounter++}.jsonl`);
       return new Spool(node, dir, prefix, file);
     } catch {

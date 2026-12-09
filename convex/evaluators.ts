@@ -3,6 +3,7 @@ import { internalMutation, internalQuery, mutation, query } from "./_generated/s
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { checkTrigger, judgeModel } from "./autoScoring";
+import { internal } from "./_generated/api";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS, monthKey, utcDay } from "../src/lib/plan-limits";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
@@ -214,9 +215,29 @@ async function takeMonthlyChecks(ctx: MutationCtx, projectId: Id<"projects">, co
   const usage = await ctx.db.query("aiCheckMonthlyUsage").withIndex("by_projectId_and_month", (q) => q.eq("projectId", projectId).eq("month", month)).unique();
   const granted = Math.max(0, Math.min(count, limit - (usage?.used ?? 0)));
   if (granted === 0) return 0;
-  if (usage) await ctx.db.patch(usage._id, { used: usage.used + granted });
-  else await ctx.db.insert("aiCheckMonthlyUsage", { projectId, month, used: granted });
+  const used = (usage?.used ?? 0) + granted;
+  // Crossing 80% of the month's checks emails the owner once.
+  const warn = used >= limit * 0.8 && !usage?.warnedAt80;
+  if (usage) await ctx.db.patch(usage._id, { used, ...(warn ? { warnedAt80: true } : {}) });
+  else await ctx.db.insert("aiCheckMonthlyUsage", { projectId, month, used, ...(warn ? { warnedAt80: true } : {}) });
+  if (warn) await notifyOwner(ctx, projectId, "warn");
   return granted;
+}
+
+/** Emails the owner about a paid project's AI checks once per month for a kind of notice. Off when they turned alerts off. */
+async function notifyOwner(ctx: MutationCtx, projectId: Id<"projects">, kind: "warn" | "empty") {
+  const project = await ctx.db.get(projectId);
+  if (!project || project.aiCheckAlertsOff) return;
+  await ctx.scheduler.runAfter(0, internal.aiChecks.sendNotice, { projectId, kind });
+}
+
+/** Marks the month as having run out of AI checks and tells the owner, once. */
+async function noteEmpty(ctx: MutationCtx, projectId: Id<"projects">, now: number) {
+  const month = monthKey(new Date(now));
+  const usage = await ctx.db.query("aiCheckMonthlyUsage").withIndex("by_projectId_and_month", (q) => q.eq("projectId", projectId).eq("month", month)).unique();
+  if (!usage || usage.warnedEmpty) return;
+  await ctx.db.patch(usage._id, { warnedEmpty: true });
+  await notifyOwner(ctx, projectId, "empty");
 }
 
 /** Spends prepaid top-ups that have not expired, soonest expiry first. */
@@ -256,7 +277,10 @@ async function grantAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count:
   const monthly = aiCheckMonthlyLimit(tier, project?.aiCheckLevel);
   if (daily === null && monthly === null) return count;
   const own = daily !== null ? await takeFreeChecks(ctx, projectId, count, daily, now) : await takeMonthlyChecks(ctx, projectId, count, monthly ?? 0, now);
-  return own === count ? own : own + await takeTopupChecks(ctx, projectId, count - own, now);
+  if (own === count) return own;
+  const granted = own + await takeTopupChecks(ctx, projectId, count - own, now);
+  if (granted < count && monthly !== null) await noteEmpty(ctx, projectId, now);
+  return granted;
 }
 
 /** Used by the online grader before each AI judge call. */

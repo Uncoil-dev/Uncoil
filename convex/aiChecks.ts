@@ -1,6 +1,9 @@
 import { v } from "convex/values";
-import { query } from "./_generated/server";
-import { canAccessProject } from "./projects";
+import { internalAction, internalQuery, mutation, query } from "./_generated/server";
+import { components, internal } from "./_generated/api";
+import { canAccessProject, canAdminProject } from "./projects";
+import { escapeHtml, sendEmail } from "./notify";
+import { siteBase } from "./alertMessages";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, monthKey, utcDay } from "../src/lib/plan-limits";
 
@@ -31,6 +34,7 @@ export const summary = query({
     return {
       planTier,
       level: project.aiCheckLevel ?? 0,
+      alerts: !project.aiCheckAlertsOff,
       monthlyLimit: aiCheckMonthlyLimit(planTier, project.aiCheckLevel),
       usedThisMonth: monthly?.used ?? 0,
       dailyLimit: aiCheckDailyLimit(planTier),
@@ -39,5 +43,50 @@ export const summary = query({
       topups: topups.map(({ checks, remaining, createdAt, expiresAt }) => ({ checks, remaining, createdAt, expiresAt, expired: expiresAt <= now })),
       days,
     };
+  },
+});
+
+/** Turns the AI check emails (80% used, all used) on or off for a project. Admins only. */
+export const setAlerts = mutation({
+  args: { projectId: v.id("projects"), alerts: v.boolean() },
+  handler: async (ctx, { projectId, alerts }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = await ctx.db.get(projectId);
+    if (!identity || !project || !canAdminProject(project, identity)) throw new Error("Project not found or admin access required");
+    await ctx.db.patch(projectId, { aiCheckAlertsOff: !alerts });
+  },
+});
+
+export const noticeTarget = internalQuery({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const project = await ctx.db.get(projectId);
+    const ownerId = project?.ownerId ?? project?.clerkUserId;
+    return project && ownerId && !project.aiCheckAlertsOff ? { name: project.name, ownerId } : null;
+  },
+});
+
+/** The AI check email: at 80% of the month's checks, or when they and all top-ups are used. */
+export function aiCheckNoticeEmail(item: { name: string; projectId: string; kind: "warn" | "empty" }) {
+  const url = `${siteBase(process.env.SITE_URL)}/dashboard/${item.projectId}/billing#ai-checks`;
+  const headline = item.kind === "warn"
+    ? `"${item.name}" has used 80% of this month's AI checks on Uncoil's model.`
+    : `"${item.name}" has used all of this month's AI checks and top-ups, so AI checks are paused.`;
+  const detail = "Nothing is billed after use. To keep checking, top up or raise the monthly level on the Billing page, or add your own AI key for unlimited checks.";
+  return {
+    subject: item.kind === "warn" ? `AI checks for "${item.name}" are at 80%` : `AI checks for "${item.name}" are paused`,
+    text: `${headline}\n\n${detail}\n${url}\n\nYou can turn these emails off on the same page.`,
+    html: `<p>${escapeHtml(headline)}</p><p>${escapeHtml(detail)} <a href="${url}">Open Billing</a>.</p><p>You can turn these emails off on the same page.</p>`,
+  };
+}
+
+export const sendNotice = internalAction({
+  args: { projectId: v.id("projects"), kind: v.union(v.literal("warn"), v.literal("empty")) },
+  handler: async (ctx, { projectId, kind }) => {
+    const target = await ctx.runQuery(internal.aiChecks.noticeTarget, { projectId });
+    if (!target) return;
+    const owner = (await ctx.runQuery(components.betterAuth.adapter.findOne, { model: "user", where: [{ field: "id", value: target.ownerId }] })) as { email?: string } | null;
+    if (!owner?.email) return;
+    await sendEmail({ to: [owner.email], ...aiCheckNoticeEmail({ name: target.name, projectId, kind }), idempotencyKey: `ai-checks-${kind}-${projectId}-${monthKey(new Date())}` });
   },
 });

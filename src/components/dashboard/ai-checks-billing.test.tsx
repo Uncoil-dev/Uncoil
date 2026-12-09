@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AiChecksBillingView, aiCheckStatus, requestAiChecks, type AiCheckSummary } from "./ai-checks-billing";
 
 const days = Array.from({ length: 30 }, (_, i) => ({ day: `2026-11-${String(i + 1).padStart(2, "0")}`, judge: i, tests: 1 }));
-const pro = (usedThisMonth: number, topupChecksLeft: number): AiCheckSummary => ({ planTier: "pro", level: 5_000, monthlyLimit: 7_000, usedThisMonth, dailyLimit: null, usedToday: 0, topupChecksLeft, topups: [], days });
+const pro = (usedThisMonth: number, topupChecksLeft: number): AiCheckSummary => ({ planTier: "pro", level: 5_000, monthlyLimit: 7_000, usedThisMonth, dailyLimit: null, usedToday: 0, topupChecksLeft, topups: [], days, alerts: true });
 
 describe("aiCheckStatus", () => {
   it.each([
@@ -24,10 +24,13 @@ describe("aiCheckStatus", () => {
 
 describe("AiChecksBillingView", () => {
   it("offers the monthly level dropdown only on paid plans", () => {
-    expect(renderToStaticMarkup(createElement(AiChecksBillingView, { summary: pro(0, 0), projectId: "p1" }))).toContain('id="ai-check-level"');
+    const paid = renderToStaticMarkup(createElement(AiChecksBillingView, { summary: pro(0, 0), projectId: "p1" }));
+    expect(paid).toContain('id="ai-check-level"');
+    expect(paid).toContain("when they run out");
     const free = renderToStaticMarkup(createElement(AiChecksBillingView, { summary: { ...pro(0, 0), planTier: "free", monthlyLimit: null, dailyLimit: 50 }, projectId: "p1" }));
     expect(free).not.toContain('id="ai-check-level"');
     expect(free).toContain("Monthly levels come with Pro or Team");
+    expect(free).not.toContain("when they run out");
   });
 });
 

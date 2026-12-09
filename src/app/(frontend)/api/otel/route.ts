@@ -6,7 +6,7 @@ import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
 
-import { resolveCost, withCostSource } from "convex/modelPricing";
+import { cacheTokensFrom, resolveCost, withCostSource } from "convex/modelPricing";
 import { LIST_PRICES } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
@@ -312,6 +312,18 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
         outputTokens = Number(val);
         metadata.outputTokens = outputTokens;
         break;
+      case "gen_ai.usage.cache_read.input_tokens":
+      case "gen_ai.usage.cache_read_input_tokens":
+      case "llm.token_count.prompt_details.cache_read":
+        metadata[attr.key] = val;
+        metadata.cacheReadTokens = Number(val);
+        break;
+      case "gen_ai.usage.cache_creation.input_tokens":
+      case "gen_ai.usage.cache_creation_input_tokens":
+      case "llm.token_count.prompt_details.cache_write":
+        metadata[attr.key] = val;
+        metadata.cacheWriteTokens = Number(val);
+        break;
       case "gen_ai.usage.total_cost":
       case "gen_ai.usage.cost":
       case "llm.cost.total":
@@ -587,7 +599,7 @@ async function handlePost(request: NextRequest) {
         const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         const modelId = attrs.modelId ?? defaultServiceName;
-        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never));
+        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
         const metadata = withCostSource(attrs.metadata, cost.source);
 
         const payload = {

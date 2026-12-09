@@ -29,7 +29,7 @@ describe("CLI command parsing", () => {
   });
 
   it("rejects an unknown command instead of treating it as an option", () => {
-    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users", "fix" or "verify".' });
+    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users", "fix", "verify", "kill" or "resume".' });
   });
 
   it("runs doctor with no arguments or only options", () => {
@@ -226,6 +226,44 @@ describe("guard set-cap", () => {
     expect(url).toMatch(/\/api\/guard\/cap$/);
     expect(init).toMatchObject({ method: "PUT", body: JSON.stringify({ maxCostUsd: 5 }) });
     expect(await runSetCap("5", { env, fetch: fetchMock })).toEqual({ ok: false, message: "A project cost cap is part of Pro and Team." });
+  });
+});
+
+describe("uncoil kill and resume", () => {
+  const env = { UNCOIL_API_KEY: "uncoil_sk_live_xxxxxxxxxxxx" } as NodeJS.ProcessEnv;
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it("reads exactly one of --run, --agent or --project", async () => {
+    const { parseHaltTarget } = await import("../src/guard-halt");
+    expect(parseHaltTarget(["--run", "run_1"])).toEqual({ scope: "run", target: "run_1" });
+    expect(parseHaltTarget(["--agent", "planner", "--reason", "loop"])).toEqual({ scope: "agent", target: "planner", reason: "loop" });
+    expect(parseHaltTarget(["--project"])).toEqual({ scope: "project" });
+    for (const bad of [[], ["--run"], ["--run", "a", "--project"], ["--agent", "--project"]]) expect(typeof parseHaltTarget(bad), bad.join(" ")).toBe("string");
+  });
+
+  it("turns a halt on with POST and clears it with DELETE, from the command line", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    vi.stubGlobal("fetch", (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify(init.method === "POST" ? { halted: true } : { halted: false, cleared: 1 }));
+    }) as typeof fetch);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect(await main(["kill", "--agent", "planner", "--reason", "runaway", "--key", env.UNCOIL_API_KEY!])).toBe(0);
+    expect(await main(["resume", "--agent", "planner", "--key", env.UNCOIL_API_KEY!])).toBe(0);
+    expect(calls.map((c) => [c.init.method, c.url.replace(/^https:\/\/[^/]+/, ""), JSON.parse(String(c.init.body))])).toEqual([
+      ["POST", "/api/guard/halts", { scope: "agent", target: "planner", reason: "runaway" }],
+      ["DELETE", "/api/guard/halts", { scope: "agent", target: "planner" }],
+    ]);
+  });
+
+  it("says when nothing was on, and passes the plan message through", async () => {
+    const { runHalt } = await import("../src/guard-halt");
+    const reply = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
+    expect(await runHalt("resume", { scope: "project" }, { env, fetch: reply(200, { halted: false, cleared: 0 }) }))
+      .toEqual({ ok: true, message: "The kill switch was not on for the whole project. Nothing changed." });
+    expect(await runHalt("kill", { scope: "project" }, { env, fetch: reply(402, { error: "The remote kill switch is part of Pro and Team." }) }))
+      .toEqual({ ok: false, message: "The remote kill switch is part of Pro and Team." });
+    expect(await runHalt("kill", { scope: "project" }, { env: {}, fetch: reply(200, {}) })).toMatchObject({ ok: false, message: expect.stringContaining("No API key") });
   });
 });
 

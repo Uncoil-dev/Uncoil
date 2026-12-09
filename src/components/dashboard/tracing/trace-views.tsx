@@ -158,11 +158,15 @@ const NAME_W = `var(--tl-name, ${NAME_COL}px)`;
  * Each bar is labelled with its duration and cost; hover or focus adds tokens. Zoom widens the time axis.
  */
 const TIMELINE_LIMITS = { min: 1, max: 64 };
-export function TraceTimeline({ rows, spans, totalMs, selectedId, isFailed, onSelect }: {
+export function TraceTimeline({ rows, spans, totalMs, selectedId, isFailed, onSelect, critical }: {
   rows: SpanTreeNode[]; spans: Map<string, ViewSpan>; totalMs: number; selectedId: string | null;
   isFailed: (span: ViewSpan) => boolean; onSelect: (id: string) => void;
+  /** Steps that set the run's duration, and the slowest of them. */
+  critical?: { ids: Set<string>; slowestId: string | null };
 }) {
   const [zoom, setZoom] = useState(1);
+  const [showPath, setShowPath] = useState(true);
+  const pathOn = showPath && !!critical && critical.ids.size > 0;
   const [hover, setHover] = useState<{ text: string; top: number; left: number } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   useDragToMove(scroller);
@@ -182,6 +186,10 @@ export function TraceTimeline({ rows, spans, totalMs, selectedId, isFailed, onSe
       <div className="flex shrink-0 items-center justify-between border-b border-[#1F242C] px-2 py-1">
         <ZoomControls zoom={zoom} setZoom={setZoom} min={TIMELINE_LIMITS.min} max={TIMELINE_LIMITS.max} fit={() => setZoom(1)} />
         <span className="hidden text-[11px] text-[#6B7380] sm:inline">Ctrl + scroll to zoom · drag to move</span>
+        {critical && critical.ids.size > 0 ? (
+          <button type="button" aria-pressed={showPath} onClick={() => setShowPath((on) => !on)} title="Mark the steps that set the run's duration; the rest could run late without slowing it"
+            className={`rounded px-1.5 py-0.5 text-[11px] ${showPath ? "bg-[#F4D44D] text-[#0B0D10]" : "bg-[#1A1F27] text-[#8B93A1] hover:text-white"}`}>Critical path</button>
+        ) : null}
         <span className="font-mono text-[10px] text-[#6B7380]">{formatDuration(totalMs)} total</span>
       </div>
       <div ref={scroller} className="relative min-h-0 flex-1 cursor-grab select-none overflow-auto" onMouseLeave={() => setHover(null)}>
@@ -203,8 +211,10 @@ export function TraceTimeline({ rows, spans, totalMs, selectedId, isFailed, onSe
               const failed = isFailed(span);
               const left = Math.min(99.6, (node.startTimeSinceRootMs / totalMs) * 100);
               const barWidth = Math.max(0.4, Math.min(100 - left, (Number(span.latencyMs) / totalMs) * 100));
-              const text = describe(node.name, span, failed);
               const selected = selectedId === node.id;
+              const onPath = pathOn && critical!.ids.has(node.id);
+              const slowest = pathOn && critical!.slowestId === node.id;
+              const text = `${describe(node.name, span, failed)}${slowest ? ", slowest step on the critical path" : onPath ? ", on the critical path" : ""}`;
               const label = `${formatDuration(span.latencyMs)}${Number(span.costUsd) ? `  ${formatCost(Number(span.costUsd))}` : ""}`;
               const inside = barWidth * zoom > 24;
               const labelBefore = left + barWidth > 72;
@@ -221,7 +231,8 @@ export function TraceTimeline({ rows, spans, totalMs, selectedId, isFailed, onSe
                       <TypeIcon type={span.spanType} failed={failed} size={12} /><span className="truncate">{node.name}</span>
                     </span>
                     <span className="relative h-full min-w-0 flex-1">
-                      <span className={`absolute top-1 flex h-5 items-center overflow-hidden rounded-[3px] font-mono text-[10px] font-medium text-[#0B0D10] ${inside ? "px-1.5" : ""} ${selected ? "outline outline-2 outline-offset-1 outline-[#F4D44D]" : ""}`}
+                      <span className={`absolute top-1 flex h-5 items-center overflow-hidden rounded-[3px] font-mono text-[10px] font-medium text-[#0B0D10] ${inside ? "px-1.5" : ""} ${selected ? "outline outline-2 outline-offset-1 outline-[#F4D44D]" : ""} ${pathOn && !onPath ? "opacity-40" : ""} ${onPath ? "shadow-[0_2px_0_0_#F4D44D]" : ""}`}
+                        data-critical={onPath ? (slowest ? "slowest" : "path") : undefined}
                         style={{ left: `${left}%`, width: `max(3px, ${barWidth}%)`, background: stepColor(span.spanType, failed) }}>
                         {inside ? <span className="truncate">{label}</span> : null}
                       </span>

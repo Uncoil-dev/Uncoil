@@ -2,6 +2,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
+import { getProjectLlm } from "@/lib/project-llm";
 import { inngest } from "@/lib/inngest";
 import { noEvaluatorsCache } from "@/lib/ingest-cache";
 import { recordRunSummary, recordSessionSummary, storeSpanRow, type SpanEvent } from "@/lib/span-pipeline";
@@ -48,6 +49,8 @@ export const processSpan = inngest.createFunction(
       if (noEvaluatorsCache.get(span.projectDocId)) return { skipped: true, reason: "no-evaluators" };
       let alerts: EvaluationAlert[] = [];
       try {
+        // A project's own model connection grades on its own key, so it is not held to the Free daily AI check limit.
+        const own = await getProjectLlm(getConvexClient(), span.projectDocId, true);
         const response = await fetch(`${convexUrl.replace(/\/$/, "")}/evaluation/online`, {
           method: "POST",
           // A stalled evaluation call must not hold the span's background run open until the platform kills it.
@@ -62,6 +65,7 @@ export const processSpan = inngest.createFunction(
             output: span.output ?? "",
             modelId: span.modelId ?? "",
             metadata: JSON.stringify(span.metadata ?? {}),
+            judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model } : undefined,
           }),
         });
         if (!response.ok) {

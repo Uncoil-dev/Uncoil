@@ -41,3 +41,8 @@ export function checkBaseUrl(value: string): { ok: true; url: string } | { ok: f
 export function lastFour(key: string) {
   return key.trim().slice(-4);
 }
+
+/** The chat completions address for an OpenAI-compatible base URL. */
+export function chatUrl(baseUrl: string) {
+  return `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+}

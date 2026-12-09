@@ -88,23 +88,26 @@ async function onlineJudgeProject(planTier: "free" | "pro", gradedToday: number)
   return { t, projectId };
 }
 
-async function gradeSteps(planTier: "free" | "pro", gradedToday: number, spanIds = ["new-span"]) {
+async function gradeSteps(planTier: "free" | "pro", gradedToday: number, spanIds = ["new-span"], judge?: { apiKey: string; baseUrl: string; model: string | null }) {
   const env = { secret: process.env.EVALUATION_INTERNAL_SECRET, key: process.env.OPENAI_API_KEY };
   process.env.EVALUATION_INTERNAL_SECRET = "test-secret";
   process.env.OPENAI_API_KEY = "test-key";
   const judgeCalls: string[] = [];
-  vi.stubGlobal("fetch", async (url: string) => {
+  const judgeKeys: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     judgeCalls.push(url);
+    judgeKeys.push(String(new Headers(init?.headers).get("authorization")));
     return Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true, explanation: "ok" }) } }], usage: { prompt_tokens: 10, completion_tokens: 5 } });
   });
   try {
     const { t, projectId } = await onlineJudgeProject(planTier, gradedToday);
     let body = { evaluated: 0 };
     for (const spanId of spanIds) {
-      const response = await t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: "new-trace", spanId, input: "Hi", output: "Thanks!" }) });
+      const response = await t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: "new-trace", spanId, input: "Hi", output: "Thanks!", judge }) });
       body = await response.json() as { evaluated: number };
     }
-    return { body, judgeCalls };
+    const used = await t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).reduce((sum, row) => sum + row.used, 0));
+    return { body, judgeCalls, judgeKeys, used };
   } finally {
     vi.unstubAllGlobals();
     process.env.EVALUATION_INTERNAL_SECRET = env.secret;
@@ -147,4 +150,11 @@ test("test-set runs and test grades share the Free project's daily AI checks, an
   expect(results.at(-1)).toBe(false);
   for (let i = 0; i <= FREE_AI_CHECKS_PER_DAY; i += 1) expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: proId })).toBe(true);
   await expect(t.withIdentity({ subject: "outsider", orgId: "elsewhere" }).mutation(api.evaluators.useAiCheck, { projectId: freeId })).rejects.toThrow();
+});
+
+test("a Free project's own model connection grades past the daily limit, on its own key and without using Uncoil's checks", async () => {
+  const own = await gradeSteps("free", FREE_AI_CHECKS_PER_DAY, ["new-span"], { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge" });
+  expect(own.judgeCalls).toEqual(["https://models.example.com/v1/chat/completions"]);
+  expect(own.judgeKeys).toEqual(["Bearer own-key"]);
+  expect(own.used).toBe(FREE_AI_CHECKS_PER_DAY);
 });

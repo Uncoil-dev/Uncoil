@@ -1,6 +1,8 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
+import { recordAlert } from "./alerts";
+import { isJobAuthorized } from "./retention";
 
 function orgOf(identity: unknown) {
   const id = identity as { orgId?: unknown; org_id?: unknown };
@@ -43,7 +45,7 @@ export const listResolved = query({
   },
 });
 
-/** Marks a group resolved now. Resolving again moves the time forward. Nothing is deleted. */
+/** Marks a group resolved now and watches it. Resolving again moves the time forward. Nothing is deleted. */
 export const resolve = mutation({
   args: { projectId: v.id("projects"), signature: v.string() },
   returns: v.null(),
@@ -58,9 +60,59 @@ export const resolve = mutation({
       .query("resolvedErrorGroups")
       .withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).eq("signature", signature))
       .unique();
-    const fields = { resolvedAt: Date.now(), resolvedBy: identity.subject };
+    // Clearing the came-back mark watches the group again from this resolve on.
+    const fields = { resolvedAt: Date.now(), resolvedBy: identity.subject, cameBackAlertedAt: undefined };
     if (existing) await ctx.db.patch(existing._id, fields);
     else await ctx.db.insert("resolvedErrorGroups", { projectId, signature, ...fields });
     return null;
+  },
+});
+
+function requireJob(jobSecret: string) {
+  if (!isJobAuthorized(jobSecret)) throw new Error("Error group job unauthorized");
+}
+
+/** Most watched groups the came-back job checks in one pass. */
+const MAX_WATCHED = 2000;
+
+/** Resolved groups that have not come back yet, for the job that checks new runs against them. */
+export const jobListWatched = query({
+  args: { jobSecret: v.string() },
+  returns: v.array(v.object({ projectId: v.id("projects"), signature: v.string(), resolvedAt: v.number() })),
+  handler: async (ctx, { jobSecret }) => {
+    requireJob(jobSecret);
+    const rows = await ctx.db
+      .query("resolvedErrorGroups")
+      .withIndex("by_cameBackAlertedAt", (q) => q.eq("cameBackAlertedAt", undefined))
+      .take(MAX_WATCHED);
+    return rows.map(({ projectId, signature, resolvedAt }) => ({ projectId, signature, resolvedAt }));
+  },
+});
+
+/**
+ * Records that a resolved group was seen again in `runId` and raises one alert for it. Returns false and does
+ * nothing when the group was resolved again since the job looked (`resolvedAt` differs) or was already reported.
+ */
+export const jobReportCameBack = mutation({
+  args: {
+    jobSecret: v.string(), projectId: v.id("projects"), signature: v.string(), resolvedAt: v.number(),
+    runId: v.string(), seenAt: v.number(), error: v.string(),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, { jobSecret, projectId, signature, resolvedAt, runId, seenAt, error }) => {
+    requireJob(jobSecret);
+    const row = await ctx.db
+      .query("resolvedErrorGroups")
+      .withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).eq("signature", signature))
+      .unique();
+    if (!row || row.resolvedAt !== resolvedAt || row.cameBackAlertedAt !== undefined) return false;
+    await ctx.db.patch(row._id, { cameBackAlertedAt: Date.now() });
+    const text = error.length > 200 ? `${error.slice(0, 199)}…` : error;
+    await recordAlert(ctx, {
+      projectId, runId, type: "error_came_back",
+      message: `An error you marked resolved came back: ${text}`,
+      triggeredAt: new Date(seenAt).toISOString(),
+    });
+    return true;
   },
 });

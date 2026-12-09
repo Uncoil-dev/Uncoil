@@ -113,7 +113,7 @@ export function LogScrubber() {
 function highlight(text: string, findings: { kind: FindingKind; start: number; end: number }[], skip: FindingKind[]) {
   const parts: ReactNode[] = [];
   let at = 0;
-  for (const f of findings.slice(0, 5000)) {
+  for (const f of findings) {
     parts.push(text.slice(at, f.start));
     const value = text.slice(f.start, f.end);
     parts.push(skip.includes(f.kind) ? value : <mark key={f.start} className={markClass[secretKinds.has(f.kind) ? "secret" : "personal"]}>{value}</mark>);

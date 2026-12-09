@@ -30,13 +30,15 @@ export type Finding = { kind: FindingKind; start: number; end: number; value: st
 export type MaskStyle = "labels" | "stars";
 export type ScrubResult = { findings: Finding[]; counts: Partial<Record<FindingKind, number>>; text: string };
 
-type Rule = { kind: FindingKind; pattern: RegExp; group?: number; keep?: (value: string, text: string, start: number) => boolean };
+type Rule = { kind: FindingKind; pattern: RegExp; group?: boolean; keep?: (value: string, text: string, start: number) => boolean };
 
-const STOP_VALUES = /^(?:null|none|nil|undefined|true|false|redacted|hidden|secret|password|changeme|example|xxx+|\*+|\d+)$/i;
+const STOP_VALUES = /^(?:null|none|nil|undefined|true|false|redacted|hidden|secret|password|changeme|example|x{3,}|\*+)$/i;
+/** Template placeholders such as ${VAR}, $VAR, <token>, %VAR%, [REDACTED] and {{ secret }}. */
+const PLACEHOLDER = /^(?:\$\{[^}]*\}|\$[A-Z_][A-Z0-9_]*|<[^>]*>|%[A-Z_][A-Z0-9_]*%|\[[^\]]*\]|\{\{.*\}\})$/;
 const SECRET_NAME = String.raw`\b(?:[a-z0-9]{1,40}[_-]){0,6}(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|private[_-]?key|access[_-]?key)`;
 
 const RULES: Rule[] = [
-  { kind: "privateKey", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g },
+  { kind: "privateKey", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*$)/g },
   { kind: "anthropic", pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}/g },
   { kind: "openai", pattern: /\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}/g },
   { kind: "aws", pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
@@ -46,9 +48,11 @@ const RULES: Rule[] = [
   { kind: "slack", pattern: /\bxox[abposr]-[A-Za-z0-9-]{10,}/g },
   { kind: "uncoil", pattern: /\buncoil_sk_live_[A-Za-z0-9_-]{8,}/g },
   { kind: "jwt", pattern: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g },
-  { kind: "secret", pattern: new RegExp(`${SECRET_NAME}["']?\\s*[:=]\\s*["']?([^\\s"',;{}]{6,})`, "gi"), group: 1, keep: (v) => !STOP_VALUES.test(v) && !/^[[<*({$%]/.test(v) },
-  { kind: "secret", pattern: /\bBearer\s+([A-Za-z0-9._~+/-]{16,}=*)/g, group: 1 },
-  { kind: "secret", pattern: /\b[a-z][a-z0-9+.-]{0,15}:\/\/[^\s:@/]{1,256}:([^\s@/]+)@/gi, group: 1 },
+  // Quoted values are taken up to the closing quote so spaces and commas inside a password stay hidden.
+  { kind: "secret", pattern: new RegExp(`${SECRET_NAME}["']?\\s*[:=]\\s*(?:"([^"\\n]{4,256})"|'([^'\\n]{4,256})'|([^\\s"',;{}]{6,}))`, "gi"), group: true, keep: (v) => !STOP_VALUES.test(v.trim()) && !PLACEHOLDER.test(v.trim()) },
+  { kind: "secret", pattern: /\b(?:Bearer|Basic)\s+([A-Za-z0-9._~+/-]{8,}=*)/g, group: true },
+  // The password runs to the last @ before the host, so a password containing @ is hidden whole.
+  { kind: "secret", pattern: /\b[a-z][a-z0-9+.-]{0,15}:\/\/[^\s:@/]{1,256}:([^\s/]{1,256})@(?=[^@\s/]*(?:[/\s:?#]|$))/gi, group: true },
   { kind: "card", pattern: /(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])/g, keep: isCard },
   { kind: "email", pattern: /(?<![\w.+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,24}(?![\w-])/g },
   { kind: "phone", pattern: /(?<![\w+])\+\d{1,3}[ .-]?(?:\(\d{1,4}\)[ .-]?)?\d{2,4}(?:[ .-]?\d{2,4}){1,4}(?![\w])/g, keep: (v) => digitCount(v) >= 8 && digitCount(v) <= 15 },
@@ -97,7 +101,8 @@ export function findSensitive(text: string): Finding[] {
   const candidates: Finding[] = [];
   for (const rule of RULES) {
     for (const m of text.matchAll(rule.pattern)) {
-      const value = rule.group ? m[rule.group] : m[0];
+      // With groups, the value is the first one that matched; it always sits at the end of the match.
+      const value = rule.group ? m.slice(1).find((g) => g !== undefined) : m[0];
       if (!value) continue;
       const start = (m.index ?? 0) + (rule.group ? m[0].lastIndexOf(value) : 0);
       if (rule.keep && !rule.keep(value, text, start)) continue;

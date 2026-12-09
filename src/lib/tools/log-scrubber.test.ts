@@ -35,6 +35,15 @@ test("values after password and secret names are hidden, the name stays", () => 
   assert.deepEqual(r.findings.map((f) => f.kind), ["secret", "secret"]);
   assert.equal(r.text, '{"password": "[SECRET_1]", "db_url": "postgres://app:[SECRET_2]@db.internal:5432/app"}');
   assert.equal(scrub("Authorization: Bearer abcdef0123456789abcdefXYZ").text, "Authorization: Bearer [SECRET_1]");
+  assert.equal(scrub("Authorization: Basic dXNlcjpwYXNz").text, "Authorization: Basic [SECRET_1]");
+});
+
+test("secret values with spaces, commas, @ or leading symbols are hidden whole", () => {
+  assert.equal(scrub('password="hunter two, words"').text, 'password="[SECRET_1]"');
+  assert.equal(scrub("postgres://u:p@ss@db.host/app").text, "postgres://u:[SECRET_1]@db.host/app");
+  assert.equal(scrub("password=$ecretPass1 pin_token=123456").text, "password=[SECRET_1] pin_token=[SECRET_2]");
+  assert.equal(scrub("password=${DB_PASSWORD} api_key=<your-key>").findings.length, 0);
+  assert.equal(scrub("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADAN").text, "[PRIVATE_KEY_1]");
 });
 
 test("emails, phone numbers, valid cards and IP addresses are found", () => {

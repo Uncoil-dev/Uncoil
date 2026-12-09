@@ -5,13 +5,14 @@ import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, listPriced, LIST_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData } from "./format";
 
 
 import { MessageMarkdown } from "./message-markdown";
 import { detectRetries } from "@/lib/trace-retries";
 import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { AskAiPanel } from "./ask-ai-panel";
+import { buildFixPrompt, fixAgentLinks } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { withAncestors } from "@/lib/trace-flow";
@@ -20,6 +21,7 @@ import { escapeSearch } from "./search-escape";
 import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
 import { RunRecoveredBadge } from "../run-recovered-badge";
+import { KeepRunButton } from "../keep-run-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
@@ -209,6 +211,15 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const problemId = problem?.spanId ?? null;
   const firstError = problemId ? bySpanId.get(problemId) : undefined;
   const firstReason = problem?.reason ?? "error";
+  // Opens a coding agent on the failure; the prompt is redacted and the person still presses Enter there.
+  const fixLinks = useMemo(() => {
+    if (!firstError) return [];
+    const prompt = buildFixPrompt((spans ?? []).map((span) => ({
+      ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
+      toolName: span.toolName ?? "", errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
+    })));
+    return prompt && typeof window !== "undefined" ? fixAgentLinks(prompt, { runId, url: traceLinkUrl(window.location.href, runId, problemId) }) : [];
+  }, [spans, firstError, runId, problemId]);
 
   // When a trace opens on its failing step, bring that step into view once (not on every live update).
   const scrolledToFailure = useRef(false);
@@ -272,6 +283,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {projectId === DEMO_PROJECT_ID ? null : (
           <>
             <RunRecoveredBadge projectId={projectId} runId={runId} />
+            <KeepRunButton projectId={projectId} runId={runId} className={toolButton} />
             <ScoreRunButton projectId={projectId} traceId={runId} className={toolButton} />
             <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
           </>
@@ -334,6 +346,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           {firstError.errorType ? <span className="font-mono text-[#FF8A8A]">{firstError.errorType}</span> : null}
           {firstError.errorMessage ? <span className="min-w-0 flex-1 truncate text-[#E6C3C3]" title={firstError.errorMessage}>{firstError.errorMessage}</span> : <span className="flex-1" />}
           <button type="button" onClick={jumpToError} disabled={selectedId === problemId} className="h-6 rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719] disabled:opacity-50">{selectedId === problemId ? "Showing" : firstReason === "error" ? "Show failing step" : "Show first problem"}</button>
+          {fixLinks.map((link) => (
+            <a key={link.id} href={link.href} title="Opens the app with a prompt about this failure typed in. Secrets stay redacted; nothing runs until you press Enter."
+              className="flex h-6 items-center rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719]">{link.label}</a>
+          ))}
         </div>
       ) : null}
 
@@ -411,7 +427,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
                             </span>
                             <span className="mt-0.5 flex min-w-0 items-center gap-2 pl-[19px] font-mono text-[11px] text-[#8B93A1]">
                               <span>{formatDuration(span.latencyMs)}</span>
-                              {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{costShareLabel(Number(span.costUsd), cost) ? <span title="Share of this run's cost"> · {costShareLabel(Number(span.costUsd), cost)}</span> : null}</span> : null}
+                              {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list</span> : null}{costShareLabel(Number(span.costUsd), cost) ? <span title="Share of this run's cost"> · {costShareLabel(Number(span.costUsd), cost)}</span> : null}</span> : null}
                               {tokenCount ? <span>{compactNumber(tokenCount)} tok</span> : null}
                               {failed && span.errorType ? <span className="truncate text-[#FF8A8A]">{span.errorType}</span> : null}
                             </span>
@@ -463,7 +479,7 @@ function StepDetail({ span, projectId, drift, previousInput }: { span: Span; pro
     ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Finish reason", finish?.reason ?? ""], ["Tool", span.toolName ?? ""],
     ["Tool definitions", schemas ? `~${schemas.tokens.toLocaleString("en-US")} tokens (${schemas.count} ${schemas.count === 1 ? "tool" : "tools"}, estimated)` : ""],
     ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
-    ["Cost", Number(span.costUsd) ? formatCost(Number(span.costUsd)) : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
+    ["Cost", Number(span.costUsd) ? `${formatCost(Number(span.costUsd))}${listPriced(span.metadata) ? " (list price)" : ""}` : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],
   ].filter(([, value]) => value) as Array<[string, string]>;
   return (

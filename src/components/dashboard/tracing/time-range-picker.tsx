@@ -6,6 +6,7 @@ import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { pricingCheckoutHref } from "@/lib/billing-links";
+import { planRetentionDays } from "@/lib/retention";
 
 /** Relative ranges, shortest first. The server keeps at most 90 days. */
 export const RANGES = [
@@ -25,8 +26,8 @@ export const RANGES = [
   { id: "90d", label: "Last 90 days", ms: 7_776_000_000 },
 ];
 export const MAX_RANGE_DAYS = 90;
-/** Free projects keep 7 days of data, so longer ranges are a Pro feature. */
-export const FREE_RANGE_DAYS = 7;
+/** Free projects keep only their plan's history, so longer ranges are a Pro feature. */
+export const FREE_RANGE_DAYS = planRetentionDays("free") ?? 30;
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 const addDays = (date: Date, days: number) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
@@ -99,7 +100,7 @@ export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onRe
   onPreset: (id: string) => void; onCustom: (from: number, to: number) => void; onReset: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  // Free projects keep 7 days; longer ranges are part of Pro.
+  // Free projects keep their plan's history; longer ranges are part of Pro.
   const projectId = /\/dashboard\/([^/]+)/.exec(usePathname() ?? "")?.[1];
   const project = useQuery(api.projects.getProjectById, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
   const freeProject = project ? (project.planTier ?? "free") === "free" : false;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFixPrompt, fixPromptForRun, FIX_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
+import { buildFixPrompt, fixAgentLinks, fixPromptForRun, FIX_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
 
 const FAKE_KEY = ["sk", "live", "abcdef123456"].join("_");
 
@@ -59,5 +59,33 @@ describe("fixPromptForRun", () => {
     expect(fixPromptForRun("running", run)).toBeNull();
     expect(fixPromptForRun("failed", run.filter((s) => !s.errorType))).toBeNull();
     expect(fixPromptForRun("failed", [])).toBeNull();
+  });
+});
+
+describe("fixAgentLinks", () => {
+  const target = { runId: "run_42", url: "https://eu.uncoil.dev/dashboard/p1/tracing?trace=run_42" };
+  const decode = (href: string) => decodeURIComponent(href.slice(href.indexOf("=") + 1));
+
+  it("opens Claude Code and Cursor with the redacted fix prompt and the run link", () => {
+    const links = fixAgentLinks(buildFixPrompt(run)!, target);
+    expect(links.map((link) => link.id)).toEqual(["claude-code", "cursor"]);
+    expect(links[0].href.startsWith("claude-cli://open?q=")).toBe(true);
+    expect(links[1].href.startsWith("https://cursor.com/link/prompt?text=")).toBe(true);
+    for (const link of links) {
+      const text = decode(link.href);
+      expect(text).toContain("HTTPError: 404 Not Found for /v1/docs/refunds");
+      expect(text).toContain(target.url);
+      expect(text).toContain("call get_run with this id");
+      expect(text).not.toContain(FAKE_KEY);
+    }
+  });
+
+  it("cuts a long prompt to fit each app but keeps the run link at the end", () => {
+    const long = "x".repeat(FIX_PROMPT_MAX_CHARS);
+    const [claude, cursor] = fixAgentLinks(long, target);
+    expect(decode(claude.href).length).toBeLessThanOrEqual(5000);
+    expect(decode(claude.href).endsWith("read every step.")).toBe(true);
+    expect(cursor.href.length).toBeLessThanOrEqual(10_000);
+    expect(decode(cursor.href)).toContain(target.url);
   });
 });

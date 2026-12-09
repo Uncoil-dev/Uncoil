@@ -144,7 +144,7 @@ async function handlePost(request: NextRequest) {
   // public list prices; a list-priced step is marked so the dashboard can say the figure is a list price.
   const cost = resolveCost(payload.costUsd, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, LIST_PRICES, payload.metadata?.costKnown === true);
   payload.costUsd = cost.costUsd;
-  if (payload.metadata || cost.source === "list") payload.metadata = withCostSource(payload.metadata ?? {}, cost.source);
+  if (payload.metadata || cost.source === "list" || cost.source === "unpriced") payload.metadata = withCostSource(payload.metadata ?? {}, cost.source);
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
 

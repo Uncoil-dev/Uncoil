@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SUGGESTED_PRICES, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, type ModelPrice } from "./modelPricing.ts";
+import { SUGGESTED_PRICES, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, withCostSource, type ModelPrice } from "./modelPricing.ts";
 import { LIST_PRICES } from "../src/lib/list-prices.ts";
 import { DEFAULT_JUDGE_MODEL, MAX_DAILY_LIMIT, checkTrigger, estimatedGradeCost, judgeCost, judgeModel, startOfUtcDay, stepMatches, type RuleTrigger } from "./autoScoring.ts";
 
@@ -103,8 +103,15 @@ test("resolveCost orders reported, known zero, project prices, list prices, and 
   assert.deepEqual(resolveCost(0, "gpt-4o", 1000, 1000, undefined, list, true), { costUsd: 0, source: "reported" });
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 1000, 0, [price("gpt-4o", 1, 1)], list), { costUsd: 0.001, source: "project" });
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 1000, 0, undefined, list), { costUsd: 0.0025, source: "list" });
-  assert.deepEqual(resolveCost(undefined, "mystery", 1000, 0, undefined, list), { costUsd: 0, source: "none" });
+  assert.deepEqual(resolveCost(undefined, "mystery", 1000, 0, undefined, list), { costUsd: 0, source: "unpriced" });
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 0, 0, undefined, list), { costUsd: 0, source: "none" });
+});
+
+test("withCostSource marks unknown prices and drops a mark the sender set", () => {
+  assert.deepEqual(withCostSource({ a: 1 }, "unpriced"), { a: 1, costSource: "none" });
+  assert.deepEqual(withCostSource({ costSource: "list" }, "unpriced"), { costSource: "none" });
+  assert.deepEqual(withCostSource({ costSource: "none" }, "none"), {});
+  assert.deepEqual(withCostSource({}, "list"), { costSource: "list" });
 });
 
 test("resolveCostUsd prefers a reported cost", () => {

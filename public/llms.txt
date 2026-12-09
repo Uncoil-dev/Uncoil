@@ -53,6 +53,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Context window checker](https://www.uncoil.dev/tools/context-window-checker): See which models can fit a document in their context window.
 - [Tool definition checker](https://www.uncoil.dev/tools/tool-definition-checker): Find mistakes in OpenAI, Anthropic, MCP and Gemini tool definitions.
 - [AI API status](https://www.uncoil.dev/tools/ai-api-status): Live status of OpenAI, Anthropic, Gemini and other AI providers.
+- [Structured output checker](https://www.uncoil.dev/tools/structured-output-checker): Check a JSON schema against OpenAI, Anthropic and Gemini structured output rules and get one fixed copy.
 - [JSON fixer](https://www.uncoil.dev/tools/json-fixer): Repair broken JSON from language models.
 - [Prompt caching calculator](https://www.uncoil.dev/tools/prompt-caching-calculator): Monthly savings from prompt caching on GPT, Claude, Gemini and more.
 - [Rate limit calculator](https://www.uncoil.dev/tools/rate-limit-calculator): How many users an app can serve within its provider's rate limits.
@@ -71,7 +72,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Tracing a multi-agent system and its handoffs](https://www.uncoil.dev/answers/trace-a-multi-agent-system): One root run with a span per agent, handoffs included.
 - [How long agent traces are kept](https://www.uncoil.dev/answers/how-long-are-ai-agent-traces-kept): Days of trace history per plan; older traces are deleted daily.
 - [About Uncoil](https://www.uncoil.dev/about): What Uncoil is, and where to find its code and SDKs.
-- Integration setup pages with common errors and fixes: [LangGraph](https://www.uncoil.dev/integrations/langgraph), [OpenAI Agents SDK](https://www.uncoil.dev/integrations/openai-agents-sdk), [CrewAI](https://www.uncoil.dev/integrations/crewai), [Pydantic AI](https://www.uncoil.dev/integrations/pydantic-ai), [Vercel AI SDK](https://www.uncoil.dev/integrations/vercel-ai-sdk), [AutoGen](https://www.uncoil.dev/integrations/autogen).
+- Integration setup pages with common errors and fixes: [LangGraph](https://www.uncoil.dev/integrations/langgraph), [OpenAI Agents SDK](https://www.uncoil.dev/integrations/openai-agents-sdk), [CrewAI](https://www.uncoil.dev/integrations/crewai), [Pydantic AI](https://www.uncoil.dev/integrations/pydantic-ai), [Vercel AI SDK](https://www.uncoil.dev/integrations/vercel-ai-sdk), [AutoGen](https://www.uncoil.dev/integrations/autogen), [LlamaIndex](https://www.uncoil.dev/integrations/llamaindex).
 - [Full text for AI](https://www.uncoil.dev/llms-full.txt): Docs, answers, comparisons and integrations as one plain-text file.
 
 ## Product

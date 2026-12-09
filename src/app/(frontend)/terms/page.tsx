@@ -26,6 +26,7 @@ export default function TermsPage() {
         { icon: "sheet", label: "As is", title: "Provided as it is.", body: "No implied warranties, with liability limited as the law permits." },
       ]}
       sections={clauses}
+      contact={{ label: "Questions about these terms", title: "Ask us about the terms.", href: "/contact", action: "Contact us" }}
     />
   );
 }

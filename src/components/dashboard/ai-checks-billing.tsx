@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
@@ -40,11 +40,12 @@ export function aiCheckStatus(summary: AiCheckSummary) {
 export function AiChecksBilling({ projectId }: { projectId: string }) {
   const { isAuthenticated } = useConvexAuthReadiness();
   const summary = useQuery(api.aiChecks.summary, isAuthenticated ? { projectId: projectId as Id<"projects"> } : "skip");
+  const setAlerts = useMutation(api.aiChecks.setAlerts);
   if (!summary) return <div className="h-96 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
-  return <AiChecksBillingView summary={summary} projectId={projectId} />;
+  return <AiChecksBillingView summary={summary} projectId={projectId} onAlertsChange={(alerts) => setAlerts({ projectId: projectId as Id<"projects">, alerts })} />;
 }
 
-export function AiChecksBillingView({ summary, projectId }: { summary: AiCheckSummary; projectId: string }) {
+export function AiChecksBillingView({ summary, projectId, onAlertsChange }: { summary: AiCheckSummary; projectId: string; onAlertsChange?: (alerts: boolean) => Promise<unknown> }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const paid = summary.planTier === "pro" || summary.planTier === "team";
@@ -155,7 +156,14 @@ export function AiChecksBillingView({ summary, projectId }: { summary: AiCheckSu
         )}
       </div>
 
-      <p className="mt-6 font-mono text-[11px] leading-relaxed text-[#8B93A1]">
+      {paid ? (
+        <label className="mt-6 flex items-center gap-2 font-mono text-[11px] text-[#E6E9EE]">
+          <input type="checkbox" defaultChecked={summary.alerts} disabled={!onAlertsChange} onChange={(event) => onAlertsChange?.(event.target.checked).catch(() => setError("Could not save the email setting."))} className="size-3.5 accent-[#F4D44D]" />
+          Email the project owner at 80% of this month&apos;s AI checks and when they run out
+        </label>
+      ) : null}
+
+      <p className="mt-4 font-mono text-[11px] leading-relaxed text-[#8B93A1]">
         Never billed after use: when everything is used, AI checks pause. Your own AI key runs unlimited checks with no charge from Uncoil: <Link href={`/dashboard/${projectId}/settings/llm-connections`} className="text-[#E6E9EE] underline">add a key</Link>.
       </p>
     </section>

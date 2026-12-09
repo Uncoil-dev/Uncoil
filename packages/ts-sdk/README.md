@@ -501,6 +501,8 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 
 For a Portkey log export (the JSON lines file from Portkey's Exports page or logs export API), use `--format portkey-json`. Portkey records cost in cents, so it is divided by 100 (a cost in another currency is left out); its token, timing and status fields are read under Portkey's own names, logs that share a trace id become one run, and the `_user` metadata key becomes the end user. Imported runs are tagged `portkey-import`.
 
+For a Langfuse observations export (from the UI download, the observations API or blob storage), use `--format langfuse-json`; for LangSmith runs saved as JSON (an array, JSON lines or a `runs` array, for example from `list_runs`), use `--format langsmith-json`. Each observation or run becomes one step under its parent, steps that share a trace id become one run, and a failed step keeps its error message. Model, tokens, USD cost, duration, user and session (LangSmith: the `thread_id` metadata) come along. Imported runs are tagged `langfuse-import` or `langsmith-import`.
+
 For a provider usage export with one row per period or request (a timestamp, model, input and output token counts and cost), use `--format usage-csv`. Each row becomes one LLM call tagged `usage-import`, with no request or response text. Rows without a model are skipped, and importing the same file twice sends the same run ids rather than new ones. Try it first with `--dry-run`.
 
 For an OTLP/JSON traces export (a file with `resourceSpans`), use `--format otlp-json`. Spans are posted to `/api/otel` in batches of 100, and `--dry-run` prints the span and trace counts. Protobuf exports are not supported; export as JSON.

@@ -73,6 +73,7 @@ describe("parseSince", () => {
     expect(parseSince("2h", now)).toBe(now - 2 * HOUR);
     expect(parseSince("7d", now)).toBe(now - 7 * 24 * HOUR);
     expect(parseSince("2026-12-08T10:00:00Z", now)).toBe(Date.parse("2026-12-08T10:00:00Z"));
+    expect(parseSince("2026-12-08T10:00", now)).toBe(Date.parse("2026-12-08T10:00:00Z"));
   });
   it("leaves release names and future times to the caller", () => {
     expect(parseSince("v1.4.0", now)).toBeNull();

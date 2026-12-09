@@ -4,6 +4,8 @@ import { ERROR_GROUP_ID, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
 export const MIN_RUNS_AFTER = 20;
 /** The "before" window is as long as the time since the fix, up to this many days; the "after" window is not capped. */
 const MAX_BEFORE_DAYS = 30;
+/** A check can start at most this many days back, so one call never scans a project's whole history. */
+export const MAX_SINCE_DAYS = 90;
 
 export type FixCounts = { runsBefore: number; failedBefore: number; runsAfter: number; failedAfter: number };
 export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline";
@@ -43,11 +45,12 @@ export async function errorGroupOfRun(projectId: string, runId: string) {
   return row?.id ?? null;
 }
 
-/** When a release was first seen in the project's runs (ms), or null if it never was. */
+/** When a release was first seen in the project's runs in the last 90 days (ms), or null if it was not. */
 export async function releaseFirstSeen(projectId: string, release: string) {
   const [row] = await tinybirdRows<{ first: string; n: number }>(`
     SELECT min(createdAt) AS first, count() AS n FROM spans
-    WHERE projectId = '${sqlString(projectId)}' AND release = '${sqlString(release)}'`);
+    WHERE projectId = '${sqlString(projectId)}' AND release = '${sqlString(release)}'
+      AND createdAt >= now() - INTERVAL ${MAX_SINCE_DAYS} DAY`);
   return row && num(row.n) > 0 ? Date.parse(iso(row.first)) : null;
 }
 
@@ -88,13 +91,13 @@ export async function checkFix(projectId: string, groupId: string, sinceMs: numb
 const DURATION = /^(\d{1,4})\s*(m|h|d)$/i;
 const UNIT_MS = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
 
-/** A `since` value as ms: "90m", "2h" and "7d" count back from now, a date or ISO time is read as is. Anything else (a release name) is null. */
+/** A `since` value as ms: "90m", "2h" and "7d" count back from now, a date or ISO time is read as UTC unless it names an offset. Anything else (a release name) is null. */
 export function parseSince(value: string, nowMs = Date.now()) {
   const text = value.trim();
   const duration = DURATION.exec(text);
   if (duration) return nowMs - Number(duration[1]) * UNIT_MS[duration[2].toLowerCase() as keyof typeof UNIT_MS];
   if (!/^\d{4}-\d{2}-\d{2}/.test(text)) return null;
-  const ms = Date.parse(text);
+  const ms = Date.parse(/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text) ? `${text}Z` : text);
   return Number.isFinite(ms) && ms <= nowMs ? ms : null;
 }
 
@@ -117,5 +120,6 @@ export async function fixCheckFor(projectId: string, { runId, group, since }: Fi
     sinceMs = await fixSavedAt(runId);
     if (sinceMs === null) return { status: 404, error: "No fix is saved for this failure yet. Save one with `uncoil fix`, or send since." };
   }
+  if (sinceMs < Date.now() - MAX_SINCE_DAYS * 86_400_000) return { status: 400, error: `since can be at most ${MAX_SINCE_DAYS} days ago.` };
   return { check: await checkFix(projectId, groupId, sinceMs) };
 }

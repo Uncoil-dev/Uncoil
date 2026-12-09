@@ -17,6 +17,7 @@ vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: async () => ({ allowed: 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 const { GET } = await import("./route");
 
+const FIX_AT = Date.now() - 3_600_000;
 const KEY = ["uncoil", "sk", "live", "abcdef0123456789"].join("_");
 const get = (search: string, headers: Record<string, string> = { authorization: `Bearer ${KEY}` }) => GET(new Request(`http://localhost/api/v1/fixes/check${search}`, { headers }));
 let checkSql: string[] = [];
@@ -34,7 +35,7 @@ const failing = [{ spanId: "s1", parentSpanId: "", spanType: "tool", toolName: "
 beforeEach(() => {
   for (const fn of [query, getSpansForRun, tinybirdRows]) fn.mockReset();
   query.mockImplementation(async (_fn: unknown, args: { fingerprint?: string }) =>
-    args.fingerprint !== undefined ? [{ id: "f1", fingerprint: args.fingerprint, note: "raised the timeout", createdAt: 1_000_000 }] : { _id: "proj_A", name: "A" });
+    args.fingerprint !== undefined ? [{ id: "f1", fingerprint: args.fingerprint, note: "raised the timeout", createdAt: FIX_AT }] : { _id: "proj_A", name: "A" });
   getSpansForRun.mockResolvedValue(failing);
   answer({ group: "abc123", release: null });
 });
@@ -45,6 +46,7 @@ describe("/api/v1/fixes/check", () => {
     expect((await get("")).status).toBe(400);
     expect((await get("?group=not-hex&since=2h")).status).toBe(400);
     expect((await get("?group=abc123")).status).toBe(400);
+    expect((await get("?group=abc123&since=2000-01-01")).status).toBe(400);
     expect(checkSql).toHaveLength(0);
   });
 
@@ -53,7 +55,7 @@ describe("/api/v1/fixes/check", () => {
     expect(response.status).toBe(200);
     expect(getSpansForRun).toHaveBeenCalledWith("r1", "proj_A");
     const { check } = await response.json();
-    expect(check).toMatchObject({ groupId: "abc123", since: new Date(1_000_000).toISOString(), runsAfter: 140, failedAfter: 0, status: "fixed", lastFailedRunId: null });
+    expect(check).toMatchObject({ groupId: "abc123", since: new Date(FIX_AT).toISOString(), runsAfter: 140, failedAfter: 0, status: "fixed", lastFailedRunId: null });
     expect(checkSql[0]).toContain("projectId = 'proj_A'");
     expect(checkSql[0]).toContain("= 'abc123'");
   });

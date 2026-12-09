@@ -537,6 +537,9 @@ function matchingRunIds(where: string, having: string) {
   return `SELECT runId FROM (SELECT runId, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens FROM spans WHERE ${where} GROUP BY runId ${having})`;
 }
 
+/** The run's first user input: the root step's when it has one, otherwise the earliest step that does. */
+export const INPUT_PREVIEW_EXPR = `substring(if(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, createdAt, parentSpanId = '' AND input != ''), argMinIf(input, createdAt, input != '')), 1, 280)`;
+
 const TRACE_AGGREGATE = `
   runId,
   argMinIf(traceName, createdAt, traceName != '') AS traceName,
@@ -555,7 +558,7 @@ const TRACE_AGGREGATE = `
   anyIf(environment, environment != '') AS environment,
   anyIf(release, release != '') AS release,
   groupUniqArrayArray(tags) AS tags,
-  substring(if(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, createdAt, parentSpanId = '' AND input != ''), argMinIf(input, createdAt, input != '')), 1, 280) AS inputPreview,
+  ${INPUT_PREVIEW_EXPR} AS inputPreview,
   substring(if(countIf(parentSpanId = '' AND output != '') > 0, argMaxIf(output, createdAt, parentSpanId = '' AND output != ''), argMaxIf(output, createdAt, output != '' AND spanType NOT IN ('tool', 'retrieval'))), 1, 280) AS outputPreview`;
 
 export async function tinybirdRows<T>(sql: string): Promise<T[]> {

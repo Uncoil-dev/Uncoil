@@ -1,3 +1,5 @@
+import { previewText } from "@/components/dashboard/tracing/format";
+import { findUnhappySignals } from "@/lib/unhappy-user";
 import { groupReleases } from "@/lib/error-group-release";
 import { FACET_KEYS, PATH_LIMIT, PATH_MAX_STEPS, TOPIC_TRACE_LIMIT, type AgentPath, activityTimeZone, type ActivityDay, type ErrorGroup, type FacetCounts, type FacetKey, type HistogramBucket, type TraceListFilters, type TraceStats } from "@/lib/tinybird";
 import { groupTraceTopics, mergeTopicsByName } from "@/lib/trace-topics";
@@ -354,6 +356,7 @@ function demoGroupRows(kind: GroupKind, filters: Pick<GroupFilters, "fromMs" | "
       totalCostUsd: runs.reduce((sum, run) => sum + run.totalCostUsd, 0), inputTokens: runs.reduce((sum, run) => sum + run.inputTokens, 0), outputTokens: runs.reduce((sum, run) => sum + run.outputTokens, 0),
       firstSeenAt: stamp(first), lastSeenAt: stamp(last), spanSeconds: Math.round((last - first) / 1000), others: others.size, other: runs[0][otherKey],
       environment: runs[0].environment, topModel: [...cost.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "",
+      labels: kind === "session" ? findUnhappySignals([...runs].sort((a, b) => a.startMs - b.startMs).map((run) => previewText(run.input))).labels : [],
     };
   });
 }

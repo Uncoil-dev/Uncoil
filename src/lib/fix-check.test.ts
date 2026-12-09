@@ -2,7 +2,7 @@
 // The ClickHouse block runs only when CLICKHOUSE_URL is set:
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=... npx vitest run src/lib/fix-check.test.ts
 import { describe, expect, it } from "vitest";
-import { checkFix, errorGroupOfRun, fixStatus, parseSince, releaseFirstSeen } from "./fix-check";
+import { MAX_LIST_CHECKS, checkFix, errorGroupOfRun, fixStatus, parseSince, releaseFirstSeen, withFixChecks, type FixCheck } from "./fix-check";
 
 describe("fixStatus", () => {
   it("calls a failure fixed only once enough runs came through without it", () => {
@@ -78,5 +78,34 @@ describe("parseSince", () => {
   it("leaves release names and future times to the caller", () => {
     expect(parseSince("v1.4.0", now)).toBeNull();
     expect(parseSince("2027-01-01", now)).toBeNull();
+  });
+});
+
+describe("withFixChecks", () => {
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  const group = (id: string, resolved = true) => ({ id, resolved, cameBack: false });
+  const fake = (id: string) => ({ groupId: id }) as FixCheck;
+
+  it("checks the first few resolved groups from their resolve time and leaves the rest alone", async () => {
+    const calls: Array<[string, number]> = [];
+    const groups = [group("open", false), ...Array.from({ length: MAX_LIST_CHECKS + 2 }, (_, i) => group(`g${i}`))];
+    const resolvedAt = Object.fromEntries(groups.map((g, i) => [g.id, now - i * HOUR]));
+    const out = await withFixChecks("p1", groups, resolvedAt, { now, check: async (_p, id, since) => { calls.push([id, since]); return fake(id); } });
+    expect(out[0].fixCheck).toBeUndefined();
+    expect(calls).toHaveLength(MAX_LIST_CHECKS);
+    expect(calls[0]).toEqual(["g0", now - HOUR]);
+    expect(out.at(-1)?.fixCheck).toBeUndefined();
+  });
+
+  it("skips groups resolved over 90 days ago, reuses a fresh result and survives a failed check", async () => {
+    let calls = 0;
+    const check = async (_p: string, id: string) => { calls++; if (id === "bad") throw new Error("down"); return fake(id); };
+    const resolvedAt = { old: now - 91 * 24 * HOUR, ok: now - HOUR, bad: now - HOUR };
+    const errors: unknown[] = [];
+    const first = await withFixChecks("p2", [group("old"), group("ok"), group("bad")], resolvedAt, { now, check, onError: (e) => errors.push(e) });
+    expect(first.map((g) => g.fixCheck?.groupId)).toEqual([undefined, "ok", undefined]);
+    expect(errors).toHaveLength(1);
+    await withFixChecks("p2", [group("ok")], resolvedAt, { now: now + 30_000, check });
+    expect(calls).toBe(2);
   });
 });

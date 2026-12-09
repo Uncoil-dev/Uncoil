@@ -123,3 +123,36 @@ export async function fixCheckFor(projectId: string, { runId, group, since }: Fi
   if (sinceMs < Date.now() - MAX_SINCE_DAYS * 86_400_000) return { status: 400, error: `since can be at most ${MAX_SINCE_DAYS} days ago.` };
   return { check: await checkFix(projectId, groupId, sinceMs) };
 }
+
+/** Most resolved groups per trace list that get a check, to bound the extra queries. */
+export const MAX_LIST_CHECKS = 5;
+const LIST_CHECK_TTL_MS = 60_000;
+const listCheckCache = new Map<string, { at: number; check: FixCheck }>();
+
+/**
+ * Adds a fix check, counted from the resolve time, to the first few resolved or came-back error groups. Groups resolved
+ * more than 90 days ago are skipped, results are reused for a minute (the list refreshes often), and a failed check
+ * leaves that group without one so the list still loads.
+ */
+export async function withFixChecks<T extends { id: string; resolved: boolean; cameBack: boolean }>(
+  projectId: string, groups: T[], resolvedAt: Record<string, number>,
+  { now = Date.now(), check = checkFix, onError }: { now?: number; check?: typeof checkFix; onError?: (error: unknown) => unknown } = {},
+): Promise<Array<T & { fixCheck?: FixCheck }>> {
+  const oldest = now - MAX_SINCE_DAYS * 86_400_000;
+  const picked = new Set(groups.filter((group) => (group.resolved || group.cameBack) && resolvedAt[group.id] >= oldest).slice(0, MAX_LIST_CHECKS).map((group) => group.id));
+  return Promise.all(groups.map(async (group) => {
+    if (!picked.has(group.id)) return group;
+    const key = `${projectId}:${group.id}:${resolvedAt[group.id]}`;
+    const cached = listCheckCache.get(key);
+    if (cached && now - cached.at < LIST_CHECK_TTL_MS) return { ...group, fixCheck: cached.check };
+    try {
+      const fixCheck = await check(projectId, group.id, resolvedAt[group.id], now);
+      if (listCheckCache.size > 1000) listCheckCache.clear();
+      listCheckCache.set(key, { at: now, check: fixCheck });
+      return { ...group, fixCheck };
+    } catch (error) {
+      await onError?.(error);
+      return group;
+    }
+  }));
+}

@@ -22,7 +22,7 @@ export const MAX_IMAGES_PER_SPAN = 4;
 export const MAX_IMAGE_TOTAL_CHARS = 400_000;
 
 const MAX_DEPTH = 8;
-const DATA_URI = /^data:(image\/[a-z0-9.+-]+);base64,(.*)$/is;
+const DATA_URI = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]*)$/i;
 
 export const IMAGE_REF_PREFIX = "uncoil-image:";
 

@@ -24,6 +24,17 @@ describe("classifyRun", () => {
     expect(result).toMatchObject({ type: "looped", stepId: "c", evidence: "search_orders returned the same result 3 times for the same input" });
   });
 
+  it("needs five identical calls to call a run without errors Looped", () => {
+    const calls = (n: number) => Array.from({ length: n }, (_, i) => tool(`r${i}`, "read_file"));
+    expect(classifyRun(calls(4), { status: "completed" })).toBeNull();
+    expect(classifyRun(calls(5), { status: "completed" })?.type).toBe("looped");
+  });
+
+  it("orders ClickHouse times as UTC, so the first failure is found the same on any server", () => {
+    const spans = [tool("late", "b", { errorType: "HTTPError", createdAt: "2026-12-09 12:00:02" }), llm("early", { errorType: "RateLimitError", createdAt: "2026-12-09 12:00:01" })];
+    expect(classifyRun(spans, { status: "failed" })?.stepId).toBe("early");
+  });
+
   it("does not call a polling tool with changing results Looped", () => {
     const spans = [tool("a", "poll", { output: "1" }), tool("b", "poll", { output: "2" }), tool("c", "poll", { output: "3" })];
     expect(classifyRun(spans, { status: "completed" })).toBeNull();
@@ -62,6 +73,10 @@ describe("classifyRun, types decided from the answer and the error text", () => 
     expect(result).toMatchObject({ type: "bad_tool_input", stepId: "a" });
   });
 
+  it("keeps a business validation error from a tool as a Tool error", () => {
+    expect(classifyRun([tool("a", "charge_card", { errorType: "PaymentError", errorMessage: "payment validation failed: card declined" })], { status: "failed" })?.type).toBe("tool_error");
+  });
+
   it("calls a parse error after the model answered Bad output format", () => {
     const result = classifyRun([llm("a", { output: "Sure! {name: x" }), span("b", { spanType: "span", errorType: "JSONDecodeError" })], { status: "failed" });
     expect(result).toMatchObject({ type: "bad_output_format", stepId: "b" });
@@ -88,5 +103,6 @@ describe("classifyRun, types decided from the answer and the error text", () => 
 
   it("flags an answer that leaks a social security number", () => {
     expect(classifyRun([llm("a", { output: "Your SSN on file is 123-45-6789." })], { status: "completed" })?.type).toBe("unsafe_answer");
+    expect(classifyRun([llm("a", { output: "Part 123-45-6789 is back in stock." })], { status: "completed" })).toBeNull();
   });
 });

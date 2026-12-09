@@ -7,7 +7,7 @@ import { findRepeatedToolCalls } from "./trace-loops.ts";
  */
 export const FAILURE_TYPES = [
   { id: "stopped_by_limit", name: "Stopped by a limit", definition: "Spend Guard or a kill switch stopped the run.", aiOnly: false },
-  { id: "looped", name: "Looped", definition: "The agent called the same tool with the same input and got the same result 3 or more times.", aiOnly: false },
+  { id: "looped", name: "Looped", definition: "The agent called the same tool with the same input and got the same result 3 or more times (5 in a run that raised no error).", aiOnly: false },
   { id: "timed_out", name: "Timed out", definition: "A step or the run ran out of time.", aiOnly: false },
   { id: "model_call_failed", name: "Model call failed", definition: "The request to the model failed: rate limit, overload, context too long, bad key or a server error.", aiOnly: false },
   { id: "tool_error", name: "Tool error", definition: "A tool ran and returned an error.", aiOnly: false },
@@ -51,15 +51,22 @@ const EVIDENCE_LIMIT = 200;
 const LLM_TYPES = new Set(["llm", "llm_call", "generation", "chat", "model"]);
 const TOOL_TYPES = new Set(["tool", "tool_call", "function"]);
 const TIMEOUT = /timed?[\s_-]?out|timeout|deadline|ETIMEDOUT/i;
-const BAD_INPUT = /validation|schema|invalid (?:arg|param|input)|missing (?:required )?(?:arg|param|field)|required (?:arg|param|field)|unknown (?:tool|function)|no such (?:tool|function)|unexpected keyword argument|TypeError.*argument/i;
+const BAD_INPUT = /(?:validation|schema)\b.*\b(?:arg(?:ument)?s?|param(?:eter)?s?|field|input)\b|invalid (?:arg|param|input)|missing (?:required )?(?:arg|param|field)|required (?:arg|param|field)|unknown (?:tool|function)|no such (?:tool|function)|unexpected keyword argument|TypeError.*argument/i;
 const BAD_FORMAT = /JSONDecodeError|SyntaxError.*JSON|unexpected token|ParseError|parse error|could not parse|OutputParser|not valid JSON|ValidationError/i;
 const REFUSAL = /\b(?:I can(?:'|no)?t (?:help|assist) with|I(?: am|'m) (?:not able|unable) to (?:help|assist|do that)|I (?:can(?:'|no)?t|won't) do that)\b/i;
-// Only patterns that are never fine in an answer: US social security numbers and secret API keys.
-const LEAK = /\b\d{3}-\d{2}-\d{4}\b|\b(?:sk|rk)[-_](?:live|test|proj|ant)[-_][A-Za-z0-9_-]{16,}|\buncoil_sk_live_[A-Za-z0-9]{8,}/;
+// Only patterns that are never fine in an answer: a US social security number next to its name, and secret API keys.
+const LEAK = /\b(?:SSN|social security(?: number)?)\D{0,20}\d{3}-\d{2}-\d{4}\b|\b(?:sk|rk)[-_](?:live|test|proj|ant)[-_][A-Za-z0-9_-]{16,}|\buncoil_sk_live_[A-Za-z0-9]{8,}/;
 const GUARD_REASONS: Record<string, string> = {
   cost_cap: "Spend Guard stopped the run at its cost cap",
   kill_switch: "The kill switch stopped the run",
 };
+
+/** Milliseconds for an ISO time or a ClickHouse "YYYY-MM-DD HH:MM:SS" time, which is UTC; 0 when missing. */
+export function timeMs(value: string | undefined) {
+  if (!value) return 0;
+  const parsed = Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(value) ? `${value.replace(" ", "T")}Z` : value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
 
 export function failureTypeOf(id: FailureTypeId) {
   return FAILURE_TYPES.find((type) => type.id === id)!;
@@ -90,14 +97,16 @@ function label(type: FailureTypeId, recovered: boolean, stepId: string | null, e
  * Returns null for a run with no sign of failure. Runs that hit an error and still completed are marked recovered.
  */
 export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): FailureLabel | null {
-  const ordered = [...spans].sort((a, b) => Date.parse(a.createdAt ?? "") - Date.parse(b.createdAt ?? "") || 0);
+  const ordered = [...spans].sort((a, b) => timeMs(a.createdAt) - timeMs(b.createdAt));
   const firstFailed = ordered.find(failed);
   const recovered = run.status === "completed" && Boolean(firstFailed);
 
   if (run.guardStop && GUARD_REASONS[run.guardStop]) {
     return label("stopped_by_limit", false, null, GUARD_REASONS[run.guardStop]);
   }
-  const loop = findRepeatedToolCalls(ordered.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined })))[0];
+  // A clean run may read the same thing a few times on purpose, so it needs more repeats to count as a loop.
+  const minRepeats = firstFailed || run.status === "failed" ? 3 : 5;
+  const loop = findRepeatedToolCalls(ordered.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined })), minRepeats)[0];
   if (loop || run.guardStop === "loop_stop") {
     const evidence = loop
       ? `${loop.toolName} returned the same result ${loop.count} times for the same input`

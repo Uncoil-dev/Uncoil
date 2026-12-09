@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
+import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
 
 /**
  * Fix notes: a short note saying how a failure was fixed, stored under the failure's fingerprint so the
@@ -14,9 +15,9 @@ export const MAX_PER_PROJECT = 2000;
 /** Most notes kept per fingerprint. Saving another drops the oldest. */
 export const MAX_PER_FINGERPRINT = 20;
 
-async function projectFor(ctx: QueryCtx, apiKeyHash: string) {
+async function projectFor(ctx: QueryCtx, apiKeyHash: string, action: ApiKeyAction) {
   const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
-  return project && project.apiKeyStatus === "active" ? project : null;
+  return project && keyAllows(project, action, Date.now()) ? project : null;
 }
 
 function clean(value: string | undefined, label: string, max: number) {
@@ -29,7 +30,7 @@ function clean(value: string | undefined, label: string, max: number) {
 export const add = mutation({
   args: { apiKeyHash: v.string(), fingerprint: v.string(), note: v.string(), runId: v.optional(v.string()), release: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const project = await projectFor(ctx, args.apiKeyHash);
+    const project = await projectFor(ctx, args.apiKeyHash, "manage");
     if (!project) return null;
     const fingerprint = clean(args.fingerprint, "fingerprint", MAX_FIELD);
     const note = clean(args.note, "note", MAX_NOTE);
@@ -58,7 +59,7 @@ export const add = mutation({
 export const listByFingerprint = query({
   args: { apiKeyHash: v.string(), fingerprint: v.string() },
   handler: async (ctx, { apiKeyHash, fingerprint }) => {
-    const project = await projectFor(ctx, apiKeyHash);
+    const project = await projectFor(ctx, apiKeyHash, "read");
     if (!project) return null;
     const rows = await ctx.db.query("fixes")
       .withIndex("by_projectId_and_fingerprint", (q) => q.eq("projectId", project._id).eq("fingerprint", fingerprint.trim()))

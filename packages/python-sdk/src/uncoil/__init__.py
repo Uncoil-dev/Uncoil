@@ -601,7 +601,7 @@ class UncoilClient:
     def _announce_finished_run(self, run_id: str):
         """Print the link to a finished run in an interactive terminal. Off in production, without a project id, and when UNCOIL_RUN_LINKS is 0, false, no or off."""
         project = (self.project_id or os.environ.get("UNCOIL_PROJECT_ID") or "").strip()
-        if not self.failure_links or not project or not sys.stderr.isatty():
+        if not self.failure_links or not project or not (sys.stderr and sys.stderr.isatty()):
             return
         if (os.environ.get("UNCOIL_RUN_LINKS") or "").strip().lower() in ("0", "false", "no", "off"):
             return

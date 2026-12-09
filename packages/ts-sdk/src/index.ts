@@ -564,7 +564,7 @@ export class UncoilClient {
   /** Prints the link to a finished run in an interactive terminal. Off in production, without a project id, and when UNCOIL_RUN_LINKS is 0, false, no or off. Internal: called by root steps. */
   announceFinishedRun(runId: string) {
     if (!this.failureLinks || !this.apiKey || !this.projectId) return;
-    if (!process.stderr?.isTTY || /^(0|false|no|off)$/i.test((readEnv('UNCOIL_RUN_LINKS') ?? '').trim())) return;
+    if (typeof process === 'undefined' || !process.stderr?.isTTY || /^(0|false|no|off)$/i.test((readEnv('UNCOIL_RUN_LINKS') ?? '').trim())) return;
     console.warn(`Uncoil: run done -> ${this.host}/dashboard/${encodeURIComponent(this.projectId)}/tracing/${encodeURIComponent(runId)}`);
   }
 

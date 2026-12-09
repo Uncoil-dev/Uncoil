@@ -19,6 +19,7 @@ import { formatMcpInstall, MCP_CLIENTS, runMcpInstall, type McpClient } from "./
 import { runReport } from "./report";
 import { runTestTrace } from "./test-trace";
 import { runSetCap } from "./guard-cap";
+import { parseHaltTarget, runHalt } from "./guard-halt";
 import { formatImportSummary, runImport, type ImportFormat } from "./import";
 import { formatSimulation, runGuardSimulate } from "./guard-simulate";
 
@@ -41,6 +42,8 @@ export const HELP = `Usage: uncoil init [options]
        uncoil verify <runId> [--since <2h|date|release>] [options]
        uncoil verify --group <id> --since <2h|date|release> [options]
        uncoil guard set-cap <dollars|off> [options]
+       uncoil kill --run <runId> | --agent <name> | --project [--reason "why"] [options]
+       uncoil resume --run <runId> | --agent <name> | --project [options]
        uncoil import <file> --format gateway-json|portkey-json|langfuse-json|langsmith-json|usage-csv|otlp-json [options]
        uncoil --version
 
@@ -62,6 +65,8 @@ tail    Print runs from the last hour, then each new run as it arrives. Ctrl+C s
 check   Pass or fail a release against limits on fail rate, p95 latency and cost. Exit code 1 on fail, 2 on bad usage.
 guard   Replay your recent runs against a cost cap or step limit: "guard simulate --max-cost 2". Read-only.
         "guard set-cap <dollars|off>" sets a project-wide cost cap per run that guarded runs apply (Pro and Team).
+kill    Stop one run, one agent or the whole project now. Guarded runs with the remote kill switch on stop at their next check (Pro and Team).
+resume  Clear the kill switch so new guarded runs can start. Works on every plan.
 import  Send a gateway log export or a usage CSV to Uncoil as runs. --dry-run only counts.
 
 init options:
@@ -116,11 +121,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "cost" | "status" | "test-trace" | "runs" | "tail" | "check" | "open" | "mcp" | "report" | "import" | "guard" | "users" | "fix" | "verify" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "cost" | "status" | "test-trace" | "runs" | "tail" | "check" | "open" | "mcp" | "report" | "import" | "guard" | "users" | "fix" | "verify" | "kill" | "resume" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "cost" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "check" || first === "open" || first === "mcp" || first === "report" || first === "import" || first === "guard" || first === "users" || first === "fix" || first === "verify") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users", "fix" or "verify".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "cost" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "check" || first === "open" || first === "mcp" || first === "report" || first === "import" || first === "guard" || first === "users" || first === "fix" || first === "verify" || first === "kill" || first === "resume") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users", "fix", "verify", "kill" or "resume".` };
   return { command: "doctor", args: argv };
 }
 
@@ -259,6 +264,7 @@ export async function main(argv: string[]) {
     else if (command === "verify" && arg === "--group") group = value();
     else if (command === "verify" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (arg === "--write" && command === "init") write = true;
+    else if ((command === "kill" || command === "resume") && ["--run", "--agent", "--reason", "--project"].includes(arg)) { if (arg !== "--project" && args[i + 1] && !args[i + 1].startsWith("--")) i++; }
     else if (arg === "--json") continue;
     else return fail(json, "usage", `Unknown option ${arg}.\n\n${HELP}`, 2);
   }
@@ -315,6 +321,13 @@ export async function main(argv: string[]) {
       console.log(json ? JSON.stringify(result, null, 2) : formatSimulation(result));
       return 0;
     } catch (error) { console.error((error as Error).message); return 1; }
+  }
+  if (command === "kill" || command === "resume") {
+    const halt = parseHaltTarget(args);
+    if (typeof halt === "string") return fail(json, "usage", halt, 2);
+    const result = await runHalt(command, halt, options);
+    console.log(json ? JSON.stringify(result) : result.message);
+    return result.ok ? 0 : 1;
   }
   if (command === "import") {
     if (!runId || !["gateway-json", "portkey-json", "langfuse-json", "langsmith-json", "usage-csv", "otlp-json"].includes(format ?? "")) return fail(json, "usage", `Usage: uncoil import <file> --format gateway-json|portkey-json|langfuse-json|langsmith-json|usage-csv|otlp-json [--dry-run]\n\n${HELP}`, 2);

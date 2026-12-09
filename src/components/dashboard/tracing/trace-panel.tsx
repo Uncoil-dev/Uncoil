@@ -3,6 +3,7 @@
 import { tokensPerSecond } from "@/lib/trace-steps";
 import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
 import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, listPriced, LIST_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData } from "./format";
@@ -10,7 +11,9 @@ import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotR
 
 import { MessageMarkdown } from "./message-markdown";
 import { detectRetries } from "@/lib/trace-retries";
+import { retiredModelNote } from "@/lib/retired-models";
 import { modelWhatIf } from "@/lib/trace-model-what-if";
+import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
 import { buildFixPrompt, fixAgentLinks } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
@@ -154,6 +157,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     spanType: span.spanType, name: spanName(span), createdAt: toIso(span.createdAt), latencyMs: Number(span.latencyMs ?? 0),
     costUsd: Number(span.costUsd ?? 0), modelId: span.modelId, toolName: span.toolName,
   }))), [spans, bySpanId]);
+
+  const failedInside = useMemo(() => idsWithFailedDescendant(tree.roots, (id) => { const span = bySpanId.get(id); return span ? isFailed(span) : false; }), [tree, bySpanId]);
 
   const drift = useMemo(() => argKeyDrift([...(spans ?? [])].sort((a, b) => toIso(a.createdAt).localeCompare(toIso(b.createdAt)))), [spans]);
 
@@ -425,6 +430,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
                               <TypeIcon type={span.spanType} failed={failed} size={13} />
                               <span className={`truncate ${failed ? "text-[#FF8A8A]" : "text-[#E6E9EE]"}`}>{node.name}</span>
                               <span className="sr-only">{(span.spanType || "span").toLowerCase()}</span>
+                              {collapsed.has(node.id) && failedInside.has(node.id) ? <span role="img" aria-label="Contains a failed step" title="Contains a failed step" className="size-1.5 shrink-0 rounded-full bg-[#FF8A8A]" /> : null}
                               {retries.get(node.id) ? <span title="Repeats a call that failed earlier in this run" className="shrink-0 rounded bg-[#2A2410] px-1 text-[10px] text-[#F4D44D]">Retry of step {retries.get(node.id)!.ofStep}</span> : null}
                             </span>
                             <span className="mt-0.5 flex min-w-0 items-center gap-2 pl-[19px] font-mono text-[11px] text-[#8B93A1]">
@@ -471,10 +477,12 @@ function StepDetail({ span, projectId, drift, previousInput }: { span: Span; pro
   const failed = span.spanType === "error" || Boolean(span.errorType);
   const withheld = contentNotRecorded(span.metadata);
   const hidden = failed ? hiddenErrorReason(span) : null;
+  const replay = stepKind(span.spanType) === "llm" ? replayFromStep({ input: span.input, modelId: span.modelId, name: spanName(span) }) : null;
   const schemas = toolSchemaEstimate(span.input);
   const finish = finishReason(span.metadata);
   const tps = tokensPerSecond(span.outputTokens, span.latencyMs);
   const usage = contextUsage(span.modelId, span.inputTokens);
+  const retiredNote = stepKind(span.spanType) === "llm" ? retiredModelNote(span.modelId) : null;
   const contextLabel = usage ? formatContextUsage(usage) : "";
   const attributes: Array<[string, string]> = [
     ["Type", span.spanType], ["Started", formatTime(span.createdAt)], ["Latency", formatDuration(span.latencyMs)],
@@ -494,6 +502,7 @@ function StepDetail({ span, projectId, drift, previousInput }: { span: Span; pro
           <button type="button" aria-pressed={hideEmpty} onClick={() => setHideEmpty((current) => !current)} className={`rounded px-2 py-1 ${hideEmpty ? "bg-[#232A34] text-white" : "text-[#8B93A1]"}`}>Hide empty</button>
         </div>
       </div>
+      {retiredNote ? <p className="-mt-2 text-xs text-[#8B93A1]">{retiredNote}</p> : null}
       {failed ? (
         <div role="alert" className="rounded-lg border border-[#5A2A2A] bg-[#1E1314] p-3 text-sm">
           <p className="font-medium text-[#FF8A8A]">{hidden ? hidden.label : span.errorType || "Error"}{span.timedOut ? " · timed out" : ""}</p>
@@ -511,6 +520,7 @@ function StepDetail({ span, projectId, drift, previousInput }: { span: Span; pro
       {finish?.cutOff ? (
         <div role="status" className="rounded-lg border border-[#5A4A1E] bg-[#1E1A12] p-3 text-sm text-[#E6D5A3]">Cut off by the token limit ({finish.reason}). The reply may be incomplete.</div>
       ) : null}
+      {replay ? <a href={playgroundReplayHref(projectId)} onClick={() => stashReplay(replay)} className="w-fit rounded-md border border-[#262C35] px-2.5 py-1 text-xs text-[#C9CED6] hover:border-[#4A5260]">Replay in Playground</a> : null}
       <Payload title="Input" projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} previousValue={previousInput} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
       <Payload title="Output" projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />
       <section>

@@ -1,9 +1,15 @@
+import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { models, providers, PRICES_CHECKED_LABEL } from "@/lib/tools/models";
+import { appHref } from "@/lib/app-links";
+import { PRICES_CHECKED_LABEL } from "@/lib/tools/models";
 import { VENDOR_PRICES_AS_OF } from "@/lib/tools/observability-bill";
 import { toolPath, tools, type ToolEntry } from "@/lib/tools/registry";
-import { AFTER_HEADLINE, BODY, H2, H3, LABEL, SECTION, WRAP } from "@/components/marketing/home/ui";
+import { NewsletterCapture } from "@/components/marketing/newsletter-capture";
+import { DarkField } from "@/components/marketing/home/rounds/dark-field";
+import { BODY, H2, LABEL, SECTION, WRAP, primary } from "@/components/marketing/home/ui";
+import { toolIcon } from "./tool-icons";
+import { RiseOnce, ToolShelf, type Tile } from "./tools-motion";
 
 /** One shelf per job. The line is what the visitor is trying to do. */
 export const shelves: readonly { group: ToolEntry["group"]; line: string }[] = [
@@ -15,128 +21,133 @@ export const shelves: readonly { group: ToolEntry["group"]; line: string }[] = [
 
 /** What each part of a number rests on, so a visitor knows how far to trust it. */
 export const sources: readonly { what: string; basis: string; when: string }[] = [
-  { what: "Token counts", basis: "OpenAI's own tokenizer runs in the page. Other models are estimates and are labelled as estimates.", when: "Live" },
-  { what: "Model prices", basis: `Public list prices for ${models.length} models from ${providers.length} providers.`, when: `Checked ${PRICES_CHECKED_LABEL}` },
-  { what: "Tracing bills", basis: "Each vendor's public pricing page, compared on the same traffic.", when: `Checked ${VENDOR_PRICES_AS_OF}` },
-  { what: "AI API status", basis: "Read from each provider's own status page.", when: "Every minute" },
+  { what: "Stays in your tab", basis: "Tools that read your paste run as code in this browser tab. Nothing is uploaded or saved.", when: "Every tool" },
+  { what: "No sign-up", basis: "Open a tool and use it. No account and no email needed.", when: "Free" },
+  { what: "Dated prices", basis: "Public list prices, and each vendor's own pricing page for tracing bills.", when: `Checked ${PRICES_CHECKED_LABEL}` },
+  { what: "Live status", basis: "Read from each AI provider's own status page.", when: "Every minute" },
 ];
 
 /** Tools whose limit is "this is one paste, not your real traffic". */
 const limitSlugs = ["agent-log-checker", "token-counter", "ai-cost-estimator", "rate-limit-calculator"] as const;
 
-const box = "border-2 border-[#eceae3] shadow-[5px_5px_0_#eceae3]";
-const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d]";
+/** A real Uncoil screen for each shelf: the part of the product that does that job on every run. */
+const SCREENS: Record<ToolEntry["group"], { src: string; w: number; h: number; alt: string; name: string }> = {
+  Debug: { src: "/images/product-screens/tracing-2.webp", w: 2000, h: 985, alt: "Uncoil Tracing page listing agent runs with failed runs marked", name: "Tracing" },
+  Cost: { src: "/images/product-screens/costs-2.webp", w: 2000, h: 1101, alt: "Uncoil Costs page with spend per model and per day", name: "Costs" },
+  Build: { src: "/images/product-screens/trace-2.webp", w: 2000, h: 958, alt: "Uncoil trace view showing every step of one agent run", name: "Trace view" },
+  Live: { src: "/images/product-screens/alerts-2.webp", w: 2000, h: 952, alt: "Uncoil Alerts page with error rate and cost alerts", name: "Alerts" },
+};
 
-function ToolCard({ tool, n }: { tool: ToolEntry; n: number }) {
-  return (
-    <Link href={toolPath(tool.slug)} className={`group flex h-full flex-col bg-[#090909] p-5 text-[#eceae3] transition-colors hover:bg-[#eceae3] hover:text-[#090909] ${box} hover:shadow-[5px_5px_0_#f4d44d] ${ring}`}>
-      <span className={`${LABEL} text-[#f4d44d] group-hover:text-[#090909]`}>{String(n).padStart(2, "0")}</span>
-      <span className="mt-3 block font-pixel text-[1.5rem] leading-[0.95] tracking-[-0.05em]">{tool.name}</span>
-      <span className="mt-3 block text-sm leading-6 opacity-75">{tool.blurb}</span>
-      <span className={`mt-auto flex items-center gap-2 pt-5 ${LABEL}`}>Open <ArrowRight className="size-3.5" aria-hidden="true" /></span>
-    </Link>
-  );
+export function tilesFor(list: readonly ToolEntry[]): Tile[] {
+  return list.map((t) => ({ slug: t.slug, href: toolPath(t.slug), name: t.name, blurb: t.blurb, group: t.group, icon: toolIcon(t) }));
 }
 
-/** Which tool fits my problem: the whole set, grouped by the job it does. */
-export function ToolShelves() {
+/** Hub top: which tool solves my problem. The headline, then every tool on one shelf. */
+export function ToolsHero() {
+  const ordered = shelves.flatMap((s) => tools.filter((t) => t.group === s.group));
+  const counts = shelves.map((s) => ({ ...s, count: tools.filter((t) => t.group === s.group).length })).filter((s) => s.count > 0);
   return (
-    <section id="tools" aria-labelledby="tools-title" className={`bg-[#090909] text-[#eceae3] ${SECTION}`}>
+    <section id="tools" aria-labelledby="tools-title" className="relative px-5 pb-14 pt-14 md:px-10 md:pb-20 md:pt-20">
       <div className={WRAP}>
-        <p className={`${LABEL} text-white/50`}>{tools.length} free tools / no sign-up</p>
-        <h2 id="tools-title" className={`mt-6 ${H2}`}>Start with the problem.</h2>
-        <div className={`${AFTER_HEADLINE} grid gap-12`}>
-          {shelves.map(({ group, line }) => {
-            const items = tools.filter((t) => t.group === group);
-            if (items.length === 0) return null;
-            return (
-              <div key={group} className="grid gap-6 lg:grid-cols-[minmax(0,15rem)_1fr] lg:gap-10">
-                <div className="lg:border-t-2 lg:border-[#eceae3] lg:pt-4">
-                  <p className={`${LABEL} text-[#f4d44d]`}>{group} / {items.length}</p>
-                  <h3 className={`mt-3 ${H3}`}>{line}</h3>
-                </div>
-                <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-                  {items.map((t) => (
-                    <li key={t.slug}><ToolCard tool={t} n={tools.indexOf(t) + 1} /></li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })}
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] lg:items-end lg:gap-12">
+          <h1 id="tools-title" className="max-w-[14ch] font-pixel text-[clamp(2.8rem,6.4vw,6rem)] normal-case leading-[0.88] tracking-[-0.07em]">
+            Free tools for agent builders<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
+          </h1>
+          <p className={`text-[#090909]/75 ${BODY}`}>
+            Debug a log, count tokens, compare prices, check a prompt, fix JSON. {tools.length} tools, no sign-up, and nothing you paste leaves your browser.
+          </p>
+        </div>
+        <div className="mt-10 md:mt-14">
+          <ToolShelf shelves={counts} tiles={tilesFor(ordered)} />
         </div>
       </div>
     </section>
   );
 }
 
-function Stage({ label, line, hot = false }: { label: string; line: string; hot?: boolean }) {
+/** Where does my paste go: four plain facts on a dark band, each with how old it is. */
+export function ToolFacts({ compact = false }: { compact?: boolean }) {
   return (
-    <div className={`flex-1 p-5 ${hot ? "border-2 border-[#f4d44d] bg-[#f4d44d] text-[#090909] shadow-[5px_5px_0_#eceae3]" : box}`}>
-      <p className={LABEL}>{label}</p>
-      <p className="mt-3 font-pixel text-2xl leading-[0.95] tracking-[-0.05em]">{line}</p>
-    </div>
-  );
-}
-
-/** Where do my pastes go: a three-step labelled path that ends inside the browser. */
-export function PrivacyPath() {
-  return (
-    <section aria-labelledby="privacy-title" className={`bg-[#090909] text-[#eceae3] ${SECTION}`}>
-      <div className={`${WRAP} grid gap-10 lg:grid-cols-[1fr_1.3fr] lg:items-center`}>
-        <div>
-          <p className={`${LABEL} text-white/50`}>Your data</p>
-          <h2 id="privacy-title" className={`mt-6 ${H2}`}>What you paste stays put.</h2>
-          <p className={`mt-6 max-w-md text-white/75 ${BODY}`}>The tools that take your text run as code in your browser tab. Nothing is uploaded and nothing is saved. Still, take API keys and personal data out before you paste into any tool.</p>
-        </div>
-        <ol aria-label="Where a paste goes" className="grid gap-5 md:grid-cols-[1fr_auto_1fr_auto_1fr] md:items-stretch">
-          <li className="flex"><Stage label="1 / You" line="Paste a log or a prompt" /></li>
-          <li aria-hidden="true" className="flex items-center justify-center font-mono text-[#f4d44d] max-md:rotate-90 md:px-1"><ArrowRight className="size-5" /></li>
-          <li className="flex"><Stage label="2 / Your browser" line="The tool's code reads it here" hot /></li>
-          <li aria-hidden="true" className="flex items-center justify-center font-mono text-[#f4d44d] max-md:rotate-90 md:px-1"><ArrowRight className="size-5" /></li>
-          <li className="flex"><Stage label="3 / You" line="Result on screen. Tab closed, gone." /></li>
-        </ol>
-      </div>
-    </section>
-  );
-}
-
-/** How far to trust each number: what it is based on and when it was last checked. */
-export function SourceLedger() {
-  return (
-    <section aria-labelledby="sources-title" className={`bg-[#090909] text-[#eceae3] ${SECTION}`}>
-      <div className={WRAP}>
-        <p className={`${LABEL} text-white/50`}>Where the numbers come from</p>
-        <h2 id="sources-title" className={`mt-6 ${H2}`}>Every figure says how old it is.</h2>
-        <dl className={`${AFTER_HEADLINE} border-2 border-[#eceae3]`}>
+    <section aria-labelledby="facts-title" className={`relative isolate overflow-hidden bg-[#090909] text-[#eceae3] ${compact ? "px-5 py-12 md:px-10 md:py-14" : SECTION}`}>
+      <DarkField edges={compact ? "bottom" : "both"} />
+      <div className={`relative ${WRAP}`}>
+        <h2 id="facts-title" className={compact ? "font-pixel text-[clamp(1.8rem,3vw,2.6rem)] leading-[0.92] tracking-[-0.06em]" : H2}>What you paste stays put.</h2>
+        <dl className="mt-8 grid border-2 border-[#eceae3]/80 sm:grid-cols-2 lg:grid-cols-4 md:mt-10">
           {sources.map((s, i) => (
-            <div key={s.what} className={`grid gap-2 p-5 md:grid-cols-[12rem_1fr_13rem] md:items-baseline md:gap-8 md:px-8 md:py-6 ${i > 0 ? "border-t-2 border-[#eceae3]" : ""}`}>
-              <dt className="font-pixel text-2xl leading-none tracking-[-0.05em]">{s.what}</dt>
-              <dd className="text-sm leading-6 text-white/75 md:text-base">{s.basis}</dd>
-              <dd className={`${LABEL} ${i === 1 ? "text-[#f4d44d]" : "text-white/60"} md:text-right`}>{s.when}</dd>
+            <div key={s.what} className={`flex flex-col gap-3 p-5 md:p-7 ${i ? "border-t-2 border-[#eceae3]/25 sm:border-t-0" : ""} ${i % 2 ? "sm:border-l-2 sm:border-[#eceae3]/25" : ""} ${i > 1 ? "sm:border-t-2 lg:border-t-0" : ""} ${i === 2 ? "lg:border-l-2 lg:border-[#eceae3]/25" : ""}`}>
+              <dt className="font-pixel text-[1.6rem] leading-none tracking-[-0.05em] md:text-[2rem]">{s.what}</dt>
+              <dd className="text-sm leading-6 text-[#eceae3]/70">{s.basis}</dd>
+              <dd className={`mt-auto ${LABEL} ${i === 2 ? "text-[#f4d44d]" : "text-[#eceae3]/55"}`}>{s.when}</dd>
             </div>
           ))}
         </dl>
+        <p className="mt-5 max-w-3xl text-sm leading-6 text-[#eceae3]/60">
+          OpenAI token counts use the real tokenizer; other models are labelled estimates. Tracing bills checked {VENDOR_PRICES_AS_OF}. Still, take API keys and personal data out before you paste into any tool.
+        </p>
       </div>
     </section>
   );
 }
 
-/** Where a one-off paste stops and tracking real runs starts, in each tool's own words. */
-export function WhereToolsStop() {
-  const rows = limitSlugs.map((slug) => tools.find((t) => t.slug === slug)).filter((t): t is ToolEntry => Boolean(t));
+/**
+ * Why Uncoil after a tool: what one paste can tell you on the left, a real Uncoil screen doing the
+ * same job on every run on the right, set on a night panel and rising once into view.
+ */
+export function OnceVsAlways({ tool }: { tool?: ToolEntry }) {
+  const rows = tool ? [tool] : limitSlugs.map((slug) => tools.find((t) => t.slug === slug)).filter((t): t is ToolEntry => Boolean(t));
+  const shot = SCREENS[tool?.group ?? "Debug"];
   return (
-    <section aria-labelledby="stop-title" className={`bg-[#090909] text-[#eceae3] ${SECTION}`}>
-      <div className={WRAP}>
-        <p className={`${LABEL} text-white/50`}>When one paste is not enough</p>
-        <h2 id="stop-title" className={`mt-6 ${H2}`}>A tool checks once. Uncoil watches every run.</h2>
-        <ul className={`${AFTER_HEADLINE} grid gap-5 md:grid-cols-2`}>
-          {rows.map((t) => (
-            <li key={t.slug} className={`bg-[#090909] p-5 md:p-7 ${box}`}>
-              <p className={`${LABEL} text-white/50`}>{t.name}</p>
-              <p className="mt-4 text-base leading-7 md:text-lg md:leading-8">{t.trackLine}</p>
-            </li>
-          ))}
-        </ul>
+    <section aria-labelledby="once-title" className={`relative ${SECTION}`}>
+      <div className={`${WRAP} grid gap-10 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:items-center lg:gap-14`}>
+        <div>
+          <h2 id="once-title" className={H2}>A tool checks once. Uncoil watches every run.</h2>
+          <dl className="mt-8 border-t-2 border-[#090909] md:mt-10">
+            {rows.map((t) => (
+              <div key={t.slug} className="grid gap-1 border-b border-[#090909]/25 py-4 md:grid-cols-[9rem_1fr] md:gap-6">
+                <dt className={`${LABEL} pt-1 text-[#090909]/60`}>{t.name}</dt>
+                <dd className="text-base leading-7 text-[#090909]/85">{t.trackLine}</dd>
+              </div>
+            ))}
+          </dl>
+          <Link href={appHref("/sign-up")} className={`mt-8 w-full sm:w-auto ${primary("cream")}`}>
+            Track every run free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+          </Link>
+        </div>
+        <div className="relative isolate overflow-hidden bg-[#090909] px-5 pb-0 pt-6 text-[#eceae3] md:px-8 md:pt-8">
+          <DarkField edges="top" />
+          <span aria-hidden="true" className="absolute left-3 top-3 size-3 border-l-2 border-t-2 border-[#eceae3]/40" />
+          <span aria-hidden="true" className="absolute right-3 top-3 size-3 border-r-2 border-t-2 border-[#eceae3]/40" />
+          <p className={`relative ${LABEL} text-[#eceae3]/60`}>Uncoil {shot.name}, every run</p>
+          <RiseOnce className="relative mt-5 translate-y-0">
+            <div className="border-2 border-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:shadow-[12px_12px_0_0_#f4d44d]">
+              <Image src={shot.src} alt={shot.alt} width={shot.w} height={shot.h} unoptimized className="block h-auto w-full" />
+            </div>
+          </RiseOnce>
+          <div className="h-8 md:h-10" />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Get new tools: a small signup on paper, with a way back to the full shelf on tool pages. */
+export function ToolLetter({ source, back = false }: { source: string; back?: boolean }) {
+  return (
+    <section aria-labelledby="letter-title" className="relative px-5 pb-16 pt-6 md:px-10 md:pb-24 md:pt-8">
+      <div className={`${WRAP} grid gap-6 border-2 border-[#090909] bg-[#eceae3] p-6 shadow-[6px_6px_0_0_#090909] md:grid-cols-[1.3fr_1fr] md:items-center md:gap-10 md:p-10`}>
+        <div>
+          <h2 id="letter-title" className="text-balance font-pixel text-[clamp(1.8rem,3.2vw,2.75rem)] leading-[0.95] tracking-[-0.06em]">Get new tools when they land.</h2>
+          <p className="mt-3 max-w-md text-sm leading-6 text-[#090909]/70">One short email per new tool or cost guide. No spam, unsubscribe any time.</p>
+          {back && (
+            <Link href="/tools" className="mt-5 inline-flex min-h-11 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] underline decoration-[#090909]/30 underline-offset-4 hover:decoration-[#090909] focus-visible:outline-2 focus-visible:outline-[#090909]">
+              See all {tools.length} free tools <ArrowRight className="size-3.5" aria-hidden="true" />
+            </Link>
+          )}
+        </div>
+        <div>
+          <NewsletterCapture inverse source={source} />
+          <p className={`mt-3 ${LABEL} text-[#090909]/50`}>We use your email only for this letter.</p>
+        </div>
       </div>
     </section>
   );

@@ -103,16 +103,20 @@ export const syncSubscription = mutation({
 
 /** Adds a paid AI check pack to a project. Called by the Stripe webhook once a top-up checkout is paid; a repeated event for the same checkout adds nothing. */
 export const addAiCheckTopup = mutation({
-  args: { syncSecret: v.string(), projectId: v.id("projects"), pack: v.string(), stripeCheckoutSessionId: v.string(), stripePaymentIntentId: v.optional(v.string()) },
+  args: { syncSecret: v.string(), projectId: v.id("projects"), pack: v.string(), checks: v.optional(v.number()), stripeCheckoutSessionId: v.string(), stripePaymentIntentId: v.optional(v.string()) },
   handler: async (ctx, args) => {
     requireSyncSecret(args.syncSecret);
-    const pack = aiCheckPack(args.pack);
-    if (!pack) throw new Error("Unknown AI check pack");
+    // The checks recorded at checkout win, so a pack retired while a payment was settling is still honoured.
+    const checks = args.checks !== undefined && Number.isInteger(args.checks) && args.checks > 0 ? args.checks : aiCheckPack(args.pack)?.checks;
+    if (!checks) {
+      console.error(JSON.stringify({ event: "ai_check_topup.unknown_pack", pack: args.pack, session: args.stripeCheckoutSessionId }));
+      return { added: false, reason: "unknown-pack" as const };
+    }
     if (!(await ctx.db.get(args.projectId))) return { added: false, reason: "project-not-found" as const };
     const existing = await ctx.db.query("aiCheckTopups").withIndex("by_stripeCheckoutSessionId", (q) => q.eq("stripeCheckoutSessionId", args.stripeCheckoutSessionId)).first();
     if (existing) return { added: false, reason: "already-added" as const };
     const now = Date.now();
-    await ctx.db.insert("aiCheckTopups", { projectId: args.projectId, checks: pack.checks, remaining: pack.checks, createdAt: now, expiresAt: now + AI_CHECK_TOPUP_DAYS * 86_400_000, stripeCheckoutSessionId: args.stripeCheckoutSessionId, stripePaymentIntentId: args.stripePaymentIntentId });
+    await ctx.db.insert("aiCheckTopups", { projectId: args.projectId, checks, remaining: checks, createdAt: now, expiresAt: now + AI_CHECK_TOPUP_DAYS * 86_400_000, stripeCheckoutSessionId: args.stripeCheckoutSessionId, stripePaymentIntentId: args.stripePaymentIntentId });
     return { added: true };
   },
 });
@@ -129,18 +133,32 @@ export const refundAiCheckTopup = mutation({
   },
 });
 
-/** Syncs a project's monthly AI check level from its own Stripe subscription. The level counts only while that subscription is paid up; it never touches the plan subscription. */
+/**
+ * Syncs a project's monthly AI check level from its own Stripe subscription. The level counts only while that
+ * subscription is paid up, and it never touches the plan subscription. Events older than the last one applied are
+ * dropped, events from a replaced subscription are ignored, and a second paid level is returned so it can be cancelled.
+ */
 export const setAiCheckLevel = mutation({
-  args: { syncSecret: v.string(), projectId: v.id("projects"), stripeSubscriptionId: v.string(), status: v.string(), level: v.number() },
+  args: { syncSecret: v.string(), projectId: v.id("projects"), stripeSubscriptionId: v.string(), status: v.string(), level: v.number(), eventCreated: v.optional(v.number()) },
   handler: async (ctx, args) => {
     requireSyncSecret(args.syncSecret);
     if (!(AI_CHECK_LEVELS as readonly number[]).includes(args.level)) throw new Error("Unknown AI check level");
     const project = await ctx.db.get(args.projectId);
     if (!project) return { synced: false };
-    // An old level subscription that was replaced must not switch off the current one.
-    if (project.aiCheckLevelSubscriptionId && project.aiCheckLevelSubscriptionId !== args.stripeSubscriptionId && args.status === "canceled") return { synced: true };
     const paid = args.status === "active";
-    await ctx.db.patch(project._id, { aiCheckLevel: paid ? args.level : 0, aiCheckLevelSubscriptionId: args.stripeSubscriptionId, updatedAt: Date.now() });
+    const current = project.aiCheckLevelSubscriptionId;
+    if (current && current !== args.stripeSubscriptionId) {
+      if (!paid) return { synced: true };
+      if ((project.aiCheckLevel ?? 0) > 0) return { synced: true, cancelDuplicate: args.stripeSubscriptionId };
+    } else if (current && args.eventCreated !== undefined && args.eventCreated < (project.aiCheckLevelEventAt ?? 0)) {
+      return { synced: true };
+    }
+    await ctx.db.patch(project._id, {
+      aiCheckLevel: paid ? args.level : 0,
+      aiCheckLevelSubscriptionId: args.stripeSubscriptionId,
+      ...(args.eventCreated !== undefined ? { aiCheckLevelEventAt: args.eventCreated } : {}),
+      updatedAt: Date.now(),
+    });
     return { synced: true };
   },
 });

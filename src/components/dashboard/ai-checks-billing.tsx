@@ -108,7 +108,7 @@ export function AiChecksBillingView({ summary, projectId, onAlertsChange }: { su
           ) : (
             <p className="mt-2 font-mono text-[11px] text-[#8B93A1]">Monthly levels come with Pro or Team. <Link href="/pricing" className="text-[#E6E9EE] underline">See plans</Link></p>
           )}
-          <p className="mt-2 font-mono text-[11px] leading-relaxed text-[#8B93A1]">Paid up front each month. A higher level starts once it is paid.</p>
+          <p className="mt-2 font-mono text-[11px] leading-relaxed text-[#8B93A1]">Paid up front each month. A higher level is charged in full and starts once paid; a lower one applies right away with no refund.</p>
         </div>
         <div>
           <div className={label}>Top up, one-time</div>

@@ -178,3 +178,19 @@ test("a paid AI check top-up is added once per checkout, even when Stripe delive
   expect(topups[0]).toMatchObject({ checks: 30_000, remaining: 30_000 });
   expect(topups[0].expiresAt - topups[0].createdAt).toBe(AI_CHECK_TOPUP_DAYS * 86_400_000);
 });
+
+test("a refunded AI check top-up keeps only the checks the unrefunded part of the payment covers", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Refunded", clerkOrgId: "org", clerkUserId: "owner" }));
+  await t.mutation(api.billing.addAiCheckTopup, { syncSecret: "sync-secret-for-tests", projectId, pack: "10k", stripeCheckoutSessionId: "cs_r", stripePaymentIntentId: "pi_r" });
+  await t.run(async (ctx) => {
+    const topup = (await ctx.db.query("aiCheckTopups").collect())[0];
+    await ctx.db.patch(topup._id, { remaining: 8_000 });
+  });
+  await t.mutation(api.billing.refundAiCheckTopup, { syncSecret: "sync-secret-for-tests", stripePaymentIntentId: "pi_r", refundedShare: 0.5 });
+  expect((await t.run((ctx) => ctx.db.query("aiCheckTopups").collect()))[0].remaining).toBe(3_000);
+  await t.mutation(api.billing.refundAiCheckTopup, { syncSecret: "sync-secret-for-tests", stripePaymentIntentId: "pi_r", refundedShare: 1 });
+  expect((await t.run((ctx) => ctx.db.query("aiCheckTopups").collect()))[0].remaining).toBe(0);
+  await t.mutation(api.billing.refundAiCheckTopup, { syncSecret: "sync-secret-for-tests", stripePaymentIntentId: "pi_unknown", refundedShare: 1 });
+});

@@ -101,7 +101,7 @@ export const syncSubscription = mutation({
 
 /** Adds a paid AI check pack to a project. Called by the Stripe webhook once a top-up checkout is paid; a repeated event for the same checkout adds nothing. */
 export const addAiCheckTopup = mutation({
-  args: { syncSecret: v.string(), projectId: v.id("projects"), pack: v.string(), stripeCheckoutSessionId: v.string() },
+  args: { syncSecret: v.string(), projectId: v.id("projects"), pack: v.string(), stripeCheckoutSessionId: v.string(), stripePaymentIntentId: v.optional(v.string()) },
   handler: async (ctx, args) => {
     requireSyncSecret(args.syncSecret);
     const pack = aiCheckPack(args.pack);
@@ -110,8 +110,20 @@ export const addAiCheckTopup = mutation({
     const existing = await ctx.db.query("aiCheckTopups").withIndex("by_stripeCheckoutSessionId", (q) => q.eq("stripeCheckoutSessionId", args.stripeCheckoutSessionId)).first();
     if (existing) return { added: false, reason: "already-added" as const };
     const now = Date.now();
-    await ctx.db.insert("aiCheckTopups", { projectId: args.projectId, checks: pack.checks, remaining: pack.checks, createdAt: now, expiresAt: now + AI_CHECK_TOPUP_DAYS * 86_400_000, stripeCheckoutSessionId: args.stripeCheckoutSessionId });
+    await ctx.db.insert("aiCheckTopups", { projectId: args.projectId, checks: pack.checks, remaining: pack.checks, createdAt: now, expiresAt: now + AI_CHECK_TOPUP_DAYS * 86_400_000, stripeCheckoutSessionId: args.stripeCheckoutSessionId, stripePaymentIntentId: args.stripePaymentIntentId });
     return { added: true };
+  },
+});
+
+/** Takes back the refunded share of a top-up: unused checks drop to what the kept part of the payment still covers. Unknown payments are ignored. */
+export const refundAiCheckTopup = mutation({
+  args: { syncSecret: v.string(), stripePaymentIntentId: v.string(), refundedShare: v.number() },
+  handler: async (ctx, args) => {
+    requireSyncSecret(args.syncSecret);
+    const topup = await ctx.db.query("aiCheckTopups").withIndex("by_stripePaymentIntentId", (q) => q.eq("stripePaymentIntentId", args.stripePaymentIntentId)).first();
+    if (!topup) return;
+    const kept = Math.floor(topup.checks * (1 - Math.min(1, Math.max(0, args.refundedShare))));
+    await ctx.db.patch(topup._id, { remaining: Math.max(0, Math.min(topup.remaining, kept - (topup.checks - topup.remaining))) });
   },
 });
 

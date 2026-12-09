@@ -15,7 +15,7 @@ const subscriptionEvent = {
 };
 
 function topupEvent(type: string, paymentStatus: string) {
-  return { id: "evt_topup", object: "event", type, data: { object: { id: "cs_topup", customer: "cus_1", mode: "payment", payment_status: paymentStatus, client_reference_id: "p1", metadata: { projectId: "p1", kind: "ai_checks", pack: "10k" } } } };
+  return { id: "evt_topup", object: "event", type, data: { object: { id: "cs_topup", customer: "cus_1", mode: "payment", payment_intent: "pi_topup", payment_status: paymentStatus, client_reference_id: "p1", metadata: { projectId: "p1", kind: "ai_checks", pack: "10k" } } } };
 }
 
 function signedRequest(event: object = subscriptionEvent) {
@@ -56,6 +56,14 @@ describe("stripe webhook", () => {
     expect(mutation).not.toHaveBeenCalled();
     await POST(signedRequest(topupEvent("checkout.session.async_payment_succeeded", "paid")));
     expect(mutation).toHaveBeenCalledTimes(1);
-    expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", projectId: "p1", pack: "10k", stripeCheckoutSessionId: "cs_topup" });
+    expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", projectId: "p1", pack: "10k", stripeCheckoutSessionId: "cs_topup", stripePaymentIntentId: "pi_topup" });
+  });
+
+  test("a refund takes back the refunded share of a top-up", async () => {
+    mutation.mockResolvedValue(undefined);
+    const { POST } = await import("./route");
+    const res = await POST(signedRequest({ id: "evt_refund", object: "event", type: "charge.refunded", data: { object: { id: "ch_1", payment_intent: "pi_topup", amount: 1000, amount_refunded: 250, metadata: {} } } }));
+    expect(res.status).toBe(200);
+    expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", stripePaymentIntentId: "pi_topup", refundedShare: 0.25 });
   });
 });

@@ -44,6 +44,7 @@ export async function POST(request: Request) {
         projectId: session.client_reference_id as Id<"projects">,
         pack: session.metadata.pack ?? "",
         stripeCheckoutSessionId: session.id,
+        stripePaymentIntentId: session.payment_intent ? String(session.payment_intent) : undefined,
       });
       if (result.reason === "project-not-found") return skippedMissingProject(event);
       return NextResponse.json({ received: true });
@@ -80,6 +81,13 @@ export async function POST(request: Request) {
       eventCreated: event.created,
     });
     if (result && !result.synced) return skippedMissingProject(event);
+  }
+  // A refunded top-up payment takes back the checks it no longer pays for; other refunds match no top-up and change nothing.
+  if (event.type === "charge.refunded") {
+    const charge = event.data.object;
+    if (charge.payment_intent && charge.amount > 0) {
+      await client.mutation(api.billing.refundAiCheckTopup, { syncSecret, stripePaymentIntentId: String(charge.payment_intent), refundedShare: charge.amount_refunded / charge.amount });
+    }
   }
   return NextResponse.json({ received: true });
 }

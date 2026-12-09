@@ -59,3 +59,30 @@ export function buildFixPrompt(spans: FixPromptSpan[]): string | null {
 export function fixPromptForRun(status: string, spans: FixPromptSpan[]): string | null {
   return status === "failed" ? buildFixPrompt(spans) : null;
 }
+
+export type FixAgentLink = { id: "claude-code" | "cursor"; label: string; href: string };
+
+/** Claude Code accepts at most 5,000 prompt characters in its link, and Cursor 10,000 URL characters. */
+const CLAUDE_CODE_MAX_PROMPT = 5000;
+const CURSOR_MAX_URL = 10_000;
+
+/**
+ * Links that open Claude Code or Cursor with the fix prompt typed in; the person still presses Enter.
+ * The run's address and id always stay at the end, so an agent with the Uncoil MCP server can read
+ * every step; when the prompt is too long for an app, its details are cut instead.
+ */
+export function fixAgentLinks(prompt: string, run: { runId: string; url: string }): FixAgentLink[] {
+  const tail = `\n\n## The run in Uncoil\n${run.url}\nRun id: ${run.runId}. If the Uncoil MCP tools are connected, call get_run with this id to read every step.`;
+  const fit = (max: number) => (prompt.length + tail.length <= max ? prompt + tail : `${prompt.slice(0, Math.max(0, max - tail.length - 10))}… [cut]${tail}`);
+
+  const claude = `claude-cli://open?q=${encodeURIComponent(fit(CLAUDE_CODE_MAX_PROMPT))}`;
+  let cursor = "";
+  for (let max = FIX_PROMPT_MAX_CHARS + tail.length; max > tail.length; max -= 250) {
+    cursor = `https://cursor.com/link/prompt?text=${encodeURIComponent(fit(max))}`;
+    if (cursor.length <= CURSOR_MAX_URL) break;
+  }
+  return [
+    { id: "claude-code", label: "Fix with Claude Code", href: claude },
+    ...(cursor.length <= CURSOR_MAX_URL ? [{ id: "cursor" as const, label: "Fix in Cursor", href: cursor }] : []),
+  ];
+}

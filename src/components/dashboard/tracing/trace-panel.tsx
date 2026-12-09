@@ -12,6 +12,7 @@ import { MessageMarkdown } from "./message-markdown";
 import { detectRetries } from "@/lib/trace-retries";
 import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { AskAiPanel } from "./ask-ai-panel";
+import { buildFixPrompt, fixAgentLinks } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { withAncestors } from "@/lib/trace-flow";
@@ -209,6 +210,15 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const problemId = problem?.spanId ?? null;
   const firstError = problemId ? bySpanId.get(problemId) : undefined;
   const firstReason = problem?.reason ?? "error";
+  // Opens a coding agent on the failure; the prompt is redacted and the person still presses Enter there.
+  const fixLinks = useMemo(() => {
+    if (!firstError) return [];
+    const prompt = buildFixPrompt((spans ?? []).map((span) => ({
+      ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
+      toolName: span.toolName ?? "", errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
+    })));
+    return prompt && typeof window !== "undefined" ? fixAgentLinks(prompt, { runId, url: traceLinkUrl(window.location.href, runId, problemId) }) : [];
+  }, [spans, firstError, runId, problemId]);
 
   // When a trace opens on its failing step, bring that step into view once (not on every live update).
   const scrolledToFailure = useRef(false);
@@ -334,6 +344,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           {firstError.errorType ? <span className="font-mono text-[#FF8A8A]">{firstError.errorType}</span> : null}
           {firstError.errorMessage ? <span className="min-w-0 flex-1 truncate text-[#E6C3C3]" title={firstError.errorMessage}>{firstError.errorMessage}</span> : <span className="flex-1" />}
           <button type="button" onClick={jumpToError} disabled={selectedId === problemId} className="h-6 rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719] disabled:opacity-50">{selectedId === problemId ? "Showing" : firstReason === "error" ? "Show failing step" : "Show first problem"}</button>
+          {fixLinks.map((link) => (
+            <a key={link.id} href={link.href} title="Opens the app with a prompt about this failure typed in. Secrets stay redacted; nothing runs until you press Enter."
+              className="flex h-6 items-center rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719]">{link.label}</a>
+          ))}
         </div>
       ) : null}
 

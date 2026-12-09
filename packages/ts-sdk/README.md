@@ -228,6 +228,37 @@ client.score(runId, "answer_quality", 0.92, { dataType: "numeric" });
 
 These helpers use the project API key, deduplicate when given a `dedupeKey`, and never throw into the agent process. A `NaN` or infinite number is not sent; it is reported once through `onError` as `bad_score_value`.
 
+## Evals in CI
+
+`Eval` runs your agent over a list of test cases, scores each answer from 0 to 1, records each case as a run in Uncoil, and fails the process (exit code 1) when too few cases pass or a case that passed before now fails.
+
+```typescript
+// evals/support.eval.ts
+import { Eval, exactMatch, includes } from "@uncoil.dev/sdk";
+
+await Eval("support answers", {
+  data: [
+    { name: "refund window", input: "How long do I have to ask for a refund?", expected: "30 days" },
+    { name: "reset password", input: "How do I reset my password?", expected: "Settings" },
+  ],
+  task: (question) => answerQuestion(question),
+  scores: [includes, ({ output }) => String(output).length < 600],
+  minPassRate: 0.9, // fail under 90% (default: every case must pass)
+  baseline: "eval-main.json", // a case that passed on main and fails now fails the build
+  out: "eval-results.json",
+});
+```
+
+A case passes when every score is at least `threshold` (default 1). A task that throws counts as a failed case with its error message. `exactMatch` and `includes` are built in; any function returning a number or a boolean is a scorer. Pass `trace: false` to skip recording runs.
+
+In GitHub Actions, run the eval as a step; the step fails when the eval fails:
+
+```yaml
+- run: npx tsx evals/support.eval.ts
+  env:
+    UNCOIL_API_KEY: ${{ secrets.UNCOIL_API_KEY }}
+```
+
 ## Overhead
 
 Recording a step adds about 0.02 ms on a laptop-class machine (10,000 steps, instant transport), and a dead network never blocks your code: sends happen in the background and are dropped when too many are waiting. A test keeps this under 0.2 ms per step.
@@ -258,6 +289,7 @@ Prompt responses are cached for 60 seconds by default. Pass `{ cacheTtlMs: 0, fa
 | `buildRedactor()` | Build the `redact` clean-up function from `RedactionOptions`. |
 | `sampleBucket()` | The stable 0 to 1 number behind the per-run `sampleRate` decision. |
 | `Step` | The step handle passed to `step()` callbacks. |
+| `formatEval()` | Format an eval report as the PASS or FAIL summary `Eval` prints. |
 | `formatReport()`, `maskKey()` | Format a doctor report, and show an API key as a safe fragment. |
 | `MAX_PAYLOAD_CHARS`, `MAX_STACK_TRACE_CHARS`, `MAX_IN_FLIGHT_SPANS` | Size limits: payload text, stack traces, spans kept in flight per client. |
 

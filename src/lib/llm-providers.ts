@@ -7,6 +7,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini", keyHint: "sk-…" },
   { id: "anthropic", label: "Anthropic", baseUrl: "https://api.anthropic.com/v1", defaultModel: "claude-3-5-haiku-latest", keyHint: "sk-ant-…" },
   { id: "google", label: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", defaultModel: "gemini-2.0-flash", keyHint: "AIza…" },
+  { id: "xai", label: "xAI Grok", baseUrl: "https://api.x.ai/v1", defaultModel: "grok-4.7", keyHint: "xai-…" },
+  { id: "opencode", label: "OpenCode", baseUrl: "https://opencode.ai/inference/openai/v1", defaultModel: "deepseek-v4.1-flash", keyHint: "Your OpenCode key" },
   { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", defaultModel: "openai/gpt-4o-mini", keyHint: "sk-or-…" },
   { id: "custom", label: "Other (OpenAI-compatible)", baseUrl: "", defaultModel: "", keyHint: "Your key" },
 ];

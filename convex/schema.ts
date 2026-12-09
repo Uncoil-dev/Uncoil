@@ -111,9 +111,13 @@ export default defineSchema({
     .index("by_projectId_and_shared", ["projectId", "shared"]),
 
   // When a project member marked an error group (by its signature id) resolved. Rows are only ever updated.
+  // `cameBackAlertedAt` is set once the group was seen again after `resolvedAt` and an alert went out; resolving
+  // again clears it, so the group is watched again.
   resolvedErrorGroups: defineTable({
     projectId: v.id("projects"), signature: v.string(), resolvedAt: v.number(), resolvedBy: v.string(),
-  }).index("by_projectId_and_signature", ["projectId", "signature"]),
+    cameBackAlertedAt: v.optional(v.number()),
+  }).index("by_projectId_and_signature", ["projectId", "signature"])
+    .index("by_cameBackAlertedAt", ["cameBackAlertedAt"]),
 
   agentRuns: defineTable({
     runId: v.string(),
@@ -223,6 +227,8 @@ export default defineSchema({
     ),
     threshold: v.number(),
     windowMinutes: v.number(),
+    // The rule only fires when at least this many runs started inside the window.
+    minRuns: v.optional(v.number()),
     environment: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
     emailTo: v.array(v.string()),
@@ -327,9 +333,12 @@ export default defineSchema({
     createdBy: v.string(),
     createdAt: v.number(),
     revokedAt: v.optional(v.number()),
+    expiresAt: v.optional(v.number()),
+    hideContent: v.optional(v.boolean()),
   })
     .index("by_token", ["token"])
-    .index("by_projectId_and_runId", ["projectId", "runId"]),
+    .index("by_projectId_and_runId", ["projectId", "runId"])
+    .index("by_projectId", ["projectId"]),
 
   analyticsStatsCache: defineTable({
     projectId: v.id("projects"),

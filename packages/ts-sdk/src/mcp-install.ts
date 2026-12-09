@@ -3,12 +3,15 @@ import { dirname, join } from "node:path";
 import { readUncoilEnvFiles } from "./env-file";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
 
-export type McpClient = "claude-code" | "cursor";
+export type McpClient = "claude-code" | "cursor" | "vscode" | "opencode" | "codex";
+
+export const MCP_CLIENTS: McpClient[] = ["claude-code", "cursor", "vscode", "opencode", "codex"];
 
 export interface McpServerEntry {
-  type?: "http";
+  type?: "http" | "remote";
   url: string;
   headers: { Authorization: string };
+  enabled?: boolean;
 }
 
 export interface McpInstallOptions {
@@ -31,27 +34,53 @@ export type McpInstallResult =
 const CONFIG_PATHS: Record<McpClient, string[]> = {
   "claude-code": [".mcp.json"],
   cursor: [".cursor", "mcp.json"],
+  vscode: [".vscode", "mcp.json"],
+  opencode: ["opencode.json"],
+  codex: [".codex", "config.toml"],
 };
+
+/** The top-level key each client keeps its servers under. */
+const SERVERS_KEY: Record<McpClient, string> = { "claude-code": "mcpServers", cursor: "mcpServers", vscode: "servers", opencode: "mcp", codex: "mcp_servers" };
 
 /** The server entry for one client. The key is referenced by variable name, never written out. */
 export function mcpServerEntry(client: McpClient, host: string): McpServerEntry {
   const url = `${host.replace(/\/+$/, "")}/api/mcp`;
   if (client === "cursor") return { url, headers: { Authorization: "Bearer ${env:UNCOIL_API_KEY}" } };
+  if (client === "codex") return { url, headers: { Authorization: "Bearer ${UNCOIL_API_KEY}" } };
+  if (client === "vscode") return { type: "http", url, headers: { Authorization: "Bearer ${env:UNCOIL_API_KEY}" } };
+  if (client === "opencode") return { type: "remote", url, headers: { Authorization: "Bearer {env:UNCOIL_API_KEY}" }, enabled: true };
   return { type: "http", url, headers: { Authorization: "Bearer ${UNCOIL_API_KEY}" } };
 }
 
 /** Adds or updates the `uncoil` entry under `mcpServers`, keeping everything else. Refuses content that is not a JSON object. */
-export function mergeMcpConfig(existing: string | undefined, entry: McpServerEntry): { ok: true; text: string; changed: boolean } | { ok: false; message: string } {
+export function mergeMcpConfig(existing: string | undefined, entry: McpServerEntry, serversKey = "mcpServers"): { ok: true; text: string; changed: boolean } | { ok: false; message: string } {
   let config: Record<string, unknown> = {};
   if (existing !== undefined && existing.trim() !== "") {
     try { config = JSON.parse(existing); } catch { return { ok: false, message: "The file is not valid JSON, so it was left unchanged. Fix it or add the entry by hand." }; }
     if (config === null || typeof config !== "object" || Array.isArray(config)) return { ok: false, message: "The file is not a JSON object, so it was left unchanged." };
   }
-  const servers = config.mcpServers ?? {};
-  if (servers === null || typeof servers !== "object" || Array.isArray(servers)) return { ok: false, message: 'The "mcpServers" value is not an object, so the file was left unchanged.' };
-  const next = { ...config, mcpServers: { ...(servers as Record<string, unknown>), uncoil: entry } };
+  const servers = config[serversKey] ?? {};
+  if (servers === null || typeof servers !== "object" || Array.isArray(servers)) return { ok: false, message: `The "${serversKey}" value is not an object, so the file was left unchanged.` };
+  const next = { ...config, [serversKey]: { ...(servers as Record<string, unknown>), uncoil: entry } };
   const text = `${JSON.stringify(next, null, 2)}\n`;
   return { ok: true, text, changed: existing === undefined || JSON.stringify(JSON.parse(existing || "{}")) !== JSON.stringify(next) };
+}
+
+/** Codex keeps its servers in TOML. Replaces the `[mcp_servers.uncoil]` table or appends it, leaving the rest of the file as it was. */
+export function mergeCodexConfig(existing: string | undefined, entry: McpServerEntry): { ok: true; text: string; changed: boolean } {
+  const table = `[mcp_servers.uncoil]\nurl = ${JSON.stringify(entry.url)}\nbearer_token_env_var = "UNCOIL_API_KEY"\n`;
+  const base = existing ?? "";
+  const header = /^\[mcp_servers\.uncoil\][ \t]*$/m.exec(base);
+  let text: string;
+  if (header) {
+    const rest = base.slice(header.index + header[0].length);
+    const next = /^\[/m.exec(rest);
+    const tail = next ? rest.slice(next.index) : "";
+    text = base.slice(0, header.index) + table + (tail ? `\n${tail}` : "");
+  } else {
+    text = base === "" ? table : `${base.replace(/\n*$/, "\n")}\n${table}`;
+  }
+  return { ok: true, text, changed: text !== base };
 }
 
 /** Writes the Uncoil MCP server into the project's config file for the chosen client. */
@@ -67,7 +96,8 @@ export function runMcpInstall(options: McpInstallOptions = {}): McpInstallResult
   const key: McpKeySource = env.UNCOIL_API_KEY?.trim() ? "environment" : saved.UNCOIL_API_KEY ? "env-file" : "missing";
   const path = join(cwd, ...CONFIG_PATHS[client]);
   const existing = existsSync(path) ? readFileSync(path, "utf8") : undefined;
-  const merged = mergeMcpConfig(existing, mcpServerEntry(client, host));
+  const entry = mcpServerEntry(client, host);
+  const merged = client === "codex" ? mergeCodexConfig(existing, entry) : mergeMcpConfig(existing, entry, SERVERS_KEY[client]);
   if (!merged.ok) return { ok: false, path, message: `${path}: ${merged.message}` };
   const wrote = merged.changed && !options.dryRun;
   if (wrote) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, merged.text); }

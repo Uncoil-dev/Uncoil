@@ -88,6 +88,8 @@ Detail panels for a record made of steps offer `Tree | Timeline | Graph` tabs (`
   work and gaps show waiting. Hover or focus shows name, latency, cost and tokens.
 - Timeline: a fixed name column with type icons, a time axis with gridlines, duration and cost written on
   every bar (beside it when the bar is short), and zoom in/out/fit.
+- Timeline: a Critical path toggle (on by default) underlines the steps that set the run's duration
+  and dims the rest (`criticalSteps` in `src/lib/trace-critical-path.ts`).
 - Graph: use the shared React Flow canvas (`tracing/trace-canvas.tsx`). Flow is the default,
   with All steps and Grouped alternatives. Flow uses the same `src/lib/trace-flow.ts` rules as the
   aggregate map: canonical step types, distinct type/name cards, caller tool branches, counted returns,

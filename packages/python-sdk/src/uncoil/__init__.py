@@ -598,6 +598,15 @@ class UncoilClient:
         where = f" -> {self.host}/dashboard/{quote(project, safe='')}/tracing/{quote(run_id, safe='')}" if project else f" (run {run_id})"
         print(f'Uncoil: run failed at step "{step_name}"{where}', file=sys.stderr)
 
+    def _announce_finished_run(self, run_id: str):
+        """Print the link to a finished run in an interactive terminal. Off in production, without a project id, and when UNCOIL_RUN_LINKS is 0, false, no or off."""
+        project = (self.project_id or os.environ.get("UNCOIL_PROJECT_ID") or "").strip()
+        if not self.failure_links or not project or not (sys.stderr and sys.stderr.isatty()):
+            return
+        if (os.environ.get("UNCOIL_RUN_LINKS") or "").strip().lower() in ("0", "false", "no", "off"):
+            return
+        print(f"Uncoil: run done -> {self.host}/dashboard/{quote(project, safe='')}/tracing/{quote(run_id, safe='')}", file=sys.stderr)
+
     def _sampled_out(self, span: Dict[str, Any]) -> bool:
         if self.sample_rate >= 1:
             return False
@@ -1226,6 +1235,8 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)
             else:
                 _mark_failed_step(error, name)
+        elif root:
+            _client(client)._announce_finished_run(current_run_id())
         try:
             _client(client).ingest(**payload)
         finally:

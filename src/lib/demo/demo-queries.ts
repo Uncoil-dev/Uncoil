@@ -5,6 +5,7 @@ import { flowGraph, flowPairId, type FlowStep } from "@/lib/trace-flow";
 import { validTraceSort } from "@/lib/trace-sort";
 import type { GroupFilters, GroupKind } from "@/lib/group-filters";
 import type { GroupRow, GroupStats } from "@/lib/tinybird-groups";
+import { agentRows, agentTableRange } from "@/lib/agent-table";
 import { dailyFailureDigest, dailyWindows } from "@/lib/daily-failures";
 import { demoGroupId, demoRuns, demoSteps, type DemoRun } from "./demo-project";
 
@@ -395,4 +396,10 @@ export function demoDailyFailures(nowMs = Date.now()) {
   const window = dailyWindows(nowMs);
   const groupsIn = (range: { fromMs: number; toMs: number }) => demoErrorGroups(demoRuns(nowMs).filter((run) => run.startMs >= range.fromMs && run.startMs <= range.toMs)).groups;
   return dailyFailureDigest(groupsIn(window.yesterday), groupsIn(window.before), { day: window.day, ...window.yesterday });
+}
+
+/** The demo project's agents over the last 7 days, worked out like the live table. */
+export function demoAgentTable(nowMs = Date.now()) {
+  const { fromMs, toMs } = agentTableRange(nowMs);
+  return agentRows(demoRuns(nowMs).filter((run) => run.startMs >= fromMs && run.startMs <= toMs));
 }

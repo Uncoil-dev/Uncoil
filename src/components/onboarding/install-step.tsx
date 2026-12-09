@@ -12,7 +12,7 @@ import { ConnectionCheck, type ProbeState } from "@/components/onboarding/connec
 import { FirstRunPanel } from "@/components/onboarding/first-run-panel";
 import { WaitingChecklist, WaitingLinks } from "@/components/onboarding/waiting-links";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
-import { clearOneTimeApiKey, getOneTimeApiKey, secondsSinceSignup } from "@/lib/onboarding-client-state";
+import { clearOneTimeApiKey, getOneTimeApiKey, oneTimeKeyMatches, secondsSinceSignup } from "@/lib/onboarding-client-state";
 import { getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
 import { firstTraceProperties, latestAgentRun } from "@/lib/onboarding-runs";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
@@ -88,6 +88,14 @@ export function InstallStep() {
     void updateProgress({ projectId: projectId as Id<"projects">, step: "waiting" });
   }, [projectId, onboardingState, realFirstRun, updateProgress]);
 
+  // A terminal sign-in (such as a coding agent running `login`) replaces the project key, so the key
+  // this page was handed no longer works. Forget it, so nothing offers to copy or test a dead key.
+  const keyReplaced = !oneTimeKeyMatches(apiKey, onboardingState?.apiKeyLast4);
+  const liveKey = keyReplaced ? "" : apiKey;
+  useEffect(() => {
+    if (keyReplaced) clearOneTimeApiKey();
+  }, [keyReplaced]);
+
   const projectName = onboardingState?.projectName ?? fallbackName;
   const keyDisplay =
     onboardingState?.apiKeyPrefix && onboardingState.apiKeyLast4
@@ -108,7 +116,7 @@ export function InstallStep() {
   const listening = (
     <>
       <FirstRunPanel projectName={projectName} projectId={projectId} keyDisplay={keyDisplay} elapsed={elapsed} run={realFirstRun} probeState={probeState} />
-      <ConnectionCheck apiKey={apiKey} projectReady={projectReady} elapsed={elapsed} probeState={probeState} onProbeState={setProbeState} />
+      <ConnectionCheck apiKey={liveKey} projectReady={projectReady} elapsed={elapsed} probeState={probeState} onProbeState={setProbeState} />
       {!projectId ? (
         <div className="border border-[#1F242C] bg-[#0E1115] p-4 font-sans text-[13px] leading-5 text-[#8B93A1]">
           Project context is no longer available in this browser session. Create a project again to listen for your first run.
@@ -123,7 +131,7 @@ export function InstallStep() {
     return <FirstRunPanel projectName={projectName} projectId={projectId} keyDisplay={keyDisplay} elapsed={elapsed} run={realFirstRun} probeState={probeState} />;
   }
   return projectId ? (
-    <QuickstartGuide projectId={projectId} apiKey={apiKey} aside={listening} />
+    <QuickstartGuide projectId={projectId} apiKey={liveKey} aside={listening} />
   ) : (
     <div className="max-w-xl space-y-4">{listening}</div>
   );

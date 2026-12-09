@@ -208,6 +208,14 @@ export function contentNotRecorded(metadata: string | object | null | undefined)
   return typeof parsed === "object" && parsed !== null && (parsed as { contentRecorded?: unknown }).contentRecorded === false;
 }
 
+/** True when ingest worked out the step's cost from public list prices (no cost sent, no project price for the model). */
+export function listPriced(metadata: string | object | null | undefined): boolean {
+  const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
+  return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "list";
+}
+
+export const LIST_PRICE_NOTE = "Worked out from public list prices. Save your own price under Settings, Model Definitions.";
+
 /** Error codes the SDKs keep when content capture is off: an HTTP status or a Node-style code such as ECONNRESET. */
 const SAFE_ERROR_CODE = /^(?:[1-5]\d\d|[A-Z][A-Z0-9_]{1,40})$/;
 
@@ -370,8 +378,9 @@ export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reaso
 }
 
 /** Accessible name for a trace row: its name (or short run id), whether it failed, and when it started. */
-export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string }) {
-  return `${row.traceName || row.runId.slice(0, 12)}, ${Number(row.errorCount) > 0 ? "failed" : "succeeded"}, ${formatTime(row.startedAt)}`;
+export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string; recovered?: number | boolean | string }) {
+  const status = runRecovered(row) ? "recovered" : Number(row.errorCount) > 0 ? "failed" : "succeeded";
+  return `${row.traceName || row.runId.slice(0, 12)}, ${status}, ${formatTime(row.startedAt)}`;
 }
 
 
@@ -476,4 +485,15 @@ export function traceJson<T extends JsonSpan>(runId: string, summary: unknown, s
     runId, summary: summary ?? null,
     spans: ordered.map((span) => ({ ...span, input: parsePayload(span.input), output: parsePayload(span.output), metadata: parsePayload(span.metadata) })),
   }, null, 2);
+}
+
+/** ClickHouse returns the trace row's recovered flag as 0/1; the demo data leaves it out. */
+export function runRecovered(row: { recovered?: number | boolean | string }) {
+  return Number(row.recovered) > 0 || row.recovered === true;
+}
+
+/** The error-rate tile counts failed runs only; runs that hit errors and finished through a retry are listed apart. */
+export function errorRateHint(stats: { errors: number; recovered?: number }) {
+  const failed = `${compactNumber(stats.errors)} failed`;
+  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} recovered` : failed;
 }

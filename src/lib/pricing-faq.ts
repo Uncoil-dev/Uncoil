@@ -1,4 +1,4 @@
-import { PLAN_RETENTION_DAYS } from "@/lib/retention";
+import { KEEP_DAYS, KEPT_RUN_LIMITS, PLAN_RETENTION_DAYS } from "@/lib/retention";
 import { plans } from "@/lib/pricing-plans";
 import { AI_CHECK_LEVEL_PRICES, AI_CHECK_PACKS } from "@/lib/ai-check-packs";
 import { FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH } from "@/lib/plan-limits";
@@ -11,7 +11,7 @@ const { free, pro, team } = PLAN_RETENTION_DAYS;
 /** Retention answer, with day counts taken from the plan limits. */
 export const retentionFaq: Entry = [
   "What happens to my traces after the history window?",
-  `Traces older than your plan's history (${free} days on Free, ${pro} on Pro, ${team} on Team) are removed. A project can choose a shorter window, but never a longer one than its plan allows. See /docs/plans-and-limits for details.`,
+  `Traces older than your plan's history (${free} days on Free, ${pro} on Pro, ${team} on Team) are removed. A project can choose a shorter window, but never a longer one than its plan allows. To hold on to a run you care about, such as a failure you are still fixing, open it and press Keep run: it stays ${KEEP_DAYS} days on every plan (up to ${KEPT_RUN_LIMITS.free} runs on Free, ${KEPT_RUN_LIMITS.pro.toLocaleString("en-US")} on Pro, ${KEPT_RUN_LIMITS.team.toLocaleString("en-US")} on Team). See /docs/plans-and-limits for details.`,
 ];
 
 /** Seat answer, with member counts taken from the plan data. */

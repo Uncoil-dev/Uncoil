@@ -6,8 +6,32 @@ const span = (spanId: string, spanType: string, createdAt: string, output: strin
 const answer = (text: string) => span("final", "llm_call", "2026-01-01T00:00:09Z", text);
 
 describe("findSaidDoneDidNothing", () => {
-  it("flags a completion claim in a run with no tool steps", () => {
-    expect(findSaidDoneDidNothing([answer("I've updated your address.")])).toEqual({ spanId: "final", claim: "I've updated" });
+  it("does not flag a run that never tried a tool", () => {
+    expect(findSaidDoneDidNothing([answer("I've written a poem for you.")])).toBeNull();
+    const wrapped = [span("a", "agent", "2026-01-01T00:00:00Z", "", { failed: true }), answer("I've written a poem for you.")];
+    expect(findSaidDoneDidNothing(wrapped)).toBeNull();
+  });
+
+  it("counts function and retrieval spans as work that clears the flag", () => {
+    expect(findSaidDoneDidNothing([span("t", "function", "2026-01-01T00:00:01Z", '{"ok":true}'), answer("I've updated it.")])).toBeNull();
+    expect(findSaidDoneDidNothing([span("r", "retrieval", "2026-01-01T00:00:01Z", '["doc"]'), answer("I've updated it.")])).toBeNull();
+  });
+
+  it("flags a failed unknown-type step with no other work", () => {
+    const spans = [span("m", "mcp_call", "2026-01-01T00:00:01Z", "", { failed: true }), answer("I've updated it.")];
+    expect(findSaidDoneDidNothing(spans)?.spanId).toBe("final");
+  });
+
+  it("reads the answer out of a JSON envelope", () => {
+    const failed = span("t1", "tool_call", "2026-01-01T00:00:01Z", "", { failed: true });
+    const envelope = span("final", "llm_call", "2026-01-01T00:00:09Z", JSON.stringify({ role: "assistant", content: "Done. I've updated the record." }));
+    expect(findSaidDoneDidNothing([failed, envelope])?.claim).toBe("I've updated");
+  });
+
+  it("orders the final answer by time, not by string", () => {
+    const failed = span("t1", "tool_call", "2026-01-01T00:00:01Z", "", { failed: true });
+    const spans = [failed, span("late", "llm_call", "2026-01-01T08:00:00Z", "Here is a summary."), span("early", "llm_call", "2026-01-01T09:00:00+02:00", "I've saved it.")];
+    expect(findSaidDoneDidNothing(spans)).toBeNull();
   });
 
   it("flags a claim when every tool step failed or came back empty", () => {
@@ -46,6 +70,9 @@ describe("findDoneClaim", () => {
     ["Booked successfully for Friday", "successfully"],
     ["The task is complete", "task is complete"],
     ["Done. Anything else?", "Done."],
+    ["I’ve deleted the file", "I've deleted"],
+    ["You are all set now", "all set"],
+    ["Everything is all set.", "all set"],
   ])("matches %s", (text, claim) => expect(findDoneClaim(text)).toBe(claim));
 
   it.each([
@@ -54,5 +81,7 @@ describe("findDoneClaim", () => {
     "I couldn't update your address.",
     "I was unable to send it, so I've not changed anything.",
     "I failed to save the file.",
+    "I couldn’t update your address.",
+    "Pick an all set of parameters.",
   ])("ignores future, offer or negative phrasing: %s", (text) => expect(findDoneClaim(text)).toBeNull());
 });

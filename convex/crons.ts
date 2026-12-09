@@ -9,8 +9,8 @@ crons.interval("check alert rules", { minutes: 5 }, internal.alertRules.checkAll
 // Warns once when spending passes the warning level of a budget, and once when it passes the limit.
 crons.interval("check cost budgets", { minutes: 15 }, internal.budgets.checkAll, {});
 
-// Weekly email of runs, failures and spend. Monday 08:00 UTC.
-crons.weekly("weekly summary", { dayOfWeek: "monday", hourUTC: 8, minuteUTC: 0 }, internal.weeklySummary.sendAll, {});
+// Weekly email of runs, failures and spend. Runs every hour and sends to projects whose chosen day and hour (UTC, default Monday 08:00) it is.
+crons.hourly("weekly summary", { minuteUTC: 0 }, internal.weeklySummary.sendAll, {});
 
 // Emails Free project owners once a month when they pass 80% of the monthly spans.
 crons.interval("usage notices", { hours: 6 }, internal.usageNotices.checkAll, {});

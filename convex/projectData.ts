@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import type { PaginationOptions, PaginationResult } from "convex/server";
 import type { Doc } from "./_generated/dataModel";
-import { internalMutation, query, type DatabaseReader } from "./_generated/server";
+import { internalMutation, mutation, query, type DatabaseReader } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { canAccessProject, canAdminProject } from "./projects";
 
@@ -158,5 +158,68 @@ export const purgeBatch = internalMutation({
       budget -= rows.length;
     }
     if (budget <= 0) await ctx.scheduler.runAfter(0, internal.projectData.purgeBatch, { projectId });
+  },
+});
+
+/** Tables with rows for one run, the index that starts with projectId and the run, and that run field. */
+const RUN_TABLES = [
+  ["agentRuns", "by_projectId_and_runId", "runId"],
+  ["keptRuns", "by_projectId_and_runId", "runId"],
+  ["alerts", "by_projectId_and_runId", "runId"],
+  ["comments", "by_projectId_runId", "runId"],
+  ["sharedTraces", "by_projectId_and_runId", "runId"],
+  ["runSpanCache", "by_projectId_and_runId", "runId"],
+  ["traceSummaries", "by_projectId_and_runId", "runId"],
+  ["scores", "by_projectId_and_traceId", "traceId"],
+  ["annotations", "by_projectId_and_traceId", "traceId"],
+  ["evaluationResults", "by_projectId_and_traceId", "traceId"],
+  ["evaluationFeedback", "by_projectId_and_traceId", "traceId"],
+  ["promptTraceLinks", "by_traceId", "traceId"],
+] as const;
+const ERASE_BATCH = 100;
+
+/**
+ * Deletes everything stored for a batch of runs and sessions after a deletion request for one end user or one
+ * session. Kept runs go too: a deletion request outranks keeping a run. The last batch passes `audit`, which writes
+ * one audit log entry with a hash of the user or session id, so the request can be shown done without storing the id.
+ */
+export const eraseRuns = mutation({
+  args: {
+    projectId: v.id("projects"),
+    runIds: v.array(v.string()),
+    sessionIds: v.array(v.string()),
+    audit: v.optional(v.object({ kind: v.union(v.literal("endUser"), v.literal("session")), subjectHash: v.string(), runs: v.number(), steps: v.number() })),
+  },
+  handler: async (ctx, { projectId, runIds, sessionIds, audit }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Not authenticated");
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
+    if (!canAdminProject(project, identity)) throw new Error("Admin access required");
+    if (runIds.length > ERASE_BATCH || sessionIds.length > ERASE_BATCH) throw new Error(`At most ${ERASE_BATCH} runs and sessions per call`);
+    let deleted = 0;
+    for (const runId of runIds) {
+      for (const [table, index, field] of RUN_TABLES) {
+        // Table, index and field come from the list above, which the table-specific builder types cannot express.
+        const rows = await (ctx.db.query(table) as unknown as {
+          withIndex(index: string, range: (q: { eq(field: string, value: string): { eq(field: string, value: string): unknown } }) => unknown): { take(n: number): Promise<{ _id: Doc<(typeof RUN_TABLES)[number][0]>["_id"] }[]> };
+        }).withIndex(index, (q) => q.eq("projectId", projectId).eq(field, runId)).take(500);
+        for (const row of rows) await ctx.db.delete(row._id);
+        deleted += rows.length;
+      }
+    }
+    for (const sessionId of sessionIds) {
+      const session = await ctx.db.query("sessions").withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId)).unique();
+      if (session) { await ctx.db.delete(session._id); deleted++; }
+    }
+    if (audit) {
+      await ctx.db.insert("auditLogs", {
+        projectId, actorId: identity.subject, actorEmail: identity.email, action: "data.erase", resource: audit.kind === "endUser" ? "end user" : "session",
+        summary: `Deleted ${audit.runs} runs and ${audit.steps} steps for one ${audit.kind === "endUser" ? "end user" : "session"} on request`,
+        metadata: { kind: audit.kind, subjectHash: audit.subjectHash, runs: String(audit.runs), steps: String(audit.steps) },
+        createdAt: Date.now(),
+      });
+    }
+    return { deleted };
   },
 });

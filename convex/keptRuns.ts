@@ -1,5 +1,5 @@
 import { mutation, query, type QueryCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { canAccessProject } from "./projects";
 import { projectPlanTier } from "../src/lib/past-due-grace";
@@ -43,7 +43,8 @@ export const keepRun = mutation({
     const alreadyKept = typeof run.keepUntil === "number" && run.keepUntil > now;
     const limit = keptRunLimit(projectPlanTier(project, now));
     if (!alreadyKept && limit !== null && (await countKeptRuns(ctx, projectId, now, limit)) >= limit) {
-      throw new Error(`Your plan keeps up to ${limit.toLocaleString("en-US")} runs at once. Let one go to keep this one.`);
+      // ConvexError so the message reaches the dashboard in production, where plain errors are hidden.
+      throw new ConvexError({ code: "kept_run_limit", message: `Your plan keeps up to ${limit.toLocaleString("en-US")} runs at once. Let one go to keep this one.` });
     }
     const keepUntil = now + KEEP_DAYS * DAY_MS;
     await ctx.db.patch(run._id, { keepUntil });

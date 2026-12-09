@@ -121,7 +121,10 @@ export function demoList(runs: DemoRun[], filters: TraceListFilters, options: { 
       inputPreview: run.input.slice(0, 280), outputPreview: run.output.slice(0, 280),
     };
     for (const id of options.extras ?? []) {
-      if ((NUMERIC_EXTRAS as readonly string[]).includes(id)) row[id] = Number(run[id as (typeof NUMERIC_EXTRAS)[number]]);
+      if ((NUMERIC_EXTRAS as readonly string[]).includes(id)) {
+        row[id] = Number(run[id as (typeof NUMERIC_EXTRAS)[number]]);
+        if (id === "slowestStepMs") row.slowestStepName = run.slowestStepName;
+      }
       else if (id === "firstErrorType") row[id] = run.firstErrorType;
       else if (id === "firstErrorMessage") row[id] = run.firstErrorMessage;
       else if (id === "tools") row[id] = run.tools.join(", ");

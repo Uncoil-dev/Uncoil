@@ -144,3 +144,14 @@ test("a new prompt can start with labels, but not production", async () => {
   expect((await versions(owner, projectId))[0]!.labels.sort()).toEqual(["latest", "staging"]);
   await expect(owner.mutation(api.prompts.create, { projectId, name: "b", type: "text", content: "x", labels: ["production"] })).rejects.toThrow("release gate");
 });
+
+test("annotators and viewers cannot change prompts; a member can", async () => {
+  const { t, projectId } = await setup();
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    const reader = t.withIdentity({ subject: orgRole, orgId: "org", orgRole });
+    await expect(reader.mutation(api.prompts.create, { projectId, name: "support", type: "text", content: "Hi" })).rejects.toThrow("Developer access required");
+  }
+  expect(await t.run((ctx) => ctx.db.query("prompts").collect())).toHaveLength(0);
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.prompts.create, { projectId, name: "support", type: "text", content: "Hi" });
+  expect(await t.run((ctx) => ctx.db.query("prompts").collect())).toHaveLength(1);
+});

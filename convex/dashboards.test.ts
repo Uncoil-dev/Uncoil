@@ -173,3 +173,14 @@ test("outsiders and anonymous callers cannot read or change dashboards", async (
   expect(row.name).toBe("Private");
   expect(row.widgets).toHaveLength(1);
 });
+
+test("annotators and viewers cannot change dashboards; a member can", async () => {
+  const { t, projectId } = await setup();
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    const reader = t.withIdentity({ subject: orgRole, orgId: "org", orgRole });
+    await expect(reader.mutation(api.dashboards.create, { projectId, name: "Latency" })).rejects.toThrow("Developer access required");
+  }
+  expect(await t.run((ctx) => ctx.db.query("dashboardConfigs").collect())).toHaveLength(0);
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.dashboards.create, { projectId, name: "Latency" });
+  expect(await t.run((ctx) => ctx.db.query("dashboardConfigs").collect())).toHaveLength(1);
+});

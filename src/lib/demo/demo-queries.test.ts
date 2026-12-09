@@ -91,7 +91,7 @@ test("demoStats totals runs and returns zeros when empty", () => {
   assert.ok(stats.p99DurationMs >= stats.p95DurationMs);
   assert.ok(stats.p99DurationMs <= Math.max(...runs.map((run) => run.durationMs)));
   assert.deepEqual(queries.demoStats([]), {
-    traces: 0, runningTraces: 0, errors: 0, p50DurationMs: 0, p95DurationMs: 0, p99DurationMs: 0, totalCostUsd: 0, inputTokens: 0, outputTokens: 0,
+    traces: 0, recovered: 0, runningTraces: 0, errors: 0, p50DurationMs: 0, p95DurationMs: 0, p99DurationMs: 0, totalCostUsd: 0, inputTokens: 0, outputTokens: 0,
   });
 });
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { LEAN_AGGREGATE, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql.ts";
+import { FAILED_RUN, LEAN_AGGREGATE, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql.ts";
 
 const HEAVY = ["input", "output", "metadata", "tags", "traceName", "modelId", "errorMessage"];
 
@@ -32,4 +32,9 @@ test("the page rows keep the same filters and quote every run id", () => {
 test("rows come back in the order the page query chose, and a missing row is skipped", () => {
   const rows = [{ runId: "b" }, { runId: "a" }];
   assert.deepEqual(inPageOrder(["a", "x", "b"], rows).map((r) => r.runId), ["a", "b"]);
+});
+
+test("the lean row carries the recovered flag that failed-run counts read", () => {
+  assert.match(LEAN_AGGREGATE, /AS recovered\b/);
+  assert.match(FAILED_RUN, /\brecovered\b/);
 });

@@ -197,7 +197,7 @@ function Card({ title, summary, legend, children, wide = false }: { title: strin
 
 /**
  * The bar chart above the trace list: traces per period on a continuous time axis (empty periods are gaps),
- * split into ok and with errors. Hover reads a period, click zooms the page to it.
+ * split into ok and failed. Hover reads a period, click zooms the page to it.
  */
 export function TracesOverTime({ histogram, range, onZoom }: { histogram?: Histogram; range?: { from: number; to: number }; onZoom: (from: number, to: number) => void }) {
   const points = useMemo(() => (histogram ? fillBuckets(histogram, range) : []), [histogram, range]);
@@ -207,15 +207,15 @@ export function TracesOverTime({ histogram, range, onZoom }: { histogram?: Histo
   return (
     <div className="px-4 pt-3">
       <div className="mb-1.5 flex items-center justify-between text-xs text-[#8B93A1]">
-        <span>Traces over time, ok and with errors stacked{!empty && histogram ? " · click a bar to zoom" : ""}</span>
-        <span className="flex items-center gap-3"><span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-[#F4D44D]" />ok</span><span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-[#FF6B6B]" />with errors</span></span>
+        <span>Traces over time, ok and failed stacked{!empty && histogram ? " · click a bar to zoom" : ""}</span>
+        <span className="flex items-center gap-3"><span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-[#F4D44D]" />ok</span><span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-[#FF6B6B]" />failed</span></span>
       </div>
       <div className="rounded-lg border border-[#1F242C] bg-[#0E1115] px-2" style={{ minHeight: 100 }}>
         {empty ? <p className="py-8 text-center text-xs text-[#4A5260]">No traces to chart</p> : histogram ? (
-          <SeriesChart kind="bars" stacked height={100} points={points} bucketSeconds={histogram.bucketSeconds} label="Traces over time, split into ok and with errors"
+          <SeriesChart kind="bars" stacked height={100} points={points} bucketSeconds={histogram.bucketSeconds} label="Traces over time, split into ok and failed"
             format={(v) => compactNumber(Math.round(v))} onZoom={onZoom}
             series={[{ key: "ok", color: YELLOW, values: traces.map((n, i) => n - errors[i]!) }, { key: "errors", color: RED, values: errors }]}
-            tooltip={(i) => [{ label: "Total", color: GRAY, value: String(traces[i]) }, { label: "ok", color: YELLOW, value: String(traces[i]! - errors[i]!) }, { label: "With errors", color: RED, value: String(errors[i]) }]} />
+            tooltip={(i) => [{ label: "Total", color: GRAY, value: String(traces[i]) }, { label: "ok", color: YELLOW, value: String(traces[i]! - errors[i]!) }, { label: "Failed", color: RED, value: String(errors[i]) }]} />
         ) : null}
       </div>
     </div>
@@ -258,13 +258,13 @@ function RangeCharts({ histogram, range, onZoom }: { histogram?: Histogram; rang
     <div className="space-y-3">
       <p className="text-[11px] text-[#6B7380]">Hover for values · click a point to zoom the page to that period</p>
       <div className="grid gap-3 lg:grid-cols-2">
-        <Card wide title="Traces" summary={`${compactNumber(totals.traces)} total · ${compactNumber(totals.errors)} with errors`} legend={[{ label: "ok", color: YELLOW }, { label: "with errors", color: RED }]}>
-          <SeriesChart {...common} kind="bars" stacked height={170} label="Traces over time, split into ok and with errors" format={(v) => compactNumber(Math.round(v))}
+        <Card wide title="Traces" summary={`${compactNumber(totals.traces)} total · ${compactNumber(totals.errors)} failed`} legend={[{ label: "ok", color: YELLOW }, { label: "failed", color: RED }]}>
+          <SeriesChart {...common} kind="bars" stacked height={170} label="Traces over time, split into ok and failed" format={(v) => compactNumber(Math.round(v))}
             series={[{ key: "ok", color: YELLOW, values: traces.map((n, i) => n - errors[i]!) }, { key: "errors", color: RED, values: errors }]}
-            tooltip={(i) => [{ label: "Total", color: GRAY, value: String(traces[i]) }, { label: "ok", color: YELLOW, value: String(traces[i]! - errors[i]!) }, { label: "With errors", color: RED, value: String(errors[i]) }]} />
+            tooltip={(i) => [{ label: "Total", color: GRAY, value: String(traces[i]) }, { label: "ok", color: YELLOW, value: String(traces[i]! - errors[i]!) }, { label: "Failed", color: RED, value: String(errors[i]) }]} />
         </Card>
         <Card title="Error rate" summary={totals.traces ? `${((totals.errors / totals.traces) * 100).toFixed(1)}% overall` : "—"}>
-          <SeriesChart {...common} kind="line" label="Share of traces with errors over time" format={(v) => `${v < 10 ? v.toFixed(1) : Math.round(v)}%`}
+          <SeriesChart {...common} kind="line" label="Share of traces that failed over time" format={(v) => `${v < 10 ? v.toFixed(1) : Math.round(v)}%`}
             series={[{ key: "rate", color: RED, values: rate }]}
             tooltip={(i) => [{ label: "Error rate", color: RED, value: rate[i] === null ? "—" : `${rate[i]!.toFixed(1)}%` }, { label: "Traces", color: GRAY, value: String(traces[i]) }]} />
         </Card>
@@ -288,7 +288,7 @@ function RangeCharts({ histogram, range, onZoom }: { histogram?: Histogram; rang
       {table ? (
         <div className="max-h-72 overflow-auto rounded-lg border border-[#1F242C]">
           <table className="w-full text-left text-xs">
-            <thead className="sticky top-0 bg-[#0E1115] text-[#8B93A1]"><tr>{["Period", "Traces", "With errors", "Error rate", "p50", "p95", "Cost", "Tokens"].map((head) => <th key={head} scope="col" className="px-3 py-1.5 font-medium">{head}</th>)}</tr></thead>
+            <thead className="sticky top-0 bg-[#0E1115] text-[#8B93A1]"><tr>{["Period", "Traces", "Failed", "Error rate", "p50", "p95", "Cost", "Tokens"].map((head) => <th key={head} scope="col" className="px-3 py-1.5 font-medium">{head}</th>)}</tr></thead>
             <tbody className="font-mono text-[#C9CED6]">
               {points.filter((point) => point.data).map((point) => {
                 const b = point.data!;

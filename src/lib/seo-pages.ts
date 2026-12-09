@@ -370,7 +370,7 @@ export const comparisons: readonly Comparison[] = [
       { name: "Pro", price: "From $60 a month", includes: "1.5 GB of Weave data a month, up to 10 seats, then $0.10 per MB" },
       { name: "Enterprise", price: "Custom", includes: "Custom seats and data retention, extra data at $0.20 per MB" },
     ],
-    theirEdge: ["The Free plan allows up to 5 seats; Uncoil's Free plan has 1 member", "Pro allows up to 10 seats; Uncoil Pro has 5 members"],
+    theirEdge: ["The Free plan allows up to 5 seats; Uncoil's Free plan has 2 members", "Pro allows up to 10 seats; Uncoil Pro has 3 members"],
     unitNote: "Weave counts megabytes of trace data; Uncoil counts spans. A span with long prompts and answers uses more of a Weave allowance than a short one, while on Uncoil every span counts the same. Estimate both from a day of your own traffic before you compare.",
     switching: [
       "Create an Uncoil project and copy its API key.",

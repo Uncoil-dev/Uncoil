@@ -27,6 +27,7 @@ process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 const { sqlString, IS_ERROR, ensureRunLabelsTable, failureImpact, RUN_LABELS_DDL, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, findSubjectRuns, deleteRunAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
   await import("./tinybird.ts");
 
+const { traceStats } = await import("./tinybird.ts");
 import { groupTraceTopics } from "./trace-topics.ts";
 
 type Call = { url: string; init: RequestInit };
@@ -367,4 +368,16 @@ test("the slowest-step column skips wrapper steps and names the step", async () 
   assert.match(sql, /argMaxIf\(.*, latencyMs, \(parentSpanId != ''/);
   assert.equal(rows[0]!.slowestStepMs, 3200);
   assert.equal(rows[0]!.slowestStepName, "search_docs");
+});
+
+test("traceStats never reads a per-run column whose name an outer total reuses, which ClickHouse rejects as a nested aggregate", async () => {
+  await traceStats("p1", {} as never);
+  const sql = String(calls[0].init.body);
+  const split = sql.indexOf("FROM (SELECT");
+  const aliases = (part: string) => new Set([...part.matchAll(/\bAS (\w+)/g)].map((match) => match[1]));
+  const outer = aliases(sql.slice(0, split));
+  // `sum(x) AS x` is fine on its own; it breaks once another outer expression reads `x` and gets the total instead.
+  const head = sql.slice(0, split);
+  const reused = [...aliases(sql.slice(split))].filter((name) => outer.has(name) && (head.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length > 2);
+  assert.deepEqual(reused, []);
 });

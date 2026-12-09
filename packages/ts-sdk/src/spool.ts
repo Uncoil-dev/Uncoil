@@ -57,6 +57,7 @@ export class Spool {
 
   /** Keep a span on disk until `done` is called for it. */
   write(spanId: string, json: string) {
+    if (this.broken) return; // nothing is kept on disk, so nothing is kept in memory either
     // Answered spans only take room until the next compact, so a busy app clears them before giving up on the disk copy.
     const size = Buffer.byteLength(json);
     if (this.bytes + size > MAX_SPOOL_FILE_BYTES) this.compact();

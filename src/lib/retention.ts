@@ -64,3 +64,14 @@ export function isWithinRetention(run: { createdAt?: string; startedAt: string; 
   const timestamp = Date.parse(run.createdAt ?? run.startedAt);
   return !Number.isFinite(timestamp) || timestamp >= now - days * DAY_MS;
 }
+
+/** Short label for a run's keep state: "Keep run" when it is not kept, else the day it is kept until. */
+export function keepLabel(run: { keepUntil?: number } | null | undefined, now: number): string {
+  if (!run || !isKept(run, now)) return "Keep run";
+  return `Kept to ${new Date(run.keepUntil as number).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`;
+}
+
+/** Pricing and billing line for a plan's kept runs. */
+export function keptRunsLine(tier: string): string {
+  return `Keep up to ${keptRunLimit(tier).toLocaleString("en-US")} runs for ${KEEP_DAYS} days`;
+}

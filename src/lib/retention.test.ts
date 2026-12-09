@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { plans } from "./pricing-plans.ts";
-import { effectiveRetentionDays, groupProjectsByRetention, isWithinRetention, keptRunLimit, planRetentionDays } from "./retention.ts";
+import { effectiveRetentionDays, groupProjectsByRetention, isWithinRetention, keepLabel, keptRunLimit, keptRunsLine, planRetentionDays } from "./retention.ts";
 
 test("retention days match the pricing page", () => {
   for (const plan of plans) {
@@ -57,4 +57,13 @@ test("a kept run stays visible past the window until its keep date passes", () =
   assert.equal(isWithinRetention({ ...old, keepUntil: now }, 7, now), false);
   assert.equal(keptRunLimit(undefined), 200);
   assert.equal(keptRunLimit("enterprise"), 10_000);
+});
+
+test("the keep button and plan lines say what is kept and until when", () => {
+  const now = Date.parse("2026-12-09T12:00:00.000Z");
+  assert.equal(keepLabel(null, now), "Keep run");
+  assert.equal(keepLabel({ keepUntil: now - 1 }, now), "Keep run");
+  assert.equal(keepLabel({ keepUntil: Date.parse("2027-03-09T12:00:00Z") }, now), "Kept to Mar 9");
+  assert.equal(keptRunsLine("pro"), "Keep up to 2,000 runs for 90 days");
+  assert.equal(keptRunsLine("enterprise"), "Keep up to 10,000 runs for 90 days");
 });

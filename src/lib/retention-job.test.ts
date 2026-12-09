@@ -9,12 +9,13 @@ const root = new URL("../", import.meta.url).pathname;
 const stubs: Record<string, string> = {
   "convex/_generated/api": `
     export const api = {
-      retention: { listProjectsForRetention: "retention.list", purgeProjectData: "retention.purge" },
+      retention: { listProjectsForRetention: "retention.list", listKeptRunIds: "retention.kept", purgeProjectData: "retention.purge" },
     };`,
   "@/lib/convex": `
     export const getConvexClient = () => ({
       query: async (name, args) => {
         globalThis.__calls.push(["query", name, args]);
+        if (name === "retention.kept") return globalThis.__kept[args.projectId] ?? [];
         return globalThis.__pages[args.cursor ?? "start"];
       },
       mutation: async (name, args) => {
@@ -23,7 +24,7 @@ const stubs: Record<string, string> = {
       },
     });`,
   "@/lib/tinybird": `
-    export const purgeExpiredAnalytics = async (ids, days) => { globalThis.__calls.push(["analytics", ids, days]); };`,
+    export const purgeExpiredAnalytics = async (ids, days, kept) => { globalThis.__calls.push(["analytics", ids, days, ...(kept ? [kept] : [])]); };`,
 };
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};
@@ -36,11 +37,12 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-type Project = { projectId: string; planTier?: string; retentionDays?: number };
+type Project = { projectId: string; planTier?: string; retentionDays?: number; hasKeptRuns?: boolean };
 type Page = { projects: Project[]; continueCursor: string | null };
 const g = globalThis as unknown as {
   __calls: unknown[][];
   __pages: Record<string, Page>;
+  __kept: Record<string, string[]>;
   __purge: (args: { projectId: string; olderThan: number }) => { deleted: number; hasMore: boolean };
 };
 const { runRetention } = await import("./retention-job.ts");
@@ -51,6 +53,7 @@ const NOW = Date.UTC(2026, 0, 31);
 beforeEach(() => {
   g.__calls = [];
   g.__pages = { start: { projects: [], continueCursor: null } };
+  g.__kept = {};
   g.__purge = () => ({ deleted: 0, hasMore: false });
 });
 
@@ -106,4 +109,23 @@ test("does nothing when there are no projects", async () => {
   const result = await runRetention("secret", NOW);
   assert.equal(callsOf("analytics").length + callsOf("mutation").length, 0);
   assert.deepEqual(result, { projects: 0, analyticsGroups: 0, deleted: 0, hasMore: false });
+});
+
+test("a project that keeps runs gets its own analytics delete that spares those runs", async () => {
+  g.__pages = {
+    start: {
+      projects: [
+        { projectId: "a", planTier: "free" },
+        { projectId: "b", planTier: "free", hasKeptRuns: true },
+        { projectId: "e", planTier: "enterprise", hasKeptRuns: true },
+      ],
+      continueCursor: null,
+    },
+  };
+  g.__kept = { b: ["run-1", "run-2"] };
+  const result = await runRetention("secret", NOW);
+
+  assert.deepEqual(callsOf("analytics").map((c) => c.slice(1)), [[["a"], 7], [["b"], 7, ["run-1", "run-2"]]]);
+  assert.deepEqual(callsOf("query").filter((c) => c[1] === "retention.kept").map((c) => c[2]), [{ jobSecret: "secret", projectId: "b" }]);
+  assert.equal(result.analyticsGroups, 1);
 });

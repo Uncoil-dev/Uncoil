@@ -162,6 +162,13 @@ test("purgeExpiredAnalytics validates input and builds an IN list", async () => 
   await assert.rejects(purgeExpiredAnalytics(["a"], 7), /Could not purge spans: 502/);
 });
 
+test("purgeExpiredAnalytics leaves kept runs' steps and scores in place", async () => {
+  await purgeExpiredAnalytics(["a"], 7, ["run-1", "run'2"]);
+  assert.match(String(calls[0].init.body), /ALTER TABLE spans DELETE WHERE projectId IN \('a'\) AND createdAt < now\(\) - INTERVAL 7 DAY AND runId NOT IN \('run-1','run''2'\)$/);
+  assert.match(String(calls[1].init.body), /ALTER TABLE evaluation_scores DELETE .* AND traceId NOT IN \('run-1','run''2'\)$/);
+  assert.match(String(calls[0].url), /max_query_size=4194304/);
+});
+
 test("a topic filter limits the list to that topic's runs and an unknown topic matches none", async () => {
   const row = (runId: string, firstInput: string) => ({ runId, firstInput, errorCount: 0, timeoutCount: 0, matched: 6 });
   reply = () => Response.json({ data: [

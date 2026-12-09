@@ -242,7 +242,7 @@ test("listProjectsForRetention requires the secret and pages through all project
 test("projects without a plan tier are listed as free", async () => {
   const { t } = await setup();
   const page = await t.query(api.retention.listProjectsForRetention, { jobSecret: SECRET });
-  expect(page.projects).toEqual([{ projectId: expect.any(String), planTier: "free", retentionDays: undefined }]);
+  expect(page.projects).toEqual([{ projectId: expect.any(String), planTier: "free", retentionDays: undefined, hasKeptRuns: false }]);
   expect(page.continueCursor).toBeNull();
 });
 
@@ -269,4 +269,18 @@ test("kept runs survive the purge until their keep date, and do not block older 
   const runs = await t.run((ctx) => ctx.db.query("agentRuns").collect());
   expect(runs).toHaveLength(500);
   expect(runs.every((run) => run.runId.startsWith("kept"))).toBe(true);
+});
+
+test("the job learns which projects keep runs and gets exactly their kept run ids", async () => {
+  const { t, projectId } = await setup();
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("agentRuns", { runId: "kept", status: "failed", spanCount: 1, totalCostUsd: 0, projectId, startedAt: iso(CUTOFF), keepUntil: now + 60_000 });
+    await ctx.db.insert("agentRuns", { runId: "lapsed", status: "failed", spanCount: 1, totalCostUsd: 0, projectId, startedAt: iso(CUTOFF), keepUntil: now - 1 });
+    await ctx.db.insert("agentRuns", { runId: "plain", status: "failed", spanCount: 1, totalCostUsd: 0, projectId, startedAt: iso(CUTOFF) });
+  });
+  const page = await t.query(api.retention.listProjectsForRetention, { jobSecret: SECRET });
+  expect(page.projects[0]).toMatchObject({ projectId, hasKeptRuns: true });
+  expect(await t.query(api.retention.listKeptRunIds, { jobSecret: SECRET, projectId })).toEqual(["kept"]);
+  await expect(t.query(api.retention.listKeptRunIds, { jobSecret: "wrong", projectId })).rejects.toThrow("unauthorized");
 });

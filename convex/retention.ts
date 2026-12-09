@@ -3,6 +3,9 @@ import { v } from "convex/values";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { canAdminProject } from "./projects";
 
+/** Above every plan's kept-run cap (see src/lib/retention.ts), so the list is never cut short. */
+const KEPT_RUN_ID_CEILING = 10_001;
+
 /** Purges cached Convex records older than the requested cutoff.
  * Tinybird retention should be configured separately at the datasource level;
  * this mutation keeps the dashboard's durable summaries aligned with it.
@@ -22,10 +25,26 @@ export const listProjectsForRetention = query({
   handler: async (ctx, { jobSecret, cursor }) => {
     if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
     const page = await ctx.db.query("projects").paginate({ numItems: 200, cursor: cursor ?? null });
-    return {
-      projects: page.page.map((project) => ({ projectId: project._id, planTier: projectPlanTier(project, Date.now()), retentionDays: project.retentionDays })),
-      continueCursor: page.isDone ? null : page.continueCursor,
-    };
+    const now = Date.now();
+    const projects = [];
+    for (const project of page.page) {
+      const kept = await ctx.db.query("agentRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", project._id).gt("keepUntil", now)).first();
+      projects.push({ projectId: project._id, planTier: projectPlanTier(project, now), retentionDays: project.retentionDays, hasKeptRuns: kept !== null });
+    }
+    return { projects, continueCursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+/** Run ids a project keeps right now, so the analytics purge can leave their steps and scores alone. */
+export const listKeptRunIds = query({
+  args: { jobSecret: v.string(), projectId: v.id("projects") },
+  handler: async (ctx, { jobSecret, projectId }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const kept = await ctx.db
+      .query("agentRuns")
+      .withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", projectId).gt("keepUntil", Date.now()))
+      .take(KEPT_RUN_ID_CEILING);
+    return kept.map((run) => run.runId);
   },
 });
 

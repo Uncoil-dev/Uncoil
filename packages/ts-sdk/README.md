@@ -161,6 +161,9 @@ If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of 
   same address. Guarded runs check before they start and every 2 seconds (`refreshMs`); a halt stays on until
   it is cleared, so stopped agents do not restart on their own. If the switch cannot be reached for 10 seconds
   (`maxStaleMs`), or at the start of a run, the run stops. Trouble sending traces never stops a run.
+  From a terminal: `npx @uncoil.dev/sdk kill --agent planner --reason "runaway"` turns it on (or `--run <id>`,
+  `--project`), and `npx @uncoil.dev/sdk resume --agent planner` clears it. Turning it on is part of Pro and
+  Team; clearing works on every plan.
 
 - **Project cost cap (Pro and Team):** `npx @uncoil.dev/sdk guard set-cap 5` sets a cost cap per run for the
   whole project (`guard set-cap off` removes it; over HTTP it is `PUT /api/guard/cap` with `{ "maxCostUsd": 5 }`).

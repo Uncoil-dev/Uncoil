@@ -19,7 +19,7 @@ const pct = (value: number) => `${Math.round(value * 100)}%`;
 const trendLabel = (trend: number | null) => (trend === null ? "new" : `${trend >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(trend * 100))}%`);
 
 export function FailuresExplorer({ projectId }: { projectId: string }) {
-  const [range, setRange] = useState(() => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("range")) ?? "24h");
+  const [range, setRange] = useState<string | null>(null);
   const [custom, setCustom] = useState<{ from: number; to: number } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [body, setBody] = useState<Body | null>(null);
@@ -30,8 +30,15 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
   const [reload, setReload] = useState(0);
   const last = useRef("");
   const busy = useRef(false);
+  const latest = useRef(0);
 
+  // The range is read from the URL after the first render, so server and client render the same markup.
   useEffect(() => {
+    const timer = setTimeout(() => setRange(new URLSearchParams(window.location.search).get("range") ?? "24h"), 0);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (!range) return;
     const params = new URLSearchParams(window.location.search);
     params.set("range", range);
     window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
@@ -42,13 +49,16 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
   }, []);
 
   const load = useCallback(async (quiet: boolean, signal?: AbortSignal) => {
-    if (quiet && busy.current) return false;
+    if (!range || (quiet && busy.current)) return false;
     busy.current = true;
+    // Only the newest request may change the page: a slow answer for an older range is dropped.
+    const id = ++latest.current;
     const to = custom?.to ?? Date.now();
     const from = custom?.from ?? to - (RANGES.find((item) => item.id === range)?.ms ?? 86_400_000);
     try {
       const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/failures?from=${from}&to=${to}`, { cache: "no-store", signal });
       const next = (await response.json()) as Body;
+      if (id !== latest.current) return false;
       if (!response.ok) throw new Error(next.error ?? `Request failed (${response.status})`);
       const text = JSON.stringify(next);
       const changed = text !== last.current;
@@ -56,10 +66,10 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
       setError(null);
       return changed;
     } catch (reason) {
-      if (!signal?.aborted) setError(reason instanceof Error ? reason.message : "Failure types are temporarily unavailable.");
+      if (!signal?.aborted && id === latest.current) setError(reason instanceof Error ? reason.message : "Failure types are temporarily unavailable.");
       return false;
     } finally {
-      if (!signal?.aborted) busy.current = false;
+      if (!signal?.aborted && id === latest.current) busy.current = false;
     }
   }, [projectId, range, custom]);
 
@@ -91,7 +101,7 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
       <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2">
         <PageTitle>Failures</PageTitle>
         <span className="flex-1" />
-        <TimeRangePicker range={range} from={custom?.from} to={custom?.to} now={now}
+        <TimeRangePicker range={range ?? "24h"} from={custom?.from} to={custom?.to} now={now}
           onPreset={(id) => { setNow(Date.now()); setCustom(null); setRange(id); }}
           onCustom={(from, to) => setCustom({ from, to: Math.min(to, Date.now()) })} onReset={() => setCustom(null)} />
         <button type="button" disabled={Boolean(custom)} aria-pressed={!paused && !custom} title={custom ? "A fixed time window does not update live" : paused ? "Resume live updates" : "Pause live updates"}

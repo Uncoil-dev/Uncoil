@@ -132,12 +132,14 @@ def _object(value: Any) -> Row:
     return parsed if isinstance(parsed, dict) else {}
 
 
-SESSION_KEYS = ("Session-Id", "session_id")
+# Property names that hold a session id. Helicone stores its Helicone-Session-Id header under its own name.
+SESSION_KEYS = ("Helicone-Session-Id", "Session-Id", "session_id")
 
 
 def map_gateway_row(row: Row) -> Optional[Dict[str, Any]]:
     """Turns one gateway export row into an Uncoil span, or None when it has no request id. Custom properties become metadata; the session and user properties become sessionId and endUserId. Ids match the TypeScript CLI, so importing a file with either CLI does not duplicate runs."""
-    request_id = _text(_pick(row, "request_id", "id"))
+    # Helicone's CSV export has no request id column, so its response id stands in.
+    request_id = _text(_pick(row, "request_id", "id", "response_id"))
     if not request_id:
         return None
     properties = _object(_pick(row, "properties", "custom_properties", "request_properties"))

@@ -7,6 +7,7 @@ import { appHref } from "@/lib/app-links";
 import { pricingCheckoutHref, type BillingInterval } from "@/lib/billing-links";
 import { formatPrice, monthlyPrice, plans, projectsLabel, type Plan } from "@/lib/pricing-plans";
 import { getCopy } from "@/lib/i18n";
+import { PROGRAMS } from "@/components/marketing/startups/startups-data";
 import { spritePaths } from "@/components/marketing/home/kit";
 import { DarkField } from "@/components/marketing/home/rounds/dark-field";
 import { BODY, LABEL, primary, secondary } from "@/components/marketing/home/ui";
@@ -145,6 +146,25 @@ function RowNames() {
   );
 }
 
+/** Ways to pay less, from the startups programs plus self-hosting, as one ruled row of links. */
+function PayLess() {
+  const deals = [
+    ...PROGRAMS.map((p) => ({ name: p.name, deal: p.deal, href: "/startups" })),
+    { name: "Self-host", deal: "Free, MIT licence", href: "/docs/self-hosting" },
+  ];
+  return (
+    <nav aria-label="Ways to pay less" className="mt-6 grid border-t border-[#eceae3]/20 pt-5 sm:grid-cols-2 lg:grid-cols-[150px_repeat(4,minmax(0,1fr))]">
+      <p className={`py-2 text-[#eceae3]/55 sm:col-span-2 lg:col-span-1 ${LABEL}`}>Pay less</p>
+      {deals.map((d) => (
+        <Link key={d.name} href={d.href} className={`group flex flex-col gap-1 py-2 pr-4 ${ring}`}>
+          <span className={`text-[#eceae3]/55 ${LABEL}`}>{d.name}</span>
+          <span className="text-[15px] text-[#eceae3] underline-offset-4 group-hover:underline">{d.deal} <span aria-hidden="true">&rarr;</span></span>
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
 /**
  * The top of the pricing page: the headline and billing switch over one wide grid, with the row
  * names down the left and every plan lined up row by row, so a visitor compares spans, history,
@@ -164,7 +184,7 @@ export function PricingHero({ interval, onInterval, t, founding }: HeroProps) {
             </h1>
           </div>
           <div className="grid gap-4 lg:justify-items-end">
-            <p className={`max-w-sm text-[#eceae3]/70 lg:text-right ${BODY}`}>One price a month per project. Never a bill for going over.</p>
+            <p className={`max-w-sm text-[#eceae3]/70 lg:text-right ${BODY}`}>One price a month per project. Never a bill for going over. Only spans count: scores and evals are free.</p>
             <Toggle interval={interval} onInterval={onInterval} t={t} />
           </div>
         </div>
@@ -183,6 +203,7 @@ export function PricingHero({ interval, onInterval, t, founding }: HeroProps) {
             </span>
           )}
         </div>
+        <PayLess />
       </div>
     </section>
   );

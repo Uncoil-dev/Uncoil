@@ -84,7 +84,7 @@ export function PricingVersus() {
         <div className="grid gap-10 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-16">
           <div className="grid content-start gap-8">
             <h2 id="vs-title" className={H2}>The same traffic, elsewhere.</h2>
-            <p className={`max-w-md opacity-75 ${BODY}`}>Flat price on Uncoil. No per-seat charge, no bill for going over.</p>
+            <p className={`max-w-md opacity-75 ${BODY}`}>Flat price on Uncoil, with members included. No bill for going over.</p>
             <SizePicker at={at} onPick={setAt} />
           </div>
           <div ref={ref}>

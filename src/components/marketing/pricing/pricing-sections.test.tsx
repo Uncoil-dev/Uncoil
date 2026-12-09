@@ -71,6 +71,7 @@ describe("pricing page server sections", () => {
     const html = renderToStaticMarkup(createElement(PricingQuestions, { t, founding: false }));
     expect(html).toContain("Where is my data kept?");
     expect(html).toContain("runs in the US");
+    for (const q of ["What counts toward my monthly spans?", "How do I keep my bill down?", "How does Uncoil compare to Langfuse or LangSmith?"]) expect(asked).toContain(q);
   });
 
   it("keeps the demo's sign-up buttons for visitors on the demo itself", () => {
@@ -94,6 +95,9 @@ describe("pricing page server sections", () => {
     expect(html).toContain('href="/contact"');
     expect(html).toContain("Founding members");
     expect(html).not.toContain("SSO");
+    expect(html).toContain('aria-label="Ways to pay less"');
+    expect(html).toContain('href="/startups"');
+    expect(html).toContain('href="/docs/self-hosting"');
     expect(renderToStaticMarkup(createElement(PricingHero, { interval: "monthly", onInterval: () => {}, t, founding: false }))).not.toContain("Founding members");
   });
 });

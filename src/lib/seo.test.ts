@@ -111,9 +111,8 @@ test("how-we-work statements each link to a page that exists", async () => {
 
 test("security page has the anchors how-we-work links to", async () => {
   const { readFileSync } = await import("node:fs");
-  const page = readFileSync("src/app/(frontend)/security/page.tsx", "utf8");
-  assert.match(page, /id="data"/);
-  assert.match(page, /id="deletion"/);
+  assert.match(readFileSync("src/components/marketing/security/data-path.tsx", "utf8"), /id="data"/);
+  assert.match(readFileSync("src/components/marketing/security/your-data.tsx", "utf8"), /id="deletion"/);
 });
 
 test("footer and pricing page link to how-we-work", async () => {

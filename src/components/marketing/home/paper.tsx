@@ -179,6 +179,26 @@ const SETS = {
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
   ],
+  // The security page: each light sheet and its dark closing get their own set.
+  controls: [
+    { kind: "frames", top: "4%", left: "-3%", w: 220 },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "56%", w: 240, strong: true },
+    { kind: "notch", top: "8%", left: "88%", w: 180 },
+  ],
+  ledger: [
+    { kind: "bracket", top: "30%", left: "1%", w: 48, strong: true },
+    { kind: "crop", top: "6%", left: "84%", w: 160, strong: true },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "20%", w: 420 },
+  ],
+  yours: [
+    { kind: "spans", top: "3%", left: "4%", w: 160, strong: true },
+    { kind: "arcs", top: "62%", left: "88%", w: 240, flip: true },
+  ],
+  vaultClose: [
+    { kind: "frames", top: "6%", left: "86%", w: 220 },
+    { kind: "ruler", top: "90%", left: "6%", w: 220, strong: true },
+    { kind: "band", top: "70%", left: "60%", w: 280 },
+  ],
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";

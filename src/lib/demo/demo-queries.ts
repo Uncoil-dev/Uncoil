@@ -239,8 +239,17 @@ export function demoPaths(runs: DemoRun[]) {
   return { totalPaths: groups.size, totalRuns: counted, paths };
 }
 
-/** The prompts a demo run's model steps were given, with their step, by the same rules the run was built with. */
+/** The prompts a demo run's model steps were given (cached per run, since a run never changes), with their step, by the same rules the run was built with. */
+const promptCache = new Map<string, Array<{ id: string; step: string; preview: string }>>();
 function demoRunPrompts(run: DemoRun) {
+  const cached = promptCache.get(run.runId);
+  if (cached) return cached;
+  if (promptCache.size > 50_000) promptCache.clear();
+  const prompts = runPrompts(run);
+  promptCache.set(run.runId, prompts);
+  return prompts;
+}
+function runPrompts(run: DemoRun) {
   const steps = demoSteps(run).filter((span) => span.parentSpanId);
   return steps.flatMap((span, index) => {
     if (span.spanType !== "llm") return [];

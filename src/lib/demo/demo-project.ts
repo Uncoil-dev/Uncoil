@@ -191,8 +191,9 @@ type RunPlan = {
   user: string; session: string; tier: string; region: string; channel: string; ageDays: number; promptVersion: number;
 };
 
-// The support prompt's history: v18 shipped with v1.14.0, and v19 went to production 12 hours ago on its own, without
-// a release. v19 asks for shorter answers, so its final replies are shorter, faster and cheaper.
+// The shared answer prompt's history (every demo agent answers with it): v18 shipped with v1.14.0, and v19 went to
+// production 12 hours ago on its own, without a release. v19 asks for shorter answers, so final replies are shorter,
+// faster and cheaper.
 export const DEMO_CLASSIFY_PROMPT = "Classify the customer's request. Reply with one intent label.";
 export const DEMO_FALLBACK_PROMPT = "The previous step failed. Apologise and hand over to a human.";
 const SUPPORT_PROMPTS: Record<number, string> = {

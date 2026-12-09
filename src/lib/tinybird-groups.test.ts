@@ -121,3 +121,27 @@ test("groupDetail returns null row and cleaned siblings", async () => {
   assert.deepEqual(result.siblings[0], { id: "x", runs: 2, failedRuns: 1, totalCostUsd: 0.5, lastSeenAt: "t" });
   assert.deepEqual(result.siblings[1], { id: "", runs: 0, failedRuns: 0, totalCostUsd: 0, lastSeenAt: "" });
 });
+
+test("listGroups reports runs without a user id beside the users", async () => {
+  g.__respond = (sql) => (sql.includes("untaggedRuns") ? [{ untaggedRuns: "6", untaggedFailed: "1", untaggedCost: "2.5" }] : []);
+  const result = await listGroups("p", "user", filters({ environment: "prod" }));
+  const untaggedSql = g.__sql.find((s) => s.includes("untaggedRuns"))!;
+  assert.match(untaggedSql, /endUserId = ''/);
+  assert.match(untaggedSql, /environment = 'prod'/);
+  assert.deepEqual(result.untagged, { runs: 6, failedRuns: 1, totalCostUsd: 2.5 });
+
+  g.__respond = () => [{ untaggedRuns: 0 }];
+  assert.equal((await listGroups("p", "user", base)).untagged, null);
+});
+
+test("untagged runs are only looked up for an unfiltered user list", async () => {
+  g.__sql = [];
+  const session = await listGroups("p", "session", base);
+  assert.equal(g.__sql.length, 3);
+  assert.equal(session.untagged, null);
+  for (const over of [{ query: "abc" }, { status: "error" }, { status: "healthy" }]) {
+    g.__sql = [];
+    assert.equal((await listGroups("p", "user", filters(over))).untagged, null);
+    assert.equal(g.__sql.length, 3);
+  }
+});

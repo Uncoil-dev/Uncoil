@@ -1,12 +1,14 @@
+import { previewText } from "@/components/dashboard/tracing/format";
+import { findUnhappySignals } from "@/lib/unhappy-user";
 import { groupReleases } from "@/lib/error-group-release";
-import { FACET_KEYS, PATH_LIMIT, PATH_MAX_STEPS, TOPIC_TRACE_LIMIT, type AgentPath, activityTimeZone, type ActivityDay, type ErrorGroup, type FacetCounts, type FacetKey, type HistogramBucket, type TraceListFilters, type TraceStats } from "@/lib/tinybird";
+import { FACET_KEYS, PATH_LIMIT, PATH_MAX_STEPS, TOPIC_TRACE_LIMIT, VERSION_AGENT_LIMIT, VERSION_LIMIT, VERSION_MIN_SHARE, type AgentPath, type AgentVersions, activityTimeZone, type ActivityDay, type ErrorGroup, type FacetCounts, type FacetKey, type HistogramBucket, type TraceListFilters, type TraceStats } from "@/lib/tinybird";
 import { groupTraceTopics, mergeTopicsByName } from "@/lib/trace-topics";
 import { flowGraph, flowPairId, type FlowStep } from "@/lib/trace-flow";
 import { stepKind } from "@/components/dashboard/tracing/format";
 import { validTraceSort } from "@/lib/trace-sort";
 import type { GroupFilters, GroupKind } from "@/lib/group-filters";
 import type { GroupRow, GroupStats } from "@/lib/tinybird-groups";
-import { demoGroupId, demoRuns, demoSteps, type DemoRun } from "./demo-project";
+import { DEMO_CLASSIFY_PROMPT, DEMO_FALLBACK_PROMPT, demoGroupId, demoPromptVersion, demoRuns, demoSteps, demoSupportPrompt, type DemoRun } from "./demo-project";
 
 /** In-memory twins of the analytics queries behind the Tracing page, run over the demo project's runs. */
 
@@ -39,7 +41,8 @@ function flowSteps(run: DemoRun): FlowStep[] {
 /** Runs matching every filter. `ownFacet` leaves one facet out, which is how facet counts are worked out. */
 export function demoFilter(filters: TraceListFilters, ownFacet?: FacetKey, nowMs = Date.now()): DemoRun[] {
   const query = filters.query?.toLowerCase();
-  let runs = demoRuns(nowMs).filter((run) => run.startMs >= filters.fromMs && run.startMs <= filters.toMs);
+  const inRange = demoRuns(nowMs).filter((run) => run.startMs >= filters.fromMs && run.startMs <= filters.toMs);
+  let runs = inRange;
   for (const key of FACET_KEYS) {
     const wanted = filters.facets?.[key];
     if (key !== ownFacet && wanted?.length) runs = runs.filter((run) => facetValues(run, key).some((value) => wanted.includes(value)));
@@ -54,6 +57,10 @@ export function demoFilter(filters: TraceListFilters, ownFacet?: FacetKey, nowMs
     runs = runs.slice(-4000).filter((run) => flowGraph(flowSteps(run), false).edges.some((edge) => flowPairId(edge.source, edge.target) === wanted));
   }
   if (filters.path) runs = runs.filter((run) => demoRunPath(run).id === filters.path);
+  if (filters.version) {
+    const { runVersion } = demoVersionRuns(inRange);
+    runs = runs.filter((run) => runVersion.get(run.runId)?.id === filters.version);
+  }
   if (filters.status === "error") runs = runs.filter((run) => run.errorCount > 0);
   if (filters.status === "healthy") runs = runs.filter((run) => run.errorCount === 0);
   if (filters.minLatencyMs !== undefined) runs = runs.filter((run) => run.durationMs >= filters.minLatencyMs!);
@@ -234,6 +241,90 @@ export function demoPaths(runs: DemoRun[]) {
   return { totalPaths: groups.size, totalRuns: counted, paths };
 }
 
+/** The prompts a demo run's model steps were given (cached per run, since a run never changes), with their step, by the same rules the run was built with. */
+const promptCache = new Map<string, Array<{ id: string; step: string; preview: string }>>();
+function demoRunPrompts(run: DemoRun) {
+  const cached = promptCache.get(run.runId);
+  if (cached) return cached;
+  if (promptCache.size > 50_000) promptCache.clear();
+  const prompts = runPrompts(run);
+  promptCache.set(run.runId, prompts);
+  return prompts;
+}
+function runPrompts(run: DemoRun) {
+  const steps = demoSteps(run).filter((span) => span.parentSpanId);
+  return steps.flatMap((span, index) => {
+    if (span.spanType !== "llm") return [];
+    const text = index === 0 && span.modelId === "gpt-4.1-mini" ? DEMO_CLASSIFY_PROMPT
+      : steps.slice(0, index).some((earlier) => earlier.errorType) ? DEMO_FALLBACK_PROMPT : demoSupportPrompt(demoPromptVersion(run));
+    return [{ id: demoGroupId(run.traceName, "prompt", text), step: span.modelId, preview: text.slice(0, 240) }];
+  });
+}
+
+/**
+ * Each agent's version starts and every run's version, like `versionRunsSql`: worked out from the runs in the time
+ * range (before other filters), with the same rule for which new prompts count as a change.
+ */
+function demoVersionRuns(rangeRuns: DemoRun[]) {
+  type Seen = { agent: string; id: string; step: string; preview: string; firstSeen: number; runs: number };
+  const prompts = new Map<string, Seen>(), stepStarts = new Map<string, number[]>(), agentFirst = new Map<string, number>();
+  for (const run of rangeRuns) {
+    const used = demoRunPrompts(run);
+    if (!used.length) continue;
+    agentFirst.set(run.traceName, Math.min(agentFirst.get(run.traceName) ?? Infinity, run.startMs));
+    for (const step of new Set(used.map((prompt) => prompt.step))) stepStarts.set(`${run.traceName}\n${step}`, [...(stepStarts.get(`${run.traceName}\n${step}`) ?? []), run.startMs]);
+    for (const prompt of new Map(used.map((item) => [`${item.id}\n${item.step}`, item])).values()) {
+      const key = `${run.traceName}\n${prompt.id}\n${prompt.step}`;
+      const seen = prompts.get(key) ?? { agent: run.traceName, ...prompt, firstSeen: run.startMs, runs: 0 };
+      seen.runs += 1; seen.firstSeen = Math.min(seen.firstSeen, run.startMs); prompts.set(key, seen);
+    }
+  }
+  const changes = new Map<string, Map<number, Seen[]>>();
+  for (const seen of prompts.values()) {
+    const starts = stepStarts.get(`${seen.agent}\n${seen.step}`) ?? [];
+    const counts = seen.firstSeen === agentFirst.get(seen.agent)
+      || (starts.some((at) => at < seen.firstSeen) && seen.runs >= 2 && seen.runs >= VERSION_MIN_SHARE * starts.filter((at) => at >= seen.firstSeen).length);
+    if (!counts) continue;
+    const byStart = changes.get(seen.agent) ?? new Map<number, Seen[]>();
+    byStart.set(seen.firstSeen, [...(byStart.get(seen.firstSeen) ?? []), seen]); changes.set(seen.agent, byStart);
+  }
+  const starts = new Map([...changes].map(([agent, byStart]) => [agent, [...byStart.keys()].sort((a, b) => a - b)]));
+  const runVersion = new Map<string, { id: string; number: number; startMs: number }>();
+  for (const run of rangeRuns) {
+    const list = starts.get(run.traceName) ?? [];
+    const number = list.filter((at) => at <= run.startMs).length;
+    if (number > 0) runVersion.set(run.runId, { id: demoGroupId(run.traceName, "version", String(Math.floor(list[number - 1]! / 1000))), number, startMs: list[number - 1]! });
+  }
+  return { changes, starts, runVersion };
+}
+
+/** Each agent's prompt versions, newest first, with how the filtered runs did on each, like `traceAgentVersions`. */
+export function demoVersions(rangeRuns: DemoRun[], runs: DemoRun[]): AgentVersions[] {
+  const { changes, starts, runVersion } = demoVersionRuns(rangeRuns);
+  const members = new Map<string, DemoRun[]>();
+  for (const run of runs) {
+    const version = runVersion.get(run.runId);
+    if (version) members.set(version.id, [...(members.get(version.id) ?? []), run]);
+  }
+  const agentRuns = (agent: string) => runs.filter((run) => run.traceName === agent && runVersion.has(run.runId)).length;
+  return [...starts.keys()].sort((a, b) => agentRuns(b) - agentRuns(a) || a.localeCompare(b)).slice(0, VERSION_AGENT_LIMIT).map((agent) => {
+    const list = starts.get(agent)!;
+    const versions = list.map((startMs, index) => {
+      const id = demoGroupId(agent, "version", String(Math.floor(startMs / 1000)));
+      const group = members.get(id) ?? [];
+      const newest = group.reduce<DemoRun | null>((best, run) => !best || run.startMs > best.startMs ? run : best, null);
+      return {
+        id, number: index + 1, startedAt: new Date(Math.floor(startMs / 1000) * 1000).toISOString(),
+        prompts: (changes.get(agent)!.get(startMs) ?? []).map(({ id: promptId, step, preview }) => ({ id: promptId, step, preview })).sort((a, b) => a.step.localeCompare(b.step) || a.id.localeCompare(b.id)),
+        runs: group.length, successRate: group.length ? group.filter((run) => run.errorCount === 0).length / group.length : 0,
+        p50DurationMs: group.length ? percentile(group.map((run) => run.durationMs), 0.5) : 0,
+        avgCostUsd: group.length ? group.reduce((sum, run) => sum + run.totalCostUsd, 0) / group.length : 0, sampleRunId: newest?.runId ?? "",
+      };
+    }).reverse().slice(0, VERSION_LIMIT);
+    return { agent, totalVersions: list.length, versions };
+  });
+}
+
 /** Readable topic names for the demo questions, like the ones a project with its own key gets. */
 const DEMO_TOPIC_NAMES: Array<[RegExp, string]> = [
   [/tracking link/, "Track an order"], [/where is my order|check the status|shipped yet/, "Order status"], [/delivered but nothing/, "Delivered, not received"],
@@ -354,6 +445,7 @@ function demoGroupRows(kind: GroupKind, filters: Pick<GroupFilters, "fromMs" | "
       totalCostUsd: runs.reduce((sum, run) => sum + run.totalCostUsd, 0), inputTokens: runs.reduce((sum, run) => sum + run.inputTokens, 0), outputTokens: runs.reduce((sum, run) => sum + run.outputTokens, 0),
       firstSeenAt: stamp(first), lastSeenAt: stamp(last), spanSeconds: Math.round((last - first) / 1000), others: others.size, other: runs[0][otherKey],
       environment: runs[0].environment, topModel: [...cost.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "",
+      labels: kind === "session" ? findUnhappySignals([...runs].sort((a, b) => a.startMs - b.startMs).map((run) => previewText(run.input))).labels : [],
     };
   });
 }

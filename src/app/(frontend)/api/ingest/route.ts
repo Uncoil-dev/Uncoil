@@ -1,5 +1,6 @@
 import { after, type NextRequest } from "next/server";
 import { recordKeyUse } from "@/lib/api-key-last-used";
+import { keyAccessError } from "@/lib/api-key-auth";
 import { reportHandledError } from "@/lib/crash-report";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -111,6 +112,9 @@ async function handlePost(request: NextRequest) {
     }
     return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
+
+  const denied = keyAccessError(project, "send");
+  if (denied) return denied;
 
   const ingestLimit = ingestLimitPerMinute(project.planTier, PAID_INGEST_LIMIT_PER_MINUTE);
   let quota;

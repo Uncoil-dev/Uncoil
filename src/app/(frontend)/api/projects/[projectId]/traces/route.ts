@@ -4,6 +4,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { applyResolutions, type ResolvedAtBySignature } from "@/lib/error-group-resolution";
 import { reportHandledError } from "@/lib/crash-report";
+import { checkFix } from "@/lib/fix-check";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { listTraces, traceErrorGroups, traceFacets, traceHistogram, traceStats } from "@/lib/tinybird";
 import { resolveTraceFlowFilters } from "@/lib/tinybird";
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       resolvedPromise ? resolvedPromise.then((resolvedAt) => traceErrorGroups(projectId, filters, showResolved ? {} : resolvedAt)) : null,
     ]);
     const resolvedAt = resolvedPromise ? await resolvedPromise : {};
-    const visibleGroups = errorGroups ? { ...errorGroups, groups: applyResolutions(errorGroups.groups, resolvedAt, true) } : null;
+    const visibleGroups = errorGroups ? { ...errorGroups, groups: await withFixChecks(projectId, applyResolutions(errorGroups.groups, resolvedAt, true), resolvedAt) } : null;
     const tookMs = Date.now() - startedAt;
     if (tookMs > 3_000) console.warn(`[slow] trace list took ${tookMs} ms (${list.total} traces)`);
     return NextResponse.json({ ...list, histogram, stats, facets, errorGroups: visibleGroups, range: { from: filters.fromMs, to: filters.toMs } }, { headers: { "Server-Timing": `traces;dur=${tookMs}` } });
@@ -54,4 +55,24 @@ async function loadResolutions(projectId: string): Promise<ResolvedAtBySignature
     await reportHandledError("GET /api/projects/[projectId]/traces resolutions", error);
     return {};
   }
+}
+
+/** Most resolved groups per page that get a "since you resolved it" check, to bound the extra queries. */
+const MAX_FIX_CHECKS = 5;
+
+/**
+ * Adds a before/after count to the first resolved or came-back groups, measured from when they were resolved.
+ * A failed check leaves that group without one so the list still loads.
+ */
+async function withFixChecks<T extends { id: string; resolved: boolean; cameBack: boolean }>(projectId: string, groups: T[], resolvedAt: ResolvedAtBySignature) {
+  const checked = new Set(groups.filter((group) => group.resolved || group.cameBack).slice(0, MAX_FIX_CHECKS).map((group) => group.id));
+  return Promise.all(groups.map(async (group) => {
+    if (!checked.has(group.id)) return group;
+    try {
+      return { ...group, fixCheck: await checkFix(projectId, group.id, resolvedAt[group.id]) };
+    } catch (error) {
+      await reportHandledError("GET /api/projects/[projectId]/traces fix check", error);
+      return group;
+    }
+  }));
 }

@@ -3,7 +3,7 @@ import { internalMutation, internalQuery, mutation, query } from "./_generated/s
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { checkTrigger, judgeModel } from "./autoScoring";
-import { aiCheckDailyLimit, utcDay } from "../src/lib/plan-limits";
+import { aiCheckDailyLimit, FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS, monthKey, utcDay } from "../src/lib/plan-limits";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
 function orgId(identity: unknown) {
@@ -199,10 +199,15 @@ async function takeAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count: 
   if (limit === null) return count;
   const day = utcDay(Date.now());
   const usage = await ctx.db.query("aiCheckUsage").withIndex("by_projectId_and_day", (q) => q.eq("projectId", projectId).eq("day", day)).unique();
-  const granted = Math.max(0, Math.min(count, limit - (usage?.used ?? 0)));
+  // Free checks also share one monthly budget across all Free projects, so total spend on our key has a ceiling.
+  const month = monthKey(new Date());
+  const budget = await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month)).unique();
+  const granted = Math.max(0, Math.min(count, limit - (usage?.used ?? 0), FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS - (budget?.used ?? 0)));
   if (granted === 0) return 0;
   if (usage) await ctx.db.patch(usage._id, { used: usage.used + granted });
   else await ctx.db.insert("aiCheckUsage", { projectId, day, used: granted });
+  if (budget) await ctx.db.patch(budget._id, { used: budget.used + granted });
+  else await ctx.db.insert("aiCheckBudget", { month, used: granted });
   return granted;
 }
 

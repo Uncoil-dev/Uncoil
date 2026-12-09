@@ -137,10 +137,13 @@ export const ABUSE_STRIKE_LIMIT = 30;
 export const ABUSE_STRIKE_WINDOW_SECONDS = 600;
 
 /** AI checks (AI judge grades run on Uncoil's own model key) a Free project gets per UTC day. Code checks are not counted. */
-export const FREE_AI_CHECKS_PER_DAY = 100;
+export const FREE_AI_CHECKS_PER_DAY = 50;
 
-/** Shown when a Free project has used today's AI checks. */
-export const AI_CHECK_LIMIT_MESSAGE = `This project has used its ${FREE_AI_CHECKS_PER_DAY} AI checks for today on the Free plan. They reset at midnight UTC, or upgrade for no daily limit: ${UPGRADE_URL}`;
+/** AI checks all Free projects together may run on Uncoil's model key per UTC month: about $10 at roughly $0.00025 a check. */
+export const FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS = 40_000;
+
+/** Shown when a Free project has no AI checks left on Uncoil's key, for the day or because the month's shared budget is used. */
+export const AI_CHECK_LIMIT_MESSAGE = `Free AI checks on Uncoil's model are used up for now (${FREE_AI_CHECKS_PER_DAY} a day per project). Add your own AI key in Project settings to keep checking with no limit, or upgrade: ${UPGRADE_URL}`;
 
 /** Daily AI check limit for a plan, or null when the plan has none. */
 export function aiCheckDailyLimit(tier: string | undefined): number | null {

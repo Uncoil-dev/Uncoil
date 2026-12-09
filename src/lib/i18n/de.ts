@@ -121,7 +121,7 @@ export const de: Copy = {
         ["Spans pro Tag", "2.000", "Kein Tageslimit", "Kein Tageslimit", "Bei Free kann eine Endlosschleife nicht den ganzen Monat an einem Tag verbrauchen."],
         ["Am Monatslimit", "Neue Daten stoppen bis zum nächsten Monat", "10 % Puffer, dann Stopp", "10 % Puffer, dann Stopp", "Es wird nie extra berechnet. Gespeicherte Daten bleiben."],
         ["Anfragen pro Minute", "300", "6.000", "6.000", "Pro Projekt."],
-        ["KI-Prüfungen pro Tag", "100", "Kein Tageslimit", "Kein Tageslimit", "KI-Bewertungen und Testset-Antworten über unseren Modellschlüssel, pro Projekt. Code-Prüfungen und Prüfungen über Ihren eigenen Modellschlüssel zählen nicht. Der Tag beginnt um Mitternacht UTC."],
+        ["KI-Prüfungen pro Tag", "50", "Kein Tageslimit", "Kein Tageslimit", "KI-Bewertungen und Testset-Antworten über unseren Modellschlüssel, pro Projekt. Code-Prüfungen und Prüfungen über Ihren eigenen Modellschlüssel zählen nicht. Der Tag beginnt um Mitternacht UTC."],
         ["Span-Größe", "256 KB, längerer Text wird gekürzt", "1 MB pro Anfrage", "1 MB pro Anfrage", "Gekürzte Spans erscheinen trotzdem, nur kürzer."]
       ] },
       { title: "Menschen und Daten", rows: [

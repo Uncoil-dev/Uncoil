@@ -37,7 +37,7 @@ describe("POST /api/evaluators/run", () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     expect(response.status).toBe(429);
-    expect((await response.json()).error).toContain("AI checks for today");
+    expect((await response.json()).error).toContain("Add your own AI key");
     expect(openAi).not.toHaveBeenCalled();
   });
 });

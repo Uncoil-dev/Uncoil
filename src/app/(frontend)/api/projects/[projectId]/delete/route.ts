@@ -47,5 +47,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (billing?.stripeSubscriptionId) {
     await cancelProjectSubscription(process.env.STRIPE_SECRET_KEY ? getStripe() : null, billing.stripeSubscriptionId, projectId);
   }
+  // The monthly AI check level is its own subscription; once the project is gone nothing else would ever stop it.
+  if (billing?.aiCheckLevelSubscriptionId) {
+    await cancelProjectSubscription(process.env.STRIPE_SECRET_KEY ? getStripe() : null, billing.aiCheckLevelSubscriptionId, projectId);
+  }
   return NextResponse.json({ ok: true });
 }

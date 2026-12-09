@@ -1,5 +1,7 @@
 import { KEEP_DAYS, KEPT_RUN_LIMITS, PLAN_RETENTION_DAYS } from "@/lib/retention";
 import { plans } from "@/lib/pricing-plans";
+import { AI_CHECK_LEVEL_PRICES, AI_CHECK_PACKS } from "@/lib/ai-check-packs";
+import { FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH } from "@/lib/plan-limits";
 
 type Entry = readonly [string, string];
 type FaqCopy = { faqs: readonly Entry[]; foundingFaq: Entry };
@@ -20,9 +22,17 @@ export const seatsFaq: Entry = [
     .join(", ")}.`,
 ];
 
+const count = (value: number) => value.toLocaleString("en-US");
+
+/** AI checks answer, with allowances and prices taken from the billing constants. */
+export const aiChecksFaq: Entry = [
+  "How do AI checks work, and can they surprise me with a bill?",
+  `AI checks (AI judges and AI test grades) run on our model. Free includes ${FREE_AI_CHECKS_PER_DAY} a day, Pro ${count(INCLUDED_AI_CHECKS_PER_MONTH.pro)} a month and Team ${count(INCLUDED_AI_CHECKS_PER_MONTH.team)} a month. On Pro or Team you can add a monthly level: ${Object.entries(AI_CHECK_LEVEL_PRICES).map(([checks, cents]) => `${count(Number(checks))} more for $${cents / 100}`).join(", ")}. Anyone can buy one-time top-ups: ${AI_CHECK_PACKS.map((pack) => `${count(pack.checks)} for $${pack.priceCents / 100}`).join(", ")}, good for 12 months. Everything is paid up front and never billed after use: when it runs out, AI checks pause. With your own AI key, checks are unlimited and cost nothing from us. See /docs/evaluation.`,
+];
+
 /** Single source for the pricing questions shown on the page and in its FAQ structured data. */
 export function pricingFaqEntries(copy: FaqCopy, founding: boolean) {
-  const base = [...copy.faqs, seatsFaq, retentionFaq];
+  const base = [...copy.faqs, seatsFaq, retentionFaq, aiChecksFaq];
   return founding ? [...base, copy.foundingFaq] : base;
 }
 

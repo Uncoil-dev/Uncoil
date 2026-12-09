@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { compactNumber, formatCost, formatDuration, formatTime, parseTime, previewText, relativeTime } from "../tracing/format";
 import type { GroupView } from "./group-view";
 import { PixelId } from "./pixel";
-import { findUnhappySignals, type UnhappySignal } from "@/lib/unhappy-user";
+import { findUnhappySignals, type UnhappyResult, type UnhappySignal } from "@/lib/unhappy-user";
 import { useCopy, useGroupDetail, type Run } from "./use-group-detail";
 
 const PAGE_FONT = "font-[family-name:var(--font-geist-pixel-square)]";
@@ -41,14 +41,14 @@ const SIGNAL_TEXT: Record<UnhappySignal, string> = {
   rephrase: "Rephrased the last ask",
 };
 
-export function Transcript({ runs, tracingBase }: { runs: Run[]; tracingBase: string }) {
-  const unhappy = findUnhappySignals(runs.map((run) => previewText(run.inputPreview)));
+export function Transcript({ runs, tracingBase, unhappy }: { runs: Run[]; tracingBase: string; unhappy: UnhappyResult }) {
+  const signalsByIndex = new Map(unhappy.turns.map((turn) => [turn.index, turn.signals]));
   return (
     <ol className="relative mx-5 mb-6 ml-7 border-l border-[#090909] pl-7">
       {runs.map((run, index) => {
         const prompt = previewText(run.inputPreview), answer = previewText(run.outputPreview);
         const failed = run.errorCount > 0;
-        const signals = unhappy.turns.find((turn) => turn.index === index)?.signals ?? [];
+        const signals = signalsByIndex.get(index) ?? [];
         return (
           <li key={run.runId} id={`run-${run.runId}`} className="relative scroll-mt-4 pb-7 last:pb-0">
             <span aria-hidden className="absolute -left-[35px] top-0.5 grid size-[17px] place-items-center border border-[#090909] bg-[#ECEAE3] font-mono text-[8px] leading-none" style={failed ? { background: RED, borderColor: RED, color: "#eceae3" } : undefined}>{index + 1}</span>
@@ -77,7 +77,8 @@ export function SessionReader({ view, id }: { view: GroupView; id: string }) {
   const { projectId, basePath, clock } = view;
   const { detail, runs, error, retry, row, loaded, runRows } = useGroupDetail(projectId, "session", id, view.selectedRow);
   const { label: copyText, copy } = useCopy();
-  const labels = useMemo(() => findUnhappySignals(runRows.map((run) => previewText(run.inputPreview))).labels, [runRows]);
+  const unhappy = useMemo(() => findUnhappySignals(runRows.map((run) => previewText(run.inputPreview))), [runRows]);
+  const labels = unhappy.labels;
   const tracingBase = `${basePath}/tracing`;
   const encoded = encodeURIComponent(encodeURIComponent(id));
   return (
@@ -162,7 +163,7 @@ export function SessionReader({ view, id }: { view: GroupView; id: string }) {
           </h3>
           {!runs ? <p className="px-5 pb-5 text-[#55534a]">Loading runs…</p> : null}
           {runs && !runRows.length ? <p className="px-5 pb-5 text-[#55534a]">No runs in the last 90 days.</p> : null}
-          <Transcript runs={runRows} tracingBase={tracingBase} />
+          <Transcript runs={runRows} tracingBase={tracingBase} unhappy={unhappy} />
         </section>
       ) : null}
     </aside>

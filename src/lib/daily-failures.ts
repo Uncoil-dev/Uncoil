@@ -12,7 +12,29 @@ export type DailyChange = "new" | "up" | "down" | "same";
 
 export type DailyFailure = Omit<DigestGroup, "resolved"> & { previousCount: number; change: DailyChange; fix: GroupFix | null };
 
-export type DailyFailureDigest = { day: string; from: number; to: number; groups: DailyFailure[]; totalGroups: number };
+/** Run counts and spend for one day, the part of a trace summary the briefing compares. */
+export type DayTotals = { traces: number; errors: number; totalCostUsd: number };
+
+/** Yesterday against the day before: runs, failure rate and cost, each with the relative change (null with no baseline). */
+export type DaySummary = {
+  traces: number; failureRate: number; costUsd: number;
+  tracesChange: number | null; failureRateChange: number | null; costChange: number | null;
+};
+
+export type DailyFailureDigest = { day: string; from: number; to: number; groups: DailyFailure[]; totalGroups: number; summary?: DaySummary };
+
+const relative = (now: number, before: number) => (before > 0 ? (now - before) / before : null);
+
+/** Compares two days. A day with no runs has no failure rate to compare, so that change is null. */
+export function summarizeDay(yesterday: DayTotals, before: DayTotals): DaySummary {
+  const rate = (day: DayTotals) => (day.traces ? day.errors / day.traces : 0);
+  return {
+    traces: yesterday.traces, failureRate: rate(yesterday), costUsd: yesterday.totalCostUsd,
+    tracesChange: relative(yesterday.traces, before.traces),
+    failureRateChange: before.traces && yesterday.traces ? relative(rate(yesterday), rate(before)) : null,
+    costChange: relative(yesterday.totalCostUsd, before.totalCostUsd),
+  };
+}
 
 /** Yesterday and the day before as whole UTC days, so every viewer and the daily scan see the same window. */
 export function dailyWindows(now = Date.now()) {
@@ -37,7 +59,7 @@ function changeOf(count: number, previous: number): DailyChange {
  * The failure groups worth a look from yesterday: open groups only, ranked by users hit, then errors, each with
  * the day-before count and a likely fix when a rule matches.
  */
-export function dailyFailureDigest(yesterday: DigestGroup[], before: DigestGroup[], window: { day: string; fromMs: number; toMs: number }, limit = 3): DailyFailureDigest {
+export function dailyFailureDigest(yesterday: DigestGroup[], before: DigestGroup[], window: { day: string; fromMs: number; toMs: number }, limit = 3, summary?: DaySummary): DailyFailureDigest {
   const previous = new Map(before.map((group) => [group.id, group.count]));
   const open = yesterday.filter((group) => !group.resolved);
   const groups = [...open]
@@ -50,5 +72,5 @@ export function dailyFailureDigest(yesterday: DigestGroup[], before: DigestGroup
       const previousCount = previous.get(group.id) ?? 0;
       return { ...group, previousCount, change: changeOf(group.count, previousCount), fix: suggestGroupFix(group) };
     });
-  return { day: window.day, from: window.fromMs, to: window.toMs, groups, totalGroups: open.length };
+  return { day: window.day, from: window.fromMs, to: window.toMs, groups, totalGroups: open.length, ...(summary ? { summary } : {}) };
 }

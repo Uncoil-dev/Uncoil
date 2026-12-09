@@ -67,8 +67,9 @@ main(); // run it once to send your first trace
 
 const NO_KEY_HINT = "Your full key was shown only once, when it was made. Create a new key, then put it in your agent's environment.";
 
+/** Agent setup has no key step: the agent's `login` makes the project a new key, so a key copied here would stop working. */
 export function quickstartSteps(mode: "agent" | "manual"): StepId[] {
-  return mode === "agent" ? ["method", "key", "prompt", "verify"] : ["method", "install", "instrument", "key", "verify"];
+  return mode === "agent" ? ["method", "prompt", "verify"] : ["method", "install", "instrument", "key", "verify"];
 }
 
 /** Copies text; resolves to the id on success and null when the browser blocks the clipboard. */

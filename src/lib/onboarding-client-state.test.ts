@@ -7,6 +7,7 @@ import {
   getReturnPath,
   hasDismissedOnboarding,
   hasOneTimeApiKey,
+  oneTimeKeyMatches,
   secondsSinceSignup,
   setOneTimeApiKey,
   setReturnPath,
@@ -79,6 +80,20 @@ describe("onboarding client state", () => {
       expect(hasOneTimeApiKey()).toBe(true);
       clearOneTimeApiKey();
       expect(hasOneTimeApiKey()).toBe(false);
+    });
+  });
+
+  describe("one-time key still current", () => {
+    it("keeps the key while the project's key ends the same way", () => {
+      expect(oneTimeKeyMatches("uncoil_sk_live_eu_abcd1234", "1234")).toBe(true);
+    });
+
+    it("drops the key once a terminal sign-in has replaced the project's key", () => {
+      expect(oneTimeKeyMatches("uncoil_sk_live_eu_abcd1234", "9z9z")).toBe(false);
+    });
+
+    it("keeps the key while the project's key ending is still loading", () => {
+      expect(oneTimeKeyMatches("uncoil_sk_live_eu_abcd1234", undefined)).toBe(true);
     });
   });
 

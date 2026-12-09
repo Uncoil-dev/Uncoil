@@ -83,6 +83,15 @@ export const tools: readonly ToolEntry[] = [
     trackLine: "Status pages are often late. Uncoil shows errors and slowdowns in your own agent traffic the moment they start.",
   },
   {
+    slug: "structured-output-checker",
+    name: "Structured output checker",
+    title: "Structured output schema checker for OpenAI, Anthropic and Gemini",
+    description: "Paste a JSON schema for structured outputs and see whether OpenAI strict mode, Anthropic and Gemini accept it, with the reason and line for each problem, plus a fixed copy all three accept. Free, in your browser.",
+    blurb: "Will OpenAI, Anthropic and Gemini accept my JSON schema?",
+    group: "Build",
+    trackLine: "A valid schema still gets refusals and cut-off answers. Uncoil shows every structured output call that came back wrong, and why.",
+  },
+  {
     slug: "json-fixer",
     name: "JSON fixer",
     title: "Free AI JSON fixer: repair broken LLM output",

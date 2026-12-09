@@ -7,7 +7,7 @@ import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
 import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
 import { StartedAt } from "./started-at";
-import { changePercent, formatCostUsd, costPerSuccessfulTrace, costPerThousandTokens, cumulative, projectMonthEnd, stackSeries, type StackedSeries, spendChartLabel } from "@/lib/cost-breakdown";
+import { changePercent, formatCostUsd, metadataLedger, costPerSuccessfulTrace, costPerThousandTokens, cumulative, projectMonthEnd, stackSeries, type StackedSeries, spendChartLabel } from "@/lib/cost-breakdown";
 import type { CostBreakdown, CostDimension, CostGroup } from "@/lib/tinybird";
 import { SampleCosts } from "../empty/samples";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -87,6 +87,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
     params.set("to", String(to));
     params.set("from", query.from ?? String(to - range.ms));
     for (const key of FILTER_PARAMS) if (query[key]) params.set(key, query[key]);
+    if (query.metaKey) params.set("metaKey", query.metaKey);
     return params;
   }, [query, now, range.ms]);
   const requestKey = apiParams.toString();
@@ -281,6 +282,8 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
             <Ledger rows={rows} total={totals.costUsd} label={tab.label} one={tab.one} onPick={(key) => filterHref(tab.param, key)} />
           </section>
 
+          <MetadataLedger metaKey={query.metaKey ?? ""} onKey={(metaKey) => update({ metaKey })} metadata={data.metadata} />
+
           <section aria-label="Most expensive traces" className="px-4 py-4">
             <h2 className="mb-2 text-sm font-semibold">Most expensive traces</h2>
             <div className="overflow-x-auto">
@@ -416,5 +419,44 @@ function Ledger({ rows, total, label, one, onPick }: { rows: CostGroup[]; total:
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** Spend per value of one metadata key the project sends (for example feature or customer tier). */
+function MetadataLedger({ metaKey, onKey, metadata }: { metaKey: string; onKey: (key: string) => void; metadata: Data["metadata"] }) {
+  const [draft, setDraft] = useState(metaKey);
+  const rows = metadata ? metadataLedger(metadata.rows) : [];
+  return (
+    <section aria-label="Spend by metadata" className="border-b border-[#1F242C]">
+      <form className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2" onSubmit={(event) => { event.preventDefault(); onKey(draft.trim()); }}>
+        <h2 className="mr-2 text-sm font-semibold">Spend by metadata</h2>
+        <input value={draft} onChange={(event) => setDraft(event.target.value)} aria-label="Metadata key" placeholder="Key, e.g. feature" maxLength={60}
+          className="h-7 w-44 border border-[#262C35] bg-transparent px-2 font-mono text-xs text-[#E6E9EE] placeholder:text-[#6B7380]" />
+        <button type="submit" className="h-7 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Group</button>
+      </form>
+      {!metaKey ? <p className="px-4 py-4 text-xs text-[#6B7380]">Pick a metadata key to see what each value costs.</p>
+        : !metadata ? <p className="px-4 py-4 text-xs text-[#6B7380]">&ldquo;{metaKey}&rdquo; is not a valid key. Use up to 60 letters, numbers, spaces or . _ - : / characters.</p>
+        : !rows.length ? <p className="px-4 py-4 text-xs text-[#6B7380]">No runs in this window.</p>
+        : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[480px] border-collapse font-mono text-xs">
+              <thead><tr className="text-left text-[10px] uppercase tracking-wider text-[#6B7380]">
+                <th className="py-2 pl-4 font-normal">{metadata.key}</th><th className="py-2 text-right font-normal">Runs</th>
+                <th className="py-2 text-right font-normal">Avg cost / run</th><th className="py-2 pr-4 text-right font-normal">Total cost</th>
+              </tr></thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.key} className="border-t border-[#1A1F27] hover:bg-[#0E1115]">
+                    <td className="max-w-[260px] truncate py-1.5 pl-4 text-[#C9CED6]">{row.key}</td>
+                    <td className="py-1.5 text-right text-[#C9CED6]">{compactNumber(row.traces)}</td>
+                    <td className="py-1.5 text-right text-[#C9CED6]">{money(row.avgCostPerRunUsd)}</td>
+                    <td className="py-1.5 pr-4 text-right text-[#E6E9EE]">{money(row.costUsd)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+    </section>
   );
 }

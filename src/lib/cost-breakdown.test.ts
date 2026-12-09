@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changePercent, costPerSuccessfulTrace, costPerThousandTokens, cumulative, formatCostUsd, projectMonthEnd, stackSeries, sessionTurnCosts, spendChartLabel } from "./cost-breakdown";
+import { metadataLedger, changePercent, costPerSuccessfulTrace, costPerThousandTokens, cumulative, formatCostUsd, projectMonthEnd, stackSeries, sessionTurnCosts, spendChartLabel } from "./cost-breakdown";
 
 describe("formatCostUsd", () => {
   it("uses the precision of the rounded value at tier boundaries", () => {
@@ -125,5 +125,18 @@ describe("spendChartLabel", () => {
     expect(spendChartLabel(hourly)).toBe("Hourly spend by model, peak $3.00 per hour, total $4.00 over 2 hours");
     expect(spendChartLabel(daily)).toContain("Daily spend by model");
     expect(spendChartLabel({ ...daily, buckets: [] })).toBe("Daily spend by model, no spend recorded");
+  });
+});
+
+describe("metadataLedger", () => {
+  const row = (key: string, traces: number, costUsd: number) => ({ key, calls: 1, traces, costUsd, inputTokens: 0, outputTokens: 0, avgLatencyMs: 0 });
+
+  it("adds cost per run, relabels untagged runs and keeps them last", () => {
+    const rows = metadataLedger([row("(unset)", 4, 2), row("prod", 4, 6), row("dev", 0, 0)]);
+    expect(rows.map((r) => [r.key, r.avgCostPerRunUsd])).toEqual([["prod", 1.5], ["dev", 0], ["(none)", 0.5]]);
+  });
+
+  it("returns nothing for no rows", () => {
+    expect(metadataLedger([])).toEqual([]);
   });
 });

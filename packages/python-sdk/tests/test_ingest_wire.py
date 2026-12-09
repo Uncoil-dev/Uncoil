@@ -197,3 +197,16 @@ def test_spool_false_writes_nothing(tmp_path, monkeypatch):
     uncoil.tool_call("get_weather", {"city": "Oslo"}, {"tempC": 4}, 30, client=client)
     assert client.flush(10)
     assert os.listdir(tmp_path) == []
+
+
+def test_a_forked_child_writes_its_own_spool_file(tmp_path, monkeypatch):
+    import os
+    from uncoil.spool import Spool
+    spool = Spool(str(tmp_path), "abcdefabcdef")
+    spool.write("parent-span", '{"spanId": "parent-span"}')
+    parent_file = spool.file
+    monkeypatch.setattr(os, "getpid", lambda: 424242)
+    spool.write("child-span", '{"spanId": "child-span"}')
+    spool.compact()
+    assert spool.file != parent_file
+    assert "parent-span" in open(parent_file).read() and "child-span" not in open(parent_file).read()

@@ -395,8 +395,6 @@ def _reset_clients_after_fork() -> None:
         live._queue = queue.Queue(maxsize=live.MAX_QUEUED_SPANS)
         live._sender = None
         live._sender_lock = threading.Lock()
-        if live._spool:
-            live._spool = live._spool.fork()
 
 
 if hasattr(os, "register_at_fork"):

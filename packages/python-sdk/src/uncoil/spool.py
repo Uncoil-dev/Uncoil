@@ -28,10 +28,11 @@ def _process_alive(pid: int) -> bool:
         # os.kill on Windows ends the process, so ask the kernel whether it is still running instead.
         import ctypes
 
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
         handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
-            return kernel32.GetLastError() == 5  # access denied: it exists
+            return ctypes.get_last_error() == 5  # type: ignore[attr-defined]  # access denied: it exists
         try:
             code = ctypes.c_ulong()
             kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
@@ -51,7 +52,11 @@ class Spool:
     def __init__(self, directory: str, prefix: str):
         self.dir = directory
         self.prefix = prefix
-        self.file = os.path.join(directory, f"{prefix}.{os.getpid()}.{int(time.time() * 1000)}-{next(_COUNTER)}.jsonl")
+        self._start()
+
+    def _start(self) -> None:
+        self._pid = os.getpid()
+        self.file = os.path.join(self.dir, f"{self.prefix}.{self._pid}.{int(time.time() * 1000)}-{next(_COUNTER)}.jsonl")
         self._bytes = 0
         self._open: Dict[str, str] = {}
         self._broken = False
@@ -70,9 +75,10 @@ class Spool:
         except Exception:
             return None
 
-    def fork(self) -> "Spool":
-        """A forked child writes its own file, so it never rewrites the parent's."""
-        return Spool(self.dir, self.prefix)
+    def _after_fork(self) -> None:
+        """A forked child starts its own file and lock, so it never rewrites the parent's lines; the parent still owns its spans."""
+        if self._pid != os.getpid():
+            self._start()
 
     def _append(self, line: str) -> None:
         if self._broken:
@@ -91,6 +97,9 @@ class Spool:
 
     def write(self, span_id: str, line: str) -> None:
         """Keep a span on disk until ``done`` is called for it."""
+        self._after_fork()
+        if self._broken:
+            return  # nothing is kept on disk, so nothing is kept in memory either
         size = len(line.encode())
         with self._lock:
             # Answered spans only take room until the next compact, so a busy app clears them before giving up on the disk copy.
@@ -103,11 +112,13 @@ class Spool:
 
     def done(self, span_id: str) -> None:
         """Uncoil answered for this span, so it is not sent again after a crash."""
+        self._after_fork()
         with self._lock:
             if self._open.pop(span_id, None) is not None:
                 self._append(json.dumps({"done": span_id}))
 
     def compact(self) -> None:
+        self._after_fork()
         with self._lock:
             self._compact()
 

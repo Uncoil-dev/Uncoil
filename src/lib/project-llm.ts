@@ -17,11 +17,13 @@ export function connectionJobSecret() {
 export type ProjectLlm = { apiKey: string; baseUrl: string; model: string | null; provider: string };
 
 /** The project's own default model connection, or null so callers fall back to the platform key. Never throws. */
-export async function getProjectLlm(convex: ConvexHttpClient, projectId: string): Promise<ProjectLlm | null> {
+export async function getProjectLlm(convex: ConvexHttpClient, projectId: string, forJob = false): Promise<ProjectLlm | null> {
   const key = connectionKey();
   if (!key) return null;
   try {
-    const secret = await convex.query(api.llmConnections.getDefaultSecret, { projectId: projectId as Id<"projects">, jobSecret: connectionJobSecret() });
+    const args = { projectId: projectId as Id<"projects">, jobSecret: connectionJobSecret() };
+    // Background jobs have no signed-in user, so they read the connection with the job secret alone.
+    const secret = forJob ? await convex.query(api.topics.jobGetConnection, args) : await convex.query(api.llmConnections.getDefaultSecret, args);
     if (!secret) return null;
     // The stored address is checked again right before use, not only when it was saved.
     const address = checkBaseUrl(secret.baseUrl);
@@ -33,6 +35,4 @@ export async function getProjectLlm(convex: ConvexHttpClient, projectId: string)
   }
 }
 
-export function chatUrl(baseUrl: string) {
-  return `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
-}
+export { chatUrl } from "./llm-providers.ts";

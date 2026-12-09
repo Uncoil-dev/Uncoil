@@ -15,11 +15,11 @@ import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
 import { formatFix, formatVerify, runFix, runVerify } from "./fix";
-import { formatMcpInstall, runMcpInstall, type McpClient } from "./mcp-install";
+import { formatMcpInstall, MCP_CLIENTS, runMcpInstall, type McpClient } from "./mcp-install";
 import { runReport } from "./report";
 import { runTestTrace } from "./test-trace";
 import { runSetCap } from "./guard-cap";
-import { formatImportSummary, runImport } from "./import";
+import { formatImportSummary, runImport, type ImportFormat } from "./import";
 import { formatSimulation, runGuardSimulate } from "./guard-simulate";
 
 export const HELP = `Usage: uncoil init [options]
@@ -30,7 +30,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil cost <runId> [options]
        uncoil test-trace [options]
        uncoil open [runId] [--print]
-       uncoil mcp install [--client claude-code|cursor] [--dry-run]
+       uncoil mcp install [--client claude-code|cursor|vscode|opencode|codex] [--dry-run]
        uncoil runs [--failed] [--since 24h] [--limit 20] [options]
        uncoil users costs [--month 2026-11 | --from <day> --to <day>] [--csv] [options]
        uncoil tail [options]
@@ -41,7 +41,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil verify <runId> [--since <2h|date|release>] [options]
        uncoil verify --group <id> --since <2h|date|release> [options]
        uncoil guard set-cap <dollars|off> [options]
-       uncoil import <file> --format gateway-json|portkey-json|usage-csv|otlp-json [options]
+       uncoil import <file> --format gateway-json|portkey-json|langfuse-json|langsmith-json|usage-csv|otlp-json [options]
        uncoil --version
 
 init    Look at this project and say where tracing goes. Changes no files unless you pass --write.
@@ -54,7 +54,7 @@ test-trace  Send one small 3-step run (model call, tool call, final answer) and 
 fix     Save a note on what fixed a failed run; later runs that fail the same way show it.
 verify  Did the fix work? Runs that failed the same way since the fix (or --since) against before it. Exit code 1 if it still fails, 2 on errors.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
-mcp     Add the Uncoil trace MCP server to this project's Claude Code (.mcp.json) or Cursor (.cursor/mcp.json) config. The key is referenced by name, never written.
+mcp     Add the Uncoil trace MCP server to this project's Claude Code (.mcp.json), Cursor (.cursor/mcp.json), VS Code (.vscode/mcp.json) OpenCode (opencode.json) or Codex (.codex/config.toml) config. The key is referenced by name, never written.
 runs    List recent runs, or only failed ones, with cost, duration and the first error.
 users   Cost, runs and failed runs per end user for a month or date range, with a total. --csv prints the CSV file.
 report  Print a Markdown postmortem of one run (failed step, error, cost, duration, link) to paste into an issue or PR. No payloads unless --include-io.
@@ -99,7 +99,7 @@ users costs options: --month <YYYY-MM>, or --from and --to as YYYY-MM-DD (both d
 guard simulate options: --max-cost <usd>, --max-steps <n> and/or --max-repeat <n> (at least one; repeat counts identical tool calls and reads up to 100 runs' spans), --last <n> runs (default 100, max 500), plus --key, --region, --host and --json.
 report options: --include-io adds the failing step's input and output, each trimmed to 2 KB, plus --key, --region, --host.
 
-import options: --format gateway-json, portkey-json (a Portkey log export), usage-csv or otlp-json (required; otlp-json reads an OTLP/JSON traces export, protobuf files are not supported), --dry-run, plus --key, --region, --host and --json.
+import options: --format gateway-json, portkey-json (a Portkey log export), langfuse-json (Langfuse observations), langsmith-json (LangSmith runs), usage-csv or otlp-json (required; otlp-json reads an OTLP/JSON traces export, protobuf files are not supported), --dry-run, plus --key, --region, --host and --json.
 
 status and test-trace options: --key, --region, --host and --json, as for topics. The full key is never printed.
 
@@ -236,8 +236,8 @@ export async function main(argv: string[]) {
     else if (arg === "--dry-run" && (command === "import" || command === "mcp")) dryRun = true;
     else if (arg === "--client" && command === "mcp") {
       const picked = value();
-      if (picked !== "claude-code" && picked !== "cursor") { console.error('--client must be "claude-code" or "cursor".'); return 2; }
-      client = picked;
+      if (!MCP_CLIENTS.includes(picked as McpClient)) { console.error(`--client must be one of: ${MCP_CLIENTS.join(", ")}.`); return 2; }
+      client = picked as McpClient;
     }
     else if (command === "mcp" && arg === "install") continue;
     else if (arg === "--include-io" && command === "report") includeIo = true;
@@ -283,7 +283,7 @@ export async function main(argv: string[]) {
     return 0;
   }
   if (command === "mcp") {
-    if (args[0] !== "install") { console.error(`Usage: uncoil mcp install [--client claude-code|cursor] [--dry-run]\n\n${HELP}`); return 2; }
+    if (args[0] !== "install") { console.error(`Usage: uncoil mcp install [--client claude-code|cursor|vscode|opencode|codex] [--dry-run]\n\n${HELP}`); return 2; }
     const result = runMcpInstall({ client, region: options.region, host: options.host, dryRun });
     if (!result.ok) { console.error(json ? JSON.stringify(result) : result.message); return 1; }
     console.log(json ? JSON.stringify(result) : formatMcpInstall(result));
@@ -317,9 +317,9 @@ export async function main(argv: string[]) {
     } catch (error) { console.error((error as Error).message); return 1; }
   }
   if (command === "import") {
-    if (!runId || (format !== "gateway-json" && format !== "portkey-json" && format !== "usage-csv" && format !== "otlp-json")) return fail(json, "usage", `Usage: uncoil import <file> --format gateway-json|portkey-json|usage-csv|otlp-json [--dry-run]\n\n${HELP}`, 2);
+    if (!runId || !["gateway-json", "portkey-json", "langfuse-json", "langsmith-json", "usage-csv", "otlp-json"].includes(format ?? "")) return fail(json, "usage", `Usage: uncoil import <file> --format gateway-json|portkey-json|langfuse-json|langsmith-json|usage-csv|otlp-json [--dry-run]\n\n${HELP}`, 2);
     try {
-      const summary = await runImport(runId, { ...options, dryRun, format });
+      const summary = await runImport(runId, { ...options, dryRun, format: format as ImportFormat });
       console.log(json ? JSON.stringify(summary) : formatImportSummary(summary));
       return summary.failed ? 1 : 0;
     } catch (error) { return fail(json, "import_failed", (error as Error).message); }

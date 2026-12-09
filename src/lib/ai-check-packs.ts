@@ -10,3 +10,12 @@ export type AiCheckPackId = (typeof AI_CHECK_PACKS)[number]["id"];
 export function aiCheckPack(id: string | undefined) {
   return AI_CHECK_PACKS.find((pack) => pack.id === id);
 }
+
+/** Monthly price in US cents for each AI check level (extra checks per month on a paid plan). */
+export const AI_CHECK_LEVEL_PRICES: Record<number, number> = { 5_000: 500, 20_000: 1_500, 60_000: 3_900 };
+
+/** The level a monthly price pays for, read back from Stripe so a level change is only counted once it is paid. */
+export function aiCheckLevelForCents(cents: number | null | undefined) {
+  const match = Object.entries(AI_CHECK_LEVEL_PRICES).find(([, price]) => price === cents);
+  return match ? Number(match[0]) : 0;
+}

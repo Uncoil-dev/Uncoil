@@ -113,7 +113,7 @@ export const de: Copy = {
     capability: "Funktion",
     included: "Enthalten",
     unlimitedWord: "Unbegrenzt",
-    retentionCells: ["30 Tage", "30 Tage", "90 Tage"],
+    retentionCells: ["30 Tage", "90 Tage", "90 Tage"],
     compareLede: "Klare Grenzen, kein Kleingedrucktes. Mehr als Team? Enterprise ist individuell.",
     compareGroups: [
       { title: "Grenzen, auf die du dich verlassen kannst", rows: [
@@ -126,7 +126,7 @@ export const de: Copy = {
       { title: "Menschen und Daten", rows: [
         ["Projekte", "2", "1", "1", "Free: bis zu 2 Free-Projekte pro Konto. Jeder bezahlte Plan gilt für das eine Projekt, das du wählst, und deine Free-Projekte bleiben, wie sie sind."],
         ["Mitglieder", "2", "3", "10", ""],
-        ["Aufbewahrung", "30 Tage", "30 Tage", "90 Tage", "Wie lange Traces gespeichert bleiben."]
+        ["Aufbewahrung", "30 Tage", "90 Tage", "90 Tage", "Wie lange Traces gespeichert bleiben."]
       ] },
       { title: "Was du tun kannst", rows: [
         ["Tracing + Sitzungen", "Enthalten", "Enthalten", "Enthalten", ""],

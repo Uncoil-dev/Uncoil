@@ -113,7 +113,7 @@ export const no: Copy = {
     capability: "Funksjon",
     included: "Inkludert",
     unlimitedWord: "Ubegrenset",
-    retentionCells: ["30 dager", "30 dager", "90 dager"],
+    retentionCells: ["30 dager", "90 dager", "90 dager"],
     compareLede: "Tydelige grenser, ingen liten skrift. Trenger du mer enn Team? Enterprise er skreddersydd.",
     compareGroups: [
       { title: "Grenser du kan stole på", rows: [
@@ -126,7 +126,7 @@ export const no: Copy = {
       { title: "Folk og data", rows: [
         ["Prosjekter", "2", "1", "1", "Gratis: opptil 2 gratisprosjekter per konto. Hver betalte plan dekker det ene prosjektet du velger, og gratisprosjektene dine blir som de er."],
         ["Medlemmer", "2", "3", "10", ""],
-        ["Lagring", "30 dager", "30 dager", "90 dager", "Hvor lenge spor lagres."]
+        ["Lagring", "30 dager", "90 dager", "90 dager", "Hvor lenge spor lagres."]
       ] },
       { title: "Hva du kan gjøre", rows: [
         ["Sporing + økter", "Inkludert", "Inkludert", "Inkludert", ""],

@@ -113,7 +113,7 @@ export const en: Copy = {
     capability: "Capability",
     included: "Included",
     unlimitedWord: "Unlimited",
-    retentionCells: ["30 days", "30 days", "90 days"],
+    retentionCells: ["30 days", "90 days", "90 days"],
     compareLede: "Plain limits, no fine print. Need more than Team? Enterprise is custom.",
     compareGroups: [
       { title: "Limits you can count on", rows: [
@@ -126,7 +126,7 @@ export const en: Copy = {
       { title: "People and data", rows: [
         ["Projects", "2", "1", "1", "Free: up to 2 Free projects per account. Each paid plan covers the one project you pick, and your Free projects stay as they are."],
         ["Members", "2", "3", "10", ""],
-        ["Retention", "30 days", "30 days", "90 days", "How long traces are kept."]
+        ["Retention", "30 days", "90 days", "90 days", "How long traces are kept."]
       ] },
       { title: "What you can do", rows: [
         ["Tracing + sessions", "Included", "Included", "Included", ""],

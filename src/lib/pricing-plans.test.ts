@@ -98,5 +98,5 @@ test("limit rows match what ingest enforces and how long the retention job keeps
   assert.deepEqual(rows.map((row) => row.plan.id), ["free", "pro", "team"]);
   assert.deepEqual(rows.map((row) => row.stopsAt), [50_000, 220_000, 1_100_000]);
   assert.deepEqual(rows.map((row) => row.daily), [10_000, null, null]);
-  assert.deepEqual(rows.map((row) => row.retentionDays), [30, 30, 90]);
+  assert.deepEqual(rows.map((row) => row.retentionDays), [30, 90, 90]);
 });

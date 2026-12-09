@@ -179,6 +179,26 @@ const SETS = {
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
   ],
+  // The switch page: a sheet per section, none shared with the homepage.
+  moveFrom: [
+    { kind: "plug", top: "8%", left: "88%", w: 200, flip: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "58%", w: 240, strong: true },
+    { kind: "fault", top: "64%", left: "-4%", w: 240 },
+  ],
+  swap: [
+    { kind: "hatch", top: "18px", left: "6%", w: 420, strong: true },
+    { kind: "frames", top: "58%", left: "88%", w: 220, flip: true },
+    { kind: "bracket", top: "20%", left: "1%", w: 48 },
+  ],
+  history: [
+    { kind: "spans", top: "6%", left: "82%", w: 200, strong: true },
+    { kind: "arcs", top: "70%", left: "-5%", w: 260 },
+  ],
+  leaving: [
+    { kind: "crop", top: "6%", left: "4%", w: 160, strong: true },
+    { kind: "notch", top: "56%", left: "90%", w: 200 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "30%", w: 420, flip: true },
+  ],
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";

@@ -179,7 +179,9 @@ def map_portkey_row(row: Row) -> Optional[Dict[str, Any]]:
     provider = _pick(row, "ai_org", "ai_provider")
     if provider is not None:
         properties["provider"] = provider
-    cents = _num(row.get("cost"))
+    # Portkey costs are cents in cost_currency; only USD can be stored as costUsd.
+    currency = _text(_pick(row, "cost_currency"))
+    cents = None if currency and currency.upper() != "USD" else _num(row.get("cost"))
     span = map_gateway_row({
         "id": log_id, "created_at": row.get("created_at"), "request": row.get("request"), "response": row.get("response"),
         "model": row.get("ai_model"), "input_tokens": _pick(row, "req_units", "request_tokens"),

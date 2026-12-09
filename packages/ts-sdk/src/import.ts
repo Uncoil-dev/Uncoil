@@ -131,7 +131,9 @@ export function mapPortkeyRow(row: Row): SpanData | null {
   const id = text(pick(row, "id"));
   const { _user, ...properties } = objectOf(row.metadata);
   const provider = pick(row, "ai_org", "ai_provider");
-  const cents = num(row.cost);
+  // Portkey costs are cents in cost_currency; only USD can be stored as costUsd.
+  const currency = text(pick(row, "cost_currency"));
+  const cents = currency && currency.toUpperCase() !== "USD" ? undefined : num(row.cost);
   const span = mapGatewayRow({
     id, created_at: row.created_at, request: row.request, response: row.response, model: row.ai_model,
     input_tokens: pick(row, "req_units", "request_tokens"), output_tokens: pick(row, "res_units", "response_tokens"),

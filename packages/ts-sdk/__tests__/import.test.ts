@@ -29,6 +29,14 @@ describe("Portkey log export mapping", () => {
     expect(span.metadata).toEqual({ feature: "search", provider: "openai", source: "portkey-import" });
   });
 
+  it("puts logs from one trace in one run, reads metadata sent as JSON text and drops non-USD cost", () => {
+    const second = mapPortkeyRow({ ...log, id: "log-2", metadata: '{"_user":"user-3"}', cost: 30, cost_currency: "EUR" })!;
+    expect(second.runId).toBe(mapPortkeyRow(log)!.runId);
+    expect(second.spanId).not.toBe(mapPortkeyRow(log)!.spanId);
+    expect(second.endUserId).toBe("user-3");
+    expect(second.costUsd).toBeUndefined();
+  });
+
   it("skips logs without an id and accepts the token field names of the export API", () => {
     expect(mapPortkeyRow({ ai_model: "gpt-4o" })).toBeNull();
     expect(mapPortkeyRow({ id: "log-2", request_tokens: 5, response_tokens: 2 })).toMatchObject({ runId: "import_portkey_log-2", inputTokens: 5, outputTokens: 2 });

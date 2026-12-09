@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
@@ -6,7 +6,14 @@ import { isAuthenticated } from "@/lib/auth-server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { deleteRunAnalytics, findSubjectRuns, type ErasureSubject } from "@/lib/tinybird";
 
-const BATCH = 100;
+const BATCH = 10;
+
+/** A keyed hash of the id, so the audit log can show the request was handled without the id being guessable from it. */
+function subjectHash(projectId: string, subject: ErasureSubject) {
+  const secret = process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET;
+  if (!secret) return null;
+  return createHmac("sha256", secret).update(`erase:${projectId}:${subject.kind}:${subject.value}`).digest("hex").slice(0, 16);
+}
 
 function subjectFrom(kind: unknown, value: unknown): ErasureSubject | null {
   if (kind !== "endUser" && kind !== "session") return null;
@@ -53,23 +60,22 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (auth.error) return auth.error;
   const id = projectId as Id<"projects">;
 
+  const hash = subjectHash(projectId, subject);
+  if (!hash) return NextResponse.json({ error: "Deletion is not set up on this server." }, { status: 500 });
+
+  // The dashboard copies go first and trace storage last, so a request that fails part way still finds the same
+  // runs in trace storage when it is repeated, and finishes the job.
   const found = await findSubjectRuns(projectId, subject);
   try {
+    for (let i = 0; i < Math.max(found.runIds.length, found.sessionIds.length); i += BATCH) {
+      const batch = { projectId: id, runIds: found.runIds.slice(i, i + BATCH), sessionIds: found.sessionIds.slice(i, i + BATCH) };
+      while ((await auth.convex.mutation(api.projectData.eraseRuns, batch)).hasMore);
+    }
     await deleteRunAnalytics(projectId, found.runIds);
+    await auth.convex.mutation(api.projectData.recordErasure, { projectId: id, kind: subject.kind, subjectHash: hash, runs: found.runIds.length, steps: found.steps });
   } catch (error) {
-    console.error("Erasure in trace storage failed:", error);
-    return NextResponse.json({ error: "Trace storage could not be cleared, so nothing was deleted. Try again in a moment." }, { status: 503 });
+    console.error("Erasure did not finish:", error);
+    return NextResponse.json({ error: "The deletion did not finish. Run it again with the same id to delete the rest." }, { status: 503 });
   }
-  const subjectHash = createHash("sha256").update(`${projectId}:${subject.kind}:${subject.value}`).digest("hex").slice(0, 16);
-  const batches = Math.max(1, Math.ceil(Math.max(found.runIds.length, found.sessionIds.length) / BATCH));
-  for (let i = 0; i < batches; i++) {
-    const last = i === batches - 1;
-    await auth.convex.mutation(api.projectData.eraseRuns, {
-      projectId: id,
-      runIds: found.runIds.slice(i * BATCH, (i + 1) * BATCH),
-      sessionIds: found.sessionIds.slice(i * BATCH, (i + 1) * BATCH),
-      audit: last ? { kind: subject.kind, subjectHash, runs: found.runIds.length, steps: found.steps } : undefined,
-    });
-  }
-  return NextResponse.json({ ok: true, runs: found.runIds.length, steps: found.steps, reference: subjectHash });
+  return NextResponse.json({ ok: true, runs: found.runIds.length, steps: found.steps, reference: hash });
 }

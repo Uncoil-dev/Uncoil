@@ -126,7 +126,7 @@ test("stored model keys are deleted with the project and never exported", async 
   expect(await t.run((ctx) => ctx.db.query("llmConnections").collect())).toHaveLength(0);
 });
 
-test("erasing runs removes them and everything tied to them, kept runs included, and records it once", async () => {
+test("erasing runs removes them and everything tied to them, kept runs included, and the audit entry leaves the id out", async () => {
   const { t, owner, projectId } = await setup();
   const member = t.withIdentity({ subject: "m", orgId: "org", orgRole: "org:member" });
   await t.run(async (ctx) => {
@@ -137,9 +137,11 @@ test("erasing runs removes them and everything tied to them, kept runs included,
     await ctx.db.insert("keptRuns", { projectId, runId: "r1", keepUntil: 9e15 });
     await ctx.db.insert("sessions", { projectId, sessionId: "s1", endUserId: "u1", tags: [], firstSeenAt: "", lastSeenAt: "", traceCount: 3, spanCount: 3, totalCostUsd: 0, latestStatus: "completed" });
   });
-  const args = { projectId, runIds: ["r0", "r1"], sessionIds: ["s1"], audit: { kind: "endUser" as const, subjectHash: "abc123", runs: 2, steps: 4 } };
+  const args = { projectId, runIds: ["r0", "r1"], sessionIds: ["s1"] };
   await expect(member.mutation(api.projectData.eraseRuns, args)).rejects.toThrow("Admin access required");
-  expect(await owner.mutation(api.projectData.eraseRuns, args)).toEqual({ deleted: 8 });
+  await expect(member.mutation(api.projectData.recordErasure, { projectId, kind: "endUser", subjectHash: "h", runs: 1, steps: 1 })).rejects.toThrow("Admin access required");
+  expect(await owner.mutation(api.projectData.eraseRuns, args)).toEqual({ deleted: 8, hasMore: false });
+  await owner.mutation(api.projectData.recordErasure, { projectId, kind: "endUser", subjectHash: "abc123", runs: 2, steps: 4 });
   const left = await t.run(async (ctx) => ({
     runs: (await ctx.db.query("agentRuns").collect()).map((run) => run.runId),
     comments: (await ctx.db.query("comments").collect()).map((c) => c.runId),
@@ -152,4 +154,15 @@ test("erasing runs removes them and everything tied to them, kept runs included,
   expect(left.audit).toHaveLength(1);
   expect(left.audit[0]).toMatchObject({ action: "data.erase", actorId: "owner", metadata: { kind: "endUser", subjectHash: "abc123", runs: "2", steps: "4" } });
   expect(JSON.stringify(left.audit)).not.toContain("u1");
+});
+
+test("erasing a run with more rows than one call may read stops early and finishes on the next call", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 1200; i++) await ctx.db.insert("comments", { spanId: `x${i}`, projectId, runId: "big", userId: "o", userName: "O", content: "c", createdAt: i });
+  });
+  const args = { projectId, runIds: ["big"], sessionIds: [] };
+  expect(await owner.mutation(api.projectData.eraseRuns, args)).toMatchObject({ hasMore: true });
+  expect(await owner.mutation(api.projectData.eraseRuns, args)).toMatchObject({ hasMore: false });
+  expect(await t.run(async (ctx) => (await ctx.db.query("comments").collect()).filter((c) => c.runId === "big").length)).toBe(0);
 });

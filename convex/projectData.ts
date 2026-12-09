@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import type { PaginationOptions, PaginationResult } from "convex/server";
-import type { Doc } from "./_generated/dataModel";
-import { internalMutation, mutation, query, type DatabaseReader } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { canAccessProject, canAdminProject } from "./projects";
 
@@ -176,50 +176,74 @@ const RUN_TABLES = [
   ["evaluationFeedback", "by_projectId_and_traceId", "traceId"],
   ["promptTraceLinks", "by_traceId", "traceId"],
 ] as const;
-const ERASE_BATCH = 100;
+export const ERASE_BATCH = 10;
+// Rows read per call. A cached run copy holds every step's input and output, so those are read a few at a time.
+const ERASE_BUDGET = 1000;
+const LARGE_ROWS = 5;
+
+async function requireAdmin(ctx: MutationCtx, projectId: Id<"projects">) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) throw new Error("Not authenticated");
+  const project = await ctx.db.get(projectId);
+  if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
+  if (!canAdminProject(project, identity)) throw new Error("Admin access required");
+  return identity;
+}
 
 /**
- * Deletes everything stored for a batch of runs and sessions after a deletion request for one end user or one
- * session. Kept runs go too: a deletion request outranks keeping a run. The last batch passes `audit`, which writes
- * one audit log entry with a hash of the user or session id, so the request can be shown done without storing the id.
+ * Deletes what the dashboard stores for a few runs and sessions after a deletion request for one end user or one
+ * session. Kept runs go too: a deletion request outranks keeping a run. Each call stays within a read budget and
+ * returns hasMore until nothing is left, so the caller repeats it with the same ids.
  */
 export const eraseRuns = mutation({
-  args: {
-    projectId: v.id("projects"),
-    runIds: v.array(v.string()),
-    sessionIds: v.array(v.string()),
-    audit: v.optional(v.object({ kind: v.union(v.literal("endUser"), v.literal("session")), subjectHash: v.string(), runs: v.number(), steps: v.number() })),
-  },
-  handler: async (ctx, { projectId, runIds, sessionIds, audit }) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("Not authenticated");
-    const project = await ctx.db.get(projectId);
-    if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
-    if (!canAdminProject(project, identity)) throw new Error("Admin access required");
+  args: { projectId: v.id("projects"), runIds: v.array(v.string()), sessionIds: v.array(v.string()) },
+  handler: async (ctx, { projectId, runIds, sessionIds }) => {
+    await requireAdmin(ctx, projectId);
     if (runIds.length > ERASE_BATCH || sessionIds.length > ERASE_BATCH) throw new Error(`At most ${ERASE_BATCH} runs and sessions per call`);
+    let budget = ERASE_BUDGET;
     let deleted = 0;
     for (const runId of runIds) {
       for (const [table, index, field] of RUN_TABLES) {
+        if (budget <= 0) return { deleted, hasMore: true };
+        const limit = table === "runSpanCache" ? LARGE_ROWS : budget;
         // Table, index and field come from the list above, which the table-specific builder types cannot express.
         const rows = await (ctx.db.query(table) as unknown as {
           withIndex(index: string, range: (q: { eq(field: string, value: string): { eq(field: string, value: string): unknown } }) => unknown): { take(n: number): Promise<{ _id: Doc<(typeof RUN_TABLES)[number][0]>["_id"] }[]> };
-        }).withIndex(index, (q) => q.eq("projectId", projectId).eq(field, runId)).take(500);
+        }).withIndex(index, (q) => q.eq("projectId", projectId).eq(field, runId)).take(limit);
         for (const row of rows) await ctx.db.delete(row._id);
         deleted += rows.length;
+        budget -= table === "runSpanCache" ? rows.length * (ERASE_BUDGET / LARGE_ROWS) : rows.length;
+        if (rows.length === limit) return { deleted, hasMore: true };
       }
+      // Evaluation jobs carry the graded prompt; their run index has no project, so the project is checked per row.
+      const jobs = await ctx.db.query("evaluationJobs").withIndex("by_traceId", (q) => q.eq("traceId", runId)).take(budget);
+      for (const job of jobs) if (job.projectId === projectId) { await ctx.db.delete(job._id); deleted++; }
+      budget -= jobs.length;
     }
     for (const sessionId of sessionIds) {
       const session = await ctx.db.query("sessions").withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId)).unique();
       if (session) { await ctx.db.delete(session._id); deleted++; }
     }
-    if (audit) {
-      await ctx.db.insert("auditLogs", {
-        projectId, actorId: identity.subject, actorEmail: identity.email, action: "data.erase", resource: audit.kind === "endUser" ? "end user" : "session",
-        summary: `Deleted ${audit.runs} runs and ${audit.steps} steps for one ${audit.kind === "endUser" ? "end user" : "session"} on request`,
-        metadata: { kind: audit.kind, subjectHash: audit.subjectHash, runs: String(audit.runs), steps: String(audit.steps) },
-        createdAt: Date.now(),
-      });
-    }
-    return { deleted };
+    return { deleted, hasMore: budget <= 0 };
+  },
+});
+
+/**
+ * Writes one audit log entry for a finished deletion request and drops the project's cached stats, which can list
+ * the end user by id. The entry holds a keyed hash of the id, never the id, so the request can be shown done.
+ */
+export const recordErasure = mutation({
+  args: { projectId: v.id("projects"), kind: v.union(v.literal("endUser"), v.literal("session")), subjectHash: v.string(), runs: v.number(), steps: v.number() },
+  handler: async (ctx, { projectId, kind, subjectHash, runs, steps }) => {
+    const identity = await requireAdmin(ctx, projectId);
+    const cached = await ctx.db.query("analyticsStatsCache").withIndex("by_projectId_and_rangeDays", (q) => q.eq("projectId", projectId)).take(100);
+    for (const row of cached) await ctx.db.delete(row._id);
+    const what = kind === "endUser" ? "end user" : "session";
+    await ctx.db.insert("auditLogs", {
+      projectId, actorId: identity.subject, actorEmail: identity.email, action: "data.erase", resource: what,
+      summary: `Deleted ${runs} runs and ${steps} steps for one ${what} on request`,
+      metadata: { kind, subjectHash, runs: String(runs), steps: String(steps) },
+      createdAt: Date.now(),
+    });
   },
 });

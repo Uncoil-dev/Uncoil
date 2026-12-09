@@ -747,6 +747,14 @@ export default defineSchema({
     used: v.number(),
   }).index("by_projectId_and_month", ["projectId", "month"]),
 
+  // AI checks run on Uncoil's model key per project and UTC day, by kind, for the Billing usage chart. Kept counters, so the page never scans results.
+  aiCheckDaily: defineTable({
+    projectId: v.id("projects"),
+    day: v.string(),
+    judge: v.number(),
+    tests: v.number(),
+  }).index("by_projectId_and_day", ["projectId", "day"]),
+
   // Prepaid AI check packs. Spent after the plan's own checks run out, soonest expiry first; never billed after use.
   aiCheckTopups: defineTable({
     projectId: v.id("projects"),

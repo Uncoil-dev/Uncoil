@@ -234,7 +234,21 @@ async function takeTopupChecks(ctx: MutationCtx, projectId: Id<"projects">, coun
 }
 
 /** Takes up to `count` AI checks on Uncoil's key and returns how many it got: the plan's own checks first, then prepaid top-ups. Enterprise and unknown plans are not limited. */
-async function takeAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count: number) {
+async function takeAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count: number, kind: "judge" | "tests") {
+  const granted = await grantAiChecks(ctx, projectId, count);
+  if (granted > 0) await countDaily(ctx, projectId, kind, granted);
+  return granted;
+}
+
+/** Adds to the project's per-day counter for the Billing usage chart. */
+async function countDaily(ctx: MutationCtx, projectId: Id<"projects">, kind: "judge" | "tests", amount: number) {
+  const day = utcDay(Date.now());
+  const row = await ctx.db.query("aiCheckDaily").withIndex("by_projectId_and_day", (q) => q.eq("projectId", projectId).eq("day", day)).unique();
+  if (row) await ctx.db.patch(row._id, { [kind]: row[kind] + amount });
+  else await ctx.db.insert("aiCheckDaily", { projectId, day, judge: kind === "judge" ? amount : 0, tests: kind === "tests" ? amount : 0 });
+}
+
+async function grantAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count: number) {
   const now = Date.now();
   const project = await ctx.db.get(projectId);
   const tier = project ? projectPlanTier(project, now) : undefined;
@@ -248,7 +262,7 @@ async function takeAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count: 
 /** Used by the online grader before each AI judge call. */
 export const takeAiCheck = internalMutation({
   args: { projectId: v.id("projects") },
-  handler: async (ctx, args) => (await takeAiChecks(ctx, args.projectId, 1)) === 1,
+  handler: async (ctx, args) => (await takeAiChecks(ctx, args.projectId, 1, "judge")) === 1,
 });
 
 /** Used by test-set runs and test grades that run on Uncoil's model key: true when the project may make one more AI call today. */
@@ -256,6 +270,6 @@ export const useAiCheck = mutation({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
     await requireProject(ctx, args.projectId);
-    return (await takeAiChecks(ctx, args.projectId, 1)) === 1;
+    return (await takeAiChecks(ctx, args.projectId, 1, "tests")) === 1;
   },
 });

@@ -224,6 +224,8 @@ export default defineSchema({
       v.literal("slow_p95_seconds"),
       v.literal("minutes_without_runs"),
       v.literal("max_steps_per_run"),
+      v.literal("failed_runs_change_pct"),
+      v.literal("cost_change_pct"),
     ),
     threshold: v.number(),
     windowMinutes: v.number(),

@@ -74,7 +74,7 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
     <div className="grid gap-5">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0 max-w-xl">
-          <h2 className="font-pixel text-4xl leading-none tracking-[-0.04em] text-[#E6E9EE]">Privacy</h2>
+          <h2 className="!m-0 font-pixel !text-4xl leading-none tracking-[-0.04em] text-[#E6E9EE]">Privacy</h2>
           <p className="mt-3 text-[13px] leading-5 text-[#8B93A1]">
             Secrets are hidden on our side before anything is saved. Flip a switch to choose what gets hidden.
           </p>

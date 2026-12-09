@@ -935,6 +935,24 @@ export async function traceAgentPaths(projectId: string, filters: TraceListFilte
   };
 }
 
+/** Most steps drawn per session in the Sessions list. */
+export const SESSION_STRIP_STEPS = 24;
+export const SESSION_STRIP_MAX_SESSIONS = 100;
+export type SessionStripStep = { type: string; failed: boolean };
+
+/** The latest steps of each listed session, oldest first, with each step's kind and whether it failed. */
+export async function sessionStepStrips(projectId: string, sessionIds: string[]): Promise<Record<string, SessionStripStep[]>> {
+  const ids = [...new Set(sessionIds)].slice(0, SESSION_STRIP_MAX_SESSIONS);
+  if (ids.length === 0) return {};
+  const list = ids.map((id) => `'${sqlString(id)}'`).join(",");
+  const rows = await tinybirdRows<{ sessionId: string; steps: Array<[string, number | string]> }>(`
+    SELECT sessionId, arrayReverse(groupArray(${SESSION_STRIP_STEPS})(tuple(${STEP_TYPE}, toUInt8(${IS_ERROR})))) AS steps
+    FROM (SELECT sessionId, spanType, toolName, modelId, errorType, errorMessage, parentSpanId, createdAt FROM spans
+      WHERE projectId = '${sqlString(projectId)}' AND sessionId IN (${list}) AND spanType NOT IN ('run_end') ORDER BY createdAt DESC)
+    GROUP BY sessionId`);
+  return Object.fromEntries(rows.map((row) => [row.sessionId, row.steps.map(([type, failed]) => ({ type, failed: Boolean(Number(failed)) }))]));
+}
+
 export type FacetCounts = Partial<Record<FacetKey, Array<{ value: string; traces: number }>>>;
 
 /**

@@ -16,7 +16,7 @@ import { PricingClosing } from "./pricing-closing";
 
 const t = getCopy("en").pricing;
 const html = (founding = false) => renderToStaticMarkup(createElement(PricingPage, { founding }));
-const decode = (s: string) => s.replaceAll("&amp;", "&").replaceAll("&#x27;", "'").replaceAll("&quot;", '"');
+const decode = (s: string) => s.replaceAll("&#x27;", "'").replaceAll("&quot;", '"').replaceAll("&amp;", "&");
 
 describe("pricing page", () => {
   it("opens with every plan's price, a free start and a way to talk, and the founding line only while the offer runs", () => {

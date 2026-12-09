@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SUGGESTED_PRICES, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, withCostSource, type ModelPrice } from "./modelPricing.ts";
+import { SUGGESTED_PRICES, cacheTokensFrom, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, withCostSource, type ModelPrice } from "./modelPricing.ts";
 import { LIST_PRICES } from "../src/lib/list-prices.ts";
 import { DEFAULT_JUDGE_MODEL, MAX_DAILY_LIMIT, checkTrigger, estimatedGradeCost, judgeCost, judgeModel, startOfUtcDay, stepMatches, type RuleTrigger } from "./autoScoring.ts";
 
@@ -82,6 +82,33 @@ test("costFromTokens converts per-million prices and clamps bad token counts", (
   assert.equal(costFromTokens(p, 0, 0), 0);
   assert.equal(costFromTokens(p, -5, Number.NaN), 0);
   assert.equal(costFromTokens(p, Number.POSITIVE_INFINITY, 500_000), 5);
+});
+
+test("costFromTokens prices cache reads and writes at their own rates, inside the input count", () => {
+  const p: ModelPrice = { pattern: "m", inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.3, cacheWritePerM: 3.75 };
+  // 100 plain input, 800 cache reads, 100 cache writes, 500 output.
+  assert.equal(costFromTokens(p, 1000, 500, { read: 800, write: 100 }), (100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6);
+  // Cache counts larger than the input were counted apart from it, so they are added on top.
+  assert.equal(costFromTokens(p, 100, 0, { read: 800, write: 100 }), (100 * 3 + 800 * 0.3 + 100 * 3.75) / 1e6);
+  // A price without cache rates charges cached tokens as input.
+  assert.equal(costFromTokens(price("m", 2, 10), 1000, 0, { read: 800, write: 100 }), costFromTokens(price("m", 2, 10), 1000, 0));
+});
+
+test("cacheTokensFrom reads the usage shapes providers and integrations send", () => {
+  assert.deepEqual(cacheTokensFrom({ usage: { cache_read_input_tokens: 800, cache_creation_input_tokens: 100 } }), { read: 800, write: 100 });
+  assert.deepEqual(cacheTokensFrom({ usage: { prompt_tokens_details: { cached_tokens: 64 } } }), { read: 64, write: 0 });
+  assert.deepEqual(cacheTokensFrom({ usage: { input_tokens_details: { cached_tokens: 32 } } }), { read: 32, write: 0 });
+  assert.deepEqual(cacheTokensFrom({ usage: { input_token_details: { cache_read: 5, cache_write: 7 } } }), { read: 5, write: 7 });
+  assert.deepEqual(cacheTokensFrom({ usage: { cachedContentTokenCount: 9 } }), { read: 9, write: 0 });
+  assert.deepEqual(cacheTokensFrom({ cacheReadTokens: 3, cacheWriteTokens: 4 }), { read: 3, write: 4 });
+  assert.deepEqual(cacheTokensFrom(undefined), { read: 0, write: 0 });
+});
+
+test("list prices carry cache rates: listed cache reads, and Anthropic cache writes at 1.25 times input", () => {
+  const sonnet = findListPrice("claude-sonnet-4-6", LIST_PRICES);
+  assert.equal(sonnet?.cacheWritePerM, sonnet!.inputPerM * 1.25);
+  assert.ok(sonnet?.cacheReadPerM !== undefined && sonnet.cacheReadPerM < sonnet.inputPerM);
+  assert.equal(findListPrice("gpt-4o", LIST_PRICES)?.cacheWritePerM, undefined);
 });
 
 test("findListPrice takes date and version tags but never prices a newer model as an older one", () => {

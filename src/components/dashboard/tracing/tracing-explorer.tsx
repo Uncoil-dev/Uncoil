@@ -23,6 +23,7 @@ import { ColumnsMenu, DEFAULT_COLUMNS, columnLabel, extraCell, extraIdsFor, isKn
 import { FirstTraceEmpty } from "../first-trace-empty";
 import { TraceCharts, TracesOverTime, type ChartBucket } from "./trace-charts";
 import { PathsPanel, pathLabel, usePathsOpen } from "./paths-panel";
+import { VersionsPanel, useVersionsOpen } from "./versions-panel";
 import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type ErrorGroups } from "./error-groups";
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
@@ -119,6 +120,9 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const [pathsOpen, setPathsOpen] = usePathsOpen();
   // Label of the last clicked path, for its chip.
   const [pickedPath, setPickedPath] = useState<{ id: string; label: string } | null>(null);
+  const [versionsOpen, setVersionsOpen] = useVersionsOpen();
+  // Label of the last clicked prompt version, for its chip.
+  const [pickedVersion, setPickedVersion] = useState<{ id: string; label: string } | null>(null);
   const [fix, setFix] = useState<{ runId: string; question: string } | null>(null);
   const [why, setWhy] = useState<{ groupId: string; text: string } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -369,6 +373,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     ...(query.maxTokens ? [{ key: "maxTokens", label: `Tokens ≤ ${compactNumber(Number(query.maxTokens))}` }] : []),
     ...(query.errorGroup ? [{ key: "errorGroup", label: `Error: ${activeGroupLabel}` }] : []),
     ...(query.path ? [{ key: "path", label: `Common path: ${pickedPath?.id === query.path ? pickedPath.label : query.path.slice(0, 8)}` }] : []),
+    ...(query.version ? [{ key: "version", label: `Prompt version: ${pickedVersion?.id === query.version ? pickedVersion.label : query.version.slice(0, 8)}` }] : []),
     ...(query.node ? [{ key: "node", label: `Step: ${stepLabel(query.node)}` }] : []),
     ...(query.edge ? [{ key: "edge", label: `Path: ${query.edge.split(EDGE_SEPARATOR).map(stepLabel).join(" → ")}` }] : []),
   ];
@@ -487,6 +492,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           {chartMode ? null : (
             <PathsPanel projectId={projectId} params={apiParams} open={pathsOpen} active={query.path} onToggle={() => setPathsOpen(!pathsOpen)}
               onSelect={(path) => { setPickedPath({ id: path.id, label: pathLabel(path) }); update({ path: query.path === path.id ? "" : path.id }); }} />
+          )}
+
+          {chartMode ? null : (
+            <VersionsPanel projectId={projectId} params={apiParams} open={versionsOpen} active={query.version} clock={clock} onToggle={() => setVersionsOpen(!versionsOpen)}
+              onSelect={(agent, version) => { setPickedVersion({ id: version.id, label: `${agent} v${version.number}` }); update({ version: query.version === version.id ? "" : version.id }); }} />
           )}
 
           <div className="min-h-0 flex-1 overflow-auto px-4">

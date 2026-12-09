@@ -227,3 +227,10 @@ test("demoFilter with a topic matches every Topics page tile, including tiles me
     assert.deepEqual(filtered.map((run) => run.runId).sort(), [...topic.runIds].sort(), topic.name);
   }
 });
+
+test("demoDailyFailures lists at most three of yesterday's groups, most users hit first", () => {
+  const digest = queries.demoDailyFailures(NOW);
+  assert.ok(digest.groups.length > 0 && digest.groups.length <= 3);
+  assert.ok(digest.totalGroups >= digest.groups.length);
+  for (let i = 1; i < digest.groups.length; i++) assert.ok((digest.groups[i - 1]!.users ?? 0) >= (digest.groups[i]!.users ?? 0));
+});

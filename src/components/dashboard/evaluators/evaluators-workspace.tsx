@@ -9,6 +9,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
 import { checkCodeRule, RULE_HELP, runCodeRule } from "@/lib/evaluator-rules";
+import type { BackfillPlan } from "@/lib/evaluator-backfill";
 import { formatScoreValue } from "@/lib/score-utils";
 import { EmptyState } from "../empty/empty-state";
 import { SampleEvaluators } from "../empty/samples";
@@ -219,6 +220,7 @@ function EvaluatorPanel({ projectId, row, now, onClose, onToggle, onEdit }: { pr
           {[["Runs", stats.runs + (stats.windowFull ? "+" : "")], ["Passed", String(stats.passed)], ["Failed", String(stats.failed)], ["Errors", String(stats.errored)]].map(([label, value]) => <div key={label} className="bg-[#0E1115] px-2 py-2"><div className="font-mono text-base">{value}</div><div className="text-[10px] uppercase tracking-wider text-[#6B7380]">{label}</div></div>)}
         </div>
         {evaluator.type === "code" ? <TryRule criteria={evaluator.criteria} /> : null}
+        {evaluator.active ? <PastRuns projectId={projectId} evaluatorId={evaluator._id} /> : null}
         {results?.some((result) => result.status === "failed") ? (
           <div>
             <h3 className="mb-1.5 text-[10px] uppercase tracking-wider text-[#FF8A8A]">Failing examples</h3>
@@ -243,6 +245,47 @@ function EvaluatorPanel({ projectId, row, now, onClose, onToggle, onEdit }: { pr
         </div>
       </div>
     </aside>
+  );
+}
+
+const DAY_CHOICES = [1, 7, 30] as const;
+
+/** Runs the evaluator on runs that already happened: counts them and shows the cost first, and grades only after a second click. */
+function PastRuns({ projectId, evaluatorId }: { projectId: string; evaluatorId: string }) {
+  const [days, setDays] = useState<number>(7);
+  const [plan, setPlan] = useState<BackfillPlan | null>(null);
+  const [outcome, setOutcome] = useState<{ graded: number; failed: number; skipped: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function call(confirm: boolean) {
+    setBusy(true); setError(null);
+    try {
+      const response = await fetch(`/api/projects/${projectId}/evaluators/${evaluatorId}/backfill`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ days, confirm }) });
+      const data = await response.json() as { plan?: BackfillPlan; result?: { graded: number; failed: number; skipped: number }; error?: string };
+      if (!response.ok || !data.plan) throw new Error(data.error ?? "Could not count past runs.");
+      setPlan(data.plan);
+      setOutcome(confirm ? data.result ?? null : null);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not count past runs."); } finally { setBusy(false); }
+  }
+  return (
+    <div className="rounded border border-[#1F242C] bg-[#0E1115] p-3">
+      <h3 className="text-[10px] uppercase tracking-wider text-[#6B7380]">Run on past runs</h3>
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#C9CED6]">
+        <span>Runs from the last</span>
+        {DAY_CHOICES.map((choice) => <button key={choice} type="button" aria-pressed={days === choice} onClick={() => { setDays(choice); setPlan(null); setOutcome(null); }} className={`${control} ${days === choice ? "border-[#F4D44D] text-white" : ""}`}>{choice === 1 ? "day" : `${choice} days`}</button>)}
+        <button type="button" disabled={busy} onClick={() => void call(false)} className={control}>{busy && !plan ? "Counting…" : "Count runs"}</button>
+      </div>
+      {plan ? (
+        <div className="mt-3 grid gap-2 text-xs" role="status">
+          <p>{plan.matching.toLocaleString("en-US")} finished {plan.matching === 1 ? "run" : "runs"} in that time, {plan.alreadyGraded.toLocaleString("en-US")} already graded by this version. {plan.toGrade ? <>This will grade <strong>{plan.toGrade.toLocaleString("en-US")}</strong>{plan.limitedBy === "batch" ? " (the newest; run it again for more)" : ""}.</> : "Nothing left to grade."}</p>
+          {plan.estimatedCostUsd > 0 ? <p className="text-[#8B93A1]">About {formatCost(plan.estimatedCostUsd)} of model use{plan.ownKey ? ", billed to your own AI key." : <>; it uses {plan.aiChecks.toLocaleString("en-US")} of your AI checks.</>}</p> : null}
+          {plan.limitedBy === "ai_checks" ? <p className="text-[#F4D44D]">Your plan has only {plan.toGrade.toLocaleString("en-US")} AI checks left, so the rest is skipped. Add your own AI key in Project settings to grade them all.</p> : null}
+          {plan.toGrade > 0 && !outcome ? <button type="button" disabled={busy} onClick={() => void call(true)} className={`${control} justify-self-start border-[#F4D44D] text-white`}>{busy ? "Grading…" : `Grade ${plan.toGrade.toLocaleString("en-US")} ${plan.toGrade === 1 ? "run" : "runs"}`}</button> : null}
+        </div>
+      ) : null}
+      {outcome ? <p className="mt-2 text-xs text-[#5BE3A0]" role="status">Graded {outcome.graded}{outcome.failed ? `, ${outcome.failed} could not be graded` : ""}{outcome.skipped ? `, ${outcome.skipped} skipped` : ""}. Results show in Recent runs and on each trace.</p> : null}
+      {error ? <p className="mt-2 text-xs text-[#FF8A8A]" role="alert">{error}</p> : null}
+    </div>
   );
 }
 

@@ -95,6 +95,8 @@ export function costliestRuns(runs: Run[], from: number, to: number) {
     .map((run) => ({ runId: run.runId as string, costUsd: Math.round(costOf(run) * 100) / 100, status: run.status, model: run.primaryModel }));
 }
 
+const costsUrl = (dashboardUrl: string) => `${dashboardUrl}/costs`;
+
 export const runUrl = (dashboardUrl: string, runId: string) => `${dashboardUrl}/runs/${encodeURIComponent(runId)}`;
 
 const runLabel = (run: WeeklySummary["topRuns"][number]) => `$${run.costUsd.toFixed(2)} ${run.model ?? "unknown model"}, ${run.status}, run ${run.runId}`;
@@ -122,6 +124,8 @@ function change(now: number, before: number) {
   return pct === 0 ? "no change" : `${pct > 0 ? "up" : "down"} ${Math.abs(pct)}% on last week`;
 }
 
+export type CostDoctorLines = { totalUsd: number; lines: string[] };
+
 export type BudgetLine = { name: string; spent: number; limitUsd: number; period: BudgetPeriod };
 
 function escapeHtml(value: string) {
@@ -148,19 +152,28 @@ export function summaryLines(projectName: string, summary: WeeklySummary, budget
   return { title: `${projectName}: ${day(summary.from)} to ${day(summary.to - 1)}`, lines };
 }
 
-export function renderSummaryEmail(projectName: string, summary: WeeklySummary, budgets: BudgetLine[], dashboardUrl: string, unsubscribeLink?: string) {
+export function renderSummaryEmail(projectName: string, summary: WeeklySummary, budgets: BudgetLine[], dashboardUrl: string, unsubscribeLink?: string, doctor?: CostDoctorLines) {
   const { title, lines } = summaryLines(projectName, summary, budgets);
   const topText = summary.topRuns.length ? `\n\nCostliest runs:\n${summary.topRuns.map((run) => `${runLabel(run)}\n${runUrl(dashboardUrl, run.runId)}`).join("\n")}` : "";
   const topHtml = summary.topRuns.length ? `<h3 style="margin:16px 0 4px;font-size:14px">Costliest runs</h3><ol style="padding-left:18px;line-height:1.7">${summary.topRuns.map((run) => `<li><a href="${escapeHtml(runUrl(dashboardUrl, run.runId))}">${escapeHtml(runLabel(run))}</a></li>`).join("")}</ol>` : "";
+  const doctorHead = doctor?.lines.length ? `Cost doctor: up to $${doctor.totalUsd.toFixed(2)} a week could be saved` : "";
+  const doctorText = doctor?.lines.length ? `\n\n${doctorHead}:\n${doctor.lines.map((line) => `- ${line}`).join("\n")}\n${costsUrl(dashboardUrl)}` : "";
+  const doctorHtml = doctor?.lines.length ? `<h3 style="margin:16px 0 4px;font-size:14px">${escapeHtml(doctorHead)}</h3><ul style="padding-left:18px;line-height:1.7">${doctor.lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul><p><a href="${escapeHtml(costsUrl(dashboardUrl))}">See the fixes</a></p>` : "";
   const quiet = summary.current.runs === 0 ? "\nNo runs came in this week. If that's unexpected, check that your app is still sending traces." : "";
   return {
     subject: `Your Uncoil week: ${title}`,
-    text: `${title}\n\n${lines.join("\n")}${topText}${quiet}\n\nSee the details: ${dashboardUrl}\n\nYou get this every Monday. Turn it off any time from Alerts in your dashboard.${unsubscribeLink ? `\nUnsubscribe: ${unsubscribeLink}` : ""}`,
-    html: `<div style="font-family:Arial,sans-serif;max-width:520px"><h2 style="margin:0 0 12px">${escapeHtml(title)}</h2><ul style="padding-left:18px;line-height:1.7">${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>${topHtml}${quiet ? `<p>${escapeHtml(quiet.trim())}</p>` : ""}<p><a href="${escapeHtml(dashboardUrl)}">See the details</a></p><p style="color:#666;font-size:12px">You get this every Monday. Turn it off any time from Alerts in your dashboard.${unsubscribeLink ? ` <a href="${escapeHtml(unsubscribeLink)}">Unsubscribe</a>` : ""}</p></div>`,
+    text: `${title}\n\n${lines.join("\n")}${topText}${doctorText}${quiet}\n\nSee the details: ${dashboardUrl}\n\nYou get this every Monday. Turn it off any time from Alerts in your dashboard.${unsubscribeLink ? `\nUnsubscribe: ${unsubscribeLink}` : ""}`,
+    html: `<div style="font-family:Arial,sans-serif;max-width:520px"><h2 style="margin:0 0 12px">${escapeHtml(title)}</h2><ul style="padding-left:18px;line-height:1.7">${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>${topHtml}${doctorHtml}${quiet ? `<p>${escapeHtml(quiet.trim())}</p>` : ""}<p><a href="${escapeHtml(dashboardUrl)}">See the details</a></p><p style="color:#666;font-size:12px">You get this every Monday. Turn it off any time from Alerts in your dashboard.${unsubscribeLink ? ` <a href="${escapeHtml(unsubscribeLink)}">Unsubscribe</a>` : ""}</p></div>`,
   };
 }
 
 /** Slack lines for the costliest runs, each linking to its trace. */
 export function costliestRunSlackLines(summary: WeeklySummary, dashboardUrl: string) {
   return summary.topRuns.map((run) => `<${runUrl(dashboardUrl, run.runId)}|${runLabel(run).replace(/[<>&|]/g, "")}>`);
+}
+
+/** Slack lines for the cost doctor, empty when there is nothing to fix. */
+export function costDoctorSlackLines(doctor: CostDoctorLines | undefined, dashboardUrl: string) {
+  if (!doctor?.lines.length) return [];
+  return [`*Cost doctor: up to $${doctor.totalUsd.toFixed(2)} a week could be saved*`, ...doctor.lines.map((line) => `• ${line.replace(/[<>&|]/g, "")}`), `<${costsUrl(dashboardUrl)}|See the fixes>`];
 }

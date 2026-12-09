@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { budgetLevel, spendBetween, buildWeeklySummary, describeBudget, periodBounds, projectSpend, renderSummaryEmail, summaryLines } from "./spendMetrics";
+import { budgetLevel, spendBetween, buildWeeklySummary, describeBudget, periodBounds, projectSpend, renderSummaryEmail, summaryLines, costDoctorSlackLines } from "./spendMetrics";
 
 test("period bounds: week starts Monday, month on the 1st (UTC)", () => {
   const wed = Date.UTC(2026, 9, 14, 12);
@@ -77,4 +77,19 @@ test("a run with a non-finite cost counts as zero in spend totals and the weekly
   expect(summary.current.costUsd).toBe(3);
   expect(summary.topModels[0].costUsd).toBe(3);
   expect(summary.topRuns.map((r) => r.runId)).toEqual(["a"]);
+});
+
+test("weekly email adds the cost doctor lines and a link to the Costs page, and nothing when there are no fixes", () => {
+  const summary = buildWeeklySummary([], Date.UTC(2026, 9, 19, 8));
+  const doctor = { totalUsd: 18.2, lines: ["Cap retries on GPT-4o: $11.20 a week", "Stop repeating <b>calls</b>: $7.00 a week"] };
+  const email = renderSummaryEmail("Demo", summary, [], "https://x.test/dashboard/p1", undefined, doctor);
+  expect(email.text).toContain("Cost doctor: up to $18.20 a week could be saved");
+  expect(email.text).toContain("- Cap retries on GPT-4o: $11.20 a week");
+  expect(email.text).toContain("https://x.test/dashboard/p1/costs");
+  expect(email.html).toContain("Stop repeating &lt;b&gt;calls&lt;/b&gt;");
+  expect(renderSummaryEmail("Demo", summary, [], "https://x.test/dashboard/p1", undefined, { totalUsd: 0, lines: [] }).text).not.toContain("Cost doctor");
+  expect(costDoctorSlackLines(undefined, "https://x.test/d")).toEqual([]);
+  const slack = costDoctorSlackLines(doctor, "https://x.test/d").join("\n");
+  expect(slack).toContain("Cap retries on GPT-4o");
+  expect(slack).not.toContain("<b>");
 });

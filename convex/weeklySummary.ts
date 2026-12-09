@@ -7,8 +7,8 @@ import { canAccessProject } from "./alerts";
 import { EMAIL_PATTERN, cleanSlackUrl } from "./alertRules";
 import { MAX_RUNS_SCANNED, runsSince } from "./budgets";
 import { postJson, sendEmail } from "./notify";
-import { buildWeeklySummary, costliestRunSlackLines, periodBounds, renderSummaryEmail, spendBetween, summaryLines } from "./spendMetrics";
-import type { BudgetLine } from "./spendMetrics";
+import { buildWeeklySummary, costDoctorSlackLines, costliestRunSlackLines, periodBounds, renderSummaryEmail, spendBetween, summaryLines } from "./spendMetrics";
+import type { BudgetLine, CostDoctorLines } from "./spendMetrics";
 import { siteBase } from "./alertMessages";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
 
@@ -123,19 +123,34 @@ export const content = internalQuery({
     const settings = await ctx.db.get(summaryId);
     if (!settings) return null;
     const built = await build(ctx, settings.projectId, Date.now());
-    return { settings: { emailTo: settings.emailTo, slackUrl: settings.slackUrl }, ...built };
+    return { settings: { emailTo: settings.emailTo, slackUrl: settings.slackUrl, projectId: settings.projectId }, ...built };
   },
 });
+
+/** This week's top cost fixes from the app, or undefined when it is unreachable; the email then goes out without them. */
+async function fetchCostDoctor(projectId: string): Promise<CostDoctorLines | undefined> {
+  const secret = process.env.UNCOIL_RETENTION_SECRET ?? process.env.TRACIFY_RETENTION_SECRET;
+  if (!secret) return undefined;
+  try {
+    const response = await fetch(`${SITE}/api/cost-doctor/weekly`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify({ projectId }), redirect: "manual", signal: AbortSignal.timeout(8_000) });
+    if (!response.ok) return undefined;
+    const body = (await response.json()) as Partial<CostDoctorLines>;
+    return Array.isArray(body.lines) && typeof body.totalUsd === "number" ? { totalUsd: body.totalUsd, lines: body.lines.filter((line): line is string => typeof line === "string").slice(0, 3) } : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export const deliver = internalAction({
   args: { summaryId: v.id("weeklySummaries"), weekKey: v.string() },
   handler: async (ctx, { summaryId, weekKey }) => {
     const data = await ctx.runQuery(internal.weeklySummary.content, { summaryId });
     if (!data) return;
+    const doctor = await fetchCostDoctor(data.settings.projectId);
     const sends: Promise<unknown>[] = [];
     if (data.settings.emailTo.length > 0) {
       const link = unsubscribeUrl(process.env.CONVEX_SITE_URL, await createUnsubscribeToken("weekly", summaryId));
-      const email = renderSummaryEmail(data.projectName, data.summary, data.budgets, data.dashboardUrl, link);
+      const email = renderSummaryEmail(data.projectName, data.summary, data.budgets, data.dashboardUrl, link, doctor);
       sends.push(sendEmail({
         to: data.settings.emailTo,
         ...email,
@@ -146,8 +161,10 @@ export const deliver = internalAction({
     if (data.settings.slackUrl) {
       const { title, lines } = summaryLines(data.projectName, data.summary, data.budgets);
       const costliest = costliestRunSlackLines(data.summary, data.dashboardUrl);
+      const doctorLines = costDoctorSlackLines(doctor, data.dashboardUrl);
+      const doctorText = doctorLines.length ? `\n${doctorLines.join("\n")}` : "";
       const costliestText = costliest.length ? `\n*Costliest runs*\n${costliest.map((line) => `• ${line}`).join("\n")}` : "";
-      sends.push(postJson("slack", data.settings.slackUrl, { text: `*Your Uncoil week: ${title}*\n${lines.map((line) => `• ${line}`).join("\n")}${costliestText}\n<${data.dashboardUrl}|See the details>` }));
+      sends.push(postJson("slack", data.settings.slackUrl, { text: `*Your Uncoil week: ${title}*\n${lines.map((line) => `• ${line}`).join("\n")}${costliestText}${doctorText}\n<${data.dashboardUrl}|See the details>` }));
     }
     await Promise.all(sends);
   },

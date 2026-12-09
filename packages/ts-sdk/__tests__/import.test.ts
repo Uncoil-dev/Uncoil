@@ -28,6 +28,13 @@ describe("gateway export mapping", () => {
     expect(mapGatewayRow({ model: "x" })).toBeNull();
   });
 
+  it("reads Helicone's export: the session id property and a CSV keyed by response id", () => {
+    const csv = 'response_id,response_status,request_created_at,request_properties,request_user_id,model,prompt_tokens,completion_tokens,latency,cost\n"resp-1","200","2026-12-01T10:00:00Z","{""Helicone-Session-Id"":""sess-4"",""team"":""x""}","u-1","gpt-4o","5","2","300","0.001"\n';
+    const span = mapGatewayRow(parseGatewayExport(csv)[0])!;
+    expect(span).toMatchObject({ runId: "import_resp-1", sessionId: "sess-4", endUserId: "u-1", latencyMs: 300, costUsd: 0.001 });
+    expect(span.metadata).toEqual({ team: "x", source: "gateway-import" });
+  });
+
   it("reads CSV with quoted JSON bodies", () => {
     const csv = 'request_id,model,request_body,prompt_tokens,properties\nr1,gpt-4o,"{""a"": ""line1\\nline2""}",5,"{""team"":""x""}"\n';
     const [parsed] = parseGatewayExport(csv);

@@ -223,6 +223,8 @@ export default defineSchema({
     ),
     threshold: v.number(),
     windowMinutes: v.number(),
+    // The rule only fires when at least this many runs started inside the window.
+    minRuns: v.optional(v.number()),
     environment: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
     emailTo: v.array(v.string()),

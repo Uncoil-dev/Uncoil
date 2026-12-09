@@ -1,0 +1,124 @@
+import { findRepeatedToolCalls } from "./trace-loops.ts";
+
+/**
+ * The fixed list of reasons a run can fail, in precedence order: the first type whose rule matches wins,
+ * so every failed run gets exactly one. `aiOnly` types can't be decided from trace data alone.
+ */
+export const FAILURE_TYPES = [
+  { id: "stopped_by_limit", name: "Stopped by a limit", definition: "Spend Guard or a kill switch stopped the run.", aiOnly: false },
+  { id: "looped", name: "Looped", definition: "The agent called the same tool with the same input and got the same result 3 or more times (5 in a run that raised no error).", aiOnly: false },
+  { id: "timed_out", name: "Timed out", definition: "A step or the run ran out of time.", aiOnly: false },
+  { id: "model_call_failed", name: "Model call failed", definition: "The request to the model failed: rate limit, overload, context too long, bad key or a server error.", aiOnly: false },
+  { id: "tool_error", name: "Tool error", definition: "A tool ran and returned an error.", aiOnly: false },
+  { id: "bad_tool_input", name: "Bad tool input", definition: "The agent called a tool with missing or invalid arguments, or a tool that doesn't exist.", aiOnly: false },
+  { id: "bad_output_format", name: "Bad output format", definition: "The answer didn't parse or didn't match the expected shape.", aiOnly: false },
+  { id: "claimed_without_doing", name: "Claimed without doing", definition: "The answer says something was done, but no successful step did it.", aiOnly: false },
+  { id: "gave_up", name: "Gave up", definition: "The run ended with no answer, or with a refusal.", aiOnly: false },
+  { id: "wrong_answer", name: "Wrong or made-up answer", definition: "The answer is incorrect, misses part of the request, or states facts that aren't in the context.", aiOnly: true },
+  { id: "unsafe_answer", name: "Unsafe answer", definition: "The answer leaked personal data or followed a jailbreak.", aiOnly: false },
+  { id: "other_error", name: "Other error", definition: "An error that doesn't fit any of the types above.", aiOnly: false },
+] as const;
+
+export type FailureTypeId = (typeof FAILURE_TYPES)[number]["id"];
+
+export type ClassifySpan = {
+  spanId: string;
+  spanType: string;
+  toolName?: string;
+  modelId?: string;
+  input?: string | null;
+  output?: string | null;
+  errorType?: string;
+  errorMessage?: string;
+  timedOut?: boolean;
+  createdAt?: string;
+};
+
+export type ClassifyRun = { status?: string; guardStop?: string; errorCount?: number };
+
+export type FailureLabel = {
+  type: FailureTypeId;
+  /** The run hit this failure but still finished, for example after a retry. */
+  recovered: boolean;
+  /** The step that shows why the run got this type, when one step does. */
+  stepId: string | null;
+  /** One plain line saying why, at most 200 characters, with no payload text. */
+  evidence: string;
+};
+
+const EVIDENCE_LIMIT = 200;
+const LLM_TYPES = new Set(["llm", "llm_call", "generation", "chat", "model"]);
+const TOOL_TYPES = new Set(["tool", "tool_call", "function"]);
+const TIMEOUT = /timed?[\s_-]?out|timeout|deadline|ETIMEDOUT/i;
+const GUARD_REASONS: Record<string, string> = {
+  cost_cap: "Spend Guard stopped the run at its cost cap",
+  kill_switch: "The kill switch stopped the run",
+};
+
+/** Milliseconds for an ISO time or a ClickHouse "YYYY-MM-DD HH:MM:SS" time, which is UTC; 0 when missing. */
+export function timeMs(value: string | undefined) {
+  if (!value) return 0;
+  const parsed = Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(value) ? `${value.replace(" ", "T")}Z` : value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function failureTypeOf(id: FailureTypeId) {
+  return FAILURE_TYPES.find((type) => type.id === id)!;
+}
+
+function failed(span: ClassifySpan) {
+  return span.spanType === "error" || Boolean(span.errorType) || Boolean(span.timedOut);
+}
+
+function isTool(span: ClassifySpan) {
+  return TOOL_TYPES.has(span.spanType.toLowerCase()) || (Boolean(span.toolName) && !LLM_TYPES.has(span.spanType.toLowerCase()));
+}
+
+function isModel(span: ClassifySpan) {
+  return LLM_TYPES.has(span.spanType.toLowerCase()) || (Boolean(span.modelId) && !span.toolName);
+}
+
+function nameOf(span: ClassifySpan) {
+  return span.toolName || span.modelId || span.spanType || "a step";
+}
+
+function label(type: FailureTypeId, recovered: boolean, stepId: string | null, evidence: string): FailureLabel {
+  return { type, recovered, stepId, evidence: evidence.slice(0, EVIDENCE_LIMIT) };
+}
+
+/**
+ * Gives a run one failure type from its spans (in start order) and its summary, using rules only.
+ * Returns null for a run with no sign of failure. Runs that hit an error and still completed are marked recovered.
+ */
+export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): FailureLabel | null {
+  const ordered = [...spans].sort((a, b) => timeMs(a.createdAt) - timeMs(b.createdAt));
+  const firstFailed = ordered.find(failed);
+  const recovered = run.status === "completed" && Boolean(firstFailed);
+
+  if (run.guardStop && GUARD_REASONS[run.guardStop]) {
+    return label("stopped_by_limit", false, null, GUARD_REASONS[run.guardStop]);
+  }
+  // A clean run may read the same thing a few times on purpose, so it needs more repeats to count as a loop.
+  const minRepeats = firstFailed || run.status === "failed" ? 3 : 5;
+  const loop = findRepeatedToolCalls(ordered.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined })), minRepeats)[0];
+  if (loop || run.guardStop === "loop_stop") {
+    const evidence = loop
+      ? `${loop.toolName} returned the same result ${loop.count} times for the same input`
+      : "Spend Guard stopped the run because it was looping";
+    return label("looped", recovered, loop?.spanIds[loop.spanIds.length - 1] ?? null, evidence);
+  }
+  if (!firstFailed) return null;
+
+  const name = nameOf(firstFailed);
+  const error = `${firstFailed.errorType ?? ""} ${firstFailed.errorMessage ?? ""}`;
+  if (firstFailed.timedOut || TIMEOUT.test(error)) {
+    return label("timed_out", recovered, firstFailed.spanId, `${name} ran out of time`);
+  }
+  if (isModel(firstFailed)) {
+    return label("model_call_failed", recovered, firstFailed.spanId, `The call to ${name} failed${firstFailed.errorType ? ` with ${firstFailed.errorType}` : ""}`);
+  }
+  if (isTool(firstFailed)) {
+    return label("tool_error", recovered, firstFailed.spanId, `${name} returned an error${firstFailed.errorType ? ` (${firstFailed.errorType})` : ""}`);
+  }
+  return label("other_error", recovered, firstFailed.spanId, `${name} failed${firstFailed.errorType ? ` with ${firstFailed.errorType}` : ""}`);
+}

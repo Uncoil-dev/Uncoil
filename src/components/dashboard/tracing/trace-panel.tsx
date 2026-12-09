@@ -5,7 +5,7 @@ import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
-import { slowestStep } from "@/lib/trace-critical-path";
+import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
 import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData } from "./format";
 
 
@@ -208,6 +208,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   }))), [spans]);
   const loop = useMemo(() => findRepeatedToolCalls(spans ?? [])[0], [spans]);
   const slowest = useMemo(() => slowestStep(spans ?? []), [spans]);
+  const critical = useMemo(() => criticalSteps(spans ?? []), [spans]);
   const deadEnds = useMemo(() => (spans ?? []).filter((span) => stepKind(span.spanType) === "tool" && !isFailed(span) && !contentNotRecorded(span.metadata) && isEmptyToolResult(span.output)).length, [spans]);
   const counts = useMemo(() => Object.fromEntries(STEP_FILTERS.map((filter) => [filter.id, (spans ?? []).filter((span) => matchesFilter(span, filter.id)).length])) as Record<StepFilter, number>, [spans]);
   // Earliest failing step by start time.
@@ -407,7 +408,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             <ContextGrowth spans={spans} />
             <div id="trace-view" role="tabpanel" aria-label={`${TRACE_VIEWS.find((item) => item.id === view)!.label} view`} className={`min-h-0 flex-1 ${view === "tree" ? "overflow-auto" : "overflow-hidden"}`}>
               {view === "timeline" ? (
-                <TraceTimeline rows={visibleRows} spans={bySpanId} totalMs={totalMs} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} />
+                <TraceTimeline rows={visibleRows} spans={bySpanId} totalMs={totalMs} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} critical={critical} />
               ) : view === "graph" ? (
                 <TraceGraph roots={tree.roots} spans={bySpanId} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} />
               ) : (

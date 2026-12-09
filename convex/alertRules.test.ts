@@ -254,7 +254,7 @@ test("the scheduled check reaches every enabled rule, not just the first 500", a
   expect(firing).toBe(520);
 });
 
-const pdKey = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4";
+const pdKey = "abcd1234".repeat(4);
 
 test("a rule can notify PagerDuty alone, the key is checked and never shown back", async () => {
   const { projectId, owner } = await setup();

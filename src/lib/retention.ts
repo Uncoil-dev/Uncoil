@@ -34,13 +34,33 @@ export function groupProjectsByRetention(projects: readonly { projectId: string;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** A kept run stays this long from the moment it is kept, on every plan, past the normal history window. */
+export const KEEP_DAYS = 90;
+
+/**
+ * How many runs a project may keep at once, shown on the pricing page and in the docs.
+ * Enterprise and unknown tiers get the ceiling the daily purge can carry (MAX_KEPT_RUNS).
+ */
+export const KEPT_RUN_LIMITS: Readonly<Record<string, number>> = { free: 200, pro: 2000, team: 10000 };
+export const MAX_KEPT_RUNS = 10_000;
+
+/** The most runs a plan may keep at once. */
+export function keptRunLimit(tier: string | undefined): number {
+  return Math.min(KEPT_RUN_LIMITS[tier ?? "free"] ?? MAX_KEPT_RUNS, MAX_KEPT_RUNS);
+}
+
+/** Whether a run is kept past the history window right now. */
+export function isKept(run: { keepUntil?: number }, now: number): boolean {
+  return typeof run.keepUntil === "number" && run.keepUntil > now;
+}
+
 /**
  * Whether a run still falls inside the retention window. Mirrors the daily purge (which deletes only what is
  * strictly older than `now - days`), so a run exactly `days` days old is still shown. Timestamps are parsed
- * as instants, so offsets such as `+02:00` do not change the result. Unparsable timestamps stay visible.
+ * as instants, so offsets such as `+02:00` do not change the result. Unparsable timestamps and kept runs stay visible.
  */
-export function isWithinRetention(run: { createdAt?: string; startedAt: string }, days: number | null, now: number): boolean {
-  if (days === null) return true;
+export function isWithinRetention(run: { createdAt?: string; startedAt: string; keepUntil?: number }, days: number | null, now: number): boolean {
+  if (days === null || isKept(run, now)) return true;
   const timestamp = Date.parse(run.createdAt ?? run.startedAt);
   return !Number.isFinite(timestamp) || timestamp >= now - days * DAY_MS;
 }

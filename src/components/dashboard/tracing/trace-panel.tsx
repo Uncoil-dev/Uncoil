@@ -30,6 +30,7 @@ import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
 import { findRepeatedToolCalls } from "@/lib/trace-loops";
+import { findSaidDoneDidNothing } from "@/lib/said-done";
 import { stepKind, TraceGraph, TraceTimeline, TypeIcon } from "./trace-views";
 
 type Span = {
@@ -207,6 +208,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     name: spanName(span), input: span.input, errorType: span.errorType,
   }))), [spans]);
   const loop = useMemo(() => findRepeatedToolCalls(spans ?? [])[0], [spans]);
+  const saidDone = useMemo(() => findSaidDoneDidNothing((spans ?? []).map((span) => ({
+    spanId: span.spanId, spanType: span.spanType, createdAt: toIso(span.createdAt), output: span.output,
+    failed: isFailed(span), contentRecorded: !contentNotRecorded(span.metadata),
+  }))), [spans]);
   const slowest = useMemo(() => slowestStep(spans ?? []), [spans]);
   const critical = useMemo(() => criticalSteps(spans ?? []), [spans]);
   const deadEnds = useMemo(() => (spans ?? []).filter((span) => stepKind(span.spanType) === "tool" && !isFailed(span) && !contentNotRecorded(span.metadata) && isEmptyToolResult(span.output)).length, [spans]);
@@ -320,6 +325,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {loop ? (
           <button type="button" onClick={() => jumpToStep(loop.spanIds[0])} title={`${loop.toolName} was called ${loop.count} times with the same input and result`} className="rounded bg-[#3A2D12] px-1.5 py-0.5 text-[#F5C451] hover:bg-[#4A3A18]">
             Looped x{loop.count} · {loop.toolName}
+          </button>
+        ) : null}
+        {saidDone ? (
+          <button type="button" onClick={() => jumpToStep(saidDone.spanId)} title={`The last answer says "${saidDone.claim}" but every tool step in this run failed or came back empty`} className="rounded bg-[#3A2D12] px-1.5 py-0.5 text-[#F5C451] hover:bg-[#4A3A18]">
+            Said done, did nothing
           </button>
         ) : null}
         {slowest && bySpanId.get(slowest.spanId) ? (

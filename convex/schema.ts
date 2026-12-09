@@ -139,6 +139,8 @@ export default defineSchema({
     errorCount: v.optional(v.number()),
     // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
     failureCheck: v.optional(v.number()),
+    // Epoch ms until which this run is kept past the plan's history window; set when someone keeps the run.
+    keepUntil: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])
@@ -146,7 +148,8 @@ export default defineSchema({
     .index("by_projectId_createdAt", ["projectId", "createdAt"])
     .index("by_projectId_status", ["projectId", "status"])
     .index("by_projectId_and_sessionId", ["projectId", "sessionId"])
-    .index("by_projectId_environment_createdAt", ["projectId", "environment", "createdAt"]),
+    .index("by_projectId_environment_createdAt", ["projectId", "environment", "createdAt"])
+    .index("by_projectId_and_keepUntil", ["projectId", "keepUntil"]),
 
   sessions: defineTable({
     projectId: v.id("projects"),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { plans } from "./pricing-plans.ts";
-import { effectiveRetentionDays, groupProjectsByRetention, isWithinRetention, planRetentionDays } from "./retention.ts";
+import { effectiveRetentionDays, groupProjectsByRetention, isWithinRetention, keptRunLimit, planRetentionDays } from "./retention.ts";
 
 test("retention days match the pricing page", () => {
   for (const plan of plans) {
@@ -48,4 +48,13 @@ test("retention compares instants, prefers createdAt and never hides runs when t
   assert.equal(isWithinRetention({ startedAt: "2026-11-23T14:00:00+02:00" }, 7, now), true);
   assert.equal(isWithinRetention({ startedAt: "2026-11-30T00:00:00Z", createdAt: "2026-11-01T00:00:00Z" }, 7, now), false);
   assert.equal(isWithinRetention({ startedAt: "2020-01-01T00:00:00Z" }, null, now), true);
+});
+
+test("a kept run stays visible past the window until its keep date passes", () => {
+  const now = Date.parse("2026-11-30T12:00:00.000Z");
+  const old = { startedAt: "2026-10-01T00:00:00Z" };
+  assert.equal(isWithinRetention({ ...old, keepUntil: now + 1 }, 7, now), true);
+  assert.equal(isWithinRetention({ ...old, keepUntil: now }, 7, now), false);
+  assert.equal(keptRunLimit(undefined), 200);
+  assert.equal(keptRunLimit("enterprise"), null);
 });

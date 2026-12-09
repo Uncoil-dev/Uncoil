@@ -245,3 +245,28 @@ test("projects without a plan tier are listed as free", async () => {
   expect(page.projects).toEqual([{ projectId: expect.any(String), planTier: "free", retentionDays: undefined }]);
   expect(page.continueCursor).toBeNull();
 });
+
+test("kept runs survive the purge until their keep date, and do not block older runs behind them", async () => {
+  const { t, projectId } = await setup();
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 500; i++) {
+      await ctx.db.insert("agentRuns", {
+        runId: `kept${i}`, status: "failed", spanCount: 1, totalCostUsd: 0, projectId,
+        createdAt: iso(CUTOFF - 10_000), startedAt: iso(CUTOFF - 10_000), keepUntil: now + 60_000,
+      });
+    }
+  });
+  await t.run((ctx) => ctx.db.insert("agentRuns", {
+    runId: "expired-keep", status: "failed", spanCount: 1, totalCostUsd: 0, projectId,
+    createdAt: iso(CUTOFF - 5_000), startedAt: iso(CUTOFF - 5_000), keepUntil: now - 1,
+  }));
+  await addRun(t, projectId, "old", { createdAt: iso(CUTOFF - 1), startedAt: iso(CUTOFF - 1) });
+
+  const result = await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
+
+  expect(result).toEqual({ deleted: 2, hasMore: false });
+  const runs = await t.run((ctx) => ctx.db.query("agentRuns").collect());
+  expect(runs).toHaveLength(500);
+  expect(runs.every((run) => run.runId.startsWith("kept"))).toBe(true);
+});

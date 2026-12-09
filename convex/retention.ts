@@ -47,8 +47,14 @@ export const purgeProjectData = mutation({
     let deleted = 0;
     let hasMore = false;
 
-    // Runs without createdAt sort first in this index and are judged by startedAt.
-    const runs = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).lt("createdAt", cutoffIso)).take(BATCH);
+    // Runs without createdAt sort first in this index and are judged by startedAt. Kept runs are skipped here,
+    // so a page full of them never hides older runs that may go.
+    const now = Date.now();
+    const runs = await ctx.db
+      .query("agentRuns")
+      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).lt("createdAt", cutoffIso))
+      .filter((q) => q.or(q.eq(q.field("keepUntil"), undefined), q.lte(q.field("keepUntil"), now)))
+      .take(BATCH);
     let runsDeleted = 0;
     for (const run of runs) {
       const timestamp = Date.parse(run.createdAt ?? run.startedAt);

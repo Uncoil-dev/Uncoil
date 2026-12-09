@@ -11,12 +11,15 @@ export type UnhappyResult = {
 
 // wrong: the user says the answer was incorrect or did not work. Questions ("is it wrong to...") are skipped.
 const WRONG =
-  /\b(that'?s|that is|this is|it'?s|it is|you'?re|you are)\s+(not\s+(right|correct)|wrong|incorrect)\b|\bnot what i (asked|meant|wanted)\b|\b(doesn'?t|does not|didn'?t|did not|won'?t|still not)\s+work|\bstill (broken|wrong|not working)\b|\bincorrect\b/;
+  /\b(that'?s|that is|this is|it'?s|it is|you'?re|you are)\s+(not\s+(right|correct)|wrong|incorrect)\b|\bnot what i (asked|meant|wanted)\b|\b(doesn'?t|does not|didn'?t|did not|won'?t|still not)\s+work|\bstill (broken|wrong|not working)\b/;
 const QUESTION_START = /^(is|are|was|why|what|when|how|does|do|can|could|would|should)\b/;
 
 // human: the user asks for a person instead of the assistant.
-const HUMAN =
-  /\b(talk|speak|chat|connect me|transfer me)\b.{0,20}\b(human|person|someone|agent|manager|support|representative)\b|\breal (person|human)\b|\blive agent\b|\bcustomer (service|support)\b|\brepresentative\b/;
+const PERSON = "(human|real person|real human|person|someone|live agent|manager)";
+const HUMAN = new RegExp(
+  `\\b(i want|i need|can i|could i|let me|get me|put me through|connect me|transfer me)\\b.{0,25}\\b(talk|speak|chat)\\s+(to|with)\\s+(a |an |the )?${PERSON}\\b` +
+    `|\\b(i want|i need|get me|give me|connect me to|transfer me to|put me through to)\\s+(a |an |the )?(real person|real human|live agent)\\b`,
+);
 
 // frustration: angry words, repeated punctuation, or a shouted message of 3+ words.
 const ANGRY =
@@ -28,7 +31,8 @@ function normalize(text: string): string {
 
 function isShouting(text: string): boolean {
   const words = text.split(/\s+/).filter((w) => /\p{L}/u.test(w));
-  return words.length >= 3 && text === text.toUpperCase() && /\p{L}/u.test(text);
+  if (/[\d:_]/.test(text)) return false;
+  return words.length >= 4 && text === text.toUpperCase();
 }
 
 // rephrase: not identical, but word sets overlap by Jaccard >= 0.6 (both asks have 4+ words).
@@ -41,13 +45,19 @@ function similar(a: string, b: string): boolean {
   return shared / (wa.size + wb.size - shared) >= 0.6;
 }
 
-function classify(raw: string): UnhappySignal[] {
-  const lower = raw.toLowerCase().replace(/[’‘]/g, "'");
+const CODE_LIKE = /[={};`]|=>/;
+// Repeated !/? only counts when it ends a sentence or the message.
+const PUNCT_RUN = /[!?]{2,}(\s*$|\s+\p{Lu})/u;
+
+function classify(raw: string, first: boolean): UnhappySignal[] {
+  if (first) return [];
+  raw = raw.replace(/[’‘]/g, "'");
+  const lower = raw.toLowerCase();
   const out: UnhappySignal[] = [];
   const asksQuestion = QUESTION_START.test(lower.trim()) && lower.includes("?");
   if (!asksQuestion && WRONG.test(lower)) out.push("wrong");
   if (HUMAN.test(lower)) out.push("human");
-  if (ANGRY.test(lower) || /!!|\?\?/.test(raw) || isShouting(raw.trim())) out.push("frustration");
+  if (ANGRY.test(lower) || (!CODE_LIKE.test(raw) && PUNCT_RUN.test(raw)) || isShouting(raw.trim())) out.push("frustration");
   return out;
 }
 
@@ -58,21 +68,26 @@ export function findUnhappySignals(messages: string[]): UnhappyResult {
   let previous: string | null = null;
   let streak = 1;
   let longest = 1;
+  let sawFirst = false;
 
   messages.forEach((raw, index) => {
     const norm = normalize(raw);
     if (!norm) return;
-    const signals = classify(raw);
-    if (seen.has(norm)) signals.push("repeat");
-    else if (previous !== null && similar(previous, norm)) signals.push("rephrase");
-    if (signals.includes("repeat") || signals.includes("rephrase")) {
-      streak += 1;
-      longest = Math.max(longest, streak);
-    } else {
-      streak = 1;
+    const signals = classify(raw, !sawFirst);
+    sawFirst = true;
+    // Short acknowledgements ("ok", "yes") are not asks, so they never count as repeats.
+    if (norm.length >= 12 && norm.split(" ").length >= 3) {
+      if (seen.has(norm)) signals.push("repeat");
+      else if (previous !== null && similar(previous, norm)) signals.push("rephrase");
+      if (signals.includes("repeat") || signals.includes("rephrase")) {
+        streak += 1;
+        longest = Math.max(longest, streak);
+      } else {
+        streak = 1;
+      }
+      seen.add(norm);
+      previous = norm;
     }
-    seen.add(norm);
-    previous = norm;
     if (signals.length) turns.push({ index, signals });
   });
 

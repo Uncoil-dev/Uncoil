@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { findUnhappySignals, type UnhappySignal } from "./unhappy-user";
 
 function signalsOf(message: string): UnhappySignal[] {
-  return findUnhappySignals([message]).turns[0]?.signals ?? [];
+  return findUnhappySignals(["hello there, first message", message]).turns[0]?.signals ?? [];
 }
 
 describe("findUnhappySignals", () => {
@@ -56,5 +56,47 @@ describe("findUnhappySignals", () => {
     expect(upset.stuck).toBe(0);
 
     expect(findUnhappySignals(["same question here again", "same question here again"]).labels).toEqual([]);
+  });
+
+  test("does not treat code operators as frustration", () => {
+    expect(signalsOf("let x = !!value")).toEqual([]);
+    expect(signalsOf("use a ?? b for the default")).toEqual([]);
+    expect(signalsOf("const ok = !!user && !!token;")).toEqual([]);
+  });
+
+  test("only flags a person request phrased as a first-person ask", () => {
+    for (const text of [
+      "can you chat with the agent",
+      "write reply for customer support ticket",
+      "representative sample size",
+    ]) {
+      expect(signalsOf(text)).toEqual([]);
+    }
+    expect(signalsOf("I want to speak with a real person")).toContain("human");
+    expect(signalsOf("let me talk to the manager")).toContain("human");
+    expect(signalsOf("please give me a live agent")).toContain("human");
+  });
+
+  test("ignores complaints in the first message and bare 'incorrect'", () => {
+    expect(findUnhappySignals(["My code doesn't work, can you help?"]).turns).toEqual([]);
+    expect(findUnhappySignals(["", "this is useless"]).turns).toEqual([]);
+    expect(signalsOf("the incorrect value is stored in column b")).toEqual([]);
+  });
+
+  test("normalises curly apostrophes", () => {
+    expect(signalsOf("that\u2019s wrong")).toContain("wrong");
+  });
+
+  test("ignores short messages for repeats", () => {
+    expect(findUnhappySignals(["yes", "yes", "yes"]).stuck).toBe(0);
+    const loop = findUnhappySignals(["ok", "continue", "ok", "continue", "ok"]);
+    expect(loop.stuck).toBe(0);
+    expect(loop.turns).toEqual([]);
+  });
+
+  test("does not treat identifiers or logs in capitals as shouting", () => {
+    expect(signalsOf("ECONNREFUSED 127.0.0.1 CONNECTION REFUSED")).toEqual([]);
+    expect(signalsOf("MAX_RETRY_COUNT SET TO FIVE")).toEqual([]);
+    expect(signalsOf("FIX THIS RIGHT NOW")).toContain("frustration");
   });
 });

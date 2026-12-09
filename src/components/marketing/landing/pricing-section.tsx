@@ -92,7 +92,7 @@ export function PricingSection() {
             </div>
             <p className="mt-1 h-4" />
             <ul className="mt-5 grid gap-2 text-sm">
-              {["Unlimited spans, custom retention", "SSO (SAML / OIDC)", "On-prem deployment", "Rollout support"].map((f) => (
+              {["Unlimited spans, custom retention", "Self-hosting help", "Rollout support"].map((f) => (
                 <li key={f} className="flex gap-2.5">
                   <span className="mt-1.5 size-1.5 shrink-0 bg-black" />
                   {f}

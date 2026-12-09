@@ -331,9 +331,10 @@ Cancel/abort records partial output once; telemetry failure never replaces the p
 
 Payloads use the SDK's existing redaction and size caps. Disable capture with
 `{ captureInput: false, captureOutput: false }`. Provider usage is stored exactly as returned, including
-cache breakdown in metadata. **Prices are not guessed:** cost defaults to zero with
-`metadata.costKnown=false`. Supply `calculateCost({provider, model, inputTokens, outputTokens, usage})`
-using your own current rate card to record USD cost. Missing provider usage remains unknown, not an
+cache breakdown in metadata. The SDK sends no cost by default (`metadata.costKnown=false`); Uncoil then
+prices well-known models from public list prices or your project's saved prices when the span arrives, and
+leaves unknown models at zero. Supply `calculateCost({provider, model, inputTokens, outputTokens, usage})`
+using your own current rate card to record your exact USD cost, which is never changed. Missing provider usage remains unknown, not an
 estimated token count. None of these wrappers publishes your key or changes provider billing.
 
 Anthropic total input tokens include uncached input plus cache reads and cache writes; the original
@@ -454,11 +455,13 @@ Opens your browser so you can sign in (or create a free account), pick or create
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key. It warns, with the usual causes, when the key has not sent a trace in the last 24 hours; the warning is checked before the test trace is sent.
 `npx @uncoil.dev/sdk fix <runId> "what fixed it"` saves a short note (up to 500 characters) on a failed run. Uncoil groups failures by cause, so the next run that fails the same way shows the note as `known_fix` in `GET /api/v1/runs/{runId}`. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`.
 
+`npx @uncoil.dev/sdk verify <runId>` tells you whether the fix worked: how many runs failed the same way since your newest fix note, against the same length of time before it (up to 30 days), with the last run that still failed. `--since` takes `2h`, `7d`, a date or a release name instead; `--group <id>` checks an error group from the Tracing page (with `--since`). It says "too early" until 20 runs have come in. Exit codes: 0 fixed, better or too early, 1 still failing, 2 usage mistake or error, so it can gate a CI job. It uses `GET /api/v1/fixes/check`.
+
 `npx @uncoil.dev/sdk open [runId]` opens your dashboard in the default browser: the run in the trace viewer when you pass a run id, otherwise the project's runs list. The project comes from `UNCOIL_PROJECT_ID` (saved by `login`, read from `.env.local`/`.env`); without it the dashboard root opens. Use `--print` to print the address instead, and `--region` or `--host` to pick the host.
 
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
 
-`npx @uncoil.dev/sdk mcp install` adds the Uncoil trace MCP server to this project's coding agent config so it can read your runs. Claude Code is the default (`.mcp.json`); pass `--client cursor` for `.cursor/mcp.json`. The entry uses your region's host (`--region`, `--host`) and refers to the key as `UNCOIL_API_KEY` by name, so the key itself is never written. Existing servers in the file are kept, running it again changes nothing, and a file that is not valid JSON is left untouched. `--dry-run` prints the result without writing.
+`npx @uncoil.dev/sdk mcp install` adds the Uncoil trace MCP server to this project's coding agent config so it can read your runs. Claude Code is the default (`.mcp.json`); pass `--client cursor` for `.cursor/mcp.json`. The entry uses your region's host (`--region`, `--host`, or the region `login` saved to `.env.local`) and refers to the key as `UNCOIL_API_KEY` by name, so the key itself is never written. Editors do not read `.env.local`, so set `UNCOIL_API_KEY` in the environment you start the editor from; the command warns when the key is only in `.env.local`. Existing servers in the file are kept, running it again changes nothing, and a file that is not valid JSON is left untouched. `--dry-run` prints the result without writing.
 
 ## Project check
 
@@ -494,7 +497,9 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 
 ### Import a gateway log export
 
-`npx @uncoil.dev/sdk import export.json --format gateway-json` reads a request export from an LLM gateway (a JSON array, JSON lines, or a CSV with a header row) and sends each row to Uncoil as one run. Model, token counts, latency, cost, request and response bodies are kept; the user id becomes the end user, the session id becomes the session, and custom properties become run metadata. Imported runs are tagged `gateway-import`, and rows without a request id are skipped. Add `--dry-run` to count what would be imported without sending anything or needing a key. It accepts `--key`, `--region`, `--host` and `--json`.
+`npx @uncoil.dev/sdk import export.json --format gateway-json` reads a request export from an LLM gateway (a JSON array, JSON lines, or a CSV with a header row) and sends each row to Uncoil as one run. Model, token counts, latency, cost, request and response bodies are kept; the user id becomes the end user, the session id becomes the session, and custom properties become run metadata. Imported runs are tagged `gateway-import`, and rows without a request id are skipped. Helicone exports work as they are: its CSV export is keyed by response id, and its `Helicone-Session-Id` property becomes the session. Add `--dry-run` to count what would be imported without sending anything or needing a key. It accepts `--key`, `--region`, `--host` and `--json`.
+
+For a Portkey log export (the JSON lines file from Portkey's Exports page or logs export API), use `--format portkey-json`. Portkey records cost in cents, so it is divided by 100 (a cost in another currency is left out); its token, timing and status fields are read under Portkey's own names, logs that share a trace id become one run, and the `_user` metadata key becomes the end user. Imported runs are tagged `portkey-import`.
 
 For a provider usage export with one row per period or request (a timestamp, model, input and output token counts and cost), use `--format usage-csv`. Each row becomes one LLM call tagged `usage-import`, with no request or response text. Rows without a model are skipped, and importing the same file twice sends the same run ids rather than new ones. Try it first with `--dry-run`.
 

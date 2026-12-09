@@ -128,7 +128,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 - **`convex/auth.config.ts`** must point to the correct Clerk issuer per environment.
 - **Turbopack may OOM** on Windows during `npm run build` (Rust panic in `globals.css`). This is a system memory issue, not a code problem — use `npm run dev` to verify compilation.
 - **Marketing product feature pages** (`/product/[feature]`) have feature-specific content; update the relevant page and its metadata when changing a product surface.
-- **SDKs** (`packages/ts-sdk/`, `packages/python-sdk/`) are built but not yet published to npm/PyPI.
+- **SDKs** (`packages/ts-sdk/`, `packages/python-sdk/`) are published to npm as `@uncoil.dev/sdk` and to PyPI as `uncoil-sdk` by the manual `Publish SDKs` workflow. The repo version can be ahead of the published one until that workflow runs.
 
 ## Agent delegation
 

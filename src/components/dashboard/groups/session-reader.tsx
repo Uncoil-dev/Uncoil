@@ -31,26 +31,41 @@ function Timeline({ runs }: { runs: Run[] }) {
   );
 }
 
-function Transcript({ runs, tracingBase }: { runs: Run[]; tracingBase: string }) {
+/** The conversation as chat bubbles: the user on the right in black, the agent on the left on paper. Each turn shows its time, duration and cost, with a running total. */
+export function Transcript({ runs, tracingBase }: { runs: Run[]; tracingBase: string }) {
+  const totals = runs.reduce<number[]>((list, run) => [...list, (list[list.length - 1] ?? 0) + run.totalCostUsd], []);
   return (
-    <ol className="relative mx-5 mb-6 ml-7 border-l border-[#090909] pl-7">
+    <ol aria-label="Conversation" className="mx-5 mb-6 space-y-6">
       {runs.map((run, index) => {
         const prompt = previewText(run.inputPreview), answer = previewText(run.outputPreview);
         const failed = run.errorCount > 0;
         return (
-          <li key={run.runId} id={`run-${run.runId}`} className="relative scroll-mt-4 pb-7 last:pb-0">
-            <span aria-hidden className="absolute -left-[35px] top-0.5 grid size-[17px] place-items-center border border-[#090909] bg-[#ECEAE3] font-mono text-[8px] leading-none" style={failed ? { background: RED, borderColor: RED, color: "#eceae3" } : undefined}>{index + 1}</span>
-            <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#55534a]">
-              <span title={formatTime(run.startedAt)}>{formatTime(run.startedAt)}</span><span className="h-px flex-1 bg-[#090909]/20" /><span>{run.traceName || "run"}</span>
+          <li key={run.runId} id={`run-${run.runId}`} className="scroll-mt-4" data-turn={index + 1}>
+            <div className="mb-2 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#55534a]">
+              <span aria-hidden className="grid size-[17px] place-items-center border text-[8px] leading-none" style={failed ? { background: RED, borderColor: RED, color: "#eceae3" } : { borderColor: "#090909" }}>{index + 1}</span>
+              <span>{formatTime(run.startedAt)}</span><span className="h-px flex-1 bg-[#090909]/20" /><span>{run.traceName || "run"}</span>
             </div>
-            {prompt ? <p className="mt-2 w-fit max-w-[92%] whitespace-pre-wrap bg-[#090909] px-4 py-2.5 text-[14px] leading-6 text-[#eceae3]">{prompt}</p> : null}
-            {answer ? <p className="mt-2 w-fit max-w-[92%] whitespace-pre-wrap border border-[#090909] bg-[#f7f5ef] px-4 py-2.5 text-[14px] leading-6">{answer}</p>
-              : failed ? <p className="mt-2 w-fit border px-4 py-2.5 text-[13px]" style={{ borderColor: RED, color: RED }}>This run failed before it gave an answer.</p> : null}
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[#55534a]">
-              <span>{formatDuration(run.durationMs)}</span><span>{formatCost(run.totalCostUsd)}</span><span>{run.spanCount} steps</span>
-              {failed ? <span style={{ color: RED }}>{run.errorCount} {run.errorCount === 1 ? "error" : "errors"}</span> : null}
-              {run.modelId ? <span>{run.modelId}</span> : null}
-              <a href={`${tracingBase}?trace=${encodeURIComponent(run.runId)}&range=90d`} className="ml-auto text-[#090909] underline underline-offset-2 hover:no-underline">Open trace</a>
+            {prompt ? (
+              <div className="flex justify-end">
+                <p data-bubble="user" className="max-w-[85%] whitespace-pre-wrap break-words bg-[#090909] px-4 py-2.5 text-[14px] leading-6 text-[#eceae3]">{prompt}</p>
+              </div>
+            ) : null}
+            <div className="mt-2 flex items-start gap-2">
+              <span aria-hidden className="mt-0.5 grid size-6 shrink-0 place-items-center bg-[#f4d44d] font-mono text-[10px] text-[#090909]">AI</span>
+              <div className="min-w-0 max-w-[85%]">
+                {answer ? <p data-bubble="agent" className="whitespace-pre-wrap break-words border border-[#090909] bg-[#f7f5ef] px-4 py-2.5 text-[14px] leading-6">{answer}</p>
+                  : failed ? <p data-bubble="agent" className="border px-4 py-2.5 text-[13px]" style={{ borderColor: RED, color: RED }}>This run failed before it gave an answer.</p>
+                  : <p data-bubble="agent" className="border border-dashed border-[#090909]/40 px-4 py-2.5 text-[13px] text-[#55534a]">No reply text was captured.</p>}
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[#55534a]">
+                  <span>{formatDuration(run.durationMs)}</span>
+                  <span data-testid="turn-cost">{formatCost(run.totalCostUsd)}</span>
+                  <span title="Total cost so far">{formatCost(totals[index])} so far</span>
+                  <span>{run.spanCount} steps</span>
+                  {failed ? <span style={{ color: RED }}>{run.errorCount} {run.errorCount === 1 ? "error" : "errors"}</span> : null}
+                  {run.modelId ? <span>{run.modelId}</span> : null}
+                  <a href={`${tracingBase}?trace=${encodeURIComponent(run.runId)}&range=90d`} className="text-[#090909] underline underline-offset-2 hover:no-underline">Open trace</a>
+                </div>
+              </div>
             </div>
           </li>
         );

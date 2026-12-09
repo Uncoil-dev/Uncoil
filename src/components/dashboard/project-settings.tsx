@@ -6,9 +6,9 @@ import { Id } from "../../../convex/_generated/dataModel";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button as KitButton, card, label } from "./settings-kit";
+import { SharedLinksPanel } from "./shared-links-panel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AlertCircle, ArrowRight, Send, Save } from "lucide-react";
-import { PageScene } from "@/components/dashboard/page-scenes";
 import { captureAnalytics } from "@/lib/analytics";
 import { DEFAULT_REDACTION_RULES } from "@/lib/redaction";
 import { effectiveRetentionDays, planRetentionDays } from "@/lib/retention";
@@ -186,7 +186,6 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
 
   return (
     <div className="relative max-w-3xl space-y-6 text-[#E6E9EE]">
-      <PageScene kind="settings" className="absolute left-full top-0 ml-6 hidden min-[1360px]:block" />
       <section aria-labelledby="settings-general" className={`${card} space-y-5 p-5`}>
         <SectionHeading id="settings-general" title="General settings">Basic project identification and identity.</SectionHeading>
         <div className="grid gap-4">
@@ -238,6 +237,7 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
           <span className="text-[11px] normal-case tracking-normal text-[#8B93A1]">{retentionHint}</span>
           <input type="number" min="1" max={planRetentionDays(project?.planTier) ?? 3650} value={retentionDays} onChange={(e) => setRetentionDays(e.target.value)} className={fieldClass} />
         </label>
+        <SharedLinksPanel projectId={projectId} />
       </section>
 
       <section aria-labelledby="settings-alerts" className={`${card} space-y-5 p-5`}>

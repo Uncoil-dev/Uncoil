@@ -24,7 +24,7 @@ process.env.CLICKHOUSE_URL = "https://ch.example.test/";
 process.env.CLICKHOUSE_USER = "reader";
 process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 
-const { sqlString, IS_ERROR, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
+const { sqlString, IS_ERROR, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, findSubjectRuns, deleteRunAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
   await import("./tinybird.ts");
 
 import { groupTraceTopics } from "./trace-topics.ts";
@@ -148,6 +148,27 @@ test("deleteProjectAnalytics issues one delete per table and surfaces failures",
   assert.match(String(calls[1].init.body), /^ALTER TABLE evaluation_scores DELETE/);
   reply = () => new Response("", { status: 500 });
   await assert.rejects(deleteProjectAnalytics("p"), /Could not delete spans: 500/);
+});
+
+test("findSubjectRuns lists one end user's or one session's runs with their step counts", async () => {
+  reply = () => Response.json({ data: [{ runId: "r1", sessionId: "s1", steps: "3" }, { runId: "r2", sessionId: "", steps: "2" }, { runId: "r3", sessionId: "s1", steps: "1" }] });
+  const found = await findSubjectRuns("p'1", { kind: "endUser", value: "user'7" });
+  assert.match(String(calls[0].init.body), /WHERE projectId = 'p''1' AND endUserId = 'user''7' GROUP BY runId/);
+  assert.deepEqual(found, { runIds: ["r1", "r2", "r3"], sessionIds: ["s1"], steps: 6 });
+  await findSubjectRuns("p", { kind: "session", value: "s1" });
+  assert.match(String(calls[1].init.body), /WHERE projectId = 'p' AND sessionId = 's1' GROUP BY runId/);
+  await assert.rejects(findSubjectRuns("p", { kind: "endUser", value: "" }), /needs a value/);
+});
+
+test("deleteRunAnalytics removes whole runs' steps and scores and skips an empty list", async () => {
+  await deleteRunAnalytics("p", []);
+  assert.equal(calls.length, 0);
+  await deleteRunAnalytics("p'1", ["r1", "r'2"]);
+  assert.match(String(calls[0].init.body), /^ALTER TABLE evaluation_scores DELETE WHERE projectId = 'p''1' AND traceId IN \('r1','r''2'\)$/);
+  assert.match(String(calls[1].init.body), /^ALTER TABLE spans DELETE WHERE projectId = 'p''1' AND runId IN \('r1','r''2'\)$/);
+  assert.match(String(calls[0].url), /max_query_size=8388608/);
+  reply = () => new Response("", { status: 500 });
+  await assert.rejects(deleteRunAnalytics("p", ["r1"]), /Could not delete evaluation_scores: 500/);
 });
 
 test("purgeExpiredAnalytics validates input and builds an IN list", async () => {
@@ -281,4 +302,20 @@ test("costBreakdown groups spend by a metadata key and keeps an (unset) bucket",
   calls.length = 0;
   assert.equal((await costBreakdown("proj_1", filters, "bad'key")).metadata, null);
   assert.ok(!calls.some((call) => String(call.init.body).includes("(unset)")));
+});
+
+test("the slowest-step column skips wrapper steps and names the step", async () => {
+  const listRow = { runId: "r1", traceName: "agent", startedAt: "2026-12-09 10:00:00", lastSeenAt: "2026-12-09 10:00:05", durationMs: 5000, spanCount: 3, errorCount: 0, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, modelId: "", endUserId: "", sessionId: "", environment: "", release: "", tags: [], inputPreview: "", outputPreview: "" };
+  reply = (call) => {
+    const sql = String(call.init.body);
+    if (sql.includes("AS x_slowestStepMs")) return Response.json({ data: [{ runId: "r1", x_slowestStepMs: "3200", x_slowestStepName: "search_docs" }] });
+    return Response.json({ data: [listRow] });
+  };
+  calls = [];
+  const { rows } = await listTraces("p1", { fromMs: 0, toMs: 60_000 }, { extras: ["slowestStepMs"] });
+  const sql = calls.map((call) => String(call.init.body)).find((body) => body.includes("AS x_slowestStepMs"))!;
+  assert.match(sql, /maxIf\(latencyMs, \(parentSpanId != '' AND .* != 'agent'\)\)/);
+  assert.match(sql, /argMaxIf\(.*, latencyMs, \(parentSpanId != ''/);
+  assert.equal(rows[0]!.slowestStepMs, 3200);
+  assert.equal(rows[0]!.slowestStepName, "search_docs");
 });

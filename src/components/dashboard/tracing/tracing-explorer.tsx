@@ -22,7 +22,8 @@ import { ShortcutHelpDialog } from "./shortcut-help-dialog";
 import { ColumnsMenu, DEFAULT_COLUMNS, columnLabel, extraCell, extraIdsFor, isKnownColumn, metaKeysFor, orderColumns, type TraceRowExtras } from "./trace-columns";
 import { FirstTraceEmpty } from "../first-trace-empty";
 import { TraceCharts, TracesOverTime, type ChartBucket } from "./trace-charts";
-import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, type ErrorGroups } from "./error-groups";
+import { PathsPanel, pathLabel, usePathsOpen } from "./paths-panel";
+import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type ErrorGroups } from "./error-groups";
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
@@ -115,7 +116,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const [errorsOpen, setErrorsOpen] = useState(true);
   // Label of the last clicked error group, for its chip when the group is not in the current list.
   const [pickedGroup, setPickedGroup] = useState<{ id: string; label: string } | null>(null);
+  const [pathsOpen, setPathsOpen] = usePathsOpen();
+  // Label of the last clicked path, for its chip.
+  const [pickedPath, setPickedPath] = useState<{ id: string; label: string } | null>(null);
   const [fix, setFix] = useState<{ runId: string; question: string } | null>(null);
+  const [why, setWhy] = useState<{ groupId: string; text: string } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const selected = query.trace ?? null;
   const requestId = useRef(0);
@@ -363,6 +368,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     ...(query.minTokens ? [{ key: "minTokens", label: `Tokens ≥ ${compactNumber(Number(query.minTokens))}` }] : []),
     ...(query.maxTokens ? [{ key: "maxTokens", label: `Tokens ≤ ${compactNumber(Number(query.maxTokens))}` }] : []),
     ...(query.errorGroup ? [{ key: "errorGroup", label: `Error: ${activeGroupLabel}` }] : []),
+    ...(query.path ? [{ key: "path", label: `Common path: ${pickedPath?.id === query.path ? pickedPath.label : query.path.slice(0, 8)}` }] : []),
     ...(query.node ? [{ key: "node", label: `Step: ${stepLabel(query.node)}` }] : []),
     ...(query.edge ? [{ key: "edge", label: `Path: ${query.edge.split(EDGE_SEPARATOR).map(stepLabel).join(" → ")}` }] : []),
   ];
@@ -472,7 +478,15 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           {chartMode ? null : (
             <GroupsPanel projectId={projectId} data={data ? data.errorGroups : undefined} open={errorsOpen} loading={loading} active={query.errorGroup} clock={clock}
               showResolved={query.showResolved === "1"} onResolved={() => setRefreshKey((key) => key + 1)} onToggleShowResolved={() => update({ showResolved: query.showResolved === "1" ? "" : "1" })}
-              onToggle={toggleErrors} onSuggest={(group) => { if (!group.sampleRunId) return; setFix({ runId: group.sampleRunId, question: fixQuestion(group) }); update({ trace: group.sampleRunId }, false); }} onSelect={(group) => { setPickedGroup({ id: group.id, label: errorGroupLabel(group) }); update({ errorGroup: query.errorGroup === group.id ? "" : group.id }); }} />
+              onToggle={toggleErrors} onSuggest={(group) => { if (!group.sampleRunId) return; setFix({ runId: group.sampleRunId, question: fixQuestion(group) }); update({ trace: group.sampleRunId }, false); }} why={why && why.groupId === query.errorGroup ? why.text : undefined}
+              onWhy={(group) => { // Totals only count every failed run while no group filter is on; a second click keeps the first answer.
+                setWhy((current) => current?.groupId === group.id && query.errorGroup === group.id ? current : { groupId: group.id, text: whyFailingAnswer(group, query.errorGroup ? 0 : stats?.errors ?? 0) }); setPickedGroup({ id: group.id, label: errorGroupLabel(group) }); update({ errorGroup: group.id, trace: group.sampleRunId ?? "" }); }}
+              onSelect={(group) => { setWhy(null); setPickedGroup({ id: group.id, label: errorGroupLabel(group) }); update({ errorGroup: query.errorGroup === group.id ? "" : group.id }); }} />
+          )}
+
+          {chartMode ? null : (
+            <PathsPanel projectId={projectId} params={apiParams} open={pathsOpen} active={query.path} onToggle={() => setPathsOpen(!pathsOpen)}
+              onSelect={(path) => { setPickedPath({ id: path.id, label: pathLabel(path) }); update({ path: query.path === path.id ? "" : path.id }); }} />
           )}
 
           <div className="min-h-0 flex-1 overflow-auto px-4">

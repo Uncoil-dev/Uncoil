@@ -351,6 +351,8 @@ function publicProject(project: Doc<"projects">) {
     stripeCustomerId: project.stripeCustomerId ?? null,
     stripeSubscriptionId: project.stripeSubscriptionId ?? null,
     stripeSubscriptionStatus: project.stripeSubscriptionStatus ?? null,
+    aiCheckLevel: project.aiCheckLevel ?? 0,
+    aiCheckLevelSubscriptionId: project.aiCheckLevelSubscriptionId ?? null,
     stripePriceId: project.stripePriceId ?? null,
     subscriptionCurrentPeriodEnd: project.subscriptionCurrentPeriodEnd ?? null,
     cancelAtPeriodEnd: project.cancelAtPeriodEnd ?? false,

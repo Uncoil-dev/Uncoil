@@ -140,3 +140,19 @@ test("list prices match the providers' price pages checked on PRICES_CHECKED", (
   }
   assert.match(getModel("claude-haiku-5-5")?.note ?? "", /100K/);
 });
+
+test("retiredModelNote names the successor of a retired model and ignores current ones", async () => {
+  const { retiredModelNote } = await import("../retired-models.ts");
+  assert.equal(retiredModelNote("claude-3-5-sonnet-20241022"), "Older model. Newer: claude-sonnet-5-5");
+  assert.equal(retiredModelNote("us.anthropic.claude-3-5-haiku-20241022-v1:0"), "Older model. Newer: claude-haiku-4-5");
+  assert.equal(retiredModelNote("anthropic/claude-opus-4-1-20250805"), "Older model. Newer: claude-opus-4-8");
+  assert.equal(retiredModelNote("claude-sonnet-4-6"), null);
+  assert.equal(retiredModelNote("claude-opus-4-8"), null);
+  assert.equal(retiredModelNote("gpt-5-2025-08-07"), "Older model. Newer: gpt-6.2-sol");
+  assert.equal(retiredModelNote("openai/o3-mini"), "Older model. Newer: gpt-6.2-sol");
+  assert.equal(retiredModelNote("gpt-5-mini"), "Older model. Newer: gpt-6.1-terra");
+  assert.equal(retiredModelNote("claude-opus-4-5-20251101"), "Older model. Newer: claude-opus-5-5");
+  assert.equal(retiredModelNote("gpt-4o"), null);
+  assert.equal(retiredModelNote("gpt-6.2-sol"), null);
+  assert.equal(retiredModelNote(undefined), null);
+});

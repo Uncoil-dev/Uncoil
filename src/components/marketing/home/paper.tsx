@@ -179,6 +179,23 @@ const SETS = {
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
   ],
+  // Startups page: a ruler and a cut corner beside the plan questions.
+  fullPlan: [
+    { kind: "ruler", top: "calc(100% - 40px)", left: "4%", w: 200, strong: true },
+    { kind: "notch", top: "70%", left: "-6%", w: 180 },
+  ],
+  // Startups page: nested frames and a stepped bracket round the three program tiles.
+  programs: [
+    { kind: "frames", top: "4%", left: "86%", w: 240 },
+    { kind: "bracket", top: "38%", left: "calc(100% - 64px)", w: 48, strong: true },
+    { kind: "spans", top: "calc(100% - 90px)", left: "4%", w: 170, strong: true },
+  ],
+  // Startups page closing: a fan from the top right, crop marks and a hatched strip.
+  startNow: [
+    { kind: "fan", top: "-10%", left: "84%", w: 300, flip: true },
+    { kind: "crop", top: "8%", left: "3%", w: 150, strong: true },
+    { kind: "hatch", top: "calc(100% - 70px)", left: "50%", w: 420, strong: true },
+  ],
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";

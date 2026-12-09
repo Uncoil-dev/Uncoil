@@ -1,11 +1,11 @@
 import { breadcrumbJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
-import { PageHeader } from "@/components/marketing/page-header";
-import { SeedlingScene } from "@/components/marketing/growth/scenes";
-import { StartupsPrograms } from "@/components/marketing/startups/startups-programs";
+import { GRID, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
+import { SeamBand } from "@/components/marketing/home/seam-band";
+import { StartupsHero } from "@/components/marketing/startups/startups-hero";
 import { StartupsPlans } from "@/components/marketing/startups/startups-plans";
+import { StartupsPrograms } from "@/components/marketing/startups/startups-programs";
 import { StartupsSteps } from "@/components/marketing/startups/startups-steps";
-import { APPLY_HREF } from "@/components/marketing/startups/startups-data";
-import { HeaderAction } from "@/components/marketing/company/blocks";
+import { StartupsClosing } from "@/components/marketing/startups/startups-closing";
 
 export const metadata = pageMetadata({
   title: "Uncoil for startups, students and open source",
@@ -13,19 +13,31 @@ export const metadata = pageMetadata({
   path: "/startups",
 });
 
+const INK = { backgroundColor: "#090909" };
+
+/**
+ * The startups page, built from the homepage's parts. Each section answers one question: do I
+ * qualify and what do I get, is it a cut-down plan, which program fits, how do I claim it, and
+ * can I start now.
+ */
 export default function StartupsPage() {
   return (
-    <div className="overflow-x-clip bg-[#090909]">
+    <div className="overflow-x-clip bg-[#eceae3]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Startups", path: "/startups" }])) }} />
-      <PageHeader eyebrow="Startups, students, open source" title="Pay less while you build." lede="Uncoil is free for 50,000 spans a month. When you need Pro or Team, these plans keep the price low while your agent is young." scene={<SeedlingScene />}>
-        <div className="mt-8 flex flex-wrap gap-3">
-          <HeaderAction href={APPLY_HREF}>Apply by email</HeaderAction>
-          <HeaderAction href="/pricing" kind="secondary">See plans</HeaderAction>
-        </div>
-      </PageHeader>
-      <StartupsPrograms />
-      <StartupsPlans />
+      <StartupsHero />
+      <PaperGround marks="fullPlan">
+        <StartupsPlans />
+      </PaperGround>
+      <PaperGround marks="programs">
+        <StartupsPrograms />
+      </PaperGround>
+      <SeamBand from={GRID} to={INK} kind="stairs" seed={3} />
       <StartupsSteps />
+      <SeamBand from={INK} to={GRID} kind="dissolve" seed={7} />
+      <PaperGround marks="startNow">
+        <StartupsClosing />
+      </PaperGround>
+      <SeamBand from={GRID} to={INK_GRID} kind="scan" seed={4} />
     </div>
   );
 }

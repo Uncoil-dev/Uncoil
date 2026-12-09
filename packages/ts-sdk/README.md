@@ -331,9 +331,10 @@ Cancel/abort records partial output once; telemetry failure never replaces the p
 
 Payloads use the SDK's existing redaction and size caps. Disable capture with
 `{ captureInput: false, captureOutput: false }`. Provider usage is stored exactly as returned, including
-cache breakdown in metadata. **Prices are not guessed:** cost defaults to zero with
-`metadata.costKnown=false`. Supply `calculateCost({provider, model, inputTokens, outputTokens, usage})`
-using your own current rate card to record USD cost. Missing provider usage remains unknown, not an
+cache breakdown in metadata. The SDK sends no cost by default (`metadata.costKnown=false`); Uncoil then
+prices well-known models from public list prices or your project's saved prices when the span arrives, and
+leaves unknown models at zero. Supply `calculateCost({provider, model, inputTokens, outputTokens, usage})`
+using your own current rate card to record your exact USD cost, which is never changed. Missing provider usage remains unknown, not an
 estimated token count. None of these wrappers publishes your key or changes provider billing.
 
 Anthropic total input tokens include uncached input plus cache reads and cache writes; the original

@@ -82,6 +82,22 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // Docs: a ruler and nested frames round the start tiles, a fan and crop marks round the shelf of
+  // guides, and a quiet bracket and ruler beside the reading column.
+  docsTop: [
+    { kind: "ruler", top: "6%", left: "4%", w: 220, strong: true },
+    { kind: "frames", top: "8%", left: "84%", w: 240 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "52%", w: 420, strong: true },
+  ],
+  docsShelf: [
+    { kind: "fan", top: "-2%", left: "-3%", w: 300 },
+    { kind: "crop", top: "3%", left: "86%", w: 160, strong: true },
+    { kind: "spans", top: "calc(100% - 90px)", left: "80%", w: 160, strong: true },
+  ],
+  docsRead: [
+    { kind: "bracket", top: "40px", left: "calc(100% - 70px)", w: 48 },
+    { kind: "ruler", top: "18px", left: "3%", w: 200 },
+  ],
   facts: [
     { kind: "fan", top: "-18%", left: "-3%", w: 380 },
     { kind: "band", top: "6%", left: "38%", w: 300, flip: true },

@@ -13,6 +13,7 @@ import { stepLabel } from "./agent-map";
 import { PAGE_SIZES, listPaging } from "./format";
 import { traceCsv, traceJson } from "@/lib/trace-csv";
 import { EXCLUDE_PREFIX, parseSearch } from "@/lib/trace-search";
+import { looksLikeSentence } from "@/lib/plain-words-filter";
 import { LoadError } from "./load-error";
 import { SearchBox } from "./search-box";
 import { FeedbackCell, useFeedback, type FeedbackState } from "./feedback";
@@ -103,6 +104,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const [refreshKey, setRefreshKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [searchDraft, setSearchDraft] = useState(query.q ?? "");
+  const [wordsBusy, setWordsBusy] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [columns, setColumns] = useState<string[]>(DEFAULT_COLUMNS);
   const [filtersOpen, setFiltersOpen] = useState(true);
@@ -305,11 +307,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const applyView = useCallback((next: TraceQuery, chosen: string[]) => { setNow(Date.now()); setQuery(next); setColumns(chosen); setSearchDraft(next.q ?? ""); try { localStorage.setItem(COLUMN_STORAGE, JSON.stringify(chosen)); } catch {} }, []);
 
   /** Enter in the search box: `field:value` tokens become filters, the remaining words are the text search. */
-  function submitSearch(text: string) {
+  function submitSearch(text: string, extra: TraceQuery = {}) {
     const parsed = parseSearch(text);
     if (parsed.errors.length) { setSearchError(parsed.errors[0]!); return; }
     setSearchError("");
-    const patch: TraceQuery = { q: parsed.text };
+    const patch: TraceQuery = { q: parsed.text, ...extra };
     for (const filter of parsed.filters) {
       if (filter.kind === "facet") {
         // A value is either included or excluded: adding it on one side removes it from the other.
@@ -328,6 +330,24 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     update(patch);
   }
 
+  /** Asks the server to turn a sentence into filters, then applies them like typed filters. */
+  async function askPlainWords() {
+    const text = searchDraft.trim();
+    setWordsBusy(true);
+    setSearchError("");
+    try {
+      const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/search/plain-words`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, tzOffsetMinutes: new Date().getTimezoneOffset() }) });
+      const data = await response.json().catch(() => ({})) as { error?: string; query?: string; range?: string; from?: number; to?: number };
+      if (!response.ok || typeof data.query !== "string") { setSearchError(data.error ?? "Couldn't turn that into filters. Try again in a moment."); return; }
+      setNow(Date.now());
+      const window: TraceQuery = data.range ? { range: data.range, from: "", to: "" } : data.from !== undefined ? { from: String(data.from), to: String(data.to) } : {};
+      submitSearch(data.query, window);
+    } catch {
+      setSearchError("Couldn't reach the server. Try again in a moment.");
+    } finally {
+      setWordsBusy(false);
+    }
+  }
 
   function toggleErrors() {
     const next = !errorsOpen;
@@ -399,6 +419,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           <SearchBox id="trace-search" inputRef={searchRef} value={searchDraft} onChange={(value) => { setSearchDraft(value); setSearchError(""); }}
             onApply={(patch) => update(patch)} facets={facets} query={query} error={searchError}
             placeholder="Search text, errors or stack traces, or filter: model:gpt-5  status:error  latency:>2s" />
+          {looksLikeSentence(searchDraft) ? <button type="button" disabled={wordsBusy} onClick={() => void askPlainWords()} title="Turn this sentence into filters. Uses one AI check on Uncoil's model; your own model key is not limited." className="shrink-0 rounded border border-[#4A5260] px-1.5 py-0.5 text-xs text-[#E6E9EE] hover:border-[#F4D44D] disabled:opacity-50">{wordsBusy ? "Working…" : "Words to filters"}</button> : null}
           {query.q ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => { setSearchDraft(""); update({ q: "" }); }}>Clear</button> : <kbd className="hidden rounded border border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] sm:block" aria-hidden="true">/</kbd>}
         </form>
         <TimeRangePicker range={query.range ?? "90d"} from={query.from ? Number(query.from) : undefined} to={query.to ? Number(query.to) : undefined} now={now}

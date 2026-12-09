@@ -15,7 +15,7 @@ vi.mock("@/lib/convex", () => ({
 }));
 
 import { generateApiKey, getApiKeyDisplayParts, getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "./api-keys";
-import { projectForApiKeyRequest } from "./api-key-auth";
+import { lookupProjectByKeyHash, projectForApiKeyRequest } from "./api-key-auth";
 
 const SAMPLE = "uncoil_sk_live_eu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
 
@@ -121,6 +121,11 @@ describe("projectForApiKeyRequest", () => {
     project = { _id: "p1", name: "Demo", apiKeyExpiresAt: Date.now() - 1 };
     const result = await projectForApiKeyRequest(req(`Bearer ${generateApiKey()}`));
     expect("error" in result && (await result.error.json()).code).toBe("key_expired");
+  });
+
+  it("lookups used by SDK runtime routes treat an expired cached key as unknown", async () => {
+    project = { _id: "p1", name: "Demo", apiKeyExpiresAt: Date.now() - 1 };
+    expect(await lookupProjectByKeyHash(hashApiKey(generateApiKey()))).toBeNull();
   });
 
   it("returns 401 for an unknown key", async () => {

@@ -227,3 +227,20 @@ export async function setStrings(entries: Array<[string, string]>, ttlSeconds: n
     console.error("Failed to write Redis cache:", error);
   }
 }
+
+/** Sets `key` only if it is not set yet. True when this call claimed it, false when it was already there. Throws without Redis. */
+export async function claimOnce(key: string, ttlSeconds: number): Promise<boolean> {
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  return (await client.set(key, "1", { NX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK";
+}
+
+/** Drops a key set by `claimOnce`; a failure is only logged. */
+export async function releaseClaim(key: string) {
+  try {
+    const client = await connectRedis();
+    if (client) await client.del(key);
+  } catch (error) {
+    console.error("Failed to release Redis claim:", error);
+  }
+}

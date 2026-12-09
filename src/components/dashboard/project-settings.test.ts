@@ -18,7 +18,7 @@ describe("validateSettings retention", () => {
   it("rejects a window longer than the plan keeps before saving", () => {
     expect(validateSettings({ ...base, retentionDays: "90", planTier: "free" })).toEqual({
       ok: false,
-      error: "Your plan keeps data for 7 days at most",
+      error: "Your plan keeps data for 30 days at most",
     });
   });
 

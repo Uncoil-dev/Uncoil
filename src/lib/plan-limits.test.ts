@@ -5,7 +5,7 @@ import { plans } from "./pricing-plans.ts";
 import { memberLimit, memberLimitMessage, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE } from "./plan-limits.ts";
 
 test("free stops at its limit, Pro and Team at their limit plus 10%", () => {
-  assert.equal(enforcedSpanLimit("free"), 10_000);
+  assert.equal(enforcedSpanLimit("free"), 50_000);
   assert.equal(enforcedSpanLimit("pro"), 220_000);
   assert.equal(enforcedSpanLimit("team"), 1_100_000);
   for (const tier of ["enterprise", undefined, "unknown"]) assert.equal(enforcedSpanLimit(tier), null);
@@ -17,7 +17,8 @@ test("usage level walks ok, warn, over, blocked", () => {
   assert.equal(usageLevel(200_000, "pro"), "over");
   assert.equal(usageLevel(219_999, "pro"), "over");
   assert.equal(usageLevel(220_000, "pro"), "blocked");
-  assert.equal(usageLevel(10_000, "free"), "blocked");
+  assert.equal(usageLevel(49_999, "free"), "warn");
+  assert.equal(usageLevel(50_000, "free"), "blocked");
   assert.equal(usageLevel(9e9, "enterprise"), "ok");
 });
 
@@ -37,12 +38,12 @@ test("message names the limit", () => {
   assert.match(planLimitMessage(550_000, "pro"), /all 550,000 spans/);
 });
 
-test("free is held to 2 projects, 300 requests a minute and a daily cap of 2,000 spans", () => {
+test("free is held to 2 projects, 300 requests a minute and a daily cap of 10,000 spans", () => {
   assert.equal(FREE_MAX_PROJECTS, 2);
   assert.equal(ingestLimitPerMinute("free", 6_000), 300);
   assert.equal(ingestLimitPerMinute(undefined, 6_000), 300);
   assert.equal(ingestLimitPerMinute("pro", 6_000), 6_000);
-  assert.equal(dailySpanLimit("free"), 2_000);
+  assert.equal(dailySpanLimit("free"), 10_000);
   assert.equal(dailySpanLimit("pro"), null);
 });
 
@@ -63,11 +64,11 @@ test("oversized Free spans are trimmed, not refused", () => {
 });
 
 test("usage warning is sent once a month, for Free only, from 80%", () => {
-  assert.equal(shouldWarnAboutUsage(7_999, "free", undefined, "2026-11"), false);
-  assert.equal(shouldWarnAboutUsage(8_000, "free", undefined, "2026-11"), true);
-  assert.equal(shouldWarnAboutUsage(12_000, undefined, undefined, "2026-11"), true);
-  assert.equal(shouldWarnAboutUsage(9_000, "free", "2026-11", "2026-11"), false);
-  assert.equal(shouldWarnAboutUsage(9_000, "free", "2026-10", "2026-11"), true);
+  assert.equal(shouldWarnAboutUsage(39_999, "free", undefined, "2026-11"), false);
+  assert.equal(shouldWarnAboutUsage(40_000, "free", undefined, "2026-11"), true);
+  assert.equal(shouldWarnAboutUsage(45_000, undefined, undefined, "2026-11"), true);
+  assert.equal(shouldWarnAboutUsage(42_000, "free", "2026-11", "2026-11"), false);
+  assert.equal(shouldWarnAboutUsage(42_000, "free", "2026-10", "2026-11"), true);
   assert.equal(shouldWarnAboutUsage(450_000, "pro", undefined, "2026-11"), false);
 });
 
@@ -123,13 +124,15 @@ test("the pricing compare table agrees with the enforced daily cap, request rate
 });
 
 test("member limits follow the best plan in the workspace and count open invitations", () => {
-  assert.equal(memberLimit([]), 1);
-  assert.equal(memberLimit(["free", undefined]), 1);
+  assert.equal(memberLimit([]), 2);
+  assert.equal(memberLimit(["free", undefined]), 2);
   assert.equal(memberLimit(["free", "pro"]), 3);
   assert.equal(memberLimit(["pro", "team"]), 10);
   assert.equal(memberLimit(["free", "enterprise"]), null);
   for (const plan of plans) assert.equal(memberLimit([plan.id]), Number(plan.members));
-  // Free with only its owner cannot invite; Pro with two seats taken can.
+  // Free with its owner and one invite is full; Pro with two seats taken can still invite.
+  assert.equal(memberLimitMessage(2, 1), null);
+  assert.equal(memberLimitMessage(2, 2), "Your plan allows 2 members. Upgrade to invite more people.");
   assert.equal(memberLimitMessage(1, 1), "Your plan allows 1 member. Upgrade to invite more people.");
   assert.equal(memberLimitMessage(3, 2), null);
   assert.equal(memberLimitMessage(3, 3), "Your plan allows 3 members. Upgrade to invite more people.");

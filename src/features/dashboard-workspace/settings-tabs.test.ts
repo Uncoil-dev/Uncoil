@@ -28,7 +28,7 @@ describe("project settings tabs", () => {
 
 describe("validatePrivacySettings", () => {
   it("rejects retention beyond the plan limit", () => {
-    expect(validatePrivacySettings({ redactionEnabled: true, redactionRules: ["email"], retentionDays: "30", planTier: "free" }).ok).toBe(false);
+    expect(validatePrivacySettings({ redactionEnabled: true, redactionRules: ["email"], retentionDays: "31", planTier: "free" }).ok).toBe(false);
   });
 
   it("returns the values to save for a valid form", () => {

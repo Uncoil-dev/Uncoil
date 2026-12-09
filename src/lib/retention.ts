@@ -3,7 +3,7 @@
  * `retention.test.ts` checks that they agree.
  * Enterprise and unknown tiers have no plan limit, so nothing is deleted for them because of their plan.
  */
-export const PLAN_RETENTION_DAYS: Readonly<Record<string, number>> = { free: 7, pro: 30, team: 90 };
+export const PLAN_RETENTION_DAYS: Readonly<Record<string, number>> = { free: 30, pro: 90, team: 90 };
 
 /** The oldest data a plan keeps, in days; null when the plan sets no limit. */
 export function planRetentionDays(tier: string | undefined): number | null {

@@ -62,7 +62,7 @@ export function ProjectGeneralPanel({ projectId, name, onName, onSave, saving, n
           <p className={eyebrow}>Project</p>
           <div className="mt-3 flex min-w-0 items-center gap-4">
             <span aria-hidden="true" className="grid size-12 shrink-0 place-items-center bg-[#F4D44D] font-pixel text-2xl text-[#0B0D10] md:size-14">{initial}</span>
-            <h2 className="min-w-0 break-words font-pixel text-3xl leading-none text-[#E6E9EE] md:text-5xl">{name || "Untitled"}</h2>
+            <h2 className="!m-0 min-w-0 break-words font-pixel !text-3xl leading-none text-[#E6E9EE] md:!text-5xl">{name || "Untitled"}</h2>
           </div>
         </div>
         {facts.length ? (

@@ -24,7 +24,7 @@ process.env.CLICKHOUSE_URL = "https://ch.example.test/";
 process.env.CLICKHOUSE_USER = "reader";
 process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 
-const { sqlString, IS_ERROR, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
+const { sqlString, IS_ERROR, failureImpact, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
   await import("./tinybird.ts");
 
 import { groupTraceTopics } from "./trace-topics.ts";
@@ -169,6 +169,20 @@ test("purgeExpiredAnalytics leaves kept runs' steps and scores in place", async 
   assert.match(String(calls[1].init.body), /ALTER TABLE evaluation_scores DELETE .* AND \(projectId, traceId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
   assert.match(String(calls[2].init.body), /ALTER TABLE run_labels DELETE .* AND \(projectId, runId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
   assert.match(String(calls[0].url), /max_query_size=8388608/);
+});
+
+test("failureImpact compares with the period just before and reads latest labels only", async () => {
+  reply = () => Response.json({ data: [{ failureType: "looped", runs: "4", recovered: "1", users: "2", replied: "2", frustrated: "1", costUsd: 0.5, wastedAfterFailureUsd: 0.2, avgTimeToFailMs: 1500, previousRuns: "1" }] });
+  const day = 86_400_000;
+  const result = await failureImpact("p'1", 10 * day, 11 * day);
+  const [types, series] = calls.map((call) => String(call.init.body));
+  assert.match(types, /FROM run_labels FINAL WHERE projectId = 'p''1' AND createdAt >= toDateTime\(777600\) AND createdAt < toDateTime\(950400\)/);
+  assert.match(types, /countIf\(NOT createdAt >= toDateTime\(864000\)\) AS previousRuns/);
+  assert.match(series, /toStartOfHour\(createdAt\) AS bucket/);
+  assert.deepEqual(result.types[0], { failureType: "looped", runs: 4, recovered: 1, users: 2, replied: 2, frustrated: 1, costUsd: 0.5, wastedAfterFailureUsd: 0.2, avgTimeToFailMs: 1500, previousRuns: 1 });
+  calls.length = 0;
+  await failureImpact("p", 0, 30 * day);
+  assert.match(String(calls[1].init.body), /toStartOfDay\(createdAt\) AS bucket/);
 });
 
 test("insertRunLabels sends one JSON row per line and skips an empty batch", async () => {

@@ -794,6 +794,45 @@ export async function unlabelledFinishedRunIds(projectId: string, limit: number)
   return rows.map((row) => row.runId);
 }
 
+export type FailureImpactRow = {
+  failureType: string; runs: number; recovered: number; users: number; replied: number; frustrated: number;
+  costUsd: number; wastedAfterFailureUsd: number; avgTimeToFailMs: number; previousRuns: number;
+};
+
+/**
+ * Impact of each failure type between `fromMs` and `toMs`, with the run count for the period of the same length
+ * just before it, and runs per hour (spans up to two days) or per day for each type. The row with an empty
+ * failureType holds the runs that did not fail, so shares can be taken of all runs.
+ */
+export async function failureImpact(projectId: string, fromMs: number, toMs: number) {
+  const span = Math.max(1, toMs - fromMs);
+  const at = (ms: number) => `toDateTime(${Math.floor(ms / 1000)})`;
+  const scope = `projectId = '${sqlString(projectId)}' AND createdAt >= ${at(fromMs - span)} AND createdAt < ${at(toMs)}`;
+  const cur = `createdAt >= ${at(fromMs)}`;
+  const bucket = span <= 2 * 86_400_000 ? "toStartOfHour(createdAt)" : "toStartOfDay(createdAt)";
+  const num = (value: unknown) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
+  const [types, series] = await Promise.all([
+    tinybirdRows<Record<keyof FailureImpactRow, string | number>>(`
+      SELECT failureType, countIf(${cur}) AS runs, countIf(${cur} AND status = 'recovered') AS recovered,
+        uniqExactIf(endUserId, ${cur} AND endUserId != '') AS users, countIf(${cur} AND replied = 1) AS replied,
+        countIf(${cur} AND replied = 1 AND frustrated = 1) AS frustrated, sumIf(costUsd, ${cur}) AS costUsd,
+        sumIf(wastedAfterFailureUsd, ${cur}) AS wastedAfterFailureUsd, avgIf(timeToFailMs, ${cur} AND timeToFailMs > 0) AS avgTimeToFailMs,
+        countIf(NOT ${cur}) AS previousRuns
+      FROM run_labels FINAL WHERE ${scope} GROUP BY failureType ORDER BY runs DESC`),
+    tinybirdRows<{ bucket: string; failureType: string; runs: string | number }>(`
+      SELECT ${bucket} AS bucket, failureType, count() AS runs FROM run_labels FINAL
+      WHERE ${scope} AND ${cur} AND failureType != '' GROUP BY bucket, failureType ORDER BY bucket, failureType`),
+  ]);
+  return {
+    types: types.map((row) => ({
+      failureType: String(row.failureType), runs: num(row.runs), recovered: num(row.recovered), users: num(row.users),
+      replied: num(row.replied), frustrated: num(row.frustrated), costUsd: num(row.costUsd),
+      wastedAfterFailureUsd: num(row.wastedAfterFailureUsd), avgTimeToFailMs: num(row.avgTimeToFailMs), previousRuns: num(row.previousRuns),
+    })),
+    series: series.map((row) => ({ bucket: String(row.bucket), failureType: row.failureType, runs: num(row.runs) })),
+  };
+}
+
 export type MapNode = { id: string; kind: string; name: string; count: number; traces: number; errors: number; p50LatencyMs: number };
 export type MapEdge = { source: string; target: string; count: number; back?: number; errors: number; traces: number; errorRate: number; p50LatencyMs: number };
 export const MAP_NODE_LIMIT = 40;

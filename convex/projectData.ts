@@ -79,6 +79,7 @@ function withoutWebhooks(table: ExportableTable, row: unknown): Record<string, u
   if (table === "alertRules") {
     delete safe.slackUrl;
     delete safe.webhookUrl;
+    delete safe.webhookSecret;
   }
   // Delivery errors can quote the destination, so they go with it.
   if (table === "automations" && safe.actionType !== "github_dispatch") {
@@ -127,7 +128,7 @@ export const exportPage = query({
   },
 });
 
-const SECRET_FIELDS = ["apiKeyHash", "stripeCustomerId", "stripeSubscriptionId", "stripePriceId", "slackWebhookUrl", "teamsWebhookUrl", "discordWebhookUrl"];
+const SECRET_FIELDS = ["apiKeyHash", "stripeCustomerId", "stripeSubscriptionId", "stripePriceId", "slackWebhookUrl", "teamsWebhookUrl", "discordWebhookUrl", "runWebhookUrl", "runWebhookSecret"];
 
 /** The project record without secrets (key hash, billing ids, webhook addresses). */
 export const exportProject = query({

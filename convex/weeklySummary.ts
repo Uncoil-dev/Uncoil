@@ -54,6 +54,7 @@ export const get = query({
       enabled: settings?.enabled ?? false,
       emailTo: settings?.emailTo ?? [],
       hasSlack: Boolean(settings?.slackUrl),
+      usesAlertSlack: !settings?.slackUrl && Boolean(project.slackWebhookUrl),
       lastSentWeek: settings?.lastSentWeek ?? null,
       sendDay: settings?.sendDay ?? DEFAULT_SEND_DAY,
       sendHour: settings?.sendHour ?? DEFAULT_SEND_HOUR,
@@ -73,7 +74,8 @@ export const save = mutation({
     if (emailTo.some((email) => !EMAIL_PATTERN.test(email))) throw new Error("One of the email addresses isn't valid");
     const existing = await ctx.db.query("weeklySummaries").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).unique();
     const slackUrl = args.clearSlack ? undefined : cleanSlackUrl(args.slackUrl) ?? existing?.slackUrl;
-    if (args.enabled && emailTo.length === 0 && !slackUrl) throw new Error("Add an email address or a Slack link first");
+    const project = await ctx.db.get(args.projectId);
+    if (args.enabled && emailTo.length === 0 && !slackUrl && !project?.slackWebhookUrl) throw new Error("Add an email address or a Slack link first");
     const sendDay = args.sendDay ?? existing?.sendDay;
     const sendHour = args.sendHour ?? existing?.sendHour;
     if (sendDay !== undefined && !(Number.isInteger(sendDay) && sendDay >= 0 && sendDay <= 6)) throw new Error("Pick a day of the week");
@@ -90,7 +92,8 @@ export const sendTest = mutation({
   handler: async (ctx, { projectId }) => {
     await requireProject(ctx, projectId);
     const settings = await ctx.db.query("weeklySummaries").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
-    if (!settings || (settings.emailTo.length === 0 && !settings.slackUrl)) throw new Error("Save an email address or a Slack link first");
+    const project = await ctx.db.get(projectId);
+    if (!settings || (settings.emailTo.length === 0 && !settings.slackUrl && !project?.slackWebhookUrl)) throw new Error("Save an email address or a Slack link first");
     const now = Date.now();
     if (settings.lastTestAt && now - settings.lastTestAt < 60_000) throw new Error("Give it a minute before sending another test");
     await ctx.db.patch(settings._id, { lastTestAt: now });
@@ -135,7 +138,9 @@ export const content = internalQuery({
     const settings = await ctx.db.get(summaryId);
     if (!settings) return null;
     const built = await build(ctx, settings.projectId, Date.now());
-    return { settings: { emailTo: settings.emailTo, slackUrl: settings.slackUrl }, ...built };
+    // Without a link of its own, the summary goes to the project's alert Slack channel.
+    const project = await ctx.db.get(settings.projectId);
+    return { settings: { emailTo: settings.emailTo, slackUrl: settings.slackUrl ?? project?.slackWebhookUrl }, ...built };
   },
 });
 

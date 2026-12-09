@@ -114,6 +114,21 @@ test("save rejects a day or hour that does not exist", async () => {
   await expect(owner.mutation(api.weeklySummary.save, { ...base, sendHour: 24 })).rejects.toThrow("Pick an hour");
 });
 
+test("without its own Slack link the summary uses the project's alert channel", async () => {
+  const { t, owner, projectId, settings } = await setup();
+  await expect(owner.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: [] })).rejects.toThrow("Add an email address");
+  const alertUrl = "https://hooks.slack.com/services/T000/B000/alertchannel";
+  await t.run((ctx) => ctx.db.patch(projectId, { slackWebhookUrl: alertUrl }));
+  await owner.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: [] });
+  const summaryId = (await settings())!._id;
+  expect((await t.query(internal.weeklySummary.content, { summaryId }))?.settings.slackUrl).toBe(alertUrl);
+  expect(await owner.query(api.weeklySummary.get, { projectId })).toMatchObject({ usesAlertSlack: true, hasSlack: false });
+
+  const own = "https://hooks.slack.com/services/T000/B000/ownlink";
+  await owner.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: [], slackUrl: own });
+  expect((await t.query(internal.weeklySummary.content, { summaryId }))?.settings.slackUrl).toBe(own);
+});
+
 afterEach(() => vi.useRealTimers());
 
 test("a monthly budget line counts spend from the whole month, not only the last two weeks", async () => {

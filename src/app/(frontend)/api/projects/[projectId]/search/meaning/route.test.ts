@@ -16,7 +16,7 @@ const stubs: Record<string, string> = {
     export const traceTopicInputs = async () => ({ total: globalThis.__meaning.traces.length, traces: globalThis.__meaning.traces });`,
   "@/lib/redis-cache": `
     const s = () => globalThis.__meaning;
-    export const consumeRateLimit = async (key, amount, limit) => { const used = (s().counters.get(key) ?? 0) + amount; s().counters.set(key, used); return { allowed: used <= limit }; };
+    export const consumeRateLimit = async (key, amount, limit) => { if (s().redisDown) throw new Error("down"); const used = (s().counters.get(key) ?? 0) + amount; s().counters.set(key, used); return { allowed: used <= limit }; };
     export const getStrings = async (keys) => keys.map((key) => s().cache.get(key) ?? null);
     export const setStrings = async (entries) => { for (const [key, value] of entries) s().cache.set(key, value); };`,
 };
@@ -31,7 +31,7 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-type State = { project: unknown; traces: Array<{ runId: string; input: string; hasError: boolean }>; counters: Map<string, number>; cache: Map<string, string>; embedded: string[][] };
+type State = { project: unknown; traces: Array<{ runId: string; input: string; hasError: boolean }>; counters: Map<string, number>; cache: Map<string, string>; embedded: string[][]; redisDown?: boolean };
 const g = globalThis as unknown as { __meaning: State };
 const { GET } = await import("./route.ts");
 
@@ -39,7 +39,7 @@ const { GET } = await import("./route.ts");
 // words can still be close in meaning.
 const THEMES: Array<[RegExp, number]> = [[/human|person|agent|furious|angry|ridiculous/i, 0], [/refund|money back/i, 1], [/weather|forecast/i, 2]];
 function fakeVector(text: string) {
-  const vector = [0.01, 0.01, 0.01];
+  const vector = Array.from({ length: 256 }, () => 0.01);
   for (const [pattern, axis] of THEMES) if (pattern.test(text)) vector[axis] = 1;
   return vector;
 }
@@ -54,6 +54,7 @@ const call = (meaning: string) =>
 
 beforeEach(() => {
   process.env.OPENAI_API_KEY = "sk-test";
+  process.env.REDIS_URL = "redis://test";
   g.__meaning = {
     project: { _id: "p1", planTier: "free" },
     traces: [
@@ -103,6 +104,13 @@ test("the shared token budget stops new embedding calls", async () => {
 
 test("without an OpenAI key the search says it is off instead of calling out", async () => {
   process.env.OPENAI_API_KEY = "sk-ant-only-anthropic";
+  const { status } = await call("refund request");
+  assert.equal(status, 503);
+  assert.equal(g.__meaning.embedded.length, 0);
+});
+
+test("when the shared counter cannot be reached the search is refused, not run uncapped", async () => {
+  g.__meaning.redisDown = true;
   const { status } = await call("refund request");
   assert.equal(status, 503);
   assert.equal(g.__meaning.embedded.length, 0);

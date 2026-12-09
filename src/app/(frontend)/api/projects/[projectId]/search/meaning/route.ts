@@ -17,8 +17,9 @@ export const maxDuration = 30;
 
 const MAX_QUERY = 300;
 const CACHE_TTL_SECONDS = 30 * 86_400;
-/** Counters kept in memory when Redis is not set, so the caps still hold on a single server. */
+/** Counters kept in memory only when Redis is not configured (local development), so the caps still hold there. */
 const local = new Map<string, number>();
+class CounterUnavailable extends Error {}
 
 /** The hosted embeddings key: a dedicated one, else the OpenAI key. Anthropic keys have no embeddings endpoint. */
 function embeddingKey() {
@@ -33,13 +34,19 @@ function tokensPerDay() {
 }
 
 async function take(key: string, amount: number, limit: number) {
-  try {
-    return (await consumeRateLimit(key, amount, limit, 86_400)).allowed;
-  } catch {
-    const used = (local.get(key) ?? 0) + amount;
-    local.set(key, used);
-    return used <= limit;
+  if (process.env.REDIS_URL) {
+    try {
+      return (await consumeRateLimit(key, amount, limit, 86_400)).allowed;
+    } catch {
+      // A shared counter that cannot be read must not turn into a per-server one: refuse instead of spending.
+      throw new CounterUnavailable();
+    }
   }
+  const day = key.slice(-10);
+  for (const old of local.keys()) if (!old.endsWith(day)) local.delete(old);
+  const used = (local.get(key) ?? 0) + amount;
+  local.set(key, used);
+  return used <= limit;
 }
 
 /**
@@ -56,15 +63,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const apiKey = embeddingKey();
   if (!apiKey) return NextResponse.json({ error: "Search by meaning is not switched on for this workspace. Word search still works." }, { status: 503 });
 
-  const convex = await getAuthedConvexClient();
-  const project = await convex.query(api.projects.getProjectById, { projectId: projectId as Id<"projects"> });
-  const perDay = meaningSearchesPerDay(project?.planTier);
-  const day = new Date().toISOString().slice(0, 10);
-  if (!(await take(`uncoil:meaning:day:${projectId}:${day}`, 1, perDay))) {
-    return NextResponse.json({ error: `This project has used today's ${perDay} searches by meaning. Word search still works, and the count resets at midnight UTC.`, limit: perDay }, { status: 429 });
-  }
-
   try {
+    const convex = await getAuthedConvexClient();
+    const project = await convex.query(api.projects.getProjectById, { projectId: projectId as Id<"projects"> });
+    const perDay = meaningSearchesPerDay(project?.planTier);
+    const day = new Date().toISOString().slice(0, 10);
+    if (!(await take(`uncoil:meaning:day:${projectId}:${day}`, 1, perDay))) {
+      return NextResponse.json({ error: `This project has used today's ${perDay} searches by meaning. Word search still works, and the count resets at midnight UTC.`, limit: perDay }, { status: 429 });
+    }
+
     const filters = await resolveTraceFlowFilters(projectId, parseTraceFilters(request.nextUrl.searchParams));
     const { traces } = await traceTopicInputs(projectId, filters);
     const candidates = traces
@@ -72,7 +79,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       .filter((trace) => trace.text)
       .slice(0, MEANING_CANDIDATES);
 
-    const texts = [query, ...new Set(candidates.map((trace) => trace.text))];
+    const texts = [...new Set([query, ...candidates.map((trace) => trace.text)])];
     const keys = texts.map(textKey);
     const cached = await getStrings(keys);
     const missing = texts.filter((_, i) => !cached[i]);
@@ -94,6 +101,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       limit: perDay,
     });
   } catch (error) {
+    if (error instanceof CounterUnavailable) return NextResponse.json({ error: "Search by meaning is paused for a moment. Word search still works." }, { status: 503 });
     await reportHandledError("GET /api/projects/[projectId]/search/meaning", error);
     return NextResponse.json({ error: "Search by meaning is unavailable right now. Try again in a moment." }, { status: 503 });
   }

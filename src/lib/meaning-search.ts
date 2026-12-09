@@ -24,9 +24,15 @@ export function meaningSearchesPerDay(planTier: string | undefined) {
   return (planTier ?? "free") === "free" ? 20 : 200;
 }
 
-/** Rough token count used for the shared daily budget (about four characters per token). */
+/**
+ * Cautious token count for the shared daily budget: about four ASCII characters per token, and one token
+ * for every other character (Chinese, Japanese, emoji), which is the worst case for those scripts.
+ */
 export function estimateTokens(texts: string[]) {
-  return texts.reduce((sum, text) => sum + Math.ceil(text.length / 4), 0);
+  return texts.reduce((sum, text) => {
+    const other = text.replace(/[\x00-\x7f]/g, "").length;
+    return sum + Math.ceil((text.length - other) / 4) + other;
+  }, 0);
 }
 
 export function embeddingCostUsd(tokens: number) {
@@ -84,7 +90,9 @@ export async function embedTexts(apiKey: string, texts: string[], fetchImpl: typ
     if (!response.ok) throw new Error(`Embedding request failed: ${response.status}`);
     const data = (await response.json()) as { data?: Array<{ index: number; embedding: number[] }> };
     const rows = [...(data.data ?? [])].sort((a, b) => a.index - b.index);
-    if (rows.length !== input.length) throw new Error("Embedding response was incomplete");
+    if (rows.length !== input.length || rows.some((row) => row.embedding?.length !== EMBEDDING_DIMENSIONS || !row.embedding.every(Number.isFinite))) {
+      throw new Error("Embedding response was incomplete");
+    }
     vectors.push(...rows.map((row) => row.embedding));
   }
   return vectors;

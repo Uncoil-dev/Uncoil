@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { formatMcpInstall, mcpServerEntry, mergeMcpConfig, runMcpInstall } from "../src/mcp-install";
+import { formatMcpInstall, mcpServerEntry, mergeCodexConfig, mergeMcpConfig, runMcpInstall } from "../src/mcp-install";
 import { parseCommand } from "../src/cli";
 
 describe("mcpServerEntry", () => {
@@ -37,6 +37,21 @@ describe("mergeMcpConfig", () => {
     expect(mergeMcpConfig("{ nope", entry)).toMatchObject({ ok: false });
     expect(mergeMcpConfig("[]", entry)).toMatchObject({ ok: false });
     expect(mergeMcpConfig('{"mcpServers": []}', entry)).toMatchObject({ ok: false });
+  });
+});
+
+describe("mergeCodexConfig", () => {
+  const entry = mcpServerEntry("codex", "https://eu.cloud.uncoil.dev");
+  const table = '[mcp_servers.uncoil]\nurl = "https://eu.cloud.uncoil.dev/api/mcp"\nbearer_token_env_var = "UNCOIL_API_KEY"\n';
+
+  it("appends the table, keeps other tables, replaces a stale one and is idempotent", () => {
+    const other = 'model = "x"\n\n[mcp_servers.files]\ncommand = "f"\n';
+    const added = mergeCodexConfig(other, entry);
+    expect(added.text).toBe(`${other}\n${table}`);
+    expect(mergeCodexConfig(added.text, entry)).toMatchObject({ changed: false, text: added.text });
+    const stale = '[mcp_servers.uncoil]\nurl = "old"\n\n[other]\na = 1\n';
+    expect(mergeCodexConfig(stale, entry).text).toBe(`${table}\n[other]\na = 1\n`);
+    expect(mergeCodexConfig(undefined, entry).text).toBe(table);
   });
 });
 

@@ -909,6 +909,13 @@ function pathRunsSql(where: string, having = "") {
       FROM spans WHERE ${where} GROUP BY runId ${having})`;
 }
 
+/** Path id of one run, the same id the Tracing path filter uses, or null when the run has no steps. */
+export async function pathIdOfRun(projectId: string, runId: string) {
+  const [row] = await tinybirdRows<{ pathId: string }>(
+    `SELECT pathId FROM (${pathRunsSql(`projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}'`)}) WHERE notEmpty(path) LIMIT 1`);
+  return row?.pathId ?? null;
+}
+
 /** The most common step paths among the runs matching the filters, with how often each ends well, its speed and its cost. */
 export async function traceAgentPaths(projectId: string, filters: TraceListFilters) {
   const { where, having } = traceListClauses(projectId, filters);

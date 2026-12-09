@@ -1,7 +1,7 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
-import { DEFAULT_JUDGE_MODEL, judgeCost, judgeModel, startOfUtcDay, stepMatches } from "./autoScoring";
+import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, judgeCost, judgeModel, startOfUtcDay, stepMatches } from "./autoScoring";
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { chatUrl, checkBaseUrl, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
 import type { Id } from "./_generated/dataModel";
@@ -223,7 +223,7 @@ http.route({
           value = result.value; status = result.status; explanation = result.explanation;
         } else {
           const key = ownJudge?.apiKey ?? process.env.OPENAI_API_KEY;
-          if (!key) throw new Error("OPENAI_API_KEY is not configured");
+          if (!key) throw new JudgeKeyMissingError();
           const configured = judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL;
           const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
           const prompt = config.prompt || templatePrompt(config.template) || item.evaluator.criteria;
@@ -245,8 +245,9 @@ http.route({
         monitorAlerts.push(...persisted.alerts);
         outputs.push({ resultId, evaluatorId: item.evaluator._id, scoreName: item.evaluator.name, value, status });
       } catch (error) {
-        await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value: false, dataType: "boolean", status: "error", explanation: "Evaluator execution failed.", latencyMs: Date.now() - startedAt, error: error instanceof Error ? error.message : "Evaluator execution failed", dedupeKey });
-        outputs.push({ evaluatorId: item.evaluator._id, status: "error" });
+        const failureStatus = gradeFailureStatus(error);
+        await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value: false, dataType: "boolean", status: failureStatus, explanation: failureStatus === "skipped" ? "Skipped: no model key is set." : "Evaluator execution failed.", latencyMs: Date.now() - startedAt, error: error instanceof Error ? error.message : "Evaluator execution failed", dedupeKey });
+        outputs.push({ evaluatorId: item.evaluator._id, status: failureStatus });
       }
     }
     return Response.json({ ok: true, evaluated: outputs.length, results: outputs, alerts: monitorAlerts });

@@ -131,6 +131,10 @@ def test_timestamps_with_any_offset_or_fraction_keep_their_time(raw):
     assert span["createdAt"] == import_cmd._iso(raw)
 
 
+def test_date_only_timestamps_are_not_read_as_offsets():
+    assert import_cmd._iso("2026-12-01") == "2026-12-01T00:00:00.000Z"
+
+
 def test_maps_portkey_logs_like_the_typescript_cli():
     log = {"id": "log-1", "trace_id": "tr-1", "ai_org": "openai", "ai_model": "gpt-4o", "req_units": 40, "res_units": 8,
            "cost": 0.25, "response_time": 912, "response_status_code": 500, "metadata": {"_user": "user-3", "feature": "search"}}

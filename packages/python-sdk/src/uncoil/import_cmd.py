@@ -75,7 +75,7 @@ def _num(value: Any) -> Optional[float]:
     return (int(n) if n.is_integer() else n) if math.isfinite(n) else None
 
 
-_TIMESTAMP_TAIL = re.compile(r"^(.*?)(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)?$", re.I)
+_TIMESTAMP_TAIL = re.compile(r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)?$", re.I)
 
 
 def _parse_when(value: str) -> datetime:

@@ -31,7 +31,7 @@ export function projectFacts(project: ProjectFactsInput): ProjectFact[] {
 const panel = "border border-[#262C35] bg-[#0E1115]";
 const eyebrow = "font-mono text-[10px] uppercase tracking-[0.16em] text-[#6B7380]";
 const input = "w-full border border-[#262C35] bg-[#0B0D10] px-3 py-2.5 font-mono text-[12px] text-[#E6E9EE] outline-none focus:border-[#F4D44D]";
-const yellowButton = "border border-[#F4D44D] bg-[#F4D44D] px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.16em] text-[#0B0D10] shadow-[3px_3px_0_#fff4b5] hover:bg-[#fff4b5] disabled:opacity-50";
+const yellowButton = "border border-[#F4D44D] bg-[#F4D44D] px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.16em] text-[#0B0D10] shadow-[3px_3px_0_#eceae3] hover:-translate-y-px disabled:opacity-50";
 
 export function ProjectGeneralPanel({ projectId, name, onName, onSave, saving, notice, facts, createdAt, onOpenTab }: {
   projectId: string;

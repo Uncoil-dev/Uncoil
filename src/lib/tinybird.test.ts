@@ -295,3 +295,19 @@ test("costBreakdown groups spend by a metadata key and keeps an (unset) bucket",
   assert.equal((await costBreakdown("proj_1", filters, "bad'key")).metadata, null);
   assert.ok(!calls.some((call) => String(call.init.body).includes("(unset)")));
 });
+
+test("the slowest-step column skips wrapper steps and names the step", async () => {
+  const listRow = { runId: "r1", traceName: "agent", startedAt: "2026-12-09 10:00:00", lastSeenAt: "2026-12-09 10:00:05", durationMs: 5000, spanCount: 3, errorCount: 0, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, modelId: "", endUserId: "", sessionId: "", environment: "", release: "", tags: [], inputPreview: "", outputPreview: "" };
+  reply = (call) => {
+    const sql = String(call.init.body);
+    if (sql.includes("AS x_slowestStepMs")) return Response.json({ data: [{ runId: "r1", x_slowestStepMs: "3200", x_slowestStepName: "search_docs" }] });
+    return Response.json({ data: [listRow] });
+  };
+  calls = [];
+  const { rows } = await listTraces("p1", { fromMs: 0, toMs: 60_000 }, { extras: ["slowestStepMs"] });
+  const sql = calls.map((call) => String(call.init.body)).find((body) => body.includes("AS x_slowestStepMs"))!;
+  assert.match(sql, /maxIf\(latencyMs, \(parentSpanId != '' AND .* != 'agent'\)\)/);
+  assert.match(sql, /argMaxIf\(.*, latencyMs, \(parentSpanId != ''/);
+  assert.equal(rows[0]!.slowestStepMs, 3200);
+  assert.equal(rows[0]!.slowestStepName, "search_docs");
+});

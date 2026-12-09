@@ -8,7 +8,6 @@ import {
   History,
   House,
   LayoutDashboard,
-  Lightbulb,
   MessageSquareText,
   PanelLeftClose,
   PanelLeftOpen,
@@ -24,7 +23,7 @@ import { useFramed } from "@/components/dashboard/demo-cta";
 import { DashboardCommandMenu } from "@/components/dashboard/dashboard-command-menu";
 import { usePathname, useParams, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { IDEAS_BOARD_URL } from "@/lib/community";
+import { HelpMenu } from "@/components/dashboard/help-menu";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
 import { lockedForVisitors, observeLeaves, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
 import { FinishSetupCard, PinButton, PinnedSection, recordRecent, useRecents, usePins, useSavedViews } from "@/components/dashboard/sidebar-extras";
@@ -177,8 +176,7 @@ export function DashboardSidebar({
       rows: [
         ...(liveProject ? [{ id: "quickstart", title: "Quickstart", icon: Terminal, href: workspaceHref("quickstart") }] : []),
         { id: "docs", title: "Docs", icon: BookOpen, href: `${MARKETING_ORIGIN}/docs`, external: true },
-        { id: "support", title: "Support", icon: MessageSquareText, href: `${MARKETING_ORIGIN}/contact`, external: true },
-        { id: "ideas", title: "Request a feature", icon: Lightbulb, href: IDEAS_BOARD_URL, external: true },
+        { id: "support", title: "Help", icon: MessageSquareText },
       ],
     };
     if (!hasProject) return [help];
@@ -332,6 +330,7 @@ export function DashboardSidebar({
 
   const ctx: RowContext = {
     expanded: showPanel,
+    projectId: hasProject ? projectId : undefined,
     isLeafActive,
     resolveHref,
     close,
@@ -507,6 +506,7 @@ const leafIdle = "!text-[#b4b4b4] hover:!bg-[#181818] hover:!text-white";
 
 type RowContext = {
   expanded: boolean;
+  projectId?: string;
   isLeafActive: (href: string) => boolean;
   resolveHref: (href: string) => string;
   close: () => void;
@@ -539,6 +539,9 @@ function NewBadge() {
 
 function SidebarRow({ row, ctx }: { row: NavRow; ctx: RowContext }) {
   const Icon = row.icon;
+  if (row.id === "support") {
+    return <HelpMenu marketingOrigin={MARKETING_ORIGIN} projectId={ctx.projectId} expanded={ctx.expanded} rowClass={rowClass} idleClass={rowIdle} onNavigate={ctx.close} />;
+  }
   const hasChildren = Boolean(row.children?.length);
   const childActive = hasChildren && row.children!.some((child) => ctx.isLeafActive(child.href));
   const open = hasChildren && ctx.rowOpen(row);

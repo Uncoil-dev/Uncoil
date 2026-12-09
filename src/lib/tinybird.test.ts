@@ -24,7 +24,7 @@ process.env.CLICKHOUSE_URL = "https://ch.example.test/";
 process.env.CLICKHOUSE_USER = "reader";
 process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 
-const { sqlString, IS_ERROR, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
+const { sqlString, IS_ERROR, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
   await import("./tinybird.ts");
 
 import { groupTraceTopics } from "./trace-topics.ts";
@@ -143,9 +143,10 @@ test("getSpansForRun returns one row per re-sent span but keeps distinct stream 
 
 test("deleteProjectAnalytics issues one delete per table and surfaces failures", async () => {
   await deleteProjectAnalytics("p'1");
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   assert.match(String(calls[0].init.body), /^ALTER TABLE spans DELETE WHERE projectId = 'p''1'$/);
   assert.match(String(calls[1].init.body), /^ALTER TABLE evaluation_scores DELETE/);
+  assert.match(String(calls[2].init.body), /^ALTER TABLE run_labels DELETE WHERE projectId = 'p''1'$/);
   reply = () => new Response("", { status: 500 });
   await assert.rejects(deleteProjectAnalytics("p"), /Could not delete spans: 500/);
 });
@@ -156,7 +157,7 @@ test("purgeExpiredAnalytics validates input and builds an IN list", async () => 
   await assert.rejects(purgeExpiredAnalytics(["a"], 0), /positive integer/);
   await assert.rejects(purgeExpiredAnalytics(["a"], 1.5), /positive integer/);
   await purgeExpiredAnalytics(["a", "b'c"], 30);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   assert.match(String(calls[0].init.body), /projectId IN \('a','b''c'\) AND createdAt < now\(\) - INTERVAL 30 DAY/);
   reply = () => new Response("", { status: 502 });
   await assert.rejects(purgeExpiredAnalytics(["a"], 7), /Could not purge spans: 502/);
@@ -166,7 +167,19 @@ test("purgeExpiredAnalytics leaves kept runs' steps and scores in place", async 
   await purgeExpiredAnalytics(["a", "b"], 7, [{ projectId: "b", runId: "run-1" }, { projectId: "b", runId: "run'2" }]);
   assert.match(String(calls[0].init.body), /ALTER TABLE spans DELETE WHERE projectId IN \('a','b'\) AND createdAt < now\(\) - INTERVAL 7 DAY AND \(projectId, runId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
   assert.match(String(calls[1].init.body), /ALTER TABLE evaluation_scores DELETE .* AND \(projectId, traceId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
+  assert.match(String(calls[2].init.body), /ALTER TABLE run_labels DELETE .* AND \(projectId, runId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
   assert.match(String(calls[0].url), /max_query_size=8388608/);
+});
+
+test("insertRunLabels sends one JSON row per line and skips an empty batch", async () => {
+  await insertRunLabels([]);
+  assert.equal(calls.length, 0);
+  const row = { projectId: "p", runId: "r1", failureType: "looped" } as Parameters<typeof insertRunLabels>[0][number];
+  await insertRunLabels([row, { ...row, runId: "r2" }]);
+  assert.match(String(calls[0].url), /INSERT\+INTO\+run_labels\+FORMAT\+JSONEachRow/);
+  assert.deepEqual(String(calls[0].init.body).split("\n").map((line) => JSON.parse(line).runId), ["r1", "r2"]);
+  reply = () => new Response("", { status: 500 });
+  await assert.rejects(insertRunLabels([row]), /Could not save run labels: 500/);
 });
 
 test("a topic filter limits the list to that topic's runs and an unknown topic matches none", async () => {

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
 import { topicRunIds } from "./trace-topics";
 import { unresolvedGroupCondition, type ResolvedAtBySignature } from "./error-group-resolution";
+import type { RunLabelRow } from "./run-labels";
 /**
  * ClickHouse query client (the file name is historical).
  * All span analytics queries go through here — never Convex.
@@ -51,12 +52,19 @@ async function insertResult(res: Response) {
 }
 
 /** Appends newline-delimited JSON rows to a table (ClickHouse INSERT). */
-function analyticsInsert(table: "spans" | "evaluation_scores", ndjson: string) {
+function analyticsInsert(table: "spans" | "evaluation_scores" | "run_labels", ndjson: string) {
   const params = new URLSearchParams({
     database: CLICKHOUSE_DATABASE, query: `INSERT INTO ${table} FORMAT JSONEachRow`,
     date_time_input_format: "best_effort", input_format_skip_unknown_fields: "1",
   });
   return fetch(`${requireClickhouseUrl()}/?${params}`, { method: "POST", headers: clickhouseHeaders(), body: ndjson });
+}
+
+/** Saves failure labels for finished runs in one insert. A later row for the same run replaces the earlier one. */
+export async function insertRunLabels(rows: readonly RunLabelRow[]) {
+  if (!rows.length) return;
+  const res = await analyticsInsert("run_labels", rows.map((row) => JSON.stringify(row)).join("\n"));
+  if (!res.ok) throw new Error(`Could not save run labels: ${res.status}`);
 }
 
 export async function checkTinybirdHealth() {
@@ -1117,7 +1125,7 @@ export async function exportAnalyticsPage(table: "spans" | "evaluation_scores", 
 /** Permanently removes every analytics row that belongs to a project. */
 export async function deleteProjectAnalytics(projectId: string) {
   const condition = `projectId = '${sqlString(projectId)}'`;
-  for (const table of ["spans", "evaluation_scores"] as const) {
+  for (const table of ["spans", "evaluation_scores", "run_labels"] as const) {
     const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
       method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE ${condition}`, cache: "no-store",
     });
@@ -1137,7 +1145,7 @@ export async function purgeExpiredAnalytics(projectIds: string[], days: number, 
   const pairs = kept.map((run) => `('${sqlString(run.projectId)}','${sqlString(run.runId)}')`).join(",");
   // A long kept list can pass ClickHouse's default 256 KiB query size, so the limit is raised for those deletes.
   const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, ...(pairs ? { max_query_size: "8388608" } : {}) });
-  for (const [table, runColumn] of [["spans", "runId"], ["evaluation_scores", "traceId"]] as const) {
+  for (const [table, runColumn] of [["spans", "runId"], ["evaluation_scores", "traceId"], ["run_labels", "runId"]] as const) {
     const condition = `projectId IN (${ids}) AND createdAt < now() - INTERVAL ${days} DAY${pairs ? ` AND (projectId, ${runColumn}) NOT IN (${pairs})` : ""}`;
     const res = await fetch(`${requireClickhouseUrl()}/?${params}`, {
       method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE ${condition}`, cache: "no-store",

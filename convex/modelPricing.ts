@@ -1,6 +1,10 @@
 /** Model prices a project defines for itself, and the maths that turns tokens into dollars. Pure, so ingest and the settings page share it. */
 
-export type ModelPrice = { pattern: string; inputPerM: number; outputPerM: number; note?: string };
+/** Prices in US dollars per million tokens. Cache prices are optional: without one, cached input tokens cost the normal input price. */
+export type ModelPrice = { pattern: string; inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number; note?: string };
+
+/** Input tokens a provider served from (read) or wrote to (write) its prompt cache. Both are part of the step's input tokens. */
+export type CacheTokens = { read: number; write: number };
 
 export const MAX_MODEL_PRICES = 50;
 export const MAX_PRICE_PER_M = 10_000;
@@ -106,10 +110,42 @@ export function findListPrice(modelId: string | undefined, prices: ModelPrice[])
   return best;
 }
 
-export function costFromTokens(price: ModelPrice, inputTokens: number, outputTokens: number) {
-  const input = Number.isFinite(inputTokens) && inputTokens > 0 ? inputTokens : 0;
-  const output = Number.isFinite(outputTokens) && outputTokens > 0 ? outputTokens : 0;
-  return (input * price.inputPerM + output * price.outputPerM) / 1_000_000;
+const count = (value: unknown) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+/** Cached input tokens count as part of inputTokens, so they are priced at the cache rates and the rest at the input rate. */
+export function costFromTokens(price: ModelPrice, inputTokens: number, outputTokens: number, cache?: CacheTokens) {
+  const input = count(inputTokens);
+  const output = count(outputTokens);
+  const read = Math.min(input, count(cache?.read));
+  const write = Math.min(input - read, count(cache?.write));
+  return ((input - read - write) * price.inputPerM + read * (price.cacheReadPerM ?? price.inputPerM) + write * (price.cacheWritePerM ?? price.inputPerM) + output * price.outputPerM) / 1_000_000;
+}
+
+const pick = (source: unknown, ...path: string[]): unknown =>
+  path.reduce<unknown>((value, key) => (value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined), source);
+
+/**
+ * Reads cache token counts from step metadata: the OpenTelemetry fields ingest saves (cacheReadTokens, cacheWriteTokens), or
+ * the provider usage object the SDKs keep under metadata.usage (Anthropic, OpenAI chat and responses, Gemini, and the
+ * input_token_details shape the LangChain and AI SDK integrations use).
+ */
+export function cacheTokensFrom(metadata: unknown): CacheTokens {
+  const usage = pick(metadata, "usage");
+  const first = (...values: unknown[]) => count(values.find((value) => count(value) > 0));
+  return {
+    read: first(
+      pick(metadata, "cacheReadTokens"), pick(usage, "cache_read_input_tokens"), pick(usage, "prompt_tokens_details", "cached_tokens"),
+      pick(usage, "input_tokens_details", "cached_tokens"), pick(usage, "input_token_details", "cache_read"),
+      pick(usage, "cached_content_token_count"), pick(usage, "cachedContentTokenCount"),
+    ),
+    write: first(
+      pick(metadata, "cacheWriteTokens"), pick(usage, "cache_creation_input_tokens"), pick(usage, "input_token_details", "cache_creation"),
+      pick(usage, "input_token_details", "cache_write"),
+    ),
+  };
 }
 
 /**
@@ -139,14 +175,15 @@ export function resolveCost(
   projectPrices: ModelPrice[] | undefined,
   listPrices: ModelPrice[],
   reportedKnown = false,
+  cache?: CacheTokens,
 ): { costUsd: number; source: CostSource } {
   if (typeof reported === "number" && Number.isFinite(reported) && reported > 0) return { costUsd: reported, source: "reported" };
   if (reportedKnown && reported === 0) return { costUsd: 0, source: "reported" };
   if (!(inputTokens > 0 || outputTokens > 0)) return { costUsd: 0, source: "none" };
   const own = findPrice(modelId, projectPrices);
-  if (own) return { costUsd: costFromTokens(own, inputTokens, outputTokens), source: "project" };
+  if (own) return { costUsd: costFromTokens(own, inputTokens, outputTokens, cache), source: "project" };
   const list = findListPrice(modelId, listPrices);
-  if (list) return { costUsd: costFromTokens(list, inputTokens, outputTokens), source: "list" };
+  if (list) return { costUsd: costFromTokens(list, inputTokens, outputTokens, cache), source: "list" };
   return { costUsd: 0, source: "none" };
 }
 

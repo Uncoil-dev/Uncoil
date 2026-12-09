@@ -14,6 +14,7 @@ const stubs: Record<string, string> = {
   } };`,
   "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};`,
   "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
+  "@/lib/project-llm": `export const getProjectLlm = async (_convex, projectId) => projectId === "own-key-project" ? { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" } : null;`,
   "@/lib/span-pipeline": `
     const calls = (globalThis.__spanWrites ??= { rows: 0, runs: 0, sessions: 0, failRunOnce: false });
     export const storeSpanRow = async () => { calls.rows++; };
@@ -131,4 +132,21 @@ test("a failed online evaluation is logged with the run id and retried only when
   const clientError = await runEvaluation(400, "run-400");
   assert.equal(clientError.threw, false);
   assert.match(JSON.stringify(clientError.logged), /run-400/);
+});
+
+test("a project's own model connection is sent with the online evaluation call, and left out when there is none", async () => {
+  const env = process.env;
+  process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" };
+  const realFetch = globalThis.fetch;
+  const judges: unknown[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => { judges.push(JSON.parse(String(init?.body)).judge); return Response.json({ alerts: [], results: [] }); }) as typeof fetch;
+  try {
+    for (const projectDocId of ["own-key-project", "plain-project"]) {
+      await processSpan.handler({ event: { data: { spanId: "s1", runId: "run-own", projectDocId, spanType: "llm_call", persisted: true } }, step });
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+  assert.deepEqual(judges, [{ apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" }, undefined]);
 });

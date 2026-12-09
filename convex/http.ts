@@ -3,6 +3,7 @@ import { httpAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, judgeCost, judgeModel, startOfUtcDay, stepMatches } from "./autoScoring";
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
+import { chatUrl, checkBaseUrl, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
 
@@ -61,6 +62,8 @@ type ExecutionBody = {
   expectedOutput?: string;
   modelId?: string;
   metadata?: string;
+  /** The project's own model connection, decrypted on the web server for this request only. Never stored. */
+  judge?: { apiKey: string; baseUrl: string; model: string | null; provider: string };
 };
 
 type FeedbackBody = {
@@ -188,6 +191,8 @@ http.route({
     // Most projects have no online evaluators; skip the job write (and the rest) for them.
     if (!bundle.some((item) => item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [], alerts: [] });
     const jobId = await ctx.runMutation(internal.evaluationEngine.createOnlineJob, { projectId, traceId: body.traceId });
+    const ownAddress = body.judge?.apiKey ? checkBaseUrl(body.judge.baseUrl) : null;
+    const ownJudge = body.judge && ownAddress?.ok ? { apiKey: body.judge.apiKey, url: chatUrl(ownAddress.url), model: body.judge.model, provider: body.judge.provider } : null;
     const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string }> = [];
     const monitorAlerts: Array<{ projectId: string; runId: string; type: string; message: string; triggeredAt: string }> = [];
     for (const item of bundle) {
@@ -200,6 +205,12 @@ http.route({
         if (gradedToday >= config.trigger.dailyLimit) continue;
       }
       const dedupeKey = `${body.traceId}:${body.spanId}:${item.evaluator._id}:${item.version.version}`;
+      if (item.evaluator.type !== "code") {
+        // A step that was sent again (or a retried job) keeps its first grade, so it is never judged or counted twice.
+        if (await ctx.runQuery(internal.evaluators.alreadyGraded, { dedupeKey })) continue;
+        // Free projects get a daily number of AI checks on our model key; code checks and the project's own key are not counted.
+        if (!ownJudge && !(await ctx.runMutation(internal.evaluators.takeAiCheck, { projectId }))) continue;
+      }
       const startedAt = Date.now();
       try {
         let value: number | boolean | string;
@@ -211,12 +222,14 @@ http.route({
           const result = codeEvaluate(config.rule || item.evaluator.criteria, body.output, body.expectedOutput);
           value = result.value; status = result.status; explanation = result.explanation;
         } else {
-          const key = process.env.OPENAI_API_KEY;
+          const key = ownJudge?.apiKey ?? process.env.OPENAI_API_KEY;
           if (!key) throw new JudgeKeyMissingError();
+          const configured = judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL;
+          const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
           const prompt = config.prompt || templatePrompt(config.template) || item.evaluator.criteria;
-          const judge = await fetchJudge("https://api.openai.com/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ model: judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input), output: redactSensitive(body.output), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }] }) });
+          const judge = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input), output: redactSensitive(body.output), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }] }) });
           const data = await judge.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } };
-          if (!judge.ok) throw new Error(data.error?.message || "Judge request failed");
+          if (!judge.ok) throw new Error(ownJudge ? ownKeyErrorMessage(judge.status) : data.error?.message || "Judge request failed");
           const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}");
           const score = Number(parsed.score);
           if (!Number.isFinite(score) || score < 0 || score > 1) throw new Error("Judge returned an invalid score");
@@ -224,7 +237,8 @@ http.route({
           dataType = config.scoreType;
           status = Boolean(parsed.passed ?? score >= (config.minScore ?? 0.5)) ? "passed" : "failed";
           explanation = String(parsed.explanation || "");
-          costUsd = judgeCost(judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL, data.usage?.prompt_tokens || 0, data.usage?.completion_tokens || 0);
+          // Grades on the project's own key cost Uncoil nothing; their provider bills them.
+          costUsd = ownJudge ? 0 : judgeCost(model, data.usage?.prompt_tokens || 0, data.usage?.completion_tokens || 0);
         }
         const persisted = await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value, dataType, status, explanation, latencyMs: Date.now() - startedAt, costUsd, dedupeKey });
         const resultId = persisted.resultId;

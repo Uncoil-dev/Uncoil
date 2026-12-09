@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { integrations } from "@/lib/integrations-list";
 import { integrationFaqs } from "@/components/marketing/integrations/faqs";
-import { TILES, matches } from "@/components/marketing/integrations/stack";
+import { matches } from "@/components/marketing/integrations/stack";
+import { TILES } from "@/components/marketing/integrations/tiles";
 import { integrationPages } from "@/lib/seo-pages";
 import { describe, expect, it } from "vitest";
 

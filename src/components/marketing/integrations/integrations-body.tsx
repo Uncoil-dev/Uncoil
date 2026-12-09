@@ -11,6 +11,7 @@ import { SeamBand } from "@/components/marketing/home/seam-band";
 import { FiveMinutes } from "./five-minutes";
 import { StackFinder } from "./stack-finder";
 import { WhatYouGet } from "./what-you-get";
+import type { Tile } from "./stack";
 import { integrationFaqs } from "./faqs";
 
 
@@ -29,11 +30,11 @@ const INK = { backgroundColor: "#090909" };
  * five minutes to a first trace on a dark band, a real trace on a night panel, the no-lock-in
  * facts, then the questions. Each join between them is a different kind.
  */
-export function IntegrationsBody() {
+export function IntegrationsBody({ tiles }: { tiles: readonly Tile[] }) {
   return (
     <MotionConfig reducedMotion="user">
       <div className="overflow-x-clip bg-[#eceae3]">
-        <StackFinder />
+        <StackFinder tiles={tiles} />
         <SeamBand from={HERO_PAPER} to={INK} kind="dissolve" seed={3} />
         <FiveMinutes />
         <SeamBand from={INK} to={GRID_RICH} kind="stairs" seed={2} />

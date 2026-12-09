@@ -171,10 +171,12 @@ test("a paid AI check top-up is added once per checkout, even when Stripe delive
   const args = { syncSecret: "sync-secret-for-tests", projectId, pack: "30k", stripeCheckoutSessionId: "cs_1" };
   await t.mutation(api.billing.addAiCheckTopup, args);
   await t.mutation(api.billing.addAiCheckTopup, args);
-  await expect(t.mutation(api.billing.addAiCheckTopup, { ...args, pack: "unknown", stripeCheckoutSessionId: "cs_2" })).rejects.toThrow("Unknown AI check pack");
+  // A pack retired while a payment was settling is still granted from the checks recorded at checkout, never retried forever.
+  expect(await t.mutation(api.billing.addAiCheckTopup, { ...args, pack: "unknown", stripeCheckoutSessionId: "cs_2" })).toEqual({ added: false, reason: "unknown-pack" });
+  expect(await t.mutation(api.billing.addAiCheckTopup, { ...args, pack: "retired", checks: 500, stripeCheckoutSessionId: "cs_4" })).toEqual({ added: true });
   await expect(t.mutation(api.billing.addAiCheckTopup, { ...args, syncSecret: "wrong", stripeCheckoutSessionId: "cs_3" })).rejects.toThrow("Invalid billing sync secret");
   const topups = await t.run((ctx) => ctx.db.query("aiCheckTopups").collect());
-  expect(topups).toHaveLength(1);
+  expect(topups.map((topup) => topup.checks)).toEqual([30_000, 500]);
   expect(topups[0]).toMatchObject({ checks: 30_000, remaining: 30_000 });
   expect(topups[0].expiresAt - topups[0].createdAt).toBe(AI_CHECK_TOPUP_DAYS * 86_400_000);
 });
@@ -213,4 +215,22 @@ test("ending the plan asks to cancel the project's monthly AI check level too", 
   const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Ending", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, stripeSubscriptionId: "sub_plan", aiCheckLevel: 5_000, aiCheckLevelSubscriptionId: "sub_level" }));
   const result = await t.mutation(api.billing.syncSubscription, { syncSecret: "sync-secret-for-tests", projectId, stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_plan", status: "canceled" });
   expect(result).toEqual({ synced: true, cancelAiCheckLevel: "sub_level" });
+});
+
+test("level events arriving late or from a replaced subscription never change the current level, and a second paid level is flagged for cancelling", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Level", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }));
+  const sync = (stripeSubscriptionId: string, status: string, eventCreated: number, level = 20_000) => t.mutation(api.billing.setAiCheckLevel, { syncSecret: "sync-secret-for-tests", projectId, stripeSubscriptionId, status, level, eventCreated });
+  const level = async () => (await t.run((ctx) => ctx.db.get(projectId)))?.aiCheckLevel;
+  await sync("sub_a", "active", 100);
+  await sync("sub_a", "canceled", 200);
+  expect(await sync("sub_a", "active", 150)).toEqual({ synced: true });
+  expect(await level()).toBe(0);
+  await sync("sub_b", "active", 300, 5_000);
+  expect(await level()).toBe(5_000);
+  await sync("sub_a", "past_due", 400);
+  expect(await level()).toBe(5_000);
+  expect(await sync("sub_c", "active", 500, 60_000)).toEqual({ synced: true, cancelDuplicate: "sub_c" });
+  expect(await level()).toBe(5_000);
 });

@@ -98,6 +98,7 @@ describe("pricing page server sections", () => {
     expect(html).toContain('href="/contact"');
     expect(html).toContain("Founding members");
     expect(html).not.toContain("SSO");
+    expect(html).not.toContain("On-prem");
     expect(html).toContain('aria-label="Ways to pay less"');
     expect(html).toContain('href="/startups"');
     expect(html).toContain('href="/docs/self-hosting"');

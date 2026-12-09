@@ -20,7 +20,7 @@ const BUTTON = "inline-flex h-9 items-center px-4 font-mono text-[11px] font-med
 export function AuditEmptyState({ onOpenTab }: { onOpenTab?: ((tab: string) => void) | null }) {
   return (
     <div data-testid="audit-empty">
-      <h3 className="font-pixel text-2xl text-[#E6E9EE]" style={{ fontFamily: "var(--font-pixel)" }}>Audit log</h3>
+      <h3 className="font-pixel text-4xl leading-none tracking-[-0.04em] text-[#E6E9EE]">Audit log</h3>
       <p className="mt-2 max-w-2xl text-sm text-[#8B93A1]">Records who added or removed model connections, saved model prices, defined or changed scores, and ran batch actions on runs.</p>
       <div className="mt-6 grid border border-[#262C35] bg-[#0E1115] lg:grid-cols-2">
         <div className="flex flex-col gap-3 p-6 lg:border-r lg:border-[#1F242C]">

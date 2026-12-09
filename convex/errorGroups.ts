@@ -108,11 +108,16 @@ export const jobReportCameBack = mutation({
     if (!row || row.resolvedAt !== resolvedAt || row.cameBackAlertedAt !== undefined) return false;
     await ctx.db.patch(row._id, { cameBackAlertedAt: Date.now() });
     const text = error.length > 200 ? `${error.slice(0, 199)}…` : error;
-    await recordAlert(ctx, {
+    const { alertId, created } = await recordAlert(ctx, {
       projectId, runId, type: "error_came_back",
       message: `An error you marked resolved came back: ${text}`,
       triggeredAt: new Date(seenAt).toISOString(),
     });
+    // Alerts are one per run and type, so a second group back in the same run is added to that run's alert.
+    if (!created) {
+      const alert = await ctx.db.get(alertId);
+      if (alert && !alert.message.includes(text)) await ctx.db.patch(alertId, { message: `${alert.message}; ${text}` });
+    }
     return true;
   },
 });

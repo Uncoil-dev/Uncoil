@@ -74,6 +74,14 @@ test("a resolved group that comes back raises one alert and is watched again aft
   expect(alerts[0].message).toContain("search · TimeoutError · timed out");
   expect(await t.query(api.errorGroups.jobListWatched, { jobSecret })).toEqual([]);
 
+  // A second resolved group back in the same run is added to that run's alert.
+  await owner.mutation(api.errorGroups.resolve, { projectId, signature: "def" });
+  const [other] = await t.query(api.errorGroups.jobListWatched, { jobSecret });
+  expect(await t.mutation(api.errorGroups.jobReportCameBack, { ...report, ...other, error: "llm · RateLimitError" })).toBe(true);
+  const [merged, ...rest] = await owner.query(api.alerts.listByProject, { projectId });
+  expect(rest).toHaveLength(0);
+  expect(merged.message).toContain("; llm · RateLimitError");
+
   // A report based on the old resolve time is stale once the group is resolved again.
   await t.run(async (ctx) => {
     const row = await ctx.db.query("resolvedErrorGroups").first();

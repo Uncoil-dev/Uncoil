@@ -88,3 +88,12 @@ test("package manifests have no duplicate top-level keys, which the production b
     assert.deepEqual(duplicates, [], `${file} repeats ${duplicates.join(", ")}`);
   }
 });
+
+test("Tailwind's build step resolves a magic-string that Node 22.11 can require", () => {
+  // The production image builds on Node 22.11, which cannot require() ESM-only packages; magic-string 1.x is ESM-only.
+  for (const block of readFileSync("pnpm-lock.yaml", "utf8").split(/\n(?=  \S)/)) {
+    if (!block.startsWith("  '@tailwindcss/node@")) continue;
+    const version = block.match(/magic-string: (\S+)/)?.[1];
+    if (version) assert.match(version, /^0\./, `${block.split("\n")[0].trim()} uses magic-string ${version}`);
+  }
+});

@@ -3,12 +3,16 @@ import test from "node:test";
 
 import {
   argKeyDrift,
+  errorRateHint,
+  runRecovered,
   chatMessages,
   unchangedPrefix,
   costOutlier,
   compactNumber,
   costShareLabel,
   contentNotRecorded,
+  listPriced,
+  unpriced,
   hiddenErrorReason,
   agentPrefixedName,
   downloadBody,
@@ -253,6 +257,22 @@ test("hiddenErrorReason: a failed step with no message still says why", () => {
   assert.equal(hiddenErrorReason({ errorType: "TypeError", errorMessage: "boom", metadata: '{"contentRecorded":false,"errorCode":"500"}' }), null);
 });
 
+test("listPriced: only steps ingest priced from public list prices", () => {
+  assert.equal(listPriced('{"costSource":"list","team":"a"}'), true);
+  assert.equal(listPriced({ costSource: "list" }), true);
+  assert.equal(listPriced('{"costSource":"provider"}'), false);
+  assert.equal(listPriced("not json"), false);
+  assert.equal(listPriced(undefined), false);
+});
+
+test("unpriced: only steps ingest marked as having no known price", () => {
+  assert.equal(unpriced('{"costSource":"none","team":"a"}'), true);
+  assert.equal(unpriced({ costSource: "none" }), true);
+  assert.equal(unpriced({ costSource: "list" }), false);
+  assert.equal(unpriced("not json"), false);
+  assert.equal(unpriced(undefined), false);
+});
+
 test("contentNotRecorded: only spans the SDK marked with contentRecorded false", () => {
   assert.equal(contentNotRecorded('{"contentRecorded":false,"team":"a"}'), true);
   assert.equal(contentNotRecorded({ contentRecorded: false }), true);
@@ -481,4 +501,14 @@ test("runsPageTotalLabel marks a capped total only for the status being shown", 
   };
   assert.equal(runsPageTotalLabel({ counts, status: "all", pageSize: 50, filters: {} }), " of 100+");
   assert.equal(runsPageTotalLabel({ counts, status: "failed", pageSize: 10, filters: {} }), " of 2");
+});
+
+test("a run saved by a retry reads as recovered, and the error rate hint keeps it apart from failures", () => {
+  assert.equal(runRecovered({ recovered: 1 }), true);
+  assert.equal(runRecovered({ recovered: "1" }), true);
+  assert.equal(runRecovered({ recovered: 0 }), false);
+  assert.equal(runRecovered({}), false);
+  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 recovered");
+  assert.equal(errorRateHint({ errors: 0 }), "0 failed");
+  assert.match(traceRowLabel({ traceName: "checkout agent", runId: "run_1", errorCount: 2, recovered: 1, startedAt: new Date(0).toISOString() }), /^checkout agent, recovered, /);
 });

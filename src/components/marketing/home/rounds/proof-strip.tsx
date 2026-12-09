@@ -62,7 +62,7 @@ const FACTS = [
   {
     icon: COIN,
     big: "$0",
-    text: "Free for 10,000 spans a month. No card.",
+    text: "Free for 50,000 spans a month. No card.",
     href: "/pricing",
   },
   {

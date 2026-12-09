@@ -212,7 +212,7 @@ user for the UTC day; it applies when the call has an end user (`end_user_id=` o
 | `uncoil guard simulate` (replay recent runs against a cap) | yes | yes |
 | Per-span debug printing (`UNCOIL_DEBUG`) | `debug=True` | `debug` |
 | `test-trace` command | `uncoil test-trace` | `npx @uncoil.dev/sdk test-trace` |
-| `import` command | `gateway-json`, `usage-csv`, `otlp-json` | `gateway-json`, `usage-csv`, `otlp-json` |
+| `import` command | `gateway-json`, `portkey-json`, `langfuse-json`, `langsmith-json`, `usage-csv`, `otlp-json` | `gateway-json`, `portkey-json`, `langfuse-json`, `langsmith-json`, `usage-csv`, `otlp-json` |
 
 ## Feedback and evaluation scores
 
@@ -229,6 +229,38 @@ client.score(run_id, "answer_quality", 0.92, data_type="numeric")
 ```
 
 Feedback and scores use the same API key as ingestion and do not interrupt the agent when delivery fails.
+
+## Evals in CI
+
+`uncoil.Eval` runs your agent over a list of test cases, scores each answer from 0 to 1, records each case as a run in Uncoil, and exits with code 1 when too few cases pass or a case that passed before now fails.
+
+```python
+# evals/support_eval.py
+import uncoil
+
+uncoil.Eval(
+    "support answers",
+    data=[
+        {"name": "refund window", "input": "How long do I have to ask for a refund?", "expected": "30 days"},
+        {"name": "reset password", "input": "How do I reset my password?", "expected": "Settings"},
+    ],
+    task=answer_question,
+    scores=[uncoil.includes, lambda input, output, expected: len(str(output)) < 600],
+    min_pass_rate=0.9,  # fail under 90% (default: every case must pass)
+    baseline="eval-main.json",  # a case that passed on main and fails now fails the build
+    out="eval-results.json",
+)
+```
+
+A scorer is called with `input`, `output` and `expected` keyword arguments and returns a number or a bool. A case passes when every score is at least `threshold` (default 1). A task that raises counts as a failed case with its error message; async tasks are awaited. `exact_match` and `includes` are built in. Pass `trace=False` to skip recording runs, or `exit_on_fail=False` to get the report back instead of exiting.
+
+In GitHub Actions, run the eval as a step; the step fails when the eval fails:
+
+```yaml
+- run: python evals/support_eval.py
+  env:
+    UNCOIL_API_KEY: ${{ secrets.UNCOIL_API_KEY }}
+```
 
 ## Overhead
 
@@ -319,8 +351,9 @@ Provider packages remain optional; newer framework extras may require a newer Py
 
 Options: `client=custom_client`, `name="my-agent"`, `capture_input=False`, `capture_output=False`.
 Existing redaction/size caps apply. Records include model, tokens, latency, TTFT, failures and raw usage
-metadata. Costs default to zero with `costKnown=False`; supply
-`calculate_cost=lambda usage: ...` with your own current provider rate card. The callback receives
+metadata. The SDK sends no cost by default (`costKnown=False`); Uncoil then prices well-known models from
+public list prices or your project's saved prices when the span arrives. Supply
+`calculate_cost=lambda usage: ...` with your own current provider rate card for your exact cost. The callback receives
 `provider`, `model`, `input_tokens`, `output_tokens`, and raw `usage` (including cache details).
 Missing usage is not estimated. Telemetry failures do not change provider results or exceptions.
 
@@ -414,13 +447,15 @@ Spans are queued and sent from a background thread, so tracing never waits on th
 uncoil.flush()  # waits up to 10 seconds by default for every client; client.flush() waits for one. Returns False if spans were still waiting.
 ```
 
+Spans survive crashes and outages. Each span is kept in a small file under `~/.uncoil/spool` until Uncoil has it; if the process crashes or the network is down, the next start of your app sends what was left (files older than 7 days are dropped, and each file stops growing at 10 MB). Set `UNCOIL_SPOOL_DIR` or `spool="/path"` to choose the folder, and `spool=False` or `UNCOIL_SPOOL=off` to turn it off. Where the disk is read-only, such as most serverless hosts, the SDK simply skips it.
+
 Up to 1,000 spans can wait at once; past that, new spans are dropped and reported once through `on_error` (code `queue_full`).
 
 A custom `host` that uses plain `http://` (other than `localhost`, `127.0.0.1` or `::1`) reports an `insecure_host` error once through `on_error`, because the API key would travel unencrypted. The client keeps working.
 
 When a project reaches its monthly or daily plan limit, `on_error` gets a `plan_limit_reached` or `daily_limit_reached` error that says when data is saved again and links to the plans page. A lower `sample_rate` does not lift a plan limit.
 
-When a run wrapped in `trace_agent` fails, the SDK prints one line to stderr with the step that failed and a link to the run, for example `Uncoil: run failed at step "search_docs" -> https://eu.cloud.uncoil.dev/dashboard/<project>/tracing/<run>`. The link needs the project id (`project_id=` or `UNCOIL_PROJECT_ID`); without it the line shows the run id instead. Passing runs print nothing. The line is off when `environment` or `UNCOIL_ENVIRONMENT` is `"production"`; pass `failure_links=False` (or `True`) to choose yourself.
+When a run wrapped in `trace_agent` fails, the SDK prints one line to stderr with the step that failed and a link to the run, for example `Uncoil: run failed at step "search_docs" -> https://eu.cloud.uncoil.dev/dashboard/<project>/tracing/<run>`. The link needs the project id (`project_id=` or `UNCOIL_PROJECT_ID`); without it the line shows the run id instead. In an interactive terminal (stderr is a TTY) a passing run prints `Uncoil: run done -> <same link>` too, only when the project id is known; set `UNCOIL_RUN_LINKS=0` to silence that line only. Both lines are off when `environment` or `UNCOIL_ENVIRONMENT` is `"production"`; pass `failure_links=False` (or `True`) to choose yourself.
 
 Set `UNCOIL_DEBUG=1` (or pass `debug=True`) to print one `Uncoil debug:` line to stderr for each span that is sent, dropped by sampling or a full queue, and each HTTP status the ingest endpoint returns. Span content and the API key are never printed. `debug=False` overrides the variable.
 
@@ -457,7 +492,7 @@ It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells yo
 
 `uncoil test-trace` sends one small 3-step run (a model call, a tool call and a final answer, tagged `uncoil-test-trace`) with your key and prints the link to it in your dashboard. If sending fails it prints the same diagnosis as `doctor`. It accepts `--key`, `--region`, `--host` and `--json`, exits 1 on failure, and counts as one trace on your plan.
 
-`uncoil import export.json` brings older requests in from a gateway log export (a JSON array, an object with a `data` or `rows` array, JSON lines, or CSV with a header row): each row with a request id becomes one run tagged `gateway-import`, with its model, bodies, tokens, latency, cost, user, session and custom properties. `uncoil import usage.csv --format usage-csv` brings older spend in from a provider usage CSV (columns such as `timestamp`, `model`, `input_tokens`, `output_tokens` and `cost`): each row with a model becomes one run tagged `usage-import`. Rows without a request id or model are skipped. Add `--dry-run` to count rows without sending anything. Re-importing the same file does not create duplicates, with either CLI. It stops at the first rejected key (HTTP 401/403) or rate limit (HTTP 429), reads `UNCOIL_API_KEY` like `doctor`, accepts `--key`, `--region`, `--host` and `--json`, and exits 1 if any row failed. Each row counts as one trace on your plan. `uncoil import traces.json --format otlp-json` sends an OTLP/JSON traces export to `/api/otel` as-is, 100 spans per request, and prints how many spans and traces went through; protobuf files are not supported.
+`uncoil import export.json` brings older requests in from a gateway log export (a JSON array, an object with a `data` or `rows` array, JSON lines, or CSV with a header row): each row with a request id becomes one run tagged `gateway-import`, with its model, bodies, tokens, latency, cost, user, session and custom properties. `uncoil import usage.csv --format usage-csv` brings older spend in from a provider usage CSV (columns such as `timestamp`, `model`, `input_tokens`, `output_tokens` and `cost`): each row with a model becomes one run tagged `usage-import`. `uncoil import logs.jsonl --format portkey-json` reads a Portkey log export: cost is converted from cents (a cost in another currency is left out), logs that share a trace id become one run, the `_user` metadata key becomes the end user, and only logs without an id are skipped. `--format langfuse-json` reads a Langfuse observations export and `--format langsmith-json` reads LangSmith runs saved as JSON (an array, JSON lines or a `runs` array): each step keeps its parent, steps that share a trace id become one run, and failed steps keep their error message. Rows without a request id or model are skipped. Add `--dry-run` to count rows without sending anything. Re-importing the same file does not create duplicates, with either CLI. It stops at the first rejected key (HTTP 401/403) or rate limit (HTTP 429), reads `UNCOIL_API_KEY` like `doctor`, accepts `--key`, `--region`, `--host` and `--json`, and exits 1 if any row failed. Each row counts as one trace on your plan. `uncoil import traces.json --format otlp-json` sends an OTLP/JSON traces export to `/api/otel` as-is, 100 spans per request, and prints how many spans and traces went through; protobuf files are not supported.
 
 `uncoil tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 

@@ -10,6 +10,7 @@
 
 import type * as admin from "../admin.js";
 import type * as agentRuns from "../agentRuns.js";
+import type * as aiChecks from "../aiChecks.js";
 import type * as alertMessages from "../alertMessages.js";
 import type * as alertMetrics from "../alertMetrics.js";
 import type * as alertRules from "../alertRules.js";
@@ -17,6 +18,7 @@ import type * as alerts from "../alerts.js";
 import type * as autoScoring from "../autoScoring.js";
 import type * as analyticsCache from "../analyticsCache.js";
 import type * as annotations from "../annotations.js";
+import type * as apiKeyAccess from "../apiKeyAccess.js";
 import type * as auditLogs from "../auditLogs.js";
 import type * as auth from "../auth.js";
 import type * as automationRuntime from "../automationRuntime.js";
@@ -42,6 +44,7 @@ import type * as fixes from "../fixes.js";
 import type * as guardHalts from "../guardHalts.js";
 import type * as healthReports from "../healthReports.js";
 import type * as http from "../http.js";
+import type * as keptRuns from "../keptRuns.js";
 import type * as leads from "../leads.js";
 import type * as notificationPreferences from "../notificationPreferences.js";
 import type * as ownerMigration from "../ownerMigration.js";
@@ -82,6 +85,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
   agentRuns: typeof agentRuns;
+  aiChecks: typeof aiChecks;
   alertMessages: typeof alertMessages;
   alertMetrics: typeof alertMetrics;
   alertRules: typeof alertRules;
@@ -89,6 +93,7 @@ declare const fullApi: ApiFromModules<{
   autoScoring: typeof autoScoring;
   analyticsCache: typeof analyticsCache;
   annotations: typeof annotations;
+  apiKeyAccess: typeof apiKeyAccess;
   auditLogs: typeof auditLogs;
   auth: typeof auth;
   automationRuntime: typeof automationRuntime;
@@ -114,6 +119,7 @@ declare const fullApi: ApiFromModules<{
   guardHalts: typeof guardHalts;
   healthReports: typeof healthReports;
   http: typeof http;
+  keptRuns: typeof keptRuns;
   leads: typeof leads;
   notificationPreferences: typeof notificationPreferences;
   ownerMigration: typeof ownerMigration;

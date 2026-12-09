@@ -141,6 +141,35 @@ test("a span with tokens and a priced model gets a cost from the project's price
   assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
 });
 
+test("cache reads and writes on a span are priced at the cache rates", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "cached", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.request.model", "claude-sonnet-4-6"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.cache_read.input_tokens", "800"), attr("gen_ai.usage.cache_creation.input_tokens", "100"), attr("gen_ai.usage.output_tokens", "500"), attr("ai.input", "hi")] }),
+  ]);
+
+  const [cached] = g.__sent.map((event) => event.data);
+  assert.equal(cached.costUsd, (100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6);
+});
+
+test("a span for a model the project has no price for is priced from public list prices and marked as such", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "listed", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.request.model", "claude-sonnet-4-6"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "500"), attr("ai.input", "hi")] }),
+  ]);
+
+  const [listed] = g.__sent.map((event) => event.data);
+  assert.equal(listed.costUsd, 0.0105);
+  assert.equal((listed.metadata as Record<string, unknown>).costSource, "list");
+
+  g.__sent = [];
+  await exportSpans([
+    span({ spanId: "local", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.request.model", "claude-sonnet-4-6"), attr("gen_ai.usage.input_tokens", "1000"), attr("costKnown", "true"), attr("ai.cost.usd", "0"), attr("costSource", "list"), attr("ai.input", "hi")] }),
+  ]);
+  const [local] = g.__sent.map((event) => event.data);
+  assert.equal(local.costUsd, 0);
+  assert.equal((local.metadata as Record<string, unknown>).costSource, undefined);
+});
+
 test("OpenInference attributes are read as model, tokens, input, output, tool and span type", async () => {
   const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
   await exportSpans([
@@ -151,6 +180,24 @@ test("OpenInference attributes are read as model, tokens, input, output, tool an
   const [llm, tool] = g.__sent.map((event) => event.data);
   assert.deepEqual([llm.spanType, llm.modelId, llm.costUsd, llm.input, llm.output], ["llm_call", "gpt-4o", 0.0075, "hi", "hello"]);
   assert.deepEqual([tool.spanType, tool.toolName], ["tool_call", "search"]);
+});
+
+test("indexed OpenInference and OpenLLMetry message attributes become input, output and tool calls", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "oi", parentSpanId: "root", attributes: [attr("openinference.span.kind", "LLM"), attr("llm.model_name", "gpt-4o"), attr("llm.input_messages.1.message.content", "hi"), attr("llm.input_messages.1.message.role", "user"), attr("llm.input_messages.0.message.content", "be brief"), attr("llm.input_messages.0.message.role", "system"), attr("llm.output_messages.0.message.content", "hello")] }),
+    span({ spanId: "calls", parentSpanId: "root", attributes: [attr("openinference.span.kind", "LLM"), attr("llm.input_messages.0.message.content", "weather?"), attr("llm.output_messages.0.message.tool_calls.0.tool_call.function.name", "get_weather"), attr("llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments", "{\"city\":\"Oslo\"}")] }),
+    span({ spanId: "tl", parentSpanId: "root", attributes: [attr("gen_ai.request.model", "gpt-4o"), attr("gen_ai.prompt.0.role", "user"), attr("gen_ai.prompt.0.content", "ping"), attr("gen_ai.completion.0.content", "pong")] }),
+    span({ spanId: "task", parentSpanId: "root", attributes: [attr("traceloop.span.kind", "task"), attr("traceloop.entity.input", "in"), attr("traceloop.entity.output", "out")] }),
+  ]);
+
+  const [oi, calls, tl, task] = g.__sent.map((event) => event.data);
+  assert.equal(oi.input, JSON.stringify([{ role: "system", content: "be brief" }, { role: "user", content: "hi" }]));
+  assert.equal(oi.output, "hello");
+  assert.equal(calls.output, 'get_weather({"city":"Oslo"})');
+  assert.deepEqual([tl.input, tl.output], ["ping", "pong"]);
+  assert.deepEqual([task.input, task.output, task.spanType], ["in", "out", "internal"]);
+  assert.equal((oi.metadata as Record<string, unknown>)["llm.input_messages.0.message.content"], undefined);
 });
 
 test("provider-reported cost attributes set the span cost and cache token attributes stay in metadata", async () => {

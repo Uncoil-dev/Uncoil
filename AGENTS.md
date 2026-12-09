@@ -81,7 +81,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 - **Design language (owner rule):** Before any visual change (page, section, component, art, polish), read the owner's design guide in the private internal repository (`knowledge/design/DESIGN.md`) and follow its `uncoil-design` skill. It records which looks are approved and rejected, and it wins over generic design skills. If you cannot reach that repository, ask the owner before building anything visual. Never copy its contents into this repository.
 - **Design exploration workflow:** Never redesign or restyle marketing pages directly on `main`. Any new visual direction — palette change, new homepage layout, new component treatment — goes on its own branch with its own draft PR and Vercel preview link, so it can be reviewed live before anything touches production. Only merge a design PR when the user explicitly approves what they see in the preview. Multiple competing ideas can exist as separate open draft PRs at once; don't feel pressure to pick one before the user has seen previews of each.
 - **Dashboard pages:** Every live dashboard page follows `docs/dashboard-page-standard.md`; the Tracing page (`src/components/dashboard/tracing/`) is the reference implementation.
-- **Dashboard localStorage keys:** `uncoil.sidebar.collapsed`, `uncoil.lastProjectId`, `uncoil:dashboard-sidebar-groups`, `uncoil.onboarding.*`, `uncoil.tracing.columns`, `uncoil.tracing.live`, `uncoil.tracing.starred`
+- **Dashboard localStorage keys:** `uncoil.sidebar.collapsed`, `uncoil.lastProjectId`, `uncoil:dashboard-sidebar-groups`, `uncoil.onboarding.*`, `uncoil.tracing.columns`, `uncoil.tracing.live`, `uncoil.tracing.starred`, `uncoil.tracing.paths`, `uncoil.tracing.versions`
 - **`legacy-peer-deps=true`** in `.npmrc`. Use `npx.cmd` on Windows for shadcn additions.
 - **React:** Server Components by default, Client Components at leaf nodes.
 
@@ -128,7 +128,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 - **`convex/auth.config.ts`** must point to the correct Clerk issuer per environment.
 - **Turbopack may OOM** on Windows during `npm run build` (Rust panic in `globals.css`). This is a system memory issue, not a code problem — use `npm run dev` to verify compilation.
 - **Marketing product feature pages** (`/product/[feature]`) have feature-specific content; update the relevant page and its metadata when changing a product surface.
-- **SDKs** (`packages/ts-sdk/`, `packages/python-sdk/`) are built but not yet published to npm/PyPI.
+- **SDKs** (`packages/ts-sdk/`, `packages/python-sdk/`) are published to npm as `@uncoil.dev/sdk` and to PyPI as `uncoil-sdk` by the manual `Publish SDKs` workflow. The repo version can be ahead of the published one until that workflow runs.
 
 ## Agent delegation
 

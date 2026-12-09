@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Download, Trash2 } from "lucide-react";
+import { EraseSubjectPanel } from "./erase-subject-panel";
 
 const panel = "mt-5 border border-[#262C35] bg-[#0E1115] p-5";
 const label = "grid gap-1.5 text-[11px] text-[#8B93A1]";
@@ -60,6 +61,8 @@ export function ProjectDataControls({ projectId, projectName }: { projectId: str
           Download all data (JSON)
         </a>
       </div>
+
+      <EraseSubjectPanel projectId={projectId} />
 
       <div className="mt-5 border border-[#FF6B6B]/40 bg-[#FF6B6B]/5 p-5">
         <h3 className="text-[13px] font-semibold text-[#FF8A8A]">Delete this project</h3>

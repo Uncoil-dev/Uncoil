@@ -1,4 +1,5 @@
 import asyncio
+import sys
 import threading
 import pytest
 import uncoil
@@ -188,6 +189,21 @@ def test_failure_line_is_silent_for_passing_runs_production_and_opt_out(capsys, 
     assert _failure_lines(capsys)[1] == []
     assert UncoilClient(api_key="uncoil_sk_live_eu_test", environment="production").failure_links is False
     assert UncoilClient(api_key="uncoil_sk_live_eu_test", environment="production", failure_links=True).failure_links is True
+
+
+def test_passing_run_prints_its_link_only_in_an_interactive_terminal(capsys, monkeypatch):
+    def run_lines():
+        client, lines = _failure_lines(capsys, fail=False)
+        return client, lines
+
+    assert run_lines()[1] == []
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True, raising=False)
+    client, lines = run_lines()
+    run_id = by_name(client.sent)["answer"]["runId"]
+    assert lines == [f"Uncoil: run done -> https://eu.cloud.uncoil.dev/dashboard/proj_1/tracing/{run_id}"]
+    assert _failure_lines(capsys, fail=False, failure_links=False)[1] == []
+    monkeypatch.setenv("UNCOIL_RUN_LINKS", "off")
+    assert run_lines()[1] == []
 
 
 def test_step_set_sends_time_to_first_token_as_a_span_field(client):

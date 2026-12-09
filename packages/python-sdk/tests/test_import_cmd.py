@@ -108,6 +108,51 @@ def test_reads_a_gateway_csv_with_bodies_as_json_text():
     assert span["spanId"] == "import_req_3" and span["inputTokens"] == 7 and span["input"] == {"messages": []}
 
 
+def test_maps_langfuse_and_langsmith_steps_like_the_typescript_cli():
+    root = import_cmd.map_langfuse_row({"id": "o1", "traceId": "t1", "type": "SPAN", "name": "agent", "startTime": "2026-12-01T10:00:00.000Z", "endTime": "2026-12-01T10:00:02.000Z", "sessionId": "s1"})
+    llm = import_cmd.map_langfuse_row({"id": "o2", "trace_id": "t1", "parent_observation_id": "o1", "type": "GENERATION", "model": "gpt-4o", "usage_details": {"input": 30, "output": 7},
+                                       "cost_details": {"total": 0.0004}, "level": "ERROR", "status_message": "rate limited"})
+    assert root["runId"] == llm["runId"] == "import_langfuse_t1" and root["traceName"] == "agent" and root["latencyMs"] == 2000 and root["sessionId"] == "s1"
+    assert llm["parentSpanId"] == root["spanId"] and llm["spanType"] == "llm_call" and llm["inputTokens"] == 30 and llm["costUsd"] == 0.0004 and llm["errorMessage"] == "rate limited"
+    tool = import_cmd.map_langsmith_row({"id": "r2", "trace_id": "r1", "parent_run_id": "r1", "run_type": "tool", "name": "search", "session_id": "project-1", "start_time": "2026-12-01T10:00:00.250",
+                                         "end_time": "2026-12-01T10:00:01", "error": "Timeout", "extra": {"metadata": {"thread_id": "th-1", "ls_provider": "openai"}}})
+    assert tool["spanId"] == "import_langsmith_r2" and tool["parentSpanId"] == "import_langsmith_r1" and tool["toolName"] == "search" and tool["createdAt"] == "2026-12-01T10:00:00.250Z"
+    assert tool["latencyMs"] == 750 and tool["sessionId"] == "th-1" and tool["metadata"] == {"thread_id": "th-1", "step": "search", "source": "langsmith-import"}
+    unnamed = import_cmd.map_langfuse_row({"id": "o3", "name": None, "type": None, "startTime": "2026-12-01 10:00:00"})
+    assert "traceName" not in unnamed and unnamed["createdAt"] == "2026-12-01T10:00:00.000Z" and unnamed["metadata"] == {"source": "langfuse-import"}
+    assert import_cmd.map_langsmith_row({"run_type": "llm"}) is None and len(import_cmd.parse_gateway_export('{"runs": [{"id": "a"}, {"id": "b"}]}')) == 2
+
+
+@pytest.mark.parametrize("raw", ["2026-12-01T10:00:00Z", "2026-12-01T10:00:00+0000", "2026-12-01T10:00:00+00:00", "2026-12-01T12:00:00+02:00",
+                                 "2026-12-01T12:00:00+0200", "2026-12-01T12:00:00+02", "2026-12-01T10:00:00.0000000Z", "2026-12-01T10:00:00.1234567891+0000", "2026-12-01t10:00:00z"])
+def test_timestamps_with_any_offset_or_fraction_keep_their_time(raw):
+    assert import_cmd._iso(raw) == ("2026-12-01T10:00:00.123Z" if ".1234" in raw else "2026-12-01T10:00:00.000Z")
+    span = import_cmd.map_langfuse_row({"id": "o", "startTime": raw, "endTime": "2026-12-01T10:00:01.5+0000"})
+    assert span["createdAt"] == import_cmd._iso(raw)
+
+
+def test_date_only_timestamps_are_not_read_as_offsets():
+    assert import_cmd._iso("2026-12-01") == "2026-12-01T00:00:00.000Z"
+
+
+def test_maps_portkey_logs_like_the_typescript_cli():
+    log = {"id": "log-1", "trace_id": "tr-1", "ai_org": "openai", "ai_model": "gpt-4o", "req_units": 40, "res_units": 8,
+           "cost": 0.25, "response_time": 912, "response_status_code": 500, "metadata": {"_user": "user-3", "feature": "search"}}
+    span = import_cmd.map_portkey_row(log)
+    assert span["spanId"] == "import_portkey_log-1" and span["runId"] == "import_portkey_tr-1" and span["costUsd"] == 0.0025
+    assert span["inputTokens"] == 40 and span["outputTokens"] == 8 and span["latencyMs"] == 912 and span["endUserId"] == "user-3"
+    assert span["errorType"] == "http_error" and span["tags"] == ["portkey-import"]
+    assert span["metadata"] == {"feature": "search", "provider": "openai", "source": "portkey-import"}
+    assert import_cmd.map_portkey_row({"ai_model": "gpt-4o"}) is None
+
+
+def test_reads_a_helicone_csv_keyed_by_response_id_with_its_session_property():
+    text = 'response_id,request_properties,request_user_id,model,latency\n"resp-1","{""Helicone-Session-Id"":""sess-4"",""team"":""x""}","u-1","gpt-4o","300"\n'
+    span = import_cmd.map_gateway_row(import_cmd.parse_gateway_export(text)[0])
+    assert span["runId"] == "import_resp-1" and span["sessionId"] == "sess-4" and span["endUserId"] == "u-1"
+    assert span["metadata"] == {"team": "x", "source": "gateway-import"}
+
+
 def test_maps_gateway_rows_like_the_typescript_cli():
     first, second, third = (import_cmd.map_gateway_row(row) for row in GATEWAY_ROWS)
     assert first["runId"] == "import_req_1" and first["modelId"] == "gpt-4o" and first["latencyMs"] == 830

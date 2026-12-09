@@ -235,6 +235,16 @@ export async function claimOnce(key: string, ttlSeconds: number): Promise<boolea
   return (await client.set(key, "1", { NX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK";
 }
 
+/** Gives a key set by `claimOnce` a new expiry; a failure is only logged. */
+export async function extendClaim(key: string, ttlSeconds: number) {
+  try {
+    const client = await connectRedis();
+    if (client) await client.expire(key, Math.max(1, Math.floor(ttlSeconds)));
+  } catch (error) {
+    console.error("Failed to extend Redis claim:", error);
+  }
+}
+
 /** Drops a key set by `claimOnce`; a failure is only logged. */
 export async function releaseClaim(key: string) {
   try {

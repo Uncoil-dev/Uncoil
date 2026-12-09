@@ -32,6 +32,7 @@ vi.mock("@/lib/redis-cache", () => ({
   consumeRateLimit: vi.fn(async () => state.quota),
   claimOnce: vi.fn(async (key: string) => (state.seen.has(key) ? false : (state.seen.add(key), true))),
   releaseClaim: vi.fn(async (key: string) => { state.seen.delete(key); }),
+  extendClaim: vi.fn(async () => {}),
 }));
 vi.mock("@/lib/ingest-cache", () => ({
   apiKeyProjectCache: new Map(),
@@ -149,6 +150,13 @@ describe("POST /api/ingest rejections", () => {
     expect((await call(JSON.stringify(span))).status).toBe(202);
     expect(persistSpan).toHaveBeenCalledTimes(2);
     vi.unstubAllEnvs();
+  });
+
+  it("stores the span when the de-duplication store is down", async () => {
+    const { claimOnce } = await import("@/lib/redis-cache");
+    vi.mocked(claimOnce).mockRejectedValueOnce(new Error("redis down"));
+    expect((await call(JSON.stringify(span))).status).toBe(202);
+    expect(persistSpan).toHaveBeenCalledTimes(1);
   });
 
   it("202 reports the rate-limit headroom as numbers", async () => {

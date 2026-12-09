@@ -67,6 +67,11 @@ export function SessionsView({ view }: { view: GroupView }) {
                       <span className="shrink-0 font-mono text-[11px] text-[#8f8c7b]" title={formatTime(row.lastSeenAt)}>{relativeTime(row.lastSeenAt, clock)}</span>
                     </span>
                     <span className="mt-0.5 block truncate text-[12px] text-[#a9a693]">{row.other ? `${row.other}${row.others > 1 ? ` +${row.others - 1}` : ""}` : "No user recorded"}</span>
+                    {row.labels?.length ? (
+                      <span className="mt-1.5 flex flex-wrap gap-1.5 font-mono text-[10px] uppercase tracking-[0.08em]">
+                        {row.labels.map((label) => <span key={label} className="border px-1.5 py-px" style={{ borderColor: "#FF6B6B", color: "#FF8A8A" }}>{label}</span>)}
+                      </span>
+                    ) : null}
                     <RunCells runs={row.runs} failed={row.failedRuns} className="mt-2.5" />
                     <span className="mt-2 flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.06em] text-[#8f8c7b]">
                       <span>{compactNumber(row.runs)} runs</span>

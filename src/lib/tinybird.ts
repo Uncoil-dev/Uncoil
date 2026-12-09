@@ -687,18 +687,18 @@ export type TraceStats = {
 /** Totals for every trace matching the filters (not just the visible page) for the summary strip. */
 export async function traceStats(projectId: string, filters: TraceListFilters): Promise<TraceStats> {
   const { where, having } = traceListClauses(projectId, filters);
-  const rows = await tinybirdRows<Record<keyof TraceStats, number | string>>(`
-    SELECT count() AS traces, countIf(${FAILED_RUN}) AS errors, countIf(recovered) AS recovered,
+  const rows = await tinybirdRows<Record<string, number | string>>(`
+    SELECT count() AS traces, countIf(${FAILED_RUN}) AS errors, countIf(recovered) AS recoveredRuns,
       quantileExactIf(0.5)(durationMs, finished) AS p50DurationMs, quantileExactIf(0.95)(durationMs, finished) AS p95DurationMs, quantileExactIf(0.99)(durationMs, finished) AS p99DurationMs, countIf(NOT finished) AS runningTraces,
       sum(totalCostUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
     FROM (SELECT ${LEAN_AGGREGATE}, ${FINISHED_EXPR} AS finished FROM spans WHERE ${where} GROUP BY runId ${having})`);
   const row = rows[0] ?? {};
-  const value = (key: keyof TraceStats) => {
+  const value = (key: keyof TraceStats | "recoveredRuns") => {
     const parsed = Number(row[key] ?? 0);
     return Number.isFinite(parsed) ? parsed : 0;
   };
   return {
-    traces: value("traces"), recovered: value("recovered"), runningTraces: value("runningTraces"), errors: value("errors"), p50DurationMs: value("p50DurationMs"), p95DurationMs: value("p95DurationMs"), p99DurationMs: value("p99DurationMs"),
+    traces: value("traces"), recovered: value("recoveredRuns"), runningTraces: value("runningTraces"), errors: value("errors"), p50DurationMs: value("p50DurationMs"), p95DurationMs: value("p95DurationMs"), p99DurationMs: value("p99DurationMs"),
     totalCostUsd: value("totalCostUsd"), inputTokens: value("inputTokens"), outputTokens: value("outputTokens"),
   };
 }

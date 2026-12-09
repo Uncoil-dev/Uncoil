@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { readUncoilEnvFiles } from "./env-file";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
 
 export type McpClient = "claude-code" | "cursor";
@@ -20,8 +21,11 @@ export interface McpInstallOptions {
   env?: NodeJS.ProcessEnv;
 }
 
+/** Where the API key the config refers to was found: the shell, only a .env file (which editors do not read), or nowhere. */
+export type McpKeySource = "environment" | "env-file" | "missing";
+
 export type McpInstallResult =
-  | { ok: true; path: string; wrote: boolean; changed: boolean; text: string }
+  | { ok: true; path: string; wrote: boolean; changed: boolean; text: string; key: McpKeySource }
   | { ok: false; path: string; message: string };
 
 const CONFIG_PATHS: Record<McpClient, string[]> = {
@@ -53,20 +57,28 @@ export function mergeMcpConfig(existing: string | undefined, entry: McpServerEnt
 /** Writes the Uncoil MCP server into the project's config file for the chosen client. */
 export function runMcpInstall(options: McpInstallOptions = {}): McpInstallResult {
   const env = options.env ?? process.env;
+  const cwd = options.cwd ?? process.cwd();
+  // `login` saves the key and region to .env.local, so read them from there when the shell has none.
+  const saved = readUncoilEnvFiles(cwd);
   const client = options.client ?? "claude-code";
-  const envRegion = (env.UNCOIL_REGION ?? "").trim().toLowerCase();
+  const envRegion = (env.UNCOIL_REGION || saved.UNCOIL_REGION || "").trim().toLowerCase();
   const region: UncoilRegion = options.region ?? (envRegion === "us" ? "us" : "eu");
-  const host = options.host || env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region];
-  const path = join(options.cwd ?? process.cwd(), ...CONFIG_PATHS[client]);
+  const host = options.host || env.UNCOIL_HOST || saved.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region];
+  const key: McpKeySource = env.UNCOIL_API_KEY?.trim() ? "environment" : saved.UNCOIL_API_KEY ? "env-file" : "missing";
+  const path = join(cwd, ...CONFIG_PATHS[client]);
   const existing = existsSync(path) ? readFileSync(path, "utf8") : undefined;
   const merged = mergeMcpConfig(existing, mcpServerEntry(client, host));
   if (!merged.ok) return { ok: false, path, message: `${path}: ${merged.message}` };
   const wrote = merged.changed && !options.dryRun;
   if (wrote) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, merged.text); }
-  return { ok: true, path, wrote, changed: merged.changed, text: merged.text };
+  return { ok: true, path, wrote, changed: merged.changed, text: merged.text, key };
 }
 
 export function formatMcpInstall(result: Extract<McpInstallResult, { ok: true }>): string {
   const status = result.wrote ? `Added the Uncoil MCP server to ${result.path}.` : result.changed ? `Dry run: ${result.path} would contain:\n${result.text}` : `${result.path} already has the Uncoil MCP server.`;
-  return `${status}\nSet UNCOIL_API_KEY in your environment; the file only refers to it by name.`;
+  const keyNote =
+    result.key === "environment" ? "The file refers to UNCOIL_API_KEY by name; start your editor from this shell so it can read it."
+    : result.key === "env-file" ? "Your key is saved in .env.local, but your editor does not read .env.local, so the server would answer 401. Set UNCOIL_API_KEY in the shell or system environment you start the editor from."
+    : "No UNCOIL_API_KEY was found. Set it in the shell or system environment you start the editor from; the file only refers to it by name.";
+  return `${status}\n${keyNote}`;
 }

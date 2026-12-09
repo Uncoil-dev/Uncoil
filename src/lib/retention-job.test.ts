@@ -67,7 +67,7 @@ test("pages through every project and purges analytics once per retention length
   const result = await runRetention("secret", NOW);
 
   assert.deepEqual(callsOf("query").map((c) => c[2]), [{ jobSecret: "secret", cursor: null }, { jobSecret: "secret", cursor: "next" }]);
-  assert.deepEqual(callsOf("analytics").map((c) => c.slice(1)), [[["a", "c"], 7], [["b"], 30]]);
+  assert.deepEqual(callsOf("analytics").map((c) => c.slice(1)), [[["a", "c"], 30], [["b"], 90]]);
   assert.deepEqual(result, { projects: 4, analyticsGroups: 2, deleted: 0, hasMore: false });
 });
 
@@ -82,7 +82,7 @@ test("purges Convex data older than each project's limit and skips unlimited pro
   const result = await runRetention("secret", NOW);
 
   assert.deepEqual(callsOf("mutation").map((c) => [c[1], c[2]]), [
-    ["retention.purge", { projectId: "a", olderThan: NOW - 7 * DAY_MS, jobSecret: "secret" }],
+    ["retention.purge", { projectId: "a", olderThan: NOW - 30 * DAY_MS, jobSecret: "secret" }],
     ["retention.purge", { projectId: "b", olderThan: NOW - 14 * DAY_MS, jobSecret: "secret" }],
   ]);
   assert.equal(result.deleted, 6);

@@ -1,7 +1,8 @@
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
+import { FREE_AI_CHECKS_PER_DAY } from "../src/lib/plan-limits";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -72,4 +73,49 @@ test("callers outside the project cannot read or change an evaluator", async () 
   expect(await otherOwner.query(api.evaluators.get, { projectId: otherProjectId, evaluatorId: id })).toBeNull();
   await expect(otherOwner.mutation(api.evaluators.setActive, { projectId: otherProjectId, evaluatorId: id, active: false })).rejects.toThrow("Evaluator not found");
   expect(await owner.query(api.evaluators.get, { projectId, evaluatorId: id })).toMatchObject({ active: true });
+});
+
+async function onlineJudgeProject(planTier: "free" | "pro", gradedToday: number) {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run(async (ctx) => {
+    const projectId = await ctx.db.insert("projects", { name: "Judged", clerkOrgId: "org", clerkUserId: "owner", planTier });
+    const now = Date.now();
+    const evaluatorId = await ctx.db.insert("evaluators", { projectId, name: "Polite", type: "llm_judge", criteria: "Answer is polite", active: true, createdBy: "owner", createdAt: now, updatedAt: now });
+    await ctx.db.insert("evaluatorVersions", { projectId, evaluatorId, version: 1, config: { target: "span", scoreType: "numeric", sampleRate: 1, enabledOnline: true }, createdBy: "owner", createdAt: now });
+    const jobId = await ctx.db.insert("evaluationJobs", { projectId, mode: "online", status: "completed", itemCount: 0, completedCount: 0, failedCount: 0, createdBy: "system", createdAt: now });
+    for (let i = 0; i < gradedToday; i += 1) {
+      await ctx.db.insert("evaluationResults", { projectId, jobId, evaluatorId, evaluatorVersion: 1, traceId: `t${i}`, spanId: "s", value: 1, dataType: "numeric", status: "passed", createdAt: now });
+    }
+    return projectId;
+  });
+  return { t, projectId };
+}
+
+async function gradeOneStep(planTier: "free" | "pro", gradedToday: number) {
+  process.env.EVALUATION_INTERNAL_SECRET = "test-secret";
+  process.env.OPENAI_API_KEY = "test-key";
+  const judgeCalls: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    judgeCalls.push(url);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true, explanation: "ok" }) } }], usage: { prompt_tokens: 10, completion_tokens: 5 } });
+  });
+  const { t, projectId } = await onlineJudgeProject(planTier, gradedToday);
+  const response = await t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: "new-trace", spanId: "new-span", input: "Hi", output: "Thanks!" }) });
+  vi.unstubAllGlobals();
+  return { body: await response.json() as { evaluated: number }, judgeCalls };
+}
+
+test("Free projects stop calling the AI judge once they reach the daily AI check limit", async () => {
+  const underLimit = await gradeOneStep("free", FREE_AI_CHECKS_PER_DAY - 1);
+  expect(underLimit.judgeCalls).toHaveLength(1);
+  expect(underLimit.body.evaluated).toBe(1);
+
+  const atLimit = await gradeOneStep("free", FREE_AI_CHECKS_PER_DAY);
+  expect(atLimit.judgeCalls).toHaveLength(0);
+  expect(atLimit.body.evaluated).toBe(0);
+});
+
+test("paid projects are not held to the Free daily AI check limit", async () => {
+  const paid = await gradeOneStep("pro", FREE_AI_CHECKS_PER_DAY);
+  expect(paid.judgeCalls).toHaveLength(1);
 });

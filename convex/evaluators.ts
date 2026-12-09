@@ -3,6 +3,8 @@ import { internalQuery, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { checkTrigger, judgeModel } from "./autoScoring";
+import { aiCheckDailyLimit } from "../src/lib/plan-limits";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
 function orgId(identity: unknown) {
   const value = (identity as { orgId?: unknown; org_id?: unknown }).orgId ?? (identity as { org_id?: unknown }).org_id;
@@ -181,5 +183,23 @@ export const gradesToday = internalQuery({
   handler: async (ctx, args) => {
     const recent = await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(args.limit);
     return recent.filter((result) => result.createdAt >= args.since).length;
+  },
+});
+
+/** AI checks the project may still run today on Uncoil's model key, or null when its plan has no daily limit. Counts every AI judge result since the UTC day began. */
+export const aiChecksLeftToday = internalQuery({
+  args: { projectId: v.id("projects"), since: v.number() },
+  handler: async (ctx, args) => {
+    const project = await ctx.db.get(args.projectId);
+    const limit = aiCheckDailyLimit(project ? projectPlanTier(project, Date.now()) : undefined);
+    if (limit === null) return null;
+    const evaluators = await ctx.db.query("evaluators").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(100);
+    let used = 0;
+    for (const evaluator of evaluators) {
+      if (evaluator.type !== "llm_judge" || used >= limit) continue;
+      const today = await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", evaluator._id).gte("_creationTime", args.since)).take(limit - used);
+      used += today.length;
+    }
+    return Math.max(0, limit - used);
   },
 });

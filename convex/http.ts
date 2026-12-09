@@ -188,6 +188,10 @@ http.route({
     // Most projects have no online evaluators; skip the job write (and the rest) for them.
     if (!bundle.some((item) => item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [], alerts: [] });
     const jobId = await ctx.runMutation(internal.evaluationEngine.createOnlineJob, { projectId, traceId: body.traceId });
+    // Free projects get a daily number of AI checks on our model key; code checks are free to run and not counted.
+    let aiChecksLeft = bundle.some((item) => item.version.config.enabledOnline && item.evaluator.type !== "code")
+      ? await ctx.runQuery(internal.evaluators.aiChecksLeftToday, { projectId, since: startOfUtcDay(Date.now()) })
+      : null;
     const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string }> = [];
     const monitorAlerts: Array<{ projectId: string; runId: string; type: string; message: string; triggeredAt: string }> = [];
     for (const item of bundle) {
@@ -198,6 +202,10 @@ http.route({
       if (config.trigger?.dailyLimit !== undefined) {
         const gradedToday = await ctx.runQuery(internal.evaluators.gradesToday, { evaluatorId: item.evaluator._id, since: startOfUtcDay(Date.now()), limit: config.trigger.dailyLimit });
         if (gradedToday >= config.trigger.dailyLimit) continue;
+      }
+      if (item.evaluator.type !== "code" && aiChecksLeft !== null) {
+        if (aiChecksLeft <= 0) continue;
+        aiChecksLeft -= 1;
       }
       const dedupeKey = `${body.traceId}:${body.spanId}:${item.evaluator._id}:${item.version.version}`;
       const startedAt = Date.now();

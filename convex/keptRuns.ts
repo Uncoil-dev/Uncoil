@@ -46,7 +46,7 @@ export const keepRun = mutation({
       return { keepUntil: null };
     }
     const limit = keptRunLimit(projectPlanTier(project, now));
-    if (!(row && row.keepUntil > now) && limit !== null && (await countKeptRuns(ctx, projectId, now, limit)) >= limit) {
+    if (!(row && row.keepUntil > now) && (await countKeptRuns(ctx, projectId, now, limit)) >= limit) {
       // ConvexError so the message reaches the dashboard in production, where plain errors are hidden.
       throw new ConvexError({ code: "kept_run_limit", message: `Your plan keeps up to ${limit.toLocaleString("en-US")} runs at once. Let one go to keep this one.` });
     }
@@ -58,7 +58,7 @@ export const keepRun = mutation({
   },
 });
 
-/** Kept runs right now and the plan's cap (null when there is none), for the billing page. */
+/** Kept runs right now and the plan's cap, for the billing page. */
 export const keptRunUsage = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {

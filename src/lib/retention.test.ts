@@ -56,5 +56,5 @@ test("a kept run stays visible past the window until its keep date passes", () =
   assert.equal(isWithinRetention({ ...old, keepUntil: now + 1 }, 7, now), true);
   assert.equal(isWithinRetention({ ...old, keepUntil: now }, 7, now), false);
   assert.equal(keptRunLimit(undefined), 200);
-  assert.equal(keptRunLimit("enterprise"), null);
+  assert.equal(keptRunLimit("enterprise"), 10_000);
 });

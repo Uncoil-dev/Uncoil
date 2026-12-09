@@ -119,6 +119,13 @@ def test_maps_portkey_logs_like_the_typescript_cli():
     assert import_cmd.map_portkey_row({"ai_model": "gpt-4o"}) is None
 
 
+def test_reads_a_helicone_csv_keyed_by_response_id_with_its_session_property():
+    text = 'response_id,request_properties,request_user_id,model,latency\n"resp-1","{""Helicone-Session-Id"":""sess-4"",""team"":""x""}","u-1","gpt-4o","300"\n'
+    span = import_cmd.map_gateway_row(import_cmd.parse_gateway_export(text)[0])
+    assert span["runId"] == "import_resp-1" and span["sessionId"] == "sess-4" and span["endUserId"] == "u-1"
+    assert span["metadata"] == {"team": "x", "source": "gateway-import"}
+
+
 def test_maps_gateway_rows_like_the_typescript_cli():
     first, second, third = (import_cmd.map_gateway_row(row) for row in GATEWAY_ROWS)
     assert first["runId"] == "import_req_1" and first["modelId"] == "gpt-4o" and first["latencyMs"] == 830

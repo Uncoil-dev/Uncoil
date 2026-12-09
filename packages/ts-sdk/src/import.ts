@@ -89,11 +89,12 @@ const objectOf = (value: unknown): Row => {
   return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Row) : {};
 };
 
-const SESSION_KEYS = ["Session-Id", "session_id"];
+/** Property names that hold a session id. Helicone stores its Helicone-Session-Id header under its own name. */
+const SESSION_KEYS = ["Helicone-Session-Id", "Session-Id", "session_id"];
 
-/** Turns one exported row into an Uncoil span, or null when it has no request id. Custom properties become metadata; the session and user properties become sessionId and endUserId. */
+/** Turns one exported row into an Uncoil span, or null when it has no request id. Helicone's CSV export has no request id column, so its response id stands in. Custom properties become metadata; the session and user properties become sessionId and endUserId. */
 export function mapGatewayRow(row: Row): SpanData | null {
-  const id = text(pick(row, "request_id", "id"));
+  const id = text(pick(row, "request_id", "id", "response_id"));
   if (!id) return null;
   const properties = objectOf(pick(row, "properties", "custom_properties", "request_properties"));
   const sessionId = text(pick(row, "session_id") ?? SESSION_KEYS.map((key) => properties[key]).find((v) => v !== undefined && v !== ""));

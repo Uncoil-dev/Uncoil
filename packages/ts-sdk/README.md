@@ -331,9 +331,10 @@ Cancel/abort records partial output once; telemetry failure never replaces the p
 
 Payloads use the SDK's existing redaction and size caps. Disable capture with
 `{ captureInput: false, captureOutput: false }`. Provider usage is stored exactly as returned, including
-cache breakdown in metadata. **Prices are not guessed:** cost defaults to zero with
-`metadata.costKnown=false`. Supply `calculateCost({provider, model, inputTokens, outputTokens, usage})`
-using your own current rate card to record USD cost. Missing provider usage remains unknown, not an
+cache breakdown in metadata. The SDK sends no cost by default (`metadata.costKnown=false`); Uncoil then
+prices well-known models from public list prices or your project's saved prices when the span arrives, and
+leaves unknown models at zero. Supply `calculateCost({provider, model, inputTokens, outputTokens, usage})`
+using your own current rate card to record your exact USD cost, which is never changed. Missing provider usage remains unknown, not an
 estimated token count. None of these wrappers publishes your key or changes provider billing.
 
 Anthropic total input tokens include uncached input plus cache reads and cache writes; the original
@@ -494,7 +495,7 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 
 ### Import a gateway log export
 
-`npx @uncoil.dev/sdk import export.json --format gateway-json` reads a request export from an LLM gateway (a JSON array, JSON lines, or a CSV with a header row) and sends each row to Uncoil as one run. Model, token counts, latency, cost, request and response bodies are kept; the user id becomes the end user, the session id becomes the session, and custom properties become run metadata. Imported runs are tagged `gateway-import`, and rows without a request id are skipped. Add `--dry-run` to count what would be imported without sending anything or needing a key. It accepts `--key`, `--region`, `--host` and `--json`.
+`npx @uncoil.dev/sdk import export.json --format gateway-json` reads a request export from an LLM gateway (a JSON array, JSON lines, or a CSV with a header row) and sends each row to Uncoil as one run. Model, token counts, latency, cost, request and response bodies are kept; the user id becomes the end user, the session id becomes the session, and custom properties become run metadata. Imported runs are tagged `gateway-import`, and rows without a request id are skipped. Helicone exports work as they are: its CSV export is keyed by response id, and its `Helicone-Session-Id` property becomes the session. Add `--dry-run` to count what would be imported without sending anything or needing a key. It accepts `--key`, `--region`, `--host` and `--json`.
 
 For a Portkey log export (the JSON lines file from Portkey's Exports page or logs export API), use `--format portkey-json`. Portkey records cost in cents, so it is divided by 100 (a cost in another currency is left out); its token, timing and status fields are read under Portkey's own names, logs that share a trace id become one run, and the `_user` metadata key becomes the end user. Imported runs are tagged `portkey-import`.
 

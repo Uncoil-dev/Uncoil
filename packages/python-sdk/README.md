@@ -319,8 +319,9 @@ Provider packages remain optional; newer framework extras may require a newer Py
 
 Options: `client=custom_client`, `name="my-agent"`, `capture_input=False`, `capture_output=False`.
 Existing redaction/size caps apply. Records include model, tokens, latency, TTFT, failures and raw usage
-metadata. Costs default to zero with `costKnown=False`; supply
-`calculate_cost=lambda usage: ...` with your own current provider rate card. The callback receives
+metadata. The SDK sends no cost by default (`costKnown=False`); Uncoil then prices well-known models from
+public list prices or your project's saved prices when the span arrives. Supply
+`calculate_cost=lambda usage: ...` with your own current provider rate card for your exact cost. The callback receives
 `provider`, `model`, `input_tokens`, `output_tokens`, and raw `usage` (including cache details).
 Missing usage is not estimated. Telemetry failures do not change provider results or exceptions.
 

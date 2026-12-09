@@ -20,7 +20,7 @@ async function cancelIgnoringGone(stripe: Stripe, subscriptionId: string) {
   try {
     await stripe.subscriptions.cancel(subscriptionId);
   } catch (error) {
-    const gone = error instanceof Stripe.errors.StripeError && (error.code === "resource_missing" || /cancell?ed/i.test(error.message));
+    const gone = error instanceof Stripe.errors.StripeError && (error.code === "resource_missing" || /(canceled|cancelled)/i.test(error.message));
     if (!gone) throw error;
   }
 }

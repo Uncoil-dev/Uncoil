@@ -1,0 +1,68 @@
+// @vitest-environment node
+// The ClickHouse block runs only when CLICKHOUSE_URL is set:
+//   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=... npx vitest run src/lib/fix-check.test.ts
+import { describe, expect, it } from "vitest";
+import { checkFix, errorGroupOfRun, fixStatus, releaseFirstSeen } from "./fix-check";
+
+describe("fixStatus", () => {
+  it("calls a failure fixed only once enough runs came through without it", () => {
+    expect(fixStatus({ runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0 })).toBe("fixed");
+    expect(fixStatus({ runsBefore: 120, failedBefore: 9, runsAfter: 5, failedAfter: 0 })).toBe("too_early");
+  });
+
+  it("says better when the rate fell below half, and still failing otherwise", () => {
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 100, failedAfter: 3 })).toBe("better");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 100, failedAfter: 15 })).toBe("still_failing");
+  });
+
+  it("does not wait for more runs when most runs since the fix already failed, but one failure is not enough", () => {
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 4, failedAfter: 3 })).toBe("still_failing");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 1, failedAfter: 1 })).toBe("too_early");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 100, failedAfter: 10 })).toBe("still_failing");
+  });
+
+  it("never calls it fixed when the failure was not seen before the fix", () => {
+    expect(fixStatus({ runsBefore: 100, failedBefore: 0, runsAfter: 100, failedAfter: 0 })).toBe("no_baseline");
+    expect(fixStatus({ runsBefore: 0, failedBefore: 0, runsAfter: 100, failedAfter: 2 })).toBe("still_failing");
+  });
+});
+
+const url = process.env.CLICKHOUSE_URL;
+const P = `proj_fixcheck_${Date.now()}`;
+const NOW = Date.now();
+const HOUR = 3_600_000;
+
+async function sql(query: string) {
+  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "tracify"}`, { method: "POST", body: query });
+  if (!res.ok) throw new Error(await res.text());
+}
+
+type Step = { run: string; hoursAgo: number; error?: string; release?: string };
+async function insert(steps: Step[], project = P) {
+  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','tool','','',1,0,'','search','','','','prod','${s.release ?? ""}',[],'agent','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((NOW - s.hoursAgo * HOUR) / 1000)}))`).join(",");
+  await sql(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,errorType,errorMessage,createdAt) VALUES ${values}`);
+}
+
+describe.skipIf(!url)("checkFix against ClickHouse", () => {
+  it("counts runs that failed the same way before and after the fix, ignoring other failures and projects", async () => {
+    const steps: Step[] = [];
+    // Before the fix (fix is 10 hours ago): 4 runs, 2 time out on the search tool (with different ids in the message).
+    steps.push({ run: "b1", hoursAgo: 15, error: "search timed out after 30s (req 8f3a91c2d4)" }, { run: "b2", hoursAgo: 14, error: "search timed out after 45s (req 1b2c3d4e5f)" });
+    steps.push({ run: "b3", hoursAgo: 13 }, { run: "b4", hoursAgo: 12, error: "rate limited" });
+    // A run that starts before the fix and ends after it stays on the "before" side.
+    steps.push({ run: "b5", hoursAgo: 11 }, { run: "b5", hoursAgo: 9 });
+    // After the fix, on release v2: 3 runs, 1 with the same timeout.
+    steps.push({ run: "a1", hoursAgo: 5, release: "v2" }, { run: "a2", hoursAgo: 4, release: "v2", error: "search timed out after 12s (req 0a0b0c0d0e)" }, { run: "a3", hoursAgo: 3, release: "v2" });
+    await insert(steps);
+    await insert([{ run: "x1", hoursAgo: 2, error: "search timed out after 1s (req 9a9b9c9d9e)" }], `${P}_other`);
+
+    const group = await errorGroupOfRun(P, "b1");
+    expect(group).toMatch(/^[0-9a-f]+$/);
+    expect(await errorGroupOfRun(P, "b3")).toBeNull();
+    expect(Math.abs((await releaseFirstSeen(P, "v2"))! - (NOW - 5 * HOUR))).toBeLessThan(1000);
+    expect(await releaseFirstSeen(P, "v9")).toBeNull();
+
+    const check = await checkFix(P, group!, NOW - 10 * HOUR, NOW);
+    expect(check).toMatchObject({ runsBefore: 5, failedBefore: 2, runsAfter: 3, failedAfter: 1, lastFailedRunId: "a2", status: "too_early" });
+  });
+});

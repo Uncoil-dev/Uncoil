@@ -88,8 +88,9 @@ test("costFromTokens prices cache reads and writes at their own rates, inside th
   const p: ModelPrice = { pattern: "m", inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.3, cacheWritePerM: 3.75 };
   // 100 plain input, 800 cache reads, 100 cache writes, 500 output.
   assert.equal(costFromTokens(p, 1000, 500, { read: 800, write: 100 }), (100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6);
-  // Counts larger than the input are capped, and a price without cache rates charges cached tokens as input.
-  assert.equal(costFromTokens(p, 1000, 0, { read: 5000, write: 5000 }), (1000 * 0.3) / 1e6);
+  // Cache counts larger than the input were counted apart from it, so they are added on top.
+  assert.equal(costFromTokens(p, 100, 0, { read: 800, write: 100 }), (100 * 3 + 800 * 0.3 + 100 * 3.75) / 1e6);
+  // A price without cache rates charges cached tokens as input.
   assert.equal(costFromTokens(price("m", 2, 10), 1000, 0, { read: 800, write: 100 }), costFromTokens(price("m", 2, 10), 1000, 0));
 });
 

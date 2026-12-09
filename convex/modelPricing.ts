@@ -115,12 +115,16 @@ const count = (value: unknown) => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
-/** Cached input tokens count as part of inputTokens, so they are priced at the cache rates and the rest at the input rate. */
+/**
+ * Cached input tokens are priced at the cache rates and the rest at the input rate. Most sources count cached tokens inside
+ * inputTokens; when the cache counts are larger than inputTokens, the source counted them apart, so they are added on top.
+ */
 export function costFromTokens(price: ModelPrice, inputTokens: number, outputTokens: number, cache?: CacheTokens) {
-  const input = count(inputTokens);
   const output = count(outputTokens);
-  const read = Math.min(input, count(cache?.read));
-  const write = Math.min(input - read, count(cache?.write));
+  const read = count(cache?.read);
+  const write = count(cache?.write);
+  const reported = count(inputTokens);
+  const input = read + write > reported ? reported + read + write : reported;
   return ((input - read - write) * price.inputPerM + read * (price.cacheReadPerM ?? price.inputPerM) + write * (price.cacheWritePerM ?? price.inputPerM) + output * price.outputPerM) / 1_000_000;
 }
 

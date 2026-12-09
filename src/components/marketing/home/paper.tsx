@@ -174,6 +174,22 @@ const SETS = {
     { kind: "ruler", top: "36%", left: "72%", w: 220, strong: true },
     { kind: "hatch", top: "3%", left: "40%", w: 420, strong: true },
   ],
+  // Compare pages: a measured sheet for the side-by-side, a stepped run for switching, a quiet set for questions.
+  versus: [
+    { kind: "crop", top: "3%", left: "86%", w: 160, strong: true },
+    { kind: "spans", top: "calc(100% - 110px)", left: "2%", w: 170, strong: true },
+    { kind: "ruler", top: "4%", left: "4%", w: 220 },
+  ],
+  moves: [
+    { kind: "steps", top: "6%", left: "82%", w: 240 },
+    { kind: "plug", top: "64%", left: "-4%", w: 220 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "46%", w: 420, strong: true },
+  ],
+  asks: [
+    { kind: "bracket", top: "10%", left: "2%", w: 56, strong: true },
+    { kind: "frames", top: "70%", left: "86%", w: 220 },
+    { kind: "fan", top: "-6%", left: "70%", w: 280, flip: true },
+  ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },

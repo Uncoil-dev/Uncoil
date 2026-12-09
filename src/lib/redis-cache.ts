@@ -200,3 +200,30 @@ export function withCacheReason<T extends CachedPayload>(
     },
   };
 }
+
+/** Reads many plain string values at once; missing keys (or no Redis) come back as null. */
+export async function getStrings(keys: string[]): Promise<Array<string | null>> {
+  if (!keys.length) return [];
+  try {
+    const client = await connectRedis();
+    if (!client) return keys.map(() => null);
+    return (await client.mGet(keys)).map((value) => (typeof value === "string" ? value : null));
+  } catch (error) {
+    console.error("Failed to read Redis cache:", error);
+    return keys.map(() => null);
+  }
+}
+
+/** Writes many plain string values with one expiry; a failure only skips the cache. */
+export async function setStrings(entries: Array<[string, string]>, ttlSeconds: number) {
+  if (!entries.length) return;
+  try {
+    const client = await connectRedis();
+    if (!client) return;
+    const multi = client.multi();
+    for (const [key, value] of entries) multi.set(key, value, { EX: ttlSeconds });
+    await multi.exec();
+  } catch (error) {
+    console.error("Failed to write Redis cache:", error);
+  }
+}

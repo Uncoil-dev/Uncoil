@@ -8,7 +8,7 @@ import { escapeHtml, postJson, sendEmail, type DeliveryResult } from "./notify";
 import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
 import { runUrl } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
-import { describeBreach, metricAt, metricSeries, topRunsAt, type SpikeRun } from "./alertMetrics";
+import { describeBreach, meetsRunFloor, metricAt, metricSeries, topRunsAt, type SpikeRun } from "./alertMetrics";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
 const metricValidator = v.union(
@@ -49,6 +49,14 @@ export function cleanWebhookUrl(raw: string | undefined) {
   const privateHost = host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || INTERNAL_SUFFIXES.some((suffix) => host.endsWith(suffix)) || WILDCARD_DNS_HOSTS.some((name) => host === name || host.endsWith(`.${name}`)) || host.includes(":") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || !host.includes(".");
   if (url.protocol !== "https:" || privateHost || url.username || url.password) throw new Error("Webhook links must be public https addresses");
   return url.toString();
+}
+
+/** The "at least N runs" floor: whole number from 1 up, empty or 0 means no floor. It makes no sense for "minutes without runs". */
+export function cleanMinRuns(raw: number | undefined, metric: string) {
+  if (raw === undefined || raw === 0) return undefined;
+  if (!Number.isInteger(raw) || raw < 1 || raw > 100000) throw new Error("The run minimum must be a whole number of 1 or more");
+  if (metric === "minutes_without_runs") throw new Error("A run minimum doesn't apply to minutes without runs");
+  return raw;
 }
 
 async function requireProject(ctx: QueryCtx, projectId: Id<"projects">) {
@@ -102,7 +110,7 @@ export const overview = query({
 
 /** What a rule would have done over the last 7 days, for the new-rule preview. */
 export const preview = query({
-  args: { projectId: v.id("projects"), metric: metricValidator, threshold: v.number(), windowMinutes: v.number(), environment: v.optional(v.string()) },
+  args: { projectId: v.id("projects"), metric: metricValidator, threshold: v.number(), windowMinutes: v.number(), minRuns: v.optional(v.number()), environment: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
@@ -114,8 +122,10 @@ export const preview = query({
     const series = metricSeries(runs, args.metric, windowMinutes, now, args.environment || undefined, 70, 7 * 24 * 60);
     let fires = 0;
     let previous = false;
-    for (const value of series) {
-      const over = value > args.threshold;
+    const points = series.length;
+    for (const [index, value] of series.entries()) {
+      const at = points > 1 ? now - ((points - 1 - index) * 7 * 24 * 60 * 60_000) / (points - 1) : now;
+      const over = value > args.threshold && meetsRunFloor(runs, args.minRuns, windowMinutes, at, args.environment || undefined);
       if (over && !previous) fires += 1;
       previous = over;
     }
@@ -130,6 +140,7 @@ export const create = mutation({
     metric: metricValidator,
     threshold: v.number(),
     windowMinutes: v.number(),
+    minRuns: v.optional(v.number()),
     environment: v.optional(v.string()),
     emailTo: v.array(v.string()),
     slackUrl: v.optional(v.string()),
@@ -147,6 +158,7 @@ export const create = mutation({
     const windowMinutes = Math.min(Math.max(Math.round(args.windowMinutes), 5), 1440);
     // Only runs inside the window are scanned, so "minutes without runs" tops out at the window length.
     if (args.metric === "minutes_without_runs" && args.threshold >= windowMinutes) throw new Error("For minutes without runs, the limit must be shorter than the window");
+    const minRuns = cleanMinRuns(args.minRuns, args.metric);
     const slackUrl = cleanSlackUrl(args.slackUrl);
     const webhookUrl = cleanWebhookUrl(args.webhookUrl);
     if (emailTo.length === 0 && !slackUrl && !webhookUrl) throw new Error("Choose at least one way to be told: email, Slack or a webhook");
@@ -159,6 +171,7 @@ export const create = mutation({
       metric: args.metric,
       threshold: args.threshold,
       windowMinutes,
+      minRuns,
       environment: args.environment?.trim().slice(0, 80) || undefined,
       emailTo,
       slackUrl,
@@ -304,7 +317,7 @@ export const evaluate = internalMutation({
     const now = Date.now();
     const runs = await recentRuns(ctx, rule.projectId, now - rule.windowMinutes * 60_000 - 60_000);
     const value = metricAt(runs, rule.metric, rule.windowMinutes, now, rule.environment);
-    const over = value > rule.threshold;
+    const over = value > rule.threshold && meetsRunFloor(runs, rule.minRuns, rule.windowMinutes, now, rule.environment);
     await ctx.db.patch(ruleId, { lastValue: value, lastCheckedAt: now });
     const quiet = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", rule.projectId)).unique();
     const silenced = rule.snoozedUntil !== undefined && rule.snoozedUntil > now ? ("snoozed" as const) : inQuietHours(quiet, now) ? ("quiet_hours" as const) : undefined;

@@ -26,7 +26,7 @@ export type DemoRun = {
   runId: string; seed: number; traceName: string; startMs: number; durationMs: number; spanCount: number; errorCount: number;
   totalCostUsd: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string; sessionId: string;
   environment: string; release: string; tags: string[]; input: string; output: string;
-  llmCalls: number; toolCalls: number; slowestStepMs: number; avgStepMs: number; ttftMs: number; retries: number; timeouts: number;
+  llmCalls: number; toolCalls: number; slowestStepMs: number; slowestStepName: string; avgStepMs: number; ttftMs: number; retries: number; timeouts: number;
   firstErrorType: string; firstErrorMessage: string; tools: string[]; models: string[]; spanTypes: string[]; nodeKeys: string[];
   errors: Array<{ tool: string; type: string; message: string; sample: string }>;
   meta: Record<string, string>;
@@ -388,6 +388,7 @@ function summarise(plan: RunPlan, spans: DemoSpan[]): DemoRun {
   for (const span of spans) if (span.modelId && span.costUsd > costliestValue) { costliest = span.modelId; costliestValue = span.costUsd; }
   const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
   const latencies = children.map((span) => span.latencyMs);
+  const slowest = children.reduce<DemoSpan | undefined>((best, span) => (!best || span.latencyMs > best.latencyMs ? span : best), undefined);
   const first = failedSpans[0];
   const meta = JSON.parse(root.metadata) as Record<string, string>;
   const usage: DemoRun["modelUsage"] = {};
@@ -402,7 +403,7 @@ function summarise(plan: RunPlan, spans: DemoSpan[]): DemoRun {
     totalCostUsd: spans.reduce((sum, span) => sum + span.costUsd, 0), inputTokens: spans.reduce((sum, span) => sum + span.inputTokens, 0), outputTokens: spans.reduce((sum, span) => sum + span.outputTokens, 0),
     modelId: costliest, endUserId: plan.user, sessionId: plan.session, environment: plan.environment, release: plan.release, tags: root.tags, input: root.input, output: root.output,
     llmCalls: children.filter((span) => span.spanType === "llm").length, toolCalls: children.filter((span) => span.spanType === "tool" || span.spanType === "retrieval").length,
-    slowestStepMs: Math.max(0, ...latencies), avgStepMs: latencies.length ? latencies.reduce((a, b) => a + b, 0) / latencies.length : 0,
+    slowestStepMs: Math.max(0, ...latencies), slowestStepName: slowest ? slowest.toolName || slowest.modelId || slowest.spanType : "", avgStepMs: latencies.length ? latencies.reduce((a, b) => a + b, 0) / latencies.length : 0,
     ttftMs: Math.min(...children.map((span) => span.ttftMs).filter((value) => value > 0), Infinity) === Infinity ? 0 : Math.min(...children.map((span) => span.ttftMs).filter((value) => value > 0)),
     retries: spans.reduce((sum, span) => sum + span.retryCount, 0), timeouts: spans.filter((span) => span.timedOut).length,
     firstErrorType: first?.errorType ?? "", firstErrorMessage: first?.errorMessage.slice(0, 200) ?? "",

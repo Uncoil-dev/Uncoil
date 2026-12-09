@@ -108,7 +108,7 @@ export default function RateLimitsPage() {
                 ))}
               </div>
             </div>
-            <aside className="self-end bg-[#090909] p-8 text-[#eceae3] shadow-[10px_10px_0_0_#f4d44d]">
+            <aside className="self-end bg-[#090909] p-8 text-[#eceae3]">
               <p className={H3}>Start on Free.</p>
               <p className="mt-4 text-[15px] leading-7 opacity-75">{plans[0].spanLimit.toLocaleString("en-US")} spans a month, no card. The limits above are the whole story.</p>
               <Link href={appHref("/sign-up")} className={`mt-8 ${primary("ink")}`}>Start free</Link>

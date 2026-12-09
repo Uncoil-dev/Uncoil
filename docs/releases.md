@@ -14,7 +14,6 @@ Every pull request description has a Changelog section: one ticked category and 
 - Free projects get 50 AI checks a day on Uncoil's model key: AI judge grades on new steps, each answer and AI grade in a test-set run, and AI test grades. After 50 in a UTC day, or when the month's shared budget for free checks runs out, AI judges skip new steps, test-set runs stop with a message and test grades are refused until midnight UTC. Code checks keep running. A project with its own model connection (Project settings) runs every AI check, test-set answer and test grade on its own key with no daily limit, and Uncoil records no cost for those grades. Pro and Team have no daily limit beyond each evaluator's own cap.
 
 ### Features
-- AI checks can now run on your own AI account. In project settings under LLM Connections, Sign in with OpenRouter connects your own OpenRouter account (Claude, GPT, Gemini, Grok and more on your own credit) in one step, and xAI Grok and OpenCode join the providers you can paste a key for.
 - Ask AI on a run now checks the agent's own rules against what it did and flags each one it broke, flags answers that no tool result or earlier step supports, quotes the exact text from the step as evidence, and says where the fix belongs: the prompt, a tool, the code, the model or the settings.
 - The Costs page can group spend by session and by repo, beside model, user and agent. With the coding-agent plugins this shows which Claude Code or Codex sessions cost the most, and which repos the money went to once the plugin tags them with `repo:<name>`. Click a row to see only those traces.
 - Model calls now show a cost from the first trace, with no setup. When your code sends no cost and the project has no saved price for the model, Uncoil prices the tokens from public list prices and marks the step as list-priced. A cost your code sends, a zero it marks as known, and your project's own prices always win. Models not on the list keep showing tokens with no cost; nothing is guessed. Older runs are not re-priced, so cost totals, alerts and budgets can start counting money that showed as $0 before.
@@ -69,6 +68,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - New comparison pages: Uncoil vs Opik, AgentOps and Pydantic Logfire.
 - Landing page: a clickable sample weekly agent report (cost, errors, slow steps) that links into the public demo project, no sign-up needed.
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
+- AI checks can now run on your own AI account. In project settings under LLM Connections, Sign in with OpenRouter connects your own OpenRouter account (Claude, GPT, Gemini, Grok and more on your own credit) in one step, and xAI Grok and OpenCode join the providers you can paste a key for.
 
 ### Fixes
 - Spend counters behind cost caps are deleted once nobody has written to them for 30 days, so they no longer pile up. Today's and in-progress caps are unaffected.

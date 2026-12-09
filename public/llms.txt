@@ -53,6 +53,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Context window checker](https://www.uncoil.dev/tools/context-window-checker): See which models can fit a document in their context window.
 - [Tool definition checker](https://www.uncoil.dev/tools/tool-definition-checker): Find mistakes in OpenAI, Anthropic, MCP and Gemini tool definitions.
 - [AI API status](https://www.uncoil.dev/tools/ai-api-status): Live status of OpenAI, Anthropic, Gemini and other AI providers.
+- [Structured output checker](https://www.uncoil.dev/tools/structured-output-checker): Check a JSON schema against OpenAI, Anthropic and Gemini structured output rules and get one fixed copy.
 - [JSON fixer](https://www.uncoil.dev/tools/json-fixer): Repair broken JSON from language models.
 - [Prompt caching calculator](https://www.uncoil.dev/tools/prompt-caching-calculator): Monthly savings from prompt caching on GPT, Claude, Gemini and more.
 - [Rate limit calculator](https://www.uncoil.dev/tools/rate-limit-calculator): How many users an app can serve within its provider's rate limits.

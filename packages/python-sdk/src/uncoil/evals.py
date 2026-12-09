@@ -3,9 +3,11 @@
 import asyncio
 import inspect
 import json
+import math
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 Scorer = Callable[..., Any]
@@ -24,16 +26,25 @@ def includes(input: Any, output: Any, expected: Any) -> bool:
 
 
 def _resolve(value: Any) -> Any:
-    return asyncio.run(value) if inspect.iscoroutine(value) else value
+    if not inspect.iscoroutine(value):
+        return value
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(value)
+    # Called from inside an event loop (notebooks, async tests): finish the coroutine on its own loop in a worker thread.
+    with ThreadPoolExecutor(1) as pool:
+        return pool.submit(asyncio.run, value).result()
 
 
 def _to_score(value: Any) -> float:
     if isinstance(value, bool):
         return float(value)
     try:
-        return max(0.0, min(1.0, float(value)))
+        number = float(value)
     except (TypeError, ValueError):
         return 0.0
+    return 0.0 if math.isnan(number) else max(0.0, min(1.0, number))
 
 
 def _baseline_passes(path: str) -> set:

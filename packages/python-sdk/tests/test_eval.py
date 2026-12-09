@@ -46,7 +46,7 @@ def test_numeric_scores_pass_at_threshold_and_async_tasks_are_awaited():
         return value
 
     def score(input, output, expected):
-        return 0.8 if output == "a" else 0.6
+        return 0.8 if output == "a" else float("nan")
 
     report = Eval("qa", data=[{"input": "a"}, {"input": "b"}], task=task, scores=[score], threshold=0.7,
                   min_pass_rate=0, trace=False, quiet=True)
@@ -58,3 +58,15 @@ def test_refuses_no_scorers_or_duplicate_case_names():
         Eval("qa", data=DATA, task=str, scores=[], trace=False, quiet=True)
     with pytest.raises(ValueError, match='"capital" is used twice'):
         Eval("qa", data=[DATA[0], DATA[0]], task=str, scores=[exact_match], trace=False, quiet=True)
+
+
+def test_async_task_runs_when_called_inside_an_event_loop():
+    import asyncio
+
+    async def task(value):
+        return value
+
+    async def main():
+        return Eval("qa", data=[{"input": "x", "expected": "x"}], task=task, scores=[exact_match], trace=False, quiet=True)
+
+    assert asyncio.run(main())["pass"] is True

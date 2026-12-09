@@ -6,7 +6,7 @@ import { DEMO_BASE_PATH, DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { columnsFromUrl } from "@/lib/saved-view-state";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { stepLabel } from "./agent-map";
@@ -84,7 +84,14 @@ function GroupsPanel({ projectId, onResolved, onToggleShowResolved, ...props }: 
 
 function ResolvableGroupsPanel({ projectId, onResolved, ...props }: Omit<PanelProps, "onResolve"> & { projectId: string; onResolved: () => void }) {
   const resolve = useMutation(api.errorGroups.resolve);
-  return <ErrorGroupsPanel {...props} onResolve={async (group) => {
+  const setFeedback = useMutation(api.errorGroups.setFixFeedback);
+  const clearFeedback = useMutation(api.errorGroups.clearFixFeedback);
+  const fixFeedback = useQuery(api.errorGroups.listFixFeedback, { projectId: projectId as Id<"projects"> });
+  return <ErrorGroupsPanel {...props} fixFeedback={fixFeedback} onFixFeedback={async (rule, verdict) => {
+    const id = projectId as Id<"projects">;
+    if (verdict) await setFeedback({ projectId: id, rule, reason: verdict.reason, note: verdict.note });
+    else await clearFeedback({ projectId: id, rule });
+  }} onResolve={async (group) => {
     await resolve({ projectId: projectId as Id<"projects">, signature: group.id });
     onResolved();
   }} />;

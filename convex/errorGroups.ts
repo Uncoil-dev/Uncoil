@@ -68,6 +68,58 @@ export const resolve = mutation({
   },
 });
 
+const FIX_REASONS = ["wrong_cause", "already_handled", "not_actionable"] as const;
+
+/** The project's "Not useful" verdicts on likely-fix rules, keyed by rule; empty for non-members. */
+export const listFixFeedback = query({
+  args: { projectId: v.id("projects") },
+  returns: v.record(v.string(), v.object({ reason: v.string(), note: v.optional(v.string()) })),
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity ? await ctx.db.get(projectId) : null;
+    if (!identity || !project || !isMember(project, identity)) return {};
+    const rows = await ctx.db.query("fixFeedback").withIndex("by_projectId_and_rule", (q) => q.eq("projectId", projectId)).take(100);
+    return Object.fromEntries(rows.map((row) => [row.rule, { reason: row.reason, note: row.note }]));
+  },
+});
+
+/** Marks a rule's likely fix not useful for this project, with a reason and an optional note that replaces its text. */
+export const setFixFeedback = mutation({
+  args: { projectId: v.id("projects"), rule: v.string(), reason: v.string(), note: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { projectId, rule, reason, note }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthorized");
+    const project = await ctx.db.get(projectId);
+    if (!project || !isMember(project, identity)) throw new Error("Project not found or access denied");
+    if (!canResolve(project, identity)) throw new Error("Developer access required");
+    if (rule.length === 0 || rule.length > 40) throw new Error("Invalid rule");
+    if (!(FIX_REASONS as readonly string[]).includes(reason)) throw new Error("Invalid reason");
+    const text = note?.trim().slice(0, 300) || undefined;
+    const existing = await ctx.db.query("fixFeedback").withIndex("by_projectId_and_rule", (q) => q.eq("projectId", projectId).eq("rule", rule)).unique();
+    const fields = { reason, note: text, updatedAt: Date.now(), updatedBy: identity.subject };
+    if (existing) await ctx.db.patch(existing._id, fields);
+    else await ctx.db.insert("fixFeedback", { projectId, rule, ...fields });
+    return null;
+  },
+});
+
+/** Takes the verdict back so the rule's likely fix shows again. */
+export const clearFixFeedback = mutation({
+  args: { projectId: v.id("projects"), rule: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { projectId, rule }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthorized");
+    const project = await ctx.db.get(projectId);
+    if (!project || !isMember(project, identity)) throw new Error("Project not found or access denied");
+    if (!canResolve(project, identity)) throw new Error("Developer access required");
+    const existing = await ctx.db.query("fixFeedback").withIndex("by_projectId_and_rule", (q) => q.eq("projectId", projectId).eq("rule", rule)).unique();
+    if (existing) await ctx.db.delete(existing._id);
+    return null;
+  },
+});
+
 function requireJob(jobSecret: string) {
   if (!isJobAuthorized(jobSecret)) throw new Error("Error group job unauthorized");
 }

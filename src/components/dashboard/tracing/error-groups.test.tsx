@@ -69,4 +69,19 @@ describe("ErrorGroupsPanel", () => {
     expect(rowFor(html, "odd")).not.toContain("users hit");
     expect(rowFor(html, "odd")).not.toContain("Likely fix");
   });
+
+  it("hides a likely fix marked not useful, shows the team's note in its place, and offers to undo", () => {
+    const busy = { ...group("busy", "2026-11-20 01:00:00"), users: 13 };
+    const plain = render([busy], { onFixFeedback: () => {} });
+    expect(plain).toContain("exponential backoff");
+    expect(plain).toContain(">Not useful<");
+    const hidden = render([busy], { fixFeedback: { "rate-limit": { reason: "already_handled" } }, onFixFeedback: () => {} });
+    expect(hidden).not.toContain("exponential backoff");
+    expect(hidden).toContain("marked not useful (Already handled)");
+    expect(hidden).toContain("Show likely fix again");
+    const noted = render([busy], { fixFeedback: { "rate-limit": { reason: "wrong_cause", note: "Our gateway queues calls" } } });
+    expect(noted).toContain("Your note");
+    expect(noted).toContain("Our gateway queues calls");
+    expect(noted).not.toContain("exponential backoff");
+  });
 });

@@ -26,6 +26,7 @@ describe("text tool widgets", () => {
     ["PromptChecker", "./prompt-checker", "PromptChecker"],
     ["ContextChecker", "./context-checker", "ContextChecker"],
     ["JsonFixer", "./json-fixer", "JsonFixer"],
+    ["PromptDiff", "./prompt-diff", "PromptDiff"],
   ])("%s renders inside the dark bench without white surfaces", async (_n, path, name) => {
     const mod = await import(/* @vite-ignore */ path);
     const html = renderToStaticMarkup(createElement(mod[name]));

@@ -50,6 +50,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Token counter](https://www.uncoil.dev/tools/token-counter): Token counts and prices for GPT, Claude, Gemini and more (exact for OpenAI, estimates for others).
 - [Model price comparison](https://www.uncoil.dev/tools/llm-price-comparison): List prices for every major LLM API and a monthly cost calculator.
 - [Prompt cost checker](https://www.uncoil.dev/tools/prompt-cost-checker): Shorten a prompt safely and see the cost per call.
+- [Prompt diff](https://www.uncoil.dev/tools/prompt-diff): Compare two prompt versions, spot dropped instructions and the cost change.
 - [Context window checker](https://www.uncoil.dev/tools/context-window-checker): See which models can fit a document in their context window.
 - [Tool definition checker](https://www.uncoil.dev/tools/tool-definition-checker): Find mistakes in OpenAI, Anthropic, MCP and Gemini tool definitions.
 - [AI API status](https://www.uncoil.dev/tools/ai-api-status): Live status of OpenAI, Anthropic, Gemini and other AI providers.

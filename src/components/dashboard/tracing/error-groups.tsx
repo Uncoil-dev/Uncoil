@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { suggestGroupFix } from "@/lib/error-group-fix";
 import { compactNumber, formatTime, parseTime, relativeTime } from "./format";
 
 export type ErrorGroup = {
   id: string; tool: string; errorType: string; message: string; sample: string;
-  count: number; traces: number; firstSeen: string; lastSeen: string; sampleRunId?: string; resolved?: boolean; cameBack?: boolean;
+  count: number; traces: number; users?: number; firstSeen: string; lastSeen: string; sampleRunId?: string; resolved?: boolean; cameBack?: boolean;
   firstRelease?: string; lastRelease?: string;
 };
 export type ErrorGroups = { total: number; groups: ErrorGroup[] };
@@ -94,9 +95,10 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
       ) : groups.length === 0 ? (
         <p className="border-t border-[#1F242C] px-4 py-3 text-xs text-[#8B93A1]">No errors in the traces that match this range and these filters.</p>
       ) : (
-        <ul className="max-h-56 overflow-y-auto border-t border-[#1F242C]">
+        <ul className="max-h-72 overflow-y-auto border-t border-[#1F242C]">
           {groups.map((group) => {
             const selected = active === group.id;
+            const fix = suggestGroupFix(group);
             return (
               <li key={group.id} className="border-b border-[#171B21] last:border-b-0">
                 <button type="button" aria-pressed={selected} onClick={() => onSelect(group)} title={group.sample}
@@ -109,9 +111,11 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
                       {group.resolved ? <span className="ml-2 rounded border border-[#4A5260] px-1.5 py-px font-mono text-[10px] text-[#8B93A1]">Resolved</span> : null}</span>
                     <span className="block truncate font-mono text-[11px] text-[#C9CED6]">{group.message || "No message recorded"}</span>
                     {releaseLabel(group) ? <span className="block truncate font-mono text-[11px] text-[#8B93A1]">{releaseLabel(group)}</span> : null}
+                    {fix ? <span className="mt-0.5 block text-[12px] leading-snug text-[#C9CED6]" title={fix.cause}><span className="mr-1.5 font-mono text-[10px] uppercase tracking-wide text-[#F4D44D]">Likely fix</span>{fix.fix}</span> : null}
                   </span>
                   <span className="col-start-2 flex flex-wrap gap-x-3 font-mono text-[11px] text-[#8B93A1] sm:col-start-3 sm:row-start-1 sm:flex-col sm:items-end">
                     <span>{compactNumber(group.traces)} trace{group.traces === 1 ? "" : "s"}</span>
+                    {group.users ? <span>{compactNumber(group.users)} user{group.users === 1 ? "" : "s"} hit</span> : null}
                     <span>
                       <time dateTime={new Date(parseTime(group.firstSeen)).toISOString()} title={`First seen ${formatTime(group.firstSeen)}`}>{relativeTime(group.firstSeen, clock)}</time>
                       {" → "}

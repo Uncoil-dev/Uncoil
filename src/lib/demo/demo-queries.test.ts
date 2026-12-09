@@ -122,6 +122,14 @@ test("demoErrorGroups groups errors by id, most frequent first", () => {
   assert.deepEqual(queries.demoErrorGroups([]), { total: 0, groups: [] });
 });
 
+test("demoErrorGroups counts the distinct users a group hit", () => {
+  const base = queries.demoFilter(WEEK, undefined, NOW).find((run) => run.errors.length > 0)!;
+  const run = (runId: string, endUserId: string) => ({ ...base, runId, endUserId, errors: [base.errors[0]!] });
+  const [group] = queries.demoErrorGroups([run("a", "anna"), run("b", "anna"), run("c", "bo"), run("d", "")]).groups;
+  assert.equal(group!.traces, 4);
+  assert.equal(group!.users, 2);
+});
+
 test("groupReleases reports the first and latest release of a group seen across two releases", () => {
   assert.deepEqual(
     groupReleases([

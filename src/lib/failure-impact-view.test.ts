@@ -20,6 +20,10 @@ describe("failureImpactView", () => {
   });
 });
 
+it("shows no New marks when the period before had no failed runs at all", () => {
+  expect(failureImpactView([row("looped", 3, 0), row("tool_error", 2, 0)]).types.some((type) => type.isNew)).toBe(false);
+});
+
 describe("failureChart", () => {
   it("keeps the busiest types as their own bands and adds the rest up as Other", () => {
     const ids = ["looped", "timed_out", "tool_error", "gave_up", "model_call_failed", "bad_tool_input", "other_error"];

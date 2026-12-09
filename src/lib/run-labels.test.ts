@@ -29,6 +29,14 @@ describe("runLabelRow", () => {
     expect(runLabelRow("p1", "r1", spans.slice(0, 2), { status: "completed" })).toMatchObject({ frustrated: 0, replied: 0 });
   });
 
+  it("reads ClickHouse times as UTC and stores a whole number of milliseconds", () => {
+    const spans = [
+      step("a", 0, { createdAt: "2026-12-09 12:00:00", spanType: "llm_call", modelId: "gpt-4o" }),
+      step("b", 0, { createdAt: "2026-12-09 12:00:01", toolName: "search", errorType: "HTTPError", latencyMs: 250.6 }),
+    ];
+    expect(runLabelRow("p1", "r1", spans, { status: "failed" })).toMatchObject({ createdAt: "2026-12-09T12:00:00.000Z", timeToFailMs: 1251 });
+  });
+
   it("labels a run that finished after an error as recovered", () => {
     const spans = [step("a", 0, { toolName: "search", errorType: "HTTPError" }), step("b", 1, { toolName: "search", output: "ok" })];
     expect(runLabelRow("p1", "r1", spans, { status: "completed" })).toMatchObject({ status: "recovered", failureType: "tool_error" });

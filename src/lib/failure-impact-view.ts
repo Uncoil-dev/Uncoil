@@ -7,7 +7,7 @@ export type FailureTypeView = FailureImpactRow & {
   share: number;
   /** Change against the period before, as a fraction (0.2 = up 20%), or null when there was nothing before. */
   trend: number | null;
-  /** The type had no runs in the period before. */
+  /** The type had no runs in the period before, while other types did (so a project's first period shows no New marks). */
   isNew: boolean;
 };
 export type FailureSort = "runs" | "cost";
@@ -26,7 +26,7 @@ export function failureImpactView(rows: FailureImpactRow[], sort: FailureSort = 
     const type = known.get(row.failureType)!;
     return {
       ...row, id: type.id, name: type.name, definition: type.definition,
-      share: failedRuns ? row.runs / failedRuns : 0, trend: change(row.runs, row.previousRuns), isNew: row.previousRuns === 0,
+      share: failedRuns ? row.runs / failedRuns : 0, trend: change(row.runs, row.previousRuns), isNew: row.previousRuns === 0 && previousFailed > 0,
     };
   });
   const order = FAILURE_TYPES.map((type) => type.id as string);

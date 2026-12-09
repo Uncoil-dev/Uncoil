@@ -29,6 +29,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Self-hosting](https://www.uncoil.dev/docs/self-hosting): Self-hosting guidance and constraints.
 - More guides: [Trace and inspect agent runs](https://www.uncoil.dev/docs/observability), [API and data platform](https://www.uncoil.dev/docs/api-platform), [Public API](https://www.uncoil.dev/docs/public-api), [MCP and agent access](https://www.uncoil.dev/docs/mcp-server), [AI engineering lifecycle](https://www.uncoil.dev/docs/lifecycle), [Prompt caching and reuse](https://www.uncoil.dev/docs/prompt-caching), [Playwright agent observability](https://www.uncoil.dev/docs/playwright).
 - Fix failures: [Let your coding agent read failed runs](https://www.uncoil.dev/docs/coding-agent-trace-tool), [Save what fixed a failure](https://www.uncoil.dev/docs/fix-ledger), [Migrate from proxy-based LLM logging](https://www.uncoil.dev/docs/migrate-from-proxy-logging).
+- Move from another tool: [Langfuse](https://www.uncoil.dev/docs/migrate-from-langfuse), [LangSmith](https://www.uncoil.dev/docs/migrate-from-langsmith), [Helicone](https://www.uncoil.dev/docs/migrate-from-helicone), [Portkey](https://www.uncoil.dev/docs/migrate-from-portkey), [AgentOps](https://www.uncoil.dev/docs/migrate-from-agentops), [HoneyHive](https://www.uncoil.dev/docs/migrate-from-honeyhive).
 - [Docs MCP server](https://www.uncoil.dev/api/docs/mcp): Read-only Model Context Protocol server exposing Uncoil's documentation as structured resources for MCP-compatible agent clients.
 
 ## Compare and learn

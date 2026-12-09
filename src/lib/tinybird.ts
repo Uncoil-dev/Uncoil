@@ -400,7 +400,7 @@ export type TraceListFilters = {
 export type TraceListRow = {
   /** Optional columns, present only when the list asked for them. */
   meta?: Record<string, string>;
-  llmCalls?: number; toolCalls?: number; slowestStepMs?: number; avgStepMs?: number; ttftMs?: number; retries?: number; timeouts?: number;
+  llmCalls?: number; toolCalls?: number; slowestStepMs?: number; slowestStepName?: string; avgStepMs?: number; ttftMs?: number; retries?: number; timeouts?: number;
   firstErrorType?: string; firstErrorMessage?: string; tools?: string; models?: string; rootType?: string;
   runId: string; traceName: string; startedAt: string; lastSeenAt: string; durationMs: number;
   spanCount: number; errorCount: number; totalCostUsd: number; inputTokens: number; outputTokens: number;
@@ -427,6 +427,8 @@ const ERROR_MESSAGE_KEY = `leftUTF8(trimBoth(replaceRegexpAll(replaceRegexpAll(r
 export const ERROR_GROUP_ID = `lower(hex(cityHash64(${ERROR_TOOL}, errorType, ${ERROR_MESSAGE_KEY})))`;
 const STEP_TYPE = `transform(lower(spanType), [${Object.keys(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], [${Object.values(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], lower(spanType))`;
 const STEP_NAME = `multiIf(toolName != '', toolName, modelId != '', modelId, traceName != '', traceName, spanType != '', spanType, 'span')`;
+/** A step that does work itself: not the run's root and not an agent/chain step that only wraps other steps (its time includes theirs). */
+const WORK_STEP = `(parentSpanId != '' AND ${STEP_TYPE} != 'agent')`;
 const NODE_KEY = `concat(${STEP_TYPE}, ':', ${STEP_NAME})`;
 
 function rangeScope(projectId: string, filters: Pick<TraceListFilters, "fromMs" | "toMs">) {
@@ -515,7 +517,8 @@ export async function tinybirdRows<T>(sql: string): Promise<T[]> {
 const EXTRA_COLUMNS: Record<string, { sql: string; numeric?: boolean }> = {
   llmCalls: { sql: `countIf(${STEP_TYPE} = 'llm')`, numeric: true },
   toolCalls: { sql: `countIf(${STEP_TYPE} = 'tool')`, numeric: true },
-  slowestStepMs: { sql: `max(latencyMs)`, numeric: true },
+  slowestStepMs: { sql: `if(countIf(${WORK_STEP}) > 0, maxIf(latencyMs, ${WORK_STEP}), max(latencyMs))`, numeric: true },
+  slowestStepName: { sql: `if(countIf(${WORK_STEP}) > 0, argMaxIf(${STEP_NAME}, latencyMs, ${WORK_STEP}), argMax(${STEP_NAME}, latencyMs))` },
   avgStepMs: { sql: `avg(latencyMs)`, numeric: true },
   ttftMs: { sql: `minIf(ttftMs, ttftMs > 0)`, numeric: true },
   retries: { sql: `sum(retryCount)`, numeric: true },
@@ -583,7 +586,9 @@ export async function getRunSummary(projectId: string, runId: string, options: L
 }
 
 async function withExtraColumns(projectId: string, filters: TraceListFilters, rows: TraceListRow[], options: ListOptions) {
-  const extras = (options.extras ?? []).filter((id) => id in EXTRA_COLUMNS);
+  const requested = (options.extras ?? []).filter((id) => id in EXTRA_COLUMNS);
+  // The slowest-step column shows the step's name beside its time.
+  const extras = requested.includes("slowestStepMs") ? [...requested, "slowestStepName"] : requested;
   const keys = [...new Set((options.meta ?? []).map(metadataKey).filter((key): key is string => key !== null))].slice(0, MAX_META_COLUMNS);
   if (!rows.length || (!extras.length && !keys.length)) return rows;
   const selects = [
@@ -701,6 +706,8 @@ export async function traceStats(projectId: string, filters: TraceListFilters): 
 export type ErrorGroup = {
   id: string; tool: string; errorType: string; message: string; sample: string;
   count: number; traces: number; firstSeen: string; lastSeen: string;
+  /** Distinct end users whose traces hit this error; steps without a user id are not counted. */
+  users: number;
   /** Release of the earliest and latest error in the group; only present when those steps carry a release. */
   firstRelease?: string; lastRelease?: string;
   /** A trace that contains this error, used to open an example. */
@@ -720,7 +727,7 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
   const unresolved = unresolvedGroupCondition(resolvedAt, "id", "max(createdAt)");
   const rows = await tinybirdRows<ErrorGroup & { totalGroups: number; firstRelease: string; lastRelease: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, ${ERROR_TOOL} AS tool, errorType, ${ERROR_MESSAGE_KEY} AS message,
-      substring(any(errorMessage), 1, 300) AS sample, argMax(runId, createdAt) AS sampleRunId, count() AS count, uniqExact(runId) AS traces,
+      substring(any(errorMessage), 1, 300) AS sample, argMax(runId, createdAt) AS sampleRunId, count() AS count, uniqExact(runId) AS traces, uniqExactIf(endUserId, endUserId != '') AS users,
       min(createdAt) AS firstSeen, max(createdAt) AS lastSeen,
       argMinIf(release, createdAt, release != '') AS firstRelease, argMaxIf(release, createdAt, release != '') AS lastRelease, count() OVER () AS totalGroups
     FROM spans
@@ -732,7 +739,7 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
     total: Number(rows[0]?.totalGroups ?? 0),
     groups: rows.map((row): ErrorGroup => ({
       id: row.id, tool: row.tool, errorType: row.errorType, message: row.message, sample: row.sample, sampleRunId: row.sampleRunId || undefined,
-      count: Number(row.count), traces: Number(row.traces), firstSeen: row.firstSeen, lastSeen: row.lastSeen, ...releaseFieldsFromRow(row),
+      count: Number(row.count), traces: Number(row.traces), users: Number(row.users ?? 0), firstSeen: row.firstSeen, lastSeen: row.lastSeen, ...releaseFieldsFromRow(row),
     })),
   };
 }

@@ -12,6 +12,7 @@ import {
   costShareLabel,
   contentNotRecorded,
   listPriced,
+  unpriced,
   hiddenErrorReason,
   agentPrefixedName,
   downloadBody,
@@ -262,6 +263,14 @@ test("listPriced: only steps ingest priced from public list prices", () => {
   assert.equal(listPriced('{"costSource":"provider"}'), false);
   assert.equal(listPriced("not json"), false);
   assert.equal(listPriced(undefined), false);
+});
+
+test("unpriced: only steps ingest marked as having no known price", () => {
+  assert.equal(unpriced('{"costSource":"none","team":"a"}'), true);
+  assert.equal(unpriced({ costSource: "none" }), true);
+  assert.equal(unpriced({ costSource: "list" }), false);
+  assert.equal(unpriced("not json"), false);
+  assert.equal(unpriced(undefined), false);
 });
 
 test("contentNotRecorded: only spans the SDK marked with contentRecorded false", () => {

@@ -17,7 +17,7 @@ export function ReferTrip({ handle }: { handle: string }) {
   const steps = referralSteps(normalizeReferral(handle));
   const calm = useCalm();
   const ref = useRef<HTMLOListElement>(null);
-  const seen = useInView(ref, { once: true, amount: 0.5 });
+  const seen = useInView(ref, { once: true, amount: 0.25 });
   const [lit, setLit] = useState(0);
   const shown = calm ? steps.length : lit;
 
@@ -53,7 +53,7 @@ export function ReferTrip({ handle }: { handle: string }) {
                   }`}
                 >
                   <span className={`${LABEL} ${on ? "opacity-70" : ""}`}>{s.who}</span>
-                  <span className="mt-4 block font-pixel text-[clamp(1.6rem,2.2vw,2rem)] leading-[0.95] tracking-[-0.05em]">{s.title}</span>
+                  <span className="mb-6 mt-4 block font-pixel text-[clamp(1.6rem,2.2vw,2rem)] leading-[0.95] tracking-[-0.05em]">{s.title}</span>
                   <span className={`mt-auto block [overflow-wrap:anywhere] border-t-2 pt-4 font-mono text-[12px] leading-5 ${on ? "border-current/30" : "border-current/20"}`}>
                     {s.detail}
                   </span>

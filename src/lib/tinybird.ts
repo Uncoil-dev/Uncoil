@@ -60,6 +60,49 @@ function analyticsInsert(table: "spans" | "evaluation_scores" | "run_labels", nd
   return fetch(`${requireClickhouseUrl()}/?${params}`, { method: "POST", headers: clickhouseHeaders(), body: ndjson });
 }
 
+/** Same layout as clickhouse/run_labels.sql (a test keeps them in step). The table is new and additive, so the app creates it. */
+export const RUN_LABELS_DDL = [
+  "CREATE TABLE IF NOT EXISTS run_labels",
+  "(",
+  "    `projectId` String,",
+  "    `runId` String,",
+  "    `createdAt` DateTime,",
+  "    `environment` String DEFAULT '',",
+  "    `release` String DEFAULT '',",
+  "    `endUserId` String DEFAULT '',",
+  "    `sessionId` String DEFAULT '',",
+  "    `status` LowCardinality(String),",
+  "    `failureType` LowCardinality(String) DEFAULT '',",
+  "    `failureSource` LowCardinality(String) DEFAULT 'rules',",
+  "    `evidenceSpanId` String DEFAULT '',",
+  "    `evidence` String DEFAULT '',",
+  "    `frustrated` UInt8 DEFAULT 0,",
+  "    `replied` UInt8 DEFAULT 0,",
+  "    `costUsd` Float64 DEFAULT 0,",
+  "    `wastedAfterFailureUsd` Float64 DEFAULT 0,",
+  "    `timeToFailMs` UInt32 DEFAULT 0,",
+  "    `classifierVersion` UInt16 DEFAULT 1,",
+  "    `updatedAt` DateTime DEFAULT now()",
+  ")",
+  "ENGINE = ReplacingMergeTree(updatedAt)",
+  "PARTITION BY toYYYYMM(createdAt)",
+  "ORDER BY (projectId, runId)",
+  "TTL createdAt + toIntervalDay(365)",
+].join("\n");
+
+/** Creates the run_labels table when it is missing; does nothing when it exists. */
+export async function ensureRunLabelsTable() {
+  const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
+    method: "POST", headers: clickhouseHeaders(), body: RUN_LABELS_DDL, cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Could not create run_labels: ${res.status}`);
+}
+
+/** A delete from run_labels before the table exists has nothing to remove, so it counts as done. */
+async function missingLabelsTable(table: string, res: Response) {
+  return table === "run_labels" && /UNKNOWN_TABLE/.test(await res.text().catch(() => ""));
+}
+
 /** Saves failure labels for finished runs in one insert. A later row for the same run replaces the earlier one. */
 export async function insertRunLabels(rows: readonly RunLabelRow[]) {
   if (!rows.length) return;
@@ -1186,7 +1229,7 @@ export async function deleteProjectAnalytics(projectId: string) {
     const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
       method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE ${condition}`, cache: "no-store",
     });
-    if (!res.ok) throw new Error(`Could not delete ${table}: ${res.status}`);
+    if (!res.ok && !(await missingLabelsTable(table, res))) throw new Error(`Could not delete ${table}: ${res.status}`);
   }
 }
 
@@ -1207,7 +1250,7 @@ export async function purgeExpiredAnalytics(projectIds: string[], days: number, 
     const res = await fetch(`${requireClickhouseUrl()}/?${params}`, {
       method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE ${condition}`, cache: "no-store",
     });
-    if (!res.ok) throw new Error(`Could not purge ${table}: ${res.status}`);
+    if (!res.ok && !(await missingLabelsTable(table, res))) throw new Error(`Could not purge ${table}: ${res.status}`);
   }
 }
 

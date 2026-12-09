@@ -24,7 +24,7 @@ process.env.CLICKHOUSE_URL = "https://ch.example.test/";
 process.env.CLICKHOUSE_USER = "reader";
 process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 
-const { sqlString, IS_ERROR, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
+const { sqlString, IS_ERROR, ensureRunLabelsTable, RUN_LABELS_DDL, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
   await import("./tinybird.ts");
 
 import { groupTraceTopics } from "./trace-topics.ts";
@@ -169,6 +169,25 @@ test("purgeExpiredAnalytics leaves kept runs' steps and scores in place", async 
   assert.match(String(calls[1].init.body), /ALTER TABLE evaluation_scores DELETE .* AND \(projectId, traceId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
   assert.match(String(calls[2].init.body), /ALTER TABLE run_labels DELETE .* AND \(projectId, runId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
   assert.match(String(calls[0].url), /max_query_size=8388608/);
+});
+
+test("the run_labels layout in code matches clickhouse/run_labels.sql, and creating it is idempotent", async () => {
+  const { readFileSync } = await import("node:fs");
+  const file = readFileSync(new URL("../../clickhouse/run_labels.sql", import.meta.url), "utf8");
+  const squash = (text: string) => text.replace(/--.*$/gm, "").replace(/\s+/g, " ").replace(/;\s*$/, "").trim();
+  assert.equal(squash(RUN_LABELS_DDL), squash(file));
+  await ensureRunLabelsTable();
+  assert.match(String(calls[0].init.body), /^CREATE TABLE IF NOT EXISTS run_labels/);
+});
+
+test("deleting run labels before the table exists counts as done, other failures still throw", async () => {
+  reply = (call) => /run_labels/.test(String(call.init.body)) ? new Response("Code: 60. DB::Exception: Table default.run_labels does not exist. (UNKNOWN_TABLE)", { status: 404 }) : new Response("");
+  await deleteProjectAnalytics("p");
+  calls.length = 0;
+  await purgeExpiredAnalytics(["a"], 7);
+  calls.length = 0;
+  reply = () => new Response("Code: 241. MEMORY_LIMIT_EXCEEDED", { status: 500 });
+  await assert.rejects(deleteProjectAnalytics("p"), /Could not delete spans: 500/);
 });
 
 test("insertRunLabels sends one JSON row per line and skips an empty batch", async () => {

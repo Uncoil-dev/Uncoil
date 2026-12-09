@@ -149,7 +149,7 @@ export function mapPortkeyRow(row: Row): SpanData | null {
 
 /** Reads a timestamp as UTC; trace exports often write UTC times without a zone. */
 const utc = (value: unknown): string | undefined => {
-  const s = text(value)?.trim();
+  const s = text(value)?.trim().replace(/^(\d{4}-\d\d-\d\d) /, "$1T");
   if (!s) return undefined;
   const ms = Date.parse(s.includes("T") && !/(Z|[+-]\d\d:?\d\d)$/i.test(s) ? `${s}Z` : s);
   return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
@@ -164,9 +164,9 @@ export function mapLangfuseRow(row: Row): SpanData | null {
   const parent = text(pick(row, "parentObservationId", "parent_observation_id"));
   const usage = objectOf(pick(row, "usageDetails", "usage_details", "usage"));
   const start = utc(pick(row, "startTime", "start_time", "timestamp"));
-  const type = STEP_TYPES[text(row.type)?.toLowerCase() ?? ""] ?? "agent";
-  const name = text(row.name);
-  const failed = text(row.level)?.toUpperCase() === "ERROR";
+  const type = STEP_TYPES[text(pick(row, "type"))?.toLowerCase() ?? ""] ?? "agent";
+  const name = text(pick(row, "name"));
+  const failed = text(pick(row, "level"))?.toUpperCase() === "ERROR";
   return {
     spanId: `import_langfuse_${id}`,
     runId: `import_langfuse_${text(pick(row, "traceId", "trace_id")) ?? id}`,
@@ -200,8 +200,8 @@ export function mapLangSmithRow(row: Row): SpanData | null {
   const params = objectOf(extra.invocation_params);
   const parent = text(pick(row, "parent_run_id"));
   const start = utc(row.start_time);
-  const type = STEP_TYPES[text(row.run_type)?.toLowerCase() ?? ""] ?? "agent";
-  const name = text(row.name);
+  const type = STEP_TYPES[text(pick(row, "run_type"))?.toLowerCase() ?? ""] ?? "agent";
+  const name = text(pick(row, "name"));
   const error = text(pick(row, "error"));
   return {
     spanId: `import_langsmith_${id}`,

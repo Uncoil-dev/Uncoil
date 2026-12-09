@@ -23,6 +23,9 @@ describe("trace exports with nested steps", () => {
     expect(llm).toMatchObject({ runId: root.runId, parentSpanId: root.spanId, spanType: "llm_call", modelId: "gpt-4o", inputTokens: 30, outputTokens: 7, costUsd: 0.0004, latencyMs: 900, errorMessage: "rate limited" });
     expect(llm.metadata).toEqual({ team: "x", step: "answer", source: "langfuse-import" });
     expect(mapLangfuseRow({ type: "SPAN" })).toBeNull();
+    const unnamed = mapLangfuseRow({ id: "o3", name: null, type: null, startTime: "2026-12-01 10:00:00" })!;
+    expect(unnamed).toMatchObject({ traceName: undefined, spanType: "agent", createdAt: "2026-12-01T10:00:00.000Z" });
+    expect(unnamed.metadata).toEqual({ source: "langfuse-import" });
   });
 
   it("reads LangSmith runs: model and thread from metadata, zone-less UTC times, the project id left out", () => {

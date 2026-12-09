@@ -118,6 +118,8 @@ def test_maps_langfuse_and_langsmith_steps_like_the_typescript_cli():
                                          "end_time": "2026-12-01T10:00:01", "error": "Timeout", "extra": {"metadata": {"thread_id": "th-1", "ls_provider": "openai"}}})
     assert tool["spanId"] == "import_langsmith_r2" and tool["parentSpanId"] == "import_langsmith_r1" and tool["toolName"] == "search" and tool["createdAt"] == "2026-12-01T10:00:00.250Z"
     assert tool["latencyMs"] == 750 and tool["sessionId"] == "th-1" and tool["metadata"] == {"thread_id": "th-1", "step": "search", "source": "langsmith-import"}
+    unnamed = import_cmd.map_langfuse_row({"id": "o3", "name": None, "type": None, "startTime": "2026-12-01 10:00:00"})
+    assert "traceName" not in unnamed and unnamed["createdAt"] == "2026-12-01T10:00:00.000Z" and unnamed["metadata"] == {"source": "langfuse-import"}
     assert import_cmd.map_langsmith_row({"run_type": "llm"}) is None and len(import_cmd.parse_gateway_export('{"runs": [{"id": "a"}, {"id": "b"}]}')) == 2
 
 

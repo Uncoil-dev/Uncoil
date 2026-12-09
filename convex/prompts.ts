@@ -211,10 +211,11 @@ export const listTraceLinks = query({
 });
 
 export const resolveByApiKey = query({
-  args: { apiKeyHash: v.string(), name: v.string(), environment: v.string() },
+  // `now` (rounded to the minute by the caller) keeps a cached result from outliving the key's expiry.
+  args: { apiKeyHash: v.string(), name: v.string(), environment: v.string(), now: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", args.apiKeyHash)).first();
-    if (!project || project.apiKeyStatus === "revoked" || apiKeyExpired(project, Date.now())) return null;
+    if (!project || project.apiKeyStatus === "revoked" || apiKeyExpired(project, args.now ?? Date.now())) return null;
     const prompt = await ctx.db.query("prompts").withIndex("by_projectId_and_name", (q) => q.eq("projectId", project._id).eq("name", args.name.trim())).first();
     if (!prompt) return null;
     const versions = await ctx.db.query("promptVersions").withIndex("by_promptId", (q) => q.eq("promptId", prompt._id)).order("desc").collect();

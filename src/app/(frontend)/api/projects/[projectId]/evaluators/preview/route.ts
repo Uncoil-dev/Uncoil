@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { checkCodeRule } from "@/lib/evaluator-rules";
 import { estimateWeekly, pickPreviewRuns, PREVIEW_DAYS, type PreviewRun } from "@/lib/evaluator-preview";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
@@ -24,7 +23,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const criteria = typeof body.criteria === "string" ? body.criteria.trim() : "";
   const judge = body.type === "llm_judge";
   if (!criteria || (!judge && body.type !== "code")) return NextResponse.json({ error: "Send the evaluator type and its rule or rubric." }, { status: 422 });
-  const problem = judge ? checkTrigger(body.trigger) : checkCodeRule(criteria) ?? checkTrigger(body.trigger);
+  const problem = checkTrigger(body.trigger);
   if (problem) return NextResponse.json({ error: problem }, { status: 422 });
   const now = Date.now();
   const week = { fromMs: now - PREVIEW_DAYS * 86_400_000, toMs: now };

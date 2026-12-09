@@ -603,12 +603,28 @@ export default defineSchema({
     type: v.union(v.literal("code"), v.literal("llm_judge")),
     criteria: v.string(),
     active: v.boolean(),
+    // Set when someone switches the evaluator off; cleared when it is switched back on.
+    deactivatedAt: v.optional(v.number()),
     createdBy: v.string(),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_name", ["projectId", "name"]),
+
+  // "Your setup broke" notices: one row per problem. Closed automatically when the problem goes away.
+  setupNotices: defineTable({
+    projectId: v.id("projects"),
+    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data")),
+    // Which thing is broken (automation or evaluator id); empty for the project-wide "no data" notice.
+    subject: v.string(),
+    message: v.string(),
+    createdAt: v.number(),
+    emailedAt: v.optional(v.number()),
+    resolvedAt: v.optional(v.number()),
+  })
+    .index("by_projectId", ["projectId"])
+    .index("by_projectId_kind_subject", ["projectId", "kind", "subject"]),
 
   experiments: defineTable({
     projectId: v.id("projects"),

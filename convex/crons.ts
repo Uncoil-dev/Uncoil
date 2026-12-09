@@ -18,6 +18,9 @@ crons.interval("usage notices", { hours: 6 }, internal.usageNotices.checkAll, {}
 // One setup reminder to owners whose project got no trace in its first day. Daily, 10:00 UTC.
 crons.daily("setup nudges", { hourUTC: 10, minuteUTC: 0 }, internal.setupNudge.sendAll, {});
 
+// Opens and closes "your setup broke" notices, and emails the project's alert addresses once per new one.
+crons.interval("check setup health", { hours: 1 }, internal.setupHealth.checkAll, {});
+
 // Removes finished or expired terminal sign-in requests.
 crons.interval("clean device logins", { minutes: 10 }, internal.deviceLogins.cleanup, {});
 

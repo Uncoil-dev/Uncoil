@@ -7,7 +7,8 @@ import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import { authClient, preloadBotCheck } from "@/lib/auth-client";
 import { parseEntryIntent, safeRelativePath } from "@/lib/navigation-context";
 
-export function BetterAuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
+/** `titled={false}` leaves the heading to the page around the form. */
+export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sign-up"; titled?: boolean }) {
   const searchParams = useSearchParams();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -78,10 +79,14 @@ export function BetterAuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
 
   return (
     <div>
-      <h2 className="font-pixel text-4xl leading-none tracking-[-0.06em]">{mode === "sign-up" ? "Start debugging agents." : "Welcome back."}</h2>
-      <p className="mt-3 text-sm leading-6 text-black/65">{mode === "sign-up" ? "Free to start. Your first trace takes about five minutes." : "Your traces are right where you left them."}</p>
+      {titled ? (
+        <>
+          <h2 className="font-pixel text-4xl leading-none tracking-[-0.06em]">{mode === "sign-up" ? "Start debugging agents." : "Welcome back."}</h2>
+          <p className="mt-3 text-sm leading-6 text-black/65">{mode === "sign-up" ? "Free to start. Your first trace takes about five minutes." : "Your traces are right where you left them."}</p>
+        </>
+      ) : null}
 
-      <div className="mt-7 grid gap-2 sm:grid-cols-2">
+      <div className={`${titled ? "mt-7" : ""} grid gap-2 sm:grid-cols-2`}>
         <SocialButton label="GitHub" disabled={pending} onClick={() => void continueWith("github")} icon={<GitHubMark />} />
         <SocialButton label="Google" disabled={pending} onClick={() => void continueWith("google")} icon={<GoogleMark />} />
       </div>

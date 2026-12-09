@@ -112,7 +112,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 `/dashboard/[projectId]/quickstart` — Quickstart guide
 
 ### Auth / Onboarding
-`/sign-in`, `/sign-up` — Auth pages: the shared Better Auth form in a ruled box on the paper ground (`AuthSceneShell`, `src/components/auth/auth-scene-shell.tsx`), beside a dark panel with a real product screen (copy and pictures in `auth-panels.ts`). The other auth pages keep `AuthShell`.
+`/sign-in`, `/sign-up` — Auth pages in one frame (`AuthFrame`, `src/components/auth/auth-frame.tsx`): pixel headline and the shared Better Auth form in a ruled box on the paper ground, beside a full-height dark side that dissolves into the paper, with a real product screen (sign-in copy in `auth-panels.ts`, sign-up in `sign-up-shell.tsx`). The other auth pages keep `AuthShell`.
 `/onboarding`, `/onboarding/project`, `/onboarding/api-key`, `/onboarding/install`, `/onboarding/waiting`, `/onboarding/success`
 
 ## Public product pages

@@ -906,11 +906,12 @@ function pathRunsSql(where: string, having = "") {
 export async function traceAgentPaths(projectId: string, filters: TraceListFilters) {
   const { where, having } = traceListClauses(projectId, filters);
   const rows = await tinybirdRows<Omit<AgentPath, "share" | "successRate" | "totalCostUsd"> & { pathCostUsd: number; succeeded: number; totalPaths: number; totalRuns: number }>(`
-    SELECT pathId AS id, agent, path AS steps, any(truncated) AS truncated, count() AS runs, countIf(NOT ${FAILED_RUN}) AS succeeded,
+    SELECT pathId AS id, agent, path AS steps, max(truncated) AS truncated, count() AS runs, countIf(NOT ${FAILED_RUN}) AS succeeded,
       quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.95)(durationMs) AS p95DurationMs,
       avg(totalCostUsd) AS avgCostUsd, sum(totalCostUsd) AS pathCostUsd, argMax(runId, startedAt) AS sampleRunId,
       count() OVER () AS totalPaths, sum(count()) OVER () AS totalRuns
     FROM (${pathRunsSql(where, having)})
+    WHERE notEmpty(path)
     GROUP BY id, agent, steps
     ORDER BY runs DESC, id
     LIMIT ${PATH_LIMIT}`);

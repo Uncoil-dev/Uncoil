@@ -47,6 +47,8 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
+  const [expiry, setExpiry] = useState("7");
+  const [hideContent, setHideContent] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
   const publicUrl = link ? `${window.location.origin}/share/${link.token}` : "";
@@ -81,7 +83,7 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
     setBusy(true);
     setError("");
     try {
-      const made = await create(args);
+      const made = await create({ ...args, ...(expiry ? { expiresInDays: Number(expiry) } : {}), ...(hideContent ? { hideContent: true } : {}) });
       await copy(`${window.location.origin}/share/${made.token}`);
     } catch (err) { fail(err); }
     setBusy(false);
@@ -113,10 +115,29 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
                 <a href={publicUrl} target="_blank" rel="noreferrer" className={s.button}><ExternalLink className="size-3" />Preview</a>
                 <button type="button" disabled={busy} onClick={() => void turnOff()} className={s.button}><Link2Off className="size-3" />Turn off</button>
               </div>
-              <p className={`text-[11px] ${s.body}`}>Turning it off ends access at once. Sharing again makes a new link.</p>
+              <p className={`text-[11px] ${s.body}`}>
+                {link.expiresAt ? `Expires ${new Date(link.expiresAt).toLocaleDateString()}. ` : "Never expires. "}
+                {link.hideContent ? "Inputs and outputs are hidden. " : ""}
+                Turning it off ends access at once. Sharing again makes a new link.
+              </p>
             </div>
           ) : (
+            <div className="space-y-3">
+              <label className={`grid gap-1 font-mono text-[10px] uppercase tracking-widest ${s.label}`}>
+                Link expires
+                <select value={expiry} onChange={(event) => setExpiry(event.target.value)} className={`h-9 border px-2 text-[12px] normal-case tracking-normal ${s.input}`}>
+                  <option value="1">After 1 day</option>
+                  <option value="7">After 7 days</option>
+                  <option value="30">After 30 days</option>
+                  <option value="">Never</option>
+                </select>
+              </label>
+              <label className={`flex items-center gap-2 text-[12px] ${s.body}`}>
+                <input type="checkbox" checked={hideContent} onChange={(event) => setHideContent(event.target.checked)} />
+                Hide inputs and outputs (show steps, timing and cost only)
+              </label>
             <button type="button" disabled={busy} onClick={() => void createAndCopy()} className={`h-9 w-full font-mono text-[11px] uppercase disabled:opacity-50 ${s.primary}`}>{busy ? "Creating…" : copied ? "Link copied" : "Create link and copy"}</button>
+            </div>
           )}
           <div className={`border-t pt-3 ${s.rule}`}>
             <p className={`font-mono text-[10px] uppercase tracking-widest ${s.label}`}>Team only</p>

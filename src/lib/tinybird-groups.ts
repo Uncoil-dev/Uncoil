@@ -17,6 +17,8 @@ export type GroupRow = {
   inputTokens: number; outputTokens: number; firstSeenAt: string; lastSeenAt: string; spanSeconds: number;
   /** How many of the opposite kind (users in a session, sessions of a user) and the first one seen. */
   others: number; other: string; environment: string; topModel: string;
+  /** Rule-based labels such as "Possible frustration" (sessions only). */
+  labels: string[];
 };
 
 export type GroupStats = { groups: number; runs: number; failedRuns: number; groupsWithErrors: number; totalCostUsd: number; tokens: number };
@@ -70,7 +72,7 @@ function cleanRow(row: Record<string, unknown>): GroupRow {
     id: String(row.id ?? ""), runs: num(row.runs), spanCount: num(row.spanCount), failedRuns: num(row.failedRuns),
     totalCostUsd: num(row.totalCostUsd), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens),
     firstSeenAt: String(row.firstSeenAt ?? ""), lastSeenAt: String(row.lastSeenAt ?? ""), spanSeconds: num(row.spanSeconds),
-    others: num(row.others), other: String(row.other ?? ""), environment: String(row.firstEnvironment ?? ""), topModel: String(row.topModel ?? ""),
+    others: num(row.others), other: String(row.other ?? ""), environment: String(row.firstEnvironment ?? ""), topModel: String(row.topModel ?? ""), labels: [],
   };
 }
 

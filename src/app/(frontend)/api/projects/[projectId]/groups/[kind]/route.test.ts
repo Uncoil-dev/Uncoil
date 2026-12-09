@@ -7,6 +7,8 @@ vi.mock("@/lib/tinybird-groups", () => ({
   listGroups: async () => ({ groups: [] }),
 }));
 
+vi.mock("@/lib/session-labels", () => ({ withSessionLabels: async (_p: string, _f: unknown, page: unknown) => page }));
+
 const { GET } = await import("./route");
 
 const groups = (kind: string) =>

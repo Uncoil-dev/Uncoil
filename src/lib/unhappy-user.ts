@@ -11,7 +11,7 @@ export type UnhappyResult = {
 
 // wrong: the user says the answer was incorrect or did not work. Questions ("is it wrong to...") are skipped.
 const WRONG =
-  /\b(that'?s|that is|this is|it'?s|it is|you'?re|you are)\s+(not\s+(right|correct)|wrong|incorrect)\b|\bnot what i (asked|meant|wanted)\b|\b(doesn'?t|does not|didn'?t|did not|won'?t|still not)\s+work|\bstill (broken|wrong|not working)\b/;
+  /\b(that'?s|that is|this is|it'?s|it is|you'?re|you are)\s+(not\s+(right|correct)|wrong|incorrect)\b|\bnot what i (asked|meant|wanted)\b|\b((?:does|did|wo)(?:n'?t|\s+not)|still not)\s+work|\bstill (broken|wrong|not working)\b/;
 const QUESTION_START = /^(is|are|was|why|what|when|how|does|do|can|could|would|should)\b/;
 
 // human: the user asks for a person instead of the assistant.

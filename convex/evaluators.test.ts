@@ -141,9 +141,10 @@ test("test-set runs and test grades share the Free project's daily AI checks, an
     await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),
   ]);
   const owner = t.withIdentity({ subject: "owner", orgId: "org" });
-  expect(await owner.mutation(api.evaluators.useAiChecks, { projectId: freeId, count: FREE_AI_CHECKS_PER_DAY - 1 })).toBe(FREE_AI_CHECKS_PER_DAY - 1);
-  expect(await owner.mutation(api.evaluators.useAiChecks, { projectId: freeId, count: 5 })).toBe(1);
-  expect(await owner.mutation(api.evaluators.useAiChecks, { projectId: freeId, count: 1 })).toBe(0);
-  expect(await owner.mutation(api.evaluators.useAiChecks, { projectId: proId, count: 500 })).toBe(500);
-  await expect(t.withIdentity({ subject: "outsider", orgId: "elsewhere" }).mutation(api.evaluators.useAiChecks, { projectId: freeId, count: 1 })).rejects.toThrow();
+  const results: boolean[] = [];
+  for (let i = 0; i <= FREE_AI_CHECKS_PER_DAY; i += 1) results.push(await owner.mutation(api.evaluators.useAiCheck, { projectId: freeId }));
+  expect(results.filter(Boolean)).toHaveLength(FREE_AI_CHECKS_PER_DAY);
+  expect(results.at(-1)).toBe(false);
+  for (let i = 0; i <= FREE_AI_CHECKS_PER_DAY; i += 1) expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: proId })).toBe(true);
+  await expect(t.withIdentity({ subject: "outsider", orgId: "elsewhere" }).mutation(api.evaluators.useAiCheck, { projectId: freeId })).rejects.toThrow();
 });

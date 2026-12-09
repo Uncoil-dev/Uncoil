@@ -31,7 +31,7 @@ describe("POST /api/evaluators/run", () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     const openAi = vi.fn();
     vi.stubGlobal("fetch", openAi);
-    const mutation = vi.fn(async () => 0);
+    const mutation = vi.fn(async () => false);
     getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ type: "llm_judge", name: "Polite", criteria: "Answer is polite" })), mutation });
     const response = await post(valid);
     vi.unstubAllGlobals();

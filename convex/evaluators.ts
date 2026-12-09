@@ -212,11 +212,11 @@ export const takeAiCheck = internalMutation({
   handler: async (ctx, args) => (await takeAiChecks(ctx, args.projectId, 1)) === 1,
 });
 
-/** Used by test-set runs and test grades that run on Uncoil's model key. */
-export const useAiChecks = mutation({
-  args: { projectId: v.id("projects"), count: v.number() },
+/** Used by test-set runs and test grades that run on Uncoil's model key: true when the project may make one more AI call today. */
+export const useAiCheck = mutation({
+  args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
     await requireProject(ctx, args.projectId);
-    return takeAiChecks(ctx, args.projectId, Math.max(0, Math.floor(args.count)));
+    return (await takeAiChecks(ctx, args.projectId, 1)) === 1;
   },
 });

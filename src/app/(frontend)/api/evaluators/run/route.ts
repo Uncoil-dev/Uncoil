@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
     const own = await getProjectLlm(convex, body.projectId);
     const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
     if (!key) return Response.json({ error: "Add a model connection in Project settings, or ask the owner to set OPENAI_API_KEY, to use AI judges" }, { status: 503 });
-    if (!own && (await convex.mutation(api.evaluators.useAiChecks, { projectId: body.projectId as never, count: 1 })) === 0) {
+    if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) {
       return Response.json({ error: AI_CHECK_LIMIT_MESSAGE }, { status: 429 });
     }
     const model = own?.model ?? "gpt-4o-mini";

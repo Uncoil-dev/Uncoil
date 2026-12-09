@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
   try {
     await traceOperation("Offline evaluation", async () => { for (const item of setup.items) {
       // Each candidate answer and each AI judge grade is one call on Uncoil's model key, counted against a Free project's daily AI checks.
-      if ((await convex.mutation(api.evaluators.useAiChecks, { projectId: body.projectId as never, count: 1 })) === 0) throw new Error(AI_CHECK_LIMIT_MESSAGE);
+      if ((await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) throw new Error(AI_CHECK_LIMIT_MESSAGE);
       const model = setup.job.model || "gpt-4o-mini";
       const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: "openai", model, operation: "Offline evaluation", usage: openAiUsage }, () => fetch("https://api.openai.com/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` }, body: JSON.stringify({ model, temperature: 0, messages: [{ role: "system", content: setup.job.prompt }, { role: "user", content: item.input }] }) }));
       if (!response.ok) throw new Error(data.error?.message || "Model request failed");
@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
           let explanation: string;
           if (evaluator.evaluator.type === "code") { const result = codeEvaluate(evaluator.version.config.rule || evaluator.evaluator.criteria, output, item.expectedOutput); value = result.value; status = result.status; explanation = result.explanation; }
           else {
-            if ((await convex.mutation(api.evaluators.useAiChecks, { projectId: body.projectId as never, count: 1 })) === 0) throw new Error(AI_CHECK_LIMIT_MESSAGE);
+            if ((await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) throw new Error(AI_CHECK_LIMIT_MESSAGE);
             const judgeModel = evaluator.version.config.model || "gpt-4o-mini";
             const { response: judge, data: judged } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: "openai", model: judgeModel, operation: "Offline evaluation", usage: openAiUsage }, () => fetch("https://api.openai.com/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` }, body: JSON.stringify({ model: judgeModel, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: evaluator.version.config.prompt || evaluator.evaluator.criteria }, { role: "user", content: JSON.stringify({ input: item.input, output, expectedOutput: item.expectedOutput }) }] }) }));
             if (!judge.ok) throw new Error(judged.error?.message || "Judge request failed");
@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
           }
           await convex.mutation(api.evaluationEngine.recordOfflineResult, { projectId: body.projectId as never, jobId: body.jobId as never, evaluatorId: evaluator.evaluator._id, evaluatorVersion: evaluator.version.version, datasetItemId: item._id, value, dataType: evaluator.version.config.scoreType, status, explanation, latencyMs: Date.now() - startedAt });
           if (status === "failed") failed += 1;
-        } catch (error) { failed += 1; await convex.mutation(api.evaluationEngine.recordOfflineResult, { projectId: body.projectId as never, jobId: body.jobId as never, evaluatorId: evaluator.evaluator._id, evaluatorVersion: evaluator.version.version, datasetItemId: item._id, value: false, dataType: "boolean", status: "error", error: error instanceof Error ? error.message : "Evaluator failed" }); }
+        } catch (error) { if (error instanceof Error && error.message === AI_CHECK_LIMIT_MESSAGE) throw error; failed += 1; await convex.mutation(api.evaluationEngine.recordOfflineResult, { projectId: body.projectId as never, jobId: body.jobId as never, evaluatorId: evaluator.evaluator._id, evaluatorVersion: evaluator.version.version, datasetItemId: item._id, value: false, dataType: "boolean", status: "error", error: error instanceof Error ? error.message : "Evaluator failed" }); }
       }
     } }, { items: setup.items.length });
     await convex.mutation(api.evaluationEngine.setJobStatus, { projectId: body.projectId as never, jobId: body.jobId as never, status: failed ? "partial" : "completed" });

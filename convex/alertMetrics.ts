@@ -32,6 +32,20 @@ export function metricAt(runs: Run[], metric: AlertMetric, windowMinutes: number
   return Math.round(percentile95(seconds) * 10) / 10;
 }
 
+/** How many runs started inside the window. Used by the "at least N runs" floor so quiet periods don't trip rate-style alerts. */
+export function runCountAt(runs: Run[], windowMinutes: number, at: number, environment?: string) {
+  const from = at - windowMinutes * MINUTE;
+  return runs.filter((run) => {
+    const t = Date.parse(run.startedAt);
+    return (!environment || run.environment === environment) && Number.isFinite(t) && t > from && t <= at;
+  }).length;
+}
+
+/** True when the rule has no floor or the window saw at least `minRuns` runs. */
+export function meetsRunFloor(runs: Run[], minRuns: number | undefined, windowMinutes: number, at: number, environment?: string) {
+  return !minRuns || runCountAt(runs, windowMinutes, at, environment) >= minRuns;
+}
+
 const num = (value: number) => (Number.isFinite(value) ? value : 0);
 
 /** Up to three runs in the window that explain a cost, failure or step-count alert, worst first. Other metrics have no single run to blame. */

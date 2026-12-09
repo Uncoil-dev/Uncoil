@@ -214,6 +214,14 @@ export function listPriced(metadata: string | object | null | undefined): boolea
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "list";
 }
 
+/** True when the step used tokens but no price is known for its model, so its cost is unknown rather than zero. */
+export function unpriced(metadata: string | object | null | undefined): boolean {
+  const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
+  return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "none";
+}
+
+export const NO_PRICE_NOTE = "No price for this model yet. Save one under Settings, Model Definitions.";
+
 export const LIST_PRICE_NOTE = "Worked out from public list prices. Save your own price under Settings, Model Definitions.";
 
 /** Error codes the SDKs keep when content capture is off: an HTTP status or a Node-style code such as ECONNRESET. */

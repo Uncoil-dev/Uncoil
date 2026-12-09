@@ -33,7 +33,12 @@ export function extraCell(id: string, row: RowLike, update: (patch: Record<strin
     case "toolCalls": return count(row.toolCalls);
     case "retries": return count(row.retries);
     case "timeouts": return count(row.timeouts);
-    case "slowestStepMs": return time(row.slowestStepMs);
+    case "slowestStepMs": return row.slowestStepMs && row.slowestStepMs > 0
+      ? <span className="flex min-w-0 items-baseline gap-2" title={row.slowestStepName ? `${row.slowestStepName}: ${formatDuration(row.slowestStepMs)}` : undefined}>
+        {row.slowestStepName ? <span className="truncate text-[#C9CED6]">{row.slowestStepName}</span> : null}
+        <span className="shrink-0 font-mono text-xs text-[#8D96A5]">{formatDuration(row.slowestStepMs)}</span>
+      </span>
+      : dash;
     case "avgStepMs": return time(row.avgStepMs);
     case "ttftMs": return time(row.ttftMs);
     case "firstErrorType": return row.firstErrorType ? <span className="text-[#FF8A8A]">{row.firstErrorType}</span> : dash;

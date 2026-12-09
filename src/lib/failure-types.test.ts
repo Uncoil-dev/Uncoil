@@ -73,6 +73,10 @@ describe("classifyRun, types decided from the answer and the error text", () => 
     expect(result).toMatchObject({ type: "bad_tool_input", stepId: "a" });
   });
 
+  it("keeps a business validation error from a tool as a Tool error", () => {
+    expect(classifyRun([tool("a", "charge_card", { errorType: "PaymentError", errorMessage: "payment validation failed: card declined" })], { status: "failed" })?.type).toBe("tool_error");
+  });
+
   it("calls a parse error after the model answered Bad output format", () => {
     const result = classifyRun([llm("a", { output: "Sure! {name: x" }), span("b", { spanType: "span", errorType: "JSONDecodeError" })], { status: "failed" });
     expect(result).toMatchObject({ type: "bad_output_format", stepId: "b" });
@@ -99,5 +103,6 @@ describe("classifyRun, types decided from the answer and the error text", () => 
 
   it("flags an answer that leaks a social security number", () => {
     expect(classifyRun([llm("a", { output: "Your SSN on file is 123-45-6789." })], { status: "completed" })?.type).toBe("unsafe_answer");
+    expect(classifyRun([llm("a", { output: "Part 123-45-6789 is back in stock." })], { status: "completed" })).toBeNull();
   });
 });

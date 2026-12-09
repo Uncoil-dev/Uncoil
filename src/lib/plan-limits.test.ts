@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { plans } from "./pricing-plans.ts";
-import { memberLimit, memberLimitMessage, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE } from "./plan-limits.ts";
+import { memberLimit, memberLimitMessage, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE, usageSentence } from "./plan-limits.ts";
 
 test("free stops at its limit, Pro and Team at their limit plus 10%", () => {
   assert.equal(enforcedSpanLimit("free"), 50_000);
@@ -137,4 +137,16 @@ test("member limits follow the best plan in the workspace and count open invitat
   assert.equal(memberLimitMessage(3, 2), null);
   assert.equal(memberLimitMessage(3, 3), "Your plan allows 3 members. Upgrade to invite more people.");
   assert.equal(memberLimitMessage(null, 500), null);
+});
+
+test("usageSentence states used of included, the reset date and what happens at the cap", () => {
+  const now = new Date(Date.UTC(2026, 11, 9));
+  assert.equal(
+    usageSentence(12_400, "free", now),
+    "12,400 of 50,000 spans used this month. Resets Jan 1. Free never charges you: new data pauses at the limit.",
+  );
+  const pro = usageSentence(1, "pro", now);
+  assert.match(pro, /^1 of 200,000 spans used this month\. Resets Jan 1\./);
+  assert.match(pro, /pauses at 220,000/);
+  assert.equal(usageSentence(5, "enterprise", now), "5 spans used this month. Enterprise has no monthly span cap.");
 });

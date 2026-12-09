@@ -42,6 +42,18 @@ export function usageLevel(spans: number, tier: string | undefined): UsageLevel 
   return spans / included >= 0.8 ? "warn" : "ok";
 }
 
+/** One plain line for the top of the usage meter: spans used of the included amount, the reset date and what happens at the cap. */
+export function usageSentence(spans: number, tier: string | undefined, now: Date): string {
+  const used = spans.toLocaleString("en-US");
+  if (tier === "enterprise") return `${used} spans used this month. Enterprise has no monthly span cap.`;
+  const plan = planById((tier ?? "free") as PlanId);
+  const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  const head = `${used} of ${plan.spanLimit.toLocaleString("en-US")} spans used this month. Resets ${reset}.`;
+  const hard = enforcedSpanLimit(tier) ?? plan.spanLimit;
+  if (hard > plan.spanLimit) return `${head} ${plan.name} never charges extra for spans: new data pauses at ${hard.toLocaleString("en-US")}.`;
+  return `${head} ${plan.name} never charges you: new data pauses at the limit.`;
+}
+
 /** Calendar month in UTC, e.g. "2026-10". Matches the usage meter, which also counts by UTC month. */
 export function monthKey(now: Date) {
   return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;

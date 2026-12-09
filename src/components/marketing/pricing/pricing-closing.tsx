@@ -100,8 +100,8 @@ export function PricingClosing({ founding, interval = "monthly" }: { founding: b
         </div>
 
         <div className="mt-12 flex flex-col items-start gap-4 sm:flex-row sm:flex-wrap sm:items-center md:mt-14">
-          <Link href={go.href} className={primary("ink")} aria-live="polite">
-            {go.label} <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+          <Link href={go.href} className={primary("ink")}>
+            <span aria-live="polite">{go.label}</span> <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
           </Link>
           <Link href="/demo/project" className={secondary("ink")}>Open the live demo</Link>
         </div>

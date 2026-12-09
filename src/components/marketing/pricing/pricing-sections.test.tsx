@@ -69,7 +69,7 @@ describe("pricing page", () => {
 
   it("ends on a plan pick whose button starts free, with the builder's ways to reach him", () => {
     const close = renderToStaticMarkup(createElement(PricingClosing, { founding: false }));
-    expect(close).toMatch(/href="[^"]*\/sign-up"[^>]*>Start free, no card/);
+    expect(close).toMatch(/href="[^"]*\/sign-up"[^>]*><span[^>]*>Start free, no card/);
     expect(close).toContain("hello@uncoil.dev");
     expect(close).toMatch(/<a[^>]+href="\/startups"[^>]*>Startups, students and open source<\/a>/);
   });

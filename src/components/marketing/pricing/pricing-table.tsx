@@ -20,13 +20,13 @@ function Cell({ v }: { v: string }) {
         <path d="M0 3h1v1h1v1h1v-1h1v-1h1v-1h1v-1h1v1h-1v1h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1z" fill="#090909" />
       </svg>
     );
-  if (v === "—") return <span className="text-black/30" aria-label="Not included">—</span>;
+  if (v === "—") return <span className="text-black/30" role="img" aria-label="Not included">—</span>;
   return <span>{v}</span>;
 }
 
 function Head() {
   return (
-    <div className={`${COLS} sticky top-16 z-10 border-b-2 border-[#090909] bg-[#eceae3]`} role="row">
+    <div className={`${COLS} z-10 border-b-2 md:sticky md:top-16 border-[#090909] bg-[#eceae3]`} role="row">
       <span className={`flex items-end p-4 text-black/55 ${LABEL}`} role="columnheader">Plan</span>
       {plans.map((p) => (
         <span key={p.id} className={`flex items-center gap-3 border-l-2 border-[#090909] p-4 ${pro(p.id, true)}`} role="columnheader">

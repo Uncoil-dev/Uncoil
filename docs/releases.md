@@ -11,6 +11,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ### Plans
 - Plan allowances are updated: Pro includes 200,000 spans a month and up to 3 members, and Team includes 1,000,000 spans a month and up to 10 members. Prices, history and the Free plan stay the same.
 - Turning the remote kill switch on (from outside your code) is part of Pro and Team. On Free the request is refused with an upgrade link; checking and clearing a halt, and the SDK's cost caps and loop stops, work on every plan.
+- Free projects get 50 AI checks a day on Uncoil's model key: AI judge grades on new steps, each answer and AI grade in a test-set run, and AI test grades. After 50 in a UTC day, or when the month's shared budget for free checks runs out, AI judges skip new steps, test-set runs stop with a message and test grades are refused until midnight UTC. Code checks keep running. A project with its own model connection (Project settings) runs every AI check, test-set answer and test grade on its own key with no daily limit, and Uncoil records no cost for those grades. Pro and Team have no daily limit beyond each evaluator's own cap.
 
 ### Features
 - Ask AI on a run now checks the agent's own rules against what it did and flags each one it broke, flags answers that no tool result or earlier step supports, quotes the exact text from the step as evidence, and says where the fix belongs: the prompt, a tool, the code, the model or the settings.

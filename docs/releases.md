@@ -13,6 +13,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - Turning the remote kill switch on (from outside your code) is part of Pro and Team. On Free the request is refused with an upgrade link; checking and clearing a halt, and the SDK's cost caps and loop stops, work on every plan.
 
 ### Features
+- The Tracing page has Failed, Slow and Costly quick filters above the list. Failed shows runs with errors, Slow shows runs as slow as the slowest 5% on the page, and Costly shows runs that cost 3× the typical run or more. Click a chip again to clear it.
 - Cost, failed-run and steps-per-run alerts now name up to three runs behind the spike, each with its cost, status and a link to its trace. Slack shows them under the message, and webhooks get them in a new `runs` field.
 - `GET /api/v1/users/costs` returns cost, runs and failed runs per end user for a date range (last calendar month by default, up to 92 days), as JSON or as a CSV file with `format=csv`, so you can bill your own users.
 - The region picker drops the world map for a server cabinet standing in a server room, a cream wall of racks over a dark floor: Europe is the live unit you connect to, and United States, Asia (Japan) and HIPAA are reserved bays marked coming soon. The connecting screen shows the same cabinet while it hands you over.

@@ -26,7 +26,7 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, type ErrorGroups } from
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
-import { compactNumber, costOutlier, downloadFile, emptyTracesState, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, traceRowLabel } from "./format";
+import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyTracesState, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, traceRowLabel } from "./format";
 import { EmptyNotice } from "../empty/empty-notice";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
 
@@ -377,6 +377,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     return { max: costs.length ? costs[costs.length - 1] : 0, median: costs.length ? costs[Math.floor(costs.length / 2)] : 0 };
   }, [rows]);
 
+  const quick = useMemo(() => quickFilterThresholds(stats?.p95DurationMs ?? 0, rows.map((row) => Number(row.totalCostUsd) || 0)), [stats, rows]);
   const costsByAgent = useMemo(() => {
     const map = new Map<string, number[]>();
     for (const row of rows) map.set(row.traceName, [...(map.get(row.traceName) ?? []), Number(row.totalCostUsd) || 0]);
@@ -448,6 +449,17 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               })}
             </div>
             {!filtersOpen ? <button type="button" onClick={() => setFiltersOpen(true)} className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Show filters</button> : null}
+            <div role="group" aria-label="Quick filters" className="flex gap-1.5 text-xs">
+              {([
+                { label: "Failed", active: query.status === "error", patch: { status: "error" }, off: { status: "" }, ready: true },
+                { label: "Slow", active: Boolean(quick.slow) && query.minLatencyMs === quick.slow, patch: { minLatencyMs: quick.slow ?? "" }, off: { minLatencyMs: "" }, ready: Boolean(quick.slow), hint: "Runs as slow as the slowest 5%" },
+                { label: "Costly", active: Boolean(quick.costly) && query.minCostUsd === quick.costly, patch: { minCostUsd: quick.costly ?? "" }, off: { minCostUsd: "" }, ready: Boolean(quick.costly), hint: "Runs that cost 3× the typical run or more" },
+              ] as { label: string; active: boolean; patch: TraceQuery; off: TraceQuery; ready: boolean; hint?: string }[]).map((chip) => (
+                <button key={chip.label} type="button" aria-pressed={chip.active} disabled={!chip.ready && !chip.active} title={chip.hint}
+                  onClick={() => update(chip.active ? chip.off : chip.patch)}
+                  className={`h-7 rounded-md border px-2.5 disabled:opacity-40 ${chip.active ? "border-[#F4D44D] bg-[#232A34] text-white" : "border-[#262C35] text-[#C9CED6] hover:border-[#4A5260]"}`}>{chip.label}</button>
+              ))}
+            </div>
             {activeFilters.map((filter) => (
               <button key={filter.key} type="button" onClick={() => update({ [filter.key]: "" })} className="flex h-7 items-center gap-2 rounded-md bg-[#1A1F27] px-2.5 text-xs text-[#E6E9EE] hover:bg-[#232A34]" aria-label={`Remove filter ${filter.label}`}>
                 {filter.label}<span aria-hidden="true" className="text-[#8B93A1]">×</span>

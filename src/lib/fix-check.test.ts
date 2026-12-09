@@ -15,8 +15,15 @@ describe("fixStatus", () => {
     expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 100, failedAfter: 15 })).toBe("still_failing");
   });
 
-  it("does not wait for more runs when most runs since the fix already failed", () => {
+  it("does not wait for more runs when most runs since the fix already failed, but one failure is not enough", () => {
     expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 4, failedAfter: 3 })).toBe("still_failing");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 1, failedAfter: 1 })).toBe("too_early");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 100, failedAfter: 10 })).toBe("still_failing");
+  });
+
+  it("never calls it fixed when the failure was not seen before the fix", () => {
+    expect(fixStatus({ runsBefore: 100, failedBefore: 0, runsAfter: 100, failedAfter: 0 })).toBe("no_baseline");
+    expect(fixStatus({ runsBefore: 0, failedBefore: 0, runsAfter: 100, failedAfter: 2 })).toBe("still_failing");
   });
 });
 
@@ -42,6 +49,8 @@ describe.skipIf(!url)("checkFix against ClickHouse", () => {
     // Before the fix (fix is 10 hours ago): 4 runs, 2 time out on the search tool (with different ids in the message).
     steps.push({ run: "b1", hoursAgo: 15, error: "search timed out after 30s (req 8f3a91c2d4)" }, { run: "b2", hoursAgo: 14, error: "search timed out after 45s (req 1b2c3d4e5f)" });
     steps.push({ run: "b3", hoursAgo: 13 }, { run: "b4", hoursAgo: 12, error: "rate limited" });
+    // A run that starts before the fix and ends after it stays on the "before" side.
+    steps.push({ run: "b5", hoursAgo: 11 }, { run: "b5", hoursAgo: 9 });
     // After the fix, on release v2: 3 runs, 1 with the same timeout.
     steps.push({ run: "a1", hoursAgo: 5, release: "v2" }, { run: "a2", hoursAgo: 4, release: "v2", error: "search timed out after 12s (req 0a0b0c0d0e)" }, { run: "a3", hoursAgo: 3, release: "v2" });
     await insert(steps);
@@ -54,6 +63,6 @@ describe.skipIf(!url)("checkFix against ClickHouse", () => {
     expect(await releaseFirstSeen(P, "v9")).toBeNull();
 
     const check = await checkFix(P, group!, NOW - 10 * HOUR, NOW);
-    expect(check).toMatchObject({ runsBefore: 4, failedBefore: 2, runsAfter: 3, failedAfter: 1, lastFailedRunId: "a2", status: "still_failing" });
+    expect(check).toMatchObject({ runsBefore: 5, failedBefore: 2, runsAfter: 3, failedAfter: 1, lastFailedRunId: "a2", status: "too_early" });
   });
 });

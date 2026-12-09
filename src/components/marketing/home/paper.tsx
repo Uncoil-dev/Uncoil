@@ -82,6 +82,12 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // The error page's ways on: a stepped bracket, a notch and a ruler, like a detour sketched in.
+  detour: [
+    { kind: "bracket", top: "14%", left: "calc(100% - 76px)", w: 56, strong: true },
+    { kind: "notch", top: "58%", left: "-3%", w: 220, flip: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "54%", w: 220, strong: true },
+  ],
   // Free tools: a workbench shelf of frames, the once-versus-always sheet, the how-to bench and the letter.
   toolsShelf: [
     { kind: "frames", top: "6%", left: "88%", w: 200 },

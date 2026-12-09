@@ -3,7 +3,7 @@ import { getConvexClient } from "@/lib/convex";
 import { apiKeyProjectCache, cachedProjectForKey } from "@/lib/ingest-cache";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { apiKeyExpired, scopeAllows, type ApiKeyAction, type ApiKeyScope } from "../../convex/apiKeyAccess";
+import { apiKeyExpired, scopeAllows, type ApiKeyAction, type ApiKeyScope } from "../../convex/apiKeyAccess.ts";
 
 function cachedKeyProject(apiKeyHash: string) {
   return cachedProjectForKey(apiKeyProjectCache, apiKeyHash, () => getConvexClient().query(api.projects.getProjectByApiKey, { apiKeyHash }));

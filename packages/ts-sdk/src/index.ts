@@ -1183,3 +1183,4 @@ export { UncoilTracingProcessor } from "./integrations/openai-agents";
 export { UncoilClaudeAgent } from "./integrations/claude-agent";
 export { init, uninit } from "./integrations/auto";
 export { runDoctor, formatReport, maskKey, type DoctorReport, type DoctorCheck, type DoctorOptions } from "./doctor";
+export { Eval, exactMatch, includes, formatEval, type EvalCase, type EvalOptions, type EvalReport, type EvalCaseResult, type Scorer, type ScorerArgs } from "./eval";

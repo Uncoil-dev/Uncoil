@@ -4,6 +4,7 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { runCodeRule } from "@/lib/evaluator-rules";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
+import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 
 type Body = { projectId: string; evaluatorId: string; traceId: string; output: string; expectedOutput?: string };
 
@@ -34,6 +35,9 @@ export async function POST(request: NextRequest) {
     const own = await getProjectLlm(convex, body.projectId);
     const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
     if (!key) return Response.json({ error: "Add a model connection in Project settings, or ask the owner to set OPENAI_API_KEY, to use AI judges" }, { status: 503 });
+    if (!own && (await convex.mutation(api.evaluators.useAiChecks, { projectId: body.projectId as never, count: 1 })) === 0) {
+      return Response.json({ error: AI_CHECK_LIMIT_MESSAGE }, { status: 429 });
+    }
     const model = own?.model ?? "gpt-4o-mini";
     const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: "Evaluate the response against the criteria. Return only JSON: {\"score\": number between 0 and 1, \"reason\": string}." }, { role: "user", content: JSON.stringify({ criteria: evaluator.criteria, output: body.output, expectedOutput: body.expectedOutput }) }] }) }));
     if (!response.ok) return Response.json({ error: data.error?.message || "Judge request failed" }, { status: response.status });

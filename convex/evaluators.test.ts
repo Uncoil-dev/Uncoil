@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
-import { FREE_AI_CHECKS_PER_DAY } from "../src/lib/plan-limits";
+import { FREE_AI_CHECKS_PER_DAY, utcDay } from "../src/lib/plan-limits";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -82,10 +82,7 @@ async function onlineJudgeProject(planTier: "free" | "pro", gradedToday: number)
     const now = Date.now();
     const evaluatorId = await ctx.db.insert("evaluators", { projectId, name: "Polite", type: "llm_judge", criteria: "Answer is polite", active: true, createdBy: "owner", createdAt: now, updatedAt: now });
     await ctx.db.insert("evaluatorVersions", { projectId, evaluatorId, version: 1, config: { target: "span", scoreType: "numeric", sampleRate: 1, enabledOnline: true }, createdBy: "owner", createdAt: now });
-    const jobId = await ctx.db.insert("evaluationJobs", { projectId, mode: "online", status: "completed", itemCount: 0, completedCount: 0, failedCount: 0, createdBy: "system", createdAt: now });
-    for (let i = 0; i < gradedToday; i += 1) {
-      await ctx.db.insert("evaluationResults", { projectId, jobId, evaluatorId, evaluatorVersion: 1, traceId: `t${i}`, spanId: "s", value: 1, dataType: "numeric", status: "passed", createdAt: now });
-    }
+    if (gradedToday > 0) await ctx.db.insert("aiCheckUsage", { projectId, day: utcDay(now), used: gradedToday });
     return projectId;
   });
   return { t, projectId };
@@ -135,4 +132,18 @@ test("paid projects are not held to the Free daily AI check limit", async () => 
 test("sending the same step again does not call the AI judge a second time", async () => {
   const resent = await gradeSteps("free", 0, ["new-span", "new-span", "new-span"]);
   expect(resent.judgeCalls).toHaveLength(1);
+});
+
+test("test-set runs and test grades share the Free project's daily AI checks, and paid projects are not limited", async () => {
+  const t = convexTest(schema, modules);
+  const [freeId, proId] = await t.run(async (ctx) => [
+    await ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", clerkUserId: "owner" }),
+    await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const }),
+  ]);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  expect(await owner.mutation(api.evaluators.useAiChecks, { projectId: freeId, count: FREE_AI_CHECKS_PER_DAY - 1 })).toBe(FREE_AI_CHECKS_PER_DAY - 1);
+  expect(await owner.mutation(api.evaluators.useAiChecks, { projectId: freeId, count: 5 })).toBe(1);
+  expect(await owner.mutation(api.evaluators.useAiChecks, { projectId: freeId, count: 1 })).toBe(0);
+  expect(await owner.mutation(api.evaluators.useAiChecks, { projectId: proId, count: 500 })).toBe(500);
+  await expect(t.withIdentity({ subject: "outsider", orgId: "elsewhere" }).mutation(api.evaluators.useAiChecks, { projectId: freeId, count: 1 })).rejects.toThrow();
 });

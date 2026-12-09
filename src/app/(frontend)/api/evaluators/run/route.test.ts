@@ -26,4 +26,18 @@ describe("POST /api/evaluators/run", () => {
     expect(await response.json()).toEqual({ error: "output must be a non-empty string" });
     expect(getAuthedConvexClient).not.toHaveBeenCalled();
   });
+
+  it("refuses an AI test grade on Uncoil's model key once a Free project has used today's AI checks", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    const openAi = vi.fn();
+    vi.stubGlobal("fetch", openAi);
+    const mutation = vi.fn(async () => 0);
+    getAuthedConvexClient.mockResolvedValueOnce({ query: vi.fn(async () => ({ type: "llm_judge", name: "Polite", criteria: "Answer is polite" })), mutation });
+    const response = await post(valid);
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    expect(response.status).toBe(429);
+    expect((await response.json()).error).toContain("AI checks for today");
+    expect(openAi).not.toHaveBeenCalled();
+  });
 });

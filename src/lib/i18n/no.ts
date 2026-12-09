@@ -121,7 +121,7 @@ export const no: Copy = {
         ["Spans per dag", "2 000", "Ingen dagsgrense", "Ingen dagsgrense", "På Gratis kan én løkke som går løpsk ikke bruke opp hele måneden på én dag."],
         ["Ved månedsgrensen", "Nye data stopper til neste måned", "10 % buffer, så stopp", "10 % buffer, så stopp", "Du får aldri ekstra regning. Data som allerede er lagret blir liggende."],
         ["Forespørsler per minutt", "300", "6 000", "6 000", "Per prosjekt."],
-        ["AI-sjekker per dag", "100", "Ingen dagsgrense", "Ingen dagsgrense", "Vurderinger fra AI-dommere, per prosjekt. Kodesjekker telles ikke. Dagen starter ved midnatt UTC."],
+        ["AI-sjekker per dag", "100", "Ingen dagsgrense", "Ingen dagsgrense", "AI-vurderinger og svar i testsett på vår modellnøkkel, per prosjekt. Kodesjekker og din egen modelltilkobling telles ikke. Dagen starter ved midnatt UTC."],
         ["Span-størrelse", "256 KB, lengre tekst kortes ned", "1 MB per forespørsel", "1 MB per forespørsel", "Forkortede spans vises fortsatt, bare kortere."]
       ] },
       { title: "Folk og data", rows: [

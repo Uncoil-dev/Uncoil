@@ -1,9 +1,9 @@
 import { v } from "convex/values";
-import { internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { checkTrigger, judgeModel } from "./autoScoring";
-import { aiCheckDailyLimit } from "../src/lib/plan-limits";
+import { aiCheckDailyLimit, utcDay } from "../src/lib/plan-limits";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
 function orgId(identity: unknown) {
@@ -192,20 +192,31 @@ export const alreadyGraded = internalQuery({
   handler: async (ctx, args) => (await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first()) !== null,
 });
 
-/** AI checks the project may still run today on Uncoil's model key, or null when its plan has no daily limit. Counts every AI judge result since the UTC day began. */
-export const aiChecksLeftToday = internalQuery({
-  args: { projectId: v.id("projects"), since: v.number() },
+/** Takes up to `count` of today's AI checks for the project and returns how many it got. Plans without a daily limit always get all of them. */
+async function takeAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count: number) {
+  const project = await ctx.db.get(projectId);
+  const limit = aiCheckDailyLimit(project ? projectPlanTier(project, Date.now()) : undefined);
+  if (limit === null) return count;
+  const day = utcDay(Date.now());
+  const usage = await ctx.db.query("aiCheckUsage").withIndex("by_projectId_and_day", (q) => q.eq("projectId", projectId).eq("day", day)).unique();
+  const granted = Math.max(0, Math.min(count, limit - (usage?.used ?? 0)));
+  if (granted === 0) return 0;
+  if (usage) await ctx.db.patch(usage._id, { used: usage.used + granted });
+  else await ctx.db.insert("aiCheckUsage", { projectId, day, used: granted });
+  return granted;
+}
+
+/** Used by the online grader before each AI judge call. */
+export const takeAiCheck = internalMutation({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, args) => (await takeAiChecks(ctx, args.projectId, 1)) === 1,
+});
+
+/** Used by test-set runs and test grades that run on Uncoil's model key. */
+export const useAiChecks = mutation({
+  args: { projectId: v.id("projects"), count: v.number() },
   handler: async (ctx, args) => {
-    const project = await ctx.db.get(args.projectId);
-    const limit = aiCheckDailyLimit(project ? projectPlanTier(project, Date.now()) : undefined);
-    if (limit === null) return null;
-    const evaluators = await ctx.db.query("evaluators").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(100);
-    let used = 0;
-    for (const evaluator of evaluators) {
-      if (evaluator.type !== "llm_judge" || used >= limit) continue;
-      const today = await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", evaluator._id).gte("_creationTime", args.since)).take(limit - used);
-      used += today.length;
-    }
-    return Math.max(0, limit - used);
+    await requireProject(ctx, args.projectId);
+    return takeAiChecks(ctx, args.projectId, Math.max(0, Math.floor(args.count)));
   },
 });

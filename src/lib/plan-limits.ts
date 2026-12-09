@@ -139,7 +139,15 @@ export const ABUSE_STRIKE_WINDOW_SECONDS = 600;
 /** AI checks (AI judge grades run on Uncoil's own model key) a Free project gets per UTC day. Code checks are not counted. */
 export const FREE_AI_CHECKS_PER_DAY = 100;
 
+/** Shown when a Free project has used today's AI checks. */
+export const AI_CHECK_LIMIT_MESSAGE = `This project has used its ${FREE_AI_CHECKS_PER_DAY} AI checks for today on the Free plan. They reset at midnight UTC, or upgrade for no daily limit: ${UPGRADE_URL}`;
+
 /** Daily AI check limit for a plan, or null when the plan has none. */
 export function aiCheckDailyLimit(tier: string | undefined): number | null {
   return (tier ?? "free") === "free" ? FREE_AI_CHECKS_PER_DAY : null;
+}
+
+/** Calendar day in UTC, e.g. "2026-12-09"; the key the daily AI check count is kept under. */
+export function utcDay(now: number) {
+  return new Date(now).toISOString().slice(0, 10);
 }

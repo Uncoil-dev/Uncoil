@@ -188,10 +188,6 @@ http.route({
     // Most projects have no online evaluators; skip the job write (and the rest) for them.
     if (!bundle.some((item) => item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [], alerts: [] });
     const jobId = await ctx.runMutation(internal.evaluationEngine.createOnlineJob, { projectId, traceId: body.traceId });
-    // Free projects get a daily number of AI checks on our model key; code checks are free to run and not counted.
-    let aiChecksLeft = bundle.some((item) => item.version.config.enabledOnline && item.evaluator.type !== "code")
-      ? await ctx.runQuery(internal.evaluators.aiChecksLeftToday, { projectId, since: startOfUtcDay(Date.now()) })
-      : null;
     const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string }> = [];
     const monitorAlerts: Array<{ projectId: string; runId: string; type: string; message: string; triggeredAt: string }> = [];
     for (const item of bundle) {
@@ -207,10 +203,8 @@ http.route({
       if (item.evaluator.type !== "code") {
         // A step that was sent again (or a retried job) keeps its first grade, so it is never judged or counted twice.
         if (await ctx.runQuery(internal.evaluators.alreadyGraded, { dedupeKey })) continue;
-        if (aiChecksLeft !== null) {
-          if (aiChecksLeft <= 0) continue;
-          aiChecksLeft -= 1;
-        }
+        // Free projects get a daily number of AI checks on our model key; code checks are not counted.
+        if (!(await ctx.runMutation(internal.evaluators.takeAiCheck, { projectId }))) continue;
       }
       const startedAt = Date.now();
       try {

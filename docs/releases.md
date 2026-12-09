@@ -11,7 +11,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ### Plans
 - Plan allowances are updated: Pro includes 200,000 spans a month and up to 3 members, and Team includes 1,000,000 spans a month and up to 10 members. Prices, history and the Free plan stay the same.
 - Turning the remote kill switch on (from outside your code) is part of Pro and Team. On Free the request is refused with an upgrade link; checking and clearing a halt, and the SDK's cost caps and loop stops, work on every plan.
-- Free projects get 100 AI checks a day: grades from AI judges that run on Uncoil's model key. After 100 in a UTC day, AI judges skip new steps until midnight UTC; code checks keep running. Pro and Team have no daily limit beyond each evaluator's own cap.
+- Free projects get 100 AI checks a day on Uncoil's model key: AI judge grades on new steps, each answer and AI grade in a test-set run, and AI test grades. After 100 in a UTC day, AI judges skip new steps, test-set runs stop with a message and test grades are refused until midnight UTC. Code checks keep running, and test grades that use your own model connection are not counted. Pro and Team have no daily limit beyond each evaluator's own cap.
 
 ### Features
 - Cost, failed-run and steps-per-run alerts now name up to three runs behind the spike, each with its cost, status and a link to its trace. Slack shows them under the message, and webhooks get them in a new `runs` field.

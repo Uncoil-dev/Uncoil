@@ -47,29 +47,38 @@ describe("POST /api/stripe/ai-checks", () => {
     expect(args.mode).toBe("payment");
     expect(args.customer).toBe("cus_1");
     expect(args.client_reference_id).toBe("p1");
-    expect(args.metadata).toMatchObject({ projectId: "p1", kind: "ai_checks", pack: "30k" });
+    expect(args.metadata).toMatchObject({ projectId: "p1", kind: "ai_checks", pack: "30k", checks: "30000" });
     expect(args.line_items[0].price_data.unit_amount).toBe(2_500);
     expect(args.success_url).toBe("https://uncoil.dev/dashboard/p1/billing?topup=success#ai-checks");
   });
 
   it("sells a monthly level only on a paid plan, as its own subscription", async () => {
-    query.mockResolvedValue({ name: "A", stripeCustomerId: "cus_1", planTier: "free" });
+    query.mockResolvedValue({ name: "A", stripeCustomerId: "cus_1", planTier: "free", aiCheckLevelSubscriptionId: "sub_left" });
     expect((await POST(post({ projectId: "p1", level: 20_000 }))).status).toBe(403);
+    // A project back on Free can still stop a level it no longer uses.
+    subscriptionsRetrieve.mockResolvedValue({ id: "sub_left", status: "active", items: { data: [{ id: "si_1", price: { product: "prod_1", unit_amount: 1_500 } }] } });
+    expect((await POST(post({ projectId: "p1", level: 0 }))).status).toBe(200);
+    expect(subscriptionsCancel).toHaveBeenCalledWith("sub_left");
     expect((await POST(post({ projectId: "p1", level: 12_345 }))).status).toBe(400);
     query.mockResolvedValue({ name: "A", stripeCustomerId: "cus_1", planTier: "pro", aiCheckLevelSubscriptionId: null });
     await POST(post({ projectId: "p1", level: 20_000 }));
     const args = sessionsCreate.mock.calls[0][0];
     expect(args.mode).toBe("subscription");
     expect(args.line_items[0].price_data).toMatchObject({ unit_amount: 1_500, recurring: { interval: "month" } });
-    expect(args.subscription_data.metadata).toMatchObject({ projectId: "p1", kind: "ai_checks_level" });
+    expect(args.subscription_data.metadata).toMatchObject({ projectId: "p1", kind: "ai_checks_level", level: "20000" });
+    // Two clicks or tabs reuse one checkout instead of opening two subscriptions.
+    expect(sessionsCreate.mock.calls[0][1].idempotencyKey).toMatch(/^ai-level-p1-20000-/);
   });
 
-  it("changes an existing level only once the difference is paid, and cancels it for none", async () => {
+  it("charges a higher level in full and starts a new month once paid; a lower level applies now with no refund", async () => {
     query.mockResolvedValue({ name: "A", stripeCustomerId: "cus_1", planTier: "team", aiCheckLevelSubscriptionId: "sub_level" });
-    subscriptionsRetrieve.mockResolvedValue({ id: "sub_level", status: "active", items: { data: [{ id: "si_1", price: { product: "prod_1" } }] } });
+    subscriptionsRetrieve.mockResolvedValue({ id: "sub_level", status: "active", items: { data: [{ id: "si_1", price: { product: "prod_1", unit_amount: 1_500 } }] } });
     expect(await (await POST(post({ projectId: "p1", level: 60_000 }))).json()).toEqual({ ok: true });
-    expect(subscriptionsUpdate).toHaveBeenCalledWith("sub_level", expect.objectContaining({ payment_behavior: "pending_if_incomplete", proration_behavior: "always_invoice" }));
+    expect(subscriptionsUpdate.mock.calls[0][1]).toMatchObject({ billing_cycle_anchor: "now", proration_behavior: "none", payment_behavior: "pending_if_incomplete" });
     expect(subscriptionsUpdate.mock.calls[0][1].items[0]).toMatchObject({ id: "si_1", price_data: { unit_amount: 3_900, product: "prod_1" } });
+    await POST(post({ projectId: "p1", level: 5_000 }));
+    expect(subscriptionsUpdate.mock.calls[1][1]).toMatchObject({ proration_behavior: "none" });
+    expect(subscriptionsUpdate.mock.calls[1][1].billing_cycle_anchor).toBeUndefined();
     await POST(post({ projectId: "p1", level: 0 }));
     expect(subscriptionsCancel).toHaveBeenCalledWith("sub_level");
     expect(sessionsCreate).not.toHaveBeenCalled();

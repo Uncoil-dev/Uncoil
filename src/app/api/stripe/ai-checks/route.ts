@@ -5,7 +5,7 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getStripe } from "@/lib/stripe";
 import { getDeploymentRegion } from "@/lib/regions";
 import { getPublicOrigin } from "@/lib/public-origin";
-import { AI_CHECK_LEVEL_PRICES, aiCheckPack } from "@/lib/ai-check-packs";
+import { AI_CHECK_LEVEL_PRICES, aiCheckLevelForCents, aiCheckPack } from "@/lib/ai-check-packs";
 import { AI_CHECK_LEVELS } from "@/lib/plan-limits";
 
 const AI_TAX_CODE = "txcd_10105002"; // AI as a service, business use: a product tax code Managed Payments accepts.
@@ -27,7 +27,8 @@ export async function POST(request: Request) {
     const client = await getAuthedConvexClient();
     const project = await client.query(api.projects.getProjectForAdmin, { projectId });
     if (!project) return NextResponse.json({ error: "Project not found or admin access required" }, { status: 403 });
-    if (level !== undefined && project.planTier !== "pro" && project.planTier !== "team") return NextResponse.json({ error: "Monthly AI check levels come with Pro or Team" }, { status: 403 });
+    // Stopping a level (0) is always allowed, so a project back on Free can still cancel one.
+    if (level && project.planTier !== "pro" && project.planTier !== "team") return NextResponse.json({ error: "Monthly AI check levels come with Pro or Team" }, { status: 403 });
 
     const stripe = getStripe();
     if (level !== undefined && project.aiCheckLevelSubscriptionId) {
@@ -36,12 +37,15 @@ export async function POST(request: Request) {
         if (level === 0) await stripe.subscriptions.cancel(current.id);
         else {
           const item = current.items.data[0];
-          await stripe.subscriptions.update(current.id, {
-            items: [{ id: item.id, price_data: { currency: "usd", product: String(item.price.product), unit_amount: AI_CHECK_LEVEL_PRICES[level], recurring: { interval: "month" } } }],
-            proration_behavior: "always_invoice",
-            // The new level only takes effect once its invoice is paid, so nothing is used before it is paid for.
-            payment_behavior: "pending_if_incomplete",
-          });
+          const items = [{ id: item.id, price_data: { currency: "usd", product: String(item.price.product), unit_amount: AI_CHECK_LEVEL_PRICES[level], recurring: { interval: "month" as const } } }];
+          // Never prorate, so no credit is ever paid back for checks already used.
+          // Higher: charged in full now and a new month starts, but only once that invoice is paid.
+          // Lower: applies at once and bills at the lower price from the next month.
+          if (level > aiCheckLevelForCents(item.price.unit_amount)) {
+            await stripe.subscriptions.update(current.id, { items, proration_behavior: "none", billing_cycle_anchor: "now" as const, payment_behavior: "pending_if_incomplete" });
+          } else {
+            await stripe.subscriptions.update(current.id, { items, proration_behavior: "none" });
+          }
         }
         return NextResponse.json({ ok: true });
       }
@@ -57,7 +61,7 @@ export async function POST(request: Request) {
     const origin = getPublicOrigin(request);
     const returnTo = `${origin}/dashboard/${projectId}/billing`;
     if (level) {
-      const metadata = { projectId, kind: "ai_checks_level", uncoilRegion: region };
+      const metadata = { projectId, kind: "ai_checks_level", level: String(level), uncoilRegion: region };
       const session = await stripe.checkout.sessions.create(
         {
           mode: "subscription",
@@ -70,12 +74,13 @@ export async function POST(request: Request) {
           success_url: `${returnTo}?level=success#ai-checks`,
           cancel_url: `${returnTo}#ai-checks`,
         },
-        { apiVersion: "2026-02-25.preview" },
+        // Two clicks or tabs within the hour reuse one checkout, so a project never ends up with two level subscriptions.
+        { apiVersion: "2026-02-25.preview", idempotencyKey: `ai-level-${projectId}-${level}-${Math.floor(Date.now() / 3_600_000)}` },
       );
       return NextResponse.json({ url: session.url });
     }
     if (!pack) return NextResponse.json({ error: "Invalid AI check request" }, { status: 400 });
-    const metadata = { projectId, kind: "ai_checks", pack: pack.id, uncoilRegion: region };
+    const metadata = { projectId, kind: "ai_checks", pack: pack.id, checks: String(pack.checks), uncoilRegion: region };
     const session = await stripe.checkout.sessions.create(
       {
         mode: "payment",

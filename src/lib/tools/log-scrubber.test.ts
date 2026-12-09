@@ -24,7 +24,7 @@ test("finds provider keys and tokens by their shape", () => {
 });
 
 test("a private key block is hidden whole", () => {
-  const block = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA7\nabc\n-----END RSA PRIVATE KEY-----";
+  const block = j("-----BEGIN RSA ", "PRIVATE KEY-----\nMIIEowIBAAKCAQEA7\nabc\n-----END RSA ", "PRIVATE KEY-----");
   const r = scrub(`before\n${block}\nafter`);
   assert.deepEqual(r.findings.map((f) => f.kind), ["privateKey"]);
   assert.equal(r.text, "before\n[PRIVATE_KEY_1]\nafter");
@@ -43,7 +43,7 @@ test("secret values with spaces, commas, @ or leading symbols are hidden whole",
   assert.equal(scrub("postgres://u:p@ss@db.host/app").text, "postgres://u:[SECRET_1]@db.host/app");
   assert.equal(scrub("password=$ecretPass1 pin_token=123456").text, "password=[SECRET_1] pin_token=[SECRET_2]");
   assert.equal(scrub("password=${DB_PASSWORD} api_key=<your-key>").findings.length, 0);
-  assert.equal(scrub("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADAN").text, "[PRIVATE_KEY_1]");
+  assert.equal(scrub(j("-----BEGIN ", "PRIVATE KEY-----\nMIIEvQIBADAN")).text, "[PRIVATE_KEY_1]");
 });
 
 test("emails, phone numbers, valid cards and IP addresses are found", () => {

@@ -26,16 +26,17 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, type ErrorGroups } from
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
-import { compactNumber, costOutlier, downloadFile, emptyTracesState, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, traceRowLabel } from "./format";
+import { compactNumber, costOutlier, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel } from "./format";
+import { recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
 
 type TraceRow = TraceRowExtras & {
-  runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number;
+  runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number; recovered?: number | boolean;
   totalCostUsd: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string;
   sessionId: string; environment: string; release: string; tags: string[]; inputPreview: string; outputPreview: string;
 };
-type Stats = { traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; p99DurationMs: number; totalCostUsd: number; inputTokens: number; outputTokens: number; runningTraces: number };
+type Stats = { traces: number; errors: number; recovered?: number; p50DurationMs: number; p95DurationMs: number; p99DurationMs: number; totalCostUsd: number; inputTokens: number; outputTokens: number; runningTraces: number };
 type ListResponse = {
   rows: TraceRow[]; total: number; page: number; pageSize: number;
   /** The topic filter was worked out from the newest traces only. */
@@ -510,7 +511,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                 <tbody className={loading ? "opacity-60" : ""}>
                   {rows.map((row) => (
                     <tr key={row.runId} aria-selected={selected === row.runId} tabIndex={0} aria-label={traceRowLabel(row)}
-                      className={`cursor-pointer transition-colors duration-700 ${selected === row.runId ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : fresh.has(row.runId) ? "bg-[#1F2A1F]" : Number(row.errorCount) > 0 ? "bg-[#1A1012] shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : "hover:bg-[#12161C]"}`}
+                      className={`cursor-pointer transition-colors duration-700 ${selected === row.runId ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : fresh.has(row.runId) ? "bg-[#1F2A1F]" : Number(row.errorCount) > 0 && !runRecovered(row) ? "bg-[#1A1012] shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : "hover:bg-[#12161C]"}`}
                       onClick={() => update({ trace: row.runId }, false)}
                       onKeyDown={(event) => {
                         // Enter or Space on the row itself opens it; keys on links and buttons inside the row keep their own action.
@@ -565,7 +566,9 @@ function cell(id: string, row: TraceRow, update: (patch: TraceQuery, resetPage?:
     : <span className="text-[#4A5260]">—</span>;
   switch (id) {
     case "startedAt": return <time dateTime={new Date(parseTime(row.startedAt)).toISOString()} title={fullTimestamp(row.startedAt)} className="font-mono text-xs text-[#C9CED6]">{relativeTime(row.startedAt, clock)}</time>;
-    case "status": return Number(row.errorCount) > 0
+    case "status": return runRecovered(row)
+      ? <span title={recoveredLabel(Number(row.errorCount))} className="rounded bg-[#1F242C] px-2 py-0.5 font-mono text-xs text-[#C9CED6]">recovered</span>
+      : Number(row.errorCount) > 0
       ? <span className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{Number(row.errorCount)} error{Number(row.errorCount) === 1 ? "" : "s"}</span>
       : <span className="rounded bg-[#15301F] px-2 py-0.5 font-mono text-xs text-[#5BE3A0]">ok</span>;
     case "name": return <span className="font-medium">{row.traceName || <span className="font-mono text-xs text-[#8B93A1]">{row.runId.slice(0, 12)}</span>}</span>;
@@ -611,7 +614,7 @@ function StatsStrip({ stats, loading, onErrors }: { stats?: Stats; loading: bool
   const errorRate = stats?.traces ? stats.errors / stats.traces : 0;
   const tiles: Array<{ label: string; value: string; hint?: string; tone?: string; onClick?: () => void }> = [
     { label: "Traces", value: stats ? compactNumber(stats.traces) : "—" },
-    { label: "Error rate", value: stats ? `${(errorRate * 100).toFixed(errorRate && errorRate < 0.1 ? 1 : 0)}%` : "—", hint: stats ? `${compactNumber(stats.errors)} with errors` : undefined, tone: errorRate > 0 ? "text-[#FF8A8A]" : undefined, onClick: stats?.errors ? onErrors : undefined },
+    { label: "Error rate", value: stats ? `${(errorRate * 100).toFixed(errorRate && errorRate < 0.1 ? 1 : 0)}%` : "—", hint: stats ? errorRateHint(stats) : undefined, tone: errorRate > 0 ? "text-[#FF8A8A]" : undefined, onClick: stats?.errors || stats?.recovered ? onErrors : undefined },
     { label: "Latency p50", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p50DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Latency p95", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p95DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Latency p99", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p99DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
@@ -629,7 +632,7 @@ function StatsStrip({ stats, loading, onErrors }: { stats?: Stats; loading: bool
           </>
         );
         return tile.onClick ? (
-          <button key={tile.label} type="button" onClick={tile.onClick} title="Show only traces with errors" className="min-w-0 bg-[#0E1115] px-3 py-2 text-left hover:bg-[#12161C]">{body}</button>
+          <button key={tile.label} type="button" onClick={tile.onClick} title="Show only traces with errors, including recovered ones" className="min-w-0 bg-[#0E1115] px-3 py-2 text-left hover:bg-[#12161C]">{body}</button>
         ) : (
           <div key={tile.label} className="min-w-0 bg-[#0E1115] px-3 py-2">{body}</div>
         );

@@ -477,3 +477,14 @@ export function traceJson<T extends JsonSpan>(runId: string, summary: unknown, s
     spans: ordered.map((span) => ({ ...span, input: parsePayload(span.input), output: parsePayload(span.output), metadata: parsePayload(span.metadata) })),
   }, null, 2);
 }
+
+/** ClickHouse returns the trace row's recovered flag as 0/1; the demo data leaves it out. */
+export function runRecovered(row: { recovered?: number | boolean | string }) {
+  return Number(row.recovered) > 0 || row.recovered === true;
+}
+
+/** The error-rate tile counts failed runs only; runs that hit errors and finished through a retry are listed apart. */
+export function errorRateHint(stats: { errors: number; recovered?: number }) {
+  const failed = `${compactNumber(stats.errors)} failed`;
+  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} recovered` : failed;
+}

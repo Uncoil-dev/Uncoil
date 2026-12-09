@@ -3,6 +3,8 @@ import test from "node:test";
 
 import {
   argKeyDrift,
+  errorRateHint,
+  runRecovered,
   chatMessages,
   unchangedPrefix,
   costOutlier,
@@ -481,4 +483,13 @@ test("runsPageTotalLabel marks a capped total only for the status being shown", 
   };
   assert.equal(runsPageTotalLabel({ counts, status: "all", pageSize: 50, filters: {} }), " of 100+");
   assert.equal(runsPageTotalLabel({ counts, status: "failed", pageSize: 10, filters: {} }), " of 2");
+});
+
+test("a run saved by a retry reads as recovered, and the error rate hint keeps it apart from failures", () => {
+  assert.equal(runRecovered({ recovered: 1 }), true);
+  assert.equal(runRecovered({ recovered: "1" }), true);
+  assert.equal(runRecovered({ recovered: 0 }), false);
+  assert.equal(runRecovered({}), false);
+  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 recovered");
+  assert.equal(errorRateHint({ errors: 0 }), "0 failed");
 });

@@ -1,6 +1,6 @@
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
-import { DURATION_EXPR, ERROR_COUNT_EXPR, IS_ERROR, LEAN_AGGREGATE, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql";
+import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql";
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
@@ -485,6 +485,7 @@ const TRACE_AGGREGATE = `
   ${DURATION_EXPR} AS durationMs,
   count() AS spanCount,
   ${ERROR_COUNT_EXPR} AS errorCount,
+  ${RECOVERED_EXPR} AS recovered,
   sum(costUsd) AS totalCostUsd,
   sum(inputTokens) AS inputTokens,
   sum(outputTokens) AS outputTokens,
@@ -623,7 +624,7 @@ export async function traceHistogram(projectId: string, filters: TraceListFilter
   // Up to 120 bars: a day is 15 minute bars, a week is 2 hour bars, a month is 6 hour bars.
   const bucketSeconds = [60, 300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].find((size) => spanSeconds / size <= 120) ?? 86400;
   const rows = await tinybirdRows<Record<keyof HistogramBucket | "finishedTraces", number | string>>(`
-    SELECT toStartOfInterval(startedAt, INTERVAL ${bucketSeconds} SECOND) AS bucket, count() AS traces, countIf(errorCount > 0) AS errors,
+    SELECT toStartOfInterval(startedAt, INTERVAL ${bucketSeconds} SECOND) AS bucket, count() AS traces, countIf(${FAILED_RUN}) AS errors,
       sum(totalCostUsd) AS costUsd, sum(inputTokens + outputTokens) AS tokens, countIf(finished) AS finishedTraces,
       quantileExactIf(0.5)(durationMs, finished) AS p50DurationMs, quantileExactIf(0.95)(durationMs, finished) AS p95DurationMs
     FROM (SELECT ${LEAN_AGGREGATE}, ${FINISHED_EXPR} AS finished FROM spans WHERE ${where} GROUP BY runId ${having})
@@ -661,7 +662,7 @@ export async function traceActivity(projectId: string, filters: TraceListFilters
   const { where, having } = traceListClauses(projectId, scoped);
   const zone = sqlString(activityTimeZone(timeZone));
   const rows = await tinybirdRows<{ day: string; traces: number; errors: number; costUsd: number }>(`
-    SELECT toString(toDate(startedAt, '${zone}')) AS day, count() AS traces, countIf(errorCount > 0) AS errors, sum(totalCostUsd) AS costUsd
+    SELECT toString(toDate(startedAt, '${zone}')) AS day, count() AS traces, countIf(${FAILED_RUN}) AS errors, sum(totalCostUsd) AS costUsd
     FROM (SELECT ${LEAN_AGGREGATE} FROM spans WHERE ${where} GROUP BY runId ${having})
     GROUP BY day ORDER BY day`);
   const finite = (value: number | string) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
@@ -669,7 +670,8 @@ export async function traceActivity(projectId: string, filters: TraceListFilters
 }
 
 export type TraceStats = {
-  traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; p99DurationMs: number;
+  /** errors counts runs that ended failed; recovered counts runs that hit errors and finished through a retry. */
+  traces: number; errors: number; recovered: number; p50DurationMs: number; p95DurationMs: number; p99DurationMs: number;
   totalCostUsd: number; inputTokens: number; outputTokens: number; runningTraces: number;
 };
 
@@ -677,7 +679,7 @@ export type TraceStats = {
 export async function traceStats(projectId: string, filters: TraceListFilters): Promise<TraceStats> {
   const { where, having } = traceListClauses(projectId, filters);
   const rows = await tinybirdRows<Record<keyof TraceStats, number | string>>(`
-    SELECT count() AS traces, countIf(errorCount > 0) AS errors,
+    SELECT count() AS traces, countIf(${FAILED_RUN}) AS errors, countIf(recovered) AS recovered,
       quantileExactIf(0.5)(durationMs, finished) AS p50DurationMs, quantileExactIf(0.95)(durationMs, finished) AS p95DurationMs, quantileExactIf(0.99)(durationMs, finished) AS p99DurationMs, countIf(NOT finished) AS runningTraces,
       sum(totalCostUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
     FROM (SELECT ${LEAN_AGGREGATE}, ${FINISHED_EXPR} AS finished FROM spans WHERE ${where} GROUP BY runId ${having})`);
@@ -687,7 +689,7 @@ export async function traceStats(projectId: string, filters: TraceListFilters): 
     return Number.isFinite(parsed) ? parsed : 0;
   };
   return {
-    traces: value("traces"), runningTraces: value("runningTraces"), errors: value("errors"), p50DurationMs: value("p50DurationMs"), p95DurationMs: value("p95DurationMs"), p99DurationMs: value("p99DurationMs"),
+    traces: value("traces"), recovered: value("recovered"), runningTraces: value("runningTraces"), errors: value("errors"), p50DurationMs: value("p50DurationMs"), p95DurationMs: value("p95DurationMs"), p99DurationMs: value("p99DurationMs"),
     totalCostUsd: value("totalCostUsd"), inputTokens: value("inputTokens"), outputTokens: value("outputTokens"),
   };
 }
@@ -1048,9 +1050,9 @@ export type ComparisonDimension = keyof typeof COMPARISON_DIMENSIONS;
 export async function traceGroupComparison(projectId: string, filters: TraceListFilters, by: ComparisonDimension) {
   const { where, having } = traceListClauses(projectId, filters);
   const rows = await tinybirdRows<Record<keyof ComparisonGroup | "totalGroups", number | string>>(`
-    SELECT key, count() AS runs, countIf(errorCount > 0) AS failedRuns, avg(totalCostUsd) AS avgCostUsd,
+    SELECT key, count() AS runs, countIf(${FAILED_RUN}) AS failedRuns, avg(totalCostUsd) AS avgCostUsd,
       quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.95)(durationMs) AS p95DurationMs, avg(spanCount) AS avgSteps, count() OVER () AS totalGroups
-    FROM (SELECT runId, ${COMPARISON_DIMENSIONS[by]} AS key, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, sum(costUsd) AS totalCostUsd, count() AS spanCount
+    FROM (SELECT runId, ${COMPARISON_DIMENSIONS[by]} AS key, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, count() AS spanCount
       FROM spans WHERE ${where} GROUP BY runId ${having})
     WHERE key != ''
     GROUP BY key ORDER BY runs DESC, key LIMIT 12`);

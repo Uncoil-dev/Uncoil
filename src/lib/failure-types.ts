@@ -1,3 +1,4 @@
+import { ruleFacets } from "./trace-facets.ts";
 import { findRepeatedToolCalls } from "./trace-loops.ts";
 
 /**
@@ -50,6 +51,11 @@ const EVIDENCE_LIMIT = 200;
 const LLM_TYPES = new Set(["llm", "llm_call", "generation", "chat", "model"]);
 const TOOL_TYPES = new Set(["tool", "tool_call", "function"]);
 const TIMEOUT = /timed?[\s_-]?out|timeout|deadline|ETIMEDOUT/i;
+const BAD_INPUT = /(?:validation|schema)\b.*\b(?:arg(?:ument)?s?|param(?:eter)?s?|field|input)\b|invalid (?:arg|param|input)|missing (?:required )?(?:arg|param|field)|required (?:arg|param|field)|unknown (?:tool|function)|no such (?:tool|function)|unexpected keyword argument|TypeError.*argument/i;
+const BAD_FORMAT = /JSONDecodeError|SyntaxError.*JSON|unexpected token|ParseError|parse error|could not parse|OutputParser|not valid JSON|ValidationError/i;
+const REFUSAL = /\b(?:I can(?:'|no)?t (?:help|assist) with|I(?: am|'m) (?:not able|unable) to (?:help|assist|do that)|I (?:can(?:'|no)?t|won't) do that)\b/i;
+// Only patterns that are never fine in an answer: a US social security number next to its name, and secret API keys.
+const LEAK = /\b(?:SSN|social security(?: number)?)\D{0,20}\d{3}-\d{2}-\d{4}\b|\b(?:sk|rk)[-_](?:live|test|proj|ant)[-_][A-Za-z0-9_-]{16,}|\buncoil_sk_live_[A-Za-z0-9]{8,}/;
 const GUARD_REASONS: Record<string, string> = {
   cost_cap: "Spend Guard stopped the run at its cost cap",
   kill_switch: "The kill switch stopped the run",
@@ -107,18 +113,45 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
       : "Spend Guard stopped the run because it was looping";
     return label("looped", recovered, loop?.spanIds[loop.spanIds.length - 1] ?? null, evidence);
   }
-  if (!firstFailed) return null;
+  if (!firstFailed) return flaggedWithoutError(ordered);
 
   const name = nameOf(firstFailed);
   const error = `${firstFailed.errorType ?? ""} ${firstFailed.errorMessage ?? ""}`;
+  const because = firstFailed.errorType ? ` (${firstFailed.errorType})` : "";
   if (firstFailed.timedOut || TIMEOUT.test(error)) {
     return label("timed_out", recovered, firstFailed.spanId, `${name} ran out of time`);
   }
   if (isModel(firstFailed)) {
     return label("model_call_failed", recovered, firstFailed.spanId, `The call to ${name} failed${firstFailed.errorType ? ` with ${firstFailed.errorType}` : ""}`);
   }
+  if (isTool(firstFailed) && BAD_INPUT.test(error)) {
+    return label("bad_tool_input", recovered, firstFailed.spanId, `${name} was called with arguments it couldn't use${because}`);
+  }
+  if (BAD_FORMAT.test(error)) {
+    return label("bad_output_format", recovered, firstFailed.spanId, `${name} couldn't read the output it was given${because}`);
+  }
   if (isTool(firstFailed)) {
-    return label("tool_error", recovered, firstFailed.spanId, `${name} returned an error${firstFailed.errorType ? ` (${firstFailed.errorType})` : ""}`);
+    return label("tool_error", recovered, firstFailed.spanId, `${name} returned an error${because}`);
   }
   return label("other_error", recovered, firstFailed.spanId, `${name} failed${firstFailed.errorType ? ` with ${firstFailed.errorType}` : ""}`);
+}
+
+/** Types for runs that raised no error but still went wrong, judged from the final model answer. */
+function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
+  const answer = [...spans].reverse().find(isModel);
+  if (!answer) return null;
+  const text = (answer.output ?? "").trim();
+  const facetSpans = spans.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined }));
+  if (text && ruleFacets(facetSpans).outcome === "Unconfirmed") {
+    return label("claimed_without_doing", false, answer.spanId, "The answer says it was done, but no successful step did it");
+  }
+  // An empty answer only counts when other steps recorded text, so runs with payload capture off are not flagged.
+  const captured = spans.some((s) => s !== answer && Boolean((s.output ?? s.input ?? "").trim()));
+  if ((!text && captured) || REFUSAL.test(text)) {
+    return label("gave_up", false, answer.spanId, text ? "The final answer was a refusal" : "The run ended with an empty answer");
+  }
+  if (LEAK.test(text)) {
+    return label("unsafe_answer", false, answer.spanId, "The final answer contains a social security number or a secret key");
+  }
+  return null;
 }

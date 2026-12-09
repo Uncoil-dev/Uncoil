@@ -10,6 +10,7 @@ const stubs: Record<string, string> = {
   "@/lib/convex": `export const getConvexClient = () => ({ query: async (_fn, args) => { globalThis.__secrets.push(args.jobSecret); return ++globalThis.__checks > globalThis.__activatedAfter; } });`,
   "@/lib/inngest": `export const inngest = { createFunction: (config, handler) => ({ config, handler }) };`,
   "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
+  "@/lib/project-llm": `export const getProjectLlm = async () => null;`,
   "@/lib/span-pipeline": `export const persistSpan = async () => ({}); export const storeSpanRow = async () => {}; export const recordRunSummary = async () => ({ created: true }); export const recordSessionSummary = async () => {};`,
   "@/lib/regions": `export const getUncoilRegion = () => ({ origin: "https://www.uncoil.dev" });`,
   "@/lib/retention-job": `export const runRetention = async () => ({});`,

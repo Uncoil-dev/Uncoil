@@ -84,3 +84,38 @@ export async function checkFix(projectId: string, groupId: string, sinceMs: numb
     lastFailedAt: failedSince ? iso(String(row.lastFailedAt)) : null,
   };
 }
+
+const DURATION = /^(\d{1,4})\s*(m|h|d)$/i;
+const UNIT_MS = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
+
+/** A `since` value as ms: "90m", "2h" and "7d" count back from now, a date or ISO time is read as is. Anything else (a release name) is null. */
+export function parseSince(value: string, nowMs = Date.now()) {
+  const text = value.trim();
+  const duration = DURATION.exec(text);
+  if (duration) return nowMs - Number(duration[1]) * UNIT_MS[duration[2].toLowerCase() as keyof typeof UNIT_MS];
+  if (!/^\d{4}-\d{2}-\d{2}/.test(text)) return null;
+  const ms = Date.parse(text);
+  return Number.isFinite(ms) && ms <= nowMs ? ms : null;
+}
+
+export type FixCheckTarget = { runId?: string; group?: string; since?: string };
+
+/**
+ * Runs a fix check for a failed run or an error group. Without `since`, it starts at the newest fix note saved for
+ * the run's failure, which `fixSavedAt` looks up. Returns an error with an HTTP status for anything that cannot be checked.
+ */
+export async function fixCheckFor(projectId: string, { runId, group, since }: FixCheckTarget, fixSavedAt: (runId: string) => Promise<number | null>): Promise<{ check: FixCheck } | { error: string; status: number }> {
+  const groupId = group?.toLowerCase() ?? (runId ? await errorGroupOfRun(projectId, runId) : null);
+  if (!groupId) return { status: 404, error: "That run has no failed step, so there is no failure to check." };
+  if (!GROUP_ID.test(groupId)) return { status: 400, error: "Invalid error group id." };
+  let sinceMs: number | null;
+  if (since) {
+    sinceMs = parseSince(since) ?? (await releaseFirstSeen(projectId, since));
+    if (sinceMs === null) return { status: 404, error: `No runs from release "${since}" were found. Use a release name, a date, or a time like 2h or 7d.` };
+  } else {
+    if (!runId) return { status: 400, error: "With an error group, also send since (2h, 7d, a date, or a release name)." };
+    sinceMs = await fixSavedAt(runId);
+    if (sinceMs === null) return { status: 404, error: "No fix is saved for this failure yet. Save one with `uncoil fix`, or send since." };
+  }
+  return { check: await checkFix(projectId, groupId, sinceMs) };
+}

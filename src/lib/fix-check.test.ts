@@ -2,7 +2,7 @@
 // The ClickHouse block runs only when CLICKHOUSE_URL is set:
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=... npx vitest run src/lib/fix-check.test.ts
 import { describe, expect, it } from "vitest";
-import { checkFix, errorGroupOfRun, fixStatus, releaseFirstSeen } from "./fix-check";
+import { checkFix, errorGroupOfRun, fixStatus, parseSince, releaseFirstSeen } from "./fix-check";
 
 describe("fixStatus", () => {
   it("calls a failure fixed only once enough runs came through without it", () => {
@@ -64,5 +64,18 @@ describe.skipIf(!url)("checkFix against ClickHouse", () => {
 
     const check = await checkFix(P, group!, NOW - 10 * HOUR, NOW);
     expect(check).toMatchObject({ runsBefore: 5, failedBefore: 2, runsAfter: 3, failedAfter: 1, lastFailedRunId: "a2", status: "too_early" });
+  });
+});
+
+describe("parseSince", () => {
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  it("reads durations back from now and dates as they are", () => {
+    expect(parseSince("2h", now)).toBe(now - 2 * HOUR);
+    expect(parseSince("7d", now)).toBe(now - 7 * 24 * HOUR);
+    expect(parseSince("2026-12-08T10:00:00Z", now)).toBe(Date.parse("2026-12-08T10:00:00Z"));
+  });
+  it("leaves release names and future times to the caller", () => {
+    expect(parseSince("v1.4.0", now)).toBeNull();
+    expect(parseSince("2027-01-01", now)).toBeNull();
   });
 });

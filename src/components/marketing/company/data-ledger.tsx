@@ -34,6 +34,7 @@ export function DataLedger() {
 const steps = [
   ["Download", "Settings, then Data. One JSON file with every trace, step, score, alert, comment, prompt and dataset. API keys, billing details and webhook addresses are left out."],
   ["Delete", "Type the project name and the word DELETE. Trace storage is cleared first. If that fails, nothing is deleted and you can retry. Then every project record is removed and the API key stops working."],
+  ["One person", "When one of your users asks to be erased, find their runs by end user id or session id in project settings, check the count, and confirm. Every run they appear in goes, kept runs too, and the audit log notes it without storing the id. Copies you saved to datasets stay until you remove them."],
   ["Backups roll off", `Backups are not kept past ${BACKUP_DAYS} days, so deleted data is fully gone from them within ${BACKUP_DAYS} days.`],
   ["Whole account", "Email privacy@uncoil.dev and we delete your account data. Stripe keeps billing records under its own rules."],
 ] as const;

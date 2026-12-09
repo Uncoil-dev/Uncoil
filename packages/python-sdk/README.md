@@ -447,6 +447,8 @@ Spans are queued and sent from a background thread, so tracing never waits on th
 uncoil.flush()  # waits up to 10 seconds by default for every client; client.flush() waits for one. Returns False if spans were still waiting.
 ```
 
+Spans survive crashes and outages. Each span is kept in a small file under `~/.uncoil/spool` until Uncoil has it; if the process crashes or the network is down, the next start of your app sends what was left (files older than 7 days are dropped, and each file stops growing at 10 MB). Set `UNCOIL_SPOOL_DIR` or `spool="/path"` to choose the folder, and `spool=False` or `UNCOIL_SPOOL=off` to turn it off. Where the disk is read-only, such as most serverless hosts, the SDK simply skips it.
+
 Up to 1,000 spans can wait at once; past that, new spans are dropped and reported once through `on_error` (code `queue_full`).
 
 A custom `host` that uses plain `http://` (other than `localhost`, `127.0.0.1` or `::1`) reports an `insecure_host` error once through `on_error`, because the API key would travel unencrypted. The client keeps working.

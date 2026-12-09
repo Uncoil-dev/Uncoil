@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { getCopy } from "@/lib/i18n";
 import { faqJsonLd } from "@/lib/seo";
 import { PLAN_RETENTION_DAYS } from "@/lib/retention";
-import { pricingFaqEntries, pricingFaqItems } from "@/lib/pricing-faq";
+import { aiChecksFaq, pricingFaqEntries, pricingFaqItems } from "@/lib/pricing-faq";
 import { plans, pricingPageTitle } from "@/lib/pricing-plans";
 
 describe("pricing FAQ structured data", () => {
@@ -77,5 +77,13 @@ describe("pricing page title", () => {
   it("quotes the Free plan span allowance", () => {
     expect(pricingPageTitle()).toBe("Pricing: 50,000 free spans a month");
     expect(pricingPageTitle()).toContain(plans[0].spanLimit.toLocaleString("en-US"));
+  });
+});
+
+describe("AI checks question", () => {
+  it("states the included checks, levels and packs from the numbers billing uses", () => {
+    const [, answer] = aiChecksFaq;
+    for (const text of ["50 a day", "2,000", "5,000", "for $5", "for $15", "for $39", "10,000 for $10", "never billed after use"]) expect(answer).toContain(text);
+    expect(pricingFaqEntries(getCopy("en").pricing, false)).toContainEqual(aiChecksFaq);
   });
 });

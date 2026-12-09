@@ -1,3 +1,5 @@
+// @vitest-environment node
+// UserAvatar uses next/image, which needs plain Node server rendering here.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -22,7 +24,7 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 vi.mock("convex/react", () => ({ useQuery: () => [{ _id: "p1", name: "Support agent", planTier: "free" }] }));
 
-import { ProjectMembers, runTeamCall } from "./project-members";
+import { ProjectMembers, RoleStrip, TeamHeader, runTeamCall } from "./project-members";
 import { OrganizationSettings } from "./organization-settings";
 import { OrganizationWorkspace } from "./organization-workspace";
 
@@ -34,6 +36,15 @@ describe("team and organization pages", () => {
     expect(html).toContain("Bo");
     expect(html).toContain("#0E1115");
     expect(html).not.toMatch(LIGHT);
+  });
+
+  it("shows the counters and explains only the roles the team page offers", () => {
+    const header = renderToStaticMarkup(createElement(TeamHeader, { people: 3, pending: 2 }));
+    expect(header).toMatch(/People<\/p><p[^>]*>3</);
+    expect(header).toMatch(/Pending invites<\/p><p[^>]*>2</);
+    const roles = renderToStaticMarkup(createElement(RoleStrip));
+    expect(roles).toContain("Developer");
+    expect(roles).not.toContain("Owner");
   });
 
   it("organization settings uses the dark palette and no light classes", () => {

@@ -135,7 +135,7 @@ export function FiveMinutes() {
           </ol>
 
           {/* Every view sits in the same cell, so the band keeps one height whichever step is lit. */}
-          <div className="grid min-w-0 items-center" aria-live="polite">
+          <div className="grid min-w-0 items-center">
             {views.map((v, i) => (
               <div key={i} aria-hidden={i !== on} className={`[grid-area:1/1] transition-opacity duration-300 motion-reduce:transition-none ${i === on ? "" : "invisible opacity-0"} ${i === 3 ? "shadow-[10px_10px_0_0_#f4d44d]" : ""}`}>
                 {v}

@@ -108,6 +108,17 @@ def test_reads_a_gateway_csv_with_bodies_as_json_text():
     assert span["spanId"] == "import_req_3" and span["inputTokens"] == 7 and span["input"] == {"messages": []}
 
 
+def test_maps_portkey_logs_like_the_typescript_cli():
+    log = {"id": "log-1", "trace_id": "tr-1", "ai_org": "openai", "ai_model": "gpt-4o", "req_units": 40, "res_units": 8,
+           "cost": 0.25, "response_time": 912, "response_status_code": 500, "metadata": {"_user": "user-3", "feature": "search"}}
+    span = import_cmd.map_portkey_row(log)
+    assert span["spanId"] == "import_portkey_log-1" and span["runId"] == "import_portkey_tr-1" and span["costUsd"] == 0.0025
+    assert span["inputTokens"] == 40 and span["outputTokens"] == 8 and span["latencyMs"] == 912 and span["endUserId"] == "user-3"
+    assert span["errorType"] == "http_error" and span["tags"] == ["portkey-import"]
+    assert span["metadata"] == {"feature": "search", "provider": "openai", "source": "portkey-import"}
+    assert import_cmd.map_portkey_row({"ai_model": "gpt-4o"}) is None
+
+
 def test_reads_a_helicone_csv_keyed_by_response_id_with_its_session_property():
     text = 'response_id,request_properties,request_user_id,model,latency\n"resp-1","{""Helicone-Session-Id"":""sess-4"",""team"":""x""}","u-1","gpt-4o","300"\n'
     span = import_cmd.map_gateway_row(import_cmd.parse_gateway_export(text)[0])

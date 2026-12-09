@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCommand } from "../src/cli";
-import { batchOtlp, countOtlp, formatImportSummary, mapGatewayRow, mapUsageRow, parseGatewayExport, runImport } from "../src/import";
+import { batchOtlp, countOtlp, formatImportSummary, mapGatewayRow, mapPortkeyRow, mapUsageRow, parseGatewayExport, runImport } from "../src/import";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -14,6 +14,34 @@ const row = {
   prompt_tokens: 12, completion_tokens: 3, latency: 840, cost: 0.0002, user_id: "user-7",
   properties: { "Session-Id": "sess-9", team: "support" }, status: 200,
 };
+
+describe("Portkey log export mapping", () => {
+  const log = {
+    id: "log-1", trace_id: "tr-1", created_at: "2026-12-01T10:00:00Z", ai_org: "openai", ai_model: "gpt-4o",
+    request: { model: "gpt-4o", messages: [] }, response: { choices: [] }, req_units: 40, res_units: 8,
+    cost: 0.25, cost_currency: "USD", response_time: 912, response_status_code: 500,
+    metadata: { _user: "user-3", feature: "search" },
+  };
+
+  it("converts cost from cents, groups by trace id and reads Portkey's field names", () => {
+    const span = mapPortkeyRow(log)!;
+    expect(span).toMatchObject({ spanId: "import_portkey_log-1", runId: "import_portkey_tr-1", modelId: "gpt-4o", inputTokens: 40, outputTokens: 8, costUsd: 0.0025, latencyMs: 912, endUserId: "user-3", errorType: "http_error", tags: ["portkey-import"] });
+    expect(span.metadata).toEqual({ feature: "search", provider: "openai", source: "portkey-import" });
+  });
+
+  it("puts logs from one trace in one run, reads metadata sent as JSON text and drops non-USD cost", () => {
+    const second = mapPortkeyRow({ ...log, id: "log-2", metadata: '{"_user":"user-3"}', cost: 30, cost_currency: "EUR" })!;
+    expect(second.runId).toBe(mapPortkeyRow(log)!.runId);
+    expect(second.spanId).not.toBe(mapPortkeyRow(log)!.spanId);
+    expect(second.endUserId).toBe("user-3");
+    expect(second.costUsd).toBeUndefined();
+  });
+
+  it("skips logs without an id and accepts the token field names of the export API", () => {
+    expect(mapPortkeyRow({ ai_model: "gpt-4o" })).toBeNull();
+    expect(mapPortkeyRow({ id: "log-2", request_tokens: 5, response_tokens: 2 })).toMatchObject({ runId: "import_portkey_log-2", inputTokens: 5, outputTokens: 2 });
+  });
+});
 
 describe("gateway export mapping", () => {
   it("maps tokens, latency, cost, user, session and custom properties", () => {

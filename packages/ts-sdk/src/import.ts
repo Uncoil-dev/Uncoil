@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { UNCOIL_REGION_HOSTS, type SpanData, type UncoilRegion } from "./index";
 
-export type ImportFormat = "gateway-json" | "usage-csv" | "otlp-json";
+export type ImportFormat = "gateway-json" | "portkey-json" | "usage-csv" | "otlp-json";
 
 export interface ImportOptions {
   /** Export layout; defaults to a gateway log export. */
@@ -127,6 +127,26 @@ export function mapGatewayRow(row: Row): SpanData | null {
   };
 }
 
+/** Turns one row of a Portkey log export into an Uncoil span, or null when it has no id. Portkey records cost in cents and has its own field names; logs that share a trace id become one run, and the `_user` metadata key becomes the end user. */
+export function mapPortkeyRow(row: Row): SpanData | null {
+  const id = text(pick(row, "id"));
+  const { _user, ...properties } = objectOf(row.metadata);
+  const provider = pick(row, "ai_org", "ai_provider");
+  // Portkey costs are cents in cost_currency; only USD can be stored as costUsd.
+  const currency = text(pick(row, "cost_currency"));
+  const cents = currency && currency.toUpperCase() !== "USD" ? undefined : num(row.cost);
+  const span = mapGatewayRow({
+    id, created_at: row.created_at, request: row.request, response: row.response, model: row.ai_model,
+    input_tokens: pick(row, "req_units", "request_tokens"), output_tokens: pick(row, "res_units", "response_tokens"),
+    latency_ms: row.response_time, status_code: row.response_status_code, user_id: _user,
+    cost_usd: cents === undefined ? undefined : cents / 100,
+    properties: provider === undefined ? properties : { ...properties, provider },
+  });
+  if (!span) return null;
+  const trace = text(pick(row, "trace_id"));
+  return { ...span, spanId: `import_portkey_${id}`, runId: `import_portkey_${trace ?? id}`, traceName: "Imported Portkey request", tags: ["portkey-import"], metadata: { ...span.metadata, source: "portkey-import" } };
+}
+
 /** Turns one row of a provider usage CSV (timestamp, model, token counts, cost) into an Uncoil span, or null when it has no model. Usage rows have no request id, so the id comes from the row content plus its position, which keeps a re-import of the same file from creating duplicates. */
 export function mapUsageRow(row: Row, index: number): SpanData | null {
   const modelId = text(pick(row, "model", "model_id", "model_name"));
@@ -226,7 +246,7 @@ export async function runImport(file: string, options: ImportOptions = {}): Prom
   let rows: Row[];
   try { rows = parseGatewayExport(readFileSync(file, "utf8")); }
   catch (error) { throw new Error(`Could not read ${file}: ${(error as Error).message}`); }
-  const spans = options.format === "usage-csv" ? rows.map(mapUsageRow) : rows.map((row) => mapGatewayRow(row));
+  const spans = options.format === "usage-csv" ? rows.map(mapUsageRow) : options.format === "portkey-json" ? rows.map(mapPortkeyRow) : rows.map((row) => mapGatewayRow(row));
   const valid = spans.filter((span): span is SpanData => span !== null);
   const summary: ImportSummary = { rows: rows.length, sent: 0, failed: 0, skipped: spans.length - valid.length, dryRun: Boolean(options.dryRun) };
   if (options.dryRun) return summary;

@@ -1,3 +1,4 @@
+import { MAX_RESOLVED_IN_QUERY, unresolvedGroupCondition } from "./error-group-resolution";
 import { ERROR_GROUP_ID, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
 
 /** Fewer runs than this after the fix are too few to call it. */
@@ -154,5 +155,31 @@ export async function withFixChecks<T extends { id: string; resolved: boolean; c
       await onError?.(error);
       return group;
     }
+  }));
+}
+
+/** The came-back check only searches this far back, so a pass every few minutes stays cheap. */
+export const CAME_BACK_LOOKBACK_MS = 2 * 86_400_000;
+export type CameBack = { id: string; runId: string; seenAt: number; error: string };
+
+/**
+ * Resolved groups (resolve time in ms by group id) that failed again after their resolve time, each with the newest
+ * run that hit it and a short error text. Only errors from the last two days are searched.
+ */
+export async function cameBackGroups(projectId: string, resolvedAt: Record<string, number>, now = Date.now()): Promise<CameBack[]> {
+  const watched = Object.fromEntries(Object.entries(resolvedAt).filter(([id]) => GROUP_ID.test(id)).slice(0, MAX_RESOLVED_IN_QUERY));
+  const condition = unresolvedGroupCondition(watched, "id", "max(createdAt)");
+  if (!condition) return [];
+  const from = Math.max(Math.min(...Object.values(watched)), now - CAME_BACK_LOOKBACK_MS);
+  const rows = await tinybirdRows<{ id: string; tool: string; errorType: string; sample: string; runId: string; lastSeen: string }>(`
+    SELECT ${ERROR_GROUP_ID} AS id, if(toolName != '', toolName, modelId) AS tool, errorType,
+      substring(argMax(errorMessage, createdAt), 1, 200) AS sample, argMax(runId, createdAt) AS runId, max(createdAt) AS lastSeen
+    FROM spans
+    WHERE projectId = '${sqlString(projectId)}' AND ${IS_ERROR} AND createdAt > toDateTime(${seconds(from)})
+    GROUP BY id, tool, errorType
+    HAVING id IN (${Object.keys(watched).map((id) => `'${id}'`).join(",")}) AND ${condition}`);
+  return rows.map((row) => ({
+    id: row.id, runId: row.runId, seenAt: Date.parse(iso(row.lastSeen)),
+    error: [row.tool, row.errorType, row.sample].filter(Boolean).join(" · "),
   }));
 }

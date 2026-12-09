@@ -60,6 +60,49 @@ function analyticsInsert(table: "spans" | "evaluation_scores" | "run_labels", nd
   return fetch(`${requireClickhouseUrl()}/?${params}`, { method: "POST", headers: clickhouseHeaders(), body: ndjson });
 }
 
+/** Same layout as clickhouse/run_labels.sql (a test keeps them in step). The table is new and additive, so the app creates it. */
+export const RUN_LABELS_DDL = [
+  "CREATE TABLE IF NOT EXISTS run_labels",
+  "(",
+  "    `projectId` String,",
+  "    `runId` String,",
+  "    `createdAt` DateTime,",
+  "    `environment` String DEFAULT '',",
+  "    `release` String DEFAULT '',",
+  "    `endUserId` String DEFAULT '',",
+  "    `sessionId` String DEFAULT '',",
+  "    `status` LowCardinality(String),",
+  "    `failureType` LowCardinality(String) DEFAULT '',",
+  "    `failureSource` LowCardinality(String) DEFAULT 'rules',",
+  "    `evidenceSpanId` String DEFAULT '',",
+  "    `evidence` String DEFAULT '',",
+  "    `frustrated` UInt8 DEFAULT 0,",
+  "    `replied` UInt8 DEFAULT 0,",
+  "    `costUsd` Float64 DEFAULT 0,",
+  "    `wastedAfterFailureUsd` Float64 DEFAULT 0,",
+  "    `timeToFailMs` UInt32 DEFAULT 0,",
+  "    `classifierVersion` UInt16 DEFAULT 1,",
+  "    `updatedAt` DateTime DEFAULT now()",
+  ")",
+  "ENGINE = ReplacingMergeTree(updatedAt)",
+  "PARTITION BY toYYYYMM(createdAt)",
+  "ORDER BY (projectId, runId)",
+  "TTL createdAt + toIntervalDay(365)",
+].join("\n");
+
+/** Creates the run_labels table when it is missing; does nothing when it exists. */
+export async function ensureRunLabelsTable() {
+  const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
+    method: "POST", headers: clickhouseHeaders(), body: RUN_LABELS_DDL, cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Could not create run_labels: ${res.status}`);
+}
+
+/** A delete from run_labels before the table exists has nothing to remove, so it counts as done. */
+async function missingLabelsTable(table: string, res: Response) {
+  return table === "run_labels" && /UNKNOWN_TABLE/.test(await res.text().catch(() => ""));
+}
+
 /** Saves failure labels for finished runs in one insert. A later row for the same run replaces the earlier one. */
 export async function insertRunLabels(rows: readonly RunLabelRow[]) {
   if (!rows.length) return;
@@ -393,6 +436,8 @@ export type TraceListFilters = {
   topicSampled?: boolean;
   /** Traces containing this agent-map step ("tool:<name>" or "model:<id>"). */
   node?: string;
+  /** Traces that took this path (id from the paths endpoint). */
+  path?: string;
   /** Traces where step `to` ran directly after step `from` (agent-map arrow). */
   edge?: { from: string; to: string };
   /** Internal: matching ids resolved through the same Flow rules as the drawing. */
@@ -406,7 +451,7 @@ export type TraceListFilters = {
 export type TraceListRow = {
   /** Optional columns, present only when the list asked for them. */
   meta?: Record<string, string>;
-  llmCalls?: number; toolCalls?: number; slowestStepMs?: number; avgStepMs?: number; ttftMs?: number; retries?: number; timeouts?: number;
+  llmCalls?: number; toolCalls?: number; slowestStepMs?: number; slowestStepName?: string; avgStepMs?: number; ttftMs?: number; retries?: number; timeouts?: number;
   firstErrorType?: string; firstErrorMessage?: string; tools?: string; models?: string; rootType?: string;
   runId: string; traceName: string; startedAt: string; lastSeenAt: string; durationMs: number;
   spanCount: number; errorCount: number; totalCostUsd: number; inputTokens: number; outputTokens: number;
@@ -433,6 +478,8 @@ const ERROR_MESSAGE_KEY = `leftUTF8(trimBoth(replaceRegexpAll(replaceRegexpAll(r
 export const ERROR_GROUP_ID = `lower(hex(cityHash64(${ERROR_TOOL}, errorType, ${ERROR_MESSAGE_KEY})))`;
 const STEP_TYPE = `transform(lower(spanType), [${Object.keys(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], [${Object.values(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], lower(spanType))`;
 const STEP_NAME = `multiIf(toolName != '', toolName, modelId != '', modelId, traceName != '', traceName, spanType != '', spanType, 'span')`;
+/** A step that does work itself: not the run's root and not an agent/chain step that only wraps other steps (its time includes theirs). */
+const WORK_STEP = `(parentSpanId != '' AND ${STEP_TYPE} != 'agent')`;
 const NODE_KEY = `concat(${STEP_TYPE}, ':', ${STEP_NAME})`;
 
 function rangeScope(projectId: string, filters: Pick<TraceListFilters, "fromMs" | "toMs">) {
@@ -463,6 +510,7 @@ function traceListClauses(projectId: string, filters: TraceListFilters) {
   if (filters.errorGroup) where.push(`runId IN (SELECT runId FROM spans WHERE ${scope} AND ${IS_ERROR} AND ${ERROR_GROUP_ID} = '${sqlString(filters.errorGroup)}')`);
   if (filters.topic) where.push(filters.topicRunIds?.length ? `runId IN (${filters.topicRunIds.map((id) => `'${sqlString(id)}'`).join(',')})` : '0');
   if (filters.node && !['__start__', '__end__'].includes(filters.node)) where.push(`runId IN (SELECT runId FROM spans WHERE ${scope} AND ${NODE_KEY} = '${sqlString(filters.node)}')`);
+  if (filters.path) where.push(`runId IN (SELECT runId FROM (${pathRunsSql(scope)}) WHERE pathId = '${sqlString(filters.path)}')`);
   if (filters.edge) where.push(filters.flowRunIds?.length ? `runId IN (${filters.flowRunIds.map((id) => `'${sqlString(id)}'`).join(',')})` : '0');
   const having: string[] = [];
   if (filters.status === "error") having.push("errorCount > 0");
@@ -520,7 +568,8 @@ export async function tinybirdRows<T>(sql: string): Promise<T[]> {
 const EXTRA_COLUMNS: Record<string, { sql: string; numeric?: boolean }> = {
   llmCalls: { sql: `countIf(${STEP_TYPE} = 'llm')`, numeric: true },
   toolCalls: { sql: `countIf(${STEP_TYPE} = 'tool')`, numeric: true },
-  slowestStepMs: { sql: `max(latencyMs)`, numeric: true },
+  slowestStepMs: { sql: `if(countIf(${WORK_STEP}) > 0, maxIf(latencyMs, ${WORK_STEP}), max(latencyMs))`, numeric: true },
+  slowestStepName: { sql: `if(countIf(${WORK_STEP}) > 0, argMaxIf(${STEP_NAME}, latencyMs, ${WORK_STEP}), argMax(${STEP_NAME}, latencyMs))` },
   avgStepMs: { sql: `avg(latencyMs)`, numeric: true },
   ttftMs: { sql: `minIf(ttftMs, ttftMs > 0)`, numeric: true },
   retries: { sql: `sum(retryCount)`, numeric: true },
@@ -588,7 +637,9 @@ export async function getRunSummary(projectId: string, runId: string, options: L
 }
 
 async function withExtraColumns(projectId: string, filters: TraceListFilters, rows: TraceListRow[], options: ListOptions) {
-  const extras = (options.extras ?? []).filter((id) => id in EXTRA_COLUMNS);
+  const requested = (options.extras ?? []).filter((id) => id in EXTRA_COLUMNS);
+  // The slowest-step column shows the step's name beside its time.
+  const extras = requested.includes("slowestStepMs") ? [...requested, "slowestStepName"] : requested;
   const keys = [...new Set((options.meta ?? []).map(metadataKey).filter((key): key is string => key !== null))].slice(0, MAX_META_COLUMNS);
   if (!rows.length || (!extras.length && !keys.length)) return rows;
   const selects = [
@@ -902,6 +953,55 @@ export async function traceAgentMap(projectId: string, filters: TraceListFilters
   return { nodes, edges: mapped, totalNodes: Number(rows[0]?.totalNodes ?? 0) + 2, totalEdges: collapsed.length };
 }
 
+/** Most paths returned; the rest are counted in `totalPaths`. */
+export const PATH_LIMIT = 20;
+/** Longest path kept for grouping; longer runs group by their first steps. */
+export const PATH_MAX_STEPS = 30;
+export type AgentPath = {
+  id: string; agent: string; steps: string[]; truncated: boolean;
+  runs: number; share: number; successRate: number; p50DurationMs: number; p95DurationMs: number; avgCostUsd: number; totalCostUsd: number; sampleRunId: string;
+};
+
+/**
+ * One row per run with its path: the steps in start order (steps in the same second ordered by name so a run always
+ * gets the same path), repeats in a row folded into one, and the wrapping root step left out when the run has others.
+ */
+function pathRunsSql(where: string, having = "") {
+  return `SELECT runId, agent, path, truncated, lower(hex(cityHash64(agent, arrayStringConcat(path, '\n')))) AS pathId, startedAt, durationMs, errorCount, recovered, totalCostUsd FROM (
+      SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount,
+        ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
+        arraySort(groupArrayIf(tuple(createdAt, ${NODE_KEY}, parentSpanId = ''), NOT isStreamChunk AND spanType != 'run_end')) AS raw,
+        arrayCompact(arrayMap(x -> x.2, if(arrayExists(x -> NOT x.3, raw), arrayFilter(x -> NOT x.3, raw), raw))) AS full,
+        arraySlice(full, 1, ${PATH_MAX_STEPS}) AS path, length(full) > ${PATH_MAX_STEPS} AS truncated
+      FROM spans WHERE ${where} GROUP BY runId ${having})`;
+}
+
+/** The most common step paths among the runs matching the filters, with how often each ends well, its speed and its cost. */
+export async function traceAgentPaths(projectId: string, filters: TraceListFilters) {
+  const { where, having } = traceListClauses(projectId, filters);
+  const rows = await tinybirdRows<Omit<AgentPath, "share" | "successRate" | "totalCostUsd"> & { pathCostUsd: number; succeeded: number; totalPaths: number; totalRuns: number }>(`
+    SELECT pathId AS id, agent, path AS steps, max(truncated) AS truncated, count() AS runs, countIf(NOT ${FAILED_RUN}) AS succeeded,
+      quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.95)(durationMs) AS p95DurationMs,
+      avg(totalCostUsd) AS avgCostUsd, sum(totalCostUsd) AS pathCostUsd, argMax(runId, startedAt) AS sampleRunId,
+      count() OVER () AS totalPaths, sum(count()) OVER () AS totalRuns
+    FROM (${pathRunsSql(where, having)})
+    WHERE notEmpty(path)
+    GROUP BY id, agent, steps
+    ORDER BY runs DESC, id
+    LIMIT ${PATH_LIMIT}`);
+  const totalRuns = Number(rows[0]?.totalRuns ?? 0);
+  return {
+    totalPaths: Number(rows[0]?.totalPaths ?? 0),
+    totalRuns,
+    paths: rows.map((row): AgentPath => ({
+      id: row.id, agent: row.agent, steps: row.steps, truncated: Boolean(Number(row.truncated)), runs: Number(row.runs),
+      share: Number(row.runs) / Math.max(1, totalRuns), successRate: Number(row.succeeded) / Math.max(1, Number(row.runs)),
+      p50DurationMs: Number(row.p50DurationMs), p95DurationMs: Number(row.p95DurationMs),
+      avgCostUsd: Number(row.avgCostUsd), totalCostUsd: Number(row.pathCostUsd), sampleRunId: row.sampleRunId,
+    })),
+  };
+}
+
 export type FacetCounts = Partial<Record<FacetKey, Array<{ value: string; traces: number }>>>;
 
 /**
@@ -1147,7 +1247,7 @@ export async function deleteProjectAnalytics(projectId: string) {
     const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
       method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE ${condition}`, cache: "no-store",
     });
-    if (!res.ok) throw new Error(`Could not delete ${table}: ${res.status}`);
+    if (!res.ok && !(await missingLabelsTable(table, res))) throw new Error(`Could not delete ${table}: ${res.status}`);
   }
 }
 
@@ -1168,7 +1268,7 @@ export async function purgeExpiredAnalytics(projectIds: string[], days: number, 
     const res = await fetch(`${requireClickhouseUrl()}/?${params}`, {
       method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE ${condition}`, cache: "no-store",
     });
-    if (!res.ok) throw new Error(`Could not purge ${table}: ${res.status}`);
+    if (!res.ok && !(await missingLabelsTable(table, res))) throw new Error(`Could not purge ${table}: ${res.status}`);
   }
 }
 

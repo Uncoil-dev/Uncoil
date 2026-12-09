@@ -1,7 +1,7 @@
 import { inngest } from "@/lib/inngest";
 import { timeMs } from "@/lib/failure-types";
 import { runLabelRow, type LabelSpan, type RunLabelRow } from "@/lib/run-labels";
-import { getSpansForRun, insertRunLabels, projectsWithRecentRuns, unlabelledFinishedRunIds } from "@/lib/tinybird";
+import { ensureRunLabelsTable, getSpansForRun, insertRunLabels, projectsWithRecentRuns, unlabelledFinishedRunIds } from "@/lib/tinybird";
 
 export const RUN_LABEL_EVENT = "uncoil/runs.label";
 /** Runs labelled per project in one pass; the next pass, five minutes later, picks up the rest. */
@@ -84,6 +84,8 @@ export const labelRuns = inngest.createFunction(
 export const labelRunsSweep = inngest.createFunction(
   { id: "label-runs-sweep", name: "Queue run labelling", retries: 1, triggers: [{ cron: "*/5 * * * *" }] },
   async ({ step }) => {
+    // The label table is additive and created on first use, so no hand-run migration is needed.
+    await step.run("ensure-table", ensureRunLabelsTable);
     const projects = await step.run("list-projects", projectsWithRecentRuns);
     if (projects.length) await step.sendEvent("queue-labels", projects.map((projectId) => ({ name: RUN_LABEL_EVENT, data: { projectId } })));
     return { queued: projects.length };

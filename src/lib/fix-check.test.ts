@@ -2,7 +2,7 @@
 // The ClickHouse block runs only when CLICKHOUSE_URL is set:
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=... npx vitest run src/lib/fix-check.test.ts
 import { describe, expect, it } from "vitest";
-import { MAX_LIST_CHECKS, checkFix, errorGroupOfRun, fixStatus, parseSince, releaseFirstSeen, withFixChecks, type FixCheck } from "./fix-check";
+import { MAX_LIST_CHECKS, cameBackGroups, checkFix, errorGroupOfRun, fixStatus, parseSince, releaseFirstSeen, withFixChecks, type FixCheck } from "./fix-check";
 
 describe("fixStatus", () => {
   it("calls a failure fixed only once enough runs came through without it", () => {
@@ -64,6 +64,12 @@ describe.skipIf(!url)("checkFix against ClickHouse", () => {
 
     const check = await checkFix(P, group!, NOW - 10 * HOUR, NOW);
     expect(check).toMatchObject({ runsBefore: 5, failedBefore: 2, runsAfter: 3, failedAfter: 1, lastFailedRunId: "a2", status: "too_early" });
+
+    // Resolved 10 hours ago, the timeout came back in a2; resolved 3 hours ago, it has not. Unknown ids find nothing.
+    expect(await cameBackGroups(P, { [group!]: NOW - 10 * HOUR, ffff: NOW - 10 * HOUR }, NOW)).toEqual([
+      { id: group, runId: "a2", seenAt: Math.floor((NOW - 4 * HOUR) / 1000) * 1000, error: "search · TimeoutError · search timed out after 12s (req 0a0b0c0d0e)" },
+    ]);
+    expect(await cameBackGroups(P, { [group!]: NOW - 3 * HOUR }, NOW)).toEqual([]);
   });
 });
 

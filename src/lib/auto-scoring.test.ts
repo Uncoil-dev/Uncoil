@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkTrigger, estimatedGradeCost, judgeModel, startOfUtcDay, stepMatches } from "../../convex/autoScoring.ts";
+import { checkTrigger, estimatedGradeCost, gradeFailureStatus, JudgeKeyMissingError, judgeModel, startOfUtcDay, stepMatches } from "../../convex/autoScoring.ts";
 
 test("no rule grades every step", () => {
   assert.equal(stepMatches(undefined, { spanType: "llm_call" }), true);
@@ -35,4 +35,10 @@ test("only approved judge models are known, with a cost estimate", () => {
 
 test("the daily window starts at midnight UTC", () => {
   assert.equal(startOfUtcDay(Date.UTC(2026, 9, 21, 22, 13)), Date.UTC(2026, 9, 21));
+});
+
+test("a grade that could not run because no model key is set is skipped, other failures are errors", () => {
+  assert.equal(gradeFailureStatus(new JudgeKeyMissingError()), "skipped");
+  assert.equal(gradeFailureStatus(new Error("Judge request failed")), "error");
+  assert.equal(gradeFailureStatus("boom"), "error");
 });

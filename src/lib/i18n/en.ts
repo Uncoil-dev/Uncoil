@@ -121,6 +121,7 @@ export const en: Copy = {
         ["Spans per day", "10,000", "No daily cap", "No daily cap", "On Free, one runaway loop cannot burn the whole month in a day."],
         ["At the monthly limit", "New data stops until next month", "10% buffer, then stops", "10% buffer, then stops", "You are never billed extra. Data already saved stays."],
         ["Requests per minute", "300", "6,000", "6,000", "Per project."],
+        ["AI checks per day", "50", "No daily cap", "No daily cap", "AI judge grades and test-set answers on our model key, per project. Code checks, and checks on your own model key, are not counted. The day starts at midnight UTC."],
         ["Span size", "256 KB, longer text is trimmed", "1 MB per request", "1 MB per request", "Trimmed spans still show up, just shortened."]
       ] },
       { title: "People and data", rows: [

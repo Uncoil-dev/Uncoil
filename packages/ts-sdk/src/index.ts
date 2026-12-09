@@ -561,6 +561,13 @@ export class UncoilClient {
     console.warn(`Uncoil: run failed at step "${stepName}"${where}`);
   }
 
+  /** Prints the link to a finished run in an interactive terminal. Off in production, without a project id, and when UNCOIL_RUN_LINKS is 0, false, no or off. Internal: called by root steps. */
+  announceFinishedRun(runId: string) {
+    if (!this.failureLinks || !this.apiKey || !this.projectId) return;
+    if (typeof process === 'undefined' || !process.stderr?.isTTY || /^(0|false|no|off)$/i.test((readEnv('UNCOIL_RUN_LINKS') ?? '').trim())) return;
+    console.warn(`Uncoil: run done -> ${this.host}/dashboard/${encodeURIComponent(this.projectId)}/tracing/${encodeURIComponent(runId)}`);
+  }
+
   /** True when this span should be dropped by sampling. */
   private sampledOut(runId: string, data: SpanData) {
     if (this.sampleRate >= 1) return false;
@@ -1038,6 +1045,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     const failed = error !== undefined;
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
     else if (failed) markFailedStep(error, name);
+    else if (options.root) client.announceFinishedRun(runId);
     client.ingest({
       spanId: step.id,
       runId,
@@ -1183,3 +1191,4 @@ export { UncoilTracingProcessor } from "./integrations/openai-agents";
 export { UncoilClaudeAgent } from "./integrations/claude-agent";
 export { init, uninit } from "./integrations/auto";
 export { runDoctor, formatReport, maskKey, type DoctorReport, type DoctorCheck, type DoctorOptions } from "./doctor";
+export { Eval, exactMatch, includes, formatEval, type EvalCase, type EvalOptions, type EvalReport, type EvalCaseResult, type Scorer, type ScorerArgs } from "./eval";

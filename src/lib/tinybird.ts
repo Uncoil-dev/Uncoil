@@ -835,6 +835,24 @@ export async function finishedTraceRunIds(projectId: string, filters: TraceListF
   return rows.map((row) => row.runId);
 }
 
+/** Projects with steps in the last hour: the ones that may have runs waiting for a failure label. */
+export async function projectsWithRecentRuns() {
+  const rows = await tinybirdRows<{ projectId: string }>(`SELECT DISTINCT projectId FROM spans WHERE createdAt > now() - INTERVAL 1 HOUR LIMIT 5000`);
+  return rows.map((row) => row.projectId);
+}
+
+/** Runs from the last day that have been quiet for 5 minutes and have no failure label yet, oldest first. */
+export async function unlabelledFinishedRunIds(projectId: string, limit: number) {
+  const project = `projectId = '${sqlString(projectId)}'`;
+  const rows = await tinybirdRows<{ runId: string }>(`
+    SELECT runId FROM spans WHERE ${project} AND createdAt > now() - INTERVAL 1 DAY
+      AND runId NOT IN (SELECT runId FROM run_labels WHERE ${project})
+    GROUP BY runId HAVING max(createdAt) < now() - INTERVAL 5 MINUTE
+    ORDER BY min(createdAt), runId
+    LIMIT ${Math.max(1, Math.floor(limit))}`);
+  return rows.map((row) => row.runId);
+}
+
 export type MapNode = { id: string; kind: string; name: string; count: number; traces: number; errors: number; p50LatencyMs: number };
 export type MapEdge = { source: string; target: string; count: number; back?: number; errors: number; traces: number; errorRate: number; p50LatencyMs: number };
 export const MAP_NODE_LIMIT = 40;

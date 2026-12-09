@@ -50,7 +50,7 @@ export function DataPath() {
                 <li key={s.step} className="relative flex lg:pr-8">
                   <div
                     className={`flex w-full flex-col border-2 p-5 transition-[background-color,color,border-color,opacity] duration-500 md:p-6 ${
-                      out && on ? "border-[#f4d44d] bg-[#f4d44d] text-[#090909] shadow-[6px_6px_0_0_#eceae3]" : on ? "border-[#eceae3] bg-[#090909]" : "border-[#eceae3]/25 bg-[#090909] opacity-40"
+                      out && on ? "border-[#f4d44d] bg-[#f4d44d] text-[#090909] shadow-[6px_6px_0_0_#eceae3]" : on ? "border-[#eceae3] bg-[#090909]" : "border-[#eceae3]/25 bg-[#090909] opacity-60"
                     }`}
                   >
                     <p className={LABEL}>{`${i + 1} · ${s.step}`}</p>

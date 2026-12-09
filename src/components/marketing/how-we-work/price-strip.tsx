@@ -3,7 +3,7 @@ import { plans } from "@/lib/pricing-plans";
 import { sections } from "@/lib/how-we-work";
 import { DarkField } from "@/components/marketing/home/rounds/dark-field";
 import { BODY, H2, LABEL, WRAP } from "@/components/marketing/home/ui";
-import { FOCUS, Proof } from "./proof";
+import { Proof } from "./proof";
 
 const [, self, enterprise] = sections.find((s) => s.title === "Pricing")?.items ?? [];
 
@@ -27,7 +27,7 @@ export function PriceStrip() {
         <ul className="mt-10 grid border-2 border-[#eceae3] shadow-[10px_10px_0_0_#f4d44d] sm:grid-cols-2 md:mt-14 lg:grid-cols-4">
           {cells.map((c, i) => (
             <li key={c.name} className={`border-[#eceae3]/25 ${i ? "border-t sm:border-t-0" : ""} ${i % 2 ? "sm:border-l" : ""} ${i > 1 ? "sm:border-t lg:border-t-0" : ""} ${i === 2 ? "lg:border-l" : ""}`}>
-              <Link href={c.href} className={`group block h-full bg-[#090909] px-6 py-8 transition-colors duration-200 hover:bg-[#eceae3] hover:text-[#090909] md:px-8 md:py-10 ${FOCUS} focus-visible:-outline-offset-4`}>
+              <Link href={c.href} className={`group block h-full bg-[#090909] px-6 py-8 transition-colors duration-200 hover:bg-[#eceae3] hover:text-[#090909] md:px-8 md:py-10 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#f4d44d]`}>
                 <p className={`${LABEL} opacity-70`}>{c.name}</p>
                 <p className="mt-5 font-pixel text-[clamp(2.8rem,4.6vw,4.5rem)] leading-[0.9] tracking-[-0.07em]">{c.big}</p>
                 <p className="mt-2 font-mono text-xs opacity-70">{c.unit}</p>

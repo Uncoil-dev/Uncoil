@@ -4,7 +4,7 @@ import { plainWordsPrompt, readPlainWords } from "./plain-words-filter.ts";
 
 const NOW = Date.UTC(2026, 11, 9, 15, 30);
 
-test("keeps valid filters and drops unknown fields or unparseable numbers", () => {
+test("keeps valid filters and drops unknown fields or unparsable numbers", () => {
   const result = readPlainWords('{"query":"status:error user:bob colour:red latency:>fast -env:dev timeout","when":null}', NOW);
   assert.equal(result?.query, "status:error user:bob -env:dev timeout");
 });

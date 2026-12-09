@@ -46,3 +46,15 @@ export function lastFour(key: string) {
 export function chatUrl(baseUrl: string) {
   return `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
 }
+
+/** A fixed message for a failed call on a customer's own key. The provider's own error text is not kept: it can echo parts of the key. */
+export function ownKeyErrorMessage(status: number) {
+  if (status === 401 || status === 403) return "The model connection's key was rejected. Check the key in Project settings.";
+  if (status === 402 || status === 429) return "The model provider reported a quota or rate limit on your key.";
+  return `The model provider returned an error (${status}).`;
+}
+
+/** Model for a call on a project's own connection: OpenAI-format connections keep the configured model, others use the connection's own model. */
+export function ownConnectionModel(provider: string, connectionModel: string | null, configured: string) {
+  return ["openai", "custom"].includes(provider) ? configured : connectionModel || configured;
+}

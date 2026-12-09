@@ -4,6 +4,7 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { openAiUsage, traceOperation, tracedJsonRequest } from "@/lib/llm-trace";
 import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
+import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 
 function codeEvaluate(rule: string, output: string, expectedOutput?: string) {
   const normalized = rule.trim();
@@ -39,9 +40,9 @@ export async function POST(request: NextRequest) {
     await traceOperation("Offline evaluation", async () => { for (const item of setup.items) {
       // Each candidate answer and each AI judge grade is one call on Uncoil's model key, counted against a Free project's daily AI checks.
       if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) throw new Error(AI_CHECK_LIMIT_MESSAGE);
-      const model = own?.model || setup.job.model || "gpt-4o-mini";
-      const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Offline evaluation", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${own?.apiKey ?? process.env.OPENAI_API_KEY ?? ""}` }, body: JSON.stringify({ model, temperature: 0, messages: [{ role: "system", content: setup.job.prompt }, { role: "user", content: item.input }] }) }));
-      if (!response.ok) throw new Error(data.error?.message || "Model request failed");
+      const model = own ? ownConnectionModel(own.provider, own.model, setup.job.model || "gpt-4o-mini") : setup.job.model || "gpt-4o-mini";
+      const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Offline evaluation", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${own?.apiKey ?? process.env.OPENAI_API_KEY ?? ""}` }, body: JSON.stringify({ model, temperature: 0, messages: [{ role: "system", content: setup.job.prompt }, { role: "user", content: item.input }] }) }));
+      if (!response.ok) throw new Error(own ? ownKeyErrorMessage(response.status) : data.error?.message || "Model request failed");
       const output = data.choices?.[0]?.message?.content || "";
       for (const evaluator of setup.evaluators) {
         const startedAt = Date.now();
@@ -52,9 +53,9 @@ export async function POST(request: NextRequest) {
           if (evaluator.evaluator.type === "code") { const result = codeEvaluate(evaluator.version.config.rule || evaluator.evaluator.criteria, output, item.expectedOutput); value = result.value; status = result.status; explanation = result.explanation; }
           else {
             if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) throw new Error(AI_CHECK_LIMIT_MESSAGE);
-            const judgeModel = own?.model || evaluator.version.config.model || "gpt-4o-mini";
-            const { response: judge, data: judged } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model: judgeModel, operation: "Offline evaluation", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${own?.apiKey ?? process.env.OPENAI_API_KEY ?? ""}` }, body: JSON.stringify({ model: judgeModel, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: evaluator.version.config.prompt || evaluator.evaluator.criteria }, { role: "user", content: JSON.stringify({ input: item.input, output, expectedOutput: item.expectedOutput }) }] }) }));
-            if (!judge.ok) throw new Error(judged.error?.message || "Judge request failed");
+            const judgeModel = own ? ownConnectionModel(own.provider, own.model, evaluator.version.config.model || "gpt-4o-mini") : evaluator.version.config.model || "gpt-4o-mini";
+            const { response: judge, data: judged } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model: judgeModel, operation: "Offline evaluation", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${own?.apiKey ?? process.env.OPENAI_API_KEY ?? ""}` }, body: JSON.stringify({ model: judgeModel, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: evaluator.version.config.prompt || evaluator.evaluator.criteria }, { role: "user", content: JSON.stringify({ input: item.input, output, expectedOutput: item.expectedOutput }) }] }) }));
+            if (!judge.ok) throw new Error(own ? ownKeyErrorMessage(judge.status) : judged.error?.message || "Judge request failed");
             const parsed = JSON.parse(judged.choices?.[0]?.message?.content || "{}");
             const score = Number(parsed.score);
             if (!Number.isFinite(score)) throw new Error("Judge returned an invalid score");

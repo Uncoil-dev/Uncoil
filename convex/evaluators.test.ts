@@ -88,15 +88,18 @@ async function onlineJudgeProject(planTier: "free" | "pro", gradedToday: number)
   return { t, projectId };
 }
 
-async function gradeSteps(planTier: "free" | "pro", gradedToday: number, spanIds = ["new-span"], judge?: { apiKey: string; baseUrl: string; model: string | null }) {
+async function gradeSteps(planTier: "free" | "pro", gradedToday: number, spanIds = ["new-span"], judge?: { apiKey: string; baseUrl: string; model: string | null; provider: string }, reply?: Response) {
   const env = { secret: process.env.EVALUATION_INTERNAL_SECRET, key: process.env.OPENAI_API_KEY };
   process.env.EVALUATION_INTERNAL_SECRET = "test-secret";
   process.env.OPENAI_API_KEY = "test-key";
   const judgeCalls: string[] = [];
   const judgeKeys: string[] = [];
+  const judgeModels: string[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     judgeCalls.push(url);
     judgeKeys.push(String(new Headers(init?.headers).get("authorization")));
+    judgeModels.push(JSON.parse(String(init?.body)).model);
+    if (reply) return reply.clone();
     return Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true, explanation: "ok" }) } }], usage: { prompt_tokens: 10, completion_tokens: 5 } });
   });
   try {
@@ -107,7 +110,8 @@ async function gradeSteps(planTier: "free" | "pro", gradedToday: number, spanIds
       body = await response.json() as { evaluated: number };
     }
     const used = await t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).reduce((sum, row) => sum + row.used, 0));
-    return { body, judgeCalls, judgeKeys, used };
+    const errors = await t.run(async (ctx) => (await ctx.db.query("evaluationResults").collect()).map((row) => row.error ?? ""));
+    return { body, judgeCalls, judgeKeys, judgeModels, used, errors };
   } finally {
     vi.unstubAllGlobals();
     process.env.EVALUATION_INTERNAL_SECRET = env.secret;
@@ -153,8 +157,17 @@ test("test-set runs and test grades share the Free project's daily AI checks, an
 });
 
 test("a Free project's own model connection grades past the daily limit, on its own key and without using Uncoil's checks", async () => {
-  const own = await gradeSteps("free", FREE_AI_CHECKS_PER_DAY, ["new-span"], { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge" });
+  const own = await gradeSteps("free", FREE_AI_CHECKS_PER_DAY, ["new-span"], { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" });
   expect(own.judgeCalls).toEqual(["https://models.example.com/v1/chat/completions"]);
   expect(own.judgeKeys).toEqual(["Bearer own-key"]);
+  expect(own.judgeModels).toEqual(["small-judge"]);
   expect(own.used).toBe(FREE_AI_CHECKS_PER_DAY);
+});
+
+test("a rejected own key is stored as a fixed message, never the provider's text, which can echo the key", async () => {
+  const rejected = Response.json({ error: { message: "Incorrect API key provided: own-key-secret" } }, { status: 401 });
+  const own = await gradeSteps("pro", 0, ["new-span"], { apiKey: "own-key-secret", baseUrl: "https://models.example.com/v1", model: null, provider: "custom" }, rejected);
+  expect(new Set(own.judgeModels)).toEqual(new Set(["gpt-4o-mini"]));
+  expect(own.errors.join(" ")).not.toContain("own-key-secret");
+  expect(own.errors.join(" ")).toContain("key was rejected");
 });

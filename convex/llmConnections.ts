@@ -32,17 +32,6 @@ export const getDefaultSecret = query({
   },
 });
 
-/** The default connection's sealed key for background grading, which runs with no signed-in user. Only the web server's job secret opens it. */
-export const getDefaultSecretForJob = query({
-  args: { projectId: v.id("projects"), jobSecret: v.string() },
-  handler: async (ctx, { projectId, jobSecret }) => {
-    if (!isJobAuthorized(jobSecret)) return null;
-    const rows = await ctx.db.query("llmConnections").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(MAX_CONNECTIONS);
-    const chosen = rows.find((row) => row.isDefault) ?? rows[0];
-    return chosen ? { id: chosen._id, ciphertext: chosen.ciphertext, baseUrl: chosen.baseUrl, defaultModel: chosen.defaultModel ?? null, provider: chosen.provider } : null;
-  },
-});
-
 export const getSecret = query({
   args: { projectId: v.id("projects"), connectionId: v.id("llmConnections"), jobSecret: v.string() },
   handler: async (ctx, { projectId, connectionId, jobSecret }) => {

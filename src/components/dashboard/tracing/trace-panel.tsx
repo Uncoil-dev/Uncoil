@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { MessageMarkdown } from "./message-markdown";
@@ -241,6 +241,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const name = summary?.traceName || spans?.find((span) => span.traceName)?.traceName || "Trace";
   const tokens = summary ? Number(summary.inputTokens) + Number(summary.outputTokens) : (spans ?? []).reduce((sum, span) => sum + Number(span.inputTokens ?? 0) + Number(span.outputTokens ?? 0), 0);
   const cost = summary?.totalCostUsd ?? (spans ?? []).reduce((sum, span) => sum + Number(span.costUsd ?? 0), 0);
+  const runSplit = useMemo(() => runTokenSplit(spans ?? []), [spans]);
   const whatIf = useMemo(() => modelWhatIf(spans ?? []), [spans]);
   const firstWithUser = spans?.find((span) => span.endUserId);
   const firstWithSession = spans?.find((span) => span.sessionId);
@@ -314,6 +315,9 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         <span>{formatDuration(summary?.durationMs ?? totalMs)}</span>
         <span>{formatCost(cost)}</span>
         <span>{compactNumber(tokens)} tokens</span>
+        {runSplit.cacheHitPct !== null && runSplit.cacheRead + runSplit.cacheWrite > 0 ? (
+          <span title={`Fresh input ${runSplit.fresh.toLocaleString("en-US")} · cache read ${runSplit.cacheRead.toLocaleString("en-US")} · cache write ${runSplit.cacheWrite.toLocaleString("en-US")} · output ${runSplit.output.toLocaleString("en-US")}`}>{runSplit.cacheHitPct}% cached</span>
+        ) : null}
         {spans ? <span>{spans.length} step{spans.length === 1 ? "" : "s"}</span> : null}
         {deadEnds ? <span title="Tool calls that succeeded but returned nothing">{deadEnds} empty tool result{deadEnds === 1 ? "" : "s"}</span> : null}
         {counts.error ? <button type="button" onClick={jumpToError} className="rounded bg-[#3A1C1F] px-1.5 py-0.5 text-[#FF8A8A] hover:bg-[#4A2226]">{counts.error} error{counts.error === 1 ? "" : "s"} · jump</button> : null}
@@ -485,11 +489,16 @@ function StepDetail({ span, projectId, drift, previousInput }: { span: Span; pro
   const usage = contextUsage(span.modelId, span.inputTokens);
   const retiredNote = stepKind(span.spanType) === "llm" ? retiredModelNote(span.modelId) : null;
   const contextLabel = usage ? formatContextUsage(usage) : "";
+  const split = tokenSplit(span);
+  const cached = split.cacheRead > 0 || split.cacheWrite > 0;
+  const num = (n: number) => n.toLocaleString("en-US");
   const attributes: Array<[string, string]> = [
     ["Type", span.spanType], ["Started", formatTime(span.createdAt)], ["Latency", formatDuration(span.latencyMs)],
     ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Finish reason", finish?.reason ?? ""], ["Tool", span.toolName ?? ""],
     ["Tool definitions", schemas ? `~${schemas.tokens.toLocaleString("en-US")} tokens (${schemas.count} ${schemas.count === 1 ? "tool" : "tools"}, estimated)` : ""],
-    ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
+    ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""],
+    ["Fresh input", cached ? num(split.fresh) : ""], ["Cache read", split.cacheRead ? num(split.cacheRead) : ""], ["Cache write", split.cacheWrite ? num(split.cacheWrite) : ""],
+    ["Cache hit", cached && split.cacheHitPct !== null ? `${split.cacheHitPct}% of input` : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
     ["Cost", Number(span.costUsd) ? `${formatCost(Number(span.costUsd))}${listPriced(span.metadata) ? " (list price)" : ""}` : unpriced(span.metadata) ? "no price yet" : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],
   ].filter(([, value]) => value) as Array<[string, string]>;

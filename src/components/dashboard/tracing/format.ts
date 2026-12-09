@@ -1,3 +1,5 @@
+import { cacheTokensFrom } from "../../../../convex/modelPricing.ts";
+
 export function formatDuration(ms: number | null | undefined) {
   const value = Number(ms ?? 0);
   if (!Number.isFinite(value) || value <= 0) return "0 ms";
@@ -53,6 +55,37 @@ export function formatErrorRate(errors: number | null | undefined, calls: number
 
 export function compactNumber(value: number | null | undefined) {
   return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(Number(value ?? 0));
+}
+
+export type TokenSplit = { fresh: number; cacheRead: number; cacheWrite: number; output: number; cacheHitPct: number | null };
+
+/**
+ * Splits a step's tokens into fresh input, cache reads, cache writes and output. Cache counts come from the step metadata;
+ * like the pricing, they count as part of the input unless they are larger than it (then the source counted them apart).
+ * cacheHitPct is the share of input tokens read from the cache, or null when the step has no input.
+ */
+export function tokenSplit(span: { inputTokens?: number; outputTokens?: number; metadata?: string }): TokenSplit {
+  const cache = cacheTokensFrom(parsePayload(span.metadata));
+  const reported = Math.max(0, Number(span.inputTokens ?? 0) || 0);
+  const input = cache.read + cache.write > reported ? reported + cache.read + cache.write : reported;
+  return {
+    fresh: input - cache.read - cache.write,
+    cacheRead: cache.read,
+    cacheWrite: cache.write,
+    output: Math.max(0, Number(span.outputTokens ?? 0) || 0),
+    cacheHitPct: input > 0 ? Math.round((cache.read / input) * 100) : null,
+  };
+}
+
+/** Token split of a whole run: the sum of its steps, with the hit rate taken over all input. */
+export function runTokenSplit(spans: Array<{ inputTokens?: number; outputTokens?: number; metadata?: string }>): TokenSplit {
+  const total = { fresh: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+  for (const span of spans) {
+    const split = tokenSplit(span);
+    total.fresh += split.fresh; total.cacheRead += split.cacheRead; total.cacheWrite += split.cacheWrite; total.output += split.output;
+  }
+  const input = total.fresh + total.cacheRead + total.cacheWrite;
+  return { ...total, cacheHitPct: input > 0 ? Math.round((total.cacheRead / input) * 100) : null };
 }
 
 export const PAGE_SIZES = [25, 50, 100, 200];

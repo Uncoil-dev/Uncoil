@@ -137,3 +137,16 @@ test("compare pages describe Uncoil as open source, matching the MIT license", (
     }
   }
 });
+
+test("compare rows describe Uncoil alerts with the channels on the pricing page", () => {
+  const paid = plans.find((p) => p.id === "pro")?.features.find((f) => /alerts/i.test(f)) ?? "";
+  expect(paid).toMatch(/email/i);
+  expect(paid).toMatch(/slack/i);
+  for (const c of comparisons) {
+    for (const [label, , ours] of c.rows) {
+      if (!/^alerts?$/i.test(label)) continue;
+      expect(ours, c.slug).toMatch(/email/i);
+      expect(ours, c.slug).toMatch(/slack/i);
+    }
+  }
+});

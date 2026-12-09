@@ -88,6 +88,24 @@ const SETS = {
     { kind: "notch", top: "58%", left: "-3%", w: 220, flip: true },
     { kind: "ruler", top: "calc(100% - 44px)", left: "54%", w: 220, strong: true },
   ],
+  // Free tools: a workbench shelf of frames, the once-versus-always sheet, the how-to bench and the letter.
+  toolsShelf: [
+    { kind: "frames", top: "6%", left: "88%", w: 200 },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "6%", w: 260 },
+    { kind: "hatch", top: "40%", left: "-4%", w: 220 },
+  ],
+  toolsOnce: [
+    { kind: "spans", top: "8%", left: "-3%", w: 260 },
+    { kind: "bracket", top: "30%", left: "93%", w: 90 },
+  ],
+  toolsBench: [
+    { kind: "notch", top: "6%", left: "88%", w: 180, flip: true },
+    { kind: "fan", top: "70%", left: "-2%", w: 240 },
+  ],
+  toolsMail: [
+    { kind: "crop", top: "12%", left: "86%", w: 160 },
+    { kind: "steps", top: "40%", left: "-2%", w: 180, flip: true },
+  ],
   facts: [
     { kind: "fan", top: "-18%", left: "-3%", w: 380 },
     { kind: "band", top: "6%", left: "38%", w: 300, flip: true },

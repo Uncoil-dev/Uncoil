@@ -23,7 +23,7 @@
     "uncoil-doctor": "dist/cli.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=18"
   },
   "files": [
     "dist",

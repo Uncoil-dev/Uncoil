@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { runCodeRule, checkCodeRule } from "@/lib/evaluator-rules";
+import { checkCodeRule } from "@/lib/evaluator-rules";
 import { estimateWeekly, pickPreviewRuns, PREVIEW_DAYS, type PreviewRun } from "@/lib/evaluator-preview";
 import { chatUrl, getProjectLlm } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
@@ -14,7 +14,7 @@ import { checkTrigger, judgeModel, DEFAULT_JUDGE_MODEL, type RuleTrigger } from 
 type Body = { type?: string; criteria?: string; model?: string; trigger?: RuleTrigger; sampleRate?: number };
 type Result = { runId: string; input: string; output: string; passed: boolean | null; reason: string };
 
-/** Tries an evaluator that is not saved yet on the project's five newest matching runs, and estimates its weekly volume and cost. Nothing is stored. */
+/** Tries an AI judge (code rules are checked in the browser on the returned outputs) that is not saved yet on the project's five newest matching runs, and estimates its weekly volume and cost. Nothing is stored. */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
   const denied = await denyProjectAccess(request, projectId);
@@ -40,10 +40,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   let note: string | null = matching.length ? null : "No run from the last 7 days matches this rule yet, so there is nothing to try it on.";
   for (const run of matching.slice(0, 5)) {
     const base = { runId: run.runId, input: run.inputPreview, output: run.outputPreview };
-    if (!judge) {
-      try { results.push({ ...base, passed: runCodeRule(criteria, run.outputPreview) === 1, reason: "" }); } catch (error) { results.push({ ...base, passed: null, reason: error instanceof Error ? error.message : "The rule could not run." }); }
-      continue;
-    }
+    // Code rules are checked in the browser against these outputs, so a pasted regular expression never runs on the server.
+    if (!judge) { results.push({ ...base, passed: null, reason: "" }); continue; }
     const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
     if (!key) { note = "Add a model connection in Project settings to try AI judges."; break; }
     if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: projectId as never })) !== true) { note = AI_CHECK_LIMIT_MESSAGE; break; }

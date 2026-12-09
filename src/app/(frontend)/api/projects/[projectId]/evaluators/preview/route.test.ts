@@ -15,9 +15,9 @@ const post = (body: unknown) => POST(new NextRequest("http://localhost/x", { met
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); mutation.mockReset(); });
 
 describe("POST /api/projects/[projectId]/evaluators/preview", () => {
-  it("runs a code rule on real runs and estimates volume at no cost", async () => {
+  it("returns real run outputs for a code rule without running the rule, and estimates volume at no cost", async () => {
     const data = await (await post({ type: "code", criteria: "json_valid", trigger: { when: "run_end" } })).json();
-    expect(data.results.map((r: { passed: boolean }) => r.passed)).toEqual([true, false]);
+    expect(data.results.map((r: { output: string }) => r.output)).toEqual(["{\"ok\":true}", "oops"]);
     expect(data.estimate).toMatchObject({ gradesPerWeek: 200, costPerWeekUsd: 0 });
   });
 

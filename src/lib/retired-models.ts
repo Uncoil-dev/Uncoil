@@ -1,6 +1,6 @@
 import { idCandidates, VERSION_TAIL } from "../../convex/modelPricing.ts";
 
-/** Models the provider has retired, with the replacement it recommends. Taken from the provider's published model deprecation list. */
+/** Models the provider has retired, with the replacement it recommends. Taken from the Anthropic and OpenAI model deprecation pages (retired, or shut down within weeks). */
 export const RETIRED_MODELS: readonly { pattern: string; successor: string }[] = [
   { pattern: "claude-3-5-haiku", successor: "claude-haiku-4-5" },
   { pattern: "claude-3-haiku", successor: "claude-haiku-4-5" },
@@ -12,6 +12,36 @@ export const RETIRED_MODELS: readonly { pattern: string; successor: string }[] =
   { pattern: "claude-sonnet-4", successor: "claude-sonnet-5-5" },
   { pattern: "claude-opus-4-1", successor: "claude-opus-4-8" },
   { pattern: "claude-opus-4", successor: "claude-opus-4-8" },
+  { pattern: "claude-opus-4-5", successor: "claude-opus-5-5" },
+  { pattern: "claude-2.0", successor: "claude-opus-4-8" },
+  { pattern: "claude-2.1", successor: "claude-opus-4-8" },
+  { pattern: "claude-instant-1.2", successor: "claude-haiku-4-5" },
+  { pattern: "gpt-5", successor: "gpt-6.2-sol" },
+  { pattern: "gpt-5-mini", successor: "gpt-6.1-terra" },
+  { pattern: "gpt-5-nano", successor: "gpt-6-luna" },
+  { pattern: "gpt-5-pro", successor: "gpt-6.2-sol" },
+  { pattern: "gpt-5.1", successor: "gpt-6.2-sol" },
+  { pattern: "gpt-5.1-codex", successor: "gpt-6.2-sol" },
+  { pattern: "gpt-5-codex", successor: "gpt-6.2-sol" },
+  { pattern: "gpt-5.3-codex", successor: "gpt-6.2-sol" },
+  { pattern: "gpt-5.4-nano", successor: "gpt-6-luna" },
+  { pattern: "o3", successor: "gpt-6.2-sol" },
+  { pattern: "o3-pro", successor: "gpt-6.2-sol" },
+  { pattern: "o3-mini", successor: "gpt-6.2-sol" },
+  { pattern: "o4-mini", successor: "gpt-6.1-terra" },
+  { pattern: "o1", successor: "gpt-6.2-sol" },
+  { pattern: "o1-pro", successor: "gpt-6.2-sol" },
+  { pattern: "o1-mini", successor: "gpt-6.1-terra" },
+  { pattern: "o1-preview", successor: "gpt-6.2-sol" },
+  { pattern: "gpt-4.1-nano", successor: "gpt-6-luna" },
+  { pattern: "gpt-4.5-preview", successor: "gpt-6-luna" },
+  { pattern: "gpt-4-turbo", successor: "gpt-6.2-sol" },
+  { pattern: "gpt-4-0613", successor: "gpt-6.2-sol" },
+  { pattern: "gpt-4-1106-preview", successor: "gpt-6.2-sol" },
+  { pattern: "gpt-4-0125-preview", successor: "gpt-6.2-sol" },
+  { pattern: "gpt-4-0314", successor: "gpt-6.2-sol" },
+  { pattern: "gpt-3.5-turbo", successor: "gpt-6.1-terra" },
+  { pattern: "chatgpt-4o-latest", successor: "gpt-6.2-sol" },
 ];
 
 /**

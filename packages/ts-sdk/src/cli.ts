@@ -39,7 +39,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil guard simulate [options]
        uncoil fix <runId> "note" [options]
        uncoil guard set-cap <dollars|off> [options]
-       uncoil import <file> --format gateway-json|usage-csv|otlp-json [options]
+       uncoil import <file> --format gateway-json|portkey-json|usage-csv|otlp-json [options]
        uncoil --version
 
 init    Look at this project and say where tracing goes. Changes no files unless you pass --write.
@@ -96,7 +96,7 @@ users costs options: --month <YYYY-MM>, or --from and --to as YYYY-MM-DD (both d
 guard simulate options: --max-cost <usd>, --max-steps <n> and/or --max-repeat <n> (at least one; repeat counts identical tool calls and reads up to 100 runs' spans), --last <n> runs (default 100, max 500), plus --key, --region, --host and --json.
 report options: --include-io adds the failing step's input and output, each trimmed to 2 KB, plus --key, --region, --host.
 
-import options: --format gateway-json, usage-csv or otlp-json (required; otlp-json reads an OTLP/JSON traces export, protobuf files are not supported), --dry-run, plus --key, --region, --host and --json.
+import options: --format gateway-json, portkey-json (a Portkey log export), usage-csv or otlp-json (required; otlp-json reads an OTLP/JSON traces export, protobuf files are not supported), --dry-run, plus --key, --region, --host and --json.
 
 status and test-trace options: --key, --region, --host and --json, as for topics. The full key is never printed.
 
@@ -310,7 +310,7 @@ export async function main(argv: string[]) {
     } catch (error) { console.error((error as Error).message); return 1; }
   }
   if (command === "import") {
-    if (!runId || (format !== "gateway-json" && format !== "usage-csv" && format !== "otlp-json")) return fail(json, "usage", `Usage: uncoil import <file> --format gateway-json|usage-csv|otlp-json [--dry-run]\n\n${HELP}`, 2);
+    if (!runId || (format !== "gateway-json" && format !== "portkey-json" && format !== "usage-csv" && format !== "otlp-json")) return fail(json, "usage", `Usage: uncoil import <file> --format gateway-json|portkey-json|usage-csv|otlp-json [--dry-run]\n\n${HELP}`, 2);
     try {
       const summary = await runImport(runId, { ...options, dryRun, format });
       console.log(json ? JSON.stringify(summary) : formatImportSummary(summary));

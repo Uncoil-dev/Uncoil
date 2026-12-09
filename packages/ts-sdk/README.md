@@ -496,6 +496,8 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 
 `npx @uncoil.dev/sdk import export.json --format gateway-json` reads a request export from an LLM gateway (a JSON array, JSON lines, or a CSV with a header row) and sends each row to Uncoil as one run. Model, token counts, latency, cost, request and response bodies are kept; the user id becomes the end user, the session id becomes the session, and custom properties become run metadata. Imported runs are tagged `gateway-import`, and rows without a request id are skipped. Add `--dry-run` to count what would be imported without sending anything or needing a key. It accepts `--key`, `--region`, `--host` and `--json`.
 
+For a Portkey log export (the JSON lines file from Portkey's Exports page or logs export API), use `--format portkey-json`. Portkey records cost in cents, so it is divided by 100; its token, timing and status fields are read under Portkey's own names, logs that share a trace id become one run, and the `_user` metadata key becomes the end user. Imported runs are tagged `portkey-import`.
+
 For a provider usage export with one row per period or request (a timestamp, model, input and output token counts and cost), use `--format usage-csv`. Each row becomes one LLM call tagged `usage-import`, with no request or response text. Rows without a model are skipped, and importing the same file twice sends the same run ids rather than new ones. Try it first with `--dry-run`.
 
 For an OTLP/JSON traces export (a file with `resourceSpans`), use `--format otlp-json`. Spans are posted to `/api/otel` in batches of 100, and `--dry-run` prints the span and trace counts. Protobuf exports are not supported; export as JSON.

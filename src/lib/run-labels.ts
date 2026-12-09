@@ -1,5 +1,5 @@
 import { explainFailure } from "./explain-failure.ts";
-import { classifyRun, type ClassifyRun, type ClassifySpan, type FailureTypeId } from "./failure-types.ts";
+import { classifyRun, timeMs, type ClassifyRun, type ClassifySpan, type FailureTypeId } from "./failure-types.ts";
 import { ruleFacets } from "./trace-facets.ts";
 
 /** Bumped whenever a rule changes, so newer labels can be told apart from older ones. */
@@ -21,7 +21,7 @@ export type RunLabelRow = {
 };
 
 const USER_TYPES = new Set(["user", "message", "input", "human"]);
-const startMs = (span: LabelSpan) => Date.parse(span.createdAt ?? "") || 0;
+const startMs = (span: LabelSpan) => timeMs(span.createdAt);
 const first = (spans: LabelSpan[], pick: (span: LabelSpan) => string | undefined) => spans.map(pick).find(Boolean) ?? "";
 
 /** Builds the label row for one finished run from its spans. Rules only, no network. */
@@ -29,14 +29,15 @@ export function runLabelRow(projectId: string, runId: string, spans: LabelSpan[]
   const ordered = [...spans].sort((a, b) => startMs(a) - startMs(b));
   const label = classifyRun(ordered, run);
   const facetSpans = ordered.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined }));
-  const explained = explainFailure(ordered.map((s) => ({ ...s, createdAt: s.createdAt ?? "" })));
+  // explainFailure reads ISO times, so ClickHouse times are converted first.
+  const explained = explainFailure(ordered.map((s) => ({ ...s, createdAt: new Date(startMs(s)).toISOString() })));
   const replies = ordered.filter((s) => USER_TYPES.has(s.spanType) && s.input?.trim()).length;
   const sentiment = replies > 1 ? ruleFacets(facetSpans).sentiment : "Neutral";
   const failedStep = explained ? ordered[explained.stepIndex - 1] : undefined;
   const runStart = ordered.length ? startMs(ordered[0]) : 0;
   const failed = run.status === "failed" || (Boolean(label) && run.status !== "completed");
   return {
-    projectId, runId, createdAt: ordered[0]?.createdAt ?? "",
+    projectId, runId, createdAt: new Date(ordered.length ? startMs(ordered[0]) : Date.now()).toISOString(),
     environment: first(ordered, (s) => s.environment), release: first(ordered, (s) => s.release),
     endUserId: first(ordered, (s) => s.endUserId), sessionId: first(ordered, (s) => s.sessionId),
     status: failed ? "failed" : label?.recovered ? "recovered" : "completed",
@@ -45,7 +46,7 @@ export function runLabelRow(projectId: string, runId: string, spans: LabelSpan[]
     frustrated: sentiment === "Negative" || sentiment === "Mixed" ? 1 : 0, replied: replies > 1 ? 1 : 0,
     costUsd: ordered.reduce((sum, s) => sum + (s.costUsd ?? 0), 0),
     wastedAfterFailureUsd: explained?.afterUsd ?? 0,
-    timeToFailMs: failedStep ? Math.max(0, startMs(failedStep) + (failedStep.latencyMs ?? 0) - runStart) : 0,
+    timeToFailMs: failedStep ? Math.round(Math.max(0, startMs(failedStep) + (failedStep.latencyMs ?? 0) - runStart)) : 0,
     classifierVersion: CLASSIFIER_VERSION,
   };
 }

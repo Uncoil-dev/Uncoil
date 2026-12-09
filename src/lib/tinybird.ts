@@ -1125,6 +1125,40 @@ export async function deleteProjectAnalytics(projectId: string) {
   }
 }
 
+/** One end user or one session whose traces someone asked to have deleted. */
+export type ErasureSubject = { kind: "endUser" | "session"; value: string };
+const SUBJECT_COLUMNS = { endUser: "endUserId", session: "sessionId" } as const;
+
+/** Every run one end user or one session appears in, with the sessions those runs belong to and how many steps they hold. */
+export async function findSubjectRuns(projectId: string, subject: ErasureSubject) {
+  if (!subject.value) throw new Error("A deletion request needs a value");
+  const rows = await tinybirdRows<{ runId: string; sessionId: string; steps: string | number }>(
+    `SELECT runId, anyIf(sessionId, sessionId != '') AS sessionId, count() AS steps FROM spans WHERE projectId = '${sqlString(projectId)}' AND ${SUBJECT_COLUMNS[subject.kind]} = '${sqlString(subject.value)}' GROUP BY runId ORDER BY runId`,
+  );
+  return {
+    runIds: rows.map((row) => row.runId),
+    sessionIds: [...new Set(rows.map((row) => row.sessionId).filter(Boolean))],
+    steps: rows.reduce((sum, row) => sum + Number(row.steps), 0),
+  };
+}
+
+/**
+ * Permanently removes every step and score of the listed runs. Whole runs go, not only the steps that carry the
+ * user or session id, since a run's other steps hold the same conversation. Scores go first so a failure leaves
+ * the steps, and the request can simply be repeated.
+ */
+export async function deleteRunAnalytics(projectId: string, runIds: readonly string[]) {
+  if (!runIds.length) return;
+  const ids = runIds.map((id) => `'${sqlString(id)}'`).join(",");
+  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, max_query_size: "8388608" });
+  for (const [table, runColumn] of [["evaluation_scores", "traceId"], ["spans", "runId"]] as const) {
+    const res = await fetch(`${requireClickhouseUrl()}/?${params}`, {
+      method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE projectId = '${sqlString(projectId)}' AND ${runColumn} IN (${ids})`, cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`Could not delete ${table}: ${res.status}`);
+  }
+}
+
 /**
  * Removes analytics rows older than `days` days for the given projects, one delete per table however many
  * projects. Runs listed in `kept` are left alone (steps by runId, scores by the run they belong to), so a kept

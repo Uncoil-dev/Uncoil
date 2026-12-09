@@ -243,6 +243,24 @@ test("cost and savings queries escape the project id and clamp the day window", 
   }
 });
 
+test("costBreakdown ranks spend by coding session and by repo tag", async () => {
+  const filters = { fromMs: Date.parse("2026-01-02"), toMs: Date.parse("2026-01-03") } as Parameters<typeof costBreakdown>[1];
+  reply = (call) => {
+    const sql = String(call.init.body);
+    if (!sql.includes("UNION ALL")) return Response.json({ data: [] });
+    return Response.json({ data: [
+      { field: "session", key: "sess-a", calls: 4, traces: 2, costUsd: 3.5, inputTokens: 900, outputTokens: 80, avgLatencyMs: 500 },
+      { field: "repo", key: "repo:shop-api", calls: 4, traces: 2, costUsd: 3.5, inputTokens: 900, outputTokens: 80, avgLatencyMs: 500 },
+    ] });
+  };
+  const result = await costBreakdown("proj_1", filters);
+  assert.deepEqual(result.groups.session.map((row) => [row.key, row.costUsd]), [["sess-a", 3.5]]);
+  assert.deepEqual(result.groups.repo.map((row) => [row.key, row.costUsd]), [["repo:shop-api", 3.5]]);
+  const sql = calls.map((call) => String(call.init.body)).find((body) => body.includes("UNION ALL")) ?? "";
+  assert.ok(sql.includes("sessionId AS key"));
+  assert.ok(sql.includes("arrayFirst(t -> startsWith(t, 'repo:'), tags) AS key"));
+});
+
 test("costBreakdown groups spend by a metadata key and keeps an (unset) bucket", async () => {
   const filters = { fromMs: Date.parse("2026-01-02"), toMs: Date.parse("2026-01-03") } as Parameters<typeof costBreakdown>[1];
   reply = (call) => {

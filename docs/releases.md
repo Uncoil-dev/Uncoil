@@ -11,6 +11,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ### Plans
 - Plan allowances are updated: Pro includes 200,000 spans a month and up to 3 members, and Team includes 1,000,000 spans a month and up to 10 members. Prices, history and the Free plan stay the same.
 - Turning the remote kill switch on (from outside your code) is part of Pro and Team. On Free the request is refused with an upgrade link; checking and clearing a halt, and the SDK's cost caps and loop stops, work on every plan.
+- The pricing page FAQ now opens with what counts toward your limit (only spans; scores, feedback, evaluations, prompts and datasets never do) and adds answers on checking usage, how Langfuse, LangSmith and Helicone bill, discounts, and when your card is charged.
 
 ### Features
 - The pricing page is redrawn again, shorter and in one piece with the homepage. It opens on one wide plan table with each fact lined up across Free, Pro, Team and Enterprise, then a price calculator (pick a kind of agent or slide runs and steps to see the plan and price), what the same traffic costs on other tools, every plan detail in one table, the four ways to leave, the questions with a new answer on where your data is kept, and a short note from the builder. The Enterprise plan no longer lists single sign-on, which is not offered yet.

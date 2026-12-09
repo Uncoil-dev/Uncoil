@@ -2,13 +2,13 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
-import { effectiveRetentionDays, groupProjectsByRetention } from "@/lib/retention";
+import { MAX_KEPT_RUNS, effectiveRetentionDays, groupProjectsByRetention } from "@/lib/retention";
 import { purgeExpiredAnalytics } from "@/lib/tinybird";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_ROUNDS_PER_PROJECT = 20;
 /** Above every plan's cap. A project keeping more than this (say after a downgrade) is left out of the analytics delete. */
-export const MAX_KEPT_PER_PROJECT = 10_000;
+export const MAX_KEPT_PER_PROJECT = MAX_KEPT_RUNS;
 /** Most kept runs named in one analytics delete, so the statement stays a few MiB at most. */
 const MAX_KEPT_PER_DELETE = 10_000;
 

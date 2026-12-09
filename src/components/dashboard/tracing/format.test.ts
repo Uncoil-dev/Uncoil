@@ -9,6 +9,7 @@ import {
   compactNumber,
   costShareLabel,
   contentNotRecorded,
+  listPriced,
   hiddenErrorReason,
   agentPrefixedName,
   downloadBody,
@@ -251,6 +252,14 @@ test("hiddenErrorReason: a failed step with no message still says why", () => {
   assert.deepEqual(hiddenErrorReason({ errorType: "RateLimitError", metadata: { errorCode: 42.9 } }), { label: "RateLimitError", note: "" });
   assert.deepEqual(hiddenErrorReason({ errorType: "RateLimitError", metadata: { errorCode: 700 } }), { label: "RateLimitError", note: "" });
   assert.equal(hiddenErrorReason({ errorType: "TypeError", errorMessage: "boom", metadata: '{"contentRecorded":false,"errorCode":"500"}' }), null);
+});
+
+test("listPriced: only steps ingest priced from public list prices", () => {
+  assert.equal(listPriced('{"costSource":"list","team":"a"}'), true);
+  assert.equal(listPriced({ costSource: "list" }), true);
+  assert.equal(listPriced('{"costSource":"provider"}'), false);
+  assert.equal(listPriced("not json"), false);
+  assert.equal(listPriced(undefined), false);
 });
 
 test("contentNotRecorded: only spans the SDK marked with contentRecorded false", () => {

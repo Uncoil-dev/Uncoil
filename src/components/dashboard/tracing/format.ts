@@ -208,6 +208,14 @@ export function contentNotRecorded(metadata: string | object | null | undefined)
   return typeof parsed === "object" && parsed !== null && (parsed as { contentRecorded?: unknown }).contentRecorded === false;
 }
 
+/** True when ingest worked out the step's cost from public list prices (no cost sent, no project price for the model). */
+export function listPriced(metadata: string | object | null | undefined): boolean {
+  const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
+  return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "list";
+}
+
+export const LIST_PRICE_NOTE = "Worked out from public list prices. Save your own price under Settings, Model Definitions.";
+
 /** Error codes the SDKs keep when content capture is off: an HTTP status or a Node-style code such as ECONNRESET. */
 const SAFE_ERROR_CODE = /^(?:[1-5]\d\d|[A-Z][A-Z0-9_]{1,40})$/;
 

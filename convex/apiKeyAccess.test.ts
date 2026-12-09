@@ -62,3 +62,9 @@ test("a read-only key can read but not change data", async () => {
   expect(await t.query(api.fixes.listByFingerprint, { apiKeyHash: "h", fingerprint: "f" })).toEqual([]);
   expect(await t.mutation(api.fixes.add, { apiKeyHash: "h", fingerprint: "f", note: "x" })).toBeNull();
 });
+
+test("a read-only key cannot write the run span cache that ingest fills", async () => {
+  const { t, projectId } = await setup({ apiKeyScope: "read" });
+  const write = () => t.mutation(api.analyticsCache.upsertRunSpanCache, { projectId, runId: "r1", runStatus: "completed", spans: [], refresh: "normal", apiKeyHash: "h" });
+  await expect(write()).rejects.toThrow("Invalid API key");
+});

@@ -537,9 +537,15 @@ export class UncoilClient {
     if (this.spool) {
       const spool = this.spool;
       queueMicrotask(() => {
-        const spans = spool.takeAbandoned();
-        if (spans.length) this.log(`sending ${spans.length} spans left on disk by an earlier run`);
-        for (const saved of spans) this.send(saved as unknown as SpanData & { spanId: string });
+        try {
+          const { spans, release } = spool.takeAbandoned();
+          if (spans.length) this.log(`sending ${spans.length} spans left on disk by an earlier run`);
+          // send() writes each span to this client's spool first, so the old files can go once the loop ends.
+          for (const saved of spans) this.send(saved as unknown as SpanData & { spanId: string });
+          release();
+        } catch {
+          // Replay is best effort and must never throw into the app.
+        }
       });
     }
   }
@@ -701,8 +707,8 @@ export class UncoilClient {
           response = await doFetch();
         }
         this.log(`ingest responded with status ${response.status}`);
-        // An answer other than a 5xx or 429 is final, so the span leaves the disk copy; those two are tried again on the next start.
-        if (response.status < 500 && response.status !== 429) this.spool?.done(span.spanId);
+        // An answer other than a 5xx, 408 or 429 is final, so the span leaves the disk copy; those are tried again on the next start.
+        if (response.status < 500 && response.status !== 408 && response.status !== 429) this.spool?.done(span.spanId);
         return this.checkIngestResponse(response);
       }).catch((err) => this.report(new UncoilError("network", `Could not reach Uncoil (${err?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped.")));
       this.pending.add(send);

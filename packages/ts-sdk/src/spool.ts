@@ -29,21 +29,26 @@ export class Spool {
 
   /** `option` false turns the spool off, a string picks the folder. UNCOIL_SPOOL=off and UNCOIL_SPOOL_DIR do the same. */
   static create(apiKey: string, option: boolean | string | undefined): Spool | null {
-    const node = nodeModules();
-    if (!node || !apiKey || option === false) return null;
-    if (typeof option !== "string" && /^(0|false|no|off)$/i.test((readEnv("UNCOIL_SPOOL") ?? "").trim())) return null;
-    const dir = typeof option === "string" && option ? option : readEnv("UNCOIL_SPOOL_DIR")?.trim() || node.path.join(node.os.homedir() || node.os.tmpdir(), ".uncoil", "spool");
-    const prefix = node.crypto.createHash("sha256").update(apiKey).digest("hex").slice(0, 12);
-    const file = node.path.join(dir, `${prefix}.${process.pid}.${Date.now()}-${fileCounter++}.jsonl`);
-    return new Spool(node, dir, prefix, file);
+    try {
+      const node = nodeModules();
+      if (!node || !apiKey || option === false) return null;
+      if (typeof option !== "string" && /^(0|false|no|off)$/i.test((readEnv("UNCOIL_SPOOL") ?? "").trim())) return null;
+      const dir = typeof option === "string" && option ? option : readEnv("UNCOIL_SPOOL_DIR")?.trim() || node.path.join(node.os.homedir() || node.os.tmpdir(), ".uncoil", "spool");
+      const prefix = node.crypto.createHash("sha256").update(apiKey).digest("hex").slice(0, 12);
+      const file = node.path.join(dir, `${prefix}.${process.pid}.${Date.now()}-${fileCounter++}.jsonl`);
+      return new Spool(node, dir, prefix, file);
+    } catch {
+      return null; // no home folder or a partial Node.js shim: run without a disk copy
+    }
   }
 
   private append(line: string) {
     if (this.broken) return;
     try {
-      if (this.bytes === 0) this.node.fs.mkdirSync(this.dir, { recursive: true });
-      this.node.fs.appendFileSync(this.file, line + "\n");
-      this.bytes += line.length + 1;
+      // Spans can hold prompts, so only the user who runs the app may read them.
+      if (this.bytes === 0) this.node.fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      this.node.fs.appendFileSync(this.file, line + "\n", { mode: 0o600 });
+      this.bytes += Buffer.byteLength(line) + 1;
     } catch {
       // A read-only or full disk (serverless, locked-down containers) turns the spool off; sending goes on.
       this.broken = true;
@@ -53,8 +58,9 @@ export class Spool {
   /** Keep a span on disk until `done` is called for it. */
   write(spanId: string, json: string) {
     // Answered spans only take room until the next compact, so a busy app clears them before giving up on the disk copy.
-    if (this.bytes + json.length > MAX_SPOOL_FILE_BYTES) this.compact();
-    if (this.bytes + json.length > MAX_SPOOL_FILE_BYTES) return;
+    const size = Buffer.byteLength(json);
+    if (this.bytes + size > MAX_SPOOL_FILE_BYTES) this.compact();
+    if (this.bytes + size > MAX_SPOOL_FILE_BYTES) return;
     this.open.set(spanId, json);
     this.append(json);
   }
@@ -71,20 +77,28 @@ export class Spool {
     try {
       if (this.open.size === 0) { this.node.fs.rmSync(this.file, { force: true }); this.bytes = 0; return; }
       const text = [...this.open.values()].join("\n") + "\n";
-      this.node.fs.writeFileSync(`${this.file}.tmp`, text);
+      this.node.fs.writeFileSync(`${this.file}.tmp`, text, { mode: 0o600 });
       this.node.fs.renameSync(`${this.file}.tmp`, this.file);
-      this.bytes = text.length;
+      this.bytes = Buffer.byteLength(text);
     } catch { this.broken = true; }
   }
 
-  /** Claim the spool files of processes with this key that are gone and return their unanswered spans. */
-  takeAbandoned(): Record<string, unknown>[] {
+  /**
+   * Claim the spool files of processes with this key that are gone and return their unanswered spans.
+   * Call `release` once those spans are in this spool, so a crash during replay loses nothing.
+   * At most half a file's worth is claimed per start; the rest waits for the next one.
+   */
+  takeAbandoned(): { spans: Record<string, unknown>[]; release: () => void } {
     const { fs, path } = this.node;
-    let names: string[];
-    try { names = fs.readdirSync(this.dir); } catch { return []; }
-    const startedAt = Date.now() - process.uptime() * 1000;
     const spans: Record<string, unknown>[] = [];
+    const claimedFiles: string[] = [];
+    const release = () => { for (const file of claimedFiles) fs.rmSync(file, { force: true }); };
+    let names: string[];
+    let startedAt: number;
+    try { names = fs.readdirSync(this.dir); startedAt = Date.now() - process.uptime() * 1000; } catch { return { spans, release }; }
+    let budget = MAX_SPOOL_FILE_BYTES / 2;
     for (const name of names) {
+      if (budget <= 0) break;
       const match = name.match(/^([0-9a-f]{12})\.(\d+)\.[\w-]+\.jsonl$/);
       const full = path.join(this.dir, name);
       if (!match || match[1] !== this.prefix || full === this.file) continue;
@@ -96,8 +110,10 @@ export class Spool {
         if (pid === process.pid ? mtimeMs >= startedAt : processAlive(pid)) continue;
         const claimed = `${full}.claim-${process.pid}`;
         fs.renameSync(full, claimed);
-        const lines = fs.readFileSync(claimed, "utf8").split("\n");
-        fs.rmSync(claimed, { force: true });
+        claimedFiles.push(claimed);
+        const text = fs.readFileSync(claimed, "utf8");
+        budget -= Buffer.byteLength(text);
+        const lines = text.split("\n");
         const pending = new Map<string, Record<string, unknown>>();
         for (const line of lines) {
           let item: Record<string, unknown>;
@@ -108,7 +124,7 @@ export class Spool {
         spans.push(...pending.values());
       } catch { /* another process claimed it first */ }
     }
-    return spans;
+    return { spans, release };
   }
 }
 

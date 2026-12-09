@@ -323,9 +323,12 @@ export default defineSchema({
     createdBy: v.string(),
     createdAt: v.number(),
     revokedAt: v.optional(v.number()),
+    expiresAt: v.optional(v.number()),
+    hideContent: v.optional(v.boolean()),
   })
     .index("by_token", ["token"])
-    .index("by_projectId_and_runId", ["projectId", "runId"]),
+    .index("by_projectId_and_runId", ["projectId", "runId"])
+    .index("by_projectId", ["projectId"]),
 
   analyticsStatsCache: defineTable({
     projectId: v.id("projects"),

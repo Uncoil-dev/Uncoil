@@ -108,6 +108,19 @@ def test_reads_a_gateway_csv_with_bodies_as_json_text():
     assert span["spanId"] == "import_req_3" and span["inputTokens"] == 7 and span["input"] == {"messages": []}
 
 
+def test_maps_langfuse_and_langsmith_steps_like_the_typescript_cli():
+    root = import_cmd.map_langfuse_row({"id": "o1", "traceId": "t1", "type": "SPAN", "name": "agent", "startTime": "2026-12-01T10:00:00.000Z", "endTime": "2026-12-01T10:00:02.000Z", "sessionId": "s1"})
+    llm = import_cmd.map_langfuse_row({"id": "o2", "trace_id": "t1", "parent_observation_id": "o1", "type": "GENERATION", "model": "gpt-4o", "usage_details": {"input": 30, "output": 7},
+                                       "cost_details": {"total": 0.0004}, "level": "ERROR", "status_message": "rate limited"})
+    assert root["runId"] == llm["runId"] == "import_langfuse_t1" and root["traceName"] == "agent" and root["latencyMs"] == 2000 and root["sessionId"] == "s1"
+    assert llm["parentSpanId"] == root["spanId"] and llm["spanType"] == "llm_call" and llm["inputTokens"] == 30 and llm["costUsd"] == 0.0004 and llm["errorMessage"] == "rate limited"
+    tool = import_cmd.map_langsmith_row({"id": "r2", "trace_id": "r1", "parent_run_id": "r1", "run_type": "tool", "name": "search", "session_id": "project-1", "start_time": "2026-12-01T10:00:00.250",
+                                         "end_time": "2026-12-01T10:00:01", "error": "Timeout", "extra": {"metadata": {"thread_id": "th-1", "ls_provider": "openai"}}})
+    assert tool["spanId"] == "import_langsmith_r2" and tool["parentSpanId"] == "import_langsmith_r1" and tool["toolName"] == "search" and tool["createdAt"] == "2026-12-01T10:00:00.250Z"
+    assert tool["latencyMs"] == 750 and tool["sessionId"] == "th-1" and tool["metadata"] == {"thread_id": "th-1", "step": "search", "source": "langsmith-import"}
+    assert import_cmd.map_langsmith_row({"run_type": "llm"}) is None and len(import_cmd.parse_gateway_export('{"runs": [{"id": "a"}, {"id": "b"}]}')) == 2
+
+
 def test_maps_portkey_logs_like_the_typescript_cli():
     log = {"id": "log-1", "trace_id": "tr-1", "ai_org": "openai", "ai_model": "gpt-4o", "req_units": 40, "res_units": 8,
            "cost": 0.25, "response_time": 912, "response_status_code": 500, "metadata": {"_user": "user-3", "feature": "search"}}

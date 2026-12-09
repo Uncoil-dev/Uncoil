@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCommand } from "../src/cli";
-import { batchOtlp, countOtlp, formatImportSummary, mapGatewayRow, mapPortkeyRow, mapUsageRow, parseGatewayExport, runImport } from "../src/import";
+import { batchOtlp, countOtlp, formatImportSummary, mapGatewayRow, mapLangfuseRow, mapLangSmithRow, mapPortkeyRow, mapUsageRow, parseGatewayExport, runImport } from "../src/import";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -14,6 +14,26 @@ const row = {
   prompt_tokens: 12, completion_tokens: 3, latency: 840, cost: 0.0002, user_id: "user-7",
   properties: { "Session-Id": "sess-9", team: "support" }, status: 200,
 };
+
+describe("trace exports with nested steps", () => {
+  it("keeps a Langfuse trace as one run with its step tree, tokens, cost and error", () => {
+    const root = mapLangfuseRow({ id: "o1", traceId: "t1", type: "SPAN", name: "agent", startTime: "2026-12-01T10:00:00.000Z", endTime: "2026-12-01T10:00:02.000Z", userId: "u1", sessionId: "s1" })!;
+    const llm = mapLangfuseRow({ id: "o2", trace_id: "t1", parent_observation_id: "o1", type: "GENERATION", name: "answer", model: "gpt-4o", start_time: "2026-12-01T10:00:00.500Z", end_time: "2026-12-01T10:00:01.400Z", usage_details: { input: 30, output: 7 }, cost_details: { total: 0.0004 }, level: "ERROR", status_message: "rate limited", metadata: '{"team":"x"}' })!;
+    expect(root).toMatchObject({ runId: "import_langfuse_t1", traceName: "agent", spanType: "agent", latencyMs: 2000, endUserId: "u1", sessionId: "s1" });
+    expect(llm).toMatchObject({ runId: root.runId, parentSpanId: root.spanId, spanType: "llm_call", modelId: "gpt-4o", inputTokens: 30, outputTokens: 7, costUsd: 0.0004, latencyMs: 900, errorMessage: "rate limited" });
+    expect(llm.metadata).toEqual({ team: "x", step: "answer", source: "langfuse-import" });
+    expect(mapLangfuseRow({ type: "SPAN" })).toBeNull();
+  });
+
+  it("reads LangSmith runs: model and thread from metadata, zone-less UTC times, the project id left out", () => {
+    const tool = mapLangSmithRow({ id: "r2", trace_id: "r1", parent_run_id: "r1", run_type: "tool", name: "search", session_id: "project-1", start_time: "2026-12-01T10:00:00.250", end_time: "2026-12-01T10:00:01", error: "Timeout", extra: { metadata: { thread_id: "th-1", user_id: "u2", ls_provider: "openai" } } })!;
+    expect(tool).toMatchObject({ runId: "import_langsmith_r1", parentSpanId: "import_langsmith_r1", spanType: "tool_call", toolName: "search", createdAt: "2026-12-01T10:00:00.250Z", latencyMs: 750, sessionId: "th-1", endUserId: "u2", errorType: "imported_error", errorMessage: "Timeout" });
+    expect(tool.metadata).toEqual({ thread_id: "th-1", user_id: "u2", step: "search", source: "langsmith-import" });
+    const llm = mapLangSmithRow({ id: "r3", run_type: "llm", prompt_tokens: 9, completion_tokens: 4, total_cost: 0.001, extra: { invocation_params: { model: "claude-sonnet-4-5" } } })!;
+    expect(llm).toMatchObject({ runId: "import_langsmith_r3", traceName: undefined, modelId: "claude-sonnet-4-5", inputTokens: 9, outputTokens: 4, costUsd: 0.001 });
+    expect(parseGatewayExport(JSON.stringify({ runs: [{ id: "a" }, { id: "b" }] }))).toHaveLength(2);
+  });
+});
 
 describe("Portkey log export mapping", () => {
   const log = {

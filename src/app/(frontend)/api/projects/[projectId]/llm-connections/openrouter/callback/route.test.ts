@@ -39,7 +39,7 @@ beforeEach(() => {
   vi.stubEnv("UNCOIL_CONNECTION_KEY", Buffer.alloc(32, 7).toString("base64"));
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
     exchanges.push(JSON.parse(String(init.body)));
-    return new Response(JSON.stringify({ key: "sk-or-v1-secret1234" }), { status: 200 });
+    return new Response(JSON.stringify({ key: "sk-or-v1-aaaaaaaa1234" }), { status: 200 });
   });
 });
 
@@ -60,7 +60,7 @@ describe("GET OpenRouter sign-in callback", () => {
     const saved = mutations[0].args;
     expect(saved).toMatchObject({ projectId: "proj_1", provider: "openrouter", baseUrl: "https://openrouter.ai/api/v1", keyLast4: "1234" });
     expect(String(saved.ciphertext)).toMatch(/^v2\./);
-    expect(JSON.stringify(saved)).not.toContain("sk-or-v1-secret1234");
+    expect(JSON.stringify(saved)).not.toContain("sk-or-v1-aaaaaaaa1234");
   });
 
   it("refuses without the verifier cookie or a code, before asking OpenRouter", async () => {

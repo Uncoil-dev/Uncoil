@@ -320,7 +320,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           </button>
         ) : null}
         {saidDone ? (
-          <button type="button" onClick={() => jumpToStep(saidDone.spanId)} title={`The last answer says "${saidDone.claim}" but no tool step in this run succeeded`} className="rounded bg-[#3A2D12] px-1.5 py-0.5 text-[#F5C451] hover:bg-[#4A3A18]">
+          <button type="button" onClick={() => jumpToStep(saidDone.spanId)} title={`The last answer says "${saidDone.claim}" but every tool step in this run failed or came back empty`} className="rounded bg-[#3A2D12] px-1.5 py-0.5 text-[#F5C451] hover:bg-[#4A3A18]">
             Said done, did nothing
           </button>
         ) : null}

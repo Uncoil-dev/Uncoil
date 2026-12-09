@@ -37,7 +37,7 @@ test("a full plan refuses a new keep but still refreshes a run that is already k
   const later = Date.now() + 60_000;
   for (let i = 0; i < 200; i++) await addRun(`k${i}`, later);
   await addRun("new");
-  await expect(owner.mutation(api.keptRuns.keepRun, { projectId, runId: "new", keep: true })).rejects.toThrow("keeps up to 200 runs");
+  await expect(owner.mutation(api.keptRuns.keepRun, { projectId, runId: "new", keep: true })).rejects.toMatchObject({ data: { code: "kept_run_limit", message: expect.stringContaining("keeps up to 200 runs") } });
   const refreshed = await owner.mutation(api.keptRuns.keepRun, { projectId, runId: "k0", keep: true });
   expect(refreshed.keepUntil).toBeGreaterThan(later);
 });

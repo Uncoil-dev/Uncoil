@@ -385,6 +385,8 @@ export type TraceListFilters = {
   topicSampled?: boolean;
   /** Traces containing this agent-map step ("tool:<name>" or "model:<id>"). */
   node?: string;
+  /** Traces that took this path (id from the paths endpoint). */
+  path?: string;
   /** Traces where step `to` ran directly after step `from` (agent-map arrow). */
   edge?: { from: string; to: string };
   /** Internal: matching ids resolved through the same Flow rules as the drawing. */
@@ -457,6 +459,7 @@ function traceListClauses(projectId: string, filters: TraceListFilters) {
   if (filters.errorGroup) where.push(`runId IN (SELECT runId FROM spans WHERE ${scope} AND ${IS_ERROR} AND ${ERROR_GROUP_ID} = '${sqlString(filters.errorGroup)}')`);
   if (filters.topic) where.push(filters.topicRunIds?.length ? `runId IN (${filters.topicRunIds.map((id) => `'${sqlString(id)}'`).join(',')})` : '0');
   if (filters.node && !['__start__', '__end__'].includes(filters.node)) where.push(`runId IN (SELECT runId FROM spans WHERE ${scope} AND ${NODE_KEY} = '${sqlString(filters.node)}')`);
+  if (filters.path) where.push(`runId IN (SELECT runId FROM (${pathRunsSql(scope)}) WHERE pathId = '${sqlString(filters.path)}')`);
   if (filters.edge) where.push(filters.flowRunIds?.length ? `runId IN (${filters.flowRunIds.map((id) => `'${sqlString(id)}'`).join(',')})` : '0');
   const having: string[] = [];
   if (filters.status === "error") having.push("errorCount > 0");
@@ -879,6 +882,55 @@ export async function traceAgentMap(projectId: string, filters: TraceListFilters
   const collapsed = collapseFlowReturns(nodes.map((node) => ({ key: node.id })), [...edges.values()], pairs);
   const mapped: MapEdge[] = collapsed.sort((a, b) => b.count + (b.back ?? 0) - a.count - (a.back ?? 0)).slice(0, MAP_EDGE_LIMIT).map((edge) => ({ source: edge.source, target: edge.target, count: edge.count, back: edge.back, errors: edge.errors, traces: edge.traces, errorRate: edge.errors / Math.max(1, edge.count + (edge.back ?? 0)), p50LatencyMs: median(edge.latencies) }));
   return { nodes, edges: mapped, totalNodes: Number(rows[0]?.totalNodes ?? 0) + 2, totalEdges: collapsed.length };
+}
+
+/** Most paths returned; the rest are counted in `totalPaths`. */
+export const PATH_LIMIT = 20;
+/** Longest path kept for grouping; longer runs group by their first steps. */
+export const PATH_MAX_STEPS = 30;
+export type AgentPath = {
+  id: string; agent: string; steps: string[]; truncated: boolean;
+  runs: number; share: number; successRate: number; p50DurationMs: number; p95DurationMs: number; avgCostUsd: number; totalCostUsd: number; sampleRunId: string;
+};
+
+/**
+ * One row per run with its path: the steps in start order (steps in the same second ordered by name so a run always
+ * gets the same path), repeats in a row folded into one, and the wrapping root step left out when the run has others.
+ */
+function pathRunsSql(where: string, having = "") {
+  return `SELECT runId, agent, path, truncated, lower(hex(cityHash64(agent, arrayStringConcat(path, '\n')))) AS pathId, startedAt, durationMs, errorCount, recovered, totalCostUsd FROM (
+      SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount,
+        ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
+        arraySort(groupArrayIf(tuple(createdAt, ${NODE_KEY}, parentSpanId = ''), NOT isStreamChunk AND spanType != 'run_end')) AS raw,
+        arrayCompact(arrayMap(x -> x.2, if(arrayExists(x -> NOT x.3, raw), arrayFilter(x -> NOT x.3, raw), raw))) AS full,
+        arraySlice(full, 1, ${PATH_MAX_STEPS}) AS path, length(full) > ${PATH_MAX_STEPS} AS truncated
+      FROM spans WHERE ${where} GROUP BY runId ${having})`;
+}
+
+/** The most common step paths among the runs matching the filters, with how often each ends well, its speed and its cost. */
+export async function traceAgentPaths(projectId: string, filters: TraceListFilters) {
+  const { where, having } = traceListClauses(projectId, filters);
+  const rows = await tinybirdRows<Omit<AgentPath, "share" | "successRate" | "totalCostUsd"> & { pathCostUsd: number; succeeded: number; totalPaths: number; totalRuns: number }>(`
+    SELECT pathId AS id, agent, path AS steps, max(truncated) AS truncated, count() AS runs, countIf(NOT ${FAILED_RUN}) AS succeeded,
+      quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.95)(durationMs) AS p95DurationMs,
+      avg(totalCostUsd) AS avgCostUsd, sum(totalCostUsd) AS pathCostUsd, argMax(runId, startedAt) AS sampleRunId,
+      count() OVER () AS totalPaths, sum(count()) OVER () AS totalRuns
+    FROM (${pathRunsSql(where, having)})
+    WHERE notEmpty(path)
+    GROUP BY id, agent, steps
+    ORDER BY runs DESC, id
+    LIMIT ${PATH_LIMIT}`);
+  const totalRuns = Number(rows[0]?.totalRuns ?? 0);
+  return {
+    totalPaths: Number(rows[0]?.totalPaths ?? 0),
+    totalRuns,
+    paths: rows.map((row): AgentPath => ({
+      id: row.id, agent: row.agent, steps: row.steps, truncated: Boolean(Number(row.truncated)), runs: Number(row.runs),
+      share: Number(row.runs) / Math.max(1, totalRuns), successRate: Number(row.succeeded) / Math.max(1, Number(row.runs)),
+      p50DurationMs: Number(row.p50DurationMs), p95DurationMs: Number(row.p95DurationMs),
+      avgCostUsd: Number(row.avgCostUsd), totalCostUsd: Number(row.pathCostUsd), sampleRunId: row.sampleRunId,
+    })),
+  };
 }
 
 export type FacetCounts = Partial<Record<FacetKey, Array<{ value: string; traces: number }>>>;

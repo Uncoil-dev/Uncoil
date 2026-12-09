@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { ErrorGroupsPanel, topFailure, whyFailingAnswer, type ErrorGroup } from "./error-groups";
 
 const clock = Date.parse("2026-11-26T12:00:00Z");
-const group = (id: string, firstSeen: string, sampleRunId?: string): ErrorGroup => ({ sampleRunId,
-  id, tool: "search", errorType: "RateLimitError", message: `limit ${id}`, sample: "", count: 3, traces: 2, firstSeen, lastSeen: "2026-11-26 11:00:00",
+const group = (id: string, firstSeen: string, sampleRunId?: string): ErrorGroup => ({
+  id, sampleRunId, tool: "search", errorType: "RateLimitError", message: `limit ${id}`, sample: "", count: 3, traces: 2, firstSeen, lastSeen: "2026-11-26 11:00:00",
 });
 
 function rowFor(html: string, id: string) {

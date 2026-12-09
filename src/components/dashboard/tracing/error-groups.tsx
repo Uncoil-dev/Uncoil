@@ -119,7 +119,7 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
               {showResolved ? "Hide resolved" : "Show resolved"}
             </button>
           ) : null}
-          {why ? <p role="status" className="m-0 w-full text-xs text-[#E6E9EE]">{why}. The list shows those runs; one is open on the right with the failing step and a fix you can paste into your coding agent.</p> : null}
+          {why ? <p role="status" className="m-0 w-full text-xs text-[#E6E9EE]">{why}. The list shows those runs; the newest one is open on its failing step and a fix you can paste into your coding agent.</p> : null}
         </div>
       ) : null}
       {!open ? null : data === undefined || (data === null && loading) ? (

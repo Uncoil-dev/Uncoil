@@ -200,8 +200,8 @@ export const memberLimitForOrg = internalQuery({
   handler: (ctx, { organizationId }) => orgMemberLimit(ctx, organizationId),
 });
 
-/** Refusal for one more seat, or null when there is room: members plus open, unexpired invitations must stay within the plan. */
-export async function seatRefusal(ctx: QueryCtx, organizationId: string) {
+/** Refusal for one more seat, or null when there is room: members plus open, unexpired invitations must stay within the plan. ownOpenInvites are the joiner's own open invitations, already counted. */
+export async function seatRefusal(ctx: QueryCtx, organizationId: string, ownOpenInvites = 0) {
   const limit = await orgMemberLimit(ctx, organizationId);
   if (limit === null) return null;
   const rows = async (model: "member" | "invitation") =>
@@ -215,7 +215,8 @@ export async function seatRefusal(ctx: QueryCtx, organizationId: string) {
   const openInvites = (await rows("invitation")).filter(
     (invite) => invite.status === "pending" && (invite.expiresAt === undefined || invite.expiresAt > now),
   ).length;
-  return memberLimitMessage(limit, members + openInvites);
+  // A person joining in place of their own open invitation does not need a second seat.
+  return memberLimitMessage(limit, members + openInvites - ownOpenInvites);
 }
 
 /** Refusal for a new invitation, or null when there is room. */

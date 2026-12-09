@@ -68,7 +68,7 @@ test("public email providers and unconfirmed emails can neither open joining nor
   }
   await expect(unconfirmed.as.mutation(api.domainJoin.joinByDomain, { organizationId: orgId })).rejects.toThrow();
   await expect(otherCompany.as.mutation(api.domainJoin.joinByDomain, { organizationId: orgId })).rejects.toThrow();
-  // A token that claims an acme email but belongs to another account cannot borrow that account's confirmation.
+  // A token that claims an acme email but belongs to another account gets that account's own email, not the claim.
   const impostor = t.withIdentity({ subject: otherCompany.id, email: "boss@acme.com" });
   expect(await impostor.query(api.domainJoin.listJoinable, {})).toEqual([]);
   await expect(impostor.mutation(api.domainJoin.joinByDomain, { organizationId: orgId })).rejects.toThrow();
@@ -89,6 +89,29 @@ test("turning joining off removes the offer", async () => {
   const { orgId, admin, user } = await setup();
   await admin.as.mutation(api.domainJoin.setDomainJoin, { organizationId: orgId, enabled: true });
   await admin.as.mutation(api.domainJoin.setDomainJoin, { organizationId: orgId, enabled: false });
+  const teammate = await user("dev@acme.com");
+  expect(await teammate.as.query(api.domainJoin.listJoinable, {})).toEqual([]);
+  await expect(teammate.as.mutation(api.domainJoin.joinByDomain, { organizationId: orgId })).rejects.toThrow();
+});
+
+test("a teammate whose own invitation fills the last seat can still join, and the invitation is used up", async () => {
+  const { t, orgId, admin, user, create, members, now } = await setup("free");
+  await admin.as.mutation(api.domainJoin.setDomainJoin, { organizationId: orgId, enabled: true });
+  await create("invitation", { organizationId: orgId, email: "dev@acme.com", role: "member", status: "pending", expiresAt: now + 60_000, createdAt: now, inviterId: admin.id });
+  const teammate = await user("dev@acme.com");
+  expect(await teammate.as.query(api.domainJoin.listJoinable, {})).toEqual([{ organizationId: orgId, name: "Acme", full: false }]);
+  expect(await teammate.as.mutation(api.domainJoin.joinByDomain, { organizationId: orgId })).toEqual({ joined: true });
+  expect((await members()).page).toHaveLength(2);
+  const invite = await t.query(components.betterAuth.adapter.findOne, { model: "invitation", where: [{ field: "email", value: "dev@acme.com" }] } as never) as { status: string };
+  expect(invite.status).toBe("accepted");
+});
+
+test("joining closes when the admin who opened it is no longer an admin", async () => {
+  const { t, orgId, admin, user } = await setup();
+  await admin.as.mutation(api.domainJoin.setDomainJoin, { organizationId: orgId, enabled: true });
+  await t.mutation(components.betterAuth.adapter.updateOne, {
+    input: { model: "member", where: [{ field: "userId", value: admin.id }], update: { role: "member" } } as never,
+  });
   const teammate = await user("dev@acme.com");
   expect(await teammate.as.query(api.domainJoin.listJoinable, {})).toEqual([]);
   await expect(teammate.as.mutation(api.domainJoin.joinByDomain, { organizationId: orgId })).rejects.toThrow();

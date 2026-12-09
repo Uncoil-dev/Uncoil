@@ -13,6 +13,9 @@ test("isPublicEmailDomain catches free providers and their subdomains but not co
   expect(isPublicEmailDomain("gmail.com")).toBe(true);
   expect(isPublicEmailDomain("GMAIL.com")).toBe(true);
   expect(isPublicEmailDomain("eu.proton.me")).toBe(true);
+  for (const regional of ["hotmail.fr", "outlook.de", "yahoo.co.jp", "live.co.uk", "gmx.at", "protonmail.ch"]) expect(isPublicEmailDomain(regional)).toBe(true);
+  expect(isPublicEmailDomain("mailinator.com")).toBe(true);
   expect(isPublicEmailDomain("acme.com")).toBe(false);
+  expect(isPublicEmailDomain("live.acme.com")).toBe(false);
   expect(isPublicEmailDomain("gmail.com.acme.io")).toBe(false);
 });

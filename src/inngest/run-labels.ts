@@ -1,4 +1,5 @@
 import { inngest } from "@/lib/inngest";
+import { timeMs } from "@/lib/failure-types";
 import { runLabelRow, type LabelSpan, type RunLabelRow } from "@/lib/run-labels";
 import { getSpansForRun, insertRunLabels, projectsWithRecentRuns, unlabelledFinishedRunIds } from "@/lib/tinybird";
 
@@ -7,7 +8,20 @@ export const RUN_LABEL_EVENT = "uncoil/runs.label";
 export const LABEL_BATCH = 200;
 const GUARD_PRIMITIVES = new Set(["cost_cap", "loop_stop", "kill_switch"]);
 
-type JobSpan = LabelSpan & { metadata?: Record<string, unknown> | null; latencyMs?: number };
+type JobSpan = LabelSpan & { metadata?: string | Record<string, unknown> | null; latencyMs?: number };
+/** Most batches one pass takes for a project, so a burst is worked off without one project holding the job. */
+export const MAX_BATCHES = 5;
+
+/** Span metadata is stored as a JSON string; older rows or tests may hand over the object itself. */
+function metadataOf(span: JobSpan): Record<string, unknown> {
+  if (span.metadata && typeof span.metadata === "object") return span.metadata;
+  try {
+    const parsed: unknown = JSON.parse(span.metadata || "{}");
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
 export type LabelDeps = {
   runIds: (limit: number) => Promise<string[]>;
   spans: (runId: string) => Promise<JobSpan[]>;
@@ -19,26 +33,35 @@ export type LabelDeps = {
  * (a retry saved it), and failed otherwise. The Spend Guard stop comes from its `guard_stop` step.
  */
 export function runSummaryFromSpans(spans: JobSpan[]) {
-  const end = (s: JobSpan) => (Date.parse(s.createdAt ?? "") || 0) + (s.latencyMs ?? 0);
+  const end = (s: JobSpan) => timeMs(s.createdAt) + (s.latencyMs ?? 0);
   const errors = spans.filter((s) => s.spanType === "error" || Boolean(s.errorType) || Boolean(s.timedOut)).length;
   const closing = spans.filter((s) => s.spanType === "run_end" || s.spanType === "error").sort((a, b) => end(b) - end(a))[0];
-  const primitive = spans.find((s) => s.toolName === "guard_stop")?.metadata?.primitive;
+  const guard = spans.find((s) => s.toolName === "guard_stop");
+  const primitive = guard ? metadataOf(guard).primitive : undefined;
   return {
     status: errors && closing?.spanType !== "run_end" ? "failed" : "completed",
     guardStop: typeof primitive === "string" && GUARD_PRIMITIVES.has(primitive) ? primitive : undefined,
   };
 }
 
-/** Labels one batch of a project's finished, unlabelled runs and saves them in one insert. */
+/**
+ * Labels a project's finished, unlabelled runs a batch at a time, saving each batch in one insert, until a
+ * batch comes back short or MAX_BATCHES have run. A run with no steps left gets no row and is not asked for again.
+ */
 export async function labelProjectRuns(projectId: string, deps: LabelDeps) {
-  const runIds = await deps.runIds(LABEL_BATCH);
-  const rows: RunLabelRow[] = [];
-  for (const runId of runIds) {
-    const spans = await deps.spans(runId);
-    if (spans.length) rows.push(runLabelRow(projectId, runId, spans, runSummaryFromSpans(spans)));
+  let labelled = 0;
+  for (let batch = 0; batch < MAX_BATCHES; batch++) {
+    const runIds = await deps.runIds(LABEL_BATCH);
+    const rows: RunLabelRow[] = [];
+    for (const runId of runIds) {
+      const spans = await deps.spans(runId);
+      if (spans.length) rows.push(runLabelRow(projectId, runId, spans, runSummaryFromSpans(spans)));
+    }
+    await deps.save(rows);
+    labelled += rows.length;
+    if (runIds.length < LABEL_BATCH || !rows.length) break;
   }
-  await deps.save(rows);
-  return { labelled: rows.length };
+  return { labelled };
 }
 
 export const labelRuns = inngest.createFunction(

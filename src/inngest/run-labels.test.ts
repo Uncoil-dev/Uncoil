@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { labelProjectRuns, runSummaryFromSpans, LABEL_BATCH } from "./run-labels";
+import { labelProjectRuns, runSummaryFromSpans, LABEL_BATCH, MAX_BATCHES } from "./run-labels";
 
 const at = (second: number) => new Date(Date.UTC(2026, 11, 9, 12, 0, second)).toISOString();
 
@@ -11,9 +11,10 @@ describe("runSummaryFromSpans", () => {
   });
 
   it("reads the Spend Guard stop from its guard_stop step and ignores unknown values", () => {
-    const guard = (primitive: string) => [{ spanId: "g", spanType: "tool_call", toolName: "guard_stop", metadata: { primitive }, createdAt: at(0) }];
+    const guard = (primitive: string) => [{ spanId: "g", spanType: "tool_call", toolName: "guard_stop", metadata: JSON.stringify({ primitive }), createdAt: at(0) }];
     expect(runSummaryFromSpans(guard("cost_cap")).guardStop).toBe("cost_cap");
     expect(runSummaryFromSpans(guard("other")).guardStop).toBeUndefined();
+    expect(runSummaryFromSpans([{ spanId: "g", spanType: "tool_call", toolName: "guard_stop", metadata: "not json" }]).guardStop).toBeUndefined();
   });
 });
 
@@ -29,6 +30,20 @@ describe("labelProjectRuns", () => {
     expect(asked).toBe(LABEL_BATCH);
     expect(result).toEqual({ labelled: 2 });
     expect(saved).toEqual([["r1:tool_error:failed", "r2:tool_error:failed"]]);
+  });
+
+  it("keeps taking full batches until one comes back short, up to the cap", async () => {
+    let calls = 0;
+    const full = Array.from({ length: LABEL_BATCH }, (_, i) => `r${i}`);
+    const deps = {
+      runIds: async () => (++calls < 3 ? full : ["last"]),
+      spans: async (runId: string) => [{ spanId: runId, spanType: "tool_call", toolName: "search", output: "ok", createdAt: at(0) }],
+      save: async () => {},
+    };
+    expect(await labelProjectRuns("p1", deps)).toEqual({ labelled: 2 * LABEL_BATCH + 1 });
+    calls = 0;
+    expect((await labelProjectRuns("p1", { ...deps, runIds: async () => { calls++; return full; } })).labelled).toBe(MAX_BATCHES * LABEL_BATCH);
+    expect(calls).toBe(MAX_BATCHES);
   });
 
   it("lets a failed save throw so the runs stay unlabelled and are picked up next pass", async () => {

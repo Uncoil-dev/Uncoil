@@ -776,9 +776,9 @@ export async function finishedTraceRunIds(projectId: string, filters: TraceListF
   return rows.map((row) => row.runId);
 }
 
-/** Projects with steps in the last 15 minutes: the ones that may have runs waiting for a failure label. */
+/** Projects with steps in the last hour: the ones that may have runs waiting for a failure label. */
 export async function projectsWithRecentRuns() {
-  const rows = await tinybirdRows<{ projectId: string }>(`SELECT DISTINCT projectId FROM spans WHERE createdAt > now() - INTERVAL 15 MINUTE LIMIT 5000`);
+  const rows = await tinybirdRows<{ projectId: string }>(`SELECT DISTINCT projectId FROM spans WHERE createdAt > now() - INTERVAL 1 HOUR LIMIT 5000`);
   return rows.map((row) => row.projectId);
 }
 
@@ -787,7 +787,7 @@ export async function unlabelledFinishedRunIds(projectId: string, limit: number)
   const project = `projectId = '${sqlString(projectId)}'`;
   const rows = await tinybirdRows<{ runId: string }>(`
     SELECT runId FROM spans WHERE ${project} AND createdAt > now() - INTERVAL 1 DAY
-      AND runId NOT IN (SELECT runId FROM run_labels WHERE ${project} AND createdAt > now() - INTERVAL 2 DAY)
+      AND runId NOT IN (SELECT runId FROM run_labels WHERE ${project})
     GROUP BY runId HAVING max(createdAt) < now() - INTERVAL 5 MINUTE
     ORDER BY min(createdAt), runId
     LIMIT ${Math.max(1, Math.floor(limit))}`);

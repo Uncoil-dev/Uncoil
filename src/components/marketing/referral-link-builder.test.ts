@@ -12,3 +12,14 @@ describe("referral trip", () => {
     expect(referralSteps(null)[0].detail).toContain("?ref=your-name");
   });
 });
+
+describe("refer page trip", () => {
+  it("shows the code typed at the top in every hop, cleaned the same way as the link", async () => {
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { ReferTrip } = await import("./refer/refer-trip");
+    const html = renderToStaticMarkup(createElement(ReferTrip, { handle: "Anna K!" }));
+    expect(html).toContain("uncoil.dev/?ref=annak");
+    expect(html).toContain("newsletter-footer|ref:annak");
+  });
+});

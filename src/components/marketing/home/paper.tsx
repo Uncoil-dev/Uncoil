@@ -82,11 +82,42 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // Free tools: a workbench shelf of frames, the once-versus-always sheet, the how-to bench and the letter.
+  toolsShelf: [
+    { kind: "frames", top: "6%", left: "88%", w: 200 },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "6%", w: 260 },
+    { kind: "hatch", top: "40%", left: "-4%", w: 220 },
+  ],
+  toolsOnce: [
+    { kind: "spans", top: "8%", left: "-3%", w: 260 },
+    { kind: "bracket", top: "30%", left: "93%", w: 90 },
+  ],
+  toolsBench: [
+    { kind: "notch", top: "6%", left: "88%", w: 180, flip: true },
+    { kind: "fan", top: "70%", left: "-2%", w: 240 },
+  ],
+  toolsMail: [
+    { kind: "crop", top: "12%", left: "86%", w: 160 },
+    { kind: "steps", top: "40%", left: "-2%", w: 180, flip: true },
+  ],
   facts: [
     { kind: "fan", top: "-18%", left: "-3%", w: 380 },
     { kind: "band", top: "6%", left: "38%", w: 300, flip: true },
     { kind: "frames", top: "52%", left: "84%", w: 300 },
     { kind: "ruler", top: "92%", left: "24%", w: 220 },
+  ],
+  // Legal pages: a stepped bracket and crop marks beside the reading sheet, a ruler under it.
+  clauses: [
+    { kind: "bracket", top: "4%", left: "-2%", w: 120 },
+    { kind: "crop", top: "2%", left: "86%", w: 180 },
+    { kind: "spans", top: "46%", left: "90%", w: 220 },
+    { kind: "ruler", top: "calc(100% - 36px)", left: "8%", w: 240 },
+  ],
+  // On ink, round the legal closing: crop marks, a fan and a hatched strip.
+  legalClose: [
+    { kind: "crop", top: "8%", left: "2%", w: 200 },
+    { kind: "fan", top: "56%", left: "86%", w: 260, flip: true },
+    { kind: "hatch", top: "calc(100% - 26px)", left: "40%", w: 360 },
   ],
   costs: [
     { kind: "steps", top: "70%", left: "-4%", w: 260, flip: true },
@@ -214,6 +245,13 @@ const SETS = {
     { kind: "spans", top: "12%", left: "2%", w: 140, strong: true },
     { kind: "bracket", top: "40%", left: "calc(100% - 70px)", w: 56, strong: true },
     { kind: "hatch", top: "calc(100% - 30px)", left: "10%", w: 380, strong: true },
+  ],
+  // Refer: crop marks and a ruler round the ruled sheet, a notch and a fan in the far margins.
+  fine: [
+    { kind: "crop", top: "6%", left: "3%", w: 170, strong: true },
+    { kind: "notch", top: "10%", left: "88%", w: 180, flip: true },
+    { kind: "fan", top: "calc(100% - 90px)", left: "-2%", w: 260 },
+    { kind: "ruler", top: "calc(100% - 36px)", left: "64%", w: 220, strong: true },
   ],
 } satisfies Record<string, readonly Mark[]>;
 

@@ -186,7 +186,7 @@ export function SwitchCode() {
               <pre
                 className="mt-5 overflow-x-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-7 sm:whitespace-pre sm:break-normal md:text-[15px] md:leading-9"
                 style={{ minHeight: `${tallest * 2.25}rem` }}
-                aria-live="polite"
+               
               >
                 <code>
                   {lines.map((l, i) => (

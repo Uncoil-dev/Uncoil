@@ -11,9 +11,5 @@ import { processSpan, processAlert, onboardingReminder, dailyRetention } from "@
  */
 export const { GET, POST, PUT } = serve({
   client: inngest,
-<<<<<<< HEAD
-  functions: [processSpan, processAlert, onboardingReminder, dailyRetention, buildTopicMap, dailyTopicMaps, labelRuns, labelRunsSweep],
-=======
-  functions: [processSpan, processAlert, onboardingReminder, dailyRetention, buildTopicMap, dailyTopicMaps, errorCameBack],
->>>>>>> claude/failure-types-storage-4
+  functions: [processSpan, processAlert, onboardingReminder, dailyRetention, buildTopicMap, dailyTopicMaps, errorCameBack, labelRuns, labelRunsSweep],
 });

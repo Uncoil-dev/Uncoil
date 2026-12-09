@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { apiKeyScopeValidator } from "./apiKeyAccess";
 
 export default defineSchema({
   projects: defineTable({
@@ -37,6 +38,10 @@ export default defineSchema({
     apiKeyPausedAt: v.optional(v.number()),
     apiKeyPauseReason: v.optional(v.string()),
     apiKeyCreatedAt: v.optional(v.number()),
+    // What the key may do; unset means full access, so keys made before scopes keep working.
+    apiKeyScope: v.optional(apiKeyScopeValidator),
+    // When the key stops working (ms since epoch); unset means it never expires.
+    apiKeyExpiresAt: v.optional(v.number()),
     // Month (UTC, "2026-11") for which the owner was already emailed about nearing the Free span limit.
     usageWarnedMonth: v.optional(v.string()),
     // Month for which the owner was already emailed that new data is paused at the Free span limit.

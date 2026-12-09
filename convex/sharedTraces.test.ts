@@ -70,3 +70,51 @@ test("revoke ends public access and the next create issues a new token", async (
   expect(next.token).not.toBe(token);
   expect(await t.query(api.sharedTraces.resolve, { token: next.token })).not.toBeNull();
 });
+
+test("expired links stop resolving and a new create issues a fresh link", async () => {
+  const { t, owner, projectId } = await setup();
+  const { token } = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-1", expiresInDays: 7 });
+  const link = await t.query(api.sharedTraces.resolve, { token });
+  expect(link?.expiresAt).toBeGreaterThan(Date.now());
+
+  await t.run(async (ctx) => {
+    const row = await ctx.db.query("sharedTraces").first();
+    await ctx.db.patch(row!._id, { expiresAt: Date.now() - 1000 });
+  });
+  expect(await t.query(api.sharedTraces.resolve, { token })).toBeNull();
+  expect(await owner.query(api.sharedTraces.getForRun, { projectId, runId: "run-1" })).toBeNull();
+  const next = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-1" });
+  expect(next.token).not.toBe(token);
+});
+
+test("create rejects an expiry outside 1 to 365 whole days", async () => {
+  const { owner, projectId } = await setup();
+  for (const expiresInDays of [0, 400, 1.5]) {
+    await expect(owner.mutation(api.sharedTraces.create, { projectId, runId: "run-1", expiresInDays })).rejects.toThrow("Expiry must be");
+  }
+});
+
+test("hideContent is stored on the link and exposed to the page", async () => {
+  const { t, owner, projectId } = await setup();
+  const { token } = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-1", hideContent: true });
+  expect(await t.query(api.sharedTraces.resolve, { token })).toMatchObject({ hideContent: true });
+  expect(await owner.query(api.sharedTraces.getForRun, { projectId, runId: "run-1" })).toMatchObject({ hideContent: true });
+});
+
+test("revokeAll turns off every live link in the project, and viewers cannot", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("agentRuns", { projectId, runId: "run-2", status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: "2026-01-01T00:00:00.000Z", primaryModel: "m" });
+  });
+  const a = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-1" });
+  const b = await owner.mutation(api.sharedTraces.create, { projectId, runId: "run-2" });
+  expect(await owner.query(api.sharedTraces.listForProject, { projectId })).toHaveLength(2);
+
+  const viewer = t.withIdentity({ subject: "v", orgId: "org", orgRole: "org:viewer" });
+  await expect(viewer.mutation(api.sharedTraces.revokeAll, { projectId })).rejects.toThrow("Developer access required");
+
+  expect(await owner.mutation(api.sharedTraces.revokeAll, { projectId })).toEqual({ count: 2 });
+  expect(await t.query(api.sharedTraces.resolve, { token: a.token })).toBeNull();
+  expect(await t.query(api.sharedTraces.resolve, { token: b.token })).toBeNull();
+  expect(await owner.query(api.sharedTraces.listForProject, { projectId })).toHaveLength(0);
+});

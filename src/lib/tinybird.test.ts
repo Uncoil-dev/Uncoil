@@ -24,7 +24,7 @@ process.env.CLICKHOUSE_URL = "https://ch.example.test/";
 process.env.CLICKHOUSE_USER = "reader";
 process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 
-const { sqlString, IS_ERROR, failureImpact, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
+const { sqlString, IS_ERROR, ensureRunLabelsTable, failureImpact, RUN_LABELS_DDL, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
   await import("./tinybird.ts");
 
 import { groupTraceTopics } from "./trace-topics.ts";
@@ -187,6 +187,25 @@ test("failureImpact compares with the period just before and reads latest labels
   assert.match(String(calls[1].init.body), /toStartOfDay\(createdAt\) AS bucket/);
 });
 
+test("the run_labels layout in code matches clickhouse/run_labels.sql, and creating it is idempotent", async () => {
+  const { readFileSync } = await import("node:fs");
+  const file = readFileSync(new URL("../../clickhouse/run_labels.sql", import.meta.url), "utf8");
+  const squash = (text: string) => text.replace(/--.*$/gm, "").replace(/\s+/g, " ").replace(/;\s*$/, "").trim();
+  assert.equal(squash(RUN_LABELS_DDL), squash(file));
+  await ensureRunLabelsTable();
+  assert.match(String(calls[0].init.body), /^CREATE TABLE IF NOT EXISTS run_labels/);
+});
+
+test("deleting run labels before the table exists counts as done, other failures still throw", async () => {
+  reply = (call) => /run_labels/.test(String(call.init.body)) ? new Response("Code: 60. DB::Exception: Table default.run_labels does not exist. (UNKNOWN_TABLE)", { status: 404 }) : new Response("");
+  await deleteProjectAnalytics("p");
+  calls.length = 0;
+  await purgeExpiredAnalytics(["a"], 7);
+  calls.length = 0;
+  reply = () => new Response("Code: 241. MEMORY_LIMIT_EXCEEDED", { status: 500 });
+  await assert.rejects(deleteProjectAnalytics("p"), /Could not delete spans: 500/);
+});
+
 test("insertRunLabels sends one JSON row per line and skips an empty batch", async () => {
   await insertRunLabels([]);
   assert.equal(calls.length, 0);
@@ -310,4 +329,20 @@ test("costBreakdown groups spend by a metadata key and keeps an (unset) bucket",
   calls.length = 0;
   assert.equal((await costBreakdown("proj_1", filters, "bad'key")).metadata, null);
   assert.ok(!calls.some((call) => String(call.init.body).includes("(unset)")));
+});
+
+test("the slowest-step column skips wrapper steps and names the step", async () => {
+  const listRow = { runId: "r1", traceName: "agent", startedAt: "2026-12-09 10:00:00", lastSeenAt: "2026-12-09 10:00:05", durationMs: 5000, spanCount: 3, errorCount: 0, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, modelId: "", endUserId: "", sessionId: "", environment: "", release: "", tags: [], inputPreview: "", outputPreview: "" };
+  reply = (call) => {
+    const sql = String(call.init.body);
+    if (sql.includes("AS x_slowestStepMs")) return Response.json({ data: [{ runId: "r1", x_slowestStepMs: "3200", x_slowestStepName: "search_docs" }] });
+    return Response.json({ data: [listRow] });
+  };
+  calls = [];
+  const { rows } = await listTraces("p1", { fromMs: 0, toMs: 60_000 }, { extras: ["slowestStepMs"] });
+  const sql = calls.map((call) => String(call.init.body)).find((body) => body.includes("AS x_slowestStepMs"))!;
+  assert.match(sql, /maxIf\(latencyMs, \(parentSpanId != '' AND .* != 'agent'\)\)/);
+  assert.match(sql, /argMaxIf\(.*, latencyMs, \(parentSpanId != ''/);
+  assert.equal(rows[0]!.slowestStepMs, 3200);
+  assert.equal(rows[0]!.slowestStepName, "search_docs");
 });

@@ -84,7 +84,7 @@ const alertArgs = {
   failingStep: v.optional(v.string()),
 };
 
-async function recordAlert(
+export async function recordAlert(
   ctx: MutationCtx,
   { failingStep, ...args }: { projectId: Id<"projects">; runId: string; type: string; message: string; triggeredAt: string; state?: "active" | "resolved" | "muted"; failingStep?: string },
 ) {

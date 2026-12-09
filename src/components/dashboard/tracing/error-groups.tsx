@@ -27,6 +27,18 @@ export function fixQuestion(group: Pick<ErrorGroup, "tool" | "errorType" | "mess
   return `This trace is an example of a repeated error (${what}). What is the likely cause, and what should I change to fix it?`;
 }
 
+/** The open group that hit the most runs (ties go to more errors), with an example run to open; the answer to "why are runs failing?". */
+export function topFailure(groups: ErrorGroup[]) {
+  return groups.filter((group) => !group.resolved && group.sampleRunId).sort((a, b) => b.traces - a.traces || b.count - a.count)[0];
+}
+
+/** "7 of 20 failed runs hit search · RateLimitError: limit exceeded"; the total is left out when unknown. */
+export function whyFailingAnswer(group: ErrorGroup, failedRuns: number) {
+  const known = failedRuns > 0 && failedRuns >= group.traces;
+  const share = known ? `${compactNumber(group.traces)} of ${compactNumber(failedRuns)}` : compactNumber(group.traces);
+  return `${share} failed run${(known ? failedRuns : group.traces) === 1 ? "" : "s"} hit ${errorGroupLabel(group)}${group.message ? `: ${group.message.replace(/[.\s]+$/, "")}` : ""}`;
+}
+
 /** Text the Copy message button puts on the clipboard: the full sample error, or the grouped message when no sample was kept. */
 export function groupCopyText(group: Pick<ErrorGroup, "sample" | "message">) {
   return group.sample || group.message;
@@ -76,13 +88,16 @@ function ResolveButton({ onResolve }: { onResolve: () => void | Promise<void> })
   );
 }
 
-export function ErrorGroupsPanel({ data, open, loading, active, clock, showResolved = false, onToggle, onSelect, onSuggest, onResolve, onToggleShowResolved }: {
+export function ErrorGroupsPanel({ data, open, loading, active, clock, showResolved = false, why, onToggle, onSelect, onSuggest, onResolve, onToggleShowResolved, onWhy }: {
   data: ErrorGroups | null | undefined; open: boolean; loading: boolean; active?: string; clock: number; showResolved?: boolean;
   onToggle: () => void; onSelect: (group: ErrorGroup) => void; onSuggest?: (group: ErrorGroup) => void;
   /** Marks a group resolved; without it the list is read-only. */
   onResolve?: (group: ErrorGroup) => void | Promise<void>; onToggleShowResolved?: () => void;
+  /** One click: show the runs of the biggest open group and open its example run. `why` is the answer shown after. */
+  onWhy?: (group: ErrorGroup) => void; why?: string;
 }) {
   const groups = (data?.groups ?? []).filter((group) => showResolved || !group.resolved);
+  const top = onWhy ? topFailure(data?.groups ?? []) : undefined;
   return (
     <section aria-label="Error groups" aria-busy={loading} className="mx-4 mt-3 rounded-lg border border-[#1F242C] bg-[#0E1115]">
       <h2 className="m-0">
@@ -93,11 +108,18 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
           <span className="ml-auto hidden sm:inline">similar errors grouped (ids, emails, links and values ignored) · click to filter</span>
         </button>
       </h2>
-      {open && onResolve && onToggleShowResolved ? (
-        <div className="border-t border-[#1F242C] px-3 py-1.5">
-          <button type="button" aria-pressed={showResolved} onClick={onToggleShowResolved} className="rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#C9CED6] hover:border-[#4A5260]">
-            {showResolved ? "Hide resolved" : "Show resolved"}
-          </button>
+      {top || (open && onResolve && onToggleShowResolved) ? (
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#1F242C] px-3 py-1.5">
+          {top && onWhy ? (
+            <button type="button" onClick={() => onWhy(top)} title="Shows every run that hit the most common error and opens one, with what broke and a ready fix prompt"
+              className="rounded border border-[#F4D44D] px-2 py-0.5 text-[11px] font-medium text-[#F4D44D] hover:bg-[#1A1A12]">Why are runs failing?</button>
+          ) : null}
+          {open && onResolve && onToggleShowResolved ? (
+            <button type="button" aria-pressed={showResolved} onClick={onToggleShowResolved} className="rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#C9CED6] hover:border-[#4A5260]">
+              {showResolved ? "Hide resolved" : "Show resolved"}
+            </button>
+          ) : null}
+          {why ? <p role="status" className="m-0 w-full text-xs text-[#E6E9EE]">{why}. The list shows those runs; one is open on the right with the failing step and a fix you can paste into your coding agent.</p> : null}
         </div>
       ) : null}
       {!open ? null : data === undefined || (data === null && loading) ? (

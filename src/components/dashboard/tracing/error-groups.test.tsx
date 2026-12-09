@@ -1,10 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ErrorGroupsPanel, type ErrorGroup } from "./error-groups";
+import { ErrorGroupsPanel, topFailure, whyFailingAnswer, type ErrorGroup } from "./error-groups";
 
 const clock = Date.parse("2026-11-26T12:00:00Z");
-const group = (id: string, firstSeen: string): ErrorGroup => ({
+const group = (id: string, firstSeen: string, sampleRunId?: string): ErrorGroup => ({ sampleRunId,
   id, tool: "search", errorType: "RateLimitError", message: `limit ${id}`, sample: "", count: 3, traces: 2, firstSeen, lastSeen: "2026-11-26 11:00:00",
 });
 
@@ -58,5 +58,26 @@ describe("ErrorGroupsPanel", () => {
     expect(rowFor(html, "plain")).not.toContain("since resolved");
     const still = render([{ ...group("back", "2026-11-20 01:00:00"), cameBack: true, fixCheck: { ...fixCheck, failedAfter: 30, status: "still_failing" as const } }]);
     expect(rowFor(still, "back")).toContain("Still failing · since resolved 2h ago: 30 of 140");
+  });
+
+  it("answers why runs are failing with the open group that hit the most runs", () => {
+    const groups = [
+      { ...group("loud", "2026-11-20 01:00:00", "run_loud"), count: 40, traces: 3 },
+      { ...group("wide", "2026-11-20 01:00:00", "run_wide"), count: 9, traces: 7 },
+      { ...group("fixed", "2026-11-20 01:00:00", "run_fixed"), count: 90, traces: 50, resolved: true },
+    ];
+    const top = topFailure(groups);
+    expect(top?.id).toBe("wide");
+    expect(whyFailingAnswer(top!, 20)).toBe("7 of 20 failed runs hit search · RateLimitError: limit wide");
+    expect(whyFailingAnswer(top!, 0)).toBe("7 failed runs hit search · RateLimitError: limit wide");
+    expect(topFailure([groups[2]])).toBeUndefined();
+    expect(whyFailingAnswer({ ...top!, message: "connection reset." }, 0)).toBe("7 failed runs hit search · RateLimitError: connection reset");
+  });
+
+  it("offers the Why are runs failing button only when an open group has an example run", () => {
+    const onWhy = () => {};
+    expect(render([group("a", "2026-11-20 01:00:00", "run_1")], { onWhy })).toContain("Why are runs failing?");
+    expect(render([group("a", "2026-11-20 01:00:00")], { onWhy })).not.toContain("Why are runs failing?");
+    expect(render([group("a", "2026-11-20 01:00:00", "run_1")], { onWhy, why: "7 of 20 failed runs hit search" })).toContain("7 of 20 failed runs hit search");
   });
 });

@@ -119,3 +119,32 @@ Rules:
 - Keep answers under 80 words.
 
 Tone: friendly and plain. Use the customer's first name if you know it.`;
+
+export const sampleSchema = JSON.stringify(
+  {
+    model: "gpt-4o-mini",
+    response_format: {
+      type: "json_schema",
+      json_schema: {
+        name: "support_ticket",
+        strict: true,
+        schema: {
+          $schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: {
+            summary: { type: "string", maxLength: 200 },
+            priority: { type: "string", enum: ["low", "normal", "urgent"] },
+            customer_email: { type: "string", format: "email" },
+            order_id: { type: "string", pattern: "^ORD-\\d{4,}$" },
+            refund_amount: { type: "number", minimum: 0 },
+            tags: { type: "array", items: { type: "string" }, uniqueItems: true, maxItems: 5 },
+            contact: { oneOf: [{ type: "object", properties: { phone: { type: "string" } } }, { type: "null" }] },
+          },
+          required: ["summary", "priority"],
+        },
+      },
+    },
+  },
+  null,
+  2,
+);

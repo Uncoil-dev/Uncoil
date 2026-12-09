@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { compareRules } from "../../../lib/tools/prompt-diff.ts";
-import { sampleBrokenJson, sampleLog, samplePrompt, samplePromptV1, samplePromptV2, sampleTools, sampleTrace } from "./samples.ts";
+import { sampleBrokenJson, sampleLog, samplePrompt, samplePromptV1, samplePromptV2, sampleSchema, sampleTools, sampleTrace } from "./samples.ts";
 
 type Span = {
   name?: unknown;
@@ -22,7 +22,7 @@ type ToolDef = {
   };
 };
 
-const all = { sampleTrace, sampleLog, sampleBrokenJson, sampleTools, samplePrompt, samplePromptV1, samplePromptV2 };
+const all = { sampleTrace, sampleLog, sampleBrokenJson, sampleTools, samplePrompt, sampleSchema, samplePromptV1, samplePromptV2 };
 
 test("every sample is a non-empty string", () => {
   for (const [name, value] of Object.entries(all)) {

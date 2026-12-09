@@ -2,7 +2,10 @@ import { withBlogFeed } from "@/lib/blog-feed";
 import { breadcrumbJsonLd, itemListJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
 import { JournalHero, TopicStory, TraceArchive, type JournalPost } from "@/components/blog/journal";
 import { getReadingTime } from "@/components/blog/reading-time";
-import { Closing } from "@/components/marketing/feature/feature-page";
+import { BlogClose } from "@/components/blog/blog-close";
+import { PAPER } from "@/components/marketing/home/hero";
+import { GRID, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
+import { SeamBand } from "@/components/marketing/home/seam-band";
 import { isInternalPost } from "@/lib/internal-posts";
 import { getCategoryOptions, getPostDate, getPublishedPosts } from "@/lib/markdoc-blog";
 
@@ -25,6 +28,8 @@ export default async function BlogPage() {
     label: formatDate(getPostDate(post)),
     minutes: getReadingTime(post.plainText),
     categories: post.categories,
+    image: post.heroImage?.card || post.heroImage?.src,
+    alt: post.heroImage?.alt,
   }));
   const topics = categories
     .map((name) => ({ name, posts: journal.filter((p) => p.categories.includes(name)) }))
@@ -39,22 +44,26 @@ export default async function BlogPage() {
         dangerouslySetInnerHTML={{ __html: jsonLdString([breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Blog", path: "/blog" }]), itemListJsonLd("Uncoil blog", journal.map((p) => ({ name: p.title, path: `/blog/${p.slug}` })))]) }}
       />
       <JournalHero posts={journal} total={journal.length} />
-      {topics.length ? <TopicStory topics={topics} /> : null}
-      <TraceArchive posts={journal} categories={categories} />
-      <div className="mx-auto w-full max-w-[1360px] px-5 md:px-10" aria-hidden="true">
-        <div className="h-0.5 bg-[#090909]" />
-      </div>
-      <div className="pt-10 md:pt-14">
-        <Closing
-          line="Now watch your own."
-          label="More to read"
-          next={[
-            { href: "/docs", title: "Docs", sub: "Install the SDK and send a first run." },
-            { href: "/changelog", title: "Changelog", sub: "Every change to Uncoil, newest first." },
-            { href: "/product/trace-viewer", title: "Trace viewer", sub: "Every step of one run on one screen." },
-          ]}
-        />
-      </div>
+      {topics.length ? (
+        <>
+          <SeamBand from={PAPER} to={{ backgroundColor: "#090909" }} kind="dissolve" seed={3} />
+          <TopicStory topics={topics} />
+          <SeamBand from={{ backgroundColor: "#090909" }} to={GRID} kind="stairs" seed={5} />
+        </>
+      ) : null}
+      <PaperGround marks="shelf">
+        <TraceArchive posts={journal} categories={categories} />
+      </PaperGround>
+      <SeamBand from={GRID} to={INK_GRID} kind="scan" seed={7} />
+      <BlogClose
+        heading="More to read"
+        label="More to read"
+        items={[
+          { href: "/product/trace-viewer", title: "Trace viewer", sub: "Every step of one run on one screen.", image: "/images/product-screens/trace-2.webp" },
+          { href: "/product/cost-dashboard", title: "Cost dashboard", sub: "What each agent, model and user costs.", image: "/images/product-screens/costs-2.webp" },
+          { href: "/docs/quickstart", title: "Quickstart", sub: "Install the SDK and send a first run.", image: "/images/product-screens/tracing-2.webp" },
+        ]}
+      />
     </div>
   );
 }

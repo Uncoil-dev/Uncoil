@@ -179,6 +179,23 @@ const SETS = {
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
   ],
+  // The blog: a ruled index sheet, a quiet reading sheet with marks only in the far margins, and its dark closing.
+  shelf: [
+    { kind: "ruler", top: "2%", left: "4%", w: 220, strong: true },
+    { kind: "bracket", top: "14%", left: "calc(100% - 76px)", w: 56 },
+    { kind: "spans", top: "58%", left: "-2%", w: 160 },
+    { kind: "crop", top: "calc(100% - 110px)", left: "86%", w: 150 },
+  ],
+  reading: [
+    { kind: "notch", top: "1%", left: "-4%", w: 200 },
+    { kind: "crop", top: "46%", left: "91%", w: 120 },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "2%", w: 180 },
+  ],
+  blogEnd: [
+    { kind: "frames", top: "-3%", left: "-2%", w: 260 },
+    { kind: "hatch", top: "6%", left: "56%", w: 420, strong: true },
+    { kind: "steps", top: "64%", left: "88%", w: 220, flip: true },
+  ],
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";

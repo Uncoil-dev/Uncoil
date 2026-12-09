@@ -46,10 +46,10 @@ test("a full plan refuses a new keep but still refreshes a run that is already k
   expect(refreshed.keepUntil).toBeGreaterThan(later);
 });
 
-test("enterprise has no cap, and strangers can neither keep nor read the count", async () => {
+test("enterprise gets the largest cap, and strangers can neither keep nor read the count", async () => {
   const { projectId, addRun, owner, t } = await setup("enterprise");
   await addRun("r1");
-  expect(await owner.query(api.keptRuns.keptRunUsage, { projectId })).toMatchObject({ limit: null });
+  expect(await owner.query(api.keptRuns.keptRunUsage, { projectId })).toMatchObject({ limit: 10_000 });
   const stranger = t.withIdentity({ subject: "someone", org_id: "elsewhere" });
   await expect(stranger.mutation(api.keptRuns.keepRun, { projectId, runId: "r1", keep: true })).rejects.toThrow("access denied");
   expect(await stranger.query(api.keptRuns.keptRunUsage, { projectId })).toBeNull();

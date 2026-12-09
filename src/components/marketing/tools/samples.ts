@@ -103,3 +103,32 @@ export const sampleLeakyLog = `2026-12-09T10:00:00.120Z INFO  run 9b2f6c1e-4a7d-
 2026-12-09T10:00:02.900Z WARN  retrying with fallback key ${part("sk-", "ant-", "api03-", "Zr4Kp9XmQ2vL7nB1cT8wY5hJ3gF6dS0a")}
 2026-12-09T10:00:03.400Z INFO  model claude-sonnet answer="Thanks Jane, I emailed jane.doe@acme-support.io and will call (415) 555-0132."
 2026-12-09T10:00:03.410Z INFO  trace_id=4bf92f3577b34da6a3ce929d0e0e4736 status=ok duration_ms=3290`;
+
+export const sampleSchema = JSON.stringify(
+  {
+    model: "gpt-4o-mini",
+    response_format: {
+      type: "json_schema",
+      json_schema: {
+        name: "support_ticket",
+        strict: true,
+        schema: {
+          $schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: {
+            summary: { type: "string", maxLength: 200 },
+            priority: { type: "string", enum: ["low", "normal", "urgent"] },
+            customer_email: { type: "string", format: "email" },
+            order_id: { type: "string", pattern: "^ORD-\\d{4,}$" },
+            refund_amount: { type: "number", minimum: 0 },
+            tags: { type: "array", items: { type: "string" }, uniqueItems: true, maxItems: 5 },
+            contact: { oneOf: [{ type: "object", properties: { phone: { type: "string" } } }, { type: "null" }] },
+          },
+          required: ["summary", "priority"],
+        },
+      },
+    },
+  },
+  null,
+  2,
+);

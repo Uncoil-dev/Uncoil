@@ -18,6 +18,7 @@ export default defineSchema({
       v.literal("enterprise"),
     )),
     guardMaxCostUsd: v.optional(v.number()), // project-wide cost cap per run, fetched by the SDK Spend Guard
+    aiCheckLevel: v.optional(v.number()), // extra AI checks per month bought on top of a paid plan (one of AI_CHECK_LEVELS)
     stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),
     stripeSubscriptionStatus: v.optional(v.string()),
@@ -737,6 +738,23 @@ export default defineSchema({
     day: v.string(),
     used: v.number(),
   }).index("by_projectId_and_day", ["projectId", "day"]),
+
+  // AI checks a paid project has used on Uncoil's model key per UTC month, against its included checks plus level.
+  aiCheckMonthlyUsage: defineTable({
+    projectId: v.id("projects"),
+    month: v.string(),
+    used: v.number(),
+  }).index("by_projectId_and_month", ["projectId", "month"]),
+
+  // Prepaid AI check packs. Spent after the plan's own checks run out, soonest expiry first; never billed after use.
+  aiCheckTopups: defineTable({
+    projectId: v.id("projects"),
+    checks: v.number(),
+    remaining: v.number(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    stripeCheckoutSessionId: v.optional(v.string()),
+  }).index("by_projectId_and_expiresAt", ["projectId", "expiresAt"]),
 
   // AI checks all Free projects together have used on Uncoil's model key per UTC month.
   aiCheckBudget: defineTable({

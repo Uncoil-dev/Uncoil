@@ -3,7 +3,7 @@ import { internalMutation, internalQuery, mutation, query } from "./_generated/s
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { checkTrigger, judgeModel } from "./autoScoring";
-import { aiCheckDailyLimit, FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS, monthKey, utcDay } from "../src/lib/plan-limits";
+import { aiCheckDailyLimit, aiCheckMonthlyLimit, FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS, monthKey, utcDay } from "../src/lib/plan-limits";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
 function orgId(identity: unknown) {
@@ -192,15 +192,12 @@ export const alreadyGraded = internalQuery({
   handler: async (ctx, args) => (await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first()) !== null,
 });
 
-/** Takes up to `count` of today's AI checks for the project and returns how many it got. Plans without a daily limit always get all of them. */
-async function takeAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count: number) {
-  const project = await ctx.db.get(projectId);
-  const limit = aiCheckDailyLimit(project ? projectPlanTier(project, Date.now()) : undefined);
-  if (limit === null) return count;
-  const day = utcDay(Date.now());
+/** Free checks for today on Uncoil's key: the project's daily limit, inside one monthly budget shared by all Free projects. */
+async function takeFreeChecks(ctx: MutationCtx, projectId: Id<"projects">, count: number, limit: number, now: number) {
+  const day = utcDay(now);
   const usage = await ctx.db.query("aiCheckUsage").withIndex("by_projectId_and_day", (q) => q.eq("projectId", projectId).eq("day", day)).unique();
   // Free checks also share one monthly budget across all Free projects, so total spend on our key has a ceiling.
-  const month = monthKey(new Date());
+  const month = monthKey(new Date(now));
   const budget = await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month)).unique();
   const granted = Math.max(0, Math.min(count, limit - (usage?.used ?? 0), FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS - (budget?.used ?? 0)));
   if (granted === 0) return 0;
@@ -209,6 +206,43 @@ async function takeAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count: 
   if (budget) await ctx.db.patch(budget._id, { used: budget.used + granted });
   else await ctx.db.insert("aiCheckBudget", { month, used: granted });
   return granted;
+}
+
+/** A paid project's checks for this month: included with the plan plus its chosen level. */
+async function takeMonthlyChecks(ctx: MutationCtx, projectId: Id<"projects">, count: number, limit: number, now: number) {
+  const month = monthKey(new Date(now));
+  const usage = await ctx.db.query("aiCheckMonthlyUsage").withIndex("by_projectId_and_month", (q) => q.eq("projectId", projectId).eq("month", month)).unique();
+  const granted = Math.max(0, Math.min(count, limit - (usage?.used ?? 0)));
+  if (granted === 0) return 0;
+  if (usage) await ctx.db.patch(usage._id, { used: usage.used + granted });
+  else await ctx.db.insert("aiCheckMonthlyUsage", { projectId, month, used: granted });
+  return granted;
+}
+
+/** Spends prepaid top-ups that have not expired, soonest expiry first. */
+async function takeTopupChecks(ctx: MutationCtx, projectId: Id<"projects">, count: number, now: number) {
+  let granted = 0;
+  const topups = ctx.db.query("aiCheckTopups").withIndex("by_projectId_and_expiresAt", (q) => q.eq("projectId", projectId).gt("expiresAt", now));
+  for await (const topup of topups) {
+    if (granted === count) break;
+    const take = Math.min(topup.remaining, count - granted);
+    if (take === 0) continue;
+    await ctx.db.patch(topup._id, { remaining: topup.remaining - take });
+    granted += take;
+  }
+  return granted;
+}
+
+/** Takes up to `count` AI checks on Uncoil's key and returns how many it got: the plan's own checks first, then prepaid top-ups. Enterprise and unknown plans are not limited. */
+async function takeAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count: number) {
+  const now = Date.now();
+  const project = await ctx.db.get(projectId);
+  const tier = project ? projectPlanTier(project, now) : undefined;
+  const daily = aiCheckDailyLimit(tier);
+  const monthly = aiCheckMonthlyLimit(tier, project?.aiCheckLevel);
+  if (daily === null && monthly === null) return count;
+  const own = daily !== null ? await takeFreeChecks(ctx, projectId, count, daily, now) : await takeMonthlyChecks(ctx, projectId, count, monthly ?? 0, now);
+  return own === count ? own : own + await takeTopupChecks(ctx, projectId, count - own, now);
 }
 
 /** Used by the online grader before each AI judge call. */

@@ -186,6 +186,12 @@ export const gradesToday = internalQuery({
   },
 });
 
+/** True when this step has already been graded by this evaluator version. */
+export const alreadyGraded = internalQuery({
+  args: { dedupeKey: v.string() },
+  handler: async (ctx, args) => (await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first()) !== null,
+});
+
 /** AI checks the project may still run today on Uncoil's model key, or null when its plan has no daily limit. Counts every AI judge result since the UTC day began. */
 export const aiChecksLeftToday = internalQuery({
   args: { projectId: v.id("projects"), since: v.number() },

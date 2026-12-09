@@ -203,11 +203,15 @@ http.route({
         const gradedToday = await ctx.runQuery(internal.evaluators.gradesToday, { evaluatorId: item.evaluator._id, since: startOfUtcDay(Date.now()), limit: config.trigger.dailyLimit });
         if (gradedToday >= config.trigger.dailyLimit) continue;
       }
-      if (item.evaluator.type !== "code" && aiChecksLeft !== null) {
-        if (aiChecksLeft <= 0) continue;
-        aiChecksLeft -= 1;
-      }
       const dedupeKey = `${body.traceId}:${body.spanId}:${item.evaluator._id}:${item.version.version}`;
+      if (item.evaluator.type !== "code") {
+        // A step that was sent again (or a retried job) keeps its first grade, so it is never judged or counted twice.
+        if (await ctx.runQuery(internal.evaluators.alreadyGraded, { dedupeKey })) continue;
+        if (aiChecksLeft !== null) {
+          if (aiChecksLeft <= 0) continue;
+          aiChecksLeft -= 1;
+        }
+      }
       const startedAt = Date.now();
       try {
         let value: number | boolean | string;

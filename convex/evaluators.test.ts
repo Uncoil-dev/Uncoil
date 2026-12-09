@@ -91,7 +91,8 @@ async function onlineJudgeProject(planTier: "free" | "pro", gradedToday: number)
   return { t, projectId };
 }
 
-async function gradeOneStep(planTier: "free" | "pro", gradedToday: number) {
+async function gradeSteps(planTier: "free" | "pro", gradedToday: number, spanIds = ["new-span"]) {
+  const env = { secret: process.env.EVALUATION_INTERNAL_SECRET, key: process.env.OPENAI_API_KEY };
   process.env.EVALUATION_INTERNAL_SECRET = "test-secret";
   process.env.OPENAI_API_KEY = "test-key";
   const judgeCalls: string[] = [];
@@ -99,11 +100,22 @@ async function gradeOneStep(planTier: "free" | "pro", gradedToday: number) {
     judgeCalls.push(url);
     return Response.json({ choices: [{ message: { content: JSON.stringify({ score: 1, passed: true, explanation: "ok" }) } }], usage: { prompt_tokens: 10, completion_tokens: 5 } });
   });
-  const { t, projectId } = await onlineJudgeProject(planTier, gradedToday);
-  const response = await t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: "new-trace", spanId: "new-span", input: "Hi", output: "Thanks!" }) });
-  vi.unstubAllGlobals();
-  return { body: await response.json() as { evaluated: number }, judgeCalls };
+  try {
+    const { t, projectId } = await onlineJudgeProject(planTier, gradedToday);
+    let body = { evaluated: 0 };
+    for (const spanId of spanIds) {
+      const response = await t.fetch("/evaluation/online", { method: "POST", headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": "test-secret" }, body: JSON.stringify({ projectId, traceId: "new-trace", spanId, input: "Hi", output: "Thanks!" }) });
+      body = await response.json() as { evaluated: number };
+    }
+    return { body, judgeCalls };
+  } finally {
+    vi.unstubAllGlobals();
+    process.env.EVALUATION_INTERNAL_SECRET = env.secret;
+    process.env.OPENAI_API_KEY = env.key;
+  }
 }
+
+const gradeOneStep = (planTier: "free" | "pro", gradedToday: number) => gradeSteps(planTier, gradedToday);
 
 test("Free projects stop calling the AI judge once they reach the daily AI check limit", async () => {
   const underLimit = await gradeOneStep("free", FREE_AI_CHECKS_PER_DAY - 1);
@@ -118,4 +130,9 @@ test("Free projects stop calling the AI judge once they reach the daily AI check
 test("paid projects are not held to the Free daily AI check limit", async () => {
   const paid = await gradeOneStep("pro", FREE_AI_CHECKS_PER_DAY);
   expect(paid.judgeCalls).toHaveLength(1);
+});
+
+test("sending the same step again does not call the AI judge a second time", async () => {
+  const resent = await gradeSteps("free", 0, ["new-span", "new-span", "new-span"]);
+  expect(resent.judgeCalls).toHaveLength(1);
 });

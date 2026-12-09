@@ -13,6 +13,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - Turning the remote kill switch on (from outside your code) is part of Pro and Team. On Free the request is refused with an upgrade link; checking and clearing a halt, and the SDK's cost caps and loop stops, work on every plan.
 
 ### Features
+- AI checks can now run on your own AI account. In project settings under LLM Connections, Sign in with OpenRouter connects your own OpenRouter account (Claude, GPT, Gemini, Grok and more on your own credit) in one step, and xAI Grok and OpenCode join the providers you can paste a key for.
 - Model calls now show a cost from the first trace, with no setup. When your code sends no cost and the project has no saved price for the model, Uncoil prices the tokens from public list prices and marks the step as list-priced. A cost your code sends, a zero it marks as known, and your project's own prices always win. Models not on the list keep showing tokens with no cost; nothing is guessed. Older runs are not re-priced, so cost totals, alerts and budgets can start counting money that showed as $0 before.
 - Cost, failed-run and steps-per-run alerts now name up to three runs behind the spike, each with its cost, status and a link to its trace. Slack shows them under the message, and webhooks get them in a new `runs` field.
 - `GET /api/v1/users/costs` returns cost, runs and failed runs per end user for a date range (last calendar month by default, up to 92 days), as JSON or as a CSV file with `format=csv`, so you can bill your own users.

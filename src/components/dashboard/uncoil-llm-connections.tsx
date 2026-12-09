@@ -2,11 +2,19 @@
 
 import { useMutation, useQuery } from "convex/react";
 import { useEffect, useState } from "react";
-import { KeyRound, Plus, ShieldCheck, Star, Trash2, Zap } from "lucide-react";
+import { KeyRound, LogIn, Plus, ShieldCheck, Star, Trash2, Zap } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { PROVIDER_PRESETS, presetFor } from "@/lib/llm-providers";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, label } from "./settings-kit";
+
+const OPENROUTER_RESULTS: Record<string, { text: string; bad?: boolean }> = {
+  connected: { text: "Signed in with OpenRouter. AI checks in this project now run on your OpenRouter account." },
+  refused: { text: "OpenRouter did not hand over a key. Try signing in again.", bad: true },
+  expired: { text: "The sign-in took too long or was started elsewhere. Try again.", bad: true },
+  "not-ready": { text: "Key storage is not switched on for this server yet.", bad: true },
+  "not-saved": { text: "Signed in, but the key could not be saved. Only project administrators can add connections.", bad: true },
+};
 
 /** The project's own model keys. AI judges and experiments use the default one instead of the shared platform key. */
 export function UncoilLlmConnections({ projectId }: { projectId: string }) {
@@ -18,7 +26,8 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
   const [provider, setProvider] = useState("openai");
   const [form, setForm] = useState({ label: "", baseUrl: "", defaultModel: "", apiKey: "" });
   const [busy, setBusy] = useState<string>("");
-  const [notice, setNotice] = useState<{ text: string; bad?: boolean }>({ text: "" });
+  // After an OpenRouter sign-in the server sends the person back with ?openrouter=<result>.
+  const [notice, setNotice] = useState<{ text: string; bad?: boolean }>(() => (typeof window === "undefined" ? undefined : OPENROUTER_RESULTS[new URLSearchParams(window.location.search).get("openrouter") ?? ""]) ?? { text: "" });
 
   useEffect(() => {
     let alive = true;
@@ -63,7 +72,7 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
     <div className="uncoil-settings-panel grid gap-5">
       <section className={`${card} p-6`}>
         <PanelHeading kicker="Project settings / Providers" title="Bring your own model key.">
-          Connect OpenAI, Anthropic, Google or any OpenAI-compatible service. AI judges and experiments in this project then run on your key and your bill, not ours. The default connection is the one used.
+          Sign in with OpenRouter, or paste a key from OpenAI, Anthropic, Google, xAI Grok, OpenCode or any OpenAI-compatible service. AI judges and experiments in this project then run on your key and your bill, not ours. The default connection is the one used.
         </PanelHeading>
 
         {ready === false ? (
@@ -100,7 +109,15 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
       </section>
 
       <section className={`${card} p-6`}>
-        <p className={eyebrow}>Add a connection</p>
+        <p className={eyebrow}>Use your own AI account</p>
+        <p className="mt-3 max-w-2xl text-[13px] leading-6 text-[#8B93A1]">Sign in on OpenRouter and approve. You get a key on your own OpenRouter account, with your own credit and spend limit, and it works with Claude, GPT, Gemini, Grok and hundreds of other models. You can delete it on OpenRouter at any time.</p>
+        <div className="mt-4">
+          {ready === false ? <Button disabled><LogIn className="size-3.5" />Sign in with OpenRouter</Button> : <a href={`/api/projects/${encodeURIComponent(projectId)}/llm-connections/openrouter/start`} className="inline-flex items-center gap-2 border border-[#F4D44D] bg-[#F4D44D] px-3 py-2 font-mono text-[10px] uppercase tracking-widest text-[#0B0D10] transition-colors hover:bg-[#fff4b5]"><LogIn className="size-3.5" />Sign in with OpenRouter</a>}
+        </div>
+      </section>
+
+      <section className={`${card} p-6`}>
+        <p className={eyebrow}>Or paste a key</p>
         <div className="mt-4 flex flex-wrap gap-2">
           {PROVIDER_PRESETS.map((item) => (
             <button key={item.id} type="button" onClick={() => setProvider(item.id)} className={`border px-3 py-2 font-mono text-[10px] uppercase tracking-widest transition-colors ${provider === item.id ? "border-[#F4D44D] !bg-[#F4D44D] !text-[#0B0D10]" : "border-[#262C35] !bg-transparent !text-[#E6E9EE] hover:border-[#F4D44D]"}`}>{item.label}</button>

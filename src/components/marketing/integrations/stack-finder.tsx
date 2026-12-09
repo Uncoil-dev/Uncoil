@@ -10,7 +10,7 @@ import { GRAIN } from "@/components/marketing/home/paper";
 import { Sprite } from "@/components/marketing/home/rounds/stack-art";
 import { EASE, primary } from "@/components/marketing/home/ui";
 import { useCalm } from "@/components/marketing/home/use-calm";
-import { GROUPS, TILES, matches, type GroupId } from "./stack";
+import { GROUPS, matches, type GroupId, type Tile } from "./stack";
 
 const ring = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]";
 const art = Object.fromEntries(GROUPS.map((g) => [g.id, g.art])) as Record<GroupId, (typeof GROUPS)[number]["art"]>;
@@ -20,7 +20,7 @@ const art = Object.fromEntries(GROUPS.map((g) => [g.id, g.art])) as Record<Group
  * labelled tiles on the drafting sheet. Typing or picking a group lights the tiles that match and
  * fades the rest in place, so the sheet never changes height. Every tile opens its setup guide.
  */
-export function StackFinder() {
+export function StackFinder({ tiles: TILES }: { tiles: readonly Tile[] }) {
   const calm = useCalm();
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<GroupId | "all">("all");

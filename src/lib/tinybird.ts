@@ -387,6 +387,8 @@ export type TraceListFilters = {
   node?: string;
   /** Traces that took this path (id from the paths endpoint). */
   path?: string;
+  /** Traces that ran on this prompt version (id from the versions endpoint, for the same time range). */
+  version?: string;
   /** Traces where step `to` ran directly after step `from` (agent-map arrow). */
   edge?: { from: string; to: string };
   /** Internal: matching ids resolved through the same Flow rules as the drawing. */
@@ -460,6 +462,7 @@ function traceListClauses(projectId: string, filters: TraceListFilters) {
   if (filters.topic) where.push(filters.topicRunIds?.length ? `runId IN (${filters.topicRunIds.map((id) => `'${sqlString(id)}'`).join(',')})` : '0');
   if (filters.node && !['__start__', '__end__'].includes(filters.node)) where.push(`runId IN (SELECT runId FROM spans WHERE ${scope} AND ${NODE_KEY} = '${sqlString(filters.node)}')`);
   if (filters.path) where.push(`runId IN (SELECT runId FROM (${pathRunsSql(scope)}) WHERE pathId = '${sqlString(filters.path)}')`);
+  if (filters.version) where.push(`runId IN (SELECT runId FROM (${versionRunsSql(scope)}) WHERE versionId = '${sqlString(filters.version)}')`);
   if (filters.edge) where.push(filters.flowRunIds?.length ? `runId IN (${filters.flowRunIds.map((id) => `'${sqlString(id)}'`).join(',')})` : '0');
   const having: string[] = [];
   if (filters.status === "error") having.push("errorCount > 0");
@@ -933,6 +936,122 @@ export async function traceAgentPaths(projectId: string, filters: TraceListFilte
       avgCostUsd: Number(row.avgCostUsd), totalCostUsd: Number(row.pathCostUsd), sampleRunId: row.sampleRunId,
     })),
   };
+}
+
+/** Most prompt versions returned per agent, newest first; the rest are counted in `totalVersions`. */
+export const VERSION_LIMIT = 12;
+/** Most agents returned, busiest first. */
+export const VERSION_AGENT_LIMIT = 20;
+export type PromptVersionPrompt = { id: string; step: string; preview: string };
+export type PromptVersion = {
+  id: string; number: number; startedAt: string; prompts: PromptVersionPrompt[];
+  runs: number; successRate: number; p50DurationMs: number; avgCostUsd: number; sampleRunId: string;
+};
+export type AgentVersions = { agent: string; totalVersions: number; versions: PromptVersion[] };
+
+// The instructions a model step was given: the system or developer message of a chat message list, the
+// `instructions` of a responses call, or a top-level `system` field. Text blocks are joined into one string.
+const PROMPT_RAW = `multiIf(
+  JSONType(input) = 'Array', JSONExtractRaw(arrayFirst(m -> JSONExtractString(m, 'role') IN ('system', 'developer'), JSONExtractArrayRaw(input)), 'content'),
+  JSONHas(input, 'system'), JSONExtractRaw(input, 'system'),
+  JSONHas(input, 'instructions'), JSONExtractRaw(input, 'instructions'),
+  JSONHas(input, 'messages'), JSONExtractRaw(arrayFirst(m -> JSONExtractString(m, 'role') IN ('system', 'developer'), JSONExtractArrayRaw(input, 'messages')), 'content'),
+  '')`;
+const PROMPT_TEXT = `multiIf(
+  JSONType(promptRaw) = 'String', JSONExtractString(promptRaw),
+  JSONType(promptRaw) = 'Array', arrayStringConcat(arrayMap(b -> if(JSONType(b) = 'String', JSONExtractString(b), JSONExtractString(b, 'text')), JSONExtractArrayRaw(promptRaw)), '\\n'),
+  '')`;
+// Ids, emails and numbers are blanked before hashing, so a prompt that only fills in a date, a user or an order
+// number keeps one fingerprint. Any other edit to the wording gives a new one.
+const PROMPT_ID = `lower(hex(cityHash64(trimBoth(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(promptText,
+  '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}', '<email>'),
+  '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', '<id>'),
+  '[0-9]+', '<n>'),
+  '[[:space:]]+', ' ')))))`;
+
+/** One row per run: its agent, when it started, and the prompts its model steps were given. */
+function promptRunsSql(scope: string) {
+  return `SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt,
+      groupUniqArrayIf(tuple(promptId, stepName, preview), promptId != '') AS prompts
+    FROM (
+      SELECT runId, traceName, createdAt, ${STEP_NAME} AS stepName, promptRaw, ${PROMPT_TEXT} AS promptText,
+        if(trimBoth(promptText) = '', '', ${PROMPT_ID}) AS promptId, substring(promptText, 1, 240) AS preview
+      FROM (SELECT *, if(position(input, '"role"') > 0 OR position(input, '"instructions"') > 0 OR position(input, '"system"') > 0, ${PROMPT_RAW}, '') AS promptRaw FROM spans WHERE ${scope})
+    ) GROUP BY runId`;
+}
+
+/** Share of a step's later runs a new prompt must reach to count as a change, so a prompt used now and then (a fallback, a retry) does not. */
+export const VERSION_MIN_SHARE = 0.3;
+
+/**
+ * The prompts that start a version, with the step that uses them. The prompts of an agent's first run in the range
+ * start its first version. After that, a prompt starts a new version when its step had run with another prompt
+ * before, and it then ran in at least 2 runs and VERSION_MIN_SHARE of that step's runs since it was first seen.
+ * A prompt that only fills in names or numbers keeps one fingerprint, and a step seen for the first time is not a change.
+ */
+function promptChangesSql(scope: string) {
+  const runs = promptRunsSql(scope);
+  return `SELECT agent, promptId, step, preview, firstSeen FROM (
+      SELECT agent, tupleElement(p, 1) AS promptId, tupleElement(p, 2) AS step, argMin(tupleElement(p, 3), startedAt) AS preview, min(startedAt) AS firstSeen, uniqExact(runId) AS runs
+      FROM (${runs}) ARRAY JOIN prompts AS p GROUP BY agent, promptId, step
+    ) AS p
+    INNER JOIN (
+      SELECT agent, step, groupArray(startedAt) AS starts FROM (SELECT DISTINCT agent, runId, startedAt, tupleElement(p, 2) AS step FROM (${runs}) ARRAY JOIN prompts AS p) GROUP BY agent, step
+    ) AS s USING (agent, step)
+    INNER JOIN (SELECT agent, min(startedAt) AS agentFirst FROM (${runs}) WHERE notEmpty(prompts) GROUP BY agent) AS a USING agent
+    WHERE firstSeen = agentFirst OR (arrayExists(t -> t < firstSeen, starts) AND runs >= 2 AND runs >= ${VERSION_MIN_SHARE} * arrayCount(t -> t >= firstSeen, starts))`;
+}
+
+/**
+ * One row per run with the prompt version it ran on: every run from a change until the next belongs to that
+ * version. Versions are worked out from the time range alone, so other filters never move them.
+ */
+function versionRunsSql(scope: string) {
+  return `SELECT runId, agent, startedAt, arrayCount(t -> t <= startedAt, changes) AS versionNumber, changes[versionNumber] AS versionStart,
+      lower(hex(cityHash64(agent, versionStart))) AS versionId
+    FROM (${promptRunsSql(scope)}) AS r
+    INNER JOIN (SELECT agent, arraySort(groupUniqArray(firstSeen)) AS changes FROM (${promptChangesSql(scope)}) GROUP BY agent) AS c USING agent
+    WHERE versionNumber > 0`;
+}
+
+/** Each agent's prompt versions in the range, newest first, with how the runs matching the filters did on each. */
+export async function traceAgentVersions(projectId: string, filters: TraceListFilters): Promise<AgentVersions[]> {
+  const { where, having } = traceListClauses(projectId, filters);
+  const scope = rangeScope(projectId, filters);
+  const rows = await tinybirdRows<{ agent: string; versionId: string; versionNumber: number | string; versionStart: number | string; runs: number | string; succeeded: number | string; p50DurationMs: number | string; avgCostUsd: number | string; sampleRunId: string; totalVersions: number | string; agentRuns: number | string }>(`
+    SELECT v.agent AS agent, versionId, versionNumber, toUnixTimestamp(versionStart) AS versionStart,
+      countIf(m.runId != '') AS runs, countIf(m.runId != '' AND NOT (m.errorCount > 0 AND NOT m.recovered)) AS succeeded,
+      quantileExactIf(0.5)(m.durationMs, m.runId != '') AS p50DurationMs, avgIf(m.totalCostUsd, m.runId != '') AS avgCostUsd,
+      argMaxIf(v.runId, v.startedAt, m.runId != '') AS sampleRunId,
+      max(versionNumber) OVER (PARTITION BY v.agent) AS totalVersions, sum(countIf(m.runId != '')) OVER (PARTITION BY v.agent) AS agentRuns
+    FROM (${versionRunsSql(scope)}) AS v
+    LEFT JOIN (SELECT runId, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens FROM spans WHERE ${where} GROUP BY runId ${having}) AS m ON v.runId = m.runId
+    GROUP BY agent, versionId, versionNumber, versionStart
+    ORDER BY agentRuns DESC, agent, versionNumber DESC
+    LIMIT ${VERSION_LIMIT} BY agent
+    SETTINGS join_use_nulls = 0`);
+  const prompts = rows.length ? await tinybirdRows<{ agent: string; firstSeen: number | string; id: string; step: string; preview: string }>(`
+    SELECT agent, toUnixTimestamp(firstSeen) AS firstSeen, promptId AS id, step, preview FROM (${promptChangesSql(scope)}) ORDER BY step, id`) : [];
+  const promptsAt = new Map<string, PromptVersionPrompt[]>();
+  for (const { agent, firstSeen, id, step, preview } of prompts) {
+    const key = `${agent}\n${Number(firstSeen)}`;
+    promptsAt.set(key, [...(promptsAt.get(key) ?? []), { id, step, preview }]);
+  }
+  const byAgent = new Map<string, AgentVersions>();
+  for (const row of rows) {
+    const agent = byAgent.get(row.agent) ?? { agent: row.agent, totalVersions: Number(row.totalVersions), versions: [] };
+    if (!byAgent.has(row.agent)) {
+      if (byAgent.size >= VERSION_AGENT_LIMIT) continue;
+      byAgent.set(row.agent, agent);
+    }
+    const runs = Number(row.runs);
+    agent.versions.push({
+      id: row.versionId, number: Number(row.versionNumber), startedAt: new Date(Number(row.versionStart) * 1000).toISOString(),
+      prompts: promptsAt.get(`${row.agent}\n${Number(row.versionStart)}`) ?? [],
+      runs, successRate: runs ? Number(row.succeeded) / runs : 0, p50DurationMs: runs ? Number(row.p50DurationMs) : 0, avgCostUsd: runs ? Number(row.avgCostUsd) : 0, sampleRunId: row.sampleRunId,
+    });
+  }
+  return [...byAgent.values()];
 }
 
 export type FacetCounts = Partial<Record<FacetKey, Array<{ value: string; traces: number }>>>;

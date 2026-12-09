@@ -71,7 +71,8 @@ class Spool:
             if not isinstance(option, str) and (os.environ.get("UNCOIL_SPOOL") or "").strip().lower() in ("0", "false", "no", "off"):
                 return None
             directory = option if isinstance(option, str) and option else (os.environ.get("UNCOIL_SPOOL_DIR") or "").strip() or os.path.join(os.path.expanduser("~"), ".uncoil", "spool")
-            return cls(directory, hashlib.sha256(api_key.encode()).hexdigest()[:12])
+            # Files are grouped by key without writing the key to disk; the TypeScript SDK derives the same prefix.
+            return cls(directory, hashlib.pbkdf2_hmac("sha256", api_key.encode(), b"uncoil-spool", 10_000, dklen=6).hex())
         except Exception:
             return None
 

@@ -102,6 +102,27 @@ describe("projectForApiKeyRequest", () => {
     expect(result).toMatchObject({ projectId: "p1", redactionRules: undefined });
   });
 
+  it("refuses a send-only key on read routes and lets it make runtime calls", async () => {
+    project = { _id: "p1", name: "Demo", apiKeyScope: "ingest" };
+    const read = await projectForApiKeyRequest(req(`Bearer ${generateApiKey()}`));
+    expect("error" in read && read.error.status).toBe(403);
+    expect("error" in read && (await read.error.json()).code).toBe("key_scope");
+    expect(await projectForApiKeyRequest(req(`Bearer ${generateApiKey()}`), "runtime")).toMatchObject({ projectId: "p1" });
+  });
+
+  it("refuses a read-only key on routes that change data", async () => {
+    project = { _id: "p1", name: "Demo", apiKeyScope: "read" };
+    expect(await projectForApiKeyRequest(req(`Bearer ${generateApiKey()}`))).toMatchObject({ projectId: "p1" });
+    const manage = await projectForApiKeyRequest(req(`Bearer ${generateApiKey()}`), "manage");
+    expect("error" in manage && manage.error.status).toBe(403);
+  });
+
+  it("refuses a key whose expiry passed while it was cached", async () => {
+    project = { _id: "p1", name: "Demo", apiKeyExpiresAt: Date.now() - 1 };
+    const result = await projectForApiKeyRequest(req(`Bearer ${generateApiKey()}`));
+    expect("error" in result && (await result.error.json()).code).toBe("key_expired");
+  });
+
   it("returns 401 for an unknown key", async () => {
     const result = await projectForApiKeyRequest(req(`Bearer ${generateApiKey()}`));
     expect("error" in result && result.error.status).toBe(401);

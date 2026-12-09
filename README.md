@@ -23,7 +23,7 @@ capture → diagnose → assign → fix → verify → prevent
 
 ## Quickstart
 
-New here? [Sign up](https://eu.cloud.uncoil.dev/sign-up) and copy your key. Already have an account? Get a key on the [API keys page](https://eu.cloud.uncoil.dev/dashboard/api-keys). The Free plan covers 10k spans a month and needs no card.
+New here? [Sign up](https://eu.cloud.uncoil.dev/sign-up) and copy your key. Already have an account? Get a key on the [API keys page](https://eu.cloud.uncoil.dev/dashboard/api-keys). The Free plan covers 50k spans a month and needs no card.
 
 ### TypeScript
 

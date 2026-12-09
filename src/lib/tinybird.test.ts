@@ -162,6 +162,13 @@ test("purgeExpiredAnalytics validates input and builds an IN list", async () => 
   await assert.rejects(purgeExpiredAnalytics(["a"], 7), /Could not purge spans: 502/);
 });
 
+test("purgeExpiredAnalytics leaves kept runs' steps and scores in place", async () => {
+  await purgeExpiredAnalytics(["a", "b"], 7, [{ projectId: "b", runId: "run-1" }, { projectId: "b", runId: "run'2" }]);
+  assert.match(String(calls[0].init.body), /ALTER TABLE spans DELETE WHERE projectId IN \('a','b'\) AND createdAt < now\(\) - INTERVAL 7 DAY AND \(projectId, runId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
+  assert.match(String(calls[1].init.body), /ALTER TABLE evaluation_scores DELETE .* AND \(projectId, traceId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
+  assert.match(String(calls[0].url), /max_query_size=8388608/);
+});
+
 test("a topic filter limits the list to that topic's runs and an unknown topic matches none", async () => {
   const row = (runId: string, firstInput: string) => ({ runId, firstInput, errorCount: 0, timeoutCount: 0, matched: 6 });
   reply = () => Response.json({ data: [
@@ -241,6 +248,24 @@ test("cost and savings queries escape the project id and clamp the day window", 
     await query("p", 100000);
     assert.ok(String(calls[0].init.body ?? decodeURIComponent(calls[0].url)).includes("INTERVAL 365 DAY"), `${query.name} caps the window`);
   }
+});
+
+test("costBreakdown ranks spend by coding session and by repo tag", async () => {
+  const filters = { fromMs: Date.parse("2026-01-02"), toMs: Date.parse("2026-01-03") } as Parameters<typeof costBreakdown>[1];
+  reply = (call) => {
+    const sql = String(call.init.body);
+    if (!sql.includes("UNION ALL")) return Response.json({ data: [] });
+    return Response.json({ data: [
+      { field: "session", key: "sess-a", calls: 4, traces: 2, costUsd: 3.5, inputTokens: 900, outputTokens: 80, avgLatencyMs: 500 },
+      { field: "repo", key: "repo:shop-api", calls: 4, traces: 2, costUsd: 3.5, inputTokens: 900, outputTokens: 80, avgLatencyMs: 500 },
+    ] });
+  };
+  const result = await costBreakdown("proj_1", filters);
+  assert.deepEqual(result.groups.session.map((row) => [row.key, row.costUsd]), [["sess-a", 3.5]]);
+  assert.deepEqual(result.groups.repo.map((row) => [row.key, row.costUsd]), [["repo:shop-api", 3.5]]);
+  const sql = calls.map((call) => String(call.init.body)).find((body) => body.includes("UNION ALL")) ?? "";
+  assert.ok(sql.includes("sessionId AS key"));
+  assert.ok(sql.includes("arrayFirst(t -> startsWith(t, 'repo:'), tags) AS key"));
 });
 
 test("costBreakdown groups spend by a metadata key and keeps an (unset) bucket", async () => {

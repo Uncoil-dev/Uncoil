@@ -119,8 +119,8 @@ export function trimOversizedSpan<T extends Record<string, unknown>>(span: T): {
   return { span: next as T, trimmed };
 }
 
-/** Daily cap for Free: 2,000 spans. Room for a heavy day of testing, but one runaway loop cannot burn the 10k month. */
-export const FREE_DAILY_SPAN_LIMIT = 2_000;
+/** Daily cap for Free: 10,000 spans. Room for a heavy day of testing, but one runaway loop cannot burn the 50k month. */
+export const FREE_DAILY_SPAN_LIMIT = 10_000;
 
 export function dailySpanLimit(tier: string | undefined): number | null {
   return (tier ?? "free") === "free" ? FREE_DAILY_SPAN_LIMIT : null;

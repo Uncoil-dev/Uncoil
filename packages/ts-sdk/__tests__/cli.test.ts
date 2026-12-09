@@ -29,7 +29,7 @@ describe("CLI command parsing", () => {
   });
 
   it("rejects an unknown command instead of treating it as an option", () => {
-    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users" or "fix".' });
+    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users", "fix" or "verify".' });
   });
 
   it("runs doctor with no arguments or only options", () => {
@@ -125,6 +125,38 @@ describe("uncoil fix", () => {
 
   it("reads the run id and the quoted note from the command line", () => {
     expect(parseCommand(["fix", "r1", "bump timeout"])).toEqual({ command: "fix", args: ["r1", "bump timeout"] });
+  });
+});
+
+describe("uncoil verify", () => {
+  const check = { groupId: "abc123", since: "2026-12-09T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, lastFailedRunId: null, lastFailedAt: null };
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+  function answer(body: unknown, status = 200) {
+    const calls: string[] = [];
+    vi.stubEnv("UNCOIL_API_KEY", "uncoil_sk_live_xxxxxxxxxxxx");
+    vi.stubEnv("UNCOIL_HOST", "https://example.test");
+    vi.stubGlobal("fetch", async (url: string) => { calls.push(url); return new Response(JSON.stringify(body), { status }); });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    return calls;
+  }
+
+  it("asks about the run's failure since the given time and exits 0 when it is fixed", async () => {
+    const calls = answer({ check: { ...check, status: "fixed" } });
+    expect(await main(["verify", "run_1", "--since", "v1.4.0"])).toBe(0);
+    expect(calls[0]).toBe("https://example.test/api/v1/fixes/check?runId=run_1&since=v1.4.0");
+    expect(String(vi.mocked(console.log).mock.calls[0][0])).toContain("0 of 140 runs failed this way. Before: 9 of 120 runs.");
+  });
+
+  it("exits 1 while the failure still happens, and 2 on usage or host errors", async () => {
+    answer({ check: { ...check, status: "still_failing", failedAfter: 12, lastFailedRunId: "run_9", lastFailedAt: "2026-12-09T11:00:00.000Z" } });
+    expect(await main(["verify", "--group", "abc123", "--since", "2h"])).toBe(1);
+    expect(String(vi.mocked(console.log).mock.calls[0][0])).toContain("Last failed run: run_9");
+    expect(await main(["verify", "--group", "abc123"])).toBe(2);
+    answer({ error: "No fix is saved for this failure yet." }, 404);
+    expect(await main(["verify", "run_1"])).toBe(2);
+    expect(vi.mocked(console.error).mock.calls.at(-1)?.[0]).toContain("No fix is saved");
   });
 });
 

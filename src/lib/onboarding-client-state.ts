@@ -40,6 +40,14 @@ export function clearOneTimeApiKey() {
   emit();
 }
 
+/**
+ * False once the project's key no longer ends like the one-time key, which happens when a
+ * terminal sign-in replaced it. Unknown endings (still loading) keep the key.
+ */
+export function oneTimeKeyMatches(key: string, projectKeyLast4: string | undefined) {
+  return !key || !projectKeyLast4 || key.endsWith(projectKeyLast4);
+}
+
 const RETURN_PATH_STORAGE_KEY = "uncoil.onboarding.returnPath";
 const ONBOARDING_DISMISSED_STORAGE_KEY = "uncoil.onboarding.dismissed";
 

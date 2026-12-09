@@ -141,6 +141,25 @@ test("a span with tokens and a priced model gets a cost from the project's price
   assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
 });
 
+test("a span for a model the project has no price for is priced from public list prices and marked as such", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "listed", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.request.model", "claude-sonnet-4-6"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.output_tokens", "500"), attr("ai.input", "hi")] }),
+  ]);
+
+  const [listed] = g.__sent.map((event) => event.data);
+  assert.equal(listed.costUsd, 0.0105);
+  assert.equal((listed.metadata as Record<string, unknown>).costSource, "list");
+
+  g.__sent = [];
+  await exportSpans([
+    span({ spanId: "local", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.request.model", "claude-sonnet-4-6"), attr("gen_ai.usage.input_tokens", "1000"), attr("costKnown", "true"), attr("ai.cost.usd", "0"), attr("costSource", "list"), attr("ai.input", "hi")] }),
+  ]);
+  const [local] = g.__sent.map((event) => event.data);
+  assert.equal(local.costUsd, 0);
+  assert.equal((local.metadata as Record<string, unknown>).costSource, undefined);
+});
+
 test("OpenInference attributes are read as model, tokens, input, output, tool and span type", async () => {
   const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
   await exportSpans([

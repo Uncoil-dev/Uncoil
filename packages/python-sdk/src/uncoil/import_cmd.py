@@ -132,12 +132,14 @@ def _object(value: Any) -> Row:
     return parsed if isinstance(parsed, dict) else {}
 
 
-SESSION_KEYS = ("Session-Id", "session_id")
+# Property names that hold a session id. Helicone stores its Helicone-Session-Id header under its own name.
+SESSION_KEYS = ("Helicone-Session-Id", "Session-Id", "session_id")
 
 
 def map_gateway_row(row: Row) -> Optional[Dict[str, Any]]:
     """Turns one gateway export row into an Uncoil span, or None when it has no request id. Custom properties become metadata; the session and user properties become sessionId and endUserId. Ids match the TypeScript CLI, so importing a file with either CLI does not duplicate runs."""
-    request_id = _text(_pick(row, "request_id", "id"))
+    # Helicone's CSV export has no request id column, so its response id stands in.
+    request_id = _text(_pick(row, "request_id", "id", "response_id"))
     if not request_id:
         return None
     properties = _object(_pick(row, "properties", "custom_properties", "request_properties"))
@@ -169,6 +171,32 @@ def map_gateway_row(row: Row) -> Optional[Dict[str, Any]]:
         "metadata": {**{k: v for k, v in properties.items() if k not in SESSION_KEYS}, "source": "gateway-import"},
     }
     return {k: v for k, v in span.items() if v is not None}
+
+
+def map_portkey_row(row: Row) -> Optional[Dict[str, Any]]:
+    """Turns one row of a Portkey log export into an Uncoil span, or None when it has no id. Portkey records cost in cents and has its own field names; logs that share a trace id become one run, and the `_user` metadata key becomes the end user. Ids match the TypeScript CLI."""
+    log_id = _text(_pick(row, "id"))
+    properties = dict(_object(row.get("metadata")))
+    user = properties.pop("_user", None)
+    provider = _pick(row, "ai_org", "ai_provider")
+    if provider is not None:
+        properties["provider"] = provider
+    # Portkey costs are cents in cost_currency; only USD can be stored as costUsd.
+    currency = _text(_pick(row, "cost_currency"))
+    cents = None if currency and currency.upper() != "USD" else _num(row.get("cost"))
+    span = map_gateway_row({
+        "id": log_id, "created_at": row.get("created_at"), "request": row.get("request"), "response": row.get("response"),
+        "model": row.get("ai_model"), "input_tokens": _pick(row, "req_units", "request_tokens"),
+        "output_tokens": _pick(row, "res_units", "response_tokens"), "latency_ms": row.get("response_time"),
+        "status_code": row.get("response_status_code"), "user_id": user,
+        "cost_usd": None if cents is None else cents / 100, "properties": properties,
+    })
+    if span is None:
+        return None
+    trace = _text(_pick(row, "trace_id"))
+    span.update({"spanId": f"import_portkey_{log_id}", "runId": f"import_portkey_{trace or log_id}", "traceName": "Imported Portkey request",
+                 "tags": ["portkey-import"], "metadata": {**span["metadata"], "source": "portkey-import"}})
+    return span
 
 
 def _with_required_fields(span: Dict[str, Any]) -> Dict[str, Any]:
@@ -261,7 +289,7 @@ def run_import(path: str, api_key: Optional[str] = None, region: Optional[str] =
             rows = parse_gateway_export(handle.read())
     except (OSError, UnicodeDecodeError, csv.Error, ValueError) as error:
         raise ValueError(f"Could not read {path}: {error}")
-    mapped = (None if not isinstance(row, dict) else map_usage_row(row, i) if fmt == "usage-csv" else map_gateway_row(row) for i, row in enumerate(rows))
+    mapped = (None if not isinstance(row, dict) else map_usage_row(row, i) if fmt == "usage-csv" else map_portkey_row(row) if fmt == "portkey-json" else map_gateway_row(row) for i, row in enumerate(rows))
     spans = [s for s in mapped if s is not None]
     summary = {"rows": len(rows), "sent": 0, "failed": 0, "skipped": len(rows) - len(spans), "dryRun": dry_run}
     if dry_run:
@@ -294,15 +322,15 @@ def format_summary(s: Dict[str, Any]) -> str:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="uncoil import", description="Imports a gateway log export or a provider usage CSV into Uncoil, one run per row, or an OTLP/JSON traces file as-is.")
     parser.add_argument("file")
-    parser.add_argument("--format", default="gateway-json", help="gateway-json (default), usage-csv or otlp-json")
+    parser.add_argument("--format", default="gateway-json", help="gateway-json (default), portkey-json, usage-csv or otlp-json")
     parser.add_argument("--dry-run", action="store_true", help="Count and map rows without sending anything")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: from the key)")
     parser.add_argument("--host", help="Override the ingest host")
     parser.add_argument("--json", action="store_true", help="Print the summary as JSON")
     args = parser.parse_args(argv)
-    if args.format not in ("gateway-json", "usage-csv", "otlp-json"):
-        print(f"--format {args.format} is not supported. Use gateway-json, usage-csv or otlp-json.", file=sys.stderr)
+    if args.format not in ("gateway-json", "portkey-json", "usage-csv", "otlp-json"):
+        print(f"--format {args.format} is not supported. Use gateway-json, portkey-json, usage-csv or otlp-json.", file=sys.stderr)
         return 2
     if not args.key:
         from . import load_uncoil_env

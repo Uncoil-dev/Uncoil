@@ -217,7 +217,7 @@ export function Closing({ line = "Start free.", label, next }: { line?: string; 
       <div className={`${WRAP} grid gap-14 lg:grid-cols-2 lg:gap-20`}>
         <div>
           <p className={`${HERO} !text-[clamp(3rem,7vw,6.5rem)]`}>{line}</p>
-          <p className={`mt-4 max-w-md text-[#090909]/70 ${BODY}`}>10,000 spans a month, no card. Your first run shows up minutes after you add the SDK.</p>
+          <p className={`mt-4 max-w-md text-[#090909]/70 ${BODY}`}>50,000 spans a month, no card. Your first run shows up minutes after you add the SDK.</p>
           <div className="mt-8 flex flex-wrap gap-4">
             <Link href={appHref("/sign-up")} className={primary("cream")}>Start free <Arrow /></Link>
             <Link href="/pricing" className={secondary("cream")}>See pricing</Link>

@@ -8,7 +8,7 @@ const render = (spans: number, planTier: string) =>
 
 describe("UsageMeterView remaining spans", () => {
   it("uses the singular when one span is left", () => {
-    const html = render(9_999, "free");
+    const html = render(49_999, "free");
     expect(html).toContain("1 span left before new data pauses");
     expect(html).not.toContain("1 spans");
   });
@@ -19,6 +19,6 @@ describe("UsageMeterView remaining spans", () => {
   });
 
   it("keeps the plural for other counts", () => {
-    expect(render(0, "free")).toContain("10,000 spans left");
+    expect(render(0, "free")).toContain("50,000 spans left");
   });
 });

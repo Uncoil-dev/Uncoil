@@ -13,7 +13,7 @@ export const en: Copy = {
   },
   home: {
     metaTitle: "Uncoil | AI agent observability and evaluation",
-    metaDescription: "Trace every decision, tool call, cost, quality signal, and deployment change in one debugging timeline. Start free with 10,000 spans a month.",
+    metaDescription: "Trace every decision, tool call, cost, quality signal, and deployment change in one debugging timeline. Start free with 50,000 spans a month.",
     badgeNew: "New",
     badge: "SDK v0.6.0 · TypeScript and Python",
     heroA: "Watch your agent",
@@ -79,7 +79,7 @@ export const en: Copy = {
       team: { line: "For teams running agents in prod.", features: ["Release gates", "Collaboration + reviews", "Priority support"] },
     },
     unlimited: "Unlimited",
-    enterprise: { name: "Enterprise", line: "For larger rollouts.", price: "Custom", spans: "Unlimited spans", features: ["Custom retention", "SSO (SAML / OIDC)", "On-prem deployment", "Rollout support"], cta: "Talk to us" },
+    enterprise: { name: "Enterprise", line: "For larger rollouts.", price: "Custom", spans: "Unlimited spans", features: ["Custom retention", "Self-hosting help", "Rollout support"], cta: "Talk to us" },
     howWeWork: "How we work",
     spanEyebrow: "What you pay for",
     spanTitle: "One step, one span.",
@@ -113,12 +113,12 @@ export const en: Copy = {
     capability: "Capability",
     included: "Included",
     unlimitedWord: "Unlimited",
-    retentionCells: ["7 days", "30 days", "90 days"],
+    retentionCells: ["30 days", "90 days", "90 days"],
     compareLede: "Plain limits, no fine print. Need more than Team? Enterprise is custom.",
     compareGroups: [
       { title: "Limits you can count on", rows: [
-        ["Spans per month", "10,000", "200,000", "1,000,000", "One span is one step your agent takes. Counts reset at the start of each UTC month."],
-        ["Spans per day", "2,000", "No daily cap", "No daily cap", "On Free, one runaway loop cannot burn the whole month in a day."],
+        ["Spans per month", "50,000", "200,000", "1,000,000", "One span is one step your agent takes. Counts reset at the start of each UTC month."],
+        ["Spans per day", "10,000", "No daily cap", "No daily cap", "On Free, one runaway loop cannot burn the whole month in a day."],
         ["At the monthly limit", "New data stops until next month", "10% buffer, then stops", "10% buffer, then stops", "You are never billed extra. Data already saved stays."],
         ["Requests per minute", "300", "6,000", "6,000", "Per project."],
         ["AI checks per day", "50", "No daily cap", "No daily cap", "AI judge grades and test-set answers on our model key, per project. Code checks, and checks on your own model key, are not counted. The day starts at midnight UTC."],
@@ -126,8 +126,8 @@ export const en: Copy = {
       ] },
       { title: "People and data", rows: [
         ["Projects", "2", "1", "1", "Free: up to 2 Free projects per account. Each paid plan covers the one project you pick, and your Free projects stay as they are."],
-        ["Members", "1", "3", "10", ""],
-        ["Retention", "7 days", "30 days", "90 days", "How long traces are kept."]
+        ["Members", "2", "3", "10", ""],
+        ["Retention", "30 days", "90 days", "90 days", "How long traces are kept."]
       ] },
       { title: "What you can do", rows: [
         ["Tracing + sessions", "Included", "Included", "Included", ""],
@@ -149,15 +149,15 @@ export const en: Copy = {
     faqs: [
       ["What is a span?", "One recorded step in a run: a model call, a tool call, a retrieval. A run with six steps is six spans. Plans are sized by spans per month."],
       ["Is there a trial for Pro and Team?", "Yes. New paid subscriptions start with 7 days free. You add a card at checkout, and it is not charged until the trial ends. Cancel before then and you pay nothing. Each project gets one trial."],
-      ["Can I try it without paying?", "Yes. Free gives you 10,000 spans a month, up to 2 projects and 7 days of history. No card. You confirm your email before you create your first key."],
-      ["What happens when I reach my limit?", "Free stops saving new data at 10,000 spans a month, or 2,000 in one day. Pro and Team get a 10% buffer first. You are never billed extra, and what is already saved stays. Counts reset at the start of each UTC month, or you can upgrade at any time."],
+      ["Can I try it without paying?", "Yes. Free gives you 50,000 spans a month, up to 2 projects and 30 days of history. No card. You confirm your email before you create your first key."],
+      ["What happens when I reach my limit?", "Free stops saving new data at 50,000 spans a month, or 10,000 in one day. Pro and Team get a 10% buffer first. You are never billed extra, and what is already saved stays. Counts reset at the start of each UTC month, or you can upgrade at any time."],
       ["Do I pay per seat or per project?", "A paid plan covers one project: the one you pick at checkout. For more paid projects, start a plan for each. Your other projects stay on Free until you upgrade them. Each plan has a member limit, and open invitations count toward it, but there is no per-seat price."],
       ["How does annual billing work?", "Pick annual and Pro and Team are about 20% cheaper per month. You are billed once a year instead of monthly. The toggle at the top shows the exact price."],
       ["How do I start a paid plan?", "Choose Pro or Team and you go to a short checkout page. Pick the project it should cover and continue to Stripe. Card details are handled by Stripe."],
       ["Can I change or cancel later?", "Yes. Open Billing in your dashboard to switch plan, update your card or cancel. It opens the Stripe portal, so you do not need to email us."],
       ["What can I send traces from?", "The TypeScript and Python SDKs, OpenTelemetry, or plain HTTP. All plans get all of them."],
       ["How many spans will I use?", "Use the price calculator above. Slide your runs per month and steps per run, and it shows the plan that fits."],
-      ["Do you offer anything bigger than Team?", "Enterprise adds custom spans and retention, SSO, on-prem deployment and rollout support. Talk to us and we will size it."],
+      ["Do you offer anything bigger than Team?", "Enterprise adds custom spans and retention, rollout support, and hands-on help running Uncoil on your own servers. Single sign-on is not built yet. Talk to us and we will size it."],
     ],
     closeTitle: "Start free. Upgrade when it hurts.",
     closeCta: "Start tracing free",

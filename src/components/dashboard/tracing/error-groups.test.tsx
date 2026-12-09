@@ -50,4 +50,13 @@ describe("ErrorGroupsPanel", () => {
     expect(html).not.toContain(">Resolve<");
     expect(html).not.toContain("Show resolved");
   });
+
+  it("shows whether the fix worked on a resolved group, and nothing on groups never resolved", () => {
+    const fixCheck = { groupId: "back", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, lastFailedRunId: null, lastFailedAt: null };
+    const html = render([{ ...group("back", "2026-11-20 01:00:00"), resolved: true, fixCheck }, group("plain", "2026-11-20 01:00:00")], { showResolved: true });
+    expect(rowFor(html, "back")).toContain("Fix worked · since resolved 2h ago: 0 of 140 runs failed this way, was 9 of 120");
+    expect(rowFor(html, "plain")).not.toContain("since resolved");
+    const still = render([{ ...group("back", "2026-11-20 01:00:00"), cameBack: true, fixCheck: { ...fixCheck, failedAfter: 30, status: "still_failing" as const } }]);
+    expect(rowFor(still, "back")).toContain("Still failing · since resolved 2h ago: 30 of 140");
+  });
 });

@@ -104,8 +104,8 @@ export function VersionsPanel({ projectId, params, open, active, clock, onToggle
   const changed = data?.agents.filter((agent) => agent.versions.length > 1) ?? [];
   const steady = data?.agents.filter((agent) => agent.versions.length === 1) ?? [];
   const side = (agent: string, version: PromptVersion, label: string) => (
-    <button type="button" aria-pressed={active === version.id} onClick={() => onSelect(agent, version)}
-      className={`border px-2 py-0.5 font-mono text-[11px] ${active === version.id ? "border-[#F4D44D] text-[#F4D44D]" : "border-[#262C35] text-[#8AB4FF] hover:border-[#8AB4FF]"}`}>
+    <button type="button" aria-pressed={active === version.id} disabled={!version.runs} onClick={() => onSelect(agent, version)}
+      className={`border px-2 py-0.5 font-mono text-[11px] disabled:cursor-not-allowed disabled:opacity-50 ${active === version.id ? "border-[#F4D44D] text-[#F4D44D]" : "border-[#262C35] text-[#8AB4FF] hover:border-[#8AB4FF]"}`}>
       {compactNumber(version.runs)} {label}
     </button>
   );

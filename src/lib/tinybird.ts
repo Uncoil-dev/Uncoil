@@ -757,6 +757,8 @@ export async function traceStats(projectId: string, filters: TraceListFilters): 
 export type ErrorGroup = {
   id: string; tool: string; errorType: string; message: string; sample: string;
   count: number; traces: number; firstSeen: string; lastSeen: string;
+  /** Distinct end users whose traces hit this error; steps without a user id are not counted. */
+  users: number;
   /** Release of the earliest and latest error in the group; only present when those steps carry a release. */
   firstRelease?: string; lastRelease?: string;
   /** A trace that contains this error, used to open an example. */
@@ -776,7 +778,7 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
   const unresolved = unresolvedGroupCondition(resolvedAt, "id", "max(createdAt)");
   const rows = await tinybirdRows<ErrorGroup & { totalGroups: number; firstRelease: string; lastRelease: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, ${ERROR_TOOL} AS tool, errorType, ${ERROR_MESSAGE_KEY} AS message,
-      substring(any(errorMessage), 1, 300) AS sample, argMax(runId, createdAt) AS sampleRunId, count() AS count, uniqExact(runId) AS traces,
+      substring(any(errorMessage), 1, 300) AS sample, argMax(runId, createdAt) AS sampleRunId, count() AS count, uniqExact(runId) AS traces, uniqExactIf(endUserId, endUserId != '') AS users,
       min(createdAt) AS firstSeen, max(createdAt) AS lastSeen,
       argMinIf(release, createdAt, release != '') AS firstRelease, argMaxIf(release, createdAt, release != '') AS lastRelease, count() OVER () AS totalGroups
     FROM spans
@@ -788,7 +790,7 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
     total: Number(rows[0]?.totalGroups ?? 0),
     groups: rows.map((row): ErrorGroup => ({
       id: row.id, tool: row.tool, errorType: row.errorType, message: row.message, sample: row.sample, sampleRunId: row.sampleRunId || undefined,
-      count: Number(row.count), traces: Number(row.traces), firstSeen: row.firstSeen, lastSeen: row.lastSeen, ...releaseFieldsFromRow(row),
+      count: Number(row.count), traces: Number(row.traces), users: Number(row.users ?? 0), firstSeen: row.firstSeen, lastSeen: row.lastSeen, ...releaseFieldsFromRow(row),
     })),
   };
 }
@@ -1228,6 +1230,40 @@ export async function deleteProjectAnalytics(projectId: string) {
   for (const table of ["spans", "evaluation_scores", "run_labels"] as const) {
     const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
       method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE ${condition}`, cache: "no-store",
+    });
+    if (!res.ok && !(await missingLabelsTable(table, res))) throw new Error(`Could not delete ${table}: ${res.status}`);
+  }
+}
+
+/** One end user or one session whose traces someone asked to have deleted. */
+export type ErasureSubject = { kind: "endUser" | "session"; value: string };
+const SUBJECT_COLUMNS = { endUser: "endUserId", session: "sessionId" } as const;
+
+/** Every run one end user or one session appears in, with the sessions those runs belong to and how many steps they hold. */
+export async function findSubjectRuns(projectId: string, subject: ErasureSubject) {
+  if (!subject.value) throw new Error("A deletion request needs a value");
+  const rows = await tinybirdRows<{ runId: string; sessionId: string; steps: string | number }>(
+    `SELECT runId, anyIf(sessionId, sessionId != '') AS sessionId, count() AS steps FROM spans WHERE projectId = '${sqlString(projectId)}' AND ${SUBJECT_COLUMNS[subject.kind]} = '${sqlString(subject.value)}' GROUP BY runId ORDER BY runId`,
+  );
+  return {
+    runIds: rows.map((row) => row.runId),
+    sessionIds: [...new Set(rows.map((row) => row.sessionId).filter(Boolean))],
+    steps: rows.reduce((sum, row) => sum + Number(row.steps), 0),
+  };
+}
+
+/**
+ * Permanently removes every step and score of the listed runs. Whole runs go, not only the steps that carry the
+ * user or session id, since a run's other steps hold the same conversation. Scores go first so a failure leaves
+ * the steps, and the request can simply be repeated.
+ */
+export async function deleteRunAnalytics(projectId: string, runIds: readonly string[]) {
+  if (!runIds.length) return;
+  const ids = runIds.map((id) => `'${sqlString(id)}'`).join(",");
+  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, max_query_size: "8388608" });
+  for (const [table, runColumn] of [["evaluation_scores", "traceId"], ["run_labels", "runId"], ["spans", "runId"]] as const) {
+    const res = await fetch(`${requireClickhouseUrl()}/?${params}`, {
+      method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE projectId = '${sqlString(projectId)}' AND ${runColumn} IN (${ids})`, cache: "no-store",
     });
     if (!res.ok && !(await missingLabelsTable(table, res))) throw new Error(`Could not delete ${table}: ${res.status}`);
   }

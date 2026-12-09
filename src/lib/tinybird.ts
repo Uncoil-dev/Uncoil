@@ -812,22 +812,23 @@ export async function failureImpact(projectId: string, fromMs: number, toMs: num
   const bucket = span <= 2 * 86_400_000 ? "toStartOfHour(createdAt)" : "toStartOfDay(createdAt)";
   const num = (value: unknown) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
   const [types, series] = await Promise.all([
-    tinybirdRows<Record<keyof FailureImpactRow, string | number>>(`
-      SELECT failureType, countIf(${cur}) AS runs, countIf(${cur} AND status = 'recovered') AS recovered,
-        uniqExactIf(endUserId, ${cur} AND endUserId != '') AS users, countIf(${cur} AND replied = 1) AS replied,
-        countIf(${cur} AND replied = 1 AND frustrated = 1) AS frustrated, sumIf(costUsd, ${cur}) AS costUsd,
-        sumIf(wastedAfterFailureUsd, ${cur}) AS wastedAfterFailureUsd, avgIf(timeToFailMs, ${cur} AND timeToFailMs > 0) AS avgTimeToFailMs,
-        countIf(NOT ${cur}) AS previousRuns
-      FROM run_labels FINAL WHERE ${scope} GROUP BY failureType ORDER BY runs DESC`),
+    // Aliases differ from the column names: ClickHouse would otherwise read `replied` inside a later aggregate as the alias.
+    tinybirdRows<Record<string, string | number>>(`
+      SELECT failureType, countIf(${cur}) AS runCount, countIf(${cur} AND status = 'recovered') AS recoveredRuns,
+        uniqExactIf(endUserId, ${cur} AND endUserId != '') AS userCount, countIf(${cur} AND replied = 1) AS repliedRuns,
+        countIf(${cur} AND replied = 1 AND frustrated = 1) AS frustratedRuns, sumIf(costUsd, ${cur}) AS totalCost,
+        sumIf(wastedAfterFailureUsd, ${cur}) AS wastedCost, avgIf(timeToFailMs, ${cur} AND timeToFailMs > 0) AS meanTimeToFail,
+        countIf(NOT ${cur}) AS previousRunCount
+      FROM run_labels FINAL WHERE ${scope} GROUP BY failureType ORDER BY runCount DESC`),
     tinybirdRows<{ bucket: string; failureType: string; runs: string | number }>(`
       SELECT ${bucket} AS bucket, failureType, count() AS runs FROM run_labels FINAL
       WHERE ${scope} AND ${cur} AND failureType != '' GROUP BY bucket, failureType ORDER BY bucket, failureType`),
   ]);
   return {
     types: types.map((row) => ({
-      failureType: String(row.failureType), runs: num(row.runs), recovered: num(row.recovered), users: num(row.users),
-      replied: num(row.replied), frustrated: num(row.frustrated), costUsd: num(row.costUsd),
-      wastedAfterFailureUsd: num(row.wastedAfterFailureUsd), avgTimeToFailMs: num(row.avgTimeToFailMs), previousRuns: num(row.previousRuns),
+      failureType: String(row.failureType), runs: num(row.runCount), recovered: num(row.recoveredRuns), users: num(row.userCount),
+      replied: num(row.repliedRuns), frustrated: num(row.frustratedRuns), costUsd: num(row.totalCost),
+      wastedAfterFailureUsd: num(row.wastedCost), avgTimeToFailMs: num(row.meanTimeToFail), previousRuns: num(row.previousRunCount),
     })),
     series: series.map((row) => ({ bucket: String(row.bucket), failureType: row.failureType, runs: num(row.runs) })),
   };

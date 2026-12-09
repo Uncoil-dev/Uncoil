@@ -172,12 +172,14 @@ test("purgeExpiredAnalytics leaves kept runs' steps and scores in place", async 
 });
 
 test("failureImpact compares with the period just before and reads latest labels only", async () => {
-  reply = () => Response.json({ data: [{ failureType: "looped", runs: "4", recovered: "1", users: "2", replied: "2", frustrated: "1", costUsd: 0.5, wastedAfterFailureUsd: 0.2, avgTimeToFailMs: 1500, previousRuns: "1" }] });
+  reply = () => Response.json({ data: [{ failureType: "looped", runCount: "4", recoveredRuns: "1", userCount: "2", repliedRuns: "2", frustratedRuns: "1", totalCost: 0.5, wastedCost: 0.2, meanTimeToFail: 1500, previousRunCount: "1" }] });
   const day = 86_400_000;
   const result = await failureImpact("p'1", 10 * day, 11 * day);
   const [types, series] = calls.map((call) => String(call.init.body));
   assert.match(types, /FROM run_labels FINAL WHERE projectId = 'p''1' AND createdAt >= toDateTime\(777600\) AND createdAt < toDateTime\(950400\)/);
-  assert.match(types, /countIf\(NOT createdAt >= toDateTime\(864000\)\) AS previousRuns/);
+  assert.match(types, /countIf\(NOT createdAt >= toDateTime\(864000\)\) AS previousRunCount/);
+  // No alias may reuse a column name, or ClickHouse nests one aggregate inside another.
+  for (const column of ["runs", "recovered", "replied", "frustrated", "costUsd", "wastedAfterFailureUsd", "users"]) assert.doesNotMatch(types, new RegExp(`AS ${column}\\b`));
   assert.match(series, /toStartOfHour\(createdAt\) AS bucket/);
   assert.deepEqual(result.types[0], { failureType: "looped", runs: 4, recovered: 1, users: 2, replied: 2, frustrated: 1, costUsd: 0.5, wastedAfterFailureUsd: 0.2, avgTimeToFailMs: 1500, previousRuns: 1 });
   calls.length = 0;

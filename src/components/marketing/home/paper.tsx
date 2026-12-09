@@ -210,6 +210,13 @@ const SETS = {
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
   ],
+  // Refer: crop marks and a ruler round the ruled sheet, a notch and a fan in the far margins.
+  fine: [
+    { kind: "crop", top: "6%", left: "3%", w: 170, strong: true },
+    { kind: "notch", top: "10%", left: "88%", w: 180, flip: true },
+    { kind: "fan", top: "calc(100% - 90px)", left: "-2%", w: 260 },
+    { kind: "ruler", top: "calc(100% - 36px)", left: "64%", w: 220, strong: true },
+  ],
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";

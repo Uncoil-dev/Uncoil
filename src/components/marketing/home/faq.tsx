@@ -32,20 +32,21 @@ function Toggle() {
   );
 }
 
-export function Faq() {
+/** The homepage's questions unless others are given; `n` and `title` set the eyebrow number and heading. */
+export function Faq({ items = FAQS, n = "08", title = "Quick answers." }: { items?: readonly (readonly [string, string])[]; n?: string; title?: string }) {
   return (
     <section id="faq" className="scroll-mt-16 px-5 py-10 text-[#090909] md:px-10 md:py-14" aria-labelledby="mix-faq-title">
       <div className={WRAP}>
-        <Eyebrow n="08" on="cream">Questions</Eyebrow>
+        <Eyebrow n={n} on="cream">Questions</Eyebrow>
         {/* Compact: the heading and docs link on one line, the questions in two columns below. */}
         <div className={`${AFTER_EYEBROW} flex flex-wrap items-end justify-between gap-x-10 gap-y-3`}>
-          <h2 id="mix-faq-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em]">Quick answers.</h2>
+          <h2 id="mix-faq-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em]">{title}</h2>
           <Link href="/docs" className={`inline-flex min-h-11 w-fit items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`}>
             More in the docs <ArrowRight className="size-3.5" aria-hidden="true" />
           </Link>
         </div>
         <div className="mt-8 grid items-start gap-x-12 border-t border-[#090909] md:grid-cols-2">
-          {FAQS.map(([q, a], i) => (
+          {items.map(([q, a], i) => (
             <details
               key={q}
               // The answer slides open and shut: the details' content box animates its height where

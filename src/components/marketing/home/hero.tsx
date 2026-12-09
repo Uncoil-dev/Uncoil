@@ -39,7 +39,6 @@ function useCoarse() {
   );
 }
 
-/** The live demo dashboard, framed, with tabs for three of its pages. */
 /** A pixel padlock on the page's square grid. */
 function Lock({ body = "#f4d44d" }: { body?: string }) {
   return (
@@ -51,7 +50,8 @@ function Lock({ body = "#f4d44d" }: { body?: string }) {
   );
 }
 
-function LiveDashboard() {
+/** The live demo dashboard, framed, with tabs for some of its pages (the homepage's three unless given). */
+export function LiveDashboard({ tabs = TABS }: { tabs?: readonly (readonly [string, string])[] }) {
   const coarse = useCoarse();
   const [tab, setTab] = useState(0);
   // Locked until clicked, so a scroll over the hero moves the page, not the demo inside it.
@@ -64,14 +64,14 @@ function LiveDashboard() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
-  const src = appHref(TABS[tab][1]);
+  const src = appHref(tabs[tab][1]);
   return (
     // It locks again as soon as the pointer leaves it, so the page always scrolls past it.
     <div onMouseLeave={() => setOpen(false)} className="border-2 border-[#090909] bg-[#0c0c0b] shadow-[10px_10px_0_0_#f4d44d] md:shadow-[14px_14px_0_0_#f4d44d]">
       <div className="flex items-center justify-between gap-3 border-b-2 border-[#eceae3]/15 pr-3">
         <div role="tablist" aria-label="Demo page" className="flex">
           <span className="flex items-center border-r-2 border-[#eceae3]/15 px-4" aria-hidden="true"><UncoilMark className="h-3" /></span>
-          {TABS.map(([name], i) => (
+          {tabs.map(([name], i) => (
             <button key={name} type="button" role="tab" aria-selected={i === tab} onClick={() => setTab(i)} className={`relative min-h-11 px-3 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#f4d44d] sm:px-4 ${i === tab ? "text-[#eceae3]" : "text-[#eceae3]/50 hover:text-[#eceae3]"}`}>
               {name}
               {i === tab && <span className="absolute inset-x-3 -bottom-[2px] h-[2px] bg-[#f4d44d]" />}

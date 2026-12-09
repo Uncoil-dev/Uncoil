@@ -166,7 +166,7 @@ export default async function BlogPostPage({
           alt={post.heroImage?.alt || post.title}
         />
 
-        <PaperGround marks="reading">
+        <PaperGround marks="blogRead">
 
         <div className={`${WRAP} blog-post__body grid gap-10 py-12 md:py-16 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-16 xl:grid-cols-[220px_minmax(0,820px)]`}>
           <aside className="hidden lg:block">

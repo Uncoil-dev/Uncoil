@@ -51,7 +51,7 @@ export default async function BlogPage() {
           <SeamBand from={{ backgroundColor: "#090909" }} to={GRID} kind="stairs" seed={5} />
         </>
       ) : null}
-      <PaperGround marks="shelf">
+      <PaperGround marks="blogShelf">
         <TraceArchive posts={journal} categories={categories} />
       </PaperGround>
       <SeamBand from={GRID} to={INK_GRID} kind="scan" seed={7} />

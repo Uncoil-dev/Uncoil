@@ -13,7 +13,8 @@ const OPENROUTER_RESULTS: Record<string, { text: string; bad?: boolean }> = {
   refused: { text: "OpenRouter did not hand over a key. Try signing in again.", bad: true },
   expired: { text: "The sign-in took too long or was started elsewhere. Try again.", bad: true },
   "not-ready": { text: "Key storage is not switched on for this server yet.", bad: true },
-  "not-saved": { text: "Signed in, but the key could not be saved. Only project administrators can add connections.", bad: true },
+  "not-saved": { text: "Signed in, but the key could not be saved. Only project administrators can add connections, up to 10 per project. You can delete the unused key on OpenRouter.", bad: true },
+  "not-default": { text: "Signed in and saved, but it is not the default yet. Press Make default to use it for AI checks.", bad: true },
 };
 
 /** The project's own model keys. AI judges and experiments use the default one instead of the shared platform key. */
@@ -28,6 +29,15 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
   const [busy, setBusy] = useState<string>("");
   // After an OpenRouter sign-in the server sends the person back with ?openrouter=<result>.
   const [notice, setNotice] = useState<{ text: string; bad?: boolean }>(() => (typeof window === "undefined" ? undefined : OPENROUTER_RESULTS[new URLSearchParams(window.location.search).get("openrouter") ?? ""]) ?? { text: "" });
+
+  useEffect(() => {
+    // Drop the sign-in result from the address so a reload does not show it again.
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("openrouter")) {
+      url.searchParams.delete("openrouter");
+      window.history.replaceState(null, "", url);
+    }
+  }, []);
 
   useEffect(() => {
     let alive = true;

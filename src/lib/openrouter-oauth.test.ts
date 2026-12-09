@@ -14,13 +14,12 @@ test("randomToken is URL safe and different each time", () => {
   assert.notEqual(a, randomToken());
 });
 
-test("openRouterAuthUrl sends the callback, S256 challenge and state", () => {
-  const url = new URL(openRouterAuthUrl("https://app.example.com/cb?x=1", "chal", "st"));
+test("openRouterAuthUrl sends the callback and S256 challenge", () => {
+  const url = new URL(openRouterAuthUrl("https://app.example.com/cb?x=1", "chal"));
   assert.equal(url.origin + url.pathname, "https://openrouter.ai/auth");
   assert.equal(url.searchParams.get("callback_url"), "https://app.example.com/cb?x=1");
   assert.equal(url.searchParams.get("code_challenge"), "chal");
   assert.equal(url.searchParams.get("code_challenge_method"), "S256");
-  assert.equal(url.searchParams.get("state"), "st");
 });
 
 test("exchangeOpenRouterCode posts code and verifier and returns the key", async () => {

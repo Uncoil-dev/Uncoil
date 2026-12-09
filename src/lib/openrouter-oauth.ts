@@ -21,12 +21,11 @@ export async function pkceChallenge(verifier: string) {
   return base64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 }
 
-export function openRouterAuthUrl(callbackUrl: string, challenge: string, state: string) {
+export function openRouterAuthUrl(callbackUrl: string, challenge: string) {
   const url = new URL(OPENROUTER_AUTH_URL);
   url.searchParams.set("callback_url", callbackUrl);
   url.searchParams.set("code_challenge", challenge);
   url.searchParams.set("code_challenge_method", "S256");
-  url.searchParams.set("state", state);
   url.searchParams.set("key_label", "Uncoil AI checks");
   return url.toString();
 }

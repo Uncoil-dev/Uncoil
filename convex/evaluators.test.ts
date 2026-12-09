@@ -2,7 +2,7 @@ import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
-import { FREE_AI_CHECKS_PER_DAY, FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS, monthKey, utcDay } from "../src/lib/plan-limits";
+import { FREE_AI_CHECKS_PER_DAY, FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS, INCLUDED_AI_CHECKS_PER_MONTH, monthKey, utcDay } from "../src/lib/plan-limits";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -185,4 +185,42 @@ test("free AI checks pause for every Free project once the month's shared budget
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: freeId })).toBe(true);
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: freeId })).toBe(false);
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: proId })).toBe(true);
+});
+
+test("paid projects stop at their monthly AI checks plus chosen level, then spend unexpired top-ups that expire soonest", async () => {
+  const t = convexTest(schema, modules);
+  const now = Date.now();
+  const month = monthKey(new Date(now));
+  const { projectId, laterTopup, expiredTopup } = await t.run(async (ctx) => {
+    const projectId = await ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, aiCheckLevel: 5_000 });
+    await ctx.db.insert("aiCheckMonthlyUsage", { projectId, month, used: INCLUDED_AI_CHECKS_PER_MONTH.pro + 5_000 - 1 });
+    const expiredTopup = await ctx.db.insert("aiCheckTopups", { projectId, checks: 10, remaining: 10, createdAt: now - 400 * 86_400_000, expiresAt: now - 1 });
+    const laterTopup = await ctx.db.insert("aiCheckTopups", { projectId, checks: 10, remaining: 10, createdAt: now, expiresAt: now + 300 * 86_400_000 });
+    await ctx.db.insert("aiCheckTopups", { projectId, checks: 1, remaining: 1, createdAt: now, expiresAt: now + 100 * 86_400_000 });
+    return { projectId, laterTopup, expiredTopup };
+  });
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  const results = [];
+  for (let i = 0; i < 13; i++) results.push(await owner.mutation(api.evaluators.useAiCheck, { projectId }));
+  // 1 left this month, then 1 + 10 from top-ups (the expired one is never used), then refused.
+  expect(results.filter(Boolean)).toHaveLength(12);
+  expect(results.at(-1)).toBe(false);
+  const [later, expired] = await t.run(async (ctx) => [await ctx.db.get(laterTopup), await ctx.db.get(expiredTopup)]);
+  expect(later?.remaining).toBe(0);
+  expect(expired?.remaining).toBe(10);
+});
+
+test("Free projects spend top-ups once the daily free AI checks are used, without touching the shared free budget", async () => {
+  const t = convexTest(schema, modules);
+  const now = Date.now();
+  const projectId = await t.run(async (ctx) => {
+    const projectId = await ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", clerkUserId: "owner" });
+    await ctx.db.insert("aiCheckUsage", { projectId, day: utcDay(now), used: FREE_AI_CHECKS_PER_DAY });
+    await ctx.db.insert("aiCheckTopups", { projectId, checks: 1, remaining: 1, createdAt: now, expiresAt: now + 86_400_000 });
+    return projectId;
+  });
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  expect(await owner.mutation(api.evaluators.useAiCheck, { projectId })).toBe(true);
+  expect(await owner.mutation(api.evaluators.useAiCheck, { projectId })).toBe(false);
+  expect(await t.run(async (ctx) => ctx.db.query("aiCheckBudget").collect())).toHaveLength(0);
 });

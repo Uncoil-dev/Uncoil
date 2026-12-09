@@ -79,7 +79,7 @@ export const no: Copy = {
       team: { line: "For team som kjører agenter i produksjon.", features: ["Lanseringsporter", "Samarbeid + gjennomgang", "Prioritert støtte"] },
     },
     unlimited: "Ubegrenset",
-    enterprise: { name: "Enterprise", line: "For større utrullinger.", price: "Tilpasset", spans: "Ubegrenset antall spans", features: ["Tilpasset lagring", "SSO (SAML / OIDC)", "Drift på egne servere", "Hjelp med utrulling"], cta: "Snakk med oss" },
+    enterprise: { name: "Enterprise", line: "For større utrullinger.", price: "Tilpasset", spans: "Ubegrenset antall spans", features: ["Tilpasset lagring", "Hjelp med egen drift", "Hjelp med utrulling"], cta: "Snakk med oss" },
     howWeWork: "Slik jobber vi",
     spanEyebrow: "Det du betaler for",
     spanTitle: "Ett steg, én span.",
@@ -121,6 +121,7 @@ export const no: Copy = {
         ["Spans per dag", "10 000", "Ingen dagsgrense", "Ingen dagsgrense", "På Gratis kan én løkke som går løpsk ikke bruke opp hele måneden på én dag."],
         ["Ved månedsgrensen", "Nye data stopper til neste måned", "10 % buffer, så stopp", "10 % buffer, så stopp", "Du får aldri ekstra regning. Data som allerede er lagret blir liggende."],
         ["Forespørsler per minutt", "300", "6 000", "6 000", "Per prosjekt."],
+        ["AI-sjekker per dag", "50", "Ingen dagsgrense", "Ingen dagsgrense", "AI-vurderinger og svar i testsett på vår modellnøkkel, per prosjekt. Kodesjekker, og sjekker på din egen modellnøkkel, telles ikke. Dagen starter ved midnatt UTC."],
         ["Span-størrelse", "256 KB, lengre tekst kortes ned", "1 MB per forespørsel", "1 MB per forespørsel", "Forkortede spans vises fortsatt, bare kortere."]
       ] },
       { title: "Folk og data", rows: [
@@ -156,7 +157,7 @@ export const no: Copy = {
       ["Kan jeg bytte eller si opp senere?", "Ja. Åpne Fakturering i dashbordet for å bytte plan, endre kort eller si opp. Det åpner Stripe-portalen, så du slipper å sende e-post."],
       ["Hva kan jeg sende spor fra?", "TypeScript- og Python-SDK-ene, OpenTelemetry eller vanlig HTTP. Alle planer får alle."],
       ["Hvor mange spans trenger jeg?", "Bruk priskalkulatoren over. Still inn kjøringer per måned og steg per kjøring, så viser den planen som passer."],
-      ["Har dere noe større enn Team?", "Enterprise gir tilpassede spans og lagring, SSO, drift på egne servere og hjelp med utrulling. Ta kontakt, så setter vi det opp."],
+      ["Har dere noe større enn Team?", "Enterprise gir tilpassede spans og lagring, hjelp med utrulling og hjelp til å kjøre Uncoil på egne servere. Single sign-on finnes ikke ennå. Ta kontakt, så setter vi det opp."],
     ],
     closeTitle: "Start gratis. Oppgrader når det trengs.",
     closeCta: "Start gratis",

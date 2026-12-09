@@ -55,3 +55,16 @@ export function checkTrigger(trigger: RuleTrigger | undefined): string | null {
 export function startOfUtcDay(now: number) {
   return now - (now % 86_400_000);
 }
+
+/** Raised when an AI grade cannot run because no model key is available. */
+export class JudgeKeyMissingError extends Error {
+  constructor() {
+    super("No model key is set, so this AI check was skipped");
+    this.name = "JudgeKeyMissingError";
+  }
+}
+
+/** A grade that never ran for lack of a key is recorded as skipped; any other failure is an error. */
+export function gradeFailureStatus(error: unknown): "skipped" | "error" {
+  return error instanceof JudgeKeyMissingError ? "skipped" : "error";
+}

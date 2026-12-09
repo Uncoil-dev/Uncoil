@@ -135,3 +135,37 @@ export function secondsUntilNextDay(now: Date) {
 /** Rate-limit refusals (429s) one Free key may collect in ten minutes before it is paused automatically. */
 export const ABUSE_STRIKE_LIMIT = 30;
 export const ABUSE_STRIKE_WINDOW_SECONDS = 600;
+
+/** AI checks (AI judge grades run on Uncoil's own model key) a Free project gets per UTC day. Code checks are not counted. */
+export const FREE_AI_CHECKS_PER_DAY = 50;
+
+/** AI checks all Free projects together may run on Uncoil's model key per UTC month: about $10 at roughly $0.00025 a check. */
+export const FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS = 40_000;
+
+/** Shown when a Free project has no AI checks left on Uncoil's key, for the day or because the month's shared budget is used. */
+export const AI_CHECK_LIMIT_MESSAGE = `Free AI checks on Uncoil's model are used up for now (${FREE_AI_CHECKS_PER_DAY} a day per project). Add your own AI key in Project settings to keep checking with no limit, or upgrade: ${UPGRADE_URL}`;
+
+/** AI checks on Uncoil's model key included each UTC month with a paid plan. */
+export const INCLUDED_AI_CHECKS_PER_MONTH = { pro: 2_000, team: 5_000 } as const;
+
+/** Monthly AI check levels a paid project can add on top of its plan, in checks per month. 0 means none added. */
+export const AI_CHECK_LEVELS = [0, 5_000, 20_000, 60_000] as const;
+
+/** How long prepaid AI check top-ups stay usable after purchase. */
+export const AI_CHECK_TOPUP_DAYS = 365;
+
+/** Monthly AI checks for a paid plan (included plus the chosen level), or null when the plan has no monthly limit. */
+export function aiCheckMonthlyLimit(tier: string | undefined, level: number | undefined): number | null {
+  if (tier !== "pro" && tier !== "team") return null;
+  return INCLUDED_AI_CHECKS_PER_MONTH[tier] + (level ?? 0);
+}
+
+/** Daily AI check limit for a plan, or null when the plan has none. */
+export function aiCheckDailyLimit(tier: string | undefined): number | null {
+  return (tier ?? "free") === "free" ? FREE_AI_CHECKS_PER_DAY : null;
+}
+
+/** Calendar day in UTC, e.g. "2026-12-09"; the key the daily AI check count is kept under. */
+export function utcDay(now: number) {
+  return new Date(now).toISOString().slice(0, 10);
+}

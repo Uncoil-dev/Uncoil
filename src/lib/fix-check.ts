@@ -1,3 +1,4 @@
+import { MAX_RESOLVED_IN_QUERY, unresolvedGroupCondition } from "./error-group-resolution";
 import { ERROR_GROUP_ID, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
 
 /** Fewer runs than this after the fix are too few to call it. */
@@ -122,4 +123,64 @@ export async function fixCheckFor(projectId: string, { runId, group, since }: Fi
   }
   if (sinceMs < Date.now() - MAX_SINCE_DAYS * 86_400_000) return { status: 400, error: `since can be at most ${MAX_SINCE_DAYS} days ago.` };
   return { check: await checkFix(projectId, groupId, sinceMs) };
+}
+
+/** Most resolved groups per trace list that get a check, to bound the extra queries. */
+export const MAX_LIST_CHECKS = 5;
+const LIST_CHECK_TTL_MS = 60_000;
+const listCheckCache = new Map<string, { at: number; check: FixCheck }>();
+
+/**
+ * Adds a fix check, counted from the resolve time, to the first few resolved or came-back error groups. Groups resolved
+ * more than 90 days ago are skipped, results are reused for a minute (the list refreshes often), and a failed check
+ * leaves that group without one so the list still loads.
+ */
+export async function withFixChecks<T extends { id: string; resolved: boolean; cameBack: boolean }>(
+  projectId: string, groups: T[], resolvedAt: Record<string, number>,
+  { now = Date.now(), check = checkFix, onError }: { now?: number; check?: typeof checkFix; onError?: (error: unknown) => unknown } = {},
+): Promise<Array<T & { fixCheck?: FixCheck }>> {
+  const oldest = now - MAX_SINCE_DAYS * 86_400_000;
+  const picked = new Set(groups.filter((group) => (group.resolved || group.cameBack) && resolvedAt[group.id] >= oldest).slice(0, MAX_LIST_CHECKS).map((group) => group.id));
+  return Promise.all(groups.map(async (group) => {
+    if (!picked.has(group.id)) return group;
+    const key = `${projectId}:${group.id}:${resolvedAt[group.id]}`;
+    const cached = listCheckCache.get(key);
+    if (cached && now - cached.at < LIST_CHECK_TTL_MS) return { ...group, fixCheck: cached.check };
+    try {
+      const fixCheck = await check(projectId, group.id, resolvedAt[group.id], now);
+      if (listCheckCache.size > 1000) listCheckCache.clear();
+      listCheckCache.set(key, { at: now, check: fixCheck });
+      return { ...group, fixCheck };
+    } catch (error) {
+      await onError?.(error);
+      return group;
+    }
+  }));
+}
+
+/** The came-back check only searches this far back, so a pass every few minutes stays cheap. */
+export const CAME_BACK_LOOKBACK_MS = 2 * 86_400_000;
+export type CameBack = { id: string; runId: string; seenAt: number; error: string };
+
+/**
+ * Resolved groups (resolve time in ms by group id) that failed again after their resolve time, each with the newest
+ * run that hit it and a short error text. Only errors from the last two days are searched.
+ */
+export async function cameBackGroups(projectId: string, resolvedAt: Record<string, number>, now = Date.now()): Promise<CameBack[]> {
+  const watched = Object.fromEntries(Object.entries(resolvedAt).filter(([id]) => GROUP_ID.test(id)).slice(0, MAX_RESOLVED_IN_QUERY));
+  const condition = unresolvedGroupCondition(watched, "id", "max(createdAt)");
+  if (!condition) return [];
+  const from = Math.max(Math.min(...Object.values(watched)), now - CAME_BACK_LOOKBACK_MS);
+  const rows = await tinybirdRows<{ id: string; tool: string; errorType: string; sample: string; runId: string; lastSeen: string }>(`
+    SELECT ${ERROR_GROUP_ID} AS id, if(toolName != '', toolName, modelId) AS tool, errorType,
+      substring(argMax(errorMessage, createdAt), 1, 200) AS sample, argMax(runId, createdAt) AS runId, max(createdAt) AS lastSeen
+    FROM spans
+    WHERE projectId = '${sqlString(projectId)}' AND ${IS_ERROR} AND createdAt > toDateTime(${seconds(from)})
+      AND ${ERROR_GROUP_ID} IN (${Object.keys(watched).map((id) => `'${id}'`).join(",")})
+    GROUP BY id, tool, errorType
+    HAVING ${condition}`);
+  return rows.map((row) => ({
+    id: row.id, runId: row.runId, seenAt: Date.parse(iso(row.lastSeen)),
+    error: [row.tool, row.errorType, row.sample].filter(Boolean).join(" · "),
+  }));
 }

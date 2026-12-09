@@ -50,4 +50,9 @@ describe("buildPlanCards", () => {
     expect(cards.find((c) => c.id === "team")?.features[0]).toBe("1M spans / month");
     expect(cards.map((c) => c.id)).toEqual(["free", "pro", "team", "enterprise"]);
   });
+
+  it("does not offer single sign-on on Enterprise, which is not built", () => {
+    const enterprise = buildPlanCards("monthly").find((c) => c.id === "enterprise");
+    expect(`${enterprise?.audience} ${enterprise?.features.join(" ")}`).not.toMatch(/SSO|SAML/);
+  });
 });

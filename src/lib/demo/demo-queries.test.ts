@@ -227,3 +227,20 @@ test("demoFilter with a topic matches every Topics page tile, including tiles me
     assert.deepEqual(filtered.map((run) => run.runId).sort(), [...topic.runIds].sort(), topic.name);
   }
 });
+
+test("demoPaths ranks the steps runs took, and picking a path lists exactly its runs", () => {
+  const runs = queries.demoFilter(WEEK, undefined, NOW);
+  const { paths, totalPaths, totalRuns } = queries.demoPaths(runs);
+  assert.ok(paths.length > 1 && paths.length <= 20 && totalPaths >= paths.length);
+  assert.equal(totalRuns, runs.length);
+  for (let i = 1; i < paths.length; i++) assert.ok(paths[i - 1].runs >= paths[i].runs);
+  for (const path of paths) {
+    assert.match(path.id, /^[0-9a-f]{16}$/);
+    assert.ok(path.steps.length > 0 && !path.steps.some((step, i) => step === path.steps[i - 1]), "repeats in a row are folded");
+    assert.ok(!path.steps.some((step) => step.startsWith("agent:")), "the root agent step is left out");
+    assert.ok(path.p50DurationMs <= path.p95DurationMs && path.successRate >= 0 && path.successRate <= 1);
+    const filtered = queries.demoFilter({ ...WEEK, path: path.id }, undefined, NOW);
+    assert.equal(filtered.length, path.runs);
+    assert.ok(filtered.every((run) => run.traceName === path.agent));
+  }
+});

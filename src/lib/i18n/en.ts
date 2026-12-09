@@ -79,7 +79,7 @@ export const en: Copy = {
       team: { line: "For teams running agents in prod.", features: ["Release gates", "Collaboration + reviews", "Priority support"] },
     },
     unlimited: "Unlimited",
-    enterprise: { name: "Enterprise", line: "For larger rollouts.", price: "Custom", spans: "Unlimited spans", features: ["Custom retention", "SSO (SAML / OIDC)", "On-prem deployment", "Rollout support"], cta: "Talk to us" },
+    enterprise: { name: "Enterprise", line: "For larger rollouts.", price: "Custom", spans: "Unlimited spans", features: ["Custom retention", "Self-hosting help", "Rollout support"], cta: "Talk to us" },
     howWeWork: "How we work",
     spanEyebrow: "What you pay for",
     spanTitle: "One step, one span.",
@@ -121,6 +121,7 @@ export const en: Copy = {
         ["Spans per day", "10,000", "No daily cap", "No daily cap", "On Free, one runaway loop cannot burn the whole month in a day."],
         ["At the monthly limit", "New data stops until next month", "10% buffer, then stops", "10% buffer, then stops", "You are never billed extra. Data already saved stays."],
         ["Requests per minute", "300", "6,000", "6,000", "Per project."],
+        ["AI checks per day", "50", "No daily cap", "No daily cap", "AI judge grades and test-set answers on our model key, per project. Code checks, and checks on your own model key, are not counted. The day starts at midnight UTC."],
         ["Span size", "256 KB, longer text is trimmed", "1 MB per request", "1 MB per request", "Trimmed spans still show up, just shortened."]
       ] },
       { title: "People and data", rows: [
@@ -156,7 +157,7 @@ export const en: Copy = {
       ["Can I change or cancel later?", "Yes. Open Billing in your dashboard to switch plan, update your card or cancel. It opens the Stripe portal, so you do not need to email us."],
       ["What can I send traces from?", "The TypeScript and Python SDKs, OpenTelemetry, or plain HTTP. All plans get all of them."],
       ["How many spans will I use?", "Use the price calculator above. Slide your runs per month and steps per run, and it shows the plan that fits."],
-      ["Do you offer anything bigger than Team?", "Enterprise adds custom spans and retention, SSO, on-prem deployment and rollout support. Talk to us and we will size it."],
+      ["Do you offer anything bigger than Team?", "Enterprise adds custom spans and retention, rollout support, and hands-on help running Uncoil on your own servers. Single sign-on is not built yet. Talk to us and we will size it."],
     ],
     closeTitle: "Start free. Upgrade when it hurts.",
     closeCta: "Start tracing free",

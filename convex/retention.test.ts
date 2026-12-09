@@ -246,7 +246,7 @@ test("projects without a plan tier are listed as free", async () => {
   expect(page.continueCursor).toBeNull();
 });
 
-test("kept runs survive the purge until their keep date, and do not block older runs behind them", async () => {
+test("kept runs survive the purge without being read, and a lapsed keep lets its run go", async () => {
   const { t, projectId } = await setup();
   const now = Date.now();
   await t.run(async (ctx) => {
@@ -255,12 +255,14 @@ test("kept runs survive the purge until their keep date, and do not block older 
         runId: `kept${i}`, status: "failed", spanCount: 1, totalCostUsd: 0, projectId,
         createdAt: iso(CUTOFF - 10_000), startedAt: iso(CUTOFF - 10_000), keepUntil: now + 60_000,
       });
+      await ctx.db.insert("keptRuns", { projectId, runId: `kept${i}`, keepUntil: now + 60_000 });
     }
+    await ctx.db.insert("agentRuns", {
+      runId: "lapsed", status: "failed", spanCount: 1, totalCostUsd: 0, projectId,
+      createdAt: iso(CUTOFF - 5_000), startedAt: iso(CUTOFF - 5_000), keepUntil: now - 1,
+    });
+    await ctx.db.insert("keptRuns", { projectId, runId: "lapsed", keepUntil: now - 1 });
   });
-  await t.run((ctx) => ctx.db.insert("agentRuns", {
-    runId: "expired-keep", status: "failed", spanCount: 1, totalCostUsd: 0, projectId,
-    createdAt: iso(CUTOFF - 5_000), startedAt: iso(CUTOFF - 5_000), keepUntil: now - 1,
-  }));
   await addRun(t, projectId, "old", { createdAt: iso(CUTOFF - 1), startedAt: iso(CUTOFF - 1) });
 
   const result = await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
@@ -269,6 +271,7 @@ test("kept runs survive the purge until their keep date, and do not block older 
   const runs = await t.run((ctx) => ctx.db.query("agentRuns").collect());
   expect(runs).toHaveLength(500);
   expect(runs.every((run) => run.runId.startsWith("kept"))).toBe(true);
+  expect(await t.run(async (ctx) => (await ctx.db.query("keptRuns").collect()).length)).toBe(500);
 });
 
 test("the job learns which projects keep runs and gets exactly their kept run ids", async () => {

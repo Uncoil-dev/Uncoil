@@ -66,13 +66,21 @@ export const purgeProjectData = mutation({
     let deleted = 0;
     let hasMore = false;
 
-    // Runs without createdAt sort first in this index and are judged by startedAt. Kept runs are skipped here,
-    // so a page full of them never hides older runs that may go.
+    // Keeps that ran out are cleared first, which moves their runs back into the range below.
     const now = Date.now();
+    const lapsed = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", projectId).lte("keepUntil", now)).take(BATCH);
+    for (const row of lapsed) {
+      const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", row.runId)).unique();
+      if (run && run.keepUntil !== undefined && run.keepUntil <= now) await ctx.db.patch(run._id, { keepUntil: undefined });
+      await ctx.db.delete(row._id);
+    }
+    hasMore ||= lapsed.length === BATCH;
+
+    // Only runs nobody keeps are read: the index range starts at keepUntil = undefined, so kept runs are never
+    // loaded here. Runs without createdAt sort first in it and are judged by startedAt.
     const runs = await ctx.db
       .query("agentRuns")
-      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).lt("createdAt", cutoffIso))
-      .filter((q) => q.or(q.eq(q.field("keepUntil"), undefined), q.lte(q.field("keepUntil"), now)))
+      .withIndex("by_projectId_keepUntil_createdAt", (q) => q.eq("projectId", projectId).eq("keepUntil", undefined).lt("createdAt", cutoffIso))
       .take(BATCH);
     let runsDeleted = 0;
     for (const run of runs) {

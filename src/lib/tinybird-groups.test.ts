@@ -121,3 +121,15 @@ test("groupDetail returns null row and cleaned siblings", async () => {
   assert.deepEqual(result.siblings[0], { id: "x", runs: 2, failedRuns: 1, totalCostUsd: 0.5, lastSeenAt: "t" });
   assert.deepEqual(result.siblings[1], { id: "", runs: 0, failedRuns: 0, totalCostUsd: 0, lastSeenAt: "" });
 });
+
+test("sessions leave out eval runs unless asked to show them", async () => {
+  await listGroups("p", "session", filters({ evals: false }));
+  for (const sql of g.__sql) assert.match(sql, /runId NOT IN \(SELECT runId FROM spans WHERE projectId = 'p' .*JSONHas\(metadata, 'eval'\)\)/s);
+  g.__sql = [];
+  await listGroups("p", "session", filters({ evals: true }));
+  for (const sql of g.__sql) assert.doesNotMatch(sql, /JSONHas\(metadata, 'eval'\)/);
+  g.__sql = [];
+  // A session opened directly (an eval session included) still shows all its runs.
+  await groupDetail("p", "session", "s1");
+  for (const sql of g.__sql) assert.doesNotMatch(sql, /JSONHas\(metadata, 'eval'\)/);
+});

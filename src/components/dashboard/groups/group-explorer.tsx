@@ -169,12 +169,13 @@ export function GroupExplorer({ projectId, kind, initialQuery, basePath }: { pro
     ...(query.q ? [{ key: "q", label: `Search: ${query.q}` }] : []),
     ...(query.environment ? [{ key: "environment", label: `Environment: ${query.environment}` }] : []),
     ...(query.status ? [{ key: "status", label: query.status === "error" ? "With errors only" : "Healthy only" }] : []),
+    ...(query.evals === "1" ? [{ key: "evals", label: "Eval runs shown" }] : []),
   ];
   const root = basePath ?? `/dashboard/${encodeURIComponent(projectId)}`;
   const view: GroupView = {
     kind, projectId, basePath: root, query, update, data, rows, stats, total, page, pageSize, pageCount, sort, direction, loading, error, load,
     isLive, fixedWindow: Boolean(query.from || query.to), refresh: () => { setNow(Date.now()); load(); }, exportCsv, now, clock, setNow,
-    draft, setDraft, searchRef, filters, clearFilters: () => { setDraft(""); update({ q: "", environment: "", status: "" }); },
+    draft, setDraft, searchRef, filters, clearFilters: () => { setDraft(""); update({ q: "", environment: "", status: "", evals: "" }); },
     selected, selectedRow: rows.find((row) => row.id === selected) ?? null, fresh, selectIndex,
     open: (targetKind, id) => { router.push(`${root}/${KIND_TEXT[targetKind].route}?id=${encodeURIComponent(id)}`); },
   };

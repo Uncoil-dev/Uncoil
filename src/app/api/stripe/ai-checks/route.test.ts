@@ -74,7 +74,7 @@ describe("POST /api/stripe/ai-checks", () => {
     query.mockResolvedValue({ name: "A", stripeCustomerId: "cus_1", planTier: "team", aiCheckLevelSubscriptionId: "sub_level" });
     subscriptionsRetrieve.mockResolvedValue({ id: "sub_level", status: "active", items: { data: [{ id: "si_1", price: { product: "prod_1", unit_amount: 1_500 } }] } });
     expect(await (await POST(post({ projectId: "p1", level: 60_000 }))).json()).toEqual({ ok: true });
-    expect(subscriptionsUpdate.mock.calls[0][1]).toMatchObject({ billing_cycle_anchor: "now", proration_behavior: "none", payment_behavior: "pending_if_incomplete" });
+    expect(subscriptionsUpdate.mock.calls[0][1]).toMatchObject({ billing_cycle_anchor: { type: "now" }, proration_behavior: "none", payment_behavior: "pending_if_incomplete" });
     expect(subscriptionsUpdate.mock.calls[0][1].items[0]).toMatchObject({ id: "si_1", price_data: { unit_amount: 3_900, product: "prod_1" } });
     await POST(post({ projectId: "p1", level: 5_000 }));
     expect(subscriptionsUpdate.mock.calls[1][1]).toMatchObject({ proration_behavior: "none" });

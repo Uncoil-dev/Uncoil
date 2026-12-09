@@ -42,7 +42,7 @@ export async function POST(request: Request) {
           // Higher: charged in full now and a new month starts, but only once that invoice is paid.
           // Lower: applies at once and bills at the lower price from the next month.
           if (level > aiCheckLevelForCents(item.price.unit_amount)) {
-            await stripe.subscriptions.update(current.id, { items, proration_behavior: "none", billing_cycle_anchor: "now" as const, payment_behavior: "pending_if_incomplete" });
+            await stripe.subscriptions.update(current.id, { items, proration_behavior: "none", billing_cycle_anchor: { type: "now" }, payment_behavior: "pending_if_incomplete" });
           } else {
             await stripe.subscriptions.update(current.id, { items, proration_behavior: "none" });
           }

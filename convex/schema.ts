@@ -149,7 +149,17 @@ export default defineSchema({
     .index("by_projectId_status", ["projectId", "status"])
     .index("by_projectId_and_sessionId", ["projectId", "sessionId"])
     .index("by_projectId_environment_createdAt", ["projectId", "environment", "createdAt"])
-    .index("by_projectId_and_keepUntil", ["projectId", "keepUntil"]),
+    .index("by_projectId_keepUntil_createdAt", ["projectId", "keepUntil", "createdAt"]),
+
+  // One small row per kept run, so counting and listing kept runs never reads the large run documents.
+  // Mirrors agentRuns.keepUntil; keptRuns.keepRun writes both and the daily purge clears lapsed ones.
+  keptRuns: defineTable({
+    projectId: v.id("projects"),
+    runId: v.string(),
+    keepUntil: v.number(),
+  })
+    .index("by_projectId_and_keepUntil", ["projectId", "keepUntil"])
+    .index("by_projectId_and_runId", ["projectId", "runId"]),
 
   sessions: defineTable({
     projectId: v.id("projects"),

@@ -6,13 +6,13 @@ import { projectPlanTier } from "../src/lib/past-due-grace";
 import { KEEP_DAYS, keptRunLimit } from "../src/lib/retention";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Upper bound for counting, above every plan's cap, so a count never reads more than this. */
+/** Upper bound for counting, above every plan's cap. Rows in keptRuns are tiny, so this stays far below read limits. */
 const COUNT_CEILING = 10_001;
 
 /** How many runs the project keeps right now, stopping at `ceiling`. */
 export async function countKeptRuns(ctx: QueryCtx, projectId: Id<"projects">, now: number, ceiling = COUNT_CEILING) {
   const kept = await ctx.db
-    .query("agentRuns")
+    .query("keptRuns")
     .withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", projectId).gt("keepUntil", now))
     .take(ceiling);
   return kept.length;
@@ -34,20 +34,26 @@ export const keepRun = mutation({
       .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId))
       .unique();
     if (!run) throw new Error("Run not found");
+    const row = await ctx.db
+      .query("keptRuns")
+      .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId))
+      .unique();
 
     const now = Date.now();
     if (!keep) {
       await ctx.db.patch(run._id, { keepUntil: undefined });
+      if (row) await ctx.db.delete(row._id);
       return { keepUntil: null };
     }
-    const alreadyKept = typeof run.keepUntil === "number" && run.keepUntil > now;
     const limit = keptRunLimit(projectPlanTier(project, now));
-    if (!alreadyKept && limit !== null && (await countKeptRuns(ctx, projectId, now, limit)) >= limit) {
+    if (!(row && row.keepUntil > now) && limit !== null && (await countKeptRuns(ctx, projectId, now, limit)) >= limit) {
       // ConvexError so the message reaches the dashboard in production, where plain errors are hidden.
       throw new ConvexError({ code: "kept_run_limit", message: `Your plan keeps up to ${limit.toLocaleString("en-US")} runs at once. Let one go to keep this one.` });
     }
     const keepUntil = now + KEEP_DAYS * DAY_MS;
     await ctx.db.patch(run._id, { keepUntil });
+    if (row) await ctx.db.patch(row._id, { keepUntil });
+    else await ctx.db.insert("keptRuns", { projectId, runId, keepUntil });
     return { keepUntil };
   },
 });

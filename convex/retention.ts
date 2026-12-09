@@ -3,9 +3,6 @@ import { v } from "convex/values";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { canAdminProject } from "./projects";
 
-/** Above every plan's kept-run cap (see src/lib/retention.ts), so the list is never cut short. */
-const KEPT_RUN_ID_CEILING = 10_001;
-
 /** Purges cached Convex records older than the requested cutoff.
  * Tinybird retention should be configured separately at the datasource level;
  * this mutation keeps the dashboard's durable summaries aligned with it.
@@ -28,23 +25,23 @@ export const listProjectsForRetention = query({
     const now = Date.now();
     const projects = [];
     for (const project of page.page) {
-      const kept = await ctx.db.query("agentRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", project._id).gt("keepUntil", now)).first();
+      const kept = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", project._id).gt("keepUntil", now)).first();
       projects.push({ projectId: project._id, planTier: projectPlanTier(project, now), retentionDays: project.retentionDays, hasKeptRuns: kept !== null });
     }
     return { projects, continueCursor: page.isDone ? null : page.continueCursor };
   },
 });
 
-/** Run ids a project keeps right now, so the analytics purge can leave their steps and scores alone. */
+/** One page of run ids a project keeps right now, so the analytics purge can leave their steps and scores alone. */
 export const listKeptRunIds = query({
-  args: { jobSecret: v.string(), projectId: v.id("projects") },
-  handler: async (ctx, { jobSecret, projectId }) => {
+  args: { jobSecret: v.string(), projectId: v.id("projects"), cursor: v.optional(v.union(v.string(), v.null())) },
+  handler: async (ctx, { jobSecret, projectId, cursor }) => {
     if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
-    const kept = await ctx.db
-      .query("agentRuns")
+    const page = await ctx.db
+      .query("keptRuns")
       .withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", projectId).gt("keepUntil", Date.now()))
-      .take(KEPT_RUN_ID_CEILING);
-    return kept.map((run) => run.runId);
+      .paginate({ numItems: 2000, cursor: cursor ?? null });
+    return { runIds: page.page.map((row) => row.runId), continueCursor: page.isDone ? null : page.continueCursor };
   },
 });
 
@@ -66,13 +63,21 @@ export const purgeProjectData = mutation({
     let deleted = 0;
     let hasMore = false;
 
-    // Runs without createdAt sort first in this index and are judged by startedAt. Kept runs are skipped here,
-    // so a page full of them never hides older runs that may go.
+    // Keeps that ran out are cleared first, which moves their runs back into the range below.
     const now = Date.now();
+    const lapsed = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", projectId).lte("keepUntil", now)).take(BATCH);
+    for (const row of lapsed) {
+      const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", row.runId)).unique();
+      if (run && run.keepUntil !== undefined && run.keepUntil <= now) await ctx.db.patch(run._id, { keepUntil: undefined });
+      await ctx.db.delete(row._id);
+    }
+    hasMore ||= lapsed.length === BATCH;
+
+    // Only runs nobody keeps are read: the index range starts at keepUntil = undefined, so kept runs are never
+    // loaded here. Runs without createdAt sort first in it and are judged by startedAt.
     const runs = await ctx.db
       .query("agentRuns")
-      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).lt("createdAt", cutoffIso))
-      .filter((q) => q.or(q.eq(q.field("keepUntil"), undefined), q.lte(q.field("keepUntil"), now)))
+      .withIndex("by_projectId_keepUntil_createdAt", (q) => q.eq("projectId", projectId).eq("keepUntil", undefined).lt("createdAt", cutoffIso))
       .take(BATCH);
     let runsDeleted = 0;
     for (const run of runs) {

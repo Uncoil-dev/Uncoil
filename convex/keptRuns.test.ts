@@ -9,9 +9,12 @@ const modules = import.meta.glob("./**/*.ts");
 async function setup(planTier?: string) {
   const t = convexTest(schema, modules);
   const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Mine", clerkOrgId: "org", clerkUserId: "owner", ...(planTier ? { planTier: planTier as "enterprise" } : {}) }));
-  const addRun = (runId: string, keepUntil?: number) => t.run((ctx) => ctx.db.insert("agentRuns", {
-    runId, status: "failed", spanCount: 1, totalCostUsd: 0, projectId, startedAt: "2026-01-01T00:00:00Z", createdAt: "2026-01-01T00:00:00Z", ...(keepUntil ? { keepUntil } : {}),
-  }));
+  const addRun = (runId: string, keepUntil?: number) => t.run(async (ctx) => {
+    await ctx.db.insert("agentRuns", {
+      runId, status: "failed", spanCount: 1, totalCostUsd: 0, projectId, startedAt: "2026-01-01T00:00:00Z", createdAt: "2026-01-01T00:00:00Z", ...(keepUntil ? { keepUntil } : {}),
+    });
+    if (keepUntil) await ctx.db.insert("keptRuns", { projectId, runId, keepUntil });
+  });
   return { t, projectId, addRun, owner: t.withIdentity({ subject: "owner" }) };
 }
 
@@ -30,6 +33,7 @@ test("keeping a run holds it for the keep window, shows it in the runs list past
   const after = await owner.query(api.agentRuns.getRunsPageByProject, { projectId, status: "all", paginationOpts: { numItems: 10, cursor: null } });
   expect(after.page).toEqual([]);
   expect(await t.run((ctx) => ctx.db.query("agentRuns").collect())).toHaveLength(1);
+  expect(await t.run((ctx) => ctx.db.query("keptRuns").collect())).toEqual([]);
 });
 
 test("a full plan refuses a new keep but still refreshes a run that is already kept", async () => {

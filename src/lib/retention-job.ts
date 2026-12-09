@@ -7,14 +7,36 @@ import { purgeExpiredAnalytics } from "@/lib/tinybird";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_ROUNDS_PER_PROJECT = 20;
+/** Above every plan's cap. A project keeping more than this (say after a downgrade) is left out of the analytics delete. */
+export const MAX_KEPT_PER_PROJECT = 10_000;
+/** Most kept runs named in one analytics delete, so the statement stays a few MiB at most. */
+const MAX_KEPT_PER_DELETE = 10_000;
+
+type Project = { projectId: string; planTier?: string; retentionDays?: number; hasKeptRuns?: boolean };
+type Convex = ReturnType<typeof getConvexClient>;
+
+/** Every run id the project keeps, or null when there are more than MAX_KEPT_PER_PROJECT. */
+async function keptRunIds(convex: Convex, jobSecret: string, projectId: string): Promise<string[] | null> {
+  const ids: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: { runIds: string[]; continueCursor: string | null } = await convex.query(api.retention.listKeptRunIds, { jobSecret, projectId: projectId as Id<"projects">, cursor });
+    ids.push(...page.runIds);
+    if (ids.length > MAX_KEPT_PER_PROJECT) return null;
+    cursor = page.continueCursor;
+  } while (cursor);
+  return ids;
+}
 
 /**
  * Daily clean-up: removes data older than each project's plan allows from ClickHouse (spans, scores)
- * and from the Convex run summaries, sessions and span caches that mirror it. Kept runs are skipped in both.
+ * and from the Convex run summaries, sessions and span caches that mirror it. Kept runs are left alone in both.
+ * A failure for one project or group is logged and the job moves on, so one tenant cannot stop the purge for all;
+ * the job then throws at the end so the failure is not silent.
  */
 export async function runRetention(jobSecret: string, now = Date.now()) {
   const convex = getConvexClient();
-  const projects: { projectId: string; planTier?: string; retentionDays?: number; hasKeptRuns?: boolean }[] = [];
+  const projects: Project[] = [];
   let cursor: string | null = null;
   do {
     const page: { projects: typeof projects; continueCursor: string | null } = await convex.query(api.retention.listProjectsForRetention, { jobSecret, cursor });
@@ -22,15 +44,38 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
     cursor = page.continueCursor;
   } while (cursor);
 
-  // Analytics first: one delete per retention length, covering every project on it. A project that keeps
-  // some runs gets its own delete that leaves those runs' steps and scores in place.
-  const groups = groupProjectsByRetention(projects.filter((project) => !project.hasKeptRuns));
-  for (const [days, ids] of groups) await purgeExpiredAnalytics(ids, days);
-  for (const project of projects.filter((p) => p.hasKeptRuns)) {
-    const days = effectiveRetentionDays(project.planTier, project.retentionDays);
-    if (days === null) continue;
-    const keptRunIds: string[] = await convex.query(api.retention.listKeptRunIds, { jobSecret, projectId: project.projectId as Id<"projects"> });
-    await purgeExpiredAnalytics([project.projectId], days, keptRunIds);
+  // Analytics first: one delete per retention length, covering every project on it and naming the runs they keep.
+  let errors = 0;
+  const keepsRuns = new Set(projects.filter((project) => project.hasKeptRuns).map((project) => project.projectId));
+  const groups = groupProjectsByRetention(projects);
+  for (const [days, ids] of groups) {
+    let chunk: string[] = [];
+    let kept: { projectId: string; runId: string }[] = [];
+    const flush = async () => {
+      try {
+        await purgeExpiredAnalytics(chunk, days, kept);
+      } catch (error) {
+        errors++;
+        console.error("Retention analytics delete failed", { days, projects: chunk.length, error });
+      }
+      chunk = [];
+      kept = [];
+    };
+    for (const projectId of ids) {
+      let runIds: string[] | null = [];
+      try {
+        if (keepsRuns.has(projectId)) runIds = await keptRunIds(convex, jobSecret, projectId);
+      } catch (error) {
+        runIds = null;
+        console.error("Could not list kept runs", { projectId, error });
+      }
+      // Fail closed: when the kept list is unknown or too long, this project's analytics are not deleted today.
+      if (runIds === null) { errors++; continue; }
+      if (kept.length + runIds.length > MAX_KEPT_PER_DELETE && chunk.length) await flush();
+      chunk.push(projectId);
+      kept.push(...runIds.map((runId) => ({ projectId, runId })));
+    }
+    if (chunk.length) await flush();
   }
 
   let deleted = 0;
@@ -38,16 +83,23 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
   for (const project of projects) {
     const days = effectiveRetentionDays(project.planTier, project.retentionDays);
     if (days === null) continue;
-    for (let round = 0; round < MAX_ROUNDS_PER_PROJECT; round++) {
-      const result: { deleted: number; hasMore: boolean } = await convex.mutation(api.retention.purgeProjectData, {
-        projectId: project.projectId as Id<"projects">,
-        olderThan: now - days * DAY_MS,
-        jobSecret,
-      });
-      deleted += result.deleted;
-      if (!result.hasMore) break;
-      if (round === MAX_ROUNDS_PER_PROJECT - 1) hasMore = true;
+    try {
+      for (let round = 0; round < MAX_ROUNDS_PER_PROJECT; round++) {
+        const result: { deleted: number; hasMore: boolean } = await convex.mutation(api.retention.purgeProjectData, {
+          projectId: project.projectId as Id<"projects">,
+          olderThan: now - days * DAY_MS,
+          jobSecret,
+        });
+        deleted += result.deleted;
+        if (!result.hasMore) break;
+        if (round === MAX_ROUNDS_PER_PROJECT - 1) hasMore = true;
+      }
+    } catch (error) {
+      errors++;
+      console.error("Retention purge failed", { projectId: project.projectId, error });
     }
   }
+  // Everything else has run by now; failing at the end still lets the scheduler see and retry the job.
+  if (errors) throw new Error(`Retention finished with ${errors} failed step${errors === 1 ? "" : "s"}`);
   return { projects: projects.length, analyticsGroups: groups.size, deleted, hasMore };
 }

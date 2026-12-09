@@ -3,6 +3,7 @@
 import { tokensPerSecond } from "@/lib/trace-steps";
 import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { slowestStep } from "@/lib/trace-critical-path";
 import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, listPriced, LIST_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData } from "./format";
@@ -22,6 +23,7 @@ import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
 import { RunRecoveredBadge } from "../run-recovered-badge";
 import { KeepRunButton } from "../keep-run-button";
+import { AddToTestSetButton, runInputForTestSet } from "../add-to-test-set-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
@@ -154,6 +156,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     costUsd: Number(span.costUsd ?? 0), modelId: span.modelId, toolName: span.toolName,
   }))), [spans, bySpanId]);
 
+  const failedInside = useMemo(() => idsWithFailedDescendant(tree.roots, (id) => { const span = bySpanId.get(id); return span ? isFailed(span) : false; }), [tree, bySpanId]);
+
   const drift = useMemo(() => argKeyDrift([...(spans ?? [])].sort((a, b) => toIso(a.createdAt).localeCompare(toIso(b.createdAt)))), [spans]);
 
   const rows = useMemo(() => {
@@ -285,6 +289,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             <RunRecoveredBadge projectId={projectId} runId={runId} />
             <KeepRunButton projectId={projectId} runId={runId} className={toolButton} />
             <ScoreRunButton projectId={projectId} traceId={runId} className={toolButton} />
+            <AddToTestSetButton key={runId} projectId={projectId} runId={runId} input={runInputForTestSet(spans)} className={toolButton} />
             <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
           </>
         )}
@@ -423,6 +428,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
                               <TypeIcon type={span.spanType} failed={failed} size={13} />
                               <span className={`truncate ${failed ? "text-[#FF8A8A]" : "text-[#E6E9EE]"}`}>{node.name}</span>
                               <span className="sr-only">{(span.spanType || "span").toLowerCase()}</span>
+                              {collapsed.has(node.id) && failedInside.has(node.id) ? <span role="img" aria-label="Contains a failed step" title="Contains a failed step" className="size-1.5 shrink-0 rounded-full bg-[#FF8A8A]" /> : null}
                               {retries.get(node.id) ? <span title="Repeats a call that failed earlier in this run" className="shrink-0 rounded bg-[#2A2410] px-1 text-[10px] text-[#F4D44D]">Retry of step {retries.get(node.id)!.ofStep}</span> : null}
                             </span>
                             <span className="mt-0.5 flex min-w-0 items-center gap-2 pl-[19px] font-mono text-[11px] text-[#8B93A1]">

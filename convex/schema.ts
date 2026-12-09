@@ -748,6 +748,19 @@ export default defineSchema({
     .index("by_evaluatorId", ["evaluatorId"])
     .index("by_dedupeKey", ["dedupeKey"]),
 
+  // AI checks a project has used per UTC day; only kept for plans with a daily limit.
+  aiCheckUsage: defineTable({
+    projectId: v.id("projects"),
+    day: v.string(),
+    used: v.number(),
+  }).index("by_projectId_and_day", ["projectId", "day"]),
+
+  // AI checks all Free projects together have used on Uncoil's model key per UTC month.
+  aiCheckBudget: defineTable({
+    month: v.string(),
+    used: v.number(),
+  }).index("by_month", ["month"]),
+
   evaluationMonitors: defineTable({
     projectId: v.id("projects"),
     name: v.string(),

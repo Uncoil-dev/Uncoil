@@ -38,14 +38,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const KEEP_DAYS = 90;
 
 /**
- * How many runs a project may keep at once. Must match the pricing page (pricing-plans.ts).
- * Enterprise and unknown tiers have no cap.
+ * How many runs a project may keep at once, shown on the pricing page and in the docs.
+ * Enterprise and unknown tiers get the ceiling the daily purge can carry (MAX_KEPT_RUNS).
  */
 export const KEPT_RUN_LIMITS: Readonly<Record<string, number>> = { free: 200, pro: 2000, team: 10000 };
+export const MAX_KEPT_RUNS = 10_000;
 
-/** The most runs a plan may keep at once; null when the plan sets no cap. */
-export function keptRunLimit(tier: string | undefined): number | null {
-  return KEPT_RUN_LIMITS[tier ?? "free"] ?? null;
+/** The most runs a plan may keep at once. */
+export function keptRunLimit(tier: string | undefined): number {
+  return Math.min(KEPT_RUN_LIMITS[tier ?? "free"] ?? MAX_KEPT_RUNS, MAX_KEPT_RUNS);
 }
 
 /** Whether a run is kept past the history window right now. */

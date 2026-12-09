@@ -47,7 +47,7 @@ export function ConnectionCheck({
   async function sendProbe() {
     if (!apiKey) {
       onProbeState("failed");
-      setMessage("The key is no longer in this browser session. Go back one step and copy it again, or make a new one in API keys.");
+      setMessage("The key is no longer in this browser session. If your coding agent signed in, it has its own key: run your agent and this page updates. Otherwise make a new key in API keys.");
       return;
     }
     onProbeState("sending");

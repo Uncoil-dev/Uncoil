@@ -25,6 +25,8 @@ const TABS: Array<{ id: CostDimension; label: string; param: string; one: string
   { id: "tool", label: "Tool", param: "toolName", one: "tool" },
   { id: "user", label: "User", param: "endUserId", one: "user" },
   { id: "agent", label: "Agent", param: "traceName", one: "agent" },
+  { id: "session", label: "Session", param: "sessionId", one: "session" },
+  { id: "repo", label: "Repo", param: "tag", one: "repo" },
   { id: "release", label: "Release", param: "release", one: "release" },
   { id: "environment", label: "Environment", param: "environment", one: "environment" },
 ];
@@ -151,7 +153,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
   );
   const projected = useMemo(() => (data && series && !fixedWindow ? projectMonthEnd(series.buckets, data.range, data.range.to) : null), [data, series, fixedWindow]);
   const running = useMemo(() => cumulative(series?.buckets.map((bucket) => bucket.total) ?? []), [series]);
-  const activeFilters = TABS.flatMap((item) => (query[item.param] ? [{ param: item.param, label: `${item.label}: ${decodeValues(query[item.param]).join(", ")}` }] : []));
+  const activeFilters = TABS.flatMap((item) => (query[item.param] ? [{ param: item.param, label: `${item.param === "tag" ? "Tag" : item.label}: ${decodeValues(query[item.param]).join(", ")}` }] : []));
   const rows = data?.groups[tab.id] ?? [];
   const empty = Boolean(data) && data!.totals.steps === 0;
 

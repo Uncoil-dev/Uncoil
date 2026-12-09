@@ -59,8 +59,21 @@ const BEDROCK_PREFIX = /^(?:(?:us-gov|us|eu|apac|au|ca|jp|global)\.)?(?:anthropi
  * Bedrock ids such as "us.anthropic.claude-3-5-sonnet-20241022-v2:0" (region and vendor prefixes dropped).
  */
 export function findPrice(modelId: string | undefined, prices: ModelPrice[] | undefined): ModelPrice | null {
+  if (!prices?.length) return null;
+  const candidates = idCandidates(modelId);
+  let best: ModelPrice | null = null;
+  for (const price of prices) {
+    const pattern = price.pattern.trim().toLowerCase();
+    if (!pattern || (best && pattern.length <= best.pattern.trim().length)) continue;
+    if (candidates.some((candidate) => candidate.startsWith(pattern))) best = price;
+  }
+  return best;
+}
+
+/** The model id, lower-cased, plus the same id with gateway path segments and Bedrock region/vendor prefixes dropped. */
+function idCandidates(modelId: string | undefined): string[] {
   const id = modelId?.trim().toLowerCase();
-  if (!id || !prices?.length) return null;
+  if (!id) return [];
   const candidates = [id];
   for (let slash = id.indexOf("/"); slash !== -1; slash = id.indexOf("/", slash + 1)) {
     const rest = id.slice(slash + 1);
@@ -70,11 +83,25 @@ export function findPrice(modelId: string | undefined, prices: ModelPrice[] | un
     const bare = candidate.replace(BEDROCK_PREFIX, "");
     if (bare !== candidate && bare) candidates.push(bare);
   }
+  return candidates;
+}
+
+/** What may follow a list-price model name: full release dates, Bedrock versions, "-latest" and "-preview" tags. A short tag such as "-2411" often names another model generation, so it never matches. */
+const VERSION_TAIL = /^(?:[-@](?:\d{4}-\d{2}-\d{2}|\d{8}|v\d+(?::\d+)?|latest|preview(?:-\d{2}-\d{2})?))+$/;
+
+/**
+ * Finds a public list price for a model. Stricter than findPrice: the id must be the listed name, optionally followed by a
+ * date or version tag, so "gpt-4o-2024-08-06" is priced as "gpt-4o" but a newer model such as "gpt-5.6-luna" is never
+ * priced as an older "gpt-5". An unknown model gets no price rather than a guess.
+ */
+export function findListPrice(modelId: string | undefined, prices: ModelPrice[]): ModelPrice | null {
   let best: ModelPrice | null = null;
-  for (const price of prices) {
-    const pattern = price.pattern.trim().toLowerCase();
-    if (!pattern || (best && pattern.length <= best.pattern.trim().length)) continue;
-    if (candidates.some((candidate) => candidate.startsWith(pattern))) best = price;
+  for (const candidate of idCandidates(modelId)) {
+    for (const price of prices) {
+      const pattern = price.pattern.toLowerCase();
+      if (best && pattern.length <= best.pattern.length) continue;
+      if (candidate === pattern || (candidate.startsWith(pattern) && VERSION_TAIL.test(candidate.slice(pattern.length)))) best = price;
+    }
   }
   return best;
 }
@@ -95,4 +122,36 @@ export function resolveCostUsd(reported: number | undefined, modelId: string | u
   if (!(inputTokens > 0 || outputTokens > 0)) return fallback;
   const price = findPrice(modelId, prices);
   return price ? costFromTokens(price, inputTokens, outputTokens) : fallback;
+}
+
+/** Where a stored cost came from: sent by the caller, the project's own prices, public list prices, or nothing known. */
+export type CostSource = "reported" | "project" | "list" | "none";
+
+/**
+ * Like resolveCostUsd, and also says where the cost came from. Order: a positive reported cost, a zero the caller marked
+ * as known (costKnown, e.g. a local model), the project's own prices, then public list prices, then 0.
+ */
+export function resolveCost(
+  reported: number | undefined,
+  modelId: string | undefined,
+  inputTokens: number,
+  outputTokens: number,
+  projectPrices: ModelPrice[] | undefined,
+  listPrices: ModelPrice[],
+  reportedKnown = false,
+): { costUsd: number; source: CostSource } {
+  if (typeof reported === "number" && Number.isFinite(reported) && reported > 0) return { costUsd: reported, source: "reported" };
+  if (reportedKnown && reported === 0) return { costUsd: 0, source: "reported" };
+  if (!(inputTokens > 0 || outputTokens > 0)) return { costUsd: 0, source: "none" };
+  const own = findPrice(modelId, projectPrices);
+  if (own) return { costUsd: costFromTokens(own, inputTokens, outputTokens), source: "project" };
+  const list = findListPrice(modelId, listPrices);
+  if (list) return { costUsd: costFromTokens(list, inputTokens, outputTokens), source: "list" };
+  return { costUsd: 0, source: "none" };
+}
+
+/** Metadata to store with a priced step: only ingest may mark a cost as list-priced, so a mark the sender put there is dropped. */
+export function withCostSource<T extends Record<string, unknown>>(metadata: T, source: CostSource): Record<string, unknown> {
+  const kept = Object.fromEntries(Object.entries(metadata).filter(([key]) => key !== "costSource"));
+  return source === "list" ? { ...kept, costSource: "list" } : kept;
 }

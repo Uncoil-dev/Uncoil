@@ -181,6 +181,26 @@ export const openApiV1 = {
         },
       },
     },
+    "/api/v1/fixes/check": {
+      get: {
+        operationId: "checkFix",
+        summary: "Did a fix work?",
+        description: "Counts runs that failed the same way as a failed run (or an error group) since a fix, against the same length of time before it (up to 30 days). A run is counted on the side where it started. status: fixed, better (under half the earlier rate), still_failing, too_early (under 20 runs since) or no_baseline (it did not fail this way before).",
+        parameters: [
+          { name: "runId", in: "query", required: false, schema: { type: "string", maxLength: 200 }, description: "A failed run. Send this or group." },
+          { name: "group", in: "query", required: false, schema: { type: "string", pattern: "^[0-9a-fA-F]{1,32}$" }, description: "An error group id from the Tracing page. Needs since." },
+          { name: "since", in: "query", required: false, schema: { type: "string", maxLength: 200 }, description: "2h, 7d, a date, or a release name. Default: when the newest fix note for the run's failure was saved." },
+        ],
+        responses: {
+          "200": { description: "Counts before and after the fix.", content: { "application/json": { schema: { type: "object", properties: { check: { type: "object" } }, required: ["check"] }, example: { check: { groupId: "3db86d95b9afcec3", since: "2026-12-09T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed", lastFailedRunId: null, lastFailedAt: null } } } } },
+          "400": { $ref: "#/components/responses/Error" },
+          "401": { $ref: "#/components/responses/Error" },
+          "404": { $ref: "#/components/responses/Error" },
+          "429": { $ref: "#/components/responses/Error" },
+          "503": { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/runs/{runId}/cost": {
       get: {
         operationId: "getRunCost",

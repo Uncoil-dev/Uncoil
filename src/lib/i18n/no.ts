@@ -13,7 +13,7 @@ export const no: Copy = {
   },
   home: {
     metaTitle: "Uncoil | Observerbarhet og evaluering for AI-agenter",
-    metaDescription: "Følg hver beslutning, verktøykall, kostnad og kvalitetsmåling i én feilsøkingstidslinje. Start gratis med 10 000 spans i måneden.",
+    metaDescription: "Følg hver beslutning, verktøykall, kostnad og kvalitetsmåling i én feilsøkingstidslinje. Start gratis med 50 000 spans i måneden.",
     badgeNew: "Nytt",
     badge: "TypeScript SDK v0.4.0 · OpenAI, Anthropic og LangGraph",
     heroA: "Se agenten din",
@@ -79,7 +79,7 @@ export const no: Copy = {
       team: { line: "For team som kjører agenter i produksjon.", features: ["Lanseringsporter", "Samarbeid + gjennomgang", "Prioritert støtte"] },
     },
     unlimited: "Ubegrenset",
-    enterprise: { name: "Enterprise", line: "For større utrullinger.", price: "Tilpasset", spans: "Ubegrenset antall spans", features: ["Tilpasset lagring", "SSO (SAML / OIDC)", "Drift på egne servere", "Hjelp med utrulling"], cta: "Snakk med oss" },
+    enterprise: { name: "Enterprise", line: "For større utrullinger.", price: "Tilpasset", spans: "Ubegrenset antall spans", features: ["Tilpasset lagring", "Hjelp med egen drift", "Hjelp med utrulling"], cta: "Snakk med oss" },
     howWeWork: "Slik jobber vi",
     spanEyebrow: "Det du betaler for",
     spanTitle: "Ett steg, én span.",
@@ -113,20 +113,20 @@ export const no: Copy = {
     capability: "Funksjon",
     included: "Inkludert",
     unlimitedWord: "Ubegrenset",
-    retentionCells: ["7 dager", "30 dager", "90 dager"],
+    retentionCells: ["30 dager", "90 dager", "90 dager"],
     compareLede: "Tydelige grenser, ingen liten skrift. Trenger du mer enn Team? Enterprise er skreddersydd.",
     compareGroups: [
       { title: "Grenser du kan stole på", rows: [
-        ["Spans per måned", "10 000", "200 000", "1 000 000", "En span er ett steg agenten din tar. Tellerne nullstilles hver måned (UTC)."],
-        ["Spans per dag", "2 000", "Ingen dagsgrense", "Ingen dagsgrense", "På Gratis kan én løkke som går løpsk ikke bruke opp hele måneden på én dag."],
+        ["Spans per måned", "50 000", "200 000", "1 000 000", "En span er ett steg agenten din tar. Tellerne nullstilles hver måned (UTC)."],
+        ["Spans per dag", "10 000", "Ingen dagsgrense", "Ingen dagsgrense", "På Gratis kan én løkke som går løpsk ikke bruke opp hele måneden på én dag."],
         ["Ved månedsgrensen", "Nye data stopper til neste måned", "10 % buffer, så stopp", "10 % buffer, så stopp", "Du får aldri ekstra regning. Data som allerede er lagret blir liggende."],
         ["Forespørsler per minutt", "300", "6 000", "6 000", "Per prosjekt."],
         ["Span-størrelse", "256 KB, lengre tekst kortes ned", "1 MB per forespørsel", "1 MB per forespørsel", "Forkortede spans vises fortsatt, bare kortere."]
       ] },
       { title: "Folk og data", rows: [
         ["Prosjekter", "2", "1", "1", "Gratis: opptil 2 gratisprosjekter per konto. Hver betalte plan dekker det ene prosjektet du velger, og gratisprosjektene dine blir som de er."],
-        ["Medlemmer", "1", "3", "10", ""],
-        ["Lagring", "7 dager", "30 dager", "90 dager", "Hvor lenge spor lagres."]
+        ["Medlemmer", "2", "3", "10", ""],
+        ["Lagring", "30 dager", "90 dager", "90 dager", "Hvor lenge spor lagres."]
       ] },
       { title: "Hva du kan gjøre", rows: [
         ["Sporing + økter", "Inkludert", "Inkludert", "Inkludert", ""],
@@ -148,15 +148,15 @@ export const no: Copy = {
     faqs: [
       ["Hva er en span?", "Ett registrert steg i en kjøring: et modellkall, et verktøykall eller et oppslag. En kjøring med seks steg er seks spans. Planene er satt etter spans per måned."],
       ["Finnes det en prøveperiode for Pro og Team?", "Ja. Nye betalte abonnementer starter med 7 dager gratis. Du legger inn et kort i kassen, og det belastes ikke før prøveperioden er over. Sier du opp før det, betaler du ingenting. Hvert prosjekt får én prøveperiode."],
-      ["Kan jeg prøve uten å betale?", "Ja. Gratis gir 10 000 spans i måneden, opptil 2 prosjekter og 7 dagers historikk. Uten kort. Du bekrefter e-posten før du lager den første nøkkelen."],
-      ["Hva skjer når jeg når grensen?", "Gratis slutter å lagre nye data ved 10 000 spans i måneden, eller 2 000 på én dag. Pro og Team får først 10 % buffer. Du får aldri ekstra regning, og det som er lagret blir liggende. Tellerne nullstilles hver måned (UTC), eller du oppgraderer når som helst."],
+      ["Kan jeg prøve uten å betale?", "Ja. Gratis gir 50 000 spans i måneden, opptil 2 prosjekter og 30 dagers historikk. Uten kort. Du bekrefter e-posten før du lager den første nøkkelen."],
+      ["Hva skjer når jeg når grensen?", "Gratis slutter å lagre nye data ved 50 000 spans i måneden, eller 10 000 på én dag. Pro og Team får først 10 % buffer. Du får aldri ekstra regning, og det som er lagret blir liggende. Tellerne nullstilles hver måned (UTC), eller du oppgraderer når som helst."],
       ["Betaler jeg per plass eller per prosjekt?", "En betalt plan dekker ett prosjekt: det du velger i kassen. Vil du ha flere betalte prosjekter, starter du en plan for hvert. De andre prosjektene dine blir på Gratis til du oppgraderer dem. Hver plan har en medlemsgrense, men ingen pris per plass."],
       ["Hvordan fungerer årlig fakturering?", "Velg årlig, så er Pro og Team omtrent 20 % billigere per måned. Du faktureres én gang i året i stedet for hver måned. Bryteren øverst viser den nøyaktige prisen."],
       ["Hvordan starter jeg en betalt plan?", "Velg Pro eller Team, så kommer du til en kort betalingsside. Velg prosjektet planen skal gjelde for og gå videre til Stripe. Kortopplysninger håndteres av Stripe."],
       ["Kan jeg bytte eller si opp senere?", "Ja. Åpne Fakturering i dashbordet for å bytte plan, endre kort eller si opp. Det åpner Stripe-portalen, så du slipper å sende e-post."],
       ["Hva kan jeg sende spor fra?", "TypeScript- og Python-SDK-ene, OpenTelemetry eller vanlig HTTP. Alle planer får alle."],
       ["Hvor mange spans trenger jeg?", "Bruk priskalkulatoren over. Still inn kjøringer per måned og steg per kjøring, så viser den planen som passer."],
-      ["Har dere noe større enn Team?", "Enterprise gir tilpassede spans og lagring, SSO, drift på egne servere og hjelp med utrulling. Ta kontakt, så setter vi det opp."],
+      ["Har dere noe større enn Team?", "Enterprise gir tilpassede spans og lagring, hjelp med utrulling og hjelp til å kjøre Uncoil på egne servere. Single sign-on finnes ikke ennå. Ta kontakt, så setter vi det opp."],
     ],
     closeTitle: "Start gratis. Oppgrader når det trengs.",
     closeCta: "Start gratis",

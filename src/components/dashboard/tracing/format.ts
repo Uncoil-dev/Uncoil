@@ -271,7 +271,58 @@ function tryJson(value: string): unknown {
   try { return JSON.parse(value); } catch { return value; }
 }
 
-export type ChatMessage = { role: string; content: string };
+/** An image in a message: the Nth attachment the SDK sent, or a remote address the prompt pointed at. */
+export type ChatImage = { ref: number } | { url: string };
+export type ChatMessage = { role: string; content: string; images?: ChatImage[] };
+
+const IMAGE_REF = /^uncoil-image:(\d{1,3})$/;
+
+function imageFromString(value: unknown): ChatImage | null {
+  if (typeof value !== "string") return null;
+  const ref = IMAGE_REF.exec(value);
+  if (ref) return { ref: Number(ref[1]) };
+  return /^https?:\/\/\S+$/i.test(value) ? { url: value } : null;
+}
+
+/** The image an image content part stands for, when the SDK left a reference or the part holds a web address; null for anything else. */
+function partImage(part: unknown): ChatImage | null {
+  if (!part || typeof part !== "object") return null;
+  const p = part as { type?: unknown; source?: { type?: unknown; data?: unknown; url?: unknown }; image_url?: unknown; inlineData?: { data?: unknown } };
+  if (p.type === "image" && p.source) return imageFromString(p.source.type === "url" ? p.source.url : p.source.data);
+  if (p.type === "image_url" || p.type === "input_image") return imageFromString(typeof p.image_url === "object" && p.image_url ? (p.image_url as { url?: unknown }).url : p.image_url);
+  if (p.inlineData) return imageFromString(p.inlineData.data);
+  return null;
+}
+
+export type ImageAttachment = { kind: "image"; mediaType?: string; data?: string; bytes?: number; omitted?: string };
+
+/** The image attachments the SDK stored with a step, in the order the prompt refers to them. Anything unreadable gives an empty list. */
+export function parseImageAttachments(value: unknown): ImageAttachment[] {
+  let list: unknown = value;
+  if (typeof value === "string") {
+    try { list = JSON.parse(value); } catch { return []; }
+  }
+  if (!Array.isArray(list)) return [];
+  return list.map((item) => (item && typeof item === "object" && (item as { kind?: unknown }).kind === "image" ? (item as ImageAttachment) : { kind: "image" as const, omitted: "not_an_image" }));
+}
+
+const SHOWN_TYPES = /^image\/(png|jpeg|gif|webp)$/i;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/** A `data:` address the browser can show, or null when the attachment has no usable picture. */
+export function imageDataUrl(image: ImageAttachment | undefined): string | null {
+  if (!image || typeof image.data !== "string" || !image.mediaType || !SHOWN_TYPES.test(image.mediaType) || !BASE64.test(image.data)) return null;
+  return `data:${image.mediaType.toLowerCase()};base64,${image.data}`;
+}
+
+/** Why an image has no picture, in words for the viewer. */
+export function missingImageNote(image: ImageAttachment | undefined): string {
+  const size = image?.bytes ? ` (${Math.max(1, Math.round(image.bytes / 1024))} KB)` : "";
+  if (image?.omitted === "too_large") return `Image over the size limit, not sent${size}`;
+  if (image?.omitted === "too_many") return `More images than the per-step limit, not sent${size}`;
+  if (image?.omitted === "disabled") return `Image capture is off, not sent${size}`;
+  return "Image not available";
+}
 
 function stringify(value: unknown) {
   return typeof value === "string" ? value : JSON.stringify(value);
@@ -310,13 +361,14 @@ export function chatMessages(value: unknown): ChatMessage[] | null {
     const role = (item as { role?: unknown }).role ?? (Array.isArray(parts) ? "user" : undefined);
     if (typeof role !== "string") return null;
     const content = (item as { content?: unknown }).content ?? parts;
+    const images: ChatImage[] = [];
     const base = typeof content === "string" ? content
-      : Array.isArray(content) ? content.map(partText).filter(Boolean).join("\n")
+      : Array.isArray(content) ? content.map((part) => { const image = partImage(part); if (image) { images.push(image); return ""; } return partText(part); }).filter(Boolean).join("\n")
       : content === undefined || content === null ? "" : JSON.stringify(content, null, 2);
     const calls = (item as { tool_calls?: unknown }).tool_calls;
     const callText = Array.isArray(calls) ? calls.map(openAiCallText).filter(Boolean).join("\n") : "";
     const text = [base, callText].filter(Boolean).join("\n");
-    messages.push({ role, content: text });
+    messages.push(images.length ? { role, content: text, images } : { role, content: text });
   }
   return messages;
 }
@@ -326,7 +378,7 @@ export function unchangedPrefix(previous: ChatMessage[] | null, current: ChatMes
   if (!previous) return 0;
   const limit = Math.min(previous.length, current.length - 1);
   let count = 0;
-  while (count < limit && previous[count].role === current[count].role && previous[count].content === current[count].content) count++;
+  while (count < limit && previous[count].role === current[count].role && previous[count].content === current[count].content && !previous[count].images && !current[count].images) count++;
   return count >= 2 ? count : 0;
 }
 

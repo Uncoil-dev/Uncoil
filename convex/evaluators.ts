@@ -1,8 +1,10 @@
 import { v } from "convex/values";
-import { internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { checkTrigger, judgeModel } from "./autoScoring";
+import { aiCheckDailyLimit, FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS, monthKey, utcDay } from "../src/lib/plan-limits";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
 function orgId(identity: unknown) {
   const value = (identity as { orgId?: unknown; org_id?: unknown }).orgId ?? (identity as { org_id?: unknown }).org_id;
@@ -181,5 +183,45 @@ export const gradesToday = internalQuery({
   handler: async (ctx, args) => {
     const recent = await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(args.limit);
     return recent.filter((result) => result.createdAt >= args.since).length;
+  },
+});
+
+/** True when this step has already been graded by this evaluator version. */
+export const alreadyGraded = internalQuery({
+  args: { dedupeKey: v.string() },
+  handler: async (ctx, args) => (await ctx.db.query("evaluationResults").withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", args.dedupeKey)).first()) !== null,
+});
+
+/** Takes up to `count` of today's AI checks for the project and returns how many it got. Plans without a daily limit always get all of them. */
+async function takeAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count: number) {
+  const project = await ctx.db.get(projectId);
+  const limit = aiCheckDailyLimit(project ? projectPlanTier(project, Date.now()) : undefined);
+  if (limit === null) return count;
+  const day = utcDay(Date.now());
+  const usage = await ctx.db.query("aiCheckUsage").withIndex("by_projectId_and_day", (q) => q.eq("projectId", projectId).eq("day", day)).unique();
+  // Free checks also share one monthly budget across all Free projects, so total spend on our key has a ceiling.
+  const month = monthKey(new Date());
+  const budget = await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month)).unique();
+  const granted = Math.max(0, Math.min(count, limit - (usage?.used ?? 0), FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS - (budget?.used ?? 0)));
+  if (granted === 0) return 0;
+  if (usage) await ctx.db.patch(usage._id, { used: usage.used + granted });
+  else await ctx.db.insert("aiCheckUsage", { projectId, day, used: granted });
+  if (budget) await ctx.db.patch(budget._id, { used: budget.used + granted });
+  else await ctx.db.insert("aiCheckBudget", { month, used: granted });
+  return granted;
+}
+
+/** Used by the online grader before each AI judge call. */
+export const takeAiCheck = internalMutation({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, args) => (await takeAiChecks(ctx, args.projectId, 1)) === 1,
+});
+
+/** Used by test-set runs and test grades that run on Uncoil's model key: true when the project may make one more AI call today. */
+export const useAiCheck = mutation({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, args) => {
+    await requireProject(ctx, args.projectId);
+    return (await takeAiChecks(ctx, args.projectId, 1)) === 1;
   },
 });

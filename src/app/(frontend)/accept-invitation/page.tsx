@@ -32,7 +32,10 @@ export default function AcceptInvitationPage() {
   const [accepted, setAccepted] = useState(false);
   const [pending, setPending] = useState(false);
   const userId = session?.user.id;
-  const [invite, setInvite] = useState<{ workspace: string; from: string } | null>(null);
+  const [found, setFound] = useState<{ key: string; workspace: string; from: string } | null>(null);
+  const lookupKey = `${invitationId}:${userId}`;
+  // A name looked up for another account or invitation is never shown.
+  const invite = found?.key === lookupKey ? found : null;
 
   // Names the workspace and who sent the invite once the invited person is signed in. Display only:
   // accepting checks the invitation again on its own.
@@ -40,7 +43,7 @@ export default function AcceptInvitationPage() {
     if (!invitationId || !userId) return;
     let live = true;
     void authClient.organization.getInvitation({ query: { id: invitationId } }).then((result) => {
-      if (live && result.data) setInvite({ workspace: result.data.organizationName, from: result.data.inviterEmail });
+      if (live && result.data) setFound({ key: `${invitationId}:${userId}`, workspace: result.data.organizationName, from: result.data.inviterEmail });
     });
     return () => {
       live = false;

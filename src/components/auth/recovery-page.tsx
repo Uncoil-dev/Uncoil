@@ -27,7 +27,7 @@ export const RECOVERY_COPY: Record<RecoveryStage, { title: string; line: string;
   },
   expired: {
     title: "That link has run out",
-    line: "It was already used or is more than an hour old.",
+    line: "This link is missing, already used or more than an hour old.",
     dark: { title: "Ask for a fresh one.", body: "Reset links work once and last one hour, so an old one cannot be used by someone else." },
   },
 };

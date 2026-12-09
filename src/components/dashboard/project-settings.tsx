@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button as KitButton, card, label } from "./settings-kit";
 import { SharedLinksPanel } from "./shared-links-panel";
+import { RunEndpointPanel } from "./run-endpoint-panel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AlertCircle, ArrowRight, Send, Save } from "lucide-react";
 import { captureAnalytics } from "@/lib/analytics";
@@ -295,6 +296,8 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
           {saving ? "Saving..." : <><Save className="size-4" /> Save changes</>}
         </KitButton>
       </div>
+
+      <RunEndpointPanel projectId={projectId} />
 
       <section aria-labelledby="settings-danger" className="mt-10 space-y-4 border border-[#5a2a2a] bg-[#0E1115] p-5">
         <div>

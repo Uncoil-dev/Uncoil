@@ -286,7 +286,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             <RunRecoveredBadge projectId={projectId} runId={runId} />
             <KeepRunButton projectId={projectId} runId={runId} className={toolButton} />
             <ScoreRunButton projectId={projectId} traceId={runId} className={toolButton} />
-            <AddToTestSetButton projectId={projectId} runId={runId} input={runInputForTestSet(spans)} className={toolButton} />
+            <AddToTestSetButton key={runId} projectId={projectId} runId={runId} input={runInputForTestSet(spans)} className={toolButton} />
             <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
           </>
         )}

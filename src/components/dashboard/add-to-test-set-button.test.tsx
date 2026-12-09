@@ -29,3 +29,9 @@ describe("AddToTestSetButton", () => {
     expect(render("")).toContain('disabled=""');
   });
 });
+
+describe("runInputForTestSet length", () => {
+  it("caps a very long input at the row limit", () => {
+    expect(runInputForTestSet([{ parentSpanId: "", input: "a".repeat(30_000) }])).toHaveLength(20_000);
+  });
+});

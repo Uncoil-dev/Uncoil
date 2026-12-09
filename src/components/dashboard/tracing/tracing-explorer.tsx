@@ -452,8 +452,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             <div role="group" aria-label="Quick filters" className="flex gap-1.5 text-xs">
               {([
                 { label: "Failed", active: query.status === "error", patch: { status: "error" }, off: { status: "" }, ready: true },
-                { label: "Slow", active: Boolean(quick.slow) && query.minLatencyMs === quick.slow, patch: { minLatencyMs: quick.slow ?? "" }, off: { minLatencyMs: "" }, ready: Boolean(quick.slow), hint: "Runs as slow as the slowest 5%" },
-                { label: "Costly", active: Boolean(quick.costly) && query.minCostUsd === quick.costly, patch: { minCostUsd: quick.costly ?? "" }, off: { minCostUsd: "" }, ready: Boolean(quick.costly), hint: "Runs that cost 3× the typical run or more" },
+                { label: "Slow", active: Boolean(query.minLatencyMs), patch: { minLatencyMs: quick.slow ?? "" }, off: { minLatencyMs: "" }, ready: Boolean(quick.slow), hint: "Runs as slow as the slowest 5%" },
+                { label: "Costly", active: Boolean(query.minCostUsd), patch: { minCostUsd: quick.costly ?? "" }, off: { minCostUsd: "" }, ready: Boolean(quick.costly), hint: "Runs that cost 3× the typical run or more" },
               ] as { label: string; active: boolean; patch: TraceQuery; off: TraceQuery; ready: boolean; hint?: string }[]).map((chip) => (
                 <button key={chip.label} type="button" aria-pressed={chip.active} disabled={!chip.ready && !chip.active} title={chip.hint}
                   onClick={() => update(chip.active ? chip.off : chip.patch)}

@@ -138,7 +138,7 @@ describe("POST /api/ingest rejections", () => {
     vi.mocked(persistSpan).mockClear();
     const step = { ...span, modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500 };
     await call(JSON.stringify(step));
-    await call(JSON.stringify({ ...step, spanId: "s2", costUsd: 0, metadata: { costKnown: true } }));
+    await call(JSON.stringify({ ...step, spanId: "s2", costUsd: 0, metadata: { costKnown: true, costSource: "list" } }));
     const [listed, local] = vi.mocked(persistSpan).mock.calls.map(([event]) => event);
     expect(listed.costUsd).toBeCloseTo(0.0105);
     expect(listed.metadata).toMatchObject({ costSource: "list" });

@@ -93,6 +93,7 @@ test("findListPrice takes date and version tags but never prices a newer model a
   assert.equal(findListPrice("gpt-5.6-luna", list), null);
   assert.equal(findListPrice("gemini-3.1-pro-preview", [price("gemini-3.1-pro"), price("gemini-3.1-pro-preview")])?.pattern, "gemini-3.1-pro-preview");
   assert.equal(findListPrice("gpt-5-turbo", list), null);
+  assert.equal(findListPrice("mistral-large-2411", [price("mistral-large")]), null);
   assert.equal(findListPrice("llama-3.3-70b", LIST_PRICES), null);
 });
 

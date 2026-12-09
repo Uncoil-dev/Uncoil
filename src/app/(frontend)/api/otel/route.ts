@@ -6,7 +6,7 @@ import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
 
-import { resolveCost } from "convex/modelPricing";
+import { resolveCost, withCostSource } from "convex/modelPricing";
 import { LIST_PRICES } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
@@ -524,8 +524,8 @@ async function handlePost(request: NextRequest) {
         const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         const modelId = attrs.modelId ?? defaultServiceName;
-        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES);
-        const metadata = cost.source === "list" ? { ...attrs.metadata, costSource: "list" } : attrs.metadata;
+        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never));
+        const metadata = withCostSource(attrs.metadata, cost.source);
 
         const payload = {
           spanId: otelSpan.spanId,

@@ -13,7 +13,7 @@ import { planLimitResponse, recordRateLimitStrike } from "@/lib/plan-limits-serv
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
-import { resolveCost } from "convex/modelPricing";
+import { resolveCost, withCostSource } from "convex/modelPricing";
 import { LIST_PRICES } from "@/lib/list-prices";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { withRequestId } from "@/lib/request-id";
@@ -144,7 +144,7 @@ async function handlePost(request: NextRequest) {
   // public list prices; a list-priced step is marked so the dashboard can say the figure is a list price.
   const cost = resolveCost(payload.costUsd, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, LIST_PRICES, payload.metadata?.costKnown === true);
   payload.costUsd = cost.costUsd;
-  if (cost.source === "list") payload.metadata = { ...payload.metadata, costSource: "list" };
+  if (payload.metadata || cost.source === "list") payload.metadata = withCostSource(payload.metadata ?? {}, cost.source);
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
 

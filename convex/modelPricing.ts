@@ -86,8 +86,8 @@ function idCandidates(modelId: string | undefined): string[] {
   return candidates;
 }
 
-/** What may follow a list-price model name: release dates, Bedrock versions, "-latest" and "-preview" tags. */
-const VERSION_TAIL = /^(?:[-@](?:\d{4}-\d{2}-\d{2}|\d{8}|\d{4}|v\d+(?::\d+)?|latest|preview(?:-\d{2}-\d{2})?|exp))+$/;
+/** What may follow a list-price model name: full release dates, Bedrock versions, "-latest" and "-preview" tags. A short tag such as "-2411" often names another model generation, so it never matches. */
+const VERSION_TAIL = /^(?:[-@](?:\d{4}-\d{2}-\d{2}|\d{8}|v\d+(?::\d+)?|latest|preview(?:-\d{2}-\d{2})?))+$/;
 
 /**
  * Finds a public list price for a model. Stricter than findPrice: the id must be the listed name, optionally followed by a
@@ -148,4 +148,10 @@ export function resolveCost(
   const list = findListPrice(modelId, listPrices);
   if (list) return { costUsd: costFromTokens(list, inputTokens, outputTokens), source: "list" };
   return { costUsd: 0, source: "none" };
+}
+
+/** Metadata to store with a priced step: only ingest may mark a cost as list-priced, so a mark the sender put there is dropped. */
+export function withCostSource<T extends Record<string, unknown>>(metadata: T, source: CostSource): Record<string, unknown> {
+  const kept = Object.fromEntries(Object.entries(metadata).filter(([key]) => key !== "costSource"));
+  return source === "list" ? { ...kept, costSource: "list" } : kept;
 }

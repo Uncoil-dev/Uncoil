@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 
@@ -52,8 +52,8 @@ test("viewers and outsiders cannot resolve; outsiders read nothing", async () =>
 });
 
 const savedSecret = process.env.UNCOIL_RETENTION_SECRET;
-beforeAll(() => { process.env.UNCOIL_RETENTION_SECRET = "job-secret"; });
-afterAll(() => {
+beforeEach(() => { process.env.UNCOIL_RETENTION_SECRET = "job-secret"; });
+afterEach(() => {
   if (savedSecret === undefined) delete process.env.UNCOIL_RETENTION_SECRET;
   else process.env.UNCOIL_RETENTION_SECRET = savedSecret;
 });

@@ -4,6 +4,8 @@ import { ERROR_GROUP_ID, IS_ERROR, sqlString, tinybirdRows } from "./tinybird";
 export const MIN_RUNS_AFTER = 20;
 /** The "before" window is as long as the time since the fix, up to this many days; the "after" window is not capped. */
 const MAX_BEFORE_DAYS = 30;
+/** A check can start at most this many days back, so one call never scans a project's whole history. */
+export const MAX_SINCE_DAYS = 90;
 
 export type FixCounts = { runsBefore: number; failedBefore: number; runsAfter: number; failedAfter: number };
 export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline";
@@ -43,11 +45,12 @@ export async function errorGroupOfRun(projectId: string, runId: string) {
   return row?.id ?? null;
 }
 
-/** When a release was first seen in the project's runs (ms), or null if it never was. */
+/** When a release was first seen in the project's runs in the last 90 days (ms), or null if it was not. */
 export async function releaseFirstSeen(projectId: string, release: string) {
   const [row] = await tinybirdRows<{ first: string; n: number }>(`
     SELECT min(createdAt) AS first, count() AS n FROM spans
-    WHERE projectId = '${sqlString(projectId)}' AND release = '${sqlString(release)}'`);
+    WHERE projectId = '${sqlString(projectId)}' AND release = '${sqlString(release)}'
+      AND createdAt >= now() - INTERVAL ${MAX_SINCE_DAYS} DAY`);
   return row && num(row.n) > 0 ? Date.parse(iso(row.first)) : null;
 }
 
@@ -83,4 +86,40 @@ export async function checkFix(projectId: string, groupId: string, sinceMs: numb
     lastFailedRunId: failedSince ? String(row.lastFailedRunId) : null,
     lastFailedAt: failedSince ? iso(String(row.lastFailedAt)) : null,
   };
+}
+
+const DURATION = /^(\d{1,4})\s*(m|h|d)$/i;
+const UNIT_MS = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
+
+/** A `since` value as ms: "90m", "2h" and "7d" count back from now, a date or ISO time is read as UTC unless it names an offset. Anything else (a release name) is null. */
+export function parseSince(value: string, nowMs = Date.now()) {
+  const text = value.trim();
+  const duration = DURATION.exec(text);
+  if (duration) return nowMs - Number(duration[1]) * UNIT_MS[duration[2].toLowerCase() as keyof typeof UNIT_MS];
+  if (!/^\d{4}-\d{2}-\d{2}/.test(text)) return null;
+  const ms = Date.parse(/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text) ? `${text}Z` : text);
+  return Number.isFinite(ms) && ms <= nowMs ? ms : null;
+}
+
+export type FixCheckTarget = { runId?: string; group?: string; since?: string };
+
+/**
+ * Runs a fix check for a failed run or an error group. Without `since`, it starts at the newest fix note saved for
+ * the run's failure, which `fixSavedAt` looks up. Returns an error with an HTTP status for anything that cannot be checked.
+ */
+export async function fixCheckFor(projectId: string, { runId, group, since }: FixCheckTarget, fixSavedAt: (runId: string) => Promise<number | null>): Promise<{ check: FixCheck } | { error: string; status: number }> {
+  const groupId = group?.toLowerCase() ?? (runId ? await errorGroupOfRun(projectId, runId) : null);
+  if (!groupId) return { status: 404, error: "That run has no failed step, so there is no failure to check." };
+  if (!GROUP_ID.test(groupId)) return { status: 400, error: "Invalid error group id." };
+  let sinceMs: number | null;
+  if (since) {
+    sinceMs = parseSince(since) ?? (await releaseFirstSeen(projectId, since));
+    if (sinceMs === null) return { status: 404, error: `No runs from release "${since}" were found. Use a release name, a date, or a time like 2h or 7d.` };
+  } else {
+    if (!runId) return { status: 400, error: "With an error group, also send since (2h, 7d, a date, or a release name)." };
+    sinceMs = await fixSavedAt(runId);
+    if (sinceMs === null) return { status: 404, error: "No fix is saved for this failure yet. Save one with `uncoil fix`, or send since." };
+  }
+  if (sinceMs < Date.now() - MAX_SINCE_DAYS * 86_400_000) return { status: 400, error: `since can be at most ${MAX_SINCE_DAYS} days ago.` };
+  return { check: await checkFix(projectId, groupId, sinceMs) };
 }

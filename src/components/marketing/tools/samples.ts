@@ -89,3 +89,17 @@ Here is the output format, as JSON:
 }
 \`\`\`
 `;
+
+// Key-shaped values are built from parts so the repository holds no literal secret pattern. All are invented.
+const part = (...p: string[]) => p.join("");
+
+export const sampleLeakyLog = `2026-12-09T10:00:00.120Z INFO  run 9b2f6c1e-4a7d-4e2b-9c11-3f5a7b8d0e21 started user=jane.doe@acme-support.io
+2026-12-09T10:00:00.140Z DEBUG env OPENAI_API_KEY=${part("sk-", "proj-", "Q8vX2mLr7TnB4kPz9WcY1dHs6FgJ0aEu")}
+2026-12-09T10:00:00.950Z INFO  model gpt-4o prompt_tokens=1450 completion_tokens=180 max_tokens=4096
+2026-12-09T10:00:01.100Z INFO  tool lookup_customer {"name": "Jane Doe", "phone": "+44 20 7946 0958", "ip": "203.0.113.42"}
+2026-12-09T10:00:01.480Z INFO  tool charge_card {"card": "4242 4242 4242 4242", "amount": 4900, "currency": "eur"}
+2026-12-09T10:00:02.010Z DEBUG POST https://api.payments.example/v1/charges Authorization: Bearer ${part("tok_", "x7Kq2Lm9Pz4Rt8Vw3Yb6Nc1H")}
+2026-12-09T10:00:02.300Z DEBUG db postgres://agent:${part("s3cret", "Pass2026")}@db.internal:5432/orders
+2026-12-09T10:00:02.900Z WARN  retrying with fallback key ${part("sk-", "ant-", "api03-", "Zr4Kp9XmQ2vL7nB1cT8wY5hJ3gF6dS0a")}
+2026-12-09T10:00:03.400Z INFO  model claude-sonnet answer="Thanks Jane, I emailed jane.doe@acme-support.io and will call (415) 555-0132."
+2026-12-09T10:00:03.410Z INFO  trace_id=4bf92f3577b34da6a3ce929d0e0e4736 status=ok duration_ms=3290`;

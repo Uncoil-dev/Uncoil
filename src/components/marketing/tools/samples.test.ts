@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { sampleBrokenJson, sampleLog, samplePrompt, sampleTools, sampleTrace } from "./samples.ts";
+import { sampleBrokenJson, sampleLeakyLog, sampleLog, samplePrompt, sampleTools, sampleTrace } from "./samples.ts";
 
 type Span = {
   name?: unknown;
@@ -21,7 +21,7 @@ type ToolDef = {
   };
 };
 
-const all = { sampleTrace, sampleLog, sampleBrokenJson, sampleTools, samplePrompt };
+const all = { sampleTrace, sampleLog, sampleBrokenJson, sampleTools, samplePrompt, sampleLeakyLog };
 
 test("every sample is a non-empty string", () => {
   for (const [name, value] of Object.entries(all)) {

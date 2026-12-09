@@ -29,6 +29,15 @@ export const tools: readonly ToolEntry[] = [
     trackLine: "Pasting logs by hand works once. Uncoil finds failures, loops and wasted tokens on every run, as they happen.",
   },
   {
+    slug: "log-scrubber",
+    name: "Log scrubber",
+    title: "Free secrets and PII scrubber for prompts, traces and logs",
+    description: "Paste a prompt, trace or log and find API keys, passwords, tokens, emails, phone numbers, card numbers and IP addresses. Get a redacted copy to share. Runs in your browser, nothing is uploaded.",
+    blurb: "Paste a log. Find leaked keys and personal data, and get a safe copy to share.",
+    group: "Debug",
+    trackLine: "This cleans one paste. Uncoil's SDK masks keys, emails and card numbers inside your app before every trace is sent.",
+  },
+  {
     slug: "token-counter",
     name: "Token counter",
     title: "Free token counter for GPT, Claude, Gemini and Llama",

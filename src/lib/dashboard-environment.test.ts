@@ -66,3 +66,12 @@ describe("environment choices", () => {
     expect(withRememberedEnvironment("p1", { environment: "prod" }, store)).toEqual({ environment: "prod" });
   });
 });
+
+describe("menus that write the pick", () => {
+  it("hand back the value to filter by, so choosing All clears the page filter and the memory together", () => {
+    const store = memoryStore();
+    expect(writeEnvironment("p1", "staging", store)).toBe("staging");
+    expect(writeEnvironment("p1", "All environments", store)).toBe("");
+    expect(withRememberedEnvironment("p1", {}, store)).toEqual({});
+  });
+});

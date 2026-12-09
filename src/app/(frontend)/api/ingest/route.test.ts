@@ -146,6 +146,14 @@ describe("POST /api/ingest rejections", () => {
     expect(local.metadata).not.toHaveProperty("costSource");
   });
 
+  it("prices the cache reads and writes in the SDK's usage object at the cache rates", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const usage = { input_tokens: 100, cache_read_input_tokens: 800, cache_creation_input_tokens: 100, output_tokens: 500 };
+    await call(JSON.stringify({ ...span, modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500, metadata: { usage } }));
+    const [[event]] = vi.mocked(persistSpan).mock.calls;
+    expect(event.costUsd).toBeCloseTo((100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6, 10);
+  });
+
   it("rejects with 401 when the last-used write reports the key is revoked", async () => {
     state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: 0 };
     state.markUsed.mockRejectedValueOnce(new Error("Invalid API key"));

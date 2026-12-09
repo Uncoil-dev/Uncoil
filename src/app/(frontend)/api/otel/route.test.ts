@@ -141,6 +141,16 @@ test("a span with tokens and a priced model gets a cost from the project's price
   assert.deepEqual(g.__sent.map((event) => event.data.costUsd), [0.0075, 0.5, 0]);
 });
 
+test("cache reads and writes on a span are priced at the cache rates", async () => {
+  const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+  await exportSpans([
+    span({ spanId: "cached", parentSpanId: "root", kind: 3, attributes: [attr("gen_ai.request.model", "claude-sonnet-4-6"), attr("gen_ai.usage.input_tokens", "1000"), attr("gen_ai.usage.cache_read.input_tokens", "800"), attr("gen_ai.usage.cache_creation.input_tokens", "100"), attr("gen_ai.usage.output_tokens", "500"), attr("ai.input", "hi")] }),
+  ]);
+
+  const [cached] = g.__sent.map((event) => event.data);
+  assert.equal(cached.costUsd, (100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6);
+});
+
 test("a span for a model the project has no price for is priced from public list prices and marked as such", async () => {
   const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
   await exportSpans([

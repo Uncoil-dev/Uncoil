@@ -1136,7 +1136,11 @@ export async function purgeExpiredAnalytics(projectIds: string[], days: number) 
   }
 }
 
-export const COST_DIMENSIONS = { model: "modelId", tool: "toolName", user: "endUserId", agent: "traceName", release: "release", environment: "environment" } as const;
+/** Spend groups: a step column, or for repo the first `repo:<name>` tag a coding-agent plugin puts on its steps. */
+export const COST_DIMENSIONS = {
+  model: "modelId", tool: "toolName", user: "endUserId", agent: "traceName", session: "sessionId",
+  repo: "arrayFirst(t -> startsWith(t, 'repo:'), tags)", release: "release", environment: "environment",
+} as const;
 export type CostDimension = keyof typeof COST_DIMENSIONS;
 export type CostGroup = { key: string; calls: number; traces: number; costUsd: number; inputTokens: number; outputTokens: number; avgLatencyMs: number };
 

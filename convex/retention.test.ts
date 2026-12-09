@@ -278,12 +278,11 @@ test("the job learns which projects keep runs and gets exactly their kept run id
   const { t, projectId } = await setup();
   const now = Date.now();
   await t.run(async (ctx) => {
-    await ctx.db.insert("agentRuns", { runId: "kept", status: "failed", spanCount: 1, totalCostUsd: 0, projectId, startedAt: iso(CUTOFF), keepUntil: now + 60_000 });
-    await ctx.db.insert("agentRuns", { runId: "lapsed", status: "failed", spanCount: 1, totalCostUsd: 0, projectId, startedAt: iso(CUTOFF), keepUntil: now - 1 });
-    await ctx.db.insert("agentRuns", { runId: "plain", status: "failed", spanCount: 1, totalCostUsd: 0, projectId, startedAt: iso(CUTOFF) });
+    await ctx.db.insert("keptRuns", { projectId, runId: "kept", keepUntil: now + 60_000 });
+    await ctx.db.insert("keptRuns", { projectId, runId: "lapsed", keepUntil: now - 1 });
   });
   const page = await t.query(api.retention.listProjectsForRetention, { jobSecret: SECRET });
   expect(page.projects[0]).toMatchObject({ projectId, hasKeptRuns: true });
-  expect(await t.query(api.retention.listKeptRunIds, { jobSecret: SECRET, projectId })).toEqual(["kept"]);
+  expect(await t.query(api.retention.listKeptRunIds, { jobSecret: SECRET, projectId })).toEqual({ runIds: ["kept"], continueCursor: null });
   await expect(t.query(api.retention.listKeptRunIds, { jobSecret: "wrong", projectId })).rejects.toThrow("unauthorized");
 });

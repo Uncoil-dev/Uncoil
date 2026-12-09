@@ -163,10 +163,10 @@ test("purgeExpiredAnalytics validates input and builds an IN list", async () => 
 });
 
 test("purgeExpiredAnalytics leaves kept runs' steps and scores in place", async () => {
-  await purgeExpiredAnalytics(["a"], 7, ["run-1", "run'2"]);
-  assert.match(String(calls[0].init.body), /ALTER TABLE spans DELETE WHERE projectId IN \('a'\) AND createdAt < now\(\) - INTERVAL 7 DAY AND runId NOT IN \('run-1','run''2'\)$/);
-  assert.match(String(calls[1].init.body), /ALTER TABLE evaluation_scores DELETE .* AND traceId NOT IN \('run-1','run''2'\)$/);
-  assert.match(String(calls[0].url), /max_query_size=4194304/);
+  await purgeExpiredAnalytics(["a", "b"], 7, [{ projectId: "b", runId: "run-1" }, { projectId: "b", runId: "run'2" }]);
+  assert.match(String(calls[0].init.body), /ALTER TABLE spans DELETE WHERE projectId IN \('a','b'\) AND createdAt < now\(\) - INTERVAL 7 DAY AND \(projectId, runId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
+  assert.match(String(calls[1].init.body), /ALTER TABLE evaluation_scores DELETE .* AND \(projectId, traceId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
+  assert.match(String(calls[0].url), /max_query_size=8388608/);
 });
 
 test("a topic filter limits the list to that topic's runs and an unknown topic matches none", async () => {

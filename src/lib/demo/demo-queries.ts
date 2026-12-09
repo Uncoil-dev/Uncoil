@@ -425,3 +425,10 @@ export function demoCostStats(days: number, nowMs = Date.now()) {
   const byCost = <T extends { totalCostUsd: number }>(items: Map<string, T>, limit: number) => [...items.values()].sort((a, b) => b.totalCostUsd - a.totalCostUsd).slice(0, limit);
   return { dailyCosts: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)), modelCosts: byCost(models, 10), toolCosts: byCost(tools, 10), userCosts: byCost(users, 10) };
 }
+
+/** The demo project's environments, busiest first, shaped like the environments route. */
+export function demoEnvironments(nowMs = Date.now()) {
+  const counts = new Map<string, number>();
+  for (const run of demoRuns(nowMs)) if (run.environment) counts.set(run.environment, (counts.get(run.environment) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([value, runs]) => ({ value, runs }));
+}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { environmentStorageKey, initialEnvironment, normalizeEnvironment, onEnvironmentChange, readEnvironment, writeEnvironment } from "./dashboard-environment";
+import { environmentChoices, environmentStorageKey, initialEnvironment, withRememberedEnvironment, normalizeEnvironment, onEnvironmentChange, readEnvironment, writeEnvironment } from "./dashboard-environment";
 
 function memoryStore() {
   const map = new Map<string, string>();
@@ -48,5 +48,21 @@ describe("dashboard environment", () => {
     stop();
     writeEnvironment("p1", "dev", memoryStore());
     expect(seen).toEqual(["staging"]);
+  });
+});
+
+describe("environment choices", () => {
+  it("keeps the current pick visible when the project has no recent traces from it", () => {
+    expect(environmentChoices([{ value: "production" }, { value: "staging" }], "dev")).toEqual(["dev", "production", "staging"]);
+    expect(environmentChoices([{ value: "production" }], "production")).toEqual(["production"]);
+    expect(environmentChoices([], "")).toEqual([]);
+  });
+
+  it("opens a page on the remembered environment unless its link names one", () => {
+    const store = memoryStore();
+    expect(withRememberedEnvironment("p1", { range: "7d" }, store)).toEqual({ range: "7d" });
+    writeEnvironment("p1", "staging", store);
+    expect(withRememberedEnvironment("p1", { range: "7d" }, store)).toEqual({ range: "7d", environment: "staging" });
+    expect(withRememberedEnvironment("p1", { environment: "prod" }, store)).toEqual({ environment: "prod" });
   });
 });

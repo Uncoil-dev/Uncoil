@@ -58,7 +58,7 @@ export function RecoverySteps({ stage, tone = "dark" }: { stage: RecoveryStage; 
             <span className={`relative flex items-center justify-center border-2 ${band ? "size-10" : "size-14"} ${state === "current" ? "border-[#f4d44d] bg-[#f4d44d] text-[#090909] shadow-[4px_4px_0_0_#eceae3]" : state === "done" ? "border-[#eceae3] bg-[#090909] text-[#eceae3]" : "border-[#eceae3]/30 bg-[#090909] text-[#eceae3]/35"}`}>
               <PixelIcon rows={ICONS[stop.icon]} className={band ? "w-5" : "w-7"} />
             </span>
-            <span className={`mt-3 font-mono uppercase tracking-[0.12em] ${band ? "text-[10px]" : "text-[11px]"} ${state === "next" ? "text-[#eceae3]/45" : state === "current" ? "text-[#f4d44d]" : "text-[#eceae3]"}`}>{stop.title}</span>
+            <span className={`mt-3 px-1 font-mono uppercase leading-4 tracking-[0.06em] sm:tracking-[0.12em] ${band ? "text-[10px]" : "text-[11px]"} ${state === "next" ? "text-[#eceae3]/45" : state === "current" ? "text-[#f4d44d]" : "text-[#eceae3]"}`}>{stop.title}</span>
             {band ? null : <span className={`mt-1 text-[13px] leading-5 ${state === "next" ? "text-[#eceae3]/40" : "text-[#eceae3]/70"}`}>{stop.note}</span>}
           </li>
         );

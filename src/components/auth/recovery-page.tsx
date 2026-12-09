@@ -2,52 +2,68 @@
 
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { AuthStage } from "./auth-stage";
+import { AuthFrame } from "./auth-frame";
+import { AuthNightPanel } from "./auth-scene-shell";
+import type { AuthPanel } from "./auth-panels";
 import { PasswordRecoveryForm } from "./password-recovery-form";
 import { RecoverySteps, type RecoveryStage } from "./recovery-steps";
 
-export const RECOVERY_COPY: Record<RecoveryStage, { eyebrow: string; title: string; body: string }> = {
+/** Words for each stage: `title` and `line` sit on the paper above the form, `dark` heads the dark side. */
+export const RECOVERY_COPY: Record<RecoveryStage, { title: string; line: string; dark: { title: string; body: string } }> = {
   request: {
-    eyebrow: "Password reset · step 1 of 3",
-    title: "Locked out? Back in a minute.",
-    body: "Ask for a link, open the email, pick a new password. Your runs and traces stay right where they are.",
+    title: "Forgot your password",
+    line: "Type the email you sign in with and we will send you a reset link.",
+    dark: { title: "Back in a minute.", body: "Ask for a link, open the email, pick a new password. Your runs and traces stay right where they are." },
   },
   sent: {
-    eyebrow: "Password reset · step 2 of 3",
-    title: "Check your inbox.",
-    body: "If that email has an account, a reset link is on its way. It works once and lasts one hour.",
+    title: "Check your inbox",
+    line: "If an account exists for this email, the link is on its way. Look in spam if it is not there in a minute.",
+    dark: { title: "Link on its way.", body: "It works once and lasts one hour. Your alerts keep watching your agents while you are out." },
   },
   reset: {
-    eyebrow: "Password reset · step 3 of 3",
-    title: "New password. Same history.",
-    body: "Pick a new password. Other devices get signed out, and every run you sent is still there.",
+    title: "Pick a new password",
+    line: "Use at least 8 characters. You will sign in with it next.",
+    dark: { title: "New password. Same history.", body: "Other devices get signed out, and every run you sent is still there." },
   },
   expired: {
-    eyebrow: "Password reset · link expired",
-    title: "That link has run out.",
-    body: "Reset links work once and last one hour. Ask for a fresh one and you are back in a minute.",
+    title: "That link has run out",
+    line: "It was already used or is more than an hour old.",
+    dark: { title: "Ask for a fresh one.", body: "Reset links work once and last one hour, so an old one cannot be used by someone else." },
   },
 };
 
-/** The forgot-password and reset-password pages: the stage decides the night panel's words and lit stop. */
+const ALERTS = {
+  src: "/images/product-screens/alerts-2.webp",
+  w: 2000,
+  h: 952,
+  crop: { x: 0, y: 90, w: 2000, h: 360 },
+  alt: "Uncoil alert rules for a failing tool, error rate, slow answers and daily spend, all still watching",
+};
+
+/** The forgot-password and reset-password pages: the stage picks the words and the lit stop on the step track. */
 export function RecoveryPage({ mode }: { mode: "request" | "reset" }) {
   const searchParams = useSearchParams();
   const linkOk = Boolean(searchParams.get("token")) && searchParams.get("error") !== "INVALID_TOKEN";
   const [sent, setSent] = useState<string | null>(null);
   const stage: RecoveryStage = mode === "request" ? (sent ? "sent" : "request") : linkOk ? "reset" : "expired";
   const copy = RECOVERY_COPY[stage];
+  const panel: AuthPanel = { ...copy.dark, picture: ALERTS, notes: [], rest: 0 };
 
   return (
-    <AuthStage
-      scene={<RecoverySteps stage={stage} />}
-      mobileScene={<RecoverySteps stage={stage} tone="band" />}
-      eyebrow={copy.eyebrow}
+    <AuthFrame
+      next="sign-in"
+      marks="recover"
       title={copy.title}
-      body={copy.body}
-      sceneLabel="The three steps of a password reset"
-      picture={{ src: "/images/product-screens/alerts-2.webp", alt: "Uncoil alerts: rules for failing tools, error rate, slow answers and daily spend, still watching while you reset your password", width: 2000, height: 952 }}
-    >
-      <PasswordRecoveryForm stage={stage} sentTo={sent} onSent={setSent} />
-    </AuthStage>
+      line={copy.line}
+      form={<PasswordRecoveryForm stage={stage} sentTo={sent} onSent={setSent} />}
+      aside={
+        <AuthNightPanel panel={panel}>
+          <div className="mt-9 max-w-[560px]">
+            <RecoverySteps stage={stage} />
+          </div>
+        </AuthNightPanel>
+      }
+      asideLabel="The three steps of a password reset"
+    />
   );
 }

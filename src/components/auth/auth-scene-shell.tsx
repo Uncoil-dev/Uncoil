@@ -24,14 +24,15 @@ function useTour(count: number, rest: number) {
   return { active: picked ?? (calm || count < 2 ? rest : step), pick: setPicked };
 }
 
-/** The dark side of the sign-in page: pixel heading, one sentence, three notes and a real product screen that runs off the right edge on a yellow hard shadow. */
-export function AuthNightPanel({ panel }: { panel: AuthPanel }) {
+/** The dark side of an auth page: pixel heading, one sentence, anything passed as children (such as a step track), up to three notes and a real product screen that runs off the right edge on a yellow hard shadow. */
+export function AuthNightPanel({ panel, children }: { panel: AuthPanel; children?: ReactNode }) {
   const { active, pick } = useTour(panel.notes.length, panel.rest);
   const mark = panel.notes[active]?.mark;
   return (
     <>
       <h2 className="max-w-[16ch] text-balance font-pixel normal-case text-[clamp(2.4rem,4.2vw,4.5rem)] leading-[0.9] tracking-[-0.07em]">{panel.title}</h2>
       <p className="mt-5 max-w-md text-base leading-7 text-[#eceae3]/80">{panel.body}</p>
+      {children}
       {panel.notes.length ? (
         <ul className="mt-7 hidden flex-wrap gap-x-7 gap-y-3 lg:flex" onMouseLeave={() => pick(null)}>
           {panel.notes.map((note, i) => (

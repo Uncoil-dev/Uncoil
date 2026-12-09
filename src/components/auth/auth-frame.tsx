@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { PaperGround } from "@/components/marketing/home/paper";
@@ -100,7 +100,7 @@ export function AuthFrame({
   asideLabel,
 }: {
   next: "sign-in" | "sign-up";
-  marks: "access" | "signup";
+  marks: NonNullable<ComponentProps<typeof PaperGround>["marks"]>;
   title: string;
   line: string;
   form: ReactNode;

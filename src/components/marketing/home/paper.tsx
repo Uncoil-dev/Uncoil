@@ -192,6 +192,29 @@ const SETS = {
     { kind: "ruler", top: "calc(100% - 92px)", left: "8%", w: 200, strong: true },
     { kind: "steps", top: "36%", left: "-14%", w: 180, flip: true },
   ],
+  // The password reset sheet: a ruler across the top, a stepped corner low right and crop marks low left.
+  recover: [
+    { kind: "ruler", top: "5%", left: "30%", w: 240, strong: true },
+    { kind: "steps", top: "calc(100% - 190px)", left: "70%", w: 200, strong: true },
+    { kind: "crop", top: "78%", left: "-2%", w: 150, strong: true },
+  ],
+  // The sign-in error sheet: one fault mark by the form and a notch in the bottom margin.
+  fault: [
+    { kind: "fault", top: "16%", left: "72%", w: 200, strong: true },
+    { kind: "notch", top: "calc(100% - 150px)", left: "6%", w: 180, strong: true },
+  ],
+  // The invitation sheet: nested frames top right, arcs low left and a ruler under the form.
+  invite: [
+    { kind: "frames", top: "4%", left: "76%", w: 220, strong: true },
+    { kind: "arcs", top: "64%", left: "-8%", w: 260, strong: true },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "40%", w: 200, strong: true },
+  ],
+  // The terminal sheet: span bars by the heading, a bracket down the right margin and a hatch at the foot.
+  terminal: [
+    { kind: "spans", top: "12%", left: "2%", w: 140, strong: true },
+    { kind: "bracket", top: "40%", left: "calc(100% - 70px)", w: 56, strong: true },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "10%", w: 380, strong: true },
+  ],
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";

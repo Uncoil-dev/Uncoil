@@ -10,8 +10,7 @@ import type { RecoveryStage } from "./recovery-steps";
 
 const PRIMARY = "active-press flex h-12 w-full items-center justify-between border-2 border-[#090909] bg-[#f4d44d] px-4 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-[#090909] shadow-[5px_5px_0_0_#090909] transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-[7px_7px_0_0_#090909] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-[5px_5px_0_0_#090909]";
 const SECONDARY = "active-press flex h-12 w-full items-center justify-center border-2 border-[#090909] font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909] transition-colors hover:bg-[#090909] hover:text-[#eceae3]";
-const HEADING = "font-pixel text-4xl leading-none tracking-[-0.06em]";
-const LEAD = "mt-3 text-sm leading-6 text-black/65";
+const LEAD = "text-sm leading-6 text-black/70";
 
 type Props = {
   stage: RecoveryStage;
@@ -72,9 +71,7 @@ export function PasswordRecoveryForm({ stage, sentTo, onSent }: Props) {
   if (stage === "sent") {
     return (
       <div>
-        <h2 className={HEADING}>Check your inbox</h2>
-        <p className={LEAD}>If an account exists for this email, the reset link is on its way. Look in spam if it is not there in a minute.</p>
-        <p className="mt-6 border-l-4 border-[#090909] pl-3"><span className="block font-mono text-[11px] uppercase tracking-[0.13em] text-black/60">Sent to</span><span className="mt-1 block break-all font-mono text-base">{sentTo}</span></p>
+        <p className="border-l-4 border-[#090909] pl-3"><span className="block font-mono text-[11px] uppercase tracking-[0.13em] text-black/60">Sent to</span><span className="mt-1 block break-all font-mono text-base">{sentTo}</span></p>
         <div className="mt-7 grid gap-3">
           <Link href={signInHref} className={PRIMARY}><span>Back to sign in</span><ArrowRight className="size-4" aria-hidden="true" /></Link>
           <button type="button" onClick={() => onSent(null)} className={SECONDARY}>Use a different email</button>
@@ -86,9 +83,8 @@ export function PasswordRecoveryForm({ stage, sentTo, onSent }: Props) {
   if (stage === "expired") {
     return (
       <div>
-        <h2 className={HEADING}>Link expired</h2>
-        <p className={LEAD}>This reset link was already used or is more than an hour old. Ask for a new one; it only takes your email.</p>
-        <div className="mt-7 grid gap-3">
+        <p className={LEAD}>Reset links work once and last one hour. A new one only takes your email.</p>
+        <div className="mt-6 grid gap-3">
           <Link href={`/forgot-password?redirect_url=${encodeURIComponent(returnPath)}${intent ? `&intent=${intent}` : ""}`} className={PRIMARY}><span>Send a new link</span><ArrowRight className="size-4" aria-hidden="true" /></Link>
           <Link href={signInHref} className={SECONDARY}>Back to sign in</Link>
         </div>
@@ -102,9 +98,7 @@ export function PasswordRecoveryForm({ stage, sentTo, onSent }: Props) {
 
   return (
     <div>
-      <h2 className={HEADING}>{request ? "Forgot your password?" : "Pick a new password"}</h2>
-      <p className={LEAD}>{request ? "Type the email you sign in with and we will send you a reset link." : "Use at least 8 characters. You will sign in with it next."}</p>
-      <form onSubmit={submit} className="mt-7 space-y-4">
+      <form onSubmit={submit} className="space-y-4">
         {request ? (
           <AuthInput id="recovery-email" label="Email address" type="email" value={email} onChange={setEmail} autoComplete="email" />
         ) : (

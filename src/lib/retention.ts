@@ -73,6 +73,5 @@ export function keepLabel(run: { keepUntil?: number } | null | undefined, now: n
 
 /** Pricing and billing line for a plan's kept runs. */
 export function keptRunsLine(tier: string): string {
-  const limit = keptRunLimit(tier);
-  return limit === null ? `Keep any run for ${KEEP_DAYS} days` : `Keep up to ${limit.toLocaleString("en-US")} runs for ${KEEP_DAYS} days`;
+  return `Keep up to ${keptRunLimit(tier).toLocaleString("en-US")} runs for ${KEEP_DAYS} days`;
 }

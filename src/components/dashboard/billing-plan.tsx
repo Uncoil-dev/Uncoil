@@ -102,7 +102,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
         <StatTile label="Saved spans" value={summary.totals.totalSpans.toLocaleString()} detail={`${summary.totals.failedRuns.toLocaleString()} failed runs`} />
         <StatTile
           label="Kept runs"
-          value={kept ? `${kept.kept.toLocaleString()}${kept.limit === null ? "" : ` / ${kept.limit.toLocaleString()}`}` : "-"}
+          value={kept ? `${kept.kept.toLocaleString()} / ${kept.limit.toLocaleString()}` : "-"}
           detail={kept ? `Each kept ${kept.keepDays} days past your history` : "Open a run and press Keep run"}
         />
       </div>

@@ -65,5 +65,5 @@ test("the keep button and plan lines say what is kept and until when", () => {
   assert.equal(keepLabel({ keepUntil: now - 1 }, now), "Keep run");
   assert.equal(keepLabel({ keepUntil: Date.parse("2027-03-09T12:00:00Z") }, now), "Kept to Mar 9");
   assert.equal(keptRunsLine("pro"), "Keep up to 2,000 runs for 90 days");
-  assert.equal(keptRunsLine("enterprise"), "Keep any run for 90 days");
+  assert.equal(keptRunsLine("enterprise"), "Keep up to 10,000 runs for 90 days");
 });

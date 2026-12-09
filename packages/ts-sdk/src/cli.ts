@@ -14,7 +14,7 @@ import { detectProject, formatProject } from "./init/detect";
 import { formatWrite, writeStarter } from "./init/write";
 import { loadUncoilEnv, runLogin, type LoginOptions } from "./login";
 import { runOpen } from "./open";
-import { formatFix, runFix } from "./fix";
+import { formatFix, formatVerify, runFix, runVerify } from "./fix";
 import { formatMcpInstall, runMcpInstall, type McpClient } from "./mcp-install";
 import { runReport } from "./report";
 import { runTestTrace } from "./test-trace";
@@ -38,6 +38,8 @@ export const HELP = `Usage: uncoil init [options]
        uncoil report <runId> [--include-io] [options]
        uncoil guard simulate [options]
        uncoil fix <runId> "note" [options]
+       uncoil verify <runId> [--since <2h|date|release>] [options]
+       uncoil verify --group <id> --since <2h|date|release> [options]
        uncoil guard set-cap <dollars|off> [options]
        uncoil import <file> --format gateway-json|portkey-json|usage-csv|otlp-json [options]
        uncoil --version
@@ -50,6 +52,7 @@ cost    Show what each step of one run cost and how much repeated identical call
 status  Show the project, key prefix and host in use, and whether the host accepts the key.
 test-trace  Send one small 3-step run (model call, tool call, final answer) and print its dashboard link.
 fix     Save a note on what fixed a failed run; later runs that fail the same way show it.
+verify  Did the fix work? Runs that failed the same way since the fix (or --since) against before it. Exit code 1 if it still fails, 2 on errors.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
 mcp     Add the Uncoil trace MCP server to this project's Claude Code (.mcp.json) or Cursor (.cursor/mcp.json) config. The key is referenced by name, never written.
 runs    List recent runs, or only failed ones, with cost, duration and the first error.
@@ -113,11 +116,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "cost" | "status" | "test-trace" | "runs" | "tail" | "check" | "open" | "mcp" | "report" | "import" | "guard" | "users" | "fix" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "cost" | "status" | "test-trace" | "runs" | "tail" | "check" | "open" | "mcp" | "report" | "import" | "guard" | "users" | "fix" | "verify" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "cost" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "check" || first === "open" || first === "mcp" || first === "report" || first === "import" || first === "guard" || first === "users" || first === "fix") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users" or "fix".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "cost" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "check" || first === "open" || first === "mcp" || first === "report" || first === "import" || first === "guard" || first === "users" || first === "fix" || first === "verify") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users", "fix" or "verify".` };
   return { command: "doctor", args: argv };
 }
 
@@ -200,6 +203,7 @@ export async function main(argv: string[]) {
   let from: string | undefined;
   let to: string | undefined;
   let csv = false;
+  let group: string | undefined;
   try {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -251,6 +255,9 @@ export async function main(argv: string[]) {
     else if (arg === "--csv" && command === "users") csv = true;
     else if (command === "fix" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "fix" && !arg.startsWith("-") && note === undefined) note = arg;
+    else if (command === "verify" && arg === "--since") since = value();
+    else if (command === "verify" && arg === "--group") group = value();
+    else if (command === "verify" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (arg === "--write" && command === "init") write = true;
     else if (arg === "--json") continue;
     else return fail(json, "usage", `Unknown option ${arg}.\n\n${HELP}`, 2);
@@ -333,6 +340,14 @@ export async function main(argv: string[]) {
       console.log(json ? JSON.stringify(result) : formatFix(result));
       return 0;
     } catch (error) { return fail(json, "fix_failed", (error as Error).message); }
+  }
+  if (command === "verify") {
+    if (!runId && !(group && since)) return fail(json, "usage", `Usage: uncoil verify <runId> [--since 2h] or uncoil verify --group <id> --since <2h|date|release>\n\n${HELP}`, 2);
+    try {
+      const result = await runVerify({ runId, group, since }, options);
+      console.log(json ? JSON.stringify(result) : formatVerify(result));
+      return result.status === "still_failing" ? 1 : 0;
+    } catch (error) { return fail(json, "verify_failed", (error as Error).message, 2); }
   }
   if (command === "topics") {
     try {

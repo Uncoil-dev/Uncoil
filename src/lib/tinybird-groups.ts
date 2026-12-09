@@ -36,9 +36,9 @@ function scope(projectId: string, kind: GroupKind, filters: Pick<GroupFilters, "
   ];
   if (filters.environment) where.push(`environment = '${sqlString(filters.environment)}'`);
   // Eval runs (the SDK runner marks their root step with metadata `eval`) would crowd out real conversations.
-  // Only an explicit `false` hides them, so a session opened directly still shows everything.
+  // Only root steps carry the mark, which keeps the lookup small. Only an explicit `false` hides them, so a session opened directly still shows everything.
   if (kind === "session" && filters.evals === false) {
-    where.push(`runId NOT IN (SELECT runId FROM spans WHERE projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${Math.floor(filters.fromMs / 1000)}) AND createdAt <= toDateTime(${Math.ceil(filters.toMs / 1000)}) AND JSONHas(metadata, 'eval'))`);
+    where.push(`runId NOT IN (SELECT runId FROM spans WHERE projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${Math.floor(filters.fromMs / 1000)}) AND createdAt <= toDateTime(${Math.ceil(filters.toMs / 1000)}) AND parentSpanId = '' AND JSONHas(metadata, 'eval'))`);
   }
   if (filters.query) {
     const value = sqlString(filters.query);

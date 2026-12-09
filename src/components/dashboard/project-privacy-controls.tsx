@@ -16,9 +16,15 @@ type PrivacyProject = {
   redactionEnabled?: boolean;
   redactionRules?: string[];
   retentionDays?: number;
+  experimentRetentionDays?: number | null;
+  retentionLocked?: boolean;
+  canLockRetention?: boolean;
 };
 
-/** Redaction switch, per-rule toggles and retention days for one project; saves through `projects.updateProject`. */
+/**
+ * Redaction switch, per-rule toggles, trace and experiment retention and the admin lock for one project.
+ * Saves through `projects.updateProject`; the lock saves at once through `projects.setRetentionLock`.
+ */
 export function ProjectPrivacyControls({ projectId }: { projectId: string }) {
   const project = useQuery(api.projects.getProjectForAdmin, { projectId: projectId as Id<"projects"> });
   if (project === undefined) return <p className="captured-settings-placeholder">Loading privacy settings…</p>;
@@ -28,6 +34,7 @@ export function ProjectPrivacyControls({ projectId }: { projectId: string }) {
 
 function PrivacyForm({ projectId, project }: { projectId: string; project: PrivacyProject }) {
   const updateProject = useMutation(api.projects.updateProject);
+  const setRetentionLock = useMutation(api.projects.setRetentionLock);
   const [redactionEnabled, setRedactionEnabled] = useState(project.redactionEnabled !== false);
   const [redactionRules, setRedactionRules] = useState<string[]>(
     project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES],
@@ -35,10 +42,13 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
   const [retentionDays, setRetentionDays] = useState(
     String(effectiveRetentionDays(project.planTier, project.retentionDays) ?? 365),
   );
+  const [experimentDays, setExperimentDays] = useState(project.experimentRetentionDays ? String(project.experimentRetentionDays) : "");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const planDays = planRetentionDays(project.planTier);
+  // Locked windows are read-only for anyone who is not an organization admin, and are left out of their saves.
+  const readOnly = project.retentionLocked === true && !project.canLockRetention;
 
   function edit<T>(setter: (value: T) => void) {
     return (value: T) => {
@@ -50,9 +60,21 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
   const changeEnabled = edit(setRedactionEnabled);
   const changeRules = edit(setRedactionRules);
   const changeRetention = edit(setRetentionDays);
+  const changeExperiments = edit(setExperimentDays);
+
+  async function toggleLock(next: boolean) {
+    setNotice(null);
+    setError(null);
+    try {
+      await setRetentionLock({ projectId: projectId as Id<"projects">, locked: next });
+      setNotice(next ? "Retention locked" : "Retention unlocked");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to change the lock");
+    }
+  }
 
   async function save() {
-    const parsed = validatePrivacySettings({ redactionEnabled, redactionRules, retentionDays, planTier: project.planTier });
+    const parsed = validatePrivacySettings({ redactionEnabled, redactionRules, retentionDays, experimentRetentionDays: experimentDays, planTier: project.planTier });
     setNotice(null);
     if (!parsed.ok) {
       setError(parsed.error);
@@ -61,7 +83,8 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
     setSaving(true);
     setError(null);
     try {
-      await updateProject({ projectId: projectId as Id<"projects">, ...parsed.value });
+      const { retentionDays: traceDays, experimentRetentionDays, ...rest } = parsed.value;
+      await updateProject({ projectId: projectId as Id<"projects">, ...rest, ...(readOnly ? {} : { retentionDays: traceDays, experimentRetentionDays }) });
       setNotice("Privacy settings saved");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update project");
@@ -85,20 +108,64 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
         </div>
       </div>
       <RedactionRuleTable enabled={redactionEnabled} rules={redactionRules} onChange={changeRules} />
-      <div className="uncoil-settings-panel grid max-w-xs gap-1.5 border border-[#262C35] bg-[#0B0D10] p-4 text-[12px] text-[#E6E9EE]">
-        <label htmlFor="retention-days" className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]">Keep traces for (days)</label>
-        <span id="retention-help" className="text-[13px] text-[#8B93A1]">
-          {planDays === null
-            ? "Your plan sets no limit; older data is removed after this many days."
-            : `Your plan keeps data for ${planDays} days at most. Older data is removed every day.`}
-        </span>
-        <input id="retention-days" type="number" min={1} max={planDays ?? 3650} value={retentionDays} onChange={(event) => changeRetention(event.target.value)} aria-describedby="retention-help" className={field} />
-      </div>
+      <RetentionPanel
+        planDays={planDays}
+        traceDays={retentionDays}
+        experimentDays={experimentDays}
+        locked={project.retentionLocked === true}
+        canLock={project.canLockRetention === true}
+        onTraceDays={changeRetention}
+        onExperimentDays={changeExperiments}
+        onLock={(next) => void toggleLock(next)}
+      />
       <div className="captured-settings-actions">
         <button type="button" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save changes"}</button>
       </div>
       {notice ? <p role="status">{notice}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
+    </div>
+  );
+}
+
+const label = "font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]";
+
+/** Two retention windows side by side and the admin lock. Inputs turn read-only when locked for this person. */
+export function RetentionPanel(props: {
+  planDays: number | null;
+  traceDays: string;
+  experimentDays: string;
+  locked: boolean;
+  canLock: boolean;
+  onTraceDays: (value: string) => void;
+  onExperimentDays: (value: string) => void;
+  onLock: (next: boolean) => void;
+}) {
+  const { planDays, locked, canLock } = props;
+  const readOnly = locked && !canLock;
+  return (
+    <div className="uncoil-settings-panel grid gap-4 border border-[#262C35] bg-[#0B0D10] p-4 text-[12px] text-[#E6E9EE]">
+      <p id="retention-help" className="text-[13px] text-[#8B93A1]">
+        {planDays === null
+          ? "Your plan sets no limit. Anything older than these windows is deleted every day and cannot be brought back."
+          : `Your plan keeps data for ${planDays} days at most. Anything older is deleted every day and cannot be brought back.`}
+      </p>
+      <div className="grid max-w-md gap-4 sm:grid-cols-2">
+        <label className="grid gap-1.5">
+          <span className={label}>Keep traces for (days)</span>
+          <input id="retention-days" type="number" min={1} max={planDays ?? 3650} value={props.traceDays} disabled={readOnly} onChange={(event) => props.onTraceDays(event.target.value)} aria-describedby="retention-help" className={`${field} disabled:opacity-50`} />
+        </label>
+        <label className="grid gap-1.5">
+          <span className={label}>Keep experiments for (days)</span>
+          <input id="experiment-retention-days" type="number" min={1} max={planDays ?? 3650} placeholder="Keep all" value={props.experimentDays} disabled={readOnly} onChange={(event) => props.onExperimentDays(event.target.value)} aria-describedby="retention-help" className={`${field} disabled:opacity-50`} />
+        </label>
+      </div>
+      <p className="text-[13px] text-[#8B93A1]">Leave experiments empty to keep them all. Runs you keep stay for their own 90 days.</p>
+      <div className="flex items-center gap-3 border-t border-[#1F242C] pt-4">
+        <PrivacySwitch on={locked} disabled={!canLock} label="Lock retention" onChange={props.onLock} />
+        <span className="text-[13px]">
+          {readOnly ? "Locked by an organization admin. Only they can change these windows." : "Lock retention so only organization admins can change it."}
+        </span>
+      </div>
     </div>
   );
 }

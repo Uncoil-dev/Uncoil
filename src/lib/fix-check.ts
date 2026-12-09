@@ -176,8 +176,9 @@ export async function cameBackGroups(projectId: string, resolvedAt: Record<strin
       substring(argMax(errorMessage, createdAt), 1, 200) AS sample, argMax(runId, createdAt) AS runId, max(createdAt) AS lastSeen
     FROM spans
     WHERE projectId = '${sqlString(projectId)}' AND ${IS_ERROR} AND createdAt > toDateTime(${seconds(from)})
+      AND ${ERROR_GROUP_ID} IN (${Object.keys(watched).map((id) => `'${id}'`).join(",")})
     GROUP BY id, tool, errorType
-    HAVING id IN (${Object.keys(watched).map((id) => `'${id}'`).join(",")}) AND ${condition}`);
+    HAVING ${condition}`);
   return rows.map((row) => ({
     id: row.id, runId: row.runId, seenAt: Date.parse(iso(row.lastSeen)),
     error: [row.tool, row.errorType, row.sample].filter(Boolean).join(" · "),

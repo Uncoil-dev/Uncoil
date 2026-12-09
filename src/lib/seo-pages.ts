@@ -239,7 +239,7 @@ export const comparisons: readonly Comparison[] = [
       ["Starting point", "Evaluation and experiments", "Production traces, then evaluation"],
       ["Tracing", "Logging and tracing through SDKs and OpenTelemetry", uncoilRows.tracing],
       ["Cost tracking", "Token cost per trace and experiment", uncoilRows.cost],
-      ["Alerts", "Log and threshold alerts to Slack, webhook or PagerDuty; the free plan needs a card on file", "Alerts by email, Slack or webhook on Pro and Team"],
+      ["Alerts", "Log and threshold alerts to Slack, webhook or PagerDuty; the free plan needs a card on file", "Alerts by email or Slack on paid plans"],
       ["Hosting", "Braintrust's cloud; data plane in your own cloud on Enterprise", "Managed cloud; EU region available; self-hostable"],
     ],
     plans: [
@@ -251,6 +251,12 @@ export const comparisons: readonly Comparison[] = [
     faq: [
       { q: "Can I build evaluation datasets from production traces in Uncoil?", a: "Yes. Traces can be turned into dataset cases so a real failure becomes a repeatable test. See the evaluation docs." },
       { q: "Does Braintrust have a hard spending limit?", a: "Braintrust's docs say its spend alerts do not interrupt or limit usage. Uncoil plans have a fixed monthly price: Free stops at its limit, and Pro and Team stop a small buffer past theirs, so the bill never grows." },
+    ],
+    switching: [
+      "Create an Uncoil project and copy its API key.",
+      "Add the Uncoil SDK, or point an OpenTelemetry exporter at Uncoil's OTLP endpoint.",
+      "Run both for a week on the same traffic and check that runs, tool calls and cost look right.",
+      "Export what you need from Braintrust before you turn it off, since history does not move across.",
     ],
     asOf: "9 December 2026",
     sources: [
@@ -297,7 +303,7 @@ export const comparisons: readonly Comparison[] = [
       ["Hosting", "Hosted dashboard, or self-host their app", "Managed cloud; EU region available"],
       ["Debugging", "Trace waterfall and step-by-step execution graphs", "Run view with model calls and tool calls nested in order"],
       ["Cost tracking", "Spend with LLM providers", uncoilRows.cost],
-      ["Alerts", "None in their open-source app", "Alerts by email, Slack or webhook on Pro and Team"],
+      ["Alerts", "None in their open-source app", "Alerts by email or Slack on paid plans"],
       ["Evaluation", "None in their open-source app", uncoilRows.eval],
     ],
     faq: [
@@ -305,6 +311,12 @@ export const comparisons: readonly Comparison[] = [
       { q: "Is AgentOps open source?", a: "Partly. The SDK is MIT licensed. The app is under the Elastic License 2.0, which lets you run it yourself but not offer it to others as a hosted service." },
       { q: "Does Uncoil work with the same agent frameworks?", a: "Uncoil has setup guides for LangChain, LangGraph, CrewAI, AutoGen, the OpenAI Agents SDK, Pydantic AI and more. It also takes OpenTelemetry spans from any other framework." },
       { q: "Can I try Uncoil for free?", a: "Yes. The Free plan needs no card. See the pricing page for the current limits." },
+    ],
+    switching: [
+      "Create an Uncoil project and copy its API key.",
+      "Replace the AgentOps SDK with the Uncoil Python or TypeScript SDK, using the setup guide for your framework.",
+      "Run both for a week on the same traffic and check that runs, tool calls and cost look right.",
+      "Export what you need from AgentOps before you turn it off, since history does not move across.",
     ],
     asOf: "9 December 2026",
     sources: [

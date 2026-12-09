@@ -142,11 +142,11 @@ test("compare rows describe Uncoil alerts with the channels on the pricing page"
   const paid = plans.find((p) => p.id === "pro")?.features.find((f) => /alerts/i.test(f)) ?? "";
   expect(paid).toMatch(/email/i);
   expect(paid).toMatch(/slack/i);
-  for (const c of comparisons) {
-    for (const [label, , ours] of c.rows) {
-      if (!/^alerts?$/i.test(label)) continue;
-      expect(ours, c.slug).toMatch(/email/i);
-      expect(ours, c.slug).toMatch(/slack/i);
-    }
+  const rows = comparisons.flatMap((c) => c.rows.filter(([label]) => /^alerts?$/i.test(label)).map(([, , ours]) => [c.slug, ours] as const));
+  expect(rows.length).toBeGreaterThan(0);
+  for (const [slug, ours] of rows) {
+    expect(ours, slug).toMatch(/email/i);
+    expect(ours, slug).toMatch(/slack/i);
+    if (!/webhook/i.test(paid)) expect(ours, slug).not.toMatch(/webhook/i);
   }
 });

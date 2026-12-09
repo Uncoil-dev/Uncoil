@@ -6,7 +6,8 @@ import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
 
-import { resolveCostUsd } from "convex/modelPricing";
+import { resolveCost } from "convex/modelPricing";
+import { LIST_PRICES } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
@@ -523,6 +524,8 @@ async function handlePost(request: NextRequest) {
         const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         const modelId = attrs.modelId ?? defaultServiceName;
+        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES);
+        const metadata = cost.source === "list" ? { ...attrs.metadata, costSource: "list" } : attrs.metadata;
 
         const payload = {
           spanId: otelSpan.spanId,
@@ -536,10 +539,10 @@ async function handlePost(request: NextRequest) {
           latencyMs: nanoToMs(otelSpan.endTimeUnixNano) && nanoToMs(otelSpan.startTimeUnixNano)
             ? Math.max(0, nanoToMs(otelSpan.endTimeUnixNano) - nanoToMs(otelSpan.startTimeUnixNano))
             : 0,
-          costUsd: resolveCostUsd(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices),
+          costUsd: cost.costUsd,
           modelId,
           toolName: attrs.toolName ?? "",
-          metadata: redactionEnabled ? redactRecord(attrs.metadata, redactionRules) : attrs.metadata,
+          metadata: redactionEnabled ? redactRecord(metadata, redactionRules) : metadata,
           parentSpanId: otelSpan.parentSpanId ?? "",
           sessionId: attrs.sessionId ?? getAttr(resourceSpans.resource?.attributes, "session.id") ?? "",
           endUserId: attrs.endUserId ?? getAttr(resourceSpans.resource?.attributes, "enduser.id") ?? "",

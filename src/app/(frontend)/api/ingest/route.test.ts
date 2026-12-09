@@ -34,6 +34,7 @@ vi.mock("@/lib/ingest-cache", () => ({
 }));
 vi.mock("@/lib/span-pipeline", () => ({ persistSpan: vi.fn() }));
 
+import { persistSpan } from "@/lib/span-pipeline";
 import { POST } from "./route";
 
 const KEY = "uncoil_sk_live_test";
@@ -131,6 +132,18 @@ describe("POST /api/ingest rejections", () => {
     expect(Number(res.headers.get("X-RateLimit-Limit"))).toBeGreaterThan(57);
     expect(res.headers.get("X-RateLimit-Remaining")).toBe("57");
     expect(res.headers.get("X-RateLimit-Reset")).toBe("33");
+  });
+
+  it("prices a step with tokens and no cost from public list prices, marks it, and keeps a known zero", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const step = { ...span, modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500 };
+    await call(JSON.stringify(step));
+    await call(JSON.stringify({ ...step, spanId: "s2", costUsd: 0, metadata: { costKnown: true } }));
+    const [listed, local] = vi.mocked(persistSpan).mock.calls.map(([event]) => event);
+    expect(listed.costUsd).toBeCloseTo(0.0105);
+    expect(listed.metadata).toMatchObject({ costSource: "list" });
+    expect(local.costUsd).toBe(0);
+    expect(local.metadata).not.toHaveProperty("costSource");
   });
 
   it("rejects with 401 when the last-used write reports the key is revoked", async () => {

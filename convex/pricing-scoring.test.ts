@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, parsePriceInput, resolveCostUsd, type ModelPrice } from "./modelPricing.ts";
+import { SUGGESTED_PRICES, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, type ModelPrice } from "./modelPricing.ts";
+import { LIST_PRICES } from "../src/lib/list-prices.ts";
 import { DEFAULT_JUDGE_MODEL, MAX_DAILY_LIMIT, checkTrigger, estimatedGradeCost, judgeCost, judgeModel, startOfUtcDay, stepMatches, type RuleTrigger } from "./autoScoring.ts";
 
 const price = (pattern: string, inputPerM = 1, outputPerM = 2): ModelPrice => ({ pattern, inputPerM, outputPerM });
@@ -81,6 +82,28 @@ test("costFromTokens converts per-million prices and clamps bad token counts", (
   assert.equal(costFromTokens(p, 0, 0), 0);
   assert.equal(costFromTokens(p, -5, Number.NaN), 0);
   assert.equal(costFromTokens(p, Number.POSITIVE_INFINITY, 500_000), 5);
+});
+
+test("findListPrice takes date and version tags but never prices a newer model as an older one", () => {
+  const list = [price("gpt-5"), price("gpt-4o"), price("gpt-4o-mini"), price("claude-3-5-sonnet")];
+  assert.equal(findListPrice("gpt-4o-2024-08-06", list)?.pattern, "gpt-4o");
+  assert.equal(findListPrice("gpt-4o-mini-2024-07-18", list)?.pattern, "gpt-4o-mini");
+  assert.equal(findListPrice("openai/gpt-4o", list)?.pattern, "gpt-4o");
+  assert.equal(findListPrice("us.anthropic.claude-3-5-sonnet-20241022-v2:0", list)?.pattern, "claude-3-5-sonnet");
+  assert.equal(findListPrice("gpt-5.6-luna", list), null);
+  assert.equal(findListPrice("gemini-3.1-pro-preview", [price("gemini-3.1-pro"), price("gemini-3.1-pro-preview")])?.pattern, "gemini-3.1-pro-preview");
+  assert.equal(findListPrice("gpt-5-turbo", list), null);
+  assert.equal(findListPrice("llama-3.3-70b", LIST_PRICES), null);
+});
+
+test("resolveCost orders reported, known zero, project prices, list prices, and says which was used", () => {
+  const list = [price("gpt-4o", 2.5, 10)];
+  assert.deepEqual(resolveCost(0.5, "gpt-4o", 1000, 1000, undefined, list), { costUsd: 0.5, source: "reported" });
+  assert.deepEqual(resolveCost(0, "gpt-4o", 1000, 1000, undefined, list, true), { costUsd: 0, source: "reported" });
+  assert.deepEqual(resolveCost(undefined, "gpt-4o", 1000, 0, [price("gpt-4o", 1, 1)], list), { costUsd: 0.001, source: "project" });
+  assert.deepEqual(resolveCost(undefined, "gpt-4o", 1000, 0, undefined, list), { costUsd: 0.0025, source: "list" });
+  assert.deepEqual(resolveCost(undefined, "mystery", 1000, 0, undefined, list), { costUsd: 0, source: "none" });
+  assert.deepEqual(resolveCost(undefined, "gpt-4o", 0, 0, undefined, list), { costUsd: 0, source: "none" });
 });
 
 test("resolveCostUsd prefers a reported cost", () => {

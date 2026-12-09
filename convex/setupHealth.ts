@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, query } from "./_generated/server";
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
 
@@ -121,5 +121,20 @@ export const openForProject = internalQuery({
   handler: async (ctx, { projectId }) => {
     const rows = await ctx.db.query("setupNotices").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(50);
     return rows.filter((row) => row.resolvedAt === undefined);
+  },
+});
+
+/** What the dashboard shows: the project's open notices, for members of the project only. */
+export const listOpen = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+    const project = await ctx.db.get(projectId);
+    const org = (identity as { orgId?: unknown; org_id?: unknown }).orgId ?? (identity as { org_id?: unknown }).org_id;
+    const allowed = project && (project.clerkUserId === identity.subject || project.ownerId === identity.subject || (typeof org === "string" && project.clerkOrgId === org));
+    if (!allowed) return [];
+    const rows = await ctx.db.query("setupNotices").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(50);
+    return rows.filter((row) => row.resolvedAt === undefined).map(({ _id, kind, message, createdAt }) => ({ _id, kind, message, createdAt }));
   },
 });

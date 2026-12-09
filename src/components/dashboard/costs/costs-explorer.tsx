@@ -4,6 +4,8 @@ import { PageTitle } from "@/components/dashboard/page-title";
 import { FirstTraceEmpty } from "../first-trace-empty";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
+import { EnvironmentSwitch } from "../environment-switch";
+import { withRememberedEnvironment } from "@/lib/dashboard-environment";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
 import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
 import { StartedAt } from "./started-at";
@@ -51,7 +53,7 @@ function bucketLabel(start: number, bucketMs: number) {
 }
 
 export function CostsExplorer({ projectId, initialQuery }: { projectId: string; initialQuery: Query }) {
-  const [query, setQuery] = useState<Query>(initialQuery);
+  const [query, setQuery] = useState<Query>(() => (typeof window === "undefined" ? initialQuery : withRememberedEnvironment(projectId, initialQuery)));
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Bumped by Try again so a fixed window, whose request key does not move with the clock, still refetches.
@@ -182,6 +184,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
         <PageTitle>Costs</PageTitle>
         <p className="hidden text-xs text-[#6B7380] md:block">What your agents spent, from recorded model calls.</p>
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <EnvironmentSwitch projectId={projectId} value={decodeValues(query.environment).join(", ")} onChange={(environment) => update({ environment: environment ? encodeValues([environment]) : "" })} />
           <TimeRangePicker range={query.range ?? DEFAULT_RANGE} from={query.from ? Number(query.from) : undefined} to={query.to ? Number(query.to) : undefined} now={now}
             onPreset={(id) => { setNow(Date.now()); update({ range: id, from: "", to: "" }); }}
             onCustom={(from, to) => { const current = Date.now(); setNow(current); update({ from: String(from), to: String(Math.min(to, current)) }); }}

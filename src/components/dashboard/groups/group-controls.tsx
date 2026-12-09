@@ -1,6 +1,7 @@
 "use client";
 
 import { GROUP_SORTS } from "@/lib/group-filters";
+import { writeEnvironment } from "@/lib/dashboard-environment";
 import { compactNumber } from "../tracing/format";
 import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { KIND_TEXT } from "./kind-text";
@@ -39,7 +40,7 @@ export function GroupControls({ view, search = true }: { view: GroupView; search
         onReset={() => { setNow(Date.now()); update({ from: "", to: "", range: "30d" }); }}
       />
       <label className="sr-only" htmlFor={`${kind}-env`}>Environment</label>
-      <select id={`${kind}-env`} className={chip} value={query.environment ?? ""} onChange={(event) => update({ environment: event.target.value })}>
+      <select id={`${kind}-env`} className={chip} value={query.environment ?? ""} onChange={(event) => update({ environment: writeEnvironment(view.projectId, event.target.value) })}>
         <option value="">All environments</option>
         {query.environment && !data?.environments.some((item) => item.value === query.environment) ? <option value={query.environment}>{query.environment}</option> : null}
         {(data?.environments ?? []).map((item) => <option key={item.value} value={item.value}>{item.value} ({compactNumber(item.groups)})</option>)}

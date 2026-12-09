@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { GROUP_SORTS, type GroupKind } from "@/lib/group-filters";
+import { withRememberedEnvironment } from "@/lib/dashboard-environment";
 import { RANGES } from "../tracing/time-range-picker";
 import { downloadFile, toCsv } from "../tracing/format";
 import { readJson } from "@/lib/safe-json";
@@ -25,7 +26,7 @@ export { KIND_TEXT };
 
 export function GroupExplorer({ projectId, kind, initialQuery, basePath }: { projectId: string; kind: GroupKind; initialQuery: Query; basePath?: string }) {
   const text = KIND_TEXT[kind];
-  const [query, setQuery] = useState<Query>(() => ({ range: "30d", ...(kind === "user" ? { sort: "totalCostUsd", dir: "desc" } : {}), ...(typeof window === "undefined" ? initialQuery : currentUrlQuery()) }));
+  const [query, setQuery] = useState<Query>(() => ({ range: "30d", ...(kind === "user" ? { sort: "totalCostUsd", dir: "desc" } : {}), ...(typeof window === "undefined" ? initialQuery : withRememberedEnvironment(projectId, currentUrlQuery())) }));
   const [data, setData] = useState<ListResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settledKey, setSettledKey] = useState<string | null>(null);

@@ -68,6 +68,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - New comparison pages: Uncoil vs Opik, AgentOps and Pydantic Logfire.
 - Landing page: a clickable sample weekly agent report (cost, errors, slow steps) that links into the public demo project, no sign-up needed.
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
+- AI checks can now run on your own AI account. In project settings under LLM Connections, Sign in with OpenRouter connects your own OpenRouter account (Claude, GPT, Gemini, Grok and more on your own credit) in one step, and xAI Grok and OpenCode join the providers you can paste a key for.
 
 ### Fixes
 - Spend counters behind cost caps are deleted once nobody has written to them for 30 days, so they no longer pile up. Today's and in-progress caps are unaffected.

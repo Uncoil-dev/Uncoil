@@ -492,4 +492,5 @@ test("a run saved by a retry reads as recovered, and the error rate hint keeps i
   assert.equal(runRecovered({}), false);
   assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 recovered");
   assert.equal(errorRateHint({ errors: 0 }), "0 failed");
+  assert.match(traceRowLabel({ traceName: "checkout agent", runId: "run_1", errorCount: 2, recovered: 1, startedAt: new Date(0).toISOString() }), /^checkout agent, recovered, /);
 });

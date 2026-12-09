@@ -75,7 +75,7 @@ describe("pricing copy follows pricing-plans", () => {
 
 describe("pricing page title", () => {
   it("quotes the Free plan span allowance", () => {
-    expect(pricingPageTitle()).toBe("Pricing: 10,000 free spans a month");
+    expect(pricingPageTitle()).toBe("Pricing: 50,000 free spans a month");
     expect(pricingPageTitle()).toContain(plans[0].spanLimit.toLocaleString("en-US"));
   });
 });

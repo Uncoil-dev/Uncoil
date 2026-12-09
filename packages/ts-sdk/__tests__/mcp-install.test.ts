@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { mcpServerEntry, mergeMcpConfig, runMcpInstall } from "../src/mcp-install";
+import { formatMcpInstall, mcpServerEntry, mergeMcpConfig, runMcpInstall } from "../src/mcp-install";
 import { parseCommand } from "../src/cli";
 
 describe("mcpServerEntry", () => {
@@ -61,6 +61,17 @@ describe("runMcpInstall", () => {
     writeFileSync(join(b, ".cursor", "mcp.json"), "{ broken");
     expect(runMcpInstall({ cwd: b, client: "cursor" })).toMatchObject({ ok: false });
     expect(readFileSync(join(b, ".cursor", "mcp.json"), "utf8")).toBe("{ broken");
+  });
+
+  it("uses the region saved by login and warns when the key is only in .env.local", () => {
+    const a = dir();
+    writeFileSync(join(a, ".env.local"), "UNCOIL_API_KEY=uncoil_sk_live_x\nUNCOIL_REGION=us\n");
+    const result = runMcpInstall({ cwd: a, env: {} });
+    expect(result).toMatchObject({ ok: true, key: "env-file" });
+    expect(JSON.parse(readFileSync(join(a, ".mcp.json"), "utf8")).mcpServers.uncoil.url).toBe("https://us.cloud.uncoil.dev/api/mcp");
+    expect(formatMcpInstall(result as Extract<typeof result, { ok: true }>)).toContain("does not read .env.local");
+    expect(runMcpInstall({ cwd: a, env: { UNCOIL_API_KEY: "uncoil_sk_live_x" } })).toMatchObject({ key: "environment" });
+    expect(runMcpInstall({ cwd: dir(), env: {} })).toMatchObject({ key: "missing" });
   });
 
   it("parses as a command", () => {

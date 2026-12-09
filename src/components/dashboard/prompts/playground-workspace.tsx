@@ -10,6 +10,7 @@ import { compilePrompt, estimateTokens, extractVariables, MAX_PLAYGROUND_MODELS,
 import { readJson } from "@/lib/safe-json";
 import { DEMO_PROMPTS, demoResults } from "@/lib/demo/playground-demo-data";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
+import { takeReplay } from "@/components/dashboard/tracing/replay";
 import type { PlaygroundResult } from "@/app/(frontend)/api/playground/route";
 
 type Providers = { openai: boolean; anthropic: boolean };
@@ -23,7 +24,7 @@ const providerOf = (model: string) => (/^claude/i.test(model) ? "anthropic" : "o
 type SavedPrompt = { _id: string; name: string; versions: Array<{ _id: string; version?: number; content: string; model?: string; labels: string[] }> };
 
 /** `demo` runs the same screen on sample prompts and canned answers: nothing is saved, sent or billed. */
-export function PlaygroundWorkspace({ projectId, initialPrompt, initialVersion, demo = false }: { projectId: string; initialPrompt?: string; initialVersion?: number; demo?: boolean }) {
+export function PlaygroundWorkspace({ projectId, initialPrompt, initialVersion, replay = false, demo = false }: { projectId: string; initialPrompt?: string; initialVersion?: number; replay?: boolean; demo?: boolean }) {
   const livePrompts = useQuery(api.prompts.list, demo ? "skip" : { projectId: projectId as Id<"projects"> });
   const prompts: SavedPrompt[] | undefined = demo ? DEMO_PROMPTS : livePrompts;
   const [source, setSource] = useState<string>("");
@@ -73,6 +74,17 @@ export function PlaygroundWorkspace({ projectId, initialPrompt, initialVersion, 
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (prompt && version) { setSource(`${prompt.name} v${version.version}`); setText(version.content); if (version.model) setModels([version.model]); }
   }, [prompts, initialPrompt, initialVersion]);
+
+  // ?replay=1 opens the model call the trace view handed over, with its messages and model.
+  const replayed = useRef(false);
+  useEffect(() => {
+    if (replayed.current || !replay || demo) return;
+    replayed.current = true;
+    const handed = takeReplay();
+    if (!handed) return;
+    // Applied after the effect returns: the page renders first, then the handed-over step fills it.
+    queueMicrotask(() => { setSource(handed.step ? `Replay: ${handed.step}` : "Replayed step"); setText(handed.text); if (handed.model) setModels([handed.model]); });
+  }, [replay, demo]);
 
   function pick(value: string) {
     const [promptId, versionId] = value.split("|");

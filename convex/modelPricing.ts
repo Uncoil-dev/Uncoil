@@ -46,7 +46,7 @@ export function checkPrices(prices: ModelPrice[]): string | null {
     const key = pattern.toLowerCase();
     if (seen.has(key)) return `"${pattern}" is in the list twice.`;
     seen.add(key);
-    for (const value of [price.inputPerM, price.outputPerM]) {
+    for (const value of [price.inputPerM, price.outputPerM, price.cacheReadPerM ?? 0, price.cacheWritePerM ?? 0]) {
       if (!Number.isFinite(value) || value < 0 || value > MAX_PRICE_PER_M) return `Prices must be between 0 and ${MAX_PRICE_PER_M.toLocaleString("en-US")} dollars per million tokens.`;
     }
     if ((price.note?.length ?? 0) > 200) return "A note can be at most 200 characters.";

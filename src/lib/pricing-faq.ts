@@ -55,10 +55,46 @@ export const compareFaq: Entry = [
   "Uncoil is a flat price per project with no charge per seat or per unit, and it stops instead of billing you for overage. Our side-by-side pages go through features and prices: /compare/langfuse and /compare/langsmith.",
 ];
 
+/** Where usage shows up: the project's Billing page reads this month's spans. */
+export const usageFaq: Entry = [
+  "Where can I see how many spans I have used?",
+  "Open Billing in your project's dashboard. It shows the spans used this month against your plan's limit.",
+];
+
+/** The usage emails sent to Free projects (convex/usageNotices.ts). */
+export const warnFaq: Entry = [
+  "Will you tell me before I reach my limit?",
+  "On Free, the project owner gets an email at 80% of the month's spans and another if new data pauses, each once a month. Every plan shows the running count on its Billing page.",
+];
+
+/** Counts are monthly; nothing carries over. */
+export const rolloverFaq: Entry = [
+  "Do unused spans carry over to next month?",
+  "No. Counts start again at zero at the start of each UTC month.",
+];
+
+/** When the card is charged, from the 7-day trial in the checkout. */
+export const chargedFaq: Entry = [
+  "When am I charged?",
+  "Paid plans start with 7 days free. Your card is charged when the trial ends, then every month or year from that day, depending on the billing you picked. Cancel during the trial and you pay nothing.",
+];
+
+/** Self-hosting is free under the MIT licence; you run the services yourself. */
+export const selfHostFaq: Entry = [
+  "Can I self-host Uncoil for free?",
+  "Yes. The code is open under the MIT licence. You run its four services yourself (Convex, ClickHouse, Inngest and Redis) and pay for those, not for Uncoil. The steps are in /docs/self-hosting.",
+];
+
+/** Security, pointing to the page that lists each service. */
+export const securityFaq: Entry = [
+  "How do you keep my data safe?",
+  "Emails, phone numbers, card numbers and API keys are scrubbed out before traces are stored, project keys are kept only as hashes, and you can turn off message capture in the SDK. Every service that touches your data is listed on /security.",
+];
+
 /** Questions the pricing page answers in its own sections (spans, setup, leaving), so its FAQ leaves them out. */
 const ANSWERED_ON_PAGE = new Set(["What is a span?", "What can I send traces from?", "Can I change or cancel later?", "How many spans will I use?", "How many people can join a project?"]);
 
 /** The questions the pricing page's FAQ shows, the same list its structured data describes. */
 export function pricingPageFaqEntries(copy: FaqCopy, founding: boolean) {
-  return [...pricingFaqEntries(copy, founding).filter(([q]) => !ANSWERED_ON_PAGE.has(q)), countsFaq, billFaq, compareFaq, dataFaq];
+  return [...pricingFaqEntries(copy, founding).filter(([q]) => !ANSWERED_ON_PAGE.has(q)), countsFaq, usageFaq, warnFaq, rolloverFaq, chargedFaq, billFaq, compareFaq, selfHostFaq, dataFaq, securityFaq];
 }

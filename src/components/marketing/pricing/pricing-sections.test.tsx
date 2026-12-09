@@ -71,7 +71,10 @@ describe("pricing page server sections", () => {
     const html = renderToStaticMarkup(createElement(PricingQuestions, { t, founding: false }));
     expect(html).toContain("Where is my data kept?");
     expect(html).toContain("runs in the US");
-    for (const q of ["What counts toward my monthly spans?", "How do I keep my bill down?", "How does Uncoil compare to Langfuse or LangSmith?"]) expect(asked).toContain(q);
+    expect(html).toContain('href="/docs/self-hosting"');
+    expect(html).toContain('href="/compare/langfuse"');
+    expect(html).toContain("<details");
+    for (const q of ["Where can I see how many spans I have used?", "Will you tell me before I reach my limit?", "When am I charged?", "Can I self-host Uncoil for free?", "What counts toward my monthly spans?", "How do I keep my bill down?", "How does Uncoil compare to Langfuse or LangSmith?"]) expect(asked).toContain(q);
   });
 
   it("keeps the demo's sign-up buttons for visitors on the demo itself", () => {

@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Plus } from "lucide-react";
 import { robotInFront } from "@/components/marketing/home/hero-art";
 import { CREAM } from "@/components/marketing/home/pixels";
 import { useCalm } from "@/components/marketing/home/use-calm";
 import { useGridCanvas } from "@/components/marketing/home/use-grid";
 import { getCopy } from "@/lib/i18n";
+import { Faq } from "@/components/marketing/home/faq";
 import { pricingPageFaqEntries } from "@/lib/pricing-faq";
 import { BODY, H2, LABEL } from "@/components/marketing/home/ui";
 
@@ -112,46 +112,10 @@ export function AskTheRobot({ items, heading = "Ask before you pay." }: { items:
   );
 }
 
-/** One question: a button that opens its answer. The answer stays in the page while closed. */
-function Item({ q, a, open, onOpen, n }: { q: string; a: string; open: boolean; onOpen: () => void; n: number }) {
-  const id = `pq-${n}`;
-  return (
-    <li className="border-b-2 border-[#090909]">
-      <h3>
-        <button type="button" aria-expanded={open} aria-controls={id} onClick={onOpen} className={`flex min-h-16 w-full items-center justify-between gap-6 py-4 text-left text-[17px] font-medium leading-6 ${ring}`}>
-          {q}
-          <span className={`grid size-9 shrink-0 place-items-center border-2 border-[#090909] transition-colors ${open ? "bg-[#090909] text-[#eceae3]" : ""}`} aria-hidden="true">
-            <Plus className={`size-4 transition-transform duration-300 motion-reduce:transition-none ${open ? "rotate-45" : ""}`} />
-          </span>
-        </button>
-      </h3>
-      <div id={id} hidden={!open} className="max-w-[62ch] pb-6 text-[16px] leading-7 text-black/75">{a}</div>
-    </li>
-  );
-}
-
 /**
- * The pricing page's FAQ: the heading stays put on the left while the questions open on the right,
- * one at a time. The first a buyer asks lead the list.
+ * The pricing page's FAQ, drawn with the landing page's question list: two columns that open in
+ * place. The first a buyer asks lead the list.
  */
 export function PricingQuestions({ t, founding }: { t: PricingCopy; founding: boolean }) {
-  const items = ordered(remainingQuestions(t, founding));
-  const [at, setAt] = useState<number | null>(0);
-  return (
-    <section aria-labelledby="faq-title" className="py-16 text-[#090909] md:py-20">
-      <div className="mx-auto grid w-full max-w-[1280px] gap-10 px-5 md:px-10 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)] lg:gap-16">
-        <div className="lg:sticky lg:top-24 lg:self-start">
-          <h2 id="faq-title" className={H2}>Ask before you pay.</h2>
-          <p className="mt-6 max-w-sm text-[16px] leading-7 text-black/70">
-            Something missing? Write to <a href="mailto:hello@uncoil.dev" className="underline underline-offset-4 hover:bg-[#f4d44d]">hello@uncoil.dev</a> and the person who built it answers.
-          </p>
-        </div>
-        <ul className="border-t-2 border-[#090909]">
-          {items.map(([q, a], i) => (
-            <Item key={q} q={q} a={a} n={i} open={at === i} onOpen={() => setAt(at === i ? null : i)} />
-          ))}
-        </ul>
-      </div>
-    </section>
-  );
+  return <Faq items={ordered(remainingQuestions(t, founding))} title="Ask before you pay." titleId="faq-title" n="" more={{ href: "mailto:hello@uncoil.dev", label: "Ask the builder" }} />;
 }

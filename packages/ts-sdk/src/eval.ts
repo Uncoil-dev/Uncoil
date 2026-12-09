@@ -38,18 +38,26 @@ export const exactMatch: Scorer = ({ output, expected }) =>
 export const includes: Scorer = ({ output, expected }) => expected != null && String(output ?? "").toLowerCase().includes(String(expected).toLowerCase());
 
 function baselinePasses(path: string): Set<string> {
-  if (!existsSync(path)) return new Set();
+  if (!existsSync(path)) {
+    console.warn(`Uncoil Warning: baseline file ${path} was not found, so no regressions are checked.`);
+    return new Set();
+  }
   const body = JSON.parse(readFileSync(path, "utf8")) as { cases?: { name: string; passed: boolean }[] };
   return new Set((body.cases ?? []).filter((c) => c.passed).map((c) => c.name));
 }
 
 /** Runs the eval and returns its report. Sets `process.exitCode = 1` when it fails so a CI step fails too. */
 export async function Eval<I, O, E = unknown>(name: string, options: EvalOptions<I, O, E>): Promise<EvalReport> {
+  if (options.scores.length === 0) throw new Error("Eval needs at least one scorer in `scores`.");
   const data = typeof options.data === "function" ? await options.data() : options.data;
+  const names = data.map((testCase, index) => testCase.name ?? `case ${index + 1}`);
+  const duplicate = names.find((caseName, index) => names.indexOf(caseName) !== index);
+  if (duplicate) throw new Error(`Eval case names must be unique; "${duplicate}" is used twice.`);
+  const before = options.baseline ? baselinePasses(options.baseline) : new Set<string>();
   const threshold = options.threshold ?? 1;
   const cases: EvalCaseResult[] = [];
   for (const [index, testCase] of data.entries()) {
-    const caseName = testCase.name ?? `case ${index + 1}`;
+    const caseName = names[index];
     const started = Date.now();
     const result: EvalCaseResult = { name: caseName, passed: false, scores: {}, durationMs: 0 };
     try {
@@ -68,7 +76,6 @@ export async function Eval<I, O, E = unknown>(name: string, options: EvalOptions
   }
 
   const passRate = cases.length ? cases.filter((c) => c.passed).length / cases.length : 0;
-  const before = options.baseline ? baselinePasses(options.baseline) : new Set<string>();
   const regressions = cases.filter((c) => !c.passed && before.has(c.name)).map((c) => c.name);
   const pass = cases.length > 0 && passRate >= (options.minPassRate ?? 1) && regressions.length === 0;
   const report: EvalReport = { name, cases, passRate, regressions, pass };

@@ -40,6 +40,11 @@ describe("Eval", () => {
     expect(written.cases.map((c: { name: string; passed: boolean }) => [c.name, c.passed])).toEqual([["capital", true], ["sum", false]]);
   });
 
+  it("refuses to run with no scorers or with two cases of the same name", async () => {
+    await expect(Eval("qa", { data, task: String, scores: [], trace: false, quiet: true })).rejects.toThrow("at least one scorer");
+    await expect(Eval("qa", { data: [data[0], data[0]], task: String, scores: [exactMatch], trace: false, quiet: true })).rejects.toThrow('"capital" is used twice');
+  });
+
   it("passes numeric scores at or above the case threshold", async () => {
     const report = await Eval("qa", { data: [{ input: "a" }, { input: "b" }], task: (q: string) => q, scores: [({ output }) => (output === "a" ? 0.8 : 0.6)], threshold: 0.7, minPassRate: 0, trace: false, quiet: true });
     expect(report.cases.map((c) => [c.name, c.passed])).toEqual([["case 1", true], ["case 2", false]]);

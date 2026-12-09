@@ -440,7 +440,7 @@ A custom `host` that uses plain `http://` (other than `localhost`, `127.0.0.1` o
 
 A plain `402` response is reported as `plan_limit`: your plan's limit was reached and new spans are not recorded until you upgrade on the billing page or the limit resets.
 
-When a run wrapped in `traceAgent` fails, the SDK prints one line with the step that failed and a link to the run, for example `Uncoil: run failed at step "search_docs" -> https://eu.cloud.uncoil.dev/dashboard/<project>/tracing/<run>`. The link needs the project id (`projectId` or `UNCOIL_PROJECT_ID`, which `login` saves); without it the line shows the run id instead. Passing runs print nothing. The line is off when `NODE_ENV` or `environment` is `"production"`; set `failureLinks: false` (or `true`) to choose yourself.
+When a run wrapped in `traceAgent` fails, the SDK prints one line with the step that failed and a link to the run, for example `Uncoil: run failed at step "search_docs" -> https://eu.cloud.uncoil.dev/dashboard/<project>/tracing/<run>`. The link needs the project id (`projectId` or `UNCOIL_PROJECT_ID`, which `login` saves); without it the line shows the run id instead. In an interactive terminal a passing run prints `Uncoil: run done -> <same link>` too (only when the project id is known); set `UNCOIL_RUN_LINKS=0` to silence that line only. Both lines are off when `NODE_ENV` or `environment` is `"production"`; set `failureLinks: false` (or `true`) to choose yourself.
 
 ### Sign in from the terminal
 
@@ -461,7 +461,7 @@ Opens your browser so you can sign in (or create a free account), pick or create
 
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
 
-`npx @uncoil.dev/sdk mcp install` adds the Uncoil trace MCP server to this project's coding agent config so it can read your runs. Claude Code is the default (`.mcp.json`); pass `--client cursor` for `.cursor/mcp.json`. The entry uses your region's host (`--region`, `--host`, or the region `login` saved to `.env.local`) and refers to the key as `UNCOIL_API_KEY` by name, so the key itself is never written. Editors do not read `.env.local`, so set `UNCOIL_API_KEY` in the environment you start the editor from; the command warns when the key is only in `.env.local`. Existing servers in the file are kept, running it again changes nothing, and a file that is not valid JSON is left untouched. `--dry-run` prints the result without writing.
+`npx @uncoil.dev/sdk mcp install` adds the Uncoil trace MCP server to this project's coding agent config so it can read your runs. Claude Code is the default (`.mcp.json`); pass `--client cursor` for `.cursor/mcp.json`, `--client vscode` for `.vscode/mcp.json` or `--client opencode` for `opencode.json`. The entry uses your region's host (`--region`, `--host`, or the region `login` saved to `.env.local`) and refers to the key as `UNCOIL_API_KEY` by name, so the key itself is never written. Editors do not read `.env.local`, so set `UNCOIL_API_KEY` in the environment you start the editor from; the command warns when the key is only in `.env.local`. Existing servers in the file are kept, running it again changes nothing, and a file that is not valid JSON is left untouched. `--dry-run` prints the result without writing.
 
 ## Project check
 

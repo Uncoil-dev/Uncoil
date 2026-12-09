@@ -52,6 +52,20 @@ describe("runMcpInstall", () => {
     expect(JSON.parse(readFileSync(join(b, ".cursor", "mcp.json"), "utf8")).mcpServers.uncoil.url).toBe("https://us.cloud.uncoil.dev/api/mcp");
   });
 
+  it("writes VS Code under \"servers\" and OpenCode under \"mcp\", keeping existing entries", () => {
+    const a = dir();
+    mkdirSync(join(a, ".vscode"));
+    writeFileSync(join(a, ".vscode", "mcp.json"), JSON.stringify({ servers: { files: { command: "x" } }, inputs: [] }));
+    expect(runMcpInstall({ cwd: a, client: "vscode" })).toMatchObject({ ok: true, wrote: true });
+    const vscode = JSON.parse(readFileSync(join(a, ".vscode", "mcp.json"), "utf8"));
+    expect(Object.keys(vscode.servers)).toEqual(["files", "uncoil"]);
+    expect(vscode.servers.uncoil).toMatchObject({ type: "http", headers: { Authorization: "Bearer ${env:UNCOIL_API_KEY}" } });
+    expect(vscode.inputs).toEqual([]);
+    runMcpInstall({ cwd: a, client: "opencode" });
+    const opencode = JSON.parse(readFileSync(join(a, "opencode.json"), "utf8"));
+    expect(opencode.mcp.uncoil).toMatchObject({ type: "remote", url: "https://eu.cloud.uncoil.dev/api/mcp", enabled: true, headers: { Authorization: "Bearer {env:UNCOIL_API_KEY}" } });
+  });
+
   it("changes nothing on --dry-run and never overwrites invalid JSON", () => {
     const a = dir();
     expect(runMcpInstall({ cwd: a, dryRun: true })).toMatchObject({ ok: true, wrote: false });

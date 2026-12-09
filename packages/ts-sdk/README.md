@@ -440,7 +440,7 @@ A custom `host` that uses plain `http://` (other than `localhost`, `127.0.0.1` o
 
 A plain `402` response is reported as `plan_limit`: your plan's limit was reached and new spans are not recorded until you upgrade on the billing page or the limit resets.
 
-When a run wrapped in `traceAgent` fails, the SDK prints one line with the step that failed and a link to the run, for example `Uncoil: run failed at step "search_docs" -> https://eu.cloud.uncoil.dev/dashboard/<project>/tracing/<run>`. The link needs the project id (`projectId` or `UNCOIL_PROJECT_ID`, which `login` saves); without it the line shows the run id instead. Passing runs print nothing. The line is off when `NODE_ENV` or `environment` is `"production"`; set `failureLinks: false` (or `true`) to choose yourself.
+When a run wrapped in `traceAgent` fails, the SDK prints one line with the step that failed and a link to the run, for example `Uncoil: run failed at step "search_docs" -> https://eu.cloud.uncoil.dev/dashboard/<project>/tracing/<run>`. The link needs the project id (`projectId` or `UNCOIL_PROJECT_ID`, which `login` saves); without it the line shows the run id instead. In an interactive terminal a passing run prints `Uncoil: run done -> <same link>` too (only when the project id is known); set `UNCOIL_RUN_LINKS=0` to silence that line only. Both lines are off when `NODE_ENV` or `environment` is `"production"`; set `failureLinks: false` (or `true`) to choose yourself.
 
 ### Sign in from the terminal
 

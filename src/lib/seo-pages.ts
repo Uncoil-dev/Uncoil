@@ -230,7 +230,6 @@ export const comparisons: readonly Comparison[] = [
     slug: "braintrust",
     lastChecked: "2026-12-09",
     name: "Braintrust",
-    post: "braintrust-vs-uncoil",
     oneLine: "Braintrust is centered on evaluation and experiments, with logging and tracing alongside. Uncoil starts from production traces and adds evaluation on top.",
     theirs: "A platform for evaluating and shipping AI products, with logging, tracing, datasets, scoring and a built-in AI assistant. It runs in Braintrust's cloud; Enterprise customers can run the data plane in their own cloud.",
     pickThem: ["Evaluation and experiment workflows are your top priority", "Your team lives in scoring and side-by-side experiment views", "You want unlimited users on every plan"],

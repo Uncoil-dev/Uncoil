@@ -5,6 +5,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getStripe, planForPrice } from "@/lib/stripe";
 import { getDeploymentRegion } from "@/lib/regions";
+import { aiCheckLevelForCents } from "@/lib/ai-check-packs";
 
 // The project this event refers to no longer exists, so a retry can never succeed.
 // Acknowledge it (200) so Stripe stops redelivering; real failures still throw and return 500.
@@ -52,6 +53,8 @@ export async function POST(request: Request) {
   }
   if (event.type === "checkout.session.completed") {
     const session = event.data.object;
+    // A monthly AI check level is its own subscription; its subscription events set the level.
+    if (session.metadata?.kind === "ai_checks_level") return NextResponse.json({ received: true });
     // Pay-first checkout: no project exists yet. The welcome page claims it after sign-up.
     if (!session.client_reference_id) return NextResponse.json({ received: true, deferred: "guest" });
     const result = await client.mutation(api.billing.syncSubscription, {
@@ -65,6 +68,17 @@ export async function POST(request: Request) {
   }
   if (["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"].includes(event.type)) {
     const subscription = event.data.object as Stripe.Subscription;
+    if (subscription.metadata.kind === "ai_checks_level") {
+      const result = await client.mutation(api.billing.setAiCheckLevel, {
+        syncSecret,
+        projectId: subscription.metadata.projectId as Id<"projects">,
+        stripeSubscriptionId: subscription.id,
+        status: subscription.status,
+        // The paid price says the level, so an upgrade waiting on payment is not counted early.
+        level: aiCheckLevelForCents(subscription.items.data[0]?.price.unit_amount),
+      });
+      return result.synced ? NextResponse.json({ received: true }) : skippedMissingProject(event);
+    }
     const item = subscription.items.data[0];
     if (subscription.metadata.guest === "1" && !subscription.metadata.projectId) return NextResponse.json({ received: true, deferred: "guest" });
     const result = await client.mutation(api.billing.syncSubscription, {
@@ -81,6 +95,10 @@ export async function POST(request: Request) {
       eventCreated: event.created,
     });
     if (result && !result.synced) return skippedMissingProject(event);
+    if (result?.cancelAiCheckLevel) {
+      // Already cancelled (for example by the customer) is fine; the plan sync above must not be retried for it.
+      await stripe.subscriptions.cancel(result.cancelAiCheckLevel).catch((error: unknown) => console.warn(JSON.stringify({ level: "warn", msg: "stripe webhook: AI check level not cancelled", eventId: event.id, error: String(error) })));
+    }
   }
   // A refunded top-up payment takes back the checks it no longer pays for; other refunds match no top-up and change nothing.
   if (event.type === "charge.refunded") {

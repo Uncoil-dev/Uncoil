@@ -19,6 +19,7 @@ export default defineSchema({
     )),
     guardMaxCostUsd: v.optional(v.number()), // project-wide cost cap per run, fetched by the SDK Spend Guard
     aiCheckLevel: v.optional(v.number()), // extra AI checks per month bought on top of a paid plan (one of AI_CHECK_LEVELS)
+    aiCheckLevelSubscriptionId: v.optional(v.string()), // the Stripe subscription that pays for aiCheckLevel, separate from the plan's
     stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),
     stripeSubscriptionStatus: v.optional(v.string()),

@@ -66,4 +66,15 @@ describe("stripe webhook", () => {
     expect(res.status).toBe(200);
     expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", stripePaymentIntentId: "pi_topup", refundedShare: 0.25 });
   });
+
+  test("a monthly AI check level subscription syncs the level and never replaces the plan subscription", async () => {
+    mutation.mockResolvedValue({ synced: true });
+    const { POST } = await import("./route");
+    const metadata = { projectId: "p1", kind: "ai_checks_level" };
+    await POST(signedRequest({ id: "evt_lvl_checkout", object: "event", type: "checkout.session.completed", data: { object: { id: "cs_lvl", customer: "cus_1", mode: "subscription", subscription: "sub_level", client_reference_id: "p1", metadata } } }));
+    expect(mutation).not.toHaveBeenCalled();
+    await POST(signedRequest({ id: "evt_lvl", object: "event", type: "customer.subscription.updated", data: { object: { id: "sub_level", customer: "cus_1", status: "active", cancel_at_period_end: false, metadata, items: { data: [{ price: { id: "price_x", unit_amount: 1_500 } }] } } } }));
+    expect(mutation).toHaveBeenCalledTimes(1);
+    expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", projectId: "p1", stripeSubscriptionId: "sub_level", status: "active", level: 20_000 });
+  });
 });

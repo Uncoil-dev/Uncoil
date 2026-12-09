@@ -4,7 +4,7 @@ import { components } from "./_generated/api";
 import { canAccessProject } from "./projects";
 import { trialDaysFor } from "../src/lib/checkout-trial";
 import { nextPastDueSince, projectPlanTier } from "../src/lib/past-due-grace";
-import { AI_CHECK_TOPUP_DAYS, memberLimit, memberLimitMessage } from "../src/lib/plan-limits";
+import { AI_CHECK_LEVELS, AI_CHECK_TOPUP_DAYS, memberLimit, memberLimitMessage } from "../src/lib/plan-limits";
 import { aiCheckPack } from "../src/lib/ai-check-packs";
 
 function requireSyncSecret(value: string) {
@@ -96,6 +96,8 @@ export const syncSubscription = mutation({
       ...(args.eventCreated !== undefined ? { lastStripeEventAt: args.eventCreated } : {}),
       updatedAt: Date.now(),
     });
+    // A monthly AI check level only works on a paid plan, so it must stop billing once the plan has ended.
+    if (args.status === "canceled" && project.aiCheckLevelSubscriptionId) return { synced: true as const, cancelAiCheckLevel: project.aiCheckLevelSubscriptionId };
   },
 });
 
@@ -124,6 +126,22 @@ export const refundAiCheckTopup = mutation({
     if (!topup) return;
     const kept = Math.floor(topup.checks * (1 - Math.min(1, Math.max(0, args.refundedShare))));
     await ctx.db.patch(topup._id, { remaining: Math.max(0, Math.min(topup.remaining, kept - (topup.checks - topup.remaining))) });
+  },
+});
+
+/** Syncs a project's monthly AI check level from its own Stripe subscription. The level counts only while that subscription is paid up; it never touches the plan subscription. */
+export const setAiCheckLevel = mutation({
+  args: { syncSecret: v.string(), projectId: v.id("projects"), stripeSubscriptionId: v.string(), status: v.string(), level: v.number() },
+  handler: async (ctx, args) => {
+    requireSyncSecret(args.syncSecret);
+    if (!(AI_CHECK_LEVELS as readonly number[]).includes(args.level)) throw new Error("Unknown AI check level");
+    const project = await ctx.db.get(args.projectId);
+    if (!project) return { synced: false };
+    // An old level subscription that was replaced must not switch off the current one.
+    if (project.aiCheckLevelSubscriptionId && project.aiCheckLevelSubscriptionId !== args.stripeSubscriptionId && args.status === "canceled") return { synced: true };
+    const paid = args.status === "active";
+    await ctx.db.patch(project._id, { aiCheckLevel: paid ? args.level : 0, aiCheckLevelSubscriptionId: args.stripeSubscriptionId, updatedAt: Date.now() });
+    return { synced: true };
   },
 });
 

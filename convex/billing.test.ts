@@ -194,3 +194,23 @@ test("a refunded AI check top-up keeps only the checks the unrefunded part of th
   expect((await t.run((ctx) => ctx.db.query("aiCheckTopups").collect()))[0].remaining).toBe(0);
   await t.mutation(api.billing.refundAiCheckTopup, { syncSecret: "sync-secret-for-tests", stripePaymentIntentId: "pi_unknown", refundedShare: 1 });
 });
+
+test("a monthly AI check level applies while its subscription is paid, and drops to none when it lapses", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Level", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, stripeSubscriptionId: "sub_plan" }));
+  const sync = (status: string, level: number) => t.mutation(api.billing.setAiCheckLevel, { syncSecret: "sync-secret-for-tests", projectId, stripeSubscriptionId: "sub_level", status, level });
+  await sync("active", 20_000);
+  expect(await t.run((ctx) => ctx.db.get(projectId))).toMatchObject({ aiCheckLevel: 20_000, aiCheckLevelSubscriptionId: "sub_level", stripeSubscriptionId: "sub_plan", planTier: "pro" });
+  await sync("past_due", 20_000);
+  expect((await t.run((ctx) => ctx.db.get(projectId)))?.aiCheckLevel).toBe(0);
+  await expect(sync("active", 12_345)).rejects.toThrow("Unknown AI check level");
+});
+
+test("ending the plan asks to cancel the project's monthly AI check level too", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Ending", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, stripeSubscriptionId: "sub_plan", aiCheckLevel: 5_000, aiCheckLevelSubscriptionId: "sub_level" }));
+  const result = await t.mutation(api.billing.syncSubscription, { syncSecret: "sync-secret-for-tests", projectId, stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_plan", status: "canceled" });
+  expect(result).toEqual({ synced: true, cancelAiCheckLevel: "sub_level" });
+});

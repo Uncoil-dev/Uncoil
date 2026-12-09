@@ -1001,8 +1001,8 @@ function versionRunsSql(scope: string) {
 export async function traceAgentVersions(projectId: string, filters: TraceListFilters): Promise<AgentVersions[]> {
   const { where, having } = traceListClauses(projectId, filters);
   const scope = rangeScope(projectId, filters);
-  const rows = await tinybirdRows<{ agent: string; versionId: string; versionNumber: number | string; versionStart: string; runs: number | string; succeeded: number | string; p50DurationMs: number | string; avgCostUsd: number | string; sampleRunId: string; totalVersions: number | string; agentRuns: number | string }>(`
-    SELECT v.agent AS agent, versionId, versionNumber, toString(versionStart) AS versionStart,
+  const rows = await tinybirdRows<{ agent: string; versionId: string; versionNumber: number | string; versionStart: number | string; runs: number | string; succeeded: number | string; p50DurationMs: number | string; avgCostUsd: number | string; sampleRunId: string; totalVersions: number | string; agentRuns: number | string }>(`
+    SELECT v.agent AS agent, versionId, versionNumber, toUnixTimestamp(versionStart) AS versionStart,
       countIf(m.runId != '') AS runs, countIf(m.runId != '' AND NOT (m.errorCount > 0 AND NOT m.recovered)) AS succeeded,
       quantileExactIf(0.5)(m.durationMs, m.runId != '') AS p50DurationMs, avgIf(m.totalCostUsd, m.runId != '') AS avgCostUsd,
       argMaxIf(v.runId, v.startedAt, m.runId != '') AS sampleRunId,
@@ -1013,10 +1013,15 @@ export async function traceAgentVersions(projectId: string, filters: TraceListFi
     ORDER BY agentRuns DESC, agent, versionNumber DESC
     LIMIT ${VERSION_LIMIT} BY agent
     SETTINGS join_use_nulls = 0`);
-  const prompts = rows.length ? await tinybirdRows<{ agent: string; firstSeen: string; id: string; step: string; preview: string }>(`
-    SELECT agent, toString(min(startedAt)) AS firstSeen, tupleElement(p, 1) AS id, argMin(tupleElement(p, 2), startedAt) AS step, argMin(tupleElement(p, 3), startedAt) AS preview
+  const prompts = rows.length ? await tinybirdRows<{ agent: string; firstSeen: number | string; id: string; step: string; preview: string }>(`
+    SELECT agent, toUnixTimestamp(min(startedAt)) AS firstSeen, tupleElement(p, 1) AS id, argMin(tupleElement(p, 2), startedAt) AS step, argMin(tupleElement(p, 3), startedAt) AS preview
     FROM (${promptRunsSql(scope)}) ARRAY JOIN prompts AS p
     GROUP BY agent, id ORDER BY step, id`) : [];
+  const promptsAt = new Map<string, PromptVersionPrompt[]>();
+  for (const { agent, firstSeen, id, step, preview } of prompts) {
+    const key = `${agent}\n${Number(firstSeen)}`;
+    promptsAt.set(key, [...(promptsAt.get(key) ?? []), { id, step, preview }]);
+  }
   const byAgent = new Map<string, AgentVersions>();
   for (const row of rows) {
     const agent = byAgent.get(row.agent) ?? { agent: row.agent, totalVersions: Number(row.totalVersions), versions: [] };
@@ -1026,8 +1031,8 @@ export async function traceAgentVersions(projectId: string, filters: TraceListFi
     }
     const runs = Number(row.runs);
     agent.versions.push({
-      id: row.versionId, number: Number(row.versionNumber), startedAt: new Date(`${row.versionStart.replace(" ", "T")}Z`).toISOString(),
-      prompts: prompts.filter((prompt) => prompt.agent === row.agent && prompt.firstSeen === row.versionStart).map(({ id, step, preview }) => ({ id, step, preview })),
+      id: row.versionId, number: Number(row.versionNumber), startedAt: new Date(Number(row.versionStart) * 1000).toISOString(),
+      prompts: promptsAt.get(`${row.agent}\n${Number(row.versionStart)}`) ?? [],
       runs, successRate: runs ? Number(row.succeeded) / runs : 0, p50DurationMs: runs ? Number(row.p50DurationMs) : 0, avgCostUsd: runs ? Number(row.avgCostUsd) : 0, sampleRunId: row.sampleRunId,
     });
   }

@@ -24,6 +24,17 @@ describe("classifyRun", () => {
     expect(result).toMatchObject({ type: "looped", stepId: "c", evidence: "search_orders returned the same result 3 times for the same input" });
   });
 
+  it("needs five identical calls to call a run without errors Looped", () => {
+    const calls = (n: number) => Array.from({ length: n }, (_, i) => tool(`r${i}`, "read_file"));
+    expect(classifyRun(calls(4), { status: "completed" })).toBeNull();
+    expect(classifyRun(calls(5), { status: "completed" })?.type).toBe("looped");
+  });
+
+  it("orders ClickHouse times as UTC, so the first failure is found the same on any server", () => {
+    const spans = [tool("late", "b", { errorType: "HTTPError", createdAt: "2026-12-09 12:00:02" }), llm("early", { errorType: "RateLimitError", createdAt: "2026-12-09 12:00:01" })];
+    expect(classifyRun(spans, { status: "failed" })?.stepId).toBe("early");
+  });
+
   it("does not call a polling tool with changing results Looped", () => {
     const spans = [tool("a", "poll", { output: "1" }), tool("b", "poll", { output: "2" }), tool("c", "poll", { output: "3" })];
     expect(classifyRun(spans, { status: "completed" })).toBeNull();

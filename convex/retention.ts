@@ -22,10 +22,26 @@ export const listProjectsForRetention = query({
   handler: async (ctx, { jobSecret, cursor }) => {
     if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
     const page = await ctx.db.query("projects").paginate({ numItems: 200, cursor: cursor ?? null });
-    return {
-      projects: page.page.map((project) => ({ projectId: project._id, planTier: projectPlanTier(project, Date.now()), retentionDays: project.retentionDays })),
-      continueCursor: page.isDone ? null : page.continueCursor,
-    };
+    const now = Date.now();
+    const projects = [];
+    for (const project of page.page) {
+      const kept = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", project._id).gt("keepUntil", now)).first();
+      projects.push({ projectId: project._id, planTier: projectPlanTier(project, now), retentionDays: project.retentionDays, hasKeptRuns: kept !== null });
+    }
+    return { projects, continueCursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+/** One page of run ids a project keeps right now, so the analytics purge can leave their steps and scores alone. */
+export const listKeptRunIds = query({
+  args: { jobSecret: v.string(), projectId: v.id("projects"), cursor: v.optional(v.union(v.string(), v.null())) },
+  handler: async (ctx, { jobSecret, projectId, cursor }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const page = await ctx.db
+      .query("keptRuns")
+      .withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", projectId).gt("keepUntil", Date.now()))
+      .paginate({ numItems: 2000, cursor: cursor ?? null });
+    return { runIds: page.page.map((row) => row.runId), continueCursor: page.isDone ? null : page.continueCursor };
   },
 });
 

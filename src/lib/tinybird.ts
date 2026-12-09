@@ -1125,14 +1125,21 @@ export async function deleteProjectAnalytics(projectId: string) {
   }
 }
 
-/** Removes analytics rows older than `days` days for the given projects (one delete per table, however many projects). */
-export async function purgeExpiredAnalytics(projectIds: string[], days: number) {
+/**
+ * Removes analytics rows older than `days` days for the given projects, one delete per table however many
+ * projects. Runs listed in `kept` are left alone (steps by runId, scores by the run they belong to), so a kept
+ * run still opens after its history window.
+ */
+export async function purgeExpiredAnalytics(projectIds: string[], days: number, kept: readonly { projectId: string; runId: string }[] = []) {
   if (!projectIds.length) return;
   if (!Number.isInteger(days) || days < 1) throw new Error("Retention days must be a positive integer");
   const ids = projectIds.map((id) => `'${sqlString(id)}'`).join(",");
-  for (const table of ["spans", "evaluation_scores"] as const) {
-    const condition = `projectId IN (${ids}) AND createdAt < now() - INTERVAL ${days} DAY`;
-    const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
+  const pairs = kept.map((run) => `('${sqlString(run.projectId)}','${sqlString(run.runId)}')`).join(",");
+  // A long kept list can pass ClickHouse's default 256 KiB query size, so the limit is raised for those deletes.
+  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, ...(pairs ? { max_query_size: "8388608" } : {}) });
+  for (const [table, runColumn] of [["spans", "runId"], ["evaluation_scores", "traceId"]] as const) {
+    const condition = `projectId IN (${ids}) AND createdAt < now() - INTERVAL ${days} DAY${pairs ? ` AND (projectId, ${runColumn}) NOT IN (${pairs})` : ""}`;
+    const res = await fetch(`${requireClickhouseUrl()}/?${params}`, {
       method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE ${condition}`, cache: "no-store",
     });
     if (!res.ok) throw new Error(`Could not purge ${table}: ${res.status}`);

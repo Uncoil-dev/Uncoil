@@ -82,6 +82,22 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // How we work: a ruled sheet for the top, a filing frame for leaving, a cut edge for the limits.
+  terms: [
+    { kind: "ruler", top: "6%", left: "3%", w: 240, strong: true },
+    { kind: "frames", top: "4%", left: "84%", w: 220 },
+    { kind: "notch", top: "56%", left: "-4%", w: 200, flip: true },
+  ],
+  leave: [
+    { kind: "crop", top: "4%", left: "4%", w: 160, strong: true },
+    { kind: "plug", top: "8%", left: "86%", w: 200, flip: true },
+    { kind: "hatch", top: "calc(100% - 40px)", left: "50%", w: 420, strong: true },
+  ],
+  limits: [
+    { kind: "fault", top: "6%", left: "80%", w: 260 },
+    { kind: "bracket", top: "30%", left: "1%", w: 56, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "64%", w: 220 },
+  ],
   facts: [
     { kind: "fan", top: "-18%", left: "-3%", w: 380 },
     { kind: "band", top: "6%", left: "38%", w: 300, flip: true },

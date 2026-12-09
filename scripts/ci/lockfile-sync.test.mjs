@@ -80,3 +80,11 @@ test("package-lock.json and pnpm-lock.yaml agree on direct dependencies", () => 
   const stale = [...KNOWN_DRIFT].filter((n) => !drifted.has(n));
   assert.equal(stale.length, 0, `Now in sync, remove from KNOWN_DRIFT: ${stale.join(", ")}`);
 });
+
+test("package manifests have no duplicate top-level keys, which the production builder rejects", () => {
+  for (const file of ["package.json", "packages/ts-sdk/package.json", "packages/playwright/package.json"]) {
+    const keys = [...readFileSync(file, "utf8").matchAll(/^  "([^"]+)":/gm)].map((match) => match[1]);
+    const duplicates = keys.filter((key, index) => keys.indexOf(key) !== index);
+    assert.deepEqual(duplicates, [], `${file} repeats ${duplicates.join(", ")}`);
+  }
+});

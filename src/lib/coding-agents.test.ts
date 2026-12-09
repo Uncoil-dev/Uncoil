@@ -6,6 +6,7 @@ const base: CodingAgentTotals = {
   cacheReadTokens: 32_000_000, cacheWriteTokens: 2_000_000, toolCalls: 900, toolErrors: 2, bigContextCalls: 10,
 };
 const none = { models: [], sessions: [], failingTools: [] };
+const modelRow = (id: string, costUsd: number, shortCostUsd: number, calls: number) => ({ key: id, costUsd, shortCostUsd, calls });
 const ids = (tips: ReturnType<typeof savingsTips>) => tips.map((tip) => tip.id);
 
 describe("savingsTips", () => {
@@ -14,7 +15,7 @@ describe("savingsTips", () => {
   });
 
   it("prices short Opus answers at Sonnet's list price", () => {
-    const [tip] = savingsTips(base, { ...none, models: [{ key: "claude-opus-5-5-20261101", costUsd: 60, shortCostUsd: 20, calls: 300 }] });
+    const [tip] = savingsTips(base, { ...none, models: [modelRow("claude-opus-5-5-20261101", 60, 20, 300)] });
     // Opus 5.5 lists $20 per million output tokens and Sonnet 5.5 $10, so half of the $20 is saved.
     expect(tip.id).toBe("model");
     expect(tip.savingUsd).toBeCloseTo(10);
@@ -22,7 +23,7 @@ describe("savingsTips", () => {
   });
 
   it("skips the model tip for Sonnet spend and unknown models", () => {
-    const models = [{ key: "claude-sonnet-5-5", costUsd: 60, shortCostUsd: 50, calls: 300 }, { key: "opus-local", costUsd: 9, shortCostUsd: 9, calls: 3 }];
+    const models = [modelRow("claude-sonnet-5-5", 60, 50, 300), modelRow("opus-local", 9, 9, 3)];
     expect(savingsTips(base, { ...none, models })).toEqual([]);
   });
 

@@ -33,7 +33,7 @@ test("every plan has display text and features", () => {
 });
 
 test("span label matches the numeric limit", () => {
-  const expected: Record<string, number> = { "10k": 10_000, "200k": 200_000, "1m": 1_000_000 };
+  const expected: Record<string, number> = { "50k": 50_000, "200k": 200_000, "1m": 1_000_000 };
   for (const plan of plans) {
     assert.equal(expected[plan.spans], plan.spanLimit);
   }
@@ -69,8 +69,8 @@ test("planById finds plans and falls back to pro", () => {
 
 test("planForSpans picks the smallest covering plan", () => {
   assert.equal(planForSpans(0)?.id, "free");
-  assert.equal(planForSpans(10_000)?.id, "free");
-  assert.equal(planForSpans(10_001)?.id, "pro");
+  assert.equal(planForSpans(50_000)?.id, "free");
+  assert.equal(planForSpans(50_001)?.id, "pro");
   assert.equal(planForSpans(200_000)?.id, "pro");
   assert.equal(planForSpans(1_000_000)?.id, "team");
 });
@@ -96,7 +96,7 @@ test("limit rows match what ingest enforces and how long the retention job keeps
   const { limitRows } = await import("./pricing-examples.ts");
   const rows = limitRows();
   assert.deepEqual(rows.map((row) => row.plan.id), ["free", "pro", "team"]);
-  assert.deepEqual(rows.map((row) => row.stopsAt), [10_000, 220_000, 1_100_000]);
-  assert.deepEqual(rows.map((row) => row.daily), [2_000, null, null]);
-  assert.deepEqual(rows.map((row) => row.retentionDays), [7, 30, 90]);
+  assert.deepEqual(rows.map((row) => row.stopsAt), [50_000, 220_000, 1_100_000]);
+  assert.deepEqual(rows.map((row) => row.daily), [10_000, null, null]);
+  assert.deepEqual(rows.map((row) => row.retentionDays), [30, 30, 90]);
 });

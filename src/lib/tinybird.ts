@@ -421,7 +421,8 @@ const ERROR_MESSAGE_KEY = `leftUTF8(trimBoth(replaceRegexpAll(replaceRegexpAll(r
   '"[^"]*"|[\\x27][^\\x27]*[\\x27]', '<value>'),
   '[0-9]+([.][0-9]+)?', '<n>'),
   '[[:space:]]+', ' ')), 120)`;
-const ERROR_GROUP_ID = `lower(hex(cityHash64(${ERROR_TOOL}, errorType, ${ERROR_MESSAGE_KEY})))`;
+/** Id of an error group: the same failure (step, error type, cleaned message) gets the same id. */
+export const ERROR_GROUP_ID = `lower(hex(cityHash64(${ERROR_TOOL}, errorType, ${ERROR_MESSAGE_KEY})))`;
 const STEP_TYPE = `transform(lower(spanType), [${Object.keys(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], [${Object.values(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], lower(spanType))`;
 const STEP_NAME = `multiIf(toolName != '', toolName, modelId != '', modelId, traceName != '', traceName, spanType != '', spanType, 'span')`;
 const NODE_KEY = `concat(${STEP_TYPE}, ':', ${STEP_NAME})`;

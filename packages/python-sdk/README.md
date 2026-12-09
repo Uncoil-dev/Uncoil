@@ -230,6 +230,38 @@ client.score(run_id, "answer_quality", 0.92, data_type="numeric")
 
 Feedback and scores use the same API key as ingestion and do not interrupt the agent when delivery fails.
 
+## Evals in CI
+
+`uncoil.Eval` runs your agent over a list of test cases, scores each answer from 0 to 1, records each case as a run in Uncoil, and exits with code 1 when too few cases pass or a case that passed before now fails.
+
+```python
+# evals/support_eval.py
+import uncoil
+
+uncoil.Eval(
+    "support answers",
+    data=[
+        {"name": "refund window", "input": "How long do I have to ask for a refund?", "expected": "30 days"},
+        {"name": "reset password", "input": "How do I reset my password?", "expected": "Settings"},
+    ],
+    task=answer_question,
+    scores=[uncoil.includes, lambda input, output, expected: len(str(output)) < 600],
+    min_pass_rate=0.9,  # fail under 90% (default: every case must pass)
+    baseline="eval-main.json",  # a case that passed on main and fails now fails the build
+    out="eval-results.json",
+)
+```
+
+A scorer is called with `input`, `output` and `expected` keyword arguments and returns a number or a bool. A case passes when every score is at least `threshold` (default 1). A task that raises counts as a failed case with its error message; async tasks are awaited. `exact_match` and `includes` are built in. Pass `trace=False` to skip recording runs, or `exit_on_fail=False` to get the report back instead of exiting.
+
+In GitHub Actions, run the eval as a step; the step fails when the eval fails:
+
+```yaml
+- run: python evals/support_eval.py
+  env:
+    UNCOIL_API_KEY: ${{ secrets.UNCOIL_API_KEY }}
+```
+
 ## Overhead
 
 Recording a step adds about 0.08 ms on a laptop-class machine (10,000 steps, instant transport), and a dead network never blocks your code: sends happen on a background thread and are dropped when too many are waiting. A test keeps this under 0.5 ms per step.

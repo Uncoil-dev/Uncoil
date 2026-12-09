@@ -1466,3 +1466,4 @@ def openai_agents_processor(**options: Any) -> Any:
     from .openai_agents import UncoilTracingProcessor
     return UncoilTracingProcessor(**options)
 from .auto import init, uninit
+from .evals import Eval, exact_match, includes, format_eval

@@ -5,81 +5,73 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { getCopy } from "@/lib/i18n";
 import { limitRows } from "@/lib/pricing-examples";
-import { PricingPage } from "./pricing-page";
-import { PricingHero } from "./pricing-hero";
+import { aiChecksFaq, pricingPageFaqEntries } from "@/lib/pricing-faq";
 import { DemoCta } from "@/components/dashboard/demo-cta";
-import { PricingVersus } from "./pricing-versus";
-import { PricingSetup } from "./pricing-setup";
-import { PricingExit } from "./pricing-exit";
-import { PricingData } from "./pricing-data";
-import { PricingDetails } from "./pricing-details";
-import { PricingQuestions, remainingQuestions } from "./pricing-questions";
+import { PricingPage } from "./pricing-page";
+import { PricingTop } from "./pricing-top";
+import { PricingTable } from "./pricing-table";
+import { PricingCalc } from "./pricing-calc";
+import { PricingChecks } from "./pricing-checks";
+import { PricingClosing } from "./pricing-closing";
 
 const t = getCopy("en").pricing;
+const html = (founding = false) => renderToStaticMarkup(createElement(PricingPage, { founding }));
+const decode = (s: string) => s.replaceAll("&amp;", "&").replaceAll("&#x27;", "'").replaceAll("&quot;", '"');
 
-describe("pricing page server sections", () => {
-  it("ends the page on the builder's note and a free start, without the old calculator", () => {
-    const html = renderToStaticMarkup(createElement(PricingPage));
-    expect(html).not.toContain('for="runs-per-month"');
-    expect(html.indexOf("Why it costs what it costs")).toBeGreaterThan(html.indexOf("Ask before you pay."));
-    expect(html).toContain("hello@uncoil.dev");
+describe("pricing page", () => {
+  it("opens with every plan's price, a free start and a way to talk, and the founding line only while the offer runs", () => {
+    const page = html(true);
+    for (const price of ["$0", "$19", "$39", "Custom"]) expect(page).toContain(price);
+    expect(page).toContain("/sign-up");
+    expect(page).toContain('href="/contact"');
+    expect(page).toContain("FOUNDING40");
+    expect(html(false)).not.toContain("FOUNDING40");
   });
 
-  it("links the startup, student and open-source discounts from the builder's note", () => {
-    const html = renderToStaticMarkup(createElement(PricingPage));
-    expect(html).toMatch(/<a[^>]+href="\/startups"[^>]*>Startups, students and open source<\/a>/);
+  it("switches the paid prices and checkout links to annual billing", () => {
+    const top = renderToStaticMarkup(createElement(PricingTop, { interval: "annual", onInterval: () => {}, t, founding: false }));
+    expect(top).toContain("$15");
+    expect(top).toContain("$31");
+    expect(top).toMatch(/href="[^"]*plan=pro[^"]*interval=annual/);
   });
 
-  it("shows the live demo dashboard right after the plans", () => {
-    const html = renderToStaticMarkup(createElement(PricingPage));
-    expect(html).toMatch(/<iframe[^>]+src="\/demo\/project\/tracing"/);
-    expect(html.indexOf("<iframe")).toBeGreaterThan(html.indexOf('id="plans"'));
-  });
-
-  it("keeps the demo locked so scrolling over it moves the page, until the visitor unlocks it in place", () => {
-    const html = renderToStaticMarkup(createElement(PricingPage));
-    expect(html).toMatch(/<iframe[^>]+class="[^"]* pointer-events-none/);
-    expect(html).toMatch(/<button[^>]+class="[^"]*absolute inset-0[^"]*"[^>]*><span[^>]*>Unlock the live demo/);
-    expect(html).not.toContain("Tap to open the live demo");
-  });
-
-  it("compares bills for the same small-team traffic, marking unknown overage with a plus", () => {
-    const html = renderToStaticMarkup(createElement(PricingVersus));
-    for (const bill of ["$19", "$35", "$117+", "$79+"]) expect(html).toContain(bill);
-  });
-
-  it("shows the real install and setup code", () => {
-    const html = renderToStaticMarkup(createElement(PricingSetup));
-    expect(html).toContain("npm install @uncoil.dev/sdk");
-    expect(html).toContain("init();");
-  });
-
-  it("names the open-source license and links the ways out", () => {
-    const html = renderToStaticMarkup(createElement(PricingExit));
-    expect(html).toContain("MIT license");
-    expect(html).toContain("Cancel anytime");
-  });
-
-  it("names the US queue hop and where traces are stored", () => {
-    const html = renderToStaticMarkup(createElement(PricingData));
-    expect(html).toContain("United States");
-    expect(html).toContain("Frankfurt, Germany");
-    expect(html).toContain('href="/security#data"');
-  });
-
-  it("keeps every comparison row, folded shut unless asked", () => {
-    const html = renderToStaticMarkup(createElement(PricingDetails, { t }));
-    for (const group of t.compareGroups) for (const [name] of group.rows) expect(html).toContain(name.replaceAll("&", "&amp;"));
-    expect(html).not.toContain("<details open");
-    expect(renderToStaticMarkup(createElement(PricingDetails, { t, open: true }))).toContain("<details open");
-  });
-
-  it("leaves out of the FAQ the questions the sections above already answer", () => {
-    const asked = remainingQuestions(t, true).map(([q]) => q);
-    expect(asked).not.toContain("What is a span?");
-    expect(asked).toContain("What happens when I reach my limit?");
+  it("puts the same questions in the FAQ as its structured data, leaving out what the sections above answer", () => {
+    const page = decode(html(true));
+    const asked = pricingPageFaqEntries(t, true).map(([q]) => q);
+    for (const q of asked) expect(page).toContain(q);
+    expect(asked).toContain("Can I change or cancel later?");
     expect(asked).toContain(t.foundingFaq[0]);
-    expect(renderToStaticMarkup(createElement(PricingQuestions, { t, founding: true }))).toContain("What happens when I reach my limit?");
+    expect(asked).not.toContain("What is a span?");
+    expect(asked).not.toContain(aiChecksFaq[0]);
+  });
+
+  it("links site paths named in an answer", () => {
+    expect(html()).toMatch(/<a[^>]+href="\/docs\/plans-and-limits"[^>]*>\/docs\/plans-and-limits<\/a>/);
+  });
+
+  it("keeps every comparison row in the page, with all but the limits folded shut", () => {
+    const table = decode(renderToStaticMarkup(createElement(PricingTable, { t })));
+    for (const group of t.compareGroups) for (const [name] of group.rows) expect(table).toContain(name);
+    expect(table).not.toContain("<details open");
+  });
+
+  it("prices a support bot's month (25,000 runs of 8 steps) on Pro", () => {
+    const calc = renderToStaticMarkup(createElement(PricingCalc, { t, interval: "monthly" }));
+    expect(calc).toContain("25,000 runs × 8 steps = 200,000 spans a month.");
+    expect(calc).toContain("$19");
+    expect(calc).toContain(t.getPlan("Pro"));
+  });
+
+  it("states each plan's AI checks and the prepaid prices from the billing constants", () => {
+    const checks = renderToStaticMarkup(createElement(PricingChecks));
+    for (const text of ["50", "2,000", "5,000", "5,000 for $5", "10,000 for $10", "70,000 for $50"]) expect(checks).toContain(text);
+  });
+
+  it("ends on a plan pick whose button starts free, with the builder's ways to reach him", () => {
+    const close = renderToStaticMarkup(createElement(PricingClosing, { founding: false }));
+    expect(close).toMatch(/href="[^"]*\/sign-up"[^>]*>Start free, no card/);
+    expect(close).toContain("hello@uncoil.dev");
+    expect(close).toMatch(/<a[^>]+href="\/startups"[^>]*>Startups, students and open source<\/a>/);
   });
 
   it("keeps the demo's sign-up buttons for visitors on the demo itself", () => {
@@ -94,14 +86,4 @@ describe("pricing page server sections", () => {
     expect(compare("Spans per day")).toEqual(rows.map((r) => (r.daily === null ? "No daily cap" : r.daily.toLocaleString("en-US"))));
     expect(compare("Retention")).toEqual(rows.map((r) => `${r.retentionDays} days`));
   });
-
-  it("opens with every paid plan's price, Free and a way in, and the founding line only while the offer runs", () => {
-    const html = renderToStaticMarkup(createElement(PricingHero, { interval: "annual", onInterval: () => {}, t, founding: true }));
-    for (const price of ["$0", "$15", "$31"]) expect(html).toContain(price);
-    expect(html).toContain("/sign-up");
-    expect(html).toContain('href="/contact"');
-    expect(html).toContain("Founding members");
-    expect(renderToStaticMarkup(createElement(PricingHero, { interval: "monthly", onInterval: () => {}, t, founding: false }))).not.toContain("Founding members");
-  });
-
 });

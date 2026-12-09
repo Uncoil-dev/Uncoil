@@ -1,40 +1,71 @@
 "use client";
 
 import { useState } from "react";
+import { MotionConfig } from "framer-motion";
 import { type BillingInterval } from "@/lib/billing-links";
 import { getCopy, type Locale } from "@/lib/i18n";
-import { PricingHero } from "./pricing-hero";
-import { PricingProof } from "./pricing-proof";
-import { PricingVersus } from "./pricing-versus";
-import { PricingSetup } from "./pricing-setup";
-import { PricingExit } from "./pricing-exit";
-import { PricingData } from "./pricing-data";
-import { PricingDetails } from "./pricing-details";
-import { PricingQuestions } from "./pricing-questions";
+import { pricingPageFaqEntries } from "@/lib/pricing-faq";
+import { plans } from "@/lib/pricing-plans";
+import { Faq } from "@/components/marketing/home/faq";
+import { PAPER as HERO_PAPER } from "@/components/marketing/home/hero";
+import { GRID, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
+import { CODE, COIN, ProofStrip, type Fact } from "@/components/marketing/home/rounds/proof-strip";
+import { DASHES } from "@/components/marketing/home/rounds/broke-simple";
+import { SeamBand } from "@/components/marketing/home/seam-band";
+import { PricingTop } from "./pricing-top";
+import { PricingCounts } from "./pricing-counts";
+import { PricingCalc } from "./pricing-calc";
+import { PricingTable } from "./pricing-table";
+import { PricingChecks } from "./pricing-checks";
 import { PricingClosing } from "./pricing-closing";
-import { DitherSeam } from "./dither-seam";
+
+const INK = "#090909";
+const [free, pro, team] = plans;
+
+const CALENDAR = ["............", ".##########.", ".#.y....y.#.", ".##########.", ".#........#.", ".#.yy.##..#.", ".#........#.", ".#.##.##..#.", ".#........#.", ".##########.", "............", "............"];
+const PEOPLE = ["............", "...##...##..", "..#..#.#..#.", "..#..#.#..#.", "...##...##..", "..####.####.", ".#....#....#", ".#.yy.#.yy.#", ".#....#....#", "............", "............", "............"];
+
+/** The four facts under the plans: the free plan is real, history, people and open code. */
+const FACTS: readonly Fact[] = [
+  { icon: COIN, big: "$0", text: `Free for ${free.spanLimit.toLocaleString("en-US")} spans a month. No card, no trial clock.`, href: "/docs/plans-and-limits" },
+  { icon: CALENDAR, big: free.retention, text: `of history on Free. ${pro.name} and ${team.name} keep ${pro.retention}.`, href: "/docs/plans-and-limits" },
+  { icon: PEOPLE, big: "No seats", text: `A flat price per plan. Room for ${free.members} on Free, ${team.members} on ${team.name}.`, href: "#compare" },
+  { icon: CODE, big: "MIT", text: "The code is open. Self-host it on your own servers for free.", href: "https://github.com/Uncoil-dev/Uncoil" },
+];
 
 /**
- * The /pricing page, top to bottom: plans, the live demo, the bill elsewhere, setup, leaving, where data
- * lives, how far a plan goes, questions and a last word. Each section answers one question a buyer has before paying.
+ * The /pricing page, built from the homepage's parts, top to bottom: the plans under the headline,
+ * four facts, what counts toward a limit, the price at your volume, every plan side by side, what
+ * AI checks cost on top, questions, and a last pick. Each section answers one question a buyer has
+ * before paying, and neighbours differ in shape and ground.
  */
 export function PricingPage({ locale = "en", founding = false }: { locale?: Locale; founding?: boolean }) {
   const t = getCopy(locale).pricing;
   const [interval, setInterval] = useState<BillingInterval>("monthly");
   return (
-    <div className="overflow-x-clip bg-[#090909]">
-      <PricingHero interval={interval} onInterval={setInterval} t={t} founding={founding} />
-      <PricingProof />
-      <DitherSeam from="ink" to="cream" shape="hills" />
-      <PricingVersus />
-      <DitherSeam from="cream" to="ink" shape="steps" />
-      <PricingSetup />
-      <PricingExit />
-      <PricingData />
-      <PricingDetails t={t} />
-      <DitherSeam from="ink" to="cream" shape="slope" />
-      <PricingQuestions t={t} founding={founding} />
-      <PricingClosing founding={founding} />
-    </div>
+    <MotionConfig reducedMotion="user">
+      <div className="overflow-x-clip bg-[#eceae3]">
+        <PricingTop interval={interval} onInterval={setInterval} t={t} founding={founding} />
+        <SeamBand from={HERO_PAPER} to={{ ...DASHES, backgroundColor: INK }} kind="dissolve" seed={3} />
+        <ProofStrip facts={FACTS} label="The free plan in four facts" />
+        <PaperGround marks="counts" className="z-20">
+          <PricingCounts />
+        </PaperGround>
+        <SeamBand from={GRID} to={{ backgroundColor: INK }} kind="stairs" seed={4} />
+        <PricingCalc t={t} interval={interval} />
+        <SeamBand from={{ backgroundColor: INK }} to={GRID} kind="scan" />
+        <PaperGround marks="table">
+          <PricingTable t={t} />
+        </PaperGround>
+        <PaperGround marks="checks">
+          <PricingChecks />
+        </PaperGround>
+        <PaperGround marks="pricefaq">
+          <Faq items={pricingPageFaqEntries(t, founding)} title="Ask before you pay." n={null} />
+        </PaperGround>
+        <SeamBand from={GRID} to={INK_GRID} kind="dissolve" seed={7} />
+        <PricingClosing founding={founding} interval={interval} />
+      </div>
+    </MotionConfig>
   );
 }

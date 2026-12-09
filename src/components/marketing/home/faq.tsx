@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import { BACKUP_DAYS } from "@/lib/data-locations";
 import { plans } from "@/lib/pricing-plans";
@@ -32,20 +33,37 @@ function Toggle() {
   );
 }
 
-export function Faq() {
+/** Site paths in an answer ("/docs/evaluation") become links; the rest stays plain text. */
+export function linkPaths(text: string): ReactNode[] {
+  return text.split(/((?<=^|[\s(])\/[a-z0-9][a-z0-9\-/#]*[a-z0-9])/g).map((part, i) =>
+    i % 2 ? (
+      <Link key={i} href={part} className="underline underline-offset-4 hover:text-black">
+        {part}
+      </Link>
+    ) : (
+      part
+    ),
+  );
+}
+
+/**
+ * Questions that slide open, in two columns. The homepage passes nothing; another page passes its
+ * own `items` and `title`, and leaves out the chapter number with `n={null}`.
+ */
+export function Faq({ items = FAQS, title = "Quick answers.", n = "08" }: { items?: readonly (readonly [string, string])[]; title?: string; n?: string | null }) {
   return (
     <section id="faq" className="scroll-mt-16 px-5 py-10 text-[#090909] md:px-10 md:py-14" aria-labelledby="mix-faq-title">
       <div className={WRAP}>
-        <Eyebrow n="08" on="cream">Questions</Eyebrow>
+        {n && <Eyebrow n={n} on="cream">Questions</Eyebrow>}
         {/* Compact: the heading and docs link on one line, the questions in two columns below. */}
-        <div className={`${AFTER_EYEBROW} flex flex-wrap items-end justify-between gap-x-10 gap-y-3`}>
-          <h2 id="mix-faq-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em]">Quick answers.</h2>
+        <div className={`${n ? AFTER_EYEBROW : ""} flex flex-wrap items-end justify-between gap-x-10 gap-y-3`}>
+          <h2 id="mix-faq-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em]">{title}</h2>
           <Link href="/docs" className={`inline-flex min-h-11 w-fit items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`}>
             More in the docs <ArrowRight className="size-3.5" aria-hidden="true" />
           </Link>
         </div>
         <div className="mt-8 grid items-start gap-x-12 border-t border-[#090909] md:grid-cols-2">
-          {FAQS.map(([q, a], i) => (
+          {items.map(([q, a], i) => (
             <details
               key={q}
               // The answer slides open and shut: the details' content box animates its height where
@@ -59,7 +77,7 @@ export function Faq() {
                 </span>
                 <Toggle />
               </summary>
-              <p className="translate-y-1 pb-4 pl-9 text-[15px] leading-6 text-black/75 opacity-0 transition-[opacity,translate] duration-300 ease-out group-open:translate-y-0 group-open:opacity-100 motion-reduce:transition-none">{a}</p>
+              <p className="translate-y-1 pb-4 pl-9 text-[15px] leading-6 text-black/75 opacity-0 transition-[opacity,translate] duration-300 ease-out group-open:translate-y-0 group-open:opacity-100 motion-reduce:transition-none">{linkPaths(a)}</p>
             </details>
           ))}
         </div>

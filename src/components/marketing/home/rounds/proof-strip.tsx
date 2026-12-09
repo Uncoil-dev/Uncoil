@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Corners, DASHES } from "./broke-simple";
 
-const COIN = [
+export const COIN = [
   "............",
   "....####....",
   "..##....##..",
@@ -15,7 +15,7 @@ const COIN = [
   "....####....",
   "............",
 ];
-const CODE = [
+export const CODE = [
   "............",
   "............",
   "...#....#...",
@@ -29,7 +29,7 @@ const CODE = [
   "............",
   "............",
 ];
-const PIN = [
+export const PIN = [
   "............",
   "....####....",
   "...#....#...",
@@ -43,7 +43,7 @@ const PIN = [
   "..########..",
   "............",
 ];
-const LINES = [
+export const LINES = [
   "............",
   ".##########.",
   ".#........#.",
@@ -58,7 +58,10 @@ const LINES = [
   "............",
 ];
 
-const FACTS = [
+/** One fact: a pixel icon, a big word, a line and the page that backs it. */
+export type Fact = { icon: readonly string[]; big: string; text: string; href: string };
+
+const FACTS: readonly Fact[] = [
   {
     icon: COIN,
     big: "$0",
@@ -83,7 +86,7 @@ const FACTS = [
     text: "An import and init(). The next run shows up traced.",
     href: "/docs",
   },
-] as const;
+];
 
 function Icon({ icon }: { icon: readonly string[] }) {
   return (
@@ -112,17 +115,17 @@ function Icon({ icon }: { icon: readonly string[] }) {
 }
 
 /** Four plain facts under the hero, on a dark band that runs edge to edge. Each fact links to the page that backs it. */
-export function ProofStrip() {
+export function ProofStrip({ facts = FACTS, label = "Uncoil in four facts" }: { facts?: readonly Fact[]; label?: string }) {
   return (
     <section
       className="relative border-b-[6px] border-[#f4d44d] bg-[#090909] text-[#eceae3]"
       style={DASHES}
-      aria-label="Uncoil in four facts"
+      aria-label={label}
     >
       <div className="relative mx-auto w-full max-w-[1360px] md:px-10">
         <Corners />
         <ul className="grid sm:grid-cols-2 lg:grid-cols-4">
-          {FACTS.map((f, i) => (
+          {facts.map((f, i) => (
             <li
               key={f.big}
               className={`border-[#eceae3]/20 ${i ? "border-t sm:border-t-0 lg:border-l" : ""} ${i % 2 ? "sm:border-l" : ""} ${i > 1 ? "sm:border-t lg:border-t-0" : ""}`}

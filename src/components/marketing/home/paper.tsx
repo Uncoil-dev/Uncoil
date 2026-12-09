@@ -179,6 +179,28 @@ const SETS = {
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
   ],
+  // Pricing page: span bars and a ruler for what counts, a cut corner and stepped bracket for the table,
+  // nested frames and a fan for AI checks, arcs and hatching for the questions.
+  counts: [
+    { kind: "spans", top: "6%", left: "2%", w: 200, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "30%", w: 260, strong: true },
+    { kind: "notch", top: "60%", left: "-4%", w: 180 },
+  ],
+  table: [
+    { kind: "bracket", top: "30%", left: "calc(100% - 76px)", w: 56, strong: true },
+    { kind: "steps", top: "-2%", left: "-4%", w: 240 },
+    { kind: "crop", top: "calc(100% - 90px)", left: "6%", w: 160, strong: true },
+  ],
+  checks: [
+    { kind: "frames", top: "4%", left: "-5%", w: 240 },
+    { kind: "fan", top: "70%", left: "88%", w: 260, flip: true },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "50%", w: 420, strong: true },
+  ],
+  pricefaq: [
+    { kind: "arcs", top: "8%", left: "86%", w: 260 },
+    { kind: "hatch", top: "16px", left: "4%", w: 360, strong: true },
+    { kind: "ruler", top: "calc(100% - 50px)", left: "70%", w: 220, strong: true },
+  ],
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";

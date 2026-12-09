@@ -24,6 +24,7 @@ from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, close_limit, count_step
 from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, reset_guard_spend, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
 from .version import __version__
+from .spool import Spool
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Union, TypeVar, cast
@@ -394,6 +395,8 @@ def _reset_clients_after_fork() -> None:
         live._queue = queue.Queue(maxsize=live.MAX_QUEUED_SPANS)
         live._sender = None
         live._sender_lock = threading.Lock()
+        if live._spool:
+            live._spool = live._spool.fork()
 
 
 if hasattr(os, "register_at_fork"):
@@ -438,7 +441,7 @@ class UncoilClient:
         "us": "https://us.cloud.uncoil.dev",
     }
 
-    def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None, enabled: Optional[bool] = None, metadata: Optional[Dict[str, Any]] = None, flush_on_exit: bool = True, debug: Optional[bool] = None):
+    def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None, enabled: Optional[bool] = None, metadata: Optional[Dict[str, Any]] = None, flush_on_exit: bool = True, debug: Optional[bool] = None, spool: Union[bool, str, None] = None):
         self.on_error = on_error
         # When False, spans still queued at interpreter exit are left for the caller's own flush().
         self.flush_on_exit = flush_on_exit
@@ -505,6 +508,18 @@ class UncoilClient:
         self._sender: Optional[threading.Thread] = None
         self._paused_until = 0.0  # monotonic time before which the sender holds back after a 429
         self._sender_lock = threading.Lock()
+        # Spans wait in a file on disk until Uncoil answers, and the next start sends what a crash left behind.
+        self._spool = Spool.create(self.api_key, spool) if self.api_key else None
+        if self._spool:
+            try:
+                saved, release_claimed = self._spool.take_abandoned()
+                if saved:
+                    self._log(f"sending {len(saved)} spans left on disk by an earlier run")
+                for item in saved:
+                    self._send_span(item)
+                release_claimed()  # _send_span wrote each one to this client's spool first
+            except Exception:
+                pass  # replay is best effort and must never break the app
 
     @staticmethod
     def _api_key_region(api_key: str) -> Optional[str]:
@@ -623,6 +638,11 @@ class UncoilClient:
 
     def _send_span(self, span: Dict[str, Any]):
         """Hand the span to the background sender so tracing never waits on the network."""
+        if self._spool and isinstance(span.get("spanId"), str):
+            try:
+                self._spool.write(span["spanId"], json.dumps(span, default=str))
+            except Exception:
+                pass
         with self._sender_lock:
             # The thread check also restarts the sender in a forked child, where threads do not survive.
             if self._sender is None or not self._sender.is_alive():
@@ -654,6 +674,8 @@ class UncoilClient:
                 pass  # a failure while reporting (for example a closed stdout) or an exit request must not stop the sender and strand queued spans
             finally:
                 self._queue.task_done()
+                if self._spool and self._queue.unfinished_tasks == 0:
+                    self._spool.compact()
 
     def flush(self, timeout: Optional[float] = 10) -> bool:
         """Wait until queued spans are sent. Returns False if some are still waiting after ``timeout`` seconds; ``None`` waits until all are sent."""
@@ -688,6 +710,9 @@ class UncoilClient:
                     time.sleep(_retry_after_seconds(response))
                     continue
                 break
+            # An answer other than a 5xx, 408 or 429 is final, so the span leaves the disk copy; those are tried again on the next start.
+            if self._spool and status < 500 and status not in (408, 429):
+                self._spool.done(span.get("spanId", ""))
             if status == 429:
                 if self._report_plan_limit(response):
                     return

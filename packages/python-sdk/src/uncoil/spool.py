@@ -1,0 +1,186 @@
+"""Crash-safe copy of spans on disk.
+
+Each span is appended to a JSONL file before it is sent, and a ``{"done": spanId}`` line follows once
+Uncoil answers, so the spans of a process that crashed or lost its network are sent by the next client
+that starts with the same API key.
+"""
+import hashlib
+import itertools
+import json
+import os
+import re
+import sys
+import threading
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+
+# A spool file stops taking new spans past this size; those spans are still sent, just not kept on disk.
+MAX_SPOOL_FILE_BYTES = 10 * 1024 * 1024
+# Spool files older than this are deleted unread on the next start.
+MAX_SPOOL_AGE_SECONDS = 7 * 24 * 60 * 60
+_IMPORTED_AT = time.time()
+_COUNTER = itertools.count()
+_NAME = re.compile(r"^([0-9a-f]{12})\.(\d+)\.[\w-]+\.jsonl$")
+
+
+def _process_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        # os.kill on Windows ends the process, so ask the kernel whether it is still running instead.
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return kernel32.GetLastError() == 5  # access denied: it exists
+        try:
+            code = ctypes.c_ulong()
+            kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+class Spool:
+    def __init__(self, directory: str, prefix: str):
+        self.dir = directory
+        self.prefix = prefix
+        self.file = os.path.join(directory, f"{prefix}.{os.getpid()}.{int(time.time() * 1000)}-{next(_COUNTER)}.jsonl")
+        self._bytes = 0
+        self._open: Dict[str, str] = {}
+        self._broken = False
+        self._lock = threading.Lock()
+
+    @classmethod
+    def create(cls, api_key: str, option: Union[bool, str, None]) -> Optional["Spool"]:
+        """``option`` False turns the spool off, a string picks the folder. UNCOIL_SPOOL=off and UNCOIL_SPOOL_DIR do the same."""
+        try:
+            if not api_key or option is False:
+                return None
+            if not isinstance(option, str) and (os.environ.get("UNCOIL_SPOOL") or "").strip().lower() in ("0", "false", "no", "off"):
+                return None
+            directory = option if isinstance(option, str) and option else (os.environ.get("UNCOIL_SPOOL_DIR") or "").strip() or os.path.join(os.path.expanduser("~"), ".uncoil", "spool")
+            return cls(directory, hashlib.sha256(api_key.encode()).hexdigest()[:12])
+        except Exception:
+            return None
+
+    def fork(self) -> "Spool":
+        """A forked child writes its own file, so it never rewrites the parent's."""
+        return Spool(self.dir, self.prefix)
+
+    def _append(self, line: str) -> None:
+        if self._broken:
+            return
+        try:
+            if self._bytes == 0:
+                os.makedirs(self.dir, mode=0o700, exist_ok=True)
+            # Spans can hold prompts, so only the user who runs the app may read them.
+            fd = os.open(self.file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+            self._bytes += len(line.encode()) + 1
+        except Exception:
+            # A read-only or full disk (serverless, locked-down containers) turns the spool off; sending goes on.
+            self._broken = True
+
+    def write(self, span_id: str, line: str) -> None:
+        """Keep a span on disk until ``done`` is called for it."""
+        size = len(line.encode())
+        with self._lock:
+            # Answered spans only take room until the next compact, so a busy app clears them before giving up on the disk copy.
+            if self._bytes + size > MAX_SPOOL_FILE_BYTES:
+                self._compact()
+            if self._bytes + size > MAX_SPOOL_FILE_BYTES:
+                return
+            self._open[span_id] = line
+            self._append(line)
+
+    def done(self, span_id: str) -> None:
+        """Uncoil answered for this span, so it is not sent again after a crash."""
+        with self._lock:
+            if self._open.pop(span_id, None) is not None:
+                self._append(json.dumps({"done": span_id}))
+
+    def compact(self) -> None:
+        with self._lock:
+            self._compact()
+
+    def _compact(self) -> None:
+        """Rewrite the file with only unanswered spans; a temp file and rename keep it whole through a crash."""
+        if self._broken or self._bytes == 0:
+            return
+        try:
+            if not self._open:
+                os.remove(self.file)
+                self._bytes = 0
+                return
+            text = "\n".join(self._open.values()) + "\n"
+            fd = os.open(self.file + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            os.replace(self.file + ".tmp", self.file)
+            self._bytes = len(text.encode())
+        except Exception:
+            self._broken = True
+
+    def take_abandoned(self) -> Tuple[List[Dict[str, Any]], Callable[[], None]]:
+        """Claim the files of processes with this key that are gone and return their unanswered spans.
+
+        Call the returned ``release`` once those spans are in this spool, so a crash during replay loses
+        nothing. At most half a file's worth is claimed per start; the rest waits for the next one.
+        """
+        spans: List[Dict[str, Any]] = []
+        claimed: List[str] = []
+
+        def release() -> None:
+            for path in claimed:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+
+        try:
+            names = os.listdir(self.dir)
+        except OSError:
+            return spans, release
+        budget = MAX_SPOOL_FILE_BYTES // 2
+        for name in names:
+            match = _NAME.match(name)
+            full = os.path.join(self.dir, name)
+            if budget <= 0 or not match or match.group(1) != self.prefix or full == self.file:
+                continue
+            try:
+                mtime = os.stat(full).st_mtime
+                if time.time() - mtime > MAX_SPOOL_AGE_SECONDS:
+                    os.remove(full)
+                    continue
+                # Our own pid on a file older than this process means an earlier run (a restarted container) left it.
+                pid = int(match.group(2))
+                if (mtime >= _IMPORTED_AT) if pid == os.getpid() else _process_alive(pid):
+                    continue
+                target = f"{full}.claim-{os.getpid()}"
+                os.rename(full, target)
+                claimed.append(target)
+                with open(target, encoding="utf-8") as handle:
+                    text = handle.read()
+                budget -= len(text.encode())
+                pending: Dict[str, Dict[str, Any]] = {}
+                for line in text.split("\n"):
+                    try:
+                        item = json.loads(line)
+                    except ValueError:
+                        continue  # a line cut off by the crash
+                    if isinstance(item, dict) and isinstance(item.get("done"), str):
+                        pending.pop(item["done"], None)
+                    elif isinstance(item, dict) and isinstance(item.get("spanId"), str):
+                        pending[item["spanId"]] = item
+                spans.extend(pending.values())
+            except Exception:
+                continue  # another process claimed it first
+        return spans, release

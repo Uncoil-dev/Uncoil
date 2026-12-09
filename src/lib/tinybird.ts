@@ -980,20 +980,37 @@ function promptRunsSql(scope: string) {
     ) GROUP BY runId`;
 }
 
+/** Share of a step's later runs a new prompt must reach to count as a change, so a prompt used now and then (a fallback, a retry) does not. */
+export const VERSION_MIN_SHARE = 0.3;
+
 /**
- * One row per run with the prompt version it ran on. An agent gets a new version each time one of its model steps
- * is first seen with a prompt it had not used before in the range; every run from then until the next change
- * belongs to that version. Versions are worked out from the time range alone, so other filters never move them.
+ * The prompts that start a version, with the step that uses them. The prompts of an agent's first run in the range
+ * start its first version. After that, a prompt starts a new version when its step had run with another prompt
+ * before, and it then ran in at least 2 runs and VERSION_MIN_SHARE of that step's runs since it was first seen.
+ * A prompt that only fills in names or numbers keeps one fingerprint, and a step seen for the first time is not a change.
+ */
+function promptChangesSql(scope: string) {
+  const runs = promptRunsSql(scope);
+  return `SELECT agent, promptId, step, preview, firstSeen FROM (
+      SELECT agent, tupleElement(p, 1) AS promptId, tupleElement(p, 2) AS step, argMin(tupleElement(p, 3), startedAt) AS preview, min(startedAt) AS firstSeen, uniqExact(runId) AS runs
+      FROM (${runs}) ARRAY JOIN prompts AS p GROUP BY agent, promptId, step
+    ) AS p
+    INNER JOIN (
+      SELECT agent, step, groupArray(startedAt) AS starts FROM (SELECT DISTINCT agent, runId, startedAt, tupleElement(p, 2) AS step FROM (${runs}) ARRAY JOIN prompts AS p) GROUP BY agent, step
+    ) AS s USING (agent, step)
+    INNER JOIN (SELECT agent, min(startedAt) AS agentFirst FROM (${runs}) WHERE notEmpty(prompts) GROUP BY agent) AS a USING agent
+    WHERE firstSeen = agentFirst OR (arrayExists(t -> t < firstSeen, starts) AND runs >= 2 AND runs >= ${VERSION_MIN_SHARE} * arrayCount(t -> t >= firstSeen, starts))`;
+}
+
+/**
+ * One row per run with the prompt version it ran on: every run from a change until the next belongs to that
+ * version. Versions are worked out from the time range alone, so other filters never move them.
  */
 function versionRunsSql(scope: string) {
   return `SELECT runId, agent, startedAt, arrayCount(t -> t <= startedAt, changes) AS versionNumber, changes[versionNumber] AS versionStart,
       lower(hex(cityHash64(agent, versionStart))) AS versionId
     FROM (${promptRunsSql(scope)}) AS r
-    INNER JOIN (
-      SELECT agent, arraySort(groupUniqArray(firstSeen)) AS changes FROM (
-        SELECT agent, tupleElement(p, 1) AS promptId, min(startedAt) AS firstSeen FROM (${promptRunsSql(scope)}) ARRAY JOIN prompts AS p GROUP BY agent, promptId
-      ) GROUP BY agent
-    ) AS c USING agent
+    INNER JOIN (SELECT agent, arraySort(groupUniqArray(firstSeen)) AS changes FROM (${promptChangesSql(scope)}) GROUP BY agent) AS c USING agent
     WHERE versionNumber > 0`;
 }
 
@@ -1014,9 +1031,7 @@ export async function traceAgentVersions(projectId: string, filters: TraceListFi
     LIMIT ${VERSION_LIMIT} BY agent
     SETTINGS join_use_nulls = 0`);
   const prompts = rows.length ? await tinybirdRows<{ agent: string; firstSeen: number | string; id: string; step: string; preview: string }>(`
-    SELECT agent, toUnixTimestamp(min(startedAt)) AS firstSeen, tupleElement(p, 1) AS id, argMin(tupleElement(p, 2), startedAt) AS step, argMin(tupleElement(p, 3), startedAt) AS preview
-    FROM (${promptRunsSql(scope)}) ARRAY JOIN prompts AS p
-    GROUP BY agent, id ORDER BY step, id`) : [];
+    SELECT agent, toUnixTimestamp(firstSeen) AS firstSeen, promptId AS id, step, preview FROM (${promptChangesSql(scope)}) ORDER BY step, id`) : [];
   const promptsAt = new Map<string, PromptVersionPrompt[]>();
   for (const { agent, firstSeen, id, step, preview } of prompts) {
     const key = `${agent}\n${Number(firstSeen)}`;

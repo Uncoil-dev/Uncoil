@@ -34,9 +34,12 @@ describe.skipIf(!url)("prompt versions against ClickHouse", () => {
     // Version 1: a classifier and the main prompt. Only the order number differs between runs, so it is one version.
     await insertRun("s1", "support", 60, [["mini", chat("Classify the request.")], ["gpt-x", chat("You are support. Order 123 is open.")]]);
     await insertRun("s2", "support", 50, [["mini", chat("Classify the request.")], ["gpt-x", chat("You are support. Order 456 is open.")]], true);
+    // A fallback prompt used once is not a change.
+    await insertRun("s2b", "support", 45, [["mini", chat("Classify the request.")], ["gpt-x", chat("Apologise and hand over to a human.")]]);
     // Version 2: the main prompt was reworded. The same text sent as a top-level system field or as text blocks is the same prompt.
     await insertRun("s3", "support", 40, [["mini", chat("Classify the request.")], ["gpt-x", { system: "You are support. Be brief.", messages: [] }]]);
-    await insertRun("s4", "support", 30, [["mini", chat("Classify the request.")], ["gpt-x", [{ role: "system", content: [{ type: "text", text: "You are support. Be brief." }] }]]]);
+    // A step seen for the first time is not a change either.
+    await insertRun("s4", "support", 30, [["mini", chat("Classify the request.")], ["gpt-x", [{ role: "system", content: [{ type: "text", text: "You are support. Be brief." }] }]], ["judge", chat("Grade the answer.")]]);
     // A responses-style call carries its prompt as instructions; an agent with no prompt at all has no versions.
     await insertRun("w1", "writer", 20, [["gpt-x", { instructions: "Write a short reply.", input: "hi" }]]);
     await insertRun("b1", "billing", 10, [["gpt-x", [{ role: "user", content: "hi" }]]]);
@@ -49,7 +52,8 @@ describe.skipIf(!url)("prompt versions against ClickHouse", () => {
     const [latest, first] = agents[0]!.versions;
     expect(agents[0]!.totalVersions).toBe(2);
     expect(latest).toMatchObject({ number: 2, runs: 2, successRate: 1, sampleRunId: "s4", prompts: [{ step: "gpt-x", preview: "You are support. Be brief." }] });
-    expect(first).toMatchObject({ number: 1, runs: 2, successRate: 0.5 });
+    expect(first).toMatchObject({ number: 1, runs: 3 });
+    expect(first!.successRate).toBeCloseTo(2 / 3, 5);
     expect(first!.prompts.map((prompt) => [prompt.step, prompt.preview])).toEqual([["gpt-x", "You are support. Order 123 is open."], ["mini", "Classify the request."]]);
     expect(new Date(latest!.startedAt).getTime()).toBeGreaterThan(new Date(first!.startedAt).getTime());
     expect(agents[1]!.versions[0]!.prompts[0]!.preview).toBe("Write a short reply.");

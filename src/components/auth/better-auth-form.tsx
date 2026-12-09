@@ -105,7 +105,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
             <input id="auth-password" required minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} type={showPassword ? "text" : "password"} autoComplete={mode === "sign-up" ? "new-password" : "current-password"} className="h-12 w-full border-2 border-[#090909] bg-white px-3 pr-12 text-sm text-black outline-none" />
             <button type="button" onClick={() => setShowPassword((value) => !value)} className="active-press absolute inset-y-0 right-0 flex w-12 items-center justify-center text-black/55 hover:text-black" aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</button>
           </div>
-          {mode === "sign-up" ? <p className="mt-2 font-mono text-[8px] uppercase tracking-[0.1em] text-black/55">8–128 characters</p> : null}
+          {mode === "sign-up" ? <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.1em] text-black/65">8–128 characters</p> : null}
         </div>
 
         {error ? <p role="alert" aria-live="polite" className="flex gap-2.5 border-2 border-[#090909] bg-white p-3 text-xs leading-5 text-black"><span className="mt-1 size-2 shrink-0 bg-[#090909]" aria-hidden="true" />{error}</p> : null}

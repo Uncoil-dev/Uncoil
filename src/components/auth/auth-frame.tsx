@@ -121,7 +121,7 @@ export function AuthFrame({
               <Link href={`/cloud?next=/${next}`} className={link}>
                 {region.flag} {region.shortName} · Change
               </Link>
-              <Link href={process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev"} className={`${link} hidden sm:inline-flex`}>
+              <Link href={process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev"} className={link}>
                 Site <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </Link>
             </span>

@@ -165,7 +165,8 @@ export function resolveCostUsd(reported: number | undefined, modelId: string | u
 }
 
 /** Where a stored cost came from: sent by the caller, the project's own prices, public list prices, or nothing known. */
-export type CostSource = "reported" | "project" | "list" | "none";
+export type CostSource = "reported" | "project" | "list" | "none" | "unpriced";
+// "unpriced" is a step with token counts and no known price for its model; its 0 is unknown, not free.
 
 /**
  * Like resolveCostUsd, and also says where the cost came from. Order: a positive reported cost, a zero the caller marked
@@ -188,11 +189,12 @@ export function resolveCost(
   if (own) return { costUsd: costFromTokens(own, inputTokens, outputTokens, cache), source: "project" };
   const list = findListPrice(modelId, listPrices);
   if (list) return { costUsd: costFromTokens(list, inputTokens, outputTokens, cache), source: "list" };
-  return { costUsd: 0, source: "none" };
+  return { costUsd: 0, source: "unpriced" };
 }
 
-/** Metadata to store with a priced step: only ingest may mark a cost as list-priced, so a mark the sender put there is dropped. */
+/** Metadata to store with a priced step: only ingest may mark a cost as list-priced or unknown, so a mark the sender put there is dropped. */
 export function withCostSource<T extends Record<string, unknown>>(metadata: T, source: CostSource): Record<string, unknown> {
   const kept = Object.fromEntries(Object.entries(metadata).filter(([key]) => key !== "costSource"));
-  return source === "list" ? { ...kept, costSource: "list" } : kept;
+  if (source === "list") return { ...kept, costSource: "list" };
+  return source === "unpriced" ? { ...kept, costSource: "none" } : kept;
 }

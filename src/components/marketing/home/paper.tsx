@@ -179,6 +179,18 @@ const SETS = {
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
   ],
+  // The status page's history sheet: a band behind the heading, crop marks round the ledger, a ruler under it.
+  uptime: [
+    { kind: "band", top: "10%", left: "-5%", w: 300 },
+    { kind: "crop", top: "6%", left: "86%", w: 160, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "52%", w: 220, strong: true },
+  ],
+  // On ink, round the status page's report: frames top right, a stepped bracket and a fan low left.
+  report: [
+    { kind: "frames", top: "6%", left: "86%", w: 220 },
+    { kind: "bracket", top: "20%", left: "2%", w: 56 },
+    { kind: "fan", top: "72%", left: "-2%", w: 260, flip: true },
+  ],
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";

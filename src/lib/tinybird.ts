@@ -853,6 +853,46 @@ export async function unlabelledFinishedRunIds(projectId: string, limit: number)
   return rows.map((row) => row.runId);
 }
 
+export type FailureImpactRow = {
+  failureType: string; runs: number; recovered: number; users: number; replied: number; frustrated: number;
+  costUsd: number; wastedAfterFailureUsd: number; avgTimeToFailMs: number; previousRuns: number;
+};
+
+/**
+ * Impact of each failure type between `fromMs` and `toMs`, with the run count for the period of the same length
+ * just before it, and runs per hour (spans up to two days) or per day for each type. The row with an empty
+ * failureType holds the runs that did not fail, so shares can be taken of all runs.
+ */
+export async function failureImpact(projectId: string, fromMs: number, toMs: number) {
+  const span = Math.max(1, toMs - fromMs);
+  const at = (ms: number) => `toDateTime(${Math.floor(ms / 1000)})`;
+  const scope = `projectId = '${sqlString(projectId)}' AND createdAt >= ${at(fromMs - span)} AND createdAt < ${at(toMs)}`;
+  const cur = `createdAt >= ${at(fromMs)}`;
+  const bucket = span <= 2 * 86_400_000 ? "toStartOfHour(createdAt)" : "toStartOfDay(createdAt)";
+  const num = (value: unknown) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
+  const [types, series] = await Promise.all([
+    // Aliases differ from the column names: ClickHouse would otherwise read `replied` inside a later aggregate as the alias.
+    tinybirdRows<Record<string, string | number>>(`
+      SELECT failureType, countIf(${cur}) AS runCount, countIf(${cur} AND status = 'recovered') AS recoveredRuns,
+        uniqExactIf(endUserId, ${cur} AND endUserId != '') AS userCount, countIf(${cur} AND replied = 1) AS repliedRuns,
+        countIf(${cur} AND replied = 1 AND frustrated = 1) AS frustratedRuns, sumIf(costUsd, ${cur}) AS totalCost,
+        sumIf(wastedAfterFailureUsd, ${cur}) AS wastedCost, avgIf(timeToFailMs, ${cur} AND timeToFailMs > 0) AS meanTimeToFail,
+        countIf(NOT ${cur}) AS previousRunCount
+      FROM run_labels FINAL WHERE ${scope} GROUP BY failureType ORDER BY runCount DESC`),
+    tinybirdRows<{ bucket: string; failureType: string; runs: string | number }>(`
+      SELECT ${bucket} AS bucket, failureType, count() AS runs FROM run_labels FINAL
+      WHERE ${scope} AND ${cur} AND failureType != '' GROUP BY bucket, failureType ORDER BY bucket, failureType`),
+  ]);
+  return {
+    types: types.map((row) => ({
+      failureType: String(row.failureType), runs: num(row.runCount), recovered: num(row.recoveredRuns), users: num(row.userCount),
+      replied: num(row.repliedRuns), frustrated: num(row.frustratedRuns), costUsd: num(row.totalCost),
+      wastedAfterFailureUsd: num(row.wastedCost), avgTimeToFailMs: num(row.meanTimeToFail), previousRuns: num(row.previousRunCount),
+    })),
+    series: series.map((row) => ({ bucket: String(row.bucket), failureType: row.failureType, runs: num(row.runs) })),
+  };
+}
+
 export type MapNode = { id: string; kind: string; name: string; count: number; traces: number; errors: number; p50LatencyMs: number };
 export type MapEdge = { source: string; target: string; count: number; back?: number; errors: number; traces: number; errorRate: number; p50LatencyMs: number };
 export const MAP_NODE_LIMIT = 40;

@@ -37,7 +37,7 @@ def _parse_csv(text: str) -> List[Row]:
 
 
 def parse_gateway_export(text: str) -> List[Row]:
-    """Reads an export the same way as the TypeScript CLI: a JSON array, an object with a `data`, `rows` or `requests` array, JSON lines, or CSV with a header row."""
+    """Reads an export the same way as the TypeScript CLI: a JSON array, an object with a `data`, `rows`, `requests` or `runs` array, JSON lines, or CSV with a header row."""
     trimmed = text.lstrip("\ufeff").strip()
     if not trimmed:
         return []
@@ -48,7 +48,7 @@ def parse_gateway_export(text: str) -> List[Row]:
             return [json.loads(line) for line in trimmed.splitlines() if line.strip()]
         if isinstance(parsed, list):
             return parsed
-        inner = next((parsed[k] for k in ("data", "rows", "requests") if isinstance(parsed, dict) and parsed.get(k) is not None), None)
+        inner = next((parsed[k] for k in ("data", "rows", "requests", "runs") if isinstance(parsed, dict) and parsed.get(k) is not None), None)
         return inner if isinstance(inner, list) else [parsed]
     return _parse_csv(trimmed)
 
@@ -199,6 +199,82 @@ def map_portkey_row(row: Row) -> Optional[Dict[str, Any]]:
     return span
 
 
+def _elapsed(start: Optional[str], end: Optional[str]) -> Optional[int]:
+    if not start or not end:
+        return None
+    started, ended = (datetime.fromisoformat(value.replace("Z", "+00:00")) for value in (start, end))
+    return max(0, round((ended - started).total_seconds() * 1000))
+
+
+STEP_TYPES = {"generation": "llm_call", "llm": "llm_call", "tool": "tool_call", "retriever": "retrieval", "retrieval": "retrieval"}
+
+
+def _step(source: str, row_id: str, trace: Optional[str], parent: Optional[str], kind: Any, name: Optional[str], start: Optional[str], end: Optional[str], **fields: Any) -> Dict[str, Any]:
+    """Builds a span for one step of a trace export; steps keep their trace and parent so each trace imports as one run with the same tree."""
+    span_type = STEP_TYPES.get(str(kind or "").lower(), "agent")
+    span = {
+        "spanId": f"import_{source}_{row_id}", "runId": f"import_{source}_{trace or row_id}",
+        "parentSpanId": f"import_{source}_{parent}" if parent else None, "spanType": span_type,
+        "toolName": name if span_type == "tool_call" else None, "createdAt": start, "latencyMs": _elapsed(start, end),
+        "tags": [f"{source}-import"], **fields,
+    }
+    span["metadata"] = {**fields.get("metadata", {}), **({"step": name} if name else {}), "source": f"{source}-import"}
+    return {k: v for k, v in span.items() if v is not None}
+
+
+def _first(*values: Any) -> Any:
+    return next((v for v in values if v not in (None, "")), None)
+
+
+def map_langfuse_row(row: Row) -> Optional[Dict[str, Any]]:
+    """Turns one observation of a Langfuse export (camelCase from the UI or API, snake_case from blob storage) into an Uncoil span, or None when it has no id. Ids match the TypeScript CLI."""
+    obs_id = _text(_pick(row, "id"))
+    if not obs_id:
+        return None
+    parent = _text(_pick(row, "parentObservationId", "parent_observation_id"))
+    usage = _object(_pick(row, "usageDetails", "usage_details", "usage"))
+    name = _text(row.get("name"))
+    failed = str(row.get("level") or "").upper() == "ERROR"
+    return _step(
+        "langfuse", obs_id, _text(_pick(row, "traceId", "trace_id")), parent, row.get("type"), name,
+        _iso(_text(_pick(row, "startTime", "start_time", "timestamp"))), _iso(_text(_pick(row, "endTime", "end_time"))),
+        traceName=_text(_pick(row, "traceName", "trace_name")) or (None if parent else name),
+        modelId=_text(_pick(row, "model", "providedModelName", "provided_model_name")),
+        input=_body(row.get("input")), output=_body(row.get("output")),
+        inputTokens=_num(_first(usage.get("input"), row.get("promptTokens"))),
+        outputTokens=_num(_first(usage.get("output"), row.get("completionTokens"))),
+        costUsd=_num(_first(_pick(row, "calculatedTotalCost", "totalCost", "total_cost"), _object(_pick(row, "costDetails", "cost_details")).get("total"))),
+        endUserId=_text(_pick(row, "userId", "user_id")), sessionId=_text(_pick(row, "sessionId", "session_id")),
+        errorType="imported_error" if failed else None,
+        errorMessage=(_text(_pick(row, "statusMessage", "status_message")) or "Step failed") if failed else None,
+        metadata=_object(row.get("metadata")),
+    )
+
+
+def map_langsmith_row(row: Row) -> Optional[Dict[str, Any]]:
+    """Turns one run of a LangSmith export into an Uncoil span, or None when it has no id. The model, thread and user come from the run metadata; LangSmith's session_id is the tracing project, so it is not the session. Ids match the TypeScript CLI."""
+    run_id = _text(_pick(row, "id"))
+    if not run_id:
+        return None
+    extra = _object(row.get("extra"))
+    meta = _object(extra.get("metadata"))
+    params = _object(extra.get("invocation_params"))
+    parent = _text(_pick(row, "parent_run_id"))
+    name = _text(row.get("name"))
+    error = _text(_pick(row, "error"))
+    return _step(
+        "langsmith", run_id, _text(_pick(row, "trace_id")), parent, row.get("run_type"), name,
+        _iso(_text(row.get("start_time"))), _iso(_text(row.get("end_time"))),
+        traceName=None if parent else name,
+        modelId=_text(_first(meta.get("ls_model_name"), _pick(params, "model", "model_name"))),
+        input=_body(row.get("inputs")), output=_body(row.get("outputs")),
+        inputTokens=_num(row.get("prompt_tokens")), outputTokens=_num(row.get("completion_tokens")), costUsd=_num(row.get("total_cost")),
+        endUserId=_text(_pick(meta, "user_id")), sessionId=_text(_pick(meta, "thread_id", "session_id", "conversation_id")),
+        errorType="imported_error" if error else None, errorMessage=error,
+        metadata={k: v for k, v in meta.items() if not k.startswith("ls_")},
+    )
+
+
 def _with_required_fields(span: Dict[str, Any]) -> Dict[str, Any]:
     """Ingest needs a timestamp, a latency and an input or output; usage rows have no body and may have no time."""
     filled = {"createdAt": _iso(datetime.now(timezone.utc).isoformat()), "latencyMs": 0, **span}
@@ -289,7 +365,8 @@ def run_import(path: str, api_key: Optional[str] = None, region: Optional[str] =
             rows = parse_gateway_export(handle.read())
     except (OSError, UnicodeDecodeError, csv.Error, ValueError) as error:
         raise ValueError(f"Could not read {path}: {error}")
-    mapped = (None if not isinstance(row, dict) else map_usage_row(row, i) if fmt == "usage-csv" else map_portkey_row(row) if fmt == "portkey-json" else map_gateway_row(row) for i, row in enumerate(rows))
+    mapper = {"portkey-json": map_portkey_row, "langfuse-json": map_langfuse_row, "langsmith-json": map_langsmith_row}.get(fmt, map_gateway_row)
+    mapped = (None if not isinstance(row, dict) else map_usage_row(row, i) if fmt == "usage-csv" else mapper(row) for i, row in enumerate(rows))
     spans = [s for s in mapped if s is not None]
     summary = {"rows": len(rows), "sent": 0, "failed": 0, "skipped": len(rows) - len(spans), "dryRun": dry_run}
     if dry_run:
@@ -322,15 +399,15 @@ def format_summary(s: Dict[str, Any]) -> str:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="uncoil import", description="Imports a gateway log export or a provider usage CSV into Uncoil, one run per row, or an OTLP/JSON traces file as-is.")
     parser.add_argument("file")
-    parser.add_argument("--format", default="gateway-json", help="gateway-json (default), portkey-json, usage-csv or otlp-json")
+    parser.add_argument("--format", default="gateway-json", help="gateway-json (default), portkey-json, langfuse-json, langsmith-json, usage-csv or otlp-json")
     parser.add_argument("--dry-run", action="store_true", help="Count and map rows without sending anything")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: from the key)")
     parser.add_argument("--host", help="Override the ingest host")
     parser.add_argument("--json", action="store_true", help="Print the summary as JSON")
     args = parser.parse_args(argv)
-    if args.format not in ("gateway-json", "portkey-json", "usage-csv", "otlp-json"):
-        print(f"--format {args.format} is not supported. Use gateway-json, portkey-json, usage-csv or otlp-json.", file=sys.stderr)
+    if args.format not in ("gateway-json", "portkey-json", "langfuse-json", "langsmith-json", "usage-csv", "otlp-json"):
+        print(f"--format {args.format} is not supported. Use gateway-json, portkey-json, langfuse-json, langsmith-json, usage-csv or otlp-json.", file=sys.stderr)
         return 2
     if not args.key:
         from . import load_uncoil_env

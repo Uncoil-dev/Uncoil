@@ -58,6 +58,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Rate limit calculator](https://www.uncoil.dev/tools/rate-limit-calculator): How many users an app can serve within its provider's rate limits.
 - [Tracing bill calculator](https://www.uncoil.dev/tools/ai-observability-cost-calculator): Compare monthly bills on Langfuse, LangSmith, Helicone and Uncoil.
 - [Switch to Uncoil](https://www.uncoil.dev/switch): Move agent tracing from Langfuse, LangSmith, Helicone or OpenTelemetry.
+- [Coding session cost](https://www.uncoil.dev/tools/claude-code-cost): What each prompt in a Claude Code or Codex session cost at API prices.
 - [Free AI agent cost estimator](https://www.uncoil.dev/tools/ai-cost-estimator): Estimate cost per run, task and month.
 - [Best LLM observability tools](https://www.uncoil.dev/best-llm-observability-tools): How to choose a tool, and who each option fits.
 - [Questions answered](https://www.uncoil.dev/answers): Short answers on tracing and catching agent failures.

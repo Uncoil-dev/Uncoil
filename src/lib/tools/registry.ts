@@ -110,6 +110,15 @@ export const tools: readonly ToolEntry[] = [
     trackLine: "Caching only saves money if calls actually hit it. Uncoil shows tokens and cost on every call so you can see which ones paid full price.",
   },
   {
+    slug: "claude-code-cost",
+    name: "Coding session cost",
+    title: "Claude Code and Codex session cost viewer",
+    description: "Open a Claude Code or Codex session file and see what every prompt cost at API prices, with cache hits, models, tool calls and failures. Free, runs in your browser, nothing is uploaded.",
+    blurb: "Open a Claude Code or Codex session. See what each prompt cost.",
+    group: "Cost",
+    trackLine: "One file shows one session. With its plugin on, Uncoil tracks every Claude Code and Codex session, with spend by session and repo.",
+  },
+  {
     slug: "ai-cost-estimator",
     name: "AI cost estimator",
     title: "Free AI agent cost estimator",

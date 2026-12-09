@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { formatDuration } from "@/lib/utils";
-import { tracingHref } from "@/lib/tracing-href";
+import { bucketToRunsHref, tracingHref } from "@/lib/tracing-href";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   LineChart,
@@ -166,6 +166,11 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
       .filter((item) => item.status === "completed")
       .map((item) => item.traceId),
   );
+
+  const openBucket = (day: unknown, filters?: Record<string, string>) => {
+    const href = bucketToRunsHref(projectId, typeof day === "string" ? day : undefined, filters);
+    if (href) router.push(href);
+  };
 
   const failedRuns = recentRuns
     .filter((run) => run.status === "failed" && !reviewedTraceIds.has(run.runId))
@@ -553,7 +558,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
           </div>
           <div role="img" aria-label={describeRunTrend(runTrend)} className="h-[250px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={runTrend}>
+              <ComposedChart data={runTrend} style={{ cursor: "pointer" }} onClick={(state) => openBucket(state?.activeLabel)}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.12)" vertical={false} />
                 <XAxis
                   dataKey="day"
@@ -588,6 +593,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
                   stroke="#B45309"
                   strokeWidth={2}
                   dot={false}
+                  activeDot={{ r: 5, cursor: "pointer", onClick: (point: unknown, event: { stopPropagation?: () => void }) => { event?.stopPropagation?.(); openBucket((point as { payload?: { day?: string } }).payload?.day, { status: "error" }); } }}
                   name="Failure rate"
                 />
               </ComposedChart>
@@ -657,7 +663,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
           </div>
           <div role="img" aria-label={describeSpendTrend(dailyCosts)} className="h-[250px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={dailyCosts}>
+              <LineChart data={dailyCosts} style={{ cursor: "pointer" }} onClick={(state) => openBucket(state?.activeLabel)}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.12)" vertical={false} />
                 <XAxis
                   dataKey="day"

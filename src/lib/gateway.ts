@@ -16,7 +16,7 @@ export const GATEWAY_MAX_TEXT = 200_000;
 
 // Headers that belong to this hop, to the visitor's browser session, or to Uncoil itself never reach the provider.
 const DROPPED_REQUEST_HEADERS = new Set([
-  "host", "connection", "content-length", "transfer-encoding", "keep-alive", "upgrade", "te", "trailer",
+  "host", "connection", "content-length", "transfer-encoding", "keep-alive", "upgrade", "trailer",
   "proxy-authorization", "proxy-connection", "accept-encoding", "cookie", "x-real-ip", "forwarded",
 ]);
 // fetch already decoded the body, so the provider's encoding and length no longer describe it.

@@ -4,7 +4,7 @@ export type ColumnDef = { id: string; label: string; group: ColumnGroup; hint: s
 /** Optional per-trace values the list fetches only for the traces on the page, and only when their column is on. */
 export type TraceRowExtras = {
   lastSeenAt?: string; meta?: Record<string, string>;
-  llmCalls?: number; toolCalls?: number; slowestStepMs?: number; avgStepMs?: number; ttftMs?: number; retries?: number; timeouts?: number;
+  llmCalls?: number; toolCalls?: number; slowestStepMs?: number; slowestStepName?: string; avgStepMs?: number; ttftMs?: number; retries?: number; timeouts?: number;
   feedback?: string; firstErrorType?: string; firstErrorMessage?: string; tools?: string; models?: string; rootType?: string;
 };
 export type RowLike = TraceRowExtras & {
@@ -27,7 +27,7 @@ export const COLUMN_DEFS: ColumnDef[] = [
   { id: "steps", label: "Steps", group: "Performance", hint: "Number of steps" },
   { id: "llmCalls", label: "LLM calls", group: "Performance", hint: "Steps that called a model", extra: true },
   { id: "toolCalls", label: "Tool calls", group: "Performance", hint: "Steps that used a tool", extra: true },
-  { id: "slowestStepMs", label: "Slowest step", group: "Performance", hint: "Longest single step", extra: true },
+  { id: "slowestStepMs", label: "Slowest step", group: "Performance", hint: "The slowest step that does the work itself, with its time", extra: true },
   { id: "avgStepMs", label: "Average step", group: "Performance", hint: "Mean step duration", extra: true },
   { id: "retries", label: "Retries", group: "Performance", hint: "Total retries across steps", extra: true },
   { id: "timeouts", label: "Timeouts", group: "Performance", hint: "Steps that timed out", extra: true },

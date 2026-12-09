@@ -33,3 +33,21 @@ This project is in the ${regionName} region (UNCOIL_REGION=${region}, host ${hos
    ${doctorPass} If it fails, fix the cause and run it again.
 7. Run the agent once for real, then tell me which files you changed and give me this link to see the trace: ${traceUrl}`;
 }
+
+export type AgentLink = { id: "claude-code" | "cursor"; label: string; href: string };
+
+/**
+ * Links that open a coding agent with the setup prompt already typed in; the person still presses
+ * Enter. Claude Code takes at most 5,000 prompt characters and Cursor 10,000 URL characters, so a
+ * button is left out when the prompt would not fit (Copy still works). Keys never go into a URL.
+ */
+export function agentLinks(prompt: string): AgentLink[] {
+  const text = prompt.replace(/uncoil_sk_\S+/g, "<key from .env.local>");
+  const links: AgentLink[] = [];
+  if (text.length <= 5000) {
+    links.push({ id: "claude-code", label: "Open Claude Code", href: `claude-cli://open?q=${encodeURIComponent(text)}` });
+  }
+  const cursor = `https://cursor.com/link/prompt?text=${encodeURIComponent(text)}`;
+  if (cursor.length <= 10_000) links.push({ id: "cursor", label: "Open Cursor", href: cursor });
+  return links;
+}

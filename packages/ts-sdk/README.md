@@ -161,6 +161,9 @@ If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of 
   same address. Guarded runs check before they start and every 2 seconds (`refreshMs`); a halt stays on until
   it is cleared, so stopped agents do not restart on their own. If the switch cannot be reached for 10 seconds
   (`maxStaleMs`), or at the start of a run, the run stops. Trouble sending traces never stops a run.
+  From a terminal: `npx @uncoil.dev/sdk kill --agent planner --reason "runaway"` turns it on (or `--run <id>`,
+  `--project`), and `npx @uncoil.dev/sdk resume --agent planner` clears it. Turning it on is part of Pro and
+  Team; clearing works on every plan.
 
 - **Project cost cap (Pro and Team):** `npx @uncoil.dev/sdk guard set-cap 5` sets a cost cap per run for the
   whole project (`guard set-cap off` removes it; over HTTP it is `PUT /api/guard/cap` with `{ "maxCostUsd": 5 }`).
@@ -228,6 +231,37 @@ client.score(runId, "answer_quality", 0.92, { dataType: "numeric" });
 
 These helpers use the project API key, deduplicate when given a `dedupeKey`, and never throw into the agent process. A `NaN` or infinite number is not sent; it is reported once through `onError` as `bad_score_value`.
 
+## Evals in CI
+
+`Eval` runs your agent over a list of test cases, scores each answer from 0 to 1, records each case as a run in Uncoil, and fails the process (exit code 1) when too few cases pass or a case that passed before now fails.
+
+```typescript
+// evals/support.eval.ts
+import { Eval, exactMatch, includes } from "@uncoil.dev/sdk";
+
+await Eval("support answers", {
+  data: [
+    { name: "refund window", input: "How long do I have to ask for a refund?", expected: "30 days" },
+    { name: "reset password", input: "How do I reset my password?", expected: "Settings" },
+  ],
+  task: (question) => answerQuestion(question),
+  scores: [includes, ({ output }) => String(output).length < 600],
+  minPassRate: 0.9, // fail under 90% (default: every case must pass)
+  baseline: "eval-main.json", // a case that passed on main and fails now fails the build
+  out: "eval-results.json",
+});
+```
+
+A case passes when every score is at least `threshold` (default 1). A task that throws counts as a failed case with its error message. `exactMatch` and `includes` are built in; any function returning a number or a boolean is a scorer. Pass `trace: false` to skip recording runs.
+
+In GitHub Actions, run the eval as a step; the step fails when the eval fails:
+
+```yaml
+- run: npx tsx evals/support.eval.ts
+  env:
+    UNCOIL_API_KEY: ${{ secrets.UNCOIL_API_KEY }}
+```
+
 ## Overhead
 
 Recording a step adds about 0.02 ms on a laptop-class machine (10,000 steps, instant transport), and a dead network never blocks your code: sends happen in the background and are dropped when too many are waiting. A test keeps this under 0.2 ms per step.
@@ -258,6 +292,7 @@ Prompt responses are cached for 60 seconds by default. Pass `{ cacheTtlMs: 0, fa
 | `buildRedactor()` | Build the `redact` clean-up function from `RedactionOptions`. |
 | `sampleBucket()` | The stable 0 to 1 number behind the per-run `sampleRate` decision. |
 | `Step` | The step handle passed to `step()` callbacks. |
+| `formatEval()` | Format an eval report as the PASS or FAIL summary `Eval` prints. |
 | `formatReport()`, `maskKey()` | Format a doctor report, and show an API key as a safe fragment. |
 | `MAX_PAYLOAD_CHARS`, `MAX_STACK_TRACE_CHARS`, `MAX_IN_FLIGHT_SPANS` | Size limits: payload text, stack traces, spans kept in flight per client. |
 
@@ -440,7 +475,7 @@ A custom `host` that uses plain `http://` (other than `localhost`, `127.0.0.1` o
 
 A plain `402` response is reported as `plan_limit`: your plan's limit was reached and new spans are not recorded until you upgrade on the billing page or the limit resets.
 
-When a run wrapped in `traceAgent` fails, the SDK prints one line with the step that failed and a link to the run, for example `Uncoil: run failed at step "search_docs" -> https://eu.cloud.uncoil.dev/dashboard/<project>/tracing/<run>`. The link needs the project id (`projectId` or `UNCOIL_PROJECT_ID`, which `login` saves); without it the line shows the run id instead. Passing runs print nothing. The line is off when `NODE_ENV` or `environment` is `"production"`; set `failureLinks: false` (or `true`) to choose yourself.
+When a run wrapped in `traceAgent` fails, the SDK prints one line with the step that failed and a link to the run, for example `Uncoil: run failed at step "search_docs" -> https://eu.cloud.uncoil.dev/dashboard/<project>/tracing/<run>`. The link needs the project id (`projectId` or `UNCOIL_PROJECT_ID`, which `login` saves); without it the line shows the run id instead. In an interactive terminal a passing run prints `Uncoil: run done -> <same link>` too (only when the project id is known); set `UNCOIL_RUN_LINKS=0` to silence that line only. Both lines are off when `NODE_ENV` or `environment` is `"production"`; set `failureLinks: false` (or `true`) to choose yourself.
 
 ### Sign in from the terminal
 
@@ -455,11 +490,13 @@ Opens your browser so you can sign in (or create a free account), pick or create
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key. It warns, with the usual causes, when the key has not sent a trace in the last 24 hours; the warning is checked before the test trace is sent.
 `npx @uncoil.dev/sdk fix <runId> "what fixed it"` saves a short note (up to 500 characters) on a failed run. Uncoil groups failures by cause, so the next run that fails the same way shows the note as `known_fix` in `GET /api/v1/runs/{runId}`. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`.
 
+`npx @uncoil.dev/sdk verify <runId>` tells you whether the fix worked: how many runs failed the same way since your newest fix note, against the same length of time before it (up to 30 days), with the last run that still failed. `--since` takes `2h`, `7d`, a date or a release name instead; `--group <id>` checks an error group from the Tracing page (with `--since`). It says "too early" until 20 runs have come in. Exit codes: 0 fixed, better or too early, 1 still failing, 2 usage mistake or error, so it can gate a CI job. It uses `GET /api/v1/fixes/check`.
+
 `npx @uncoil.dev/sdk open [runId]` opens your dashboard in the default browser: the run in the trace viewer when you pass a run id, otherwise the project's runs list. The project comes from `UNCOIL_PROJECT_ID` (saved by `login`, read from `.env.local`/`.env`); without it the dashboard root opens. Use `--print` to print the address instead, and `--region` or `--host` to pick the host.
 
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
 
-`npx @uncoil.dev/sdk mcp install` adds the Uncoil trace MCP server to this project's coding agent config so it can read your runs. Claude Code is the default (`.mcp.json`); pass `--client cursor` for `.cursor/mcp.json`. The entry uses your region's host (`--region`, `--host`) and refers to the key as `UNCOIL_API_KEY` by name, so the key itself is never written. Existing servers in the file are kept, running it again changes nothing, and a file that is not valid JSON is left untouched. `--dry-run` prints the result without writing.
+`npx @uncoil.dev/sdk mcp install` adds the Uncoil trace MCP server to this project's coding agent config so it can read your runs. Claude Code is the default (`.mcp.json`); pass `--client cursor` for `.cursor/mcp.json`, `--client vscode` for `.vscode/mcp.json` `--client opencode` for `opencode.json` or `--client codex` for `.codex/config.toml` (Codex reads the key from `UNCOIL_API_KEY`). The entry uses your region's host (`--region`, `--host`, or the region `login` saved to `.env.local`) and refers to the key as `UNCOIL_API_KEY` by name, so the key itself is never written. Editors do not read `.env.local`, so set `UNCOIL_API_KEY` in the environment you start the editor from; the command warns when the key is only in `.env.local`. Existing servers in the file are kept, running it again changes nothing, and a file that is not valid JSON is left untouched. `--dry-run` prints the result without writing.
 
 ## Project check
 
@@ -498,6 +535,8 @@ Add `--write` to set the project up in one step, with no prompts: it appends an 
 `npx @uncoil.dev/sdk import export.json --format gateway-json` reads a request export from an LLM gateway (a JSON array, JSON lines, or a CSV with a header row) and sends each row to Uncoil as one run. Model, token counts, latency, cost, request and response bodies are kept; the user id becomes the end user, the session id becomes the session, and custom properties become run metadata. Imported runs are tagged `gateway-import`, and rows without a request id are skipped. Helicone exports work as they are: its CSV export is keyed by response id, and its `Helicone-Session-Id` property becomes the session. Add `--dry-run` to count what would be imported without sending anything or needing a key. It accepts `--key`, `--region`, `--host` and `--json`.
 
 For a Portkey log export (the JSON lines file from Portkey's Exports page or logs export API), use `--format portkey-json`. Portkey records cost in cents, so it is divided by 100 (a cost in another currency is left out); its token, timing and status fields are read under Portkey's own names, logs that share a trace id become one run, and the `_user` metadata key becomes the end user. Imported runs are tagged `portkey-import`.
+
+For a Langfuse observations export (from the UI download, the observations API or blob storage), use `--format langfuse-json`; for LangSmith runs saved as JSON (an array, JSON lines or a `runs` array, for example from `list_runs`), use `--format langsmith-json`. Each observation or run becomes one step under its parent, steps that share a trace id become one run, and a failed step keeps its error message. Model, tokens, USD cost, duration, user and session (LangSmith: the `thread_id` metadata) come along. Imported runs are tagged `langfuse-import` or `langsmith-import`.
 
 For a provider usage export with one row per period or request (a timestamp, model, input and output token counts and cost), use `--format usage-csv`. Each row becomes one LLM call tagged `usage-import`, with no request or response text. Rows without a model are skipped, and importing the same file twice sends the same run ids rather than new ones. Try it first with `--dry-run`.
 

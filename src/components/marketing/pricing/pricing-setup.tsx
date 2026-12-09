@@ -65,7 +65,7 @@ function ThreeSteps() {
   const steps = [
     { at: "0:00", title: "Install", body: <CodeBox id="shell" text={m.shell} label="Copy install commands" shell />, note: m.note },
     { at: "1:00", title: "Add one line", body: <CodeBox id="code" text={m.code} label="Copy code" />, note: "Every OpenAI, Anthropic and LangChain call is traced from here." },
-    { at: "2:00", title: "Run your agent", body: <p className={`p-5 text-[#eceae3]/85 ${BODY}`}>Its first run shows up in your dashboard with every step, its cost and its time.</p>, note: "Free covers 10k spans a month. No card." },
+    { at: "2:00", title: "Run your agent", body: <p className={`p-5 text-[#eceae3]/85 ${BODY}`}>Its first run shows up in your dashboard with every step, its cost and its time.</p>, note: "Free covers 50k spans a month. No card." },
   ];
   return (
     <section className="bg-[#090909] py-16 text-[#eceae3] md:py-24" aria-labelledby="setup-steps">

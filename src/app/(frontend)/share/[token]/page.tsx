@@ -44,6 +44,8 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
   const shared = await resolveToken(token);
   if (!shared) notFound();
 
+  // Links made with "hide inputs and outputs" show timing, cost and structure only; the text never leaves the server.
+  const hideContent = shared.hideContent === true;
   let spans: SharedSpan[] = [];
   let unavailable = false;
   try {
@@ -54,13 +56,13 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
       parentSpanId: span.parentSpanId || "",
       spanType: span.spanType,
       label: span.modelId || span.toolName || span.spanType,
-      input: redactForShare(span.input ?? ""),
-      output: redactForShare(span.output ?? ""),
+      input: hideContent ? "" : redactForShare(span.input ?? ""),
+      output: hideContent ? "" : redactForShare(span.output ?? ""),
       latencyMs: Number(span.latencyMs) || 0,
       costUsd: Number(span.costUsd) || 0,
       inputTokens: Number(span.inputTokens) || 0,
       outputTokens: Number(span.outputTokens) || 0,
-      errorMessage: redactForShare(span.errorMessage ?? ""),
+      errorMessage: hideContent ? "" : redactForShare(span.errorMessage ?? ""),
       createdAt: span.createdAt,
     }));
   } catch {

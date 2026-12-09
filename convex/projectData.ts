@@ -61,6 +61,8 @@ const PURGE_ONLY_TABLES = {
   traceSummaries: "by_projectId_and_runId",
   scoreConfigs: "by_projectId",
   resolvedErrorGroups: "by_projectId_and_signature",
+  // Mirrors agentRuns.keepUntil, which the export already carries.
+  keptRuns: "by_projectId_and_keepUntil",
 } as const;
 
 type ExportableTable = keyof typeof PROJECT_TABLES;

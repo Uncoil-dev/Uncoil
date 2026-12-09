@@ -1,0 +1,22 @@
+name: Eval report
+description: Posts or updates one pull request comment with the eval pass rate compared with main.
+inputs:
+  results:
+    description: Path to the eval results JSON from this run.
+    required: true
+  baseline:
+    description: Path to the results JSON from main. Optional.
+    required: false
+  github-token:
+    description: Token that may comment on pull requests.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        RESULTS: ${{ inputs.results }}
+        BASELINE: ${{ inputs.baseline }}
+      run: node "$GITHUB_ACTION_PATH/../../../scripts/ci/eval-comment.mjs" "$RESULTS" ${BASELINE:+"$BASELINE"}

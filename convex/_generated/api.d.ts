@@ -10,6 +10,7 @@
 
 import type * as admin from "../admin.js";
 import type * as agentRuns from "../agentRuns.js";
+import type * as aiChecks from "../aiChecks.js";
 import type * as alertMessages from "../alertMessages.js";
 import type * as alertMetrics from "../alertMetrics.js";
 import type * as alertRules from "../alertRules.js";
@@ -42,6 +43,7 @@ import type * as fixes from "../fixes.js";
 import type * as guardHalts from "../guardHalts.js";
 import type * as healthReports from "../healthReports.js";
 import type * as http from "../http.js";
+import type * as keptRuns from "../keptRuns.js";
 import type * as leads from "../leads.js";
 import type * as notificationPreferences from "../notificationPreferences.js";
 import type * as ownerMigration from "../ownerMigration.js";
@@ -82,6 +84,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
   agentRuns: typeof agentRuns;
+  aiChecks: typeof aiChecks;
   alertMessages: typeof alertMessages;
   alertMetrics: typeof alertMetrics;
   alertRules: typeof alertRules;
@@ -114,6 +117,7 @@ declare const fullApi: ApiFromModules<{
   guardHalts: typeof guardHalts;
   healthReports: typeof healthReports;
   http: typeof http;
+  keptRuns: typeof keptRuns;
   leads: typeof leads;
   notificationPreferences: typeof notificationPreferences;
   ownerMigration: typeof ownerMigration;

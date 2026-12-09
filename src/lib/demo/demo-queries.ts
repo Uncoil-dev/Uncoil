@@ -1,7 +1,8 @@
 import { groupReleases } from "@/lib/error-group-release";
-import { FACET_KEYS, TOPIC_TRACE_LIMIT, activityTimeZone, type ActivityDay, type ErrorGroup, type FacetCounts, type FacetKey, type HistogramBucket, type TraceListFilters, type TraceStats } from "@/lib/tinybird";
+import { FACET_KEYS, PATH_LIMIT, PATH_MAX_STEPS, TOPIC_TRACE_LIMIT, type AgentPath, activityTimeZone, type ActivityDay, type ErrorGroup, type FacetCounts, type FacetKey, type HistogramBucket, type TraceListFilters, type TraceStats } from "@/lib/tinybird";
 import { groupTraceTopics, mergeTopicsByName } from "@/lib/trace-topics";
 import { flowGraph, flowPairId, type FlowStep } from "@/lib/trace-flow";
+import { stepKind } from "@/components/dashboard/tracing/format";
 import { validTraceSort } from "@/lib/trace-sort";
 import type { GroupFilters, GroupKind } from "@/lib/group-filters";
 import type { GroupRow, GroupStats } from "@/lib/tinybird-groups";
@@ -53,6 +54,7 @@ export function demoFilter(filters: TraceListFilters, ownFacet?: FacetKey, nowMs
     const wanted = flowPairId(filters.edge.from, filters.edge.to);
     runs = runs.slice(-4000).filter((run) => flowGraph(flowSteps(run), false).edges.some((edge) => flowPairId(edge.source, edge.target) === wanted));
   }
+  if (filters.path) runs = runs.filter((run) => demoRunPath(run).id === filters.path);
   if (filters.status === "error") runs = runs.filter((run) => run.errorCount > 0);
   if (filters.status === "healthy") runs = runs.filter((run) => run.errorCount === 0);
   if (filters.minLatencyMs !== undefined) runs = runs.filter((run) => run.durationMs >= filters.minLatencyMs!);
@@ -122,7 +124,10 @@ export function demoList(runs: DemoRun[], filters: TraceListFilters, options: { 
       inputPreview: run.input.slice(0, 280), outputPreview: run.output.slice(0, 280),
     };
     for (const id of options.extras ?? []) {
-      if ((NUMERIC_EXTRAS as readonly string[]).includes(id)) row[id] = Number(run[id as (typeof NUMERIC_EXTRAS)[number]]);
+      if ((NUMERIC_EXTRAS as readonly string[]).includes(id)) {
+        row[id] = Number(run[id as (typeof NUMERIC_EXTRAS)[number]]);
+        if (id === "slowestStepMs") row.slowestStepName = run.slowestStepName;
+      }
       else if (id === "firstErrorType") row[id] = run.firstErrorType;
       else if (id === "firstErrorMessage") row[id] = run.firstErrorMessage;
       else if (id === "tools") row[id] = run.tools.join(", ");
@@ -163,7 +168,7 @@ export function demoHistogram(runs: DemoRun[], filters: TraceListFilters) {
 export function demoStats(runs: DemoRun[]): TraceStats {
   const durations = runs.map((run) => run.durationMs);
   return {
-    traces: runs.length, runningTraces: 0, errors: runs.filter((run) => run.errorCount > 0).length, p50DurationMs: percentile(durations, 0.5), p95DurationMs: percentile(durations, 0.95), p99DurationMs: percentile(durations, 0.99),
+    traces: runs.length, recovered: 0, runningTraces: 0, errors: runs.filter((run) => run.errorCount > 0).length, p50DurationMs: percentile(durations, 0.5), p95DurationMs: percentile(durations, 0.95), p99DurationMs: percentile(durations, 0.99),
     totalCostUsd: runs.reduce((sum, run) => sum + run.totalCostUsd, 0), inputTokens: runs.reduce((sum, run) => sum + run.inputTokens, 0), outputTokens: runs.reduce((sum, run) => sum + run.outputTokens, 0),
   };
 }
@@ -196,6 +201,38 @@ export function demoErrorGroups(runs: DemoRun[]) {
   }
   const sorted = [...groups.values()].map(({ runs: set, people, sightings, ...group }) => ({ ...group, ...groupReleases(sightings), traces: set.size, users: people.size })).sort((a, b) => b.count - a.count || b.traces - a.traces || a.id.localeCompare(b.id));
   return { total: sorted.length, groups: sorted.slice(0, 20) };
+}
+
+/** A demo run's path, by the same rules as the analytics query: start order (same second by name), repeats folded, root left out. */
+function demoRunPath(run: DemoRun) {
+  const steps = flowSteps(run).map((step) => ({ second: Math.floor(step.startedAt / 1000), key: `${stepKind(step.type)}:${step.name}`, root: !step.parentSpanId }))
+    .sort((a, b) => a.second - b.second || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const kept = steps.some((step) => !step.root) ? steps.filter((step) => !step.root) : steps;
+  const full = kept.map((step) => step.key).filter((key, index, keys) => index === 0 || key !== keys[index - 1]);
+  const path = full.slice(0, PATH_MAX_STEPS);
+  return { id: demoGroupId(run.traceName, "path", path.join("\n")), path, truncated: full.length > PATH_MAX_STEPS };
+}
+
+/** The most common paths through the demo runs, like `traceAgentPaths`. */
+export function demoPaths(runs: DemoRun[]) {
+  const groups = new Map<string, { path: ReturnType<typeof demoRunPath>; runs: DemoRun[] }>();
+  for (const run of runs) {
+    const path = demoRunPath(run);
+    if (!path.path.length) continue;
+    const group = groups.get(path.id) ?? { path, runs: [] };
+    group.runs.push(run); groups.set(path.id, group);
+  }
+  const counted = [...groups.values()].reduce((sum, group) => sum + group.runs.length, 0);
+  const paths = [...groups.values()].sort((a, b) => b.runs.length - a.runs.length || (a.path.id < b.path.id ? -1 : 1)).slice(0, PATH_LIMIT).map(({ path, runs: members }): AgentPath => {
+    const durations = members.map((run) => run.durationMs), cost = members.reduce((sum, run) => sum + run.totalCostUsd, 0);
+    const newest = members.reduce((best, run) => run.startMs > best.startMs ? run : best);
+    return {
+      id: path.id, agent: newest.traceName, steps: path.path, truncated: path.truncated, runs: members.length, share: members.length / counted,
+      successRate: members.filter((run) => run.errorCount === 0).length / members.length, p50DurationMs: percentile(durations, 0.5), p95DurationMs: percentile(durations, 0.95),
+      avgCostUsd: cost / members.length, totalCostUsd: cost, sampleRunId: newest.runId,
+    };
+  });
+  return { totalPaths: groups.size, totalRuns: counted, paths };
 }
 
 /** Readable topic names for the demo questions, like the ones a project with its own key gets. */

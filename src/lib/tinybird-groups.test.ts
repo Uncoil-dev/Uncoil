@@ -124,7 +124,7 @@ test("groupDetail returns null row and cleaned siblings", async () => {
 
 test("sessions leave out eval runs unless asked to show them", async () => {
   await listGroups("p", "session", filters({ evals: false }));
-  for (const sql of g.__sql) assert.match(sql, /runId NOT IN \(SELECT runId FROM spans WHERE projectId = 'p' .*JSONHas\(metadata, 'eval'\)\)/s);
+  for (const sql of g.__sql) assert.match(sql, /runId NOT IN \(SELECT runId FROM spans WHERE projectId = 'p' .*JSONHas\(metadata, 'eval'\)\)/);
   g.__sql = [];
   await listGroups("p", "session", filters({ evals: true }));
   for (const sql of g.__sql) assert.doesNotMatch(sql, /JSONHas\(metadata, 'eval'\)/);

@@ -90,7 +90,7 @@ export function RedactionSpan() {
       <div className="text-[#eceae3]">
         <div className="flex min-h-11 items-center justify-between gap-3 border-b-2 border-[#eceae3]/15 px-4 font-mono text-[11px] uppercase tracking-[0.14em]">
           <span>What Uncoil stores</span>
-          <span role="status" className="text-[#eceae3]/60">
+          <span className="text-[#eceae3]/60">
             {hits} {hits === 1 ? "value" : "values"} removed
           </span>
         </div>

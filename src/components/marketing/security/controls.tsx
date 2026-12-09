@@ -79,7 +79,16 @@ export function Controls() {
                 id={`controls-tab-${i}`}
                 aria-selected={on === i}
                 aria-controls={`controls-panel-${i}`}
+                tabIndex={on === i ? 0 : -1}
                 onClick={() => setOn(i)}
+                onKeyDown={(e) => {
+                  const next = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key];
+                  if (next === undefined) return;
+                  e.preventDefault();
+                  const k = (next + TABS.length) % TABS.length;
+                  setOn(k);
+                  document.getElementById(`controls-tab-${k}`)?.focus();
+                }}
                 className={`group relative flex items-start gap-4 border-b-2 border-[#090909] px-3 py-5 text-left transition-colors duration-200 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#090909] ${on === i ? "bg-[#090909] text-[#eceae3]" : "hover:bg-[#090909]/[0.06]"}`}
               >
                 <Pixel name={t.icon} ink={on === i ? "#eceae3" : "#090909"} className="mt-1 size-7" />

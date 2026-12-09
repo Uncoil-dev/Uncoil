@@ -28,14 +28,14 @@ export function DeliveryLine({ label, delivery, now }: { label: string; delivery
 export function SendTest({ ruleId, name }: { ruleId: Id<"alertRules">; name: string }) {
   const send = useAction(api.alertRules.sendTest);
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<{ slack?: Result; webhook?: Result; error?: string } | null>(null);
+  const [outcome, setOutcome] = useState<{ slack?: Result; webhook?: Result; pagerduty?: Result; error?: string } | null>(null);
   async function run() {
     setBusy(true);
     setOutcome(null);
     try { setOutcome(await send({ ruleId })); } catch (caught) { setOutcome({ error: cleanError(caught, "The test could not be sent.") }); }
     setBusy(false);
   }
-  const lines = outcome ? ([["Slack", outcome.slack], ["Webhook", outcome.webhook]] as const).filter(([, r]) => r) : [];
+  const lines = outcome ? ([["Slack", outcome.slack], ["Webhook", outcome.webhook], ["PagerDuty", outcome.pagerduty]] as const).filter(([, r]) => r) : [];
   return (
     <div className="mt-2">
       <button type="button" disabled={busy} onClick={() => void run()} aria-label={`Send a test message for ${name}`} className="h-6 border border-[#262C35] px-2 text-[11px] text-[#8B93A1] hover:border-[#4A5260] hover:text-[#E6E9EE] disabled:opacity-50">{busy ? "Sending…" : "Send a test"}</button>
@@ -48,7 +48,7 @@ export function SendTest({ ruleId, name }: { ruleId: Id<"alertRules">; name: str
 }
 
 /** Used in the new-rule form: tries a pasted link before anything is saved. */
-export function TestLink({ projectId, kind, url, secret }: { projectId: string; kind: "slack" | "webhook"; url: string; secret?: string }) {
+export function TestLink({ projectId, kind, url, secret }: { projectId: string; kind: "slack" | "webhook" | "pagerduty"; url: string; secret?: string }) {
   const test = useAction(api.alertRules.testLink);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Result | null>(null);
@@ -56,8 +56,8 @@ export function TestLink({ projectId, kind, url, secret }: { projectId: string; 
     setBusy(true);
     setOutcome(null);
     try {
-      const result = await test({ projectId: projectId as Id<"projects">, ...(kind === "slack" ? { slackUrl: url.trim() } : { webhookUrl: url.trim(), webhookSecret: secret?.trim() || undefined }) });
-      setOutcome((kind === "slack" ? result.slack : result.webhook) ?? { ok: false, error: "Nothing was sent." });
+      const result = await test({ projectId: projectId as Id<"projects">, ...(kind === "slack" ? { slackUrl: url.trim() } : kind === "pagerduty" ? { pagerdutyKey: url.trim() } : { webhookUrl: url.trim(), webhookSecret: secret?.trim() || undefined }) });
+      setOutcome((kind === "slack" ? result.slack : kind === "pagerduty" ? result.pagerduty : result.webhook) ?? { ok: false, error: "Nothing was sent." });
     } catch (caught) { setOutcome({ ok: false, error: cleanError(caught, "The test could not be sent.") }); }
     setBusy(false);
   }

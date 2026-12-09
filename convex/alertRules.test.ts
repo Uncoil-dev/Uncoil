@@ -133,7 +133,7 @@ test("delivery results show on the rule and old ones are trimmed", async () => {
 test("sending a test needs a Slack or webhook link, and only accepts real Slack addresses", async () => {
   const { projectId, owner } = await setup();
   const emailOnly = await owner.mutation(api.alertRules.create, { projectId, ...rule });
-  await expect(owner.action(api.alertRules.sendTest, { ruleId: emailOnly })).rejects.toThrow(/no Slack or webhook/);
+  await expect(owner.action(api.alertRules.sendTest, { ruleId: emailOnly })).rejects.toThrow(/no Slack, webhook or PagerDuty/);
   await expect(owner.action(api.alertRules.testLink, { projectId, slackUrl: "https://evil.example/services/x" })).rejects.toThrow(/Slack/);
   await expect(owner.action(api.alertRules.testLink, { projectId })).rejects.toThrow(/Paste a link/);
 });
@@ -252,4 +252,31 @@ test("the scheduled check reaches every enabled rule, not just the first 500", a
   await t.action(internal.alertRules.checkAll, {});
   const firing = await t.run(async (ctx) => (await ctx.db.query("alertRules").collect()).filter((rule) => rule.state === "firing").length);
   expect(firing).toBe(520);
+});
+
+const pdKey = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4";
+
+test("a rule can notify PagerDuty alone, the key is checked and never shown back", async () => {
+  const { projectId, owner } = await setup();
+  const base = { projectId, ...rule, emailTo: [] };
+  await expect(owner.mutation(api.alertRules.create, { ...base, pagerdutyKey: "too-short" })).rejects.toThrow(/PagerDuty/);
+  const ruleId = await owner.mutation(api.alertRules.create, { ...base, pagerdutyKey: ` ${pdKey} ` });
+  const listed = (await owner.query(api.alertRules.overview, { projectId }))?.rules[0];
+  expect(listed).toMatchObject({ hasPagerDuty: true });
+  expect(JSON.stringify(listed)).not.toContain(pdKey);
+  expect(ruleId).toBeTruthy();
+});
+
+test("a PagerDuty test opens a low-severity event and closes it without touching the rule's real incident", async () => {
+  const { projectId, owner } = await setup();
+  const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule, emailTo: [], pagerdutyKey: pdKey });
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}", { status: 202 }));
+  const result = await owner.action(api.alertRules.sendTest, { ruleId });
+  expect(result.pagerduty).toMatchObject({ ok: true, status: 202 });
+  const sent = fetchMock.mock.calls.map(([url, init]) => ({ url, body: JSON.parse(String((init as RequestInit).body)) }));
+  expect(sent.map((call) => call.body.event_action)).toEqual(["trigger", "resolve"]);
+  expect(sent[0].url).toBe("https://events.pagerduty.com/v2/enqueue");
+  expect(sent[0].body).toMatchObject({ routing_key: pdKey, payload: { severity: "info" } });
+  expect(sent[0].body.dedup_key).toBe(sent[1].body.dedup_key);
+  expect(sent[0].body.dedup_key).not.toBe(`uncoil-${ruleId}`);
 });

@@ -70,6 +70,24 @@ export function webhookPayload(info: Info) {
   };
 }
 
+export const PAGERDUTY_EVENTS_URL = "https://events.pagerduty.com/v2/enqueue";
+
+/** PagerDuty Events API v2 message. The rule id is the dedup key, so "back to normal" closes the incident the alert opened. */
+export function pagerDutyPayload(routingKey: string, action: "trigger" | "resolve", info: Info, severity: "error" | "info" = "error") {
+  return {
+    routing_key: routingKey,
+    event_action: action,
+    // A test uses its own key so closing it can never close a real incident for the rule.
+    dedup_key: info.ruleId && info.event !== "alert.test" ? `uncoil-${info.ruleId}` : `uncoil-test-${info.ruleId ?? info.projectId}`,
+    ...(action === "trigger"
+      ? {
+          payload: { summary: `${info.ruleName}: ${info.message}`.slice(0, 1024), source: "uncoil.dev", severity, component: info.metric, custom_details: { value: info.value ?? null, threshold: info.threshold, projectId: info.projectId } },
+          links: [{ href: info.dashboardUrl, text: "Open in Uncoil" }],
+        }
+      : {}),
+  };
+}
+
 /** Slack message for a cost budget warning or overrun. The budget name is user text, so it is escaped. */
 export function budgetSlackPayload(level: "warning" | "over", heading: string, message: string, links: { label: string; url: string }[] = []) {
   const linkLine = links.map((link) => `<${link.url}|${slackEscape(link.label)}>`).join(" | ");

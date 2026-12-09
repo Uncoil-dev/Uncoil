@@ -236,6 +236,8 @@ export default defineSchema({
     webhookUrl: v.optional(v.string()),
     // Shared secret chosen by the owner; webhook posts carry an HMAC signature made with it. Never sent back to the browser.
     webhookSecret: v.optional(v.string()),
+    // PagerDuty Events API v2 integration key. Never sent back to the browser.
+    pagerdutyKey: v.optional(v.string()),
     enabled: v.boolean(),
     // While this is in the future the rule still records alerts but sends no email, Slack or webhook.
     snoozedUntil: v.optional(v.number()),
@@ -264,7 +266,7 @@ export default defineSchema({
   alertDeliveries: defineTable({
     projectId: v.id("projects"),
     ruleId: v.id("alertRules"),
-    channel: v.union(v.literal("slack"), v.literal("webhook")),
+    channel: v.union(v.literal("slack"), v.literal("webhook"), v.literal("pagerduty")),
     kind: v.union(v.literal("fired"), v.literal("resolved"), v.literal("test")),
     ok: v.boolean(),
     status: v.optional(v.number()),

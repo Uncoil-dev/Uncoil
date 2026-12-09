@@ -11,7 +11,7 @@ import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/
 import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/redaction";
 import { planLimitResponse, recordRateLimitStrike } from "@/lib/plan-limits-server";
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
-import { consumeRateLimit } from "@/lib/redis-cache";
+import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { cacheTokensFrom, resolveCost, withCostSource } from "convex/modelPricing";
 import { LIST_PRICES } from "@/lib/list-prices";
@@ -36,6 +36,11 @@ function jsonString(value: unknown) {
   if (value === undefined || value === null) return "";
   return typeof value === "string" ? value : JSON.stringify(value);
 }
+
+/** How long a stored span id is remembered for de-duplication. */
+const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
+/** A claim taken before storage lapses this fast, so a request killed mid-store does not block the retry for a day. */
+const PENDING_SPAN_TTL_SECONDS = 60;
 
 function rateLimitHeaders(limit: number, quota: { remaining: number; retryAfterSeconds: number }) {
   return {
@@ -193,9 +198,22 @@ async function handlePost(request: NextRequest) {
         timeoutMs: payload.timeoutMs ?? Number(payload.metadata?.timeoutMs ?? 0),
         createdAt: payload.createdAt,
   };
+  // The SDKs resend spans they kept on disk after a crash, so a span id seen in the last day is answered
+  // without storing (or counting) it again. Without Redis every span is stored, as before.
+  // createdAt is part of the key, so integrations that reuse an id for different messages are not merged.
+  const seenKey = `ingest-seen:${projectDocId}:${payload.spanId}:${spanEvent.streamSequence}:${payload.createdAt}`;
+  let claimed = false;
+  try {
+    claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
+    if (!claimed) return Response.json({ ok: true, spanId: payload.spanId, duplicate: true }, { status: 202, headers: rateLimitHeaders(ingestLimit, quota) });
+  } catch {
+    // Redis is unavailable: store the span rather than risk dropping it.
+  }
   try {
     await persistSpan(spanEvent);
   } catch (error) {
+    // The span was not stored, so the SDK's retry must not be taken for a duplicate.
+    if (claimed) await releaseClaim(seenKey);
     await reportHandledError("POST /api/ingest span storage", error);
     if (process.env.NODE_ENV !== "production") {
       // Local development without Tinybird: keep the run summary and span cache in Convex only.
@@ -260,6 +278,7 @@ async function handlePost(request: NextRequest) {
       { status: 503, headers: { "Retry-After": "5" } },
     );
   }
+  if (claimed) await extendClaim(seenKey, SEEN_SPAN_TTL_SECONDS);
   if (payload.promptVersionId) {
     try {
       await convex.mutation(api.prompts.linkTraceFromApiKey, {

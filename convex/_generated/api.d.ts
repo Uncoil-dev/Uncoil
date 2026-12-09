@@ -17,6 +17,7 @@ import type * as alerts from "../alerts.js";
 import type * as autoScoring from "../autoScoring.js";
 import type * as analyticsCache from "../analyticsCache.js";
 import type * as annotations from "../annotations.js";
+import type * as apiKeyAccess from "../apiKeyAccess.js";
 import type * as auditLogs from "../auditLogs.js";
 import type * as auth from "../auth.js";
 import type * as automationRuntime from "../automationRuntime.js";
@@ -90,6 +91,7 @@ declare const fullApi: ApiFromModules<{
   autoScoring: typeof autoScoring;
   analyticsCache: typeof analyticsCache;
   annotations: typeof annotations;
+  apiKeyAccess: typeof apiKeyAccess;
   auditLogs: typeof auditLogs;
   auth: typeof auth;
   automationRuntime: typeof automationRuntime;

@@ -83,3 +83,11 @@ test("a specific key wins over the broad rules that overlap it", () => {
   assert.deepEqual(r.findings.map((f) => f.kind), ["openai"]);
   assert.equal(r.text, "api_key=[OPENAI_KEY_1]");
 });
+
+test("long hostile inputs are scanned in linear time", () => {
+  for (const input of ["a@" + "b.".repeat(50_000) + "1", "sk-" + "a-".repeat(50_000), "x://" + "b.".repeat(50_000), "jane@acme.io 4242 4242 4242 4242 ".repeat(10_000)]) {
+    const started = performance.now();
+    scrub(input);
+    assert.ok(performance.now() - started < 1500, `took too long on input starting ${input.slice(0, 12)}`);
+  }
+});

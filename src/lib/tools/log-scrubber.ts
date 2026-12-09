@@ -33,7 +33,7 @@ export type ScrubResult = { findings: Finding[]; counts: Partial<Record<FindingK
 type Rule = { kind: FindingKind; pattern: RegExp; group?: number; keep?: (value: string, text: string, start: number) => boolean };
 
 const STOP_VALUES = /^(?:null|none|nil|undefined|true|false|redacted|hidden|secret|password|changeme|example|xxx+|\*+|\d+)$/i;
-const SECRET_NAME = String.raw`\b(?:[a-z0-9]+[_-])*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|private[_-]?key|access[_-]?key)`;
+const SECRET_NAME = String.raw`\b(?:[a-z0-9]{1,40}[_-]){0,6}(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|private[_-]?key|access[_-]?key)`;
 
 const RULES: Rule[] = [
   { kind: "privateKey", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g },
@@ -48,9 +48,9 @@ const RULES: Rule[] = [
   { kind: "jwt", pattern: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g },
   { kind: "secret", pattern: new RegExp(`${SECRET_NAME}["']?\\s*[:=]\\s*["']?([^\\s"',;{}]{6,})`, "gi"), group: 1, keep: (v) => !STOP_VALUES.test(v) && !/^[[<*({$%]/.test(v) },
   { kind: "secret", pattern: /\bBearer\s+([A-Za-z0-9._~+/-]{16,}=*)/g, group: 1 },
-  { kind: "secret", pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:([^\s@/]+)@/gi, group: 1 },
+  { kind: "secret", pattern: /\b[a-z][a-z0-9+.-]{0,15}:\/\/[^\s:@/]{1,256}:([^\s@/]+)@/gi, group: 1 },
   { kind: "card", pattern: /(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])/g, keep: isCard },
-  { kind: "email", pattern: /(?<![\w.+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}(?![\w-])/g },
+  { kind: "email", pattern: /(?<![\w.+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,24}(?![\w-])/g },
   { kind: "phone", pattern: /(?<![\w+])\+\d{1,3}[ .-]?(?:\(\d{1,4}\)[ .-]?)?\d{2,4}(?:[ .-]?\d{2,4}){1,4}(?![\w])/g, keep: (v) => digitCount(v) >= 8 && digitCount(v) <= 15 },
   { kind: "phone", pattern: /(?<![\w(])(?:\(\d{3}\)\s?|\d{3}[-. ])\d{3}[-. ]\d{4}(?![\w])/g },
   { kind: "ip", pattern: /(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\.?\d)/g, keep: isAddress },
@@ -105,11 +105,22 @@ export function findSensitive(text: string): Finding[] {
     }
   }
   candidates.sort((a, b) => PRIORITY.get(a.kind)! - PRIORITY.get(b.kind)! || b.end - b.start - (a.end - a.start));
+  // Kept findings stay sorted by start and never overlap, so only the neighbours of an insert point can clash.
   const kept: Finding[] = [];
   for (const c of candidates) {
-    if (!kept.some((k) => c.start < k.end && k.start < c.end)) kept.push(c);
+    let lo = 0;
+    let hi = kept.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (kept[mid].start < c.start) lo = mid + 1;
+      else hi = mid;
+    }
+    const before = kept[lo - 1];
+    const after = kept[lo];
+    if ((before && before.end > c.start) || (after && after.start < c.end)) continue;
+    kept.splice(lo, 0, c);
   }
-  return kept.sort((a, b) => a.start - b.start);
+  return kept;
 }
 
 export function mask(finding: Finding, style: MaskStyle, index: number) {

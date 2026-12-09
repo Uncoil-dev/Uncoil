@@ -41,7 +41,7 @@ export function releaseLabel(group: Pick<ErrorGroup, "firstRelease" | "lastRelea
 }
 
 const FIX_TONE: Record<FixCheck["status"], string> = {
-  fixed: "text-emerald-300", better: "text-[#F4D44D]", still_failing: "text-[#FF8A8A]", too_early: "text-[#8B93A1]", no_baseline: "text-[#8B93A1]",
+  fixed: "text-[#5BE3A0]", better: "text-[#F4D44D]", still_failing: "text-[#FF8A8A]", too_early: "text-[#8B93A1]", no_baseline: "text-[#8B93A1]",
 };
 
 /** "Since resolved 2h ago: 0 of 140 runs failed this way, was 9 of 120", with a plain verdict first. */
@@ -122,7 +122,7 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
                       {group.resolved ? <span className="ml-2 rounded border border-[#4A5260] px-1.5 py-px font-mono text-[10px] text-[#8B93A1]">Resolved</span> : null}</span>
                     <span className="block truncate font-mono text-[11px] text-[#C9CED6]">{group.message || "No message recorded"}</span>
                     {releaseLabel(group) ? <span className="block truncate font-mono text-[11px] text-[#8B93A1]">{releaseLabel(group)}</span> : null}
-                    {group.fixCheck ? <span className={`block truncate font-mono text-[11px] ${FIX_TONE[group.fixCheck.status]}`}>{fixCheckLine(group.fixCheck, clock)}</span> : null}
+                    {group.fixCheck ? <span title={fixCheckLine(group.fixCheck, clock)} className={`block truncate font-mono text-[11px] ${FIX_TONE[group.fixCheck.status]}`}>{fixCheckLine(group.fixCheck, clock)}</span> : null}
                   </span>
                   <span className="col-start-2 flex flex-wrap gap-x-3 font-mono text-[11px] text-[#8B93A1] sm:col-start-3 sm:row-start-1 sm:flex-col sm:items-end">
                     <span>{compactNumber(group.traces)} trace{group.traces === 1 ? "" : "s"}</span>

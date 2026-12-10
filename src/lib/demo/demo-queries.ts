@@ -6,6 +6,7 @@ import { stepKind } from "@/components/dashboard/tracing/format";
 import { validTraceSort } from "@/lib/trace-sort";
 import type { GroupFilters, GroupKind } from "@/lib/group-filters";
 import type { GroupRow, GroupStats } from "@/lib/tinybird-groups";
+import { dailyFailureDigest, dailyWindows } from "@/lib/daily-failures";
 import { demoGroupId, demoRuns, demoSteps, type DemoRun } from "./demo-project";
 
 /** In-memory twins of the analytics queries behind the Tracing page, run over the demo project's runs. */
@@ -424,4 +425,11 @@ export function demoCostStats(days: number, nowMs = Date.now()) {
   }
   const byCost = <T extends { totalCostUsd: number }>(items: Map<string, T>, limit: number) => [...items.values()].sort((a, b) => b.totalCostUsd - a.totalCostUsd).slice(0, limit);
   return { dailyCosts: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)), modelCosts: byCost(models, 10), toolCosts: byCost(tools, 10), userCosts: byCost(users, 10) };
+}
+
+/** Yesterday's failure digest for the demo project, worked out like the live one. */
+export function demoDailyFailures(nowMs = Date.now()) {
+  const window = dailyWindows(nowMs);
+  const groupsIn = (range: { fromMs: number; toMs: number }) => demoErrorGroups(demoRuns(nowMs).filter((run) => run.startMs >= range.fromMs && run.startMs <= range.toMs)).groups;
+  return dailyFailureDigest(groupsIn(window.yesterday), groupsIn(window.before), { day: window.day, ...window.yesterday });
 }

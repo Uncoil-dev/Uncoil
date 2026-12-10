@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { GroupRow } from "@/lib/tinybird-groups";
-import { FailureMeter, failureSummary } from "./users-view";
+import { FailureMeter, failureSummary, userRunsHref } from "./users-view";
 
 const row = (runs: number, failedRuns: number) => ({ id: "user-1", runs, failedRuns }) as GroupRow;
 
@@ -18,5 +18,11 @@ describe("Users failure rate", () => {
   it("keeps the no-failures wording when nothing failed", () => {
     expect(renderToStaticMarkup(<FailureMeter row={row(300, 0)} />)).toContain(">0%<");
     expect(failureSummary(row(300, 0))).toBe("no failures");
+  });
+});
+
+describe("Users row link", () => {
+  it("opens Tracing filtered to the user, with the id encoded twice", () => {
+    expect(userRunsHref("/dashboard/p1", "a b/c")).toBe("/dashboard/p1/tracing?endUserId=a%2520b%252Fc&range=90d");
   });
 });

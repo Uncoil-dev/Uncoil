@@ -124,6 +124,19 @@ const SETS = {
     { kind: "frames", top: "52%", left: "84%", w: 300 },
     { kind: "ruler", top: "92%", left: "24%", w: 220 },
   ],
+  // The changelog's top: a stepped bracket down the right edge and spans, like entries filed in order.
+  release: [
+    { kind: "bracket", top: "10%", left: "calc(100% - 64px)", w: 52, strong: true },
+    { kind: "spans", top: "calc(100% - 96px)", left: "2%", w: 170, strong: true },
+    { kind: "crop", top: "3%", left: "4%", w: 150 },
+  ],
+  // The changelog's ledger: a ruler down each margin and hatched bars, like a ruled book.
+  logbook: [
+    { kind: "ruler", top: "2%", left: "70%", w: 260, strong: true },
+    { kind: "hatch", top: "40%", left: "-3%", w: 300 },
+    { kind: "frames", top: "72%", left: "88%", w: 220 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "52%", w: 360, flip: true },
+  ],
   // Legal pages: a stepped bracket and crop marks beside the reading sheet, a ruler under it.
   clauses: [
     { kind: "bracket", top: "4%", left: "-2%", w: 120 },

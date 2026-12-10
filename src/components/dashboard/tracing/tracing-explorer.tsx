@@ -34,6 +34,7 @@ import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { compactNumber, costOutlier, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel, traceTotals } from "./format";
 import { recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
+import { SampleDataBanner } from "./sample-data-controls";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
 import { BatchBar } from "./batch-bar";
 import { keepListed, togglePage, toggleRun } from "./batch-select";
@@ -525,6 +526,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               onSelect={(group) => { setWhy(null); setPickedGroup({ id: group.id, label: errorGroupLabel(group) }); update({ errorGroup: query.errorGroup === group.id ? "" : group.id }); }} />
           )}
 
+          {!chartMode && projectId !== DEMO_PROJECT_ID && rows.some((row) => row.environment === "sample") ? <SampleDataBanner projectId={projectId} onDone={() => setRefreshKey((key) => key + 1)} /> : null}
+
           {chartMode ? null : (
             <PathsPanel projectId={projectId} params={apiParams} open={pathsOpen} active={query.path} onToggle={() => setPathsOpen(!pathsOpen)}
               onSelect={(path) => { setPickedPath({ id: path.id, label: pathLabel(path) }); update({ path: query.path === path.id ? "" : path.id }); }} />
@@ -541,7 +544,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             ) : chartMode ? (
               <TraceCharts projectId={projectId} filterParams={activityParams} histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} />
             ) : !loading && rows.length === 0 && emptyState.kind === "setup" && projectId !== DEMO_PROJECT_ID ? (
-              <FirstTraceEmpty projectId={projectId} title="Every run of your agent will land here" description="Each trace shows the steps, the model calls, what it cost and where it failed. Send one and this page fills in within seconds." />
+              <FirstTraceEmpty projectId={projectId} onSampleLoaded={() => setRefreshKey((key) => key + 1)} title="Every run of your agent will land here" description="Each trace shows the steps, the model calls, what it cost and where it failed. Send one and this page fills in within seconds." />
             ) : !loading && rows.length === 0 && emptyState.kind === "range" ? (
               <div className="my-10"><EmptyNotice art="filtered" title={emptyState.title} description="Older traces may still be in this project. Widen the time range to see them."
                 action="Show 90 days" onClick={() => { setNow(Date.now()); update({ range: "90d", from: "", to: "" }); }} /></div>

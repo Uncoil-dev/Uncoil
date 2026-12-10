@@ -1456,6 +1456,30 @@ export async function deleteRunAnalytics(projectId: string, runIds: readonly str
   }
 }
 
+/** Stores many span rows with one insert. */
+export async function ingestSpanRows(spans: Array<Parameters<typeof ingestSpan>[0]>) {
+  if (!spans.length) return;
+  const res = await analyticsInsert("spans", spans.map((span) => JSON.stringify(span)).join("\n") + "\n");
+  if (!res.ok) throw new Error(`Span ingest failed (${analyticsBackend()}): ${res.status} ${await res.text()}`);
+}
+
+/** How many sample-data steps and how many other steps a project holds. */
+export async function sampleDataCounts(projectId: string, environment: string) {
+  const [row] = await tinybirdRows<{ sample: string | number; total: string | number }>(
+    `SELECT countIf(environment = '${sqlString(environment)}') AS sample, count() AS total FROM spans WHERE projectId = '${sqlString(projectId)}'`,
+  );
+  return { sample: Number(row?.sample ?? 0), total: Number(row?.total ?? 0) };
+}
+
+/** Removes only the steps stored under one environment name (the sample data), leaving every real trace alone. */
+export async function deleteSpansByEnvironment(projectId: string, environment: string) {
+  const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
+    method: "POST", headers: clickhouseHeaders(), cache: "no-store",
+    body: `ALTER TABLE spans DELETE WHERE projectId = '${sqlString(projectId)}' AND environment = '${sqlString(environment)}'`,
+  });
+  if (!res.ok) throw new Error(`Could not delete sample steps: ${res.status}`);
+}
+
 /**
  * Removes analytics rows older than `days` days for the given projects, one delete per table however many
  * projects. Runs listed in `kept` are left alone (steps by runId, scores by the run they belong to), so a kept

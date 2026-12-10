@@ -26,6 +26,11 @@ describe("TracePanel navigation", () => {
     expect(panel({})).toContain('aria-label="Copy trace as JSON"');
   });
 
+  it("offers Find similar runs on real projects but not the demo", () => {
+    expect(panel({})).toContain("Find similar runs");
+    expect(panel({ projectId: "demo" })).not.toContain("Find similar runs");
+  });
+
   it("names the JSON Lines download button", () => {
     expect(panel({})).toContain('aria-label="Download trace as JSON Lines"');
   });

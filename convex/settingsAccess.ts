@@ -1,6 +1,7 @@
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { canAccessProject, canAdminProject } from "./projects";
+import { roleCanChange } from "./memberRoles";
 
 /** Project members can read and use settings; only administrators change secrets. Returns null for reads when access is missing. */
 export async function readProject(ctx: QueryCtx | MutationCtx, projectId: Id<"projects">) {
@@ -11,9 +12,11 @@ export async function readProject(ctx: QueryCtx | MutationCtx, projectId: Id<"pr
   return { identity, project };
 }
 
+/** A member who may change the project: viewers and annotators are refused. */
 export async function requireMember(ctx: MutationCtx, projectId: Id<"projects">) {
   const found = await readProject(ctx, projectId);
   if (!found) throw new Error("Project not found or access denied");
+  if (!roleCanChange(found.project, found.identity)) throw new Error("Developer access required");
   return found;
 }
 

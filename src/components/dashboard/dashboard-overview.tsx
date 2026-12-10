@@ -56,6 +56,7 @@ import {
   summarizeRunTrend,
 } from "./overview-metrics";
 import { FailOpenAlert } from "./fail-open-alert";
+import { SetupBrokeNotice } from "./setup-broke-notice";
 import { useProjectStats } from "@/hooks/use-project-stats";
 import { AnalyticsRefreshControl } from "./analytics-refresh-control";
 import { DashboardMetric, SignalBadge } from "./dashboard-primitives";
@@ -537,6 +538,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
 
       {/* Orchestration savings + fail-open */}
       <OrchestrationSavings projectId={projectId} range={range} />
+      <SetupBrokeNotice projectId={projectId} />
       <FailOpenAlert projectId={projectId} />
 
       {/* Charts */}

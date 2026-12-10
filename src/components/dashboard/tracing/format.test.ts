@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   argKeyDrift,
+  parseTypedRange,
   errorRateHint,
   runRecovered,
   chatMessages,
@@ -529,4 +530,17 @@ test("runTokenSplit: hit rate is taken over all input of the run, not averaged p
   assert.equal(run.cacheRead, 900);
   assert.equal(run.fresh, 9100);
   assert.equal(run.cacheHitPct, 9);
+});
+
+test("parseTypedRange reads a number and unit, caps at the maximum, and rejects anything else", () => {
+  const day = 86_400_000;
+  assert.equal(parseTypedRange("45m", 90 * day), 45 * 60_000);
+  assert.equal(parseTypedRange(" 2H ", 90 * day), 2 * 3_600_000);
+  assert.equal(parseTypedRange("3d", 90 * day), 3 * day);
+  assert.equal(parseTypedRange("2w", 90 * day), 14 * day);
+  assert.equal(parseTypedRange("100d", 30 * day), 30 * day);
+  assert.equal(parseTypedRange("999999999d", 90 * day), 90 * day);
+  for (const bad of ["", "h", "0m", "1.5h", "-2h", "2 hours", "2y", "abc"]) {
+    assert.equal(parseTypedRange(bad, 90 * day), null, bad);
+  }
 });

@@ -538,3 +538,13 @@ export function errorRateHint(stats: { errors: number; recovered?: number }) {
   const failed = `${compactNumber(stats.errors)} failed`;
   return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} recovered` : failed;
 }
+
+const TYPED_RANGE_UNITS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
+
+/** Reads "45m", "2h", "3d" or "2w" as a duration in milliseconds, capped at `maxMs`. Returns null for anything else. */
+export function parseTypedRange(input: string, maxMs: number): number | null {
+  const match = /^(\d{1,9})([mhdw])$/.exec(input.trim().toLowerCase());
+  if (!match) return null;
+  const ms = Number(match[1]) * TYPED_RANGE_UNITS[match[2]];
+  return ms > 0 ? Math.min(ms, maxMs) : null;
+}

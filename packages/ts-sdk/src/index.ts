@@ -4,6 +4,7 @@ import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
+import { Spool } from "./spool";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
@@ -49,6 +50,12 @@ export interface UncoilConfig {
   flushOnExit?: boolean;
   /** Turn the client into a no-op: nothing is sent, no warnings are printed, your code runs as usual. Defaults to true unless UNCOIL_DISABLED is true, 1, yes or on. */
   enabled?: boolean;
+  /**
+   * Keep each span in a file on disk until Uncoil has it, so spans from a crash or a network outage are sent
+   * the next time your app starts. On by default in Node.js 20.16 and later, in ~/.uncoil/spool (or UNCOIL_SPOOL_DIR).
+   * Pass a folder path to choose where, or false (or UNCOIL_SPOOL=off) to turn it off.
+   */
+  spool?: boolean | string;
 }
 
 export interface RedactionOptions {
@@ -468,6 +475,7 @@ export class UncoilClient {
   private captureContent: boolean;
   private debug: boolean;
   private pending = new Set<Promise<unknown>>();
+  private spool: Spool | null = null;
 
   constructor(config: UncoilConfig = {}) {
     const cwd = workingDirectory();
@@ -525,6 +533,21 @@ export class UncoilClient {
     }
     this.ingestUrl = `${this.host}/api/ingest`;
     this.checkCostUrl = `${this.host}/api/orchestration/check-cost`;
+    this.spool = Spool.create(this.apiKey, config.spool);
+    if (this.spool) {
+      const spool = this.spool;
+      queueMicrotask(() => {
+        try {
+          const { spans, release } = spool.takeAbandoned();
+          if (spans.length) this.log(`sending ${spans.length} spans left on disk by an earlier run`);
+          // send() writes each span to this client's spool first, so the old files can go once the loop ends.
+          for (const saved of spans) this.send(saved as unknown as SpanData & { spanId: string });
+          release();
+        } catch {
+          // Replay is best effort and must never throw into the app.
+        }
+      });
+    }
   }
 
   private clean(value: unknown) {
@@ -647,7 +670,13 @@ export class UncoilClient {
       tags: this.limitTags(data.tags ?? this.tags),
     };
     const span = this.captureContent ? built : stripSpanContent(built);
+    this.send(span);
+  }
 
+  private send(span: SpanData & { spanId: string }) {
+    let body: string;
+    try { body = JSON.stringify(span, safeReplacer()); } catch { return; } // telemetry must never throw into the app
+    this.spool?.write(span.spanId, body);
     if (this.pending.size >= MAX_IN_FLIGHT_SPANS) {
       this.log(`dropped span "${span.toolName ?? span.spanType}": ${this.pending.size} sends already in flight`);
       this.report(new UncoilError("queue_full", `${MAX_IN_FLIGHT_SPANS} spans are still waiting to be sent to Uncoil.`, "Uncoil is slow or unreachable, so new spans are dropped until sends finish. Your app keeps running."));
@@ -663,7 +692,7 @@ export class UncoilClient {
           'Authorization': `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(span, safeReplacer()),
+        body,
       });
       // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
       const fetchOnce = () => doFetch().catch(async (err) => {
@@ -678,11 +707,17 @@ export class UncoilClient {
           response = await doFetch();
         }
         this.log(`ingest responded with status ${response.status}`);
+        // An answer other than a 5xx, 408 or 429 is final, so the span leaves the disk copy; those are tried again on the next start.
+        if (response.status < 500 && response.status !== 408 && response.status !== 429) this.spool?.done(span.spanId);
         return this.checkIngestResponse(response);
       }).catch((err) => this.report(new UncoilError("network", `Could not reach Uncoil (${err?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped.")));
       this.pending.add(send);
       pendingSends.add(send);
-      send.finally(() => { this.pending.delete(send); pendingSends.delete(send); });
+      send.finally(() => {
+        this.pending.delete(send);
+        pendingSends.delete(send);
+        if (this.pending.size === 0) this.spool?.compact();
+      });
     } catch {
       // Ignore errors in telemetry
     }

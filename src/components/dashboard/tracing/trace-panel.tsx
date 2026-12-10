@@ -30,6 +30,7 @@ import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
 import { findRepeatedToolCalls } from "@/lib/trace-loops";
+import { findSaidDoneDidNothing } from "@/lib/said-done";
 import { stepKind, TraceGraph, TraceTimeline, TypeIcon } from "./trace-views";
 
 type Span = {
@@ -79,6 +80,28 @@ export async function copyWithFlag(text: string, setFlag: (on: boolean) => void)
   setFlag(true);
   setTimeout(() => setFlag(false), 1200);
   return true;
+}
+
+/** Closes the panel on the list of runs that failed the same way, or took the same steps when this run did not fail. */
+function FindSimilarButton({ projectId, runId, className, onFilter }: { projectId: string; runId: string; className: string; onFilter: (key: string, value: string) => void }) {
+  const [state, setState] = useState<"idle" | "busy" | "none" | "error">("idle");
+  async function find() {
+    setState("busy");
+    try {
+      const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/similar`, { cache: "no-store" });
+      if (!response.ok) throw new Error("failed");
+      const { filter } = (await response.json()) as { filter: { key: string; value: string } | null };
+      if (!filter) { setState("none"); return; }
+      setState("idle");
+      onFilter(filter.key, filter.value);
+    } catch { setState("error"); }
+  }
+  return (
+    <button type="button" onClick={() => void find()} disabled={state === "busy"} title="Lists runs that failed at the same step with the same error, or took the same steps. No AI call."
+      className={`${className} disabled:opacity-60`}>
+      {state === "busy" ? "Finding…" : state === "none" ? "No similar runs" : state === "error" ? "Try again" : "Find similar runs"}
+    </button>
+  );
 }
 
 export function TracePanel({ projectId, runId, summary, view, onView, onClose, onFilter, onStep, hasPrev = true, hasNext = true, initialStepId, askQuestion }: {
@@ -207,6 +230,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     name: spanName(span), input: span.input, errorType: span.errorType,
   }))), [spans]);
   const loop = useMemo(() => findRepeatedToolCalls(spans ?? [])[0], [spans]);
+  const saidDone = useMemo(() => findSaidDoneDidNothing((spans ?? []).map((span) => ({
+    spanId: span.spanId, spanType: span.spanType, createdAt: toIso(span.createdAt), output: span.output,
+    failed: isFailed(span), contentRecorded: !contentNotRecorded(span.metadata),
+  }))), [spans]);
   const slowest = useMemo(() => slowestStep(spans ?? []), [spans]);
   const critical = useMemo(() => criticalSteps(spans ?? []), [spans]);
   const deadEnds = useMemo(() => (spans ?? []).filter((span) => stepKind(span.spanType) === "tool" && !isFailed(span) && !contentNotRecorded(span.metadata) && isEmptyToolResult(span.output)).length, [spans]);
@@ -286,6 +313,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     <aside aria-label="Trace detail" className="fixed inset-0 z-40 flex min-w-0 flex-col border-l border-[#1F242C] bg-[#0E1115] font-[family-name:var(--font-geist-sans)] text-[13px] shadow-[-24px_0_48px_rgba(0,0,0,0.45)] lg:left-auto lg:w-[min(1180px,84vw)]">
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-3 py-2">
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</h2>
+        {projectId === DEMO_PROJECT_ID ? null : <FindSimilarButton projectId={projectId} runId={runId} className={toolButton} onFilter={onFilter} />}
         <button type="button" onClick={() => setSide("ask")} className="h-7 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
         {/* Scores and share links live in the database, which the public demo project is not part of. */}
         {projectId === DEMO_PROJECT_ID ? null : (
@@ -324,6 +352,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {loop ? (
           <button type="button" onClick={() => jumpToStep(loop.spanIds[0])} title={`${loop.toolName} was called ${loop.count} times with the same input and result`} className="rounded bg-[#3A2D12] px-1.5 py-0.5 text-[#F5C451] hover:bg-[#4A3A18]">
             Looped x{loop.count} · {loop.toolName}
+          </button>
+        ) : null}
+        {saidDone ? (
+          <button type="button" onClick={() => jumpToStep(saidDone.spanId)} title={`The last answer says "${saidDone.claim}" but every tool step in this run failed or came back empty`} className="rounded bg-[#3A2D12] px-1.5 py-0.5 text-[#F5C451] hover:bg-[#4A3A18]">
+            Said done, did nothing
           </button>
         ) : null}
         {slowest && bySpanId.get(slowest.spanId) ? (

@@ -12,6 +12,26 @@ import { captureAnalytics } from "@/lib/analytics";
 import { copyFeedbackLabel } from "@/components/dashboard/scores/copy-feedback";
 import { PageScene } from "@/components/dashboard/page-scenes";
 import { maskApiKey } from "@/lib/api-key-display";
+import type { ApiKeyScope } from "../../../convex/apiKeyAccess";
+
+export type NewKeyOptions = { scope: ApiKeyScope; expiresInDays?: number };
+
+const SCOPE_CHOICES: { value: ApiKeyScope; label: string; hint: string }[] = [
+  { value: "full", label: "Full access", hint: "Send runs, read data and change settings." },
+  { value: "ingest", label: "Send data only", hint: "For apps in production. Cannot read your runs." },
+  { value: "read", label: "Read only", hint: "For scripts and reports. Cannot send runs." },
+];
+const EXPIRY_CHOICES: { value?: number; label: string }[] = [
+  { label: "Never" }, { value: 30, label: "30 days" }, { value: 90, label: "90 days" }, { value: 365, label: "1 year" },
+];
+const SCOPE_LABEL: Record<ApiKeyScope, string> = { full: "Full access", ingest: "Send data only", read: "Read only" };
+
+/** How the key's expiry reads on the page: never, a date ahead, or expired. */
+export function expiryText(expiresAt: number | null | undefined, now = Date.now()) {
+  if (!expiresAt) return "Never";
+  const date = new Date(expiresAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return expiresAt <= now ? `Expired ${date}` : date;
+}
 
 const isPostHogConfigured = Boolean(
   process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN &&
@@ -34,17 +54,15 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
   const [rotating, setRotating] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [rotateError, setRotateError] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
 
-  async function handleRotate() {
+  async function handleRotate(options: NewKeyOptions) {
     if (!projectId) return;
-    if (!window.confirm("Rotating your API key will immediately invalidate the existing key. Any agents using the old key will fail to ingest data. Continue?")) {
-      return;
-    }
-
     setRotating(true);
     setRotateError(null);
     try {
-      const result = await rotateApiKey({ projectId: projectId as Id<"projects"> });
+      const result = await rotateApiKey({ projectId: projectId as Id<"projects">, scope: options.scope, expiresInDays: options.expiresInDays });
+      setChoosing(false);
       if (isPostHogConfigured) {
         captureAnalytics("api_key_rotated");
       }
@@ -79,6 +97,10 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
       masked={maskApiKey(project)}
       createdAt={project.apiKeyCreatedAt}
       lastUsedAt={project.apiKeyLastUsedAt}
+      scope={project.apiKeyScope}
+      expiresAt={project.apiKeyExpiresAt}
+      choosing={choosing}
+      onChoose={setChoosing}
       rotating={rotating}
       rotateError={rotateError}
       newKey={newKey}
@@ -93,33 +115,45 @@ interface ApiKeysViewProps {
   masked: string;
   createdAt?: string | number | null;
   lastUsedAt?: string | number | null;
+  scope?: ApiKeyScope;
+  expiresAt?: number | null;
+  choosing?: boolean;
+  onChoose?: (open: boolean) => void;
   rotating: boolean;
   rotateError: string | null;
   newKey: string | null;
   copyStatus: string | null;
-  onRotate: () => void;
+  onRotate: (options: NewKeyOptions) => void;
   onCopy: () => void;
 }
 
 const SAFETY_STEPS = [
   ["Keep it out of git", "Store the key in an environment variable, never in version control."],
-  ["Rotating is instant", "The old key stops at once. Agents using it fail to send data until you update them."],
-  ["Leaked? Rotate", "If a key leaks, rotate it right away."],
+  ["Give it less", "Use a send-only key in production apps and a read-only key for scripts, with an expiry."],
+  ["A new key is instant", "The old key stops at once. Agents using it fail to send data until you update them."],
+  ["Leaked? Replace it", "If a key leaks, make a new key right away."],
 ] as const;
 
 /** The API keys page body: the key and its status beside a labelled scene, how to use it, and safe handling. */
-export function ApiKeysView({ masked, createdAt, lastUsedAt, rotating, rotateError, newKey, copyStatus, onRotate, onCopy }: ApiKeysViewProps) {
+export function ApiKeysView({ masked, createdAt, lastUsedAt, scope = "full", expiresAt, choosing = false, onChoose, rotating, rotateError, newKey, copyStatus, onRotate, onCopy }: ApiKeysViewProps) {
+  const status = [
+    ["Created", createdAt ? formatRelativeTime(createdAt) : "Unknown"],
+    ["Last used", lastUsedAt ? formatRelativeTime(lastUsedAt) : "Never"],
+    ["Can do", SCOPE_LABEL[scope]],
+    ["Expires", expiryText(expiresAt)],
+  ] as const;
   return (
     <div className="space-y-6">
       <Panel
-        title="Ingest key"
-        hint="Lets your agents send runs to this project."
+        title="Project key"
+        hint="Lets your agents send runs to this project, or your scripts read them."
         action={
-          <button type="button" onClick={onRotate} disabled={rotating} className={adminButton}>
-            <RefreshCw className="size-3" aria-hidden /> {rotating ? "Rotating..." : "Rotate key"}
+          <button type="button" onClick={() => onChoose?.(!choosing)} disabled={rotating} aria-expanded={choosing} className={adminButton}>
+            <RefreshCw className="size-3" aria-hidden /> {rotating ? "Rotating..." : "New key"}
           </button>
         }
       >
+        {choosing && !newKey ? <NewKeyForm rotating={rotating} onCancel={() => onChoose?.(false)} onCreate={onRotate} /> : null}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_240px] lg:items-center">
           <div className="min-w-0">
             {rotateError ? <p role="alert" className="mb-4 font-mono text-[12px] text-[#E6E9EE]">{rotateError}</p> : null}
@@ -131,15 +165,13 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, rotating, rotateErr
                   <KeyRound className="size-4 shrink-0 text-[#F4D44D]" aria-hidden />
                   {masked}
                 </div>
-                <dl className="grid grid-cols-2 gap-px border border-[#1F242C] bg-[#1F242C]">
-                  <div className="bg-[#0E1115] px-4 py-3">
-                    <dt className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#8B93A1]">Created</dt>
-                    <dd className="mt-1 font-mono text-[13px] text-[#E6E9EE]">{createdAt ? formatRelativeTime(createdAt) : "Unknown"}</dd>
-                  </div>
-                  <div className="bg-[#0E1115] px-4 py-3">
-                    <dt className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#8B93A1]">Last used</dt>
-                    <dd className="mt-1 font-mono text-[13px] text-[#E6E9EE]">{lastUsedAt ? formatRelativeTime(lastUsedAt) : "Never"}</dd>
-                  </div>
+                <dl className="grid grid-cols-2 gap-px border border-[#1F242C] bg-[#1F242C] sm:grid-cols-4">
+                  {status.map(([label, value]) => (
+                    <div key={label} className="bg-[#0E1115] px-4 py-3">
+                      <dt className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#8B93A1]">{label}</dt>
+                      <dd className="mt-1 font-mono text-[13px] text-[#E6E9EE]">{value}</dd>
+                    </div>
+                  ))}
                 </dl>
               </div>
             )}
@@ -153,7 +185,7 @@ export function ApiKeysView({ masked, createdAt, lastUsedAt, rotating, rotateErr
       </Panel>
 
       <Panel title="Keep it safe">
-        <ol className="grid gap-px border border-[#1F242C] bg-[#1F242C] sm:grid-cols-3">
+        <ol className="grid gap-px border border-[#1F242C] bg-[#1F242C] sm:grid-cols-2 lg:grid-cols-4">
           {SAFETY_STEPS.map(([title, text], i) => (
             <li key={title} className="bg-[#0E1115] p-4">
               <span className="font-mono text-[11px] text-[#F4D44D]">0{i + 1}</span>
@@ -175,7 +207,7 @@ export function NewKeyNotice({ newKey, copyStatus, onCopy }: { newKey: string; c
         <AlertTriangle className="size-3.5 text-[#F4D44D]" aria-hidden />
         Copy your new key now
       </div>
-      <p className="text-[13px] text-[#8B93A1]">It is shown once. If you lose it, rotate again.</p>
+      <p className="text-[13px] text-[#8B93A1]">It is shown once. If you lose it, make a new one.</p>
       <div className="flex items-center gap-2">
         <div className="flex h-10 min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap border border-[#262C35] bg-[#0E1115] px-3 font-mono text-[13px] text-[#E6E9EE]">
           {newKey}
@@ -186,5 +218,44 @@ export function NewKeyNotice({ newKey, copyStatus, onCopy }: { newKey: string; c
       </div>
       <p role="status" className="min-h-5 font-mono text-[11px] text-[#8B93A1]">{copyStatus}</p>
     </div>
+  );
+}
+
+/** Picks what the replacement key may do and when it expires. Making it stops the old key at once. */
+export function NewKeyForm({ rotating, onCancel, onCreate }: { rotating: boolean; onCancel: () => void; onCreate: (options: NewKeyOptions) => void }) {
+  const [scope, setScope] = useState<ApiKeyScope>("full");
+  const [days, setDays] = useState<number | undefined>(undefined);
+  const chip = (on: boolean) => `border px-3 py-2 text-left transition-colors ${on ? "border-[#F4D44D] bg-[#F4D44D]/10" : "border-[#262C35] hover:border-[#8B93A1]"}`;
+  return (
+    <form className="mb-6 space-y-5 border border-[#262C35] bg-[#0B0D10] p-4" onSubmit={(e) => { e.preventDefault(); onCreate({ scope, expiresInDays: days }); }}>
+      <fieldset>
+        <legend className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]">What can it do</legend>
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          {SCOPE_CHOICES.map((c) => (
+            <button key={c.value} type="button" aria-pressed={scope === c.value} onClick={() => setScope(c.value)} className={chip(scope === c.value)}>
+              <span className="block font-mono text-[12px] uppercase tracking-[0.12em] text-[#E6E9EE]">{c.label}</span>
+              <span className="mt-1 block text-[12px] leading-5 text-[#8B93A1]">{c.hint}</span>
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]">Expires</legend>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {EXPIRY_CHOICES.map((c) => (
+            <button key={c.label} type="button" aria-pressed={days === c.value} onClick={() => setDays(c.value)} className={`${chip(days === c.value)} font-mono text-[11px] uppercase tracking-[0.12em] text-[#E6E9EE]`}>
+              {c.label}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <p className="flex items-center gap-2 text-[13px] text-[#8B93A1]">
+        <AlertTriangle className="size-3.5 shrink-0 text-[#F4D44D]" aria-hidden /> Your current key stops working as soon as the new one is made.
+      </p>
+      <div className="flex gap-2">
+        <button type="submit" disabled={rotating} className={adminButtonPrimary}>{rotating ? "Making key..." : "Make new key"}</button>
+        <button type="button" onClick={onCancel} disabled={rotating} className={adminButton}>Cancel</button>
+      </div>
+    </form>
   );
 }

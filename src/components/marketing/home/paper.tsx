@@ -82,6 +82,27 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // The use case pages: one set per section, so the four sheets never share a backdrop.
+  caseTop: [
+    { kind: "bracket", top: "10%", left: "1%", w: 48, strong: true },
+    { kind: "ruler", top: "3%", left: "62%", w: 260, strong: true },
+    { kind: "frames", top: "calc(100% - 150px)", left: "-3%", w: 240 },
+  ],
+  caseScreens: [
+    { kind: "spans", top: "5%", left: "2%", w: 170, strong: true },
+    { kind: "notch", top: "calc(100% - 140px)", left: "-4%", w: 200, flip: true },
+  ],
+  caseRecord: [
+    { kind: "hatch", top: "20px", left: "4%", w: 380, strong: true },
+    { kind: "crop", top: "6%", left: "86%", w: 150, strong: true },
+    { kind: "steps", top: "calc(100% - 180px)", left: "88%", w: 200 },
+    { kind: "fan", top: "calc(100% - 90px)", left: "-3%", w: 240, flip: true },
+  ],
+  caseClose: [
+    { kind: "frames", top: "6%", left: "-3%", w: 260 },
+    { kind: "hatch", top: "18px", left: "56%", w: 420, strong: true },
+    { kind: "arcs", top: "60%", left: "90%", w: 220, flip: true },
+  ],
   // Health report page: a ruler over the upload panel, a plug where the file goes in, a hatched strip under it.
   upload: [
     { kind: "ruler", top: "5%", left: "70%", w: 240, strong: true },

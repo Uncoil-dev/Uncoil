@@ -123,8 +123,8 @@ export const overview = query({
 
     const leadDocs = await ctx.db.query("leadSubmissions").withIndex("by_createdAt").order("desc").take(CAP);
     const leads = leadDocs.map((l) => ({
-      id: l._id, name: l.name, email: l.email, company: l.company ?? null, intent: l.intent,
-      status: l.status, source: l.sourcePath, createdAt: l.createdAt,
+      id: l._id, name: l.name, email: l.email, company: l.company ?? null, intent: l.intent, message: l.message ?? null,
+      status: l.status, source: l.sourcePath, emailStatus: l.internalEmailStatus ?? null, createdAt: l.createdAt,
     }));
     const answerDocs = await ctx.db.query("onboardingAnswers").withIndex("by_createdAt").order("desc").take(CAP);
     const answers = answerDocs.map((a) => ({ id: a._id, email: a.email ?? null, name: a.name ?? null, answer: a.answer, createdAt: a.createdAt }));

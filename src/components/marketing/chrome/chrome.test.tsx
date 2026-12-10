@@ -123,6 +123,14 @@ describe("phone menu", () => {
     expect(html).toContain('href="/pricing"');
     expect(html).not.toContain(`href="${NAV_MENUS.Product.links[0][2]}"`);
   });
+
+  it("offers the dashboard and sign out instead of sign in and start free when signed in", () => {
+    const html = renderToStaticMarkup(createElement(PhoneMenu, { currentPath: "/", signedIn: true, dashboardHref: "https://eu.cloud.uncoil.dev/dashboard", onClose: () => {} }));
+    expect(html).toContain('href="https://eu.cloud.uncoil.dev/dashboard"');
+    expect(html).toContain(">Sign out</button>");
+    expect(html).not.toContain("Start free");
+    expect(html).not.toContain("next=/sign-in");
+  });
 });
 
 describe("main landmark and skip link", () => {

@@ -10,6 +10,7 @@ import { INK_GRID, InkMarks } from "@/components/marketing/home/paper";
 import { Band } from "@/components/marketing/home/rounds/dark-field";
 import { spanBlocks } from "@/components/marketing/home/price-links";
 import { BODY, LABEL, primary, secondary } from "@/components/marketing/home/ui";
+import { QuickNote } from "@/components/marketing/quick-note";
 import { Icon } from "./pricing-hero";
 
 const MAIL = "hello@uncoil.dev";
@@ -107,15 +108,18 @@ export function PricingClosing({ founding, interval = "monthly" }: { founding: b
         </div>
         {founding && <p className="mt-6 max-w-xl text-[15px] leading-6 text-[#eceae3]/75">Founding members: the first 20 paying teams get 40% off for as long as they stay. Use FOUNDING40 at checkout.</p>}
 
-        <div className="mt-14 grid gap-6 border-t border-[#eceae3]/15 pt-8 md:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] md:gap-16">
-          <p className="max-w-[52ch] text-[15px] leading-7 text-[#eceae3]/70">
-            I build Uncoil alone, so the price is flat: no seats, no meter running in the background, and never a bill for going over. If your case doesn&apos;t fit a plan, write to me and we&apos;ll sort it out. <span className="text-[#eceae3]">Kristoffer</span>
-          </p>
-          <div className={`flex flex-wrap content-start gap-x-6 ${LABEL}`}>
-            <a href={`mailto:${MAIL}`} className="inline-flex min-h-11 items-center underline decoration-[#eceae3]/40 underline-offset-4 hover:text-[#f4d44d]">{MAIL}</a>
-            <Link href="/how-we-work" className="inline-flex min-h-11 items-center underline decoration-[#eceae3]/40 underline-offset-4 hover:text-[#f4d44d]">How we work</Link>
-            <Link href="/startups" className="inline-flex min-h-11 items-center underline decoration-[#eceae3]/40 underline-offset-4 hover:text-[#f4d44d]">Startups, students and open source</Link>
+        <div className="mt-14 grid gap-8 border-t border-[#eceae3]/15 pt-8 md:grid-cols-[minmax(0,6fr)_minmax(0,6fr)] md:gap-16">
+          <div>
+            <p className="max-w-[52ch] text-[15px] leading-7 text-[#eceae3]/70">
+              I build Uncoil alone, so the price is flat: no seats, no meter running in the background, and never a bill for going over. Not sure which plan fits, or your case doesn&apos;t fit one? Tell me what your agent does and we&apos;ll sort it out. <span className="text-[#eceae3]">Kristoffer</span>
+            </p>
+            <div className={`mt-6 flex flex-wrap content-start gap-x-6 ${LABEL}`}>
+              <a href={`mailto:${MAIL}`} className="inline-flex min-h-11 items-center underline decoration-[#eceae3]/40 underline-offset-4 hover:text-[#f4d44d]">{MAIL}</a>
+              <Link href="/how-we-work" className="inline-flex min-h-11 items-center underline decoration-[#eceae3]/40 underline-offset-4 hover:text-[#f4d44d]">How we work</Link>
+              <Link href="/startups" className="inline-flex min-h-11 items-center underline decoration-[#eceae3]/40 underline-offset-4 hover:text-[#f4d44d]">Startups, students and open source</Link>
+            </div>
           </div>
+          <QuickNote tone="ink" campaign="pricing" prompt="What does your agent do?" placeholder="A support agent that answers refund emails." />
         </div>
       </div>
     </section>

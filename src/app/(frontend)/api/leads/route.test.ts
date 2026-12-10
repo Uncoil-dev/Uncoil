@@ -89,4 +89,9 @@ describe("POST /api/leads", () => {
     const res = await post(valid);
     expect(res.status).toBe(429);
   });
+
+  it("names a contact request without a name as a website visitor", async () => {
+    await post({ email: "ada@example.com", message: "Hello" });
+    expect(mutation.mock.calls[0][1]).toMatchObject({ name: "Website visitor" });
+  });
 });

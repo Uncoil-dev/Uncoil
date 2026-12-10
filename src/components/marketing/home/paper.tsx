@@ -211,6 +211,18 @@ const SETS = {
     { kind: "ruler", top: "36%", left: "72%", w: 220, strong: true },
     { kind: "hatch", top: "3%", left: "40%", w: 420, strong: true },
   ],
+  // The integrations page: plugs and a ruler round the stack finder's sheet.
+  plugs: [
+    { kind: "plug", top: "4%", left: "88%", w: 220, strong: true },
+    { kind: "frames", top: "62%", left: "-4%", w: 240 },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "52%", w: 240, strong: true },
+  ],
+  // Under its questions: span bars, a bracket and a fan, none of them shared with the homepage.
+  wire: [
+    { kind: "spans", top: "8%", left: "84%", w: 170, strong: true },
+    { kind: "bracket", top: "30%", left: "1%", w: 48, strong: true },
+    { kind: "fan", top: "calc(100% - 140px)", left: "78%", w: 260, flip: true },
+  ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },

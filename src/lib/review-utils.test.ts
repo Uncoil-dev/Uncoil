@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { currentFor, queueStats, traceDigest, type QueueItem } from "./review-utils.ts";
+import { currentFor, queueStats, reviewShortcut, traceDigest, type QueueItem } from "./review-utils.ts";
 
 test("the digest takes the root step's question and answer", () => {
   const d = traceDigest([{ parentSpanId: "r", input: "inner in", output: "inner out", modelId: "gpt-4o", costUsd: 0.1 }, { parentSpanId: "", input: " hello ", output: "world", latencyMs: 300, costUsd: 0.2 }]);
@@ -35,4 +35,15 @@ test("stats split the line into waiting, mine, others and done", () => {
   const s = queueStats(items, "me", 1_000_100);
   assert.deepEqual({ waiting: s.waiting, mine: s.mine, others: s.others, done: s.done, doneToday: s.doneToday, total: s.total }, { waiting: 1, mine: 2, others: 1, done: 2, doneToday: 2, total: 6 });
   assert.equal(queueStats([], "me", 0).share, 0);
+});
+
+test("number keys score, Ctrl+Enter saves even while typing, F and Escape toggle full screen", () => {
+  const free = { ctrl: false, meta: false, typing: false, labelCount: 4 };
+  assert.deepEqual(reviewShortcut("3", free), { type: "label", index: 2 });
+  assert.equal(reviewShortcut("5", free), null);
+  assert.deepEqual(reviewShortcut("Enter", { ...free, ctrl: true, typing: true }), { type: "save" });
+  assert.equal(reviewShortcut("Enter", { ...free, typing: true }), null);
+  assert.equal(reviewShortcut("2", { ...free, typing: true }), null);
+  assert.deepEqual(reviewShortcut("f", free), { type: "focus" });
+  assert.deepEqual(reviewShortcut("Escape", free), { type: "exit" });
 });

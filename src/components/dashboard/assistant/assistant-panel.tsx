@@ -319,7 +319,7 @@ export function DashboardAssistant() {
           if (result.error) return fail(result.error.message || "Could not create the invite.");
           const id = (result.data as { id?: string } | null)?.id;
           const link = id ? `${window.location.origin}/accept-invitation?id=${id}` : undefined;
-          return { text: link ? `Invite for ${action.email} is ready. Send them this link, it works for 7 days.` : `Invite for ${action.email} is ready.`, ok: true, secret: link, forModel: `An invite for ${action.email} was created.` };
+          return { text: link ? `Invite emailed to ${action.email}. The link below also works, for 7 days.` : `Invite emailed to ${action.email}.`, ok: true, secret: link, forModel: `An invite for ${action.email} was created.` };
         }
         case "open_page": {
           if (!currentId) return fail("Open a project first.");

@@ -474,6 +474,9 @@ export default defineSchema({
     emailTo: v.array(v.string()),
     slackUrl: v.optional(v.string()),
     lastSentWeek: v.optional(v.string()),
+    // When to send, in UTC. Day 0 is Monday. Missing means Monday 08:00.
+    sendDay: v.optional(v.number()),
+    sendHour: v.optional(v.number()),
     lastTestAt: v.optional(v.number()),
     updatedAt: v.number(),
   })

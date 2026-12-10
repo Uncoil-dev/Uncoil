@@ -12,6 +12,11 @@ export type ErrorGroup = {
   /** Runs that failed this way since the group was resolved, against before; only on resolved or came-back groups. */
   fixCheck?: FixCheck;
 };
+/** A project's verdict on a likely-fix rule. */
+export type FixFeedback = { reason: string; note?: string };
+export const FIX_REASON_LABELS: Record<string, string> = {
+  wrong_cause: "Wrong cause", already_handled: "Already handled", not_actionable: "Not actionable",
+};
 export type ErrorGroups = { total: number; groups: ErrorGroup[] };
 
 // Groups first seen within this window get a "New" tag, so fresh regressions stand out.
@@ -64,6 +69,30 @@ function CopyMessage({ text }: { text: string }) {
   );
 }
 
+/** "Not useful" on a likely fix: pick why, optionally say what works here; the note then replaces the rule's text for the project. */
+function NotUsefulButton({ onSubmit }: { onSubmit: (reason: string, note: string) => void | Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("wrong_cause");
+  const [note, setNote] = useState("");
+  const [failed, setFailed] = useState(false);
+  if (!open) {
+    return <button type="button" onClick={() => setOpen(true)} className="mb-1.5 ml-2 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#C9CED6] hover:border-[#4A5260]">Not useful</button>;
+  }
+  async function save() {
+    try { await onSubmit(reason, note); } catch { setFailed(true); }
+  }
+  return (
+    <span className="mb-1.5 ml-2 flex flex-wrap items-center gap-1.5">
+      <select aria-label="Why the likely fix is not useful" value={reason} onChange={(event) => setReason(event.target.value)} className="rounded border border-[#262C35] bg-[#0E1115] px-1.5 py-0.5 text-[11px] text-[#C9CED6]">
+        {Object.entries(FIX_REASON_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <input aria-label="What works here (optional)" value={note} maxLength={300} onChange={(event) => setNote(event.target.value)} placeholder="What works here? (optional)" className="w-56 rounded border border-[#262C35] bg-[#0E1115] px-1.5 py-0.5 text-[11px] text-[#E6E9EE]" />
+      <button type="button" onClick={() => void save()} className="rounded border border-[#F4D44D] px-2 py-0.5 text-[11px] text-[#F4D44D]">{failed ? "Could not save" : "Save"}</button>
+      <button type="button" onClick={() => setOpen(false)} className="text-[11px] text-[#8B93A1] hover:text-white">Cancel</button>
+    </span>
+  );
+}
+
 function ResolveButton({ onResolve }: { onResolve: () => void | Promise<void> }) {
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
   async function resolve() {
@@ -77,11 +106,13 @@ function ResolveButton({ onResolve }: { onResolve: () => void | Promise<void> })
   );
 }
 
-export function ErrorGroupsPanel({ data, open, loading, active, clock, showResolved = false, onToggle, onSelect, onSuggest, onResolve, onToggleShowResolved }: {
+export function ErrorGroupsPanel({ data, open, loading, active, clock, showResolved = false, onToggle, onSelect, onSuggest, onResolve, onToggleShowResolved, fixFeedback, onFixFeedback }: {
   data: ErrorGroups | null | undefined; open: boolean; loading: boolean; active?: string; clock: number; showResolved?: boolean;
   onToggle: () => void; onSelect: (group: ErrorGroup) => void; onSuggest?: (group: ErrorGroup) => void;
   /** Marks a group resolved; without it the list is read-only. */
   onResolve?: (group: ErrorGroup) => void | Promise<void>; onToggleShowResolved?: () => void;
+  /** This project's verdicts by rule, and the handlers that set (reason + note) or clear (null) one; without the handler the verdicts still apply but cannot change. */
+  fixFeedback?: Record<string, FixFeedback>; onFixFeedback?: (rule: string, verdict: FixFeedback | null) => void | Promise<void>;
 }) {
   const groups = (data?.groups ?? []).filter((group) => showResolved || !group.resolved);
   return (
@@ -111,7 +142,10 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
         <ul className="max-h-72 overflow-y-auto border-t border-[#1F242C]">
           {groups.map((group) => {
             const selected = active === group.id;
-            const fix = suggestGroupFix(group);
+            const suggested = suggestGroupFix(group);
+            const verdict = suggested ? fixFeedback?.[suggested.rule] : undefined;
+            // A note the team wrote replaces the rule's text; a bare "not useful" hides it.
+            const fix = suggested && verdict ? (verdict.note ? { ...suggested, fix: verdict.note, label: "Your note" } : null) : suggested && { ...suggested, label: "Likely fix" };
             return (
               <li key={group.id} className="border-b border-[#171B21] last:border-b-0">
                 <button type="button" aria-pressed={selected} onClick={() => onSelect(group)} title={group.sample}
@@ -125,7 +159,8 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
                     <span className="block truncate font-mono text-[11px] text-[#C9CED6]">{group.message || "No message recorded"}</span>
                     {releaseLabel(group) ? <span className="block truncate font-mono text-[11px] text-[#8B93A1]">{releaseLabel(group)}</span> : null}
                     {group.fixCheck ? <span title={fixCheckLine(group.fixCheck, clock)} className={`block truncate font-mono text-[11px] ${FIX_TONE[group.fixCheck.status]}`}>{fixCheckLine(group.fixCheck, clock)}</span> : null}
-                    {fix ? <span className="mt-0.5 block text-[12px] leading-snug text-[#C9CED6]" title={fix.cause}><span className="mr-1.5 font-mono text-[10px] uppercase tracking-wide text-[#F4D44D]">Likely fix</span>{fix.fix}</span> : null}
+                    {fix ? <span className="mt-0.5 block text-[12px] leading-snug text-[#C9CED6]" title={fix.cause}><span className="mr-1.5 font-mono text-[10px] uppercase tracking-wide text-[#F4D44D]">{fix.label}</span>{fix.fix}</span> : null}
+                    {suggested && verdict && !fix ? <span className="mt-0.5 block font-mono text-[11px] text-[#8B93A1]">Likely fix hidden: marked not useful ({FIX_REASON_LABELS[verdict.reason] ?? verdict.reason})</span> : null}
                   </span>
                   <span className="col-start-2 flex flex-wrap gap-x-3 font-mono text-[11px] text-[#8B93A1] sm:col-start-3 sm:row-start-1 sm:flex-col sm:items-end">
                     <span>{compactNumber(group.traces)} trace{group.traces === 1 ? "" : "s"}</span>
@@ -137,12 +172,15 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
                     </span>
                   </span>
                 </button>
-                {(onSuggest && group.sampleRunId) || groupCopyText(group) || (onResolve && !group.resolved) ? (
+                {(onSuggest && group.sampleRunId) || groupCopyText(group) || (onResolve && !group.resolved) || (onFixFeedback && suggested) ? (
                   <div className="ml-[3.25rem] flex">
                     {onSuggest && group.sampleRunId ? (
                       <button type="button" onClick={() => onSuggest(group)} className="mb-1.5 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#F4D44D] hover:border-[#F4D44D]">Suggest a fix</button>
                     ) : null}
                     {groupCopyText(group) ? <CopyMessage text={groupCopyText(group)} /> : null}
+                    {onFixFeedback && suggested ? (verdict
+                      ? <button type="button" onClick={() => void onFixFeedback(suggested.rule, null)} className="mb-1.5 ml-2 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#C9CED6] hover:border-[#4A5260]">Show likely fix again</button>
+                      : <NotUsefulButton onSubmit={(reason, note) => onFixFeedback(suggested.rule, { reason, note })} />) : null}
                     {onResolve && !group.resolved ? <ResolveButton onResolve={() => onResolve(group)} /> : null}
                   </div>
                 ) : null}

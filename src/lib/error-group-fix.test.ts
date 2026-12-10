@@ -24,3 +24,7 @@ test("suggestGroupFix returns null when no rule fits or nothing was recorded", (
 test("suggestGroupFix reads the raw sample when the grouped message hides the cause", () => {
   assert.match(suggestGroupFix({ errorType: "Error", message: "request failed", sample: "upstream returned 503 Service Unavailable" })?.cause ?? "", /outage/);
 });
+
+test("suggestGroupFix names the matching rule so feedback can follow it", () => {
+  assert.equal(suggestGroupFix({ message: "429 rate limit exceeded" })?.rule, "rate-limit");
+});

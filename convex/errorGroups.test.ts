@@ -96,3 +96,16 @@ test("the came-back job calls need the job secret", async () => {
   const { t } = await setup();
   await expect(t.query(api.errorGroups.jobListWatched, { jobSecret: "wrong" })).rejects.toThrow("unauthorized");
 });
+
+test("a not-useful verdict with a note is listed for members, replaced on a second save, and cleared", async () => {
+  const { owner, member, viewer, outsider, projectId } = await setup();
+  await owner.mutation(api.errorGroups.setFixFeedback, { projectId, rule: "rate-limit", reason: "already_handled", note: "  Our gateway retries  " });
+  expect(await member.query(api.errorGroups.listFixFeedback, { projectId })).toEqual({ "rate-limit": { reason: "already_handled", note: "Our gateway retries" } });
+  await member.mutation(api.errorGroups.setFixFeedback, { projectId, rule: "rate-limit", reason: "wrong_cause" });
+  expect(await owner.query(api.errorGroups.listFixFeedback, { projectId })).toEqual({ "rate-limit": { reason: "wrong_cause" } });
+  await expect(viewer.mutation(api.errorGroups.setFixFeedback, { projectId, rule: "auth", reason: "wrong_cause" })).rejects.toThrow("Developer access required");
+  await expect(owner.mutation(api.errorGroups.setFixFeedback, { projectId, rule: "auth", reason: "because" })).rejects.toThrow("Invalid reason");
+  expect(await outsider.query(api.errorGroups.listFixFeedback, { projectId })).toEqual({});
+  await owner.mutation(api.errorGroups.clearFixFeedback, { projectId, rule: "rate-limit" });
+  expect(await owner.query(api.errorGroups.listFixFeedback, { projectId })).toEqual({});
+});

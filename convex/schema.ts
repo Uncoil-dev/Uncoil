@@ -115,6 +115,12 @@ export default defineSchema({
   }).index("by_projectId_and_signature", ["projectId", "signature"])
     .index("by_cameBackAlertedAt", ["cameBackAlertedAt"]),
 
+  // A project's verdict on a likely-fix rule: "Not useful" with a reason, and an optional note shown in place of the rule's text.
+  fixFeedback: defineTable({
+    projectId: v.id("projects"), rule: v.string(), reason: v.string(), note: v.optional(v.string()),
+    updatedAt: v.number(), updatedBy: v.string(),
+  }).index("by_projectId_and_rule", ["projectId", "rule"]),
+
   agentRuns: defineTable({
     runId: v.string(),
     status: v.union(

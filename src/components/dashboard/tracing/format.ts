@@ -123,6 +123,14 @@ export function listPaging(query: { page?: string; pageSize?: string }) {
   return { page: Number.isInteger(page) && page >= 0 ? page : 0, pageSize: PAGE_SIZES.includes(pageSize) ? pageSize : 50 };
 }
 
+/** URL keys that only change the open trace panel or the table layout, never which traces the list shows. */
+const PANEL_ONLY_KEYS = new Set(["trace", "view", "step", "ask", "savedView", "columns"]);
+
+/** The part of the Tracing URL that decides the list request, so opening, closing or moving between traces does not reload the list. */
+export function listQuery<T extends Record<string, string>>(query: T): Record<string, string> {
+  return Object.fromEntries(Object.entries(query).filter(([key]) => !PANEL_ONLY_KEYS.has(key)).sort(([a], [b]) => a.localeCompare(b)));
+}
+
 /** Tinybird returns "YYYY-MM-DD hh:mm:ss" in UTC; show it in the viewer's local time. */
 export function formatTime(value: string) {
   const parsed = parseTime(value);

@@ -30,6 +30,7 @@ import {
   emptyTracesState,
   finishReason,
   listPaging,
+  listQuery,
   formatCost,
   formatDuration,
   formatErrorRate,
@@ -121,6 +122,18 @@ test("listPaging: keeps known page sizes and a non-negative page, and falls back
   assert.deepEqual(listPaging({}), { page: 0, pageSize: 50 });
   assert.deepEqual(listPaging({ page: "-3", pageSize: "abc" }), { page: 0, pageSize: 50 });
   assert.deepEqual(listPaging({ page: "1.5", pageSize: "30" }), { page: 0, pageSize: 50 });
+});
+
+test("listQuery: opening, closing or stepping through a trace keeps the list request the same", () => {
+  const base = { range: "24h", status: "error", mode: "chart" };
+  const key = JSON.stringify(listQuery(base));
+  const panels: Record<string, string>[] = [{ trace: "run-1" }, { trace: "run-2", view: "timeline", step: "s1" }, { ask: "why", savedView: "v1", columns: "[]" }];
+  for (const panel of panels) {
+    assert.equal(JSON.stringify(listQuery({ ...base, ...panel })), key);
+  }
+  assert.notEqual(JSON.stringify(listQuery({ ...base, status: "ok" })), key);
+  assert.notEqual(JSON.stringify(listQuery({ ...base, page: "1" })), key);
+  assert.equal(JSON.stringify(listQuery({ status: "error", range: "24h", mode: "chart" })), key);
 });
 
 test("parseTime: treats space-separated timestamps as UTC", () => {

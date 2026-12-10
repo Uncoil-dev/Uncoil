@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dailyFailureDigest, dailyWindows } from "./daily-failures.ts";
+import { dailyFailureDigest, dailyWindows, summarizeDay } from "./daily-failures.ts";
 
 const group = (id: string, count: number, users: number, extra: Record<string, unknown> = {}) => ({
   id, tool: "search", errorType: "RateLimitError", message: "429 rate limit", sample: "", count, traces: count, users, ...extra,
@@ -36,4 +36,16 @@ test("dailyFailureDigest is empty on a day with no open failures", () => {
   const digest = dailyFailureDigest([group("done", 9, 3, { resolved: true })], [], { day: "1970-01-01", fromMs: 0, toMs: 1 });
   assert.deepEqual(digest.groups, []);
   assert.equal(digest.totalGroups, 0);
+});
+
+test("summarizeDay compares runs, failure rate and cost, and has no failure-rate change on a quiet day", () => {
+  const summary = summarizeDay({ traces: 200, errors: 20, totalCostUsd: 15 }, { traces: 100, errors: 5, totalCostUsd: 10 });
+  assert.equal(summary.failureRate, 0.1);
+  assert.equal(summary.tracesChange, 1);
+  assert.equal(summary.failureRateChange, 1);
+  assert.equal(summary.costChange, 0.5);
+  const quiet = summarizeDay({ traces: 0, errors: 0, totalCostUsd: 0 }, { traces: 50, errors: 5, totalCostUsd: 3 });
+  assert.equal(quiet.failureRateChange, null);
+  assert.equal(quiet.tracesChange, -1);
+  assert.equal(summarizeDay({ traces: 4, errors: 1, totalCostUsd: 1 }, { traces: 0, errors: 0, totalCostUsd: 0 }).tracesChange, null);
 });

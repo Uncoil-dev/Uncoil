@@ -90,6 +90,38 @@ Here is the output format, as JSON:
 \`\`\`
 `;
 
+/** An invented Claude Code session: five prompts, one of which goes round in circles on a failing test. */
+export const sampleSession = (() => {
+  const rows: unknown[] = [];
+  let clock = Date.parse("2026-12-01T09:00:00Z");
+  let n = 0;
+  let context = 18_000;
+  const at = (seconds: number) => new Date((clock += seconds * 1000)).toISOString();
+  const prompt = (text: string) => rows.push({ type: "user", sessionId: "sample", timestamp: at(30), message: { role: "user", content: text } });
+  const step = (model: string, tool: string | null, output: number, fail = false, cached = 0.92) => {
+    const id = `msg_${++n}`;
+    const read = Math.round(context * cached);
+    rows.push({ type: "assistant", sessionId: "sample", timestamp: at(6), message: { id, model, role: "assistant", content: tool ? [{ type: "tool_use", id: `tu_${n}`, name: tool, input: {} }] : [{ type: "text", text: "Done." }], usage: { input_tokens: 40, cache_read_input_tokens: read, cache_creation_input_tokens: context - read, output_tokens: output } } });
+    if (tool) rows.push({ type: "user", sessionId: "sample", timestamp: at(4), message: { role: "user", content: [{ type: "tool_result", tool_use_id: `tu_${n}`, is_error: fail, content: fail ? "1 test failed" : "ok" }] } });
+    context += output + 1_800;
+  };
+  const sonnet = "claude-sonnet-4-6-20260101";
+  prompt("Read the README and tell me how the billing module works");
+  step(sonnet, "Read", 120); step(sonnet, "Read", 140); step(sonnet, null, 650);
+  prompt("The invoice total test is failing, fix it");
+  step(sonnet, "Bash", 200, true);
+  for (let i = 0; i < 9; i++) { step(sonnet, "Edit", 900); step(sonnet, "Bash", 160, i < 7); }
+  step(sonnet, null, 300);
+  prompt("Add a test for invoices with zero items");
+  step(sonnet, "Edit", 700); step(sonnet, "Bash", 150); step(sonnet, null, 200);
+  rows.push({ type: "assistant", isSidechain: true, sessionId: "sample", timestamp: at(5), message: { id: "msg_side", model: "claude-haiku-4-5", role: "assistant", content: [], usage: { input_tokens: 24_000, output_tokens: 900 } } });
+  prompt("Write the commit message");
+  step(sonnet, "Bash", 90, false, 0.4); step(sonnet, null, 120);
+  prompt("Open a pull request");
+  step(sonnet, "Bash", 160); step(sonnet, null, 90);
+  return rows.map((r) => JSON.stringify(r)).join("\n");
+})();
+
 /** Version 1 of a support agent's system prompt, for the prompt diff tool. */
 export const samplePromptV1 = `You are Ava, the support assistant for Northwind Outfitters, an online outdoor gear shop.
 

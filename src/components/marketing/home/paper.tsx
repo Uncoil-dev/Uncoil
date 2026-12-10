@@ -82,6 +82,23 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // The best tools guide: a fan and nested frames round the title, a ruled sheet's crop marks,
+  // and a bracket beside the answers.
+  pick: [
+    { kind: "fan", top: "-6%", left: "88%", w: 300, flip: true },
+    { kind: "frames", top: "58%", left: "-5%", w: 240 },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "62%", w: 220, strong: true },
+  ],
+  shelf: [
+    { kind: "crop", top: "3%", left: "86%", w: 170, strong: true },
+    { kind: "hatch", top: "calc(100% - 34px)", left: "4%", w: 420, strong: true },
+    { kind: "notch", top: "40%", left: "-4%", w: 180 },
+  ],
+  asked: [
+    { kind: "bracket", top: "12%", left: "1%", w: 56, strong: true },
+    { kind: "spans", top: "70%", left: "88%", w: 170, strong: true },
+    { kind: "band", top: "-4%", left: "56%", w: 300 },
+  ],
   // The blog: a ruled index sheet, a quiet reading sheet with marks only in the far margins, and its dark closing.
   blogShelf: [
     { kind: "ruler", top: "2%", left: "4%", w: 220, strong: true },

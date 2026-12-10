@@ -128,3 +128,13 @@ test("a monthly budget line counts spend from the whole month, not only the last
   const summary = await owner.query(api.weeklySummary.get, { projectId });
   expect(summary?.preview.lines).toContain('Budget "Monthly": $80.00 of $100 this month');
 });
+
+test("annotators and viewers cannot change the weekly summary; developers can", async () => {
+  const { t, projectId, settings } = await setup();
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    await expect(t.withIdentity({ subject: orgRole, orgId: "org", orgRole }).mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: ["a@example.com"] })).rejects.toThrow("Developer access required");
+  }
+  expect(await settings()).toBeNull();
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: ["a@example.com"] });
+  expect((await settings())?.emailTo).toEqual(["a@example.com"]);
+});

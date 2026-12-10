@@ -1,68 +1,163 @@
-"use client";
-
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { BODY, H2, LABEL } from "@/components/marketing/home/ui";
-import { MIGRATION_GUIDE_HREF } from "./switch-data";
-import type { moveGuides } from "./switch-guides";
+import { ArrowRight } from "lucide-react";
+import { BODY, H2, LABEL, SECTION, WRAP } from "@/components/marketing/home/ui";
+import { TOOLS, type History } from "./switch-data";
 
-const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
-const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-[#090909]";
+// 12 by 12 pixel glyphs for how a tool's history comes along. "y" is yellow, "#" is ink.
+const GLYPHS: Record<History, readonly string[]> = {
+  import: [
+    "............",
+    ".....##.....",
+    ".....##.....",
+    ".....##.....",
+    "...######...",
+    "....####....",
+    ".....##.....",
+    "#..........#",
+    "#..........#",
+    "#.yyyyyyyy.#",
+    "############",
+    "............",
+  ],
+  soon: [
+    "............",
+    ".....##.....",
+    ".....##.....",
+    ".....##.....",
+    "...######...",
+    "....####....",
+    ".....##.....",
+    "#..........#",
+    "#..........#",
+    "#.y.y.y.y..#",
+    "############",
+    "............",
+  ],
+  keep: [
+    "............",
+    "############",
+    "#..........#",
+    "############",
+    ".#........#.",
+    ".#..yyyy..#.",
+    ".#........#.",
+    ".#........#.",
+    ".#........#.",
+    ".##########.",
+    "............",
+    "............",
+  ],
+};
 
-/** Steps written for the tool you are leaving. The page's #langfuse, #langsmith and #helicone anchors open the matching tab. */
-export function SwitchTools({ guides }: { guides: ReturnType<typeof moveGuides> }) {
-  const [at, setAt] = useState(0);
-  useEffect(() => {
-    const open = () => {
-      const i = guides.findIndex((g) => `#${g.slug}` === window.location.hash);
-      if (i >= 0) setAt(i);
-    };
-    open();
-    window.addEventListener("hashchange", open);
-    return () => window.removeEventListener("hashchange", open);
-  }, [guides]);
+function Glyph({ kind }: { kind: History }) {
   return (
-    <section className="scroll-mt-20 bg-[#eceae3] py-16 text-[#090909] md:py-24" aria-labelledby="sw-tools">
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 12 12"
+      className="size-6 shrink-0"
+      shapeRendering="crispEdges"
+    >
+      {GLYPHS[kind].flatMap((row, y) =>
+        [...row].map((c, x) =>
+          c === "." ? null : (
+            <rect
+              key={`${x}-${y}`}
+              x={x}
+              y={y}
+              width="1"
+              height="1"
+              fill={c === "y" ? "#f4d44d" : "currentColor"}
+            />
+          ),
+        ),
+      )}
+    </svg>
+  );
+}
+
+const ring =
+  "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]";
+
+/**
+ * Pick the tool you are leaving: one tile per tool, each saying what changes for live traces,
+ * how the history comes along, and linking its docs guide. A link to /switch#langfuse (or any
+ * tool's slug) lands on and frames that tile.
+ */
+export function SwitchTools() {
+  return (
+    <section
+      id="tools"
+      className={`relative scroll-mt-16 text-[#090909] ${SECTION}`}
+      aria-labelledby="sw-tools"
+    >
       <div className={WRAP}>
-        <p className={`flex items-center gap-3 ${LABEL}`}><span className="size-2 bg-[#090909]" aria-hidden="true" />Coming from</p>
-        <h2 id="sw-tools" className={`mt-6 max-w-3xl ${H2}`}>Pick your current tool.</h2>
-        <div className="mt-12 grid gap-8 lg:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)] lg:gap-12">
-          <div role="tablist" aria-label="Current tool" className="flex flex-col gap-3">
-            {guides.map((g, i) => (
-              <button key={g.slug} id={g.slug} type="button" role="tab" aria-selected={i === at} aria-controls={`sw-${g.slug}`} onClick={() => setAt(i)} className={`scroll-mt-24 border-2 border-[#090909] p-5 text-left transition-colors ${i === at ? "bg-[#090909] text-[#eceae3]" : "hover:bg-[#090909] hover:text-[#eceae3]"} ${ring}`}>
-                <span className={`block opacity-60 ${LABEL}`}>Moving from</span>
-                <span className="mt-2 block font-pixel text-[clamp(1.6rem,2.6vw,2.25rem)] leading-none tracking-[-0.05em]">{g.name}</span>
-              </button>
-            ))}
-          </div>
-          <div className="min-w-0">
-            {guides.map((g, i) => (
-              <div key={g.slug} id={`sw-${g.slug}`} role="tabpanel" hidden={i !== at} className="border-2 border-[#090909] shadow-[10px_10px_0_0_#090909]">
-                <ol className="divide-y-2 divide-[#090909]">
-                  {g.steps.map((s, n) => (
-                    <li key={s} className="grid grid-cols-[3.5rem_minmax(0,1fr)] items-start">
-                      <span className="flex h-full justify-center border-r-2 border-[#090909] pt-5 font-pixel text-3xl leading-none tracking-[-0.05em]">{n + 1}</span>
-                      <p className={`p-5 ${BODY}`}>{s}</p>
-                    </li>
-                  ))}
-                </ol>
-                <p className="border-t-2 border-[#090909] bg-[#090909] px-5 py-4">
-                  <Link href={`/compare/${g.slug}`} className={`text-[#eceae3] underline decoration-[#f4d44d] decoration-2 underline-offset-4 ${LABEL}`}>Uncoil vs {g.name}</Link>
-                </p>
-              </div>
-            ))}
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end lg:gap-14">
+          <h2 id="sw-tools" className={`max-w-[14ch] ${H2}`}>
+            Pick the tool you&rsquo;re leaving.
+          </h2>
+          <div>
+            <p className={`max-w-[40ch] text-black/75 ${BODY}`}>
+              Each one has a guide written for it: what to change, what to
+              export first, and what stays behind.
+            </p>
+            <ul className={`mt-6 grid gap-2.5 text-black/70 ${LABEL}`}>
+              <li className="flex items-center gap-3">
+                <Glyph kind="import" />
+                History imports today
+              </li>
+              <li className="flex items-center gap-3">
+                <Glyph kind="soon" />
+                Imports with the next SDK release
+              </li>
+              <li className="flex items-center gap-3">
+                <Glyph kind="keep" />
+                History stays where it is
+              </li>
+            </ul>
           </div>
         </div>
-        <p className="mt-10 max-w-3xl text-base leading-7">
-          Coming from a proxy that logs your model calls? Read the{" "}
-          <Link href={MIGRATION_GUIDE_HREF} className="underline decoration-[#090909] underline-offset-4">proxy to tracing migration guide</Link>.
-          Have an export of those logs? Send it in with <code className="font-mono text-sm">uncoil import &lt;file&gt; --format gateway-json</code>, and add <code className="font-mono text-sm">--dry-run</code> first to see the count.
-        </p>
-        <p className="mt-6 max-w-3xl text-base leading-7 opacity-70">
-          Using something else, or plain OpenTelemetry? Uncoil takes standard OTLP spans over HTTP, so most setups only change the endpoint and the key. See the{" "}
-          <Link href="/integrations/opentelemetry" className="underline decoration-[#090909] underline-offset-4">OpenTelemetry guide</Link> or the{" "}
-          <Link href="/docs/quickstart" className="underline decoration-[#090909] underline-offset-4">quickstart</Link>.
-        </p>
+        <ul className="mt-10 grid gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-4 md:mt-12">
+          {TOOLS.map((t) => (
+            <li
+              key={t.slug}
+              id={t.slug}
+              className="group/tile relative scroll-mt-28"
+            >
+              <div className="flex h-full flex-col border-2 border-[#090909] bg-[#eceae3] p-4 sm:p-5 transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[6px_6px_0_0_#090909] group-target/tile:shadow-[6px_6px_0_0_#090909] group-target/tile:outline-2 group-target/tile:outline-offset-4 group-target/tile:outline-[#f4d44d] motion-reduce:transition-none">
+                <h3 className="font-pixel text-[clamp(1.5rem,2.1vw,2rem)] leading-[0.95] tracking-[-0.05em]">
+                  {t.name}
+                </h3>
+                <p className="mt-4 hidden text-[15px] leading-6 text-black/75 sm:block">
+                  {t.live}
+                </p>
+                <p className="mt-4 flex items-start gap-2.5 border-black/20 pt-3 text-[14px] sm:border-t sm:pt-4 leading-5">
+                  <Glyph kind={t.history} />
+                  <span>
+                    {t.historyText}
+                    {t.history === "soon" ? ", next SDK release" : ""}
+                  </span>
+                </p>
+                <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 sm:pt-5">
+                  <Link
+                    href={t.guide}
+                    className={`inline-flex min-h-11 items-center gap-2 underline decoration-black/30 underline-offset-4 hover:decoration-black ${LABEL} ${ring}`}
+                  >
+                    Read the guide{" "}
+                    <ArrowRight className="size-3.5" aria-hidden="true" />
+                  </Link>
+                  {t.compare && (
+                    <Link
+                      href={t.compare}
+                      className={`inline-flex min-h-11 items-center text-black/55 hover:text-black ${LABEL} ${ring}`}
+                    >
+                      vs Uncoil
+                    </Link>
+                  )}
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   );

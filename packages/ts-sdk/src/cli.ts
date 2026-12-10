@@ -31,7 +31,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil cost <runId> [options]
        uncoil test-trace [options]
        uncoil open [runId] [--print]
-       uncoil mcp install [--client claude-code|cursor|vscode|opencode|codex] [--dry-run]
+       uncoil mcp install [--client claude-code|cursor|vscode|opencode|codex|claude-desktop] [--dry-run]
        uncoil runs [--failed] [--since 24h] [--limit 20] [options]
        uncoil users costs [--month 2026-11 | --from <day> --to <day>] [--csv] [options]
        uncoil tail [options]
@@ -57,7 +57,7 @@ test-trace  Send one small 3-step run (model call, tool call, final answer) and 
 fix     Save a note on what fixed a failed run; later runs that fail the same way show it.
 verify  Did the fix work? Runs that failed the same way since the fix (or --since) against before it. Exit code 1 if it still fails, 2 on errors.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
-mcp     Add the Uncoil trace MCP server to this project's Claude Code (.mcp.json), Cursor (.cursor/mcp.json), VS Code (.vscode/mcp.json) OpenCode (opencode.json) or Codex (.codex/config.toml) config. The key is referenced by name, never written.
+mcp     Add the Uncoil trace MCP server to this project's Claude Code (.mcp.json), Cursor (.cursor/mcp.json), VS Code (.vscode/mcp.json) OpenCode (opencode.json) Codex (.codex/config.toml) or Claude Desktop (your user config, with the key written in) config. The key is referenced by name, never written.
 runs    List recent runs, or only failed ones, with cost, duration and the first error.
 users   Cost, runs and failed runs per end user for a month or date range, with a total. --csv prints the CSV file.
 report  Print a Markdown postmortem of one run (failed step, error, cost, duration, link) to paste into an issue or PR. No payloads unless --include-io.
@@ -289,7 +289,7 @@ export async function main(argv: string[]) {
     return 0;
   }
   if (command === "mcp") {
-    if (args[0] !== "install") { console.error(`Usage: uncoil mcp install [--client claude-code|cursor|vscode|opencode|codex] [--dry-run]\n\n${HELP}`); return 2; }
+    if (args[0] !== "install") { console.error(`Usage: uncoil mcp install [--client claude-code|cursor|vscode|opencode|codex|claude-desktop] [--dry-run]\n\n${HELP}`); return 2; }
     const result = runMcpInstall({ client, region: options.region, host: options.host, dryRun });
     if (!result.ok) { console.error(json ? JSON.stringify(result) : result.message); return 1; }
     console.log(json ? JSON.stringify(result) : formatMcpInstall(result));

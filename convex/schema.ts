@@ -57,6 +57,9 @@ export default defineSchema({
     slackWebhookUrl: v.optional(v.string()),
     teamsWebhookUrl: v.optional(v.string()),
     discordWebhookUrl: v.optional(v.string()),
+    // Where the "Send to my endpoint" button on a run posts it, and the optional secret that signs those posts. Never sent to the browser.
+    runWebhookUrl: v.optional(v.string()),
+    runWebhookSecret: v.optional(v.string()),
     redactionEnabled: v.optional(v.boolean()),
     redactionRules: v.optional(v.array(v.string())),
     retentionDays: v.optional(v.number()),

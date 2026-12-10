@@ -36,6 +36,7 @@ import { CancelRunButton } from "./cancel-run-button";
 import { CopyFixPromptButton } from "./copy-fix-prompt-button";
 import { fixPromptForRun } from "@/lib/fix-prompt";
 import { ShareTraceButton } from "./share-trace-button";
+import { SendRunButton } from "./send-run-button";
 import { ScoreRunButton } from "./scores/score-run-button";
 import { HighlightedText, SpanSearch } from "./span-search";
 import { RunNotes } from "./run-notes";
@@ -205,6 +206,7 @@ export function TraceViewer({ projectId, runId }: TraceViewerProps) {
             </Link>
             <ScoreRunButton projectId={projectId} traceId={run.runId} className="flex h-8 items-center border border-black/15 bg-[#f4d44d] px-3 font-mono text-[11px] uppercase text-black hover:border-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black" />
             <ShareTraceButton projectId={projectId} runId={run.runId} />
+            <SendRunButton projectId={projectId} runId={run.runId} className="flex h-8 items-center border border-black/15 bg-white px-3 font-mono text-[11px] uppercase text-black/60 hover:border-black hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black" />
             {run.status === "running" && (
               <button
                 type="button"

@@ -58,6 +58,7 @@ import type * as retention from "../retention.js";
 import type * as sandbox from "../sandbox.js";
 import type * as savedViews from "../savedViews.js";
 import type * as topics from "../topics.js";
+import type * as runWebhook from "../runWebhook.js";
 import type * as sharedTraces from "../sharedTraces.js";
 import type * as sessions from "../sessions.js";
 import type * as batchActions from "../batchActions.js";
@@ -132,6 +133,7 @@ declare const fullApi: ApiFromModules<{
   sandbox: typeof sandbox;
   savedViews: typeof savedViews;
   topics: typeof topics;
+  runWebhook: typeof runWebhook;
   sharedTraces: typeof sharedTraces;
   sessions: typeof sessions;
   batchActions: typeof batchActions;

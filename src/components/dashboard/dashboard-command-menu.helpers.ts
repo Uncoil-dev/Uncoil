@@ -30,15 +30,18 @@ export function buildCommandItems(query: string, projectId?: string, basePath?: 
     ["Quickstart", `${base}/quickstart`],
   ];
   const lookup = query.trim();
+  const matches = destinations.filter(([label]) => label.toLowerCase().includes(lookup.toLowerCase()));
+  // Text with spaces is a question, not a run or session id, so it only offers Ask AI.
+  const isQuestion = /\s/.test(lookup);
   const lookups: CommandItem[] =
-    projectId && lookup.length >= 3
+    projectId && lookup.length >= 3 && !isQuestion
       ? [
           [`Inspect run “${lookup}”`, `${base}/runs/${encodeURIComponent(lookup)}`],
           [`Open session “${lookup}”`, `${base}/sessions/${encodeURIComponent(lookup)}`],
         ]
       : [];
-  const matches = destinations.filter(([label]) => label.toLowerCase().includes(lookup.toLowerCase()));
-  return [...matches, ...lookups];
+  const ask: CommandItem[] = lookup && projectId && !matches.length ? [[`Ask AI: ${lookup}`, askAiHref(base, lookup)]] : [];
+  return [...matches, ...lookups, ...ask];
 }
 
 /** Moves the highlight with Up and Down (wrapping), opens it on Enter and closes on Escape. */
@@ -61,4 +64,9 @@ export function resolveCommandKey(
 /** The query is cleared whenever the menu closes, so it reopens empty. */
 export function queryAfterOpenChange(open: boolean, query: string): string {
   return open ? query : "";
+}
+
+/** Tracing opens the newest trace in Ask AI with this question. */
+export function askAiHref(base: string, question: string): string {
+  return `${base}/tracing?ask=${encodeURIComponent(question)}`;
 }

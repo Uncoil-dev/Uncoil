@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { currentFor, queueStats, traceDigest, type TraceDigest } from "@/lib/review-utils";
+import { currentFor, queueStats, reviewShortcut, traceDigest, type TraceDigest } from "@/lib/review-utils";
 import { readJson } from "@/lib/safe-json";
 import { EmptyState } from "../empty/empty-state";
 import { SampleReview } from "../empty/samples";
@@ -37,6 +37,7 @@ export function ReviewDeck({ projectId }: { projectId: string }) {
   const [label, setLabel] = useState("");
   const [notes, setNotes] = useState("");
   const [traceInput, setTraceInput] = useState("");
+  const [focus, setFocus] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [load, setLoad] = useState<Load | null>(null);
@@ -98,11 +99,13 @@ export function ReviewDeck({ projectId }: { projectId: string }) {
     if (tab !== "review" || !current) return;
     const onKey = (event: KeyboardEvent) => {
       const typing = event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit(); return; }
-      if (typing) return;
-      const found = LABELS.find((item) => item.key === event.key);
-      if (found) setLabel(found.id);
-      if (event.key === "Enter") submit();
+      const action = reviewShortcut(event.key, { ctrl: event.ctrlKey, meta: event.metaKey, typing, labelCount: LABELS.length });
+      if (!action) return;
+      event.preventDefault();
+      if (action.type === "save") submit();
+      else if (action.type === "label") setLabel(LABELS[action.index].id);
+      else if (action.type === "focus") setFocus((on) => !on);
+      else setFocus(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -111,17 +114,18 @@ export function ReviewDeck({ projectId }: { projectId: string }) {
   const digest = load && load.traceId === traceId && load.state === "ready" ? load.digest : null;
   const failure = load && load.traceId === traceId && load.state === "error" ? load : null;
   return (
-    <div className="flex min-h-svh min-w-0 flex-col bg-[#0B0D10] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
+    <div className={`${focus && current && tab === "review" ? "fixed inset-0 z-50 overflow-auto" : "min-h-svh"} flex min-w-0 flex-col bg-[#0B0D10] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]`}>
       <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2">
         <PageTitle>Human review</PageTitle>
         <div role="tablist" aria-label="Views" className="flex gap-1">
           {([["review", "Review"], ["done", `Reviewed ${stats.done}`]] as const).map(([id, text]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`h-7 rounded px-3 text-xs ${tab === id ? "bg-[#161B22] text-white" : "text-[#8B93A1] hover:text-white"}`}>{text}</button>)}
         </div>
-        <Link href={`/dashboard/${projectId}/scores`} className={`${button} ml-auto inline-flex items-center`}>Scores</Link>
+        {current && tab === "review" ? <button type="button" onClick={() => setFocus((on) => !on)} aria-pressed={focus} className={`${button} ml-auto`}>{focus ? "Exit full screen (Esc)" : "Full screen (F)"}</button> : null}
+        {focus ? null : <Link href={`/dashboard/${projectId}/scores`} className={`${button} ${current && tab === "review" ? "" : "ml-auto "}inline-flex items-center`}>Scores</Link>}
       </header>
       {notice ? <p role={notice.tone === "error" ? "alert" : "status"} className={`mx-4 mt-3 rounded border px-3 py-2 text-xs ${notice.tone === "error" ? "border-[#5B2B2B] bg-[#1A1010] text-[#FF8A8A]" : "border-[#1F4D38] bg-[#0E1A14] text-[#5BE3A0]"}`}>{notice.text}</p> : null}
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[272px_minmax(0,1fr)]">
-        <aside aria-label="Queue" className="grid content-start gap-4 border-b border-[#1F242C] bg-[#0D1014] p-4 lg:border-b-0 lg:border-r">
+      <div className={`grid min-h-0 flex-1 ${focus && current ? "" : "lg:grid-cols-[272px_minmax(0,1fr)]"}`}>
+        <aside aria-label="Queue" className={`${focus && current ? "hidden" : "grid"} content-start gap-4 border-b border-[#1F242C] bg-[#0D1014] p-4 lg:border-b-0 lg:border-r`}>
           <div>
             <div className="flex items-baseline justify-between"><span className="font-mono text-[10px] uppercase tracking-wider text-[#6B7380]">Reviewed</span><span className="font-mono text-xs">{items === undefined ? "–" : `${stats.done} of ${stats.total}`}</span></div>
             <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#1F242C]" role="img" aria-label={`${Math.round(stats.share * 100)}% reviewed`}><div className="h-full bg-[#F4D44D]" style={{ width: `${Math.round(stats.share * 100)}%` }} /></div>
@@ -174,7 +178,7 @@ export function ReviewDeck({ projectId }: { projectId: string }) {
                     {LABELS.map((item) => <button key={item.id} type="button" role="radio" aria-checked={label === item.id} onClick={() => setLabel(item.id)} className={`h-9 rounded border px-4 text-xs font-medium ${label === item.id ? item.on : item.tone}`}><kbd className="mr-2 rounded border border-current px-1 font-mono text-[10px] opacity-70">{item.key}</kbd>{item.text}</button>)}
                   </div>
                   <label className="grid gap-1 text-[11px] text-[#8B93A1]">Notes (optional)<textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={2} maxLength={2000} placeholder="Why this label? What should it have said?" className={`${field} resize-y p-2 leading-5`} /></label>
-                  <div className="flex flex-wrap items-center gap-3"><button type="button" onClick={submit} disabled={!label || busy} className="h-9 rounded bg-[#F4D44D] px-5 text-xs font-medium text-[#090909] disabled:opacity-40">{busy ? "Saving…" : "Save and next"}</button><span className="text-[11px] text-[#6B7380]">{label ? "Press Enter to save." : "Pick a label with 1 to 4."}</span></div>
+                  <div className="flex flex-wrap items-center gap-3"><button type="button" onClick={submit} disabled={!label || busy} className="h-9 rounded bg-[#F4D44D] px-5 text-xs font-medium text-[#090909] disabled:opacity-40">{busy ? "Saving…" : "Save and next"}</button><span className="text-[11px] text-[#6B7380]">{label ? "Press Enter or Ctrl+Enter to save and go to the next one." : "Pick a label with 1 to 4."}</span></div>
                 </div>
               </section>
             )}

@@ -42,4 +42,13 @@ describe("dashboard command menu keys", () => {
     expect(queryAfterOpenChange(false, "eval")).toBe("");
     expect(queryAfterOpenChange(true, "eval")).toBe("eval");
   });
+
+  it("offers Ask AI when the text matches no destination", () => {
+    expect(buildCommandItems("why did checkout fail", "p1")).toEqual([
+      ["Ask AI: why did checkout fail", "/dashboard/p1/tracing?ask=why%20did%20checkout%20fail"],
+    ]);
+    const idLike = buildCommandItems("run_abc123", "p1").map(([label]) => label);
+    expect(idLike).toEqual(["Inspect run “run_abc123”", "Open session “run_abc123”", "Ask AI: run_abc123"]);
+    expect(buildCommandItems("eval", "p1").some(([label]) => label.startsWith("Ask AI"))).toBe(false);
+  });
 });

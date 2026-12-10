@@ -5,6 +5,7 @@ import { UsageMeter } from "@/components/dashboard/usage-meter";
 import { FoundingCard } from "@/components/dashboard/founding-card";
 import { PaymentReceived } from "@/components/dashboard/payment-received";
 import { IngestQuotaCard } from "@/components/dashboard/ingest-quota-card";
+import { DailyUsageChart } from "@/components/dashboard/daily-usage-chart";
 import { AiChecksBilling } from "@/components/dashboard/ai-checks-billing";
 
 export default async function BillingPage({
@@ -28,6 +29,7 @@ export default async function BillingPage({
         {checkout === "success" && <PaymentReceived projectId={projectId} />}
         {process.env.STRIPE_FOUNDING_COUPON_ID && <FoundingCard />}
         <UsageMeter projectId={projectId} />
+        <DailyUsageChart projectId={projectId} />
         <IngestQuotaCard projectId={projectId} />
         <BillingPlan projectId={projectId} />
         <AiChecksBilling projectId={projectId} />

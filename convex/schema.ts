@@ -50,6 +50,7 @@ export default defineSchema({
     usageWarnedMonth: v.optional(v.string()),
     // Month for which the owner was already emailed that new data is paused at the Free span limit.
     usagePausedMonth: v.optional(v.string()),
+    usageReachedMonth: v.optional(v.string()),
     apiKeyLastUsedAt: v.optional(v.number()),
     // When the owner was sent the one setup reminder for a project that had received no trace.
     nudgedAt: v.optional(v.number()),

@@ -55,7 +55,7 @@ export const setActive = mutation({
     await requireProject(ctx, args.projectId);
     const evaluator = await ctx.db.get(args.evaluatorId);
     if (!evaluator || evaluator.projectId !== args.projectId) throw new Error("Evaluator not found");
-    await ctx.db.patch(args.evaluatorId, { active: args.active, updatedAt: Date.now() });
+    await ctx.db.patch(args.evaluatorId, { active: args.active, deactivatedAt: args.active ? undefined : Date.now(), updatedAt: Date.now() });
   },
 });
 

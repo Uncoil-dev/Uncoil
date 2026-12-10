@@ -977,6 +977,18 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_leadId", ["leadId"]),
 
+  // Every change made from the admin, append-only: no function updates or deletes these rows.
+  adminAuditLog: defineTable({
+    actorEmail: v.string(),
+    action: v.string(),
+    targetType: v.string(),
+    targetId: v.string(),
+    summary: v.string(),
+    before: v.optional(v.string()),
+    after: v.optional(v.string()),
+    createdAt: v.number(),
+  }).index("by_createdAt", ["createdAt"]),
+
   leadIdempotency: defineTable({
     key: v.string(),
     leadId: v.id("leadSubmissions"),

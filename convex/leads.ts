@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { escapeHtml, sendEmail } from "./notify";
+import { adminChange, requireAdmin } from "./adminGuard";
 
 // More than this many requests from one sender (hashed IP) in the window is treated as spam.
 const SOURCE_LIMIT = 5;
@@ -38,17 +39,10 @@ export const submit = mutation({
   },
 });
 
-function isLeadAdmin(identity: { email?: string | null; subject: string }) {
-  const emails = ((process.env.UNCOIL_LIBRARY_ADMIN_EMAILS ?? process.env.TRACIFY_LIBRARY_ADMIN_EMAILS) ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
-  const ids = ((process.env.UNCOIL_ADMIN_USER_IDS ?? process.env.TRACIFY_ADMIN_USER_IDS) ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  return ids.includes(identity.subject) || (!!identity.email && emails.includes(identity.email.toLowerCase()));
-}
-
 export const list = query({
   args: { status: v.optional(status) },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity || !isLeadAdmin(identity)) throw new Error("Admin access required");
+    await requireAdmin(ctx);
     const rows = args.status
       ? await ctx.db.query("leadSubmissions").withIndex("by_status", (q) => q.eq("status", args.status!)).order("desc").take(100)
       : await ctx.db.query("leadSubmissions").withIndex("by_createdAt").order("desc").take(100);
@@ -59,24 +53,28 @@ export const list = query({
 export const updateStatus = mutation({
   args: { leadId: v.id("leadSubmissions"), status, assignedTo: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity || !isLeadAdmin(identity)) throw new Error("Admin access required");
+    await requireAdmin(ctx);
     const lead = await ctx.db.get(args.leadId);
     if (!lead) throw new Error("Lead not found");
-    await ctx.db.patch(args.leadId, { status: args.status, assignedTo: args.assignedTo?.trim() || undefined });
+    const next = { status: args.status, assignedTo: args.assignedTo?.trim() || undefined };
+    await adminChange(ctx, {
+      action: "lead.update", targetType: "lead", targetId: args.leadId,
+      summary: `${lead.email}: ${lead.status} -> ${next.status}`,
+      before: { status: lead.status, assignedTo: lead.assignedTo }, after: next,
+    }, () => ctx.db.patch(args.leadId, next));
   },
 });
 
 export const addNote = mutation({
   args: { leadId: v.id("leadSubmissions"), body: v.string() },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity || !isLeadAdmin(identity)) throw new Error("Admin access required");
+    await requireAdmin(ctx);
     const body = args.body.trim();
     if (!body || body.length > 4000) throw new Error("Note must contain 1-4000 characters");
     const lead = await ctx.db.get(args.leadId);
     if (!lead) throw new Error("Lead not found");
-    return ctx.db.insert("leadNotes", { leadId: args.leadId, author: identity.email ?? identity.subject, body, createdAt: Date.now() });
+    return adminChange(ctx, { action: "lead.note", targetType: "lead", targetId: args.leadId, summary: `Note on ${lead.email}` },
+      (admin) => ctx.db.insert("leadNotes", { leadId: args.leadId, author: admin.email, body, createdAt: Date.now() }));
   },
 });
 
@@ -118,8 +116,7 @@ export const deliver = internalAction({
 export const listNotes = query({
   args: { leadId: v.id("leadSubmissions") },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity || !isLeadAdmin(identity)) throw new Error("Admin access required");
+    await requireAdmin(ctx);
     return ctx.db.query("leadNotes").withIndex("by_leadId", (q) => q.eq("leadId", args.leadId)).order("desc").take(50);
   },
 });

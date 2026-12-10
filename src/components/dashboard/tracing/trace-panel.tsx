@@ -1,12 +1,13 @@
 "use client";
 
+import Image from "next/image";
 import { tokensPerSecond } from "@/lib/trace-steps";
 import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { MessageMarkdown } from "./message-markdown";
@@ -39,7 +40,7 @@ type Span = {
   modelId?: string; toolName?: string; traceName?: string; input?: string; output?: string; metadata?: string;
   inputTokens?: number; outputTokens?: number; ttftMs?: number; retryCount?: number; errorType?: string; errorMessage?: string;
   environment?: string; release?: string; promptVersionId?: string; endUserId?: string; sessionId?: string; tags?: string[];
-  stackTrace?: string; timedOut?: boolean;
+  stackTrace?: string; timedOut?: boolean; attachments?: string;
 };
 type Summary = { traceName: string; durationMs: number; totalCostUsd: number; inputTokens: number; outputTokens: number; endUserId: string; sessionId: string; tags: string[]; errorCount: number } | undefined;
 
@@ -572,7 +573,7 @@ function StepDetail({ span, projectId, drift, previousInput }: { span: Span; pro
         <div role="status" className="rounded-lg border border-[#5A4A1E] bg-[#1E1A12] p-3 text-sm text-[#E6D5A3]">Cut off by the token limit ({finish.reason}). The reply may be incomplete.</div>
       ) : null}
       {replay ? <a href={playgroundReplayHref(projectId)} onClick={() => stashReplay(replay)} className="w-fit rounded-md border border-[#262C35] px-2.5 py-1 text-xs text-[#C9CED6] hover:border-[#4A5260]">Replay in Playground</a> : null}
-      <Payload title="Input" projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.input} notRecorded={withheld} previousValue={previousInput} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
+      <Payload title="Input" projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.input} attachments={span.attachments} notRecorded={withheld} previousValue={previousInput} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
       <Payload title="Output" projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />
       <section>
         <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-[#8B93A1]">Attributes</h4>
@@ -585,7 +586,20 @@ function StepDetail({ span, projectId, drift, previousInput }: { span: Span; pro
   );
 }
 
-function Payload({ title, value, raw, hideEmpty, notRecorded, previousValue, malformed, projectId }: { title: string; value?: string; raw: boolean; hideEmpty?: boolean; notRecorded?: boolean; previousValue?: string; malformed?: boolean; projectId?: string }) {
+/** One picture in a message. Remote addresses are shown as links and never loaded, so opening a trace does not contact another site. */
+function imageHost(url: string) {
+  try { return new URL(url).host; } catch { return "a web address"; }
+}
+
+function MessageImage({ image, attachments }: { image: { ref: number } | { url: string }; attachments: ImageAttachment[] }) {
+  if ("url" in image) return <a href={image.url} target="_blank" rel="noopener noreferrer nofollow" className="max-w-full truncate rounded border border-[#1F242C] px-2 py-1 text-xs text-[#8B93A1] underline hover:text-white">Image at {imageHost(image.url)}</a>;
+  const attachment = attachments[image.ref];
+  const src = imageDataUrl(attachment);
+  return src ? <Image unoptimized src={src} alt="Image sent in this message" width={512} height={256} className="h-auto max-h-64 w-auto max-w-full rounded border border-[#1F242C] bg-[#0B0D10] object-contain" />
+    : <span className="rounded border border-dashed border-[#1F242C] px-2 py-1 text-xs text-[#8B93A1]">{missingImageNote(attachment)}</span>;
+}
+
+function Payload({ title, value, attachments, raw, hideEmpty, notRecorded, previousValue, malformed, projectId }: { title: string; value?: string; attachments?: string; raw: boolean; hideEmpty?: boolean; notRecorded?: boolean; previousValue?: string; malformed?: boolean; projectId?: string }) {
   const [copied, setCopied] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
   const parsedFull = parsePayload(value);
@@ -594,6 +608,7 @@ function Payload({ title, value, raw, hideEmpty, notRecorded, previousValue, mal
   const messages = raw ? null : chatMessages(parsed);
   const folded = messages && previousValue && !unfolded ? unchangedPrefix(chatMessages(parsePayload(previousValue)), messages) : 0;
   const empty = parsed === "" || parsed === null || (typeof parsed === "object" && parsed !== null && !Object.keys(parsed).length);
+  const pictures = messages?.some((m) => m.images) ? parseImageAttachments(attachments) : [];
   const personal = projectId && !empty ? detectPersonalData(value) : [];
   return (
     <section>
@@ -614,7 +629,8 @@ function Payload({ title, value, raw, hideEmpty, notRecorded, previousValue, mal
           {messages.slice(folded).map((message, i) => { const index = i + folded; return (
             <div key={index} className={`rounded-lg border p-3 ${message.role === "assistant" ? "border-[#3A3420] bg-[#16140C]" : "border-[#1F242C] bg-[#111418]"}`}>
               <p className="mb-1 font-mono text-[10px] uppercase tracking-wide text-[#8B93A1]">{message.role}</p>
-              {message.role === "assistant" ? <MessageMarkdown text={message.content} /> : <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>}
+              {message.content ? (message.role === "assistant" ? <MessageMarkdown text={message.content} /> : <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>) : null}
+              {message.images ? <div className="mt-2 flex flex-wrap gap-2">{message.images.map((image, n) => <MessageImage key={n} image={image} attachments={pictures} />)}</div> : null}
             </div>
           ); })}
         </div>

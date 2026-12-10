@@ -13,6 +13,12 @@ export function resolveCaptureContent(option?: boolean): boolean {
   return !FALSE_VALUES.has((readEnv("UNCOIL_CAPTURE_CONTENT") ?? "").trim().toLowerCase());
 }
 
+/** An explicit option wins; otherwise UNCOIL_CAPTURE_IMAGES decides. Unset or unknown values capture. */
+export function resolveCaptureImages(option?: boolean): boolean {
+  if (option !== undefined) return option;
+  return !FALSE_VALUES.has((readEnv("UNCOIL_CAPTURE_IMAGES") ?? "").trim().toLowerCase());
+}
+
 const TRUE_VALUES = new Set(["true", "1", "yes", "on"]);
 
 /** An explicit option wins; otherwise UNCOIL_DISABLED decides. Unset or unknown values leave the SDK on. */

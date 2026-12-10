@@ -7,6 +7,7 @@ import { projectForApiKeyRequest } from "@/lib/api-key-auth";
 import { frameUntrusted } from "@/lib/mcp-untrusted";
 import { redactString } from "@/lib/redaction";
 import { toRunSummary } from "@/lib/run-summary";
+import { fixCheckFor } from "@/lib/fix-check";
 import { getRunSummary, getSpansForRun, listTraces } from "@/lib/tinybird";
 
 export const runtime = "nodejs";
@@ -45,6 +46,11 @@ const TOOLS = [
     name: "get_span",
     description: "Get one step of a run: its input and output (each trimmed to 8 KB), tool name, error, timings and the names of its parent steps.",
     inputSchema: { type: "object", properties: { runId: { type: "string" }, spanId: { type: "string" } }, required: ["runId", "spanId"] },
+  },
+  {
+    name: "check_fix",
+    description: "Check whether a fix worked: compares how many runs failed the same way before and after the fix. Give a failed runId (the check starts at its newest saved fix note) or an error group id with since. Returns fixed, better, still_failing, too_early or no_baseline.",
+    inputSchema: { type: "object", properties: { runId: { type: "string" }, group: { type: "string" }, since: { type: "string", description: "2h, 7d, a date, or a release name" } } },
   },
 ];
 
@@ -90,12 +96,28 @@ async function knownFixLine(request: Request, fingerprint: string, rules: Rules)
   } catch { return null; }
 }
 
+/** When the newest fix note saved for this run's failure was created, or null. */
+async function fixSavedAt(request: Request, projectId: string, runId: string, rules: Rules) {
+  const failure = summarizeFailure(await getSpansForRun(runId, projectId), rules);
+  if (!failure) return null;
+  const notes = await getConvexClient().query(api.fixes.listByFingerprint, { apiKeyHash: hashApiKey(request.headers.get("authorization")!.slice(7).trim()), fingerprint: fingerprintOfFailure(failure) });
+  return notes?.[0]?.createdAt ?? null;
+}
+
 async function callTool(request: Request, projectId: string, rules: Rules, name: string, args: Record<string, unknown>) {
   if (name === "list_runs") {
     const status = args.status === "failed" ? "error" : args.status === "succeeded" ? "healthy" : "all";
     return recentRuns(projectId, rules, status, limitArg(args.limit));
   }
   if (name === "find_failed_runs") return recentRuns(projectId, rules, "error", limitArg(args.limit));
+  if (name === "check_fix") {
+    const runId = typeof args.runId === "string" ? args.runId.trim() : undefined;
+    const group = typeof args.group === "string" ? args.group.trim() : undefined;
+    const since = typeof args.since === "string" ? args.since.trim() : undefined;
+    if ((!runId && !group) || [runId, group, since].some((value) => value && value.length > 200)) return { error: "Send runId (a failed run) or group (an error group id), and optionally since: 2h, 7d, a date, or a release name." };
+    const result = await fixCheckFor(projectId, { runId, group, since }, (id) => fixSavedAt(request, projectId, id, rules));
+    return "error" in result ? { error: result.error } : JSON.stringify(result.check, null, 2);
+  }
   if (name === "get_run") {
     const runId = String(args.runId ?? "");
     if (!runId || runId.length > 200) return null;
@@ -170,13 +192,15 @@ export async function POST(request: Request) {
     case "tools/list": return rpc(id, { tools: TOOLS });
     case "tools/call": {
       const name = String(message.params?.name ?? "");
-      if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32601, "Unknown tool. Available tools: list_runs, get_run, find_failed_runs, get_span");
+      if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32601, "Unknown tool. Available tools: list_runs, get_run, find_failed_runs, get_span, check_fix");
       try {
         const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
         if (args.limit !== undefined && !Number.isFinite(Number(args.limit))) return rpcError(id, -32602, `limit must be a number between 1 and ${MAX_LIMIT}`);
         if ((name === "get_run" || name === "get_span") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
         if (name === "get_span" && typeof args.spanId !== "string") return rpcError(id, -32602, "spanId must be a string");
+        for (const key of ["runId", "group", "since"]) if (name === "check_fix" && args[key] !== undefined && typeof args[key] !== "string") return rpcError(id, -32602, `${key} must be a string`);
         const output = await callTool(request, auth.projectId, auth.redactionRules, name, args);
+        if (output && typeof output === "object") return text(id, output.error, true);
         return output === null ? text(id, name === "get_span" ? "Step not found." : "Run not found.", true) : text(id, frameUntrusted(capOutput(String(output))));
       } catch (error) {
         await reportHandledError("POST /api/mcp", error);

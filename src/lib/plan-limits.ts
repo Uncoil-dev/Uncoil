@@ -30,6 +30,22 @@ export function memberLimitMessage(limit: number | null, seatsUsed: number): str
   return `Your plan allows ${limit} member${limit === 1 ? "" : "s"}. Upgrade to invite more people.`;
 }
 
+/** Seat counter shown beside the invite form: people plus open invitations against the plan limit. */
+export function seatCounterLabel(limit: number | null, seatsUsed: number): string {
+  return limit === null ? `${seatsUsed} seats used` : `${seatsUsed} of ${limit} seats used`;
+}
+
+/** One row per limit that changes when moving between plans, e.g. "Steps a month: 50k to 200k". */
+export function planChangeRows(from: PlanId, to: PlanId): { label: string; from: string; to: string }[] {
+  const a = planById(from);
+  const b = planById(to);
+  return [
+    { label: "Steps a month", from: a.spans, to: b.spans },
+    { label: "History", from: a.retention, to: b.retention },
+    { label: "People", from: a.members, to: b.members },
+  ].filter((row) => row.from !== row.to);
+}
+
 export type UsageLevel = "ok" | "warn" | "over" | "blocked";
 
 /** Where a project stands against its plan: ok under 80%, warn from 80%, over the included spans, blocked once new data is refused. */

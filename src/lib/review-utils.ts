@@ -42,3 +42,16 @@ export function queueStats(items: Array<Pick<QueueItem, "status" | "assignee" | 
     share: items.length ? done.length / items.length : 0,
   };
 }
+
+export type ReviewShortcut = { type: "label"; index: number } | { type: "save" } | { type: "focus" } | { type: "exit" };
+
+/** Maps a key press in the review deck to what it does. Number keys pick a score, Ctrl/Cmd+Enter saves even while typing notes, F toggles full screen, Escape leaves it. */
+export function reviewShortcut(key: string, mods: { ctrl: boolean; meta: boolean; typing: boolean; labelCount: number }): ReviewShortcut | null {
+  if (key === "Enter" && (mods.ctrl || mods.meta)) return { type: "save" };
+  if (mods.typing || mods.ctrl || mods.meta) return null;
+  if (key === "Enter") return { type: "save" };
+  if (key === "Escape") return { type: "exit" };
+  if (key === "f" || key === "F") return { type: "focus" };
+  const index = Number(key) - 1;
+  return /^[1-9]$/.test(key) && index < mods.labelCount ? { type: "label", index } : null;
+}

@@ -85,6 +85,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Agent health report](https://www.uncoil.dev/health-report): One-off paid report on an AI agent's cost, errors and slow steps, built from a file of runs.
 - [Integrations directory](https://www.uncoil.dev/integrations): Frameworks, providers and alert channels that work with Uncoil, marked Native or Compatible.
 - [Security](https://www.uncoil.dev/security): Encryption, project isolation, where each kind of data is stored, redaction, deletion and how to report a vulnerability.
+- [Rate limits](https://www.uncoil.dev/rate-limits): Every limit by plan (spans a month and a day, ingest calls a minute, request sizes, API and AI feature limits) and what a refused call returns.
 - [Status](https://www.uncoil.dev/status): Live health check of the EU cloud, run from your browser, and how to report an incident. Automated uptime history is not public yet.
 - [Roadmap](https://www.uncoil.dev/roadmap): Public product direction; roadmap entries are not availability commitments.
 

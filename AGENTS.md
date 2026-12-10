@@ -116,7 +116,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 `/onboarding`, `/onboarding/project`, `/onboarding/api-key`, `/onboarding/install`, `/onboarding/waiting`, `/onboarding/success`
 
 ## Public product pages
-`/integrations`, `/contact`, `/security`, and `/status` are implemented public surfaces. Keep their claims grounded in the actual integrations, support path, security posture, and regional health checks; do not reintroduce them as missing-page work.
+`/integrations`, `/contact`, `/security`, `/rate-limits` and `/status` are implemented public surfaces. Keep their claims grounded in the actual integrations, support path, security posture, and regional health checks; do not reintroduce them as missing-page work.
 
 ## Gotchas
 - **Blog and docs are separate repos, mounted as git submodules.** `content/blog` = `Uncoil-dev/blog`, `content/docs` = `Uncoil-dev/docs`. Clone with `git clone --recurse-submodules` (or run `git submodule update --init`). Change posts or docs in their own repo, merge there, then bump the submodule pointer here in a PR. Blog images stay in `public/media` in this repo. Coolify must have submodules enabled for both apps. Merging does not deploy.

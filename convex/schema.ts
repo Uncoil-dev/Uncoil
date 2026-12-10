@@ -1095,4 +1095,14 @@ export default defineSchema({
     outcome: v.string(),
     issues: v.array(v.string()),
   }).index("by_projectId_and_runId", ["projectId", "runId"]),
+
+  // A workspace that lets people with a confirmed email on its company domain join as members. One row per workspace.
+  orgDomainJoins: defineTable({
+    organizationId: v.string(),
+    domain: v.string(),
+    enabledBy: v.string(),
+    enabledAt: v.number(),
+  })
+    .index("by_organizationId", ["organizationId"])
+    .index("by_domain", ["domain"]),
 });

@@ -87,6 +87,34 @@ export function RegionTowerScene() {
   );
 }
 
+/** Rate limits: three pixel meters (minute, day, month) fill toward a gate; one yellow request waits at the gate with its Retry-After. */
+export function GateScene() {
+  const meters = [["Per minute", 9], ["Per day", 6], ["Per month", 4]] as const;
+  return (
+    <Stage label="Three pixel meters for the per-minute, per-day and per-month limits fill toward a gate. A yellow request waits at the gate, labelled 429 and Retry-After.">
+      <div className="absolute inset-x-[6%] top-1/2 flex -translate-y-1/2 flex-col gap-5 sm:gap-7">
+        {meters.map(([name, filled], row) => (
+          <div key={name} className="flex items-center gap-3">
+            <Label className="w-[84px] shrink-0 sm:w-[92px]">{name}</Label>
+            <div className="flex flex-1 gap-1" aria-hidden="true">
+              {Array.from({ length: 12 }, (_, i) => (
+                <span key={i} className={`block h-5 flex-1 sm:h-7 ${i < filled ? "bg-[#eceae3]" : "border border-[#eceae3]/35"} ${row === 0 && i === filled - 1 ? "rf-pulse" : ""}`} />
+              ))}
+            </div>
+            <span className="block h-12 w-1.5 shrink-0 bg-[#eceae3] sm:h-14" aria-hidden="true" />
+            {row === 0 ? (
+              <span className="hidden shrink-0 items-center gap-2 sm:flex"><span className="rf-bob block size-5 bg-[#f4d44d] sm:size-7" aria-hidden="true" /><Label yellow>429 · Retry-After</Label></span>
+            ) : (
+              <span className="hidden w-[140px] shrink-0 sm:block" aria-hidden="true" />
+            )}
+          </div>
+        ))}
+        <span className="flex items-center gap-2 sm:hidden"><span className="rf-bob block size-5 bg-[#f4d44d]" aria-hidden="true" /><Label yellow>429 · Retry-After</Label></span>
+      </div>
+    </Stage>
+  );
+}
+
 /** Integrations: a board of six sockets named from the adapters list; a yellow plug slides into OpenTelemetry. */
 export function PlugBoardScene() {
   const sockets = ["OpenTelemetry (OTLP)", "LangChain", "OpenAI SDK", "Anthropic SDK", "Slack", "CrewAI"];

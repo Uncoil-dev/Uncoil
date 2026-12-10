@@ -32,6 +32,8 @@ import { compactNumber, costOutlier, downloadFile, emptyTracesState, errorRateHi
 import { recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
+import { BatchBar } from "./batch-bar";
+import { keepListed, togglePage, toggleRun } from "./batch-select";
 
 type TraceRow = TraceRowExtras & {
   runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number; recovered?: number | boolean;
@@ -124,6 +126,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   // Label of the last clicked prompt version, for its chip.
   const [pickedVersion, setPickedVersion] = useState<{ id: string; label: string } | null>(null);
   const [fix, setFix] = useState<{ runId: string; question: string } | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
   const [why, setWhy] = useState<{ groupId: string; text: string } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const selected = query.trace ?? null;
@@ -266,6 +269,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
   const feedback = useFeedback(projectId, useMemo(() => rows.map((row) => row.runId), [rows]), projectId !== DEMO_PROJECT_ID && columns.includes("feedback"));
   const stats = data?.stats;
+  // Ticked runs that a filter or page change removed from the list no longer count.
+  const ticked = useMemo(() => keepListed(picked, rows.map((row) => row.runId)), [picked, rows]);
   const activeGroup = data?.errorGroups?.groups.find((group) => group.id === query.errorGroup);
   const activeGroupLabel = activeGroup ? errorGroupLabel(activeGroup) : pickedGroup?.id === query.errorGroup ? pickedGroup?.label : query.errorGroup?.slice(0, 8);
   const chartMode = query.mode === "chart";
@@ -517,9 +522,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             ) : (
               <>
               {feedback.failed ? <p role="alert" className="mt-3 text-xs text-[#FF8A8A]">{feedback.failed}</p> : null}
+              {projectId !== DEMO_PROJECT_ID && ticked.length > 0 ? <BatchBar projectId={projectId} runIds={ticked} onClear={() => setPicked([])} /> : null}
               <table className="mt-3 w-full min-w-[900px] border-separate border-spacing-0 text-[13px]">
                 <thead className="sticky top-0 z-10 bg-[#0B0D10]">
                   <tr className="text-left text-xs text-[#8B93A1]">
+                    {projectId !== DEMO_PROJECT_ID ? <th scope="col" className="w-8 border-b border-[#1F242C] px-2.5 py-1.5"><input type="checkbox" aria-label="Select all runs on this page" checked={rows.length > 0 && rows.every((row) => ticked.includes(row.runId))} onChange={() => setPicked(togglePage(ticked, rows.map((row) => row.runId)))} /></th> : null}
                     {columns.map((id) => {
                       const label = columnLabel(id);
                       const sortKey = id === "feedback" ? "" : id;
@@ -543,6 +550,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                         event.preventDefault();
                         update({ trace: row.runId }, false);
                       }}>
+                      {projectId !== DEMO_PROJECT_ID ? <td className="border-b border-[#171B21] px-2.5 py-1.5 align-middle" onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`Select run ${row.traceName || row.runId}`} checked={ticked.includes(row.runId)} onChange={() => setPicked(toggleRun(ticked, row.runId))} /></td> : null}
                       {columns.map((id) => <td key={id} className="max-w-[320px] truncate border-b border-[#171B21] px-2.5 py-1.5 align-middle">{cell(id, row, update, clock, feedback, projectId, costScale, costsByAgent)}</td>)}
                     </tr>
                   ))}

@@ -64,7 +64,7 @@ export const SHADE: CSSProperties = {
 };
 
 type Kind = "steps" | "arcs" | "band" | "notch" | "ruler" | "fan" | "frames" | "plug" | "spans" | "crop" | "bracket" | "hatch" | "fault";
-type Mark = { kind: Kind; top: string; left: string; w: number; flip?: boolean; strong?: boolean };
+export type Mark = { kind: Kind; top: string; left: string; w: number; flip?: boolean; strong?: boolean };
 /** Placed down the page: top in percent of its height, left in percent of its width, width in px. */
 const SHAPES: readonly Mark[] = [
   { kind: "steps", top: "3%", left: "78%", w: 300 },
@@ -564,7 +564,8 @@ export function PaperGround({
 }: {
   children: ReactNode;
   className?: string;
-  marks?: keyof typeof SETS;
+  /** A named set, or a page's own list of marks. */
+  marks?: keyof typeof SETS | readonly Mark[];
   /** A stronger grid and a fine grain, for a section where the paper only shows in margins. */
   rich?: boolean;
 }) {
@@ -572,7 +573,7 @@ export function PaperGround({
     <div data-doc-grid="" className={`relative isolate overflow-x-clip text-[#090909] ${className}`} style={rich ? GRID_RICH : GRID}>
       {rich && <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 hidden md:block">
-        {(SETS[marks] as readonly Mark[]).map((s, i) => (
+        {(typeof marks === "string" ? (SETS[marks] as readonly Mark[]) : marks).map((s, i) => (
           <span key={i} className="absolute" style={{ top: s.top, left: s.left }}>
             <Shape kind={s.kind} w={s.w} flip={s.flip} strong={s.strong} />
           </span>

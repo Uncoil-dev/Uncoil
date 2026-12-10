@@ -36,3 +36,25 @@ test("releasing puts an item back in line and only its reviewer may do it", asyn
   expect(doc?.status).toBe("queued");
   expect(doc?.assignee).toBeUndefined();
 });
+
+test("annotators label and review, viewers cannot, and only developers hand out work", async () => {
+  const { t, owner, projectId } = await setup();
+  const annotator = t.withIdentity({ subject: "ann", orgId: "org", orgRole: "annotator" });
+  const viewer = t.withIdentity({ subject: "view", orgId: "org", orgRole: "org:viewer" });
+  const id = await annotator.mutation(api.annotations.create, { projectId, traceId: "t1" });
+  await annotator.mutation(api.annotations.claim, { projectId, annotationId: id });
+  await annotator.mutation(api.annotations.release, { projectId, annotationId: id });
+  await annotator.mutation(api.annotations.submitReview, { projectId, annotationId: id, label: "bad" });
+  expect(await t.run((ctx) => ctx.db.get(id))).toMatchObject({ status: "completed", label: "bad" });
+
+  await expect(annotator.mutation(api.annotations.assign, { projectId, annotationId: id, assignee: "x", method: "manual" })).rejects.toThrow("Developer access required");
+  await expect(annotator.mutation(api.annotations.assignNext, { projectId, reviewerIds: ["x"], strategy: "round_robin" })).rejects.toThrow("Developer access required");
+  for (const call of [
+    viewer.mutation(api.annotations.create, { projectId, traceId: "t2" }),
+    viewer.mutation(api.annotations.update, { projectId, annotationId: id, status: "queued" }),
+    viewer.mutation(api.annotations.claim, { projectId, annotationId: id }),
+    viewer.mutation(api.annotations.submitReview, { projectId, annotationId: id, label: "good" }),
+  ]) await expect(call).rejects.toThrow("Annotator access required");
+  expect(await t.run((ctx) => ctx.db.get(id))).toMatchObject({ label: "bad" });
+  await owner.mutation(api.annotations.assign, { projectId, annotationId: id, assignee: "ann", method: "manual" });
+});

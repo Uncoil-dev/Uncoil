@@ -8,11 +8,38 @@ import { ArrowRight, Check } from "lucide-react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { approvalErrorMessage, canApproveTerminalLogin, terminalLoginSummary } from "@/lib/cli-login-selection";
-import { AuthStage } from "@/components/auth/auth-stage";
-import { CliLinkScene } from "@/components/auth/cli-link-scene";
+import { AuthFrame } from "@/components/auth/auth-frame";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 
 const NEW_PROJECT = "new";
+
+/** What keeps a terminal sign-in safe, as the device login flow does it. */
+export const TERMINAL_SAFETY = [
+  { name: "Only your code", text: "The link only works for the code your terminal printed, and it runs out after 10 minutes." },
+  { name: "Nothing until you choose", text: "No key is made until you press connect. Cancel and nothing changes." },
+  { name: "Sealed for your terminal", text: "The new key is locked so only your terminal can open it, handed over once, then erased here." },
+] as const;
+
+/** The dark side: why it is safe to connect, in three plain rows. */
+function SafetyPanel() {
+  return (
+    <div className="max-w-[560px] lg:pr-14">
+      <h2 className="max-w-[14ch] text-balance font-pixel normal-case text-[clamp(2.4rem,4.2vw,4.5rem)] leading-[0.9] tracking-[-0.07em]">Only you can finish this.</h2>
+      <p className="mt-5 max-w-md text-base leading-7 text-[#eceae3]/80">Your terminal asked for a key. This page decides where it goes. Here is what stops anyone else from using it.</p>
+      <ul className="mt-8 grid gap-3">
+        {TERMINAL_SAFETY.map((row) => (
+          <li key={row.name} className="border-2 border-[#eceae3]/30 bg-[#090909] p-4">
+            <span className="flex items-center gap-3 font-mono text-[12px] uppercase tracking-[0.14em] text-[#eceae3]">
+              <Check className="size-4 text-[#f4d44d]" aria-hidden="true" />
+              {row.name}
+            </span>
+            <span className="mt-2 block text-[15px] leading-6 text-[#eceae3]/70">{row.text}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** The browser half of `npx @uncoil.dev/sdk login`: confirm the code, pick a project, send the key to the terminal. */
 export function CliLoginConfirm() {
@@ -83,7 +110,7 @@ export function CliLoginConfirm() {
   } else if (phase === "approved") {
     body = (
       <>
-        <div role="status" className="mt-6 border-l-[6px] border-[#f4d44d] bg-[#090909] p-5 text-[#eceae3]">
+        <div role="status" className="border-l-[6px] border-[#f4d44d] bg-[#090909] p-5 text-[#eceae3]">
           <p className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#f4d44d]"><Check className="size-4" aria-hidden="true" />Connected</p>
           <p className="mt-3 font-pixel text-2xl leading-tight tracking-[-0.04em] break-words">{connectedName}</p>
           <p className="mt-3 text-sm leading-6 text-[#eceae3]/85">Go back to your terminal. It saves the key and finishes on its own.</p>
@@ -99,7 +126,7 @@ export function CliLoginConfirm() {
   else {
     body = (
       <>
-        <p className="mt-6 font-mono text-[10px] uppercase tracking-[0.14em] text-black/65">Code from your terminal</p>
+        <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/65">Code from your terminal</p>
         <p className="mt-2 bg-[#090909] px-4 py-3 font-mono text-3xl tracking-[0.16em] text-[#f4d44d] sm:text-4xl">{request.userCode}</p>
         <p className="mt-3 border border-black bg-[#fff4b5] p-3 text-sm leading-6 text-black">Only continue if you just ran <Mono>npx @uncoil.dev/sdk login</Mono> yourself and the same code is on your screen. If someone sent you this link, close it.</p>
         <fieldset className="mt-6">
@@ -131,7 +158,7 @@ export function CliLoginConfirm() {
           ) : <p className="mt-2 text-sm leading-6 text-black/70">Choose a project above, or create a new one, to see what changes.</p>}
         </section>
         {message ? <p role="alert" className="mt-4 border-l-[6px] border-[#f4d44d] bg-[#090909] p-3 text-sm leading-6 text-[#eceae3]">{message}</p> : null}
-        <button disabled={phase === "working" || !canApproveTerminalLogin(selected, needsReplace, replaceOk)} onClick={() => void confirm()} className="active-press mt-4 flex min-h-12 w-full items-center justify-between gap-3 bg-[#090909] px-4 py-2 text-left font-mono text-[10px] uppercase leading-4 tracking-[0.13em] text-white transition-colors hover:bg-[#f4d44d] hover:text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-[#090909] disabled:hover:text-white">
+        <button disabled={phase === "working" || !canApproveTerminalLogin(selected, needsReplace, replaceOk)} onClick={() => void confirm()} className="active-press mt-4 flex min-h-12 w-full items-center justify-between gap-3 border-2 border-[#090909] bg-[#f4d44d] px-4 py-2 text-left font-mono text-[11px] font-medium uppercase leading-4 tracking-[0.14em] text-[#090909] shadow-[5px_5px_0_0_#090909] transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-[7px_7px_0_0_#090909] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-[5px_5px_0_0_#090909]">
           <span className="min-w-0 break-words">{phase === "working" ? "Connecting…" : summary.button}</span><ArrowRight className="size-4 shrink-0" aria-hidden="true" />
         </button>
         <button onClick={() => void refuse()} className="mt-2 inline-flex min-h-11 items-center font-mono text-[10px] uppercase tracking-[0.13em] text-black/70 underline underline-offset-4 hover:text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]">Cancel</button>
@@ -140,27 +167,23 @@ export function CliLoginConfirm() {
   }
 
   return (
-    <AuthStage
-      scene={<CliLinkScene code={code} projectName={selected === NEW_PROJECT ? newName.trim() || defaultName : selectedProject?.name} />}
-      eyebrow="Connect your terminal"
-      title="Your code, one project."
-      body="Check the code matches your terminal, pick where its traces should go, and the key goes straight to your machine."
-      sceneLabel="How your terminal connects to a project"
-    >
-      <div>
-        <h2 className="font-pixel text-4xl leading-none tracking-[-0.06em]">Connect your terminal</h2>
-        <p className="mt-3 text-sm leading-6 text-black/60">Link this machine to an Uncoil project in one step.</p>
-        {body}
-      </div>
-    </AuthStage>
+    <AuthFrame
+      next="sign-in"
+      marks="terminal"
+      title="Connect your terminal"
+      line="Check the code matches your terminal, pick where its traces go, and the key goes straight to your machine."
+      form={<div>{body}</div>}
+      aside={<SafetyPanel />}
+      asideLabel="Why connecting your terminal is safe"
+    />
   );
 }
 
-function Notice({ children }: { children: React.ReactNode }) { return <p role="status" className="mt-6 border-l-[6px] border-[#090909] bg-white p-4 text-sm leading-6 text-black/75">{children}</p>; }
+function Notice({ children }: { children: React.ReactNode }) { return <p role="status" className="border-l-[6px] border-[#090909] bg-white p-4 text-sm leading-6 text-black/75">{children}</p>; }
 function Mono({ children }: { children: React.ReactNode }) { return <code className="font-mono text-[0.9em] text-black">{children}</code>; }
 function ActionLink({ href, children, quiet }: { href: string; children: React.ReactNode; quiet?: boolean }) {
-  const tone = quiet ? "border border-black/30 bg-white text-black hover:border-black hover:bg-[#f4d44d]" : "bg-[#090909] text-white hover:bg-[#f4d44d] hover:text-black";
-  return <Link href={href} className={`active-press mt-3 flex h-12 items-center justify-between px-4 font-mono text-[10px] uppercase tracking-[0.13em] transition-colors ${tone}`}>{children}<ArrowRight className="size-4" aria-hidden="true" /></Link>;
+  const tone = quiet ? "border-2 border-[#090909] text-black hover:bg-[#090909] hover:text-[#eceae3]" : "border-2 border-[#090909] bg-[#f4d44d] text-[#090909] shadow-[5px_5px_0_0_#090909] hover:-translate-y-0.5 hover:shadow-[7px_7px_0_0_#090909]";
+  return <Link href={href} className={`active-press mt-3 flex h-12 items-center justify-between px-4 font-mono text-[11px] uppercase tracking-[0.14em] transition-[transform,box-shadow,background-color,color] duration-200 ${tone}`}>{children}<ArrowRight className="size-4" aria-hidden="true" /></Link>;
 }
 function Choice({ checked, onSelect, label, hint }: { checked: boolean; onSelect: () => void; label: string; hint?: string }) {
   return (

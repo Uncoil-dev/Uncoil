@@ -3,6 +3,7 @@ import { mutation, query } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { recordAlert } from "./alerts";
 import { isJobAuthorized } from "./retention";
+import { roleCanChange } from "./memberRoles";
 
 function orgOf(identity: unknown) {
   const id = identity as { orgId?: unknown; org_id?: unknown };
@@ -10,22 +11,14 @@ function orgOf(identity: unknown) {
   return typeof orgId === "string" && orgId.length > 0 ? orgId : undefined;
 }
 
-function roleOf(identity: unknown) {
-  const id = identity as { orgRole?: unknown; org_role?: unknown };
-  const role = id.orgRole ?? id.org_role;
-  return typeof role === "string" ? role : undefined;
-}
-
 function isMember(project: Doc<"projects">, identity: { subject: string }) {
   const orgId = orgOf(identity);
   return (orgId !== undefined && project.clerkOrgId === orgId) || project.clerkUserId === identity.subject;
 }
 
-/** Viewers can read but not change; owners and non-viewer org members can resolve. */
+/** Viewers and annotators can read but not change; owners and developers can resolve. */
 function canResolve(project: Doc<"projects">, identity: { subject: string }) {
-  if (project.clerkUserId === identity.subject) return true;
-  const role = roleOf(identity);
-  return isMember(project, identity) && role !== "viewer" && role !== "org:viewer";
+  return isMember(project, identity) && roleCanChange(project, identity);
 }
 
 /** Resolve time in ms for every resolved error group signature of a project; empty for non-members. */

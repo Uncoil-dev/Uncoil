@@ -12,6 +12,7 @@ import { checkCodeRule, RULE_HELP, runCodeRule } from "@/lib/evaluator-rules";
 import { formatScoreValue } from "@/lib/score-utils";
 import { EmptyState } from "../empty/empty-state";
 import { SampleEvaluators } from "../empty/samples";
+import { AgreementCheck } from "./agreement-check";
 
 type Row = FunctionReturnType<typeof api.evaluators.overview>[number];
 type Query = Record<string, string>;
@@ -219,6 +220,7 @@ function EvaluatorPanel({ projectId, row, now, onClose, onToggle, onEdit }: { pr
           {[["Runs", stats.runs + (stats.windowFull ? "+" : "")], ["Passed", String(stats.passed)], ["Failed", String(stats.failed)], ["Errors", String(stats.errored)]].map(([label, value]) => <div key={label} className="bg-[#0E1115] px-2 py-2"><div className="font-mono text-base">{value}</div><div className="text-[10px] uppercase tracking-wider text-[#6B7380]">{label}</div></div>)}
         </div>
         {evaluator.type === "code" ? <TryRule criteria={evaluator.criteria} /> : null}
+        {evaluator.type === "llm_judge" ? <AgreementCheck projectId={projectId} evaluatorId={evaluator._id} /> : null}
         {results?.some((result) => result.status === "failed") ? (
           <div>
             <h3 className="mb-1.5 text-[10px] uppercase tracking-wider text-[#FF8A8A]">Failing examples</h3>

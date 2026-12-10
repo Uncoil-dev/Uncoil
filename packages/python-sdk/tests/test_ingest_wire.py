@@ -149,3 +149,64 @@ def test_long_metadata_values_are_trimmed_like_the_ts_sdk(ingest_server):
     rows = json.dumps([{"id": 1}] * 2_000, separators=(",", ":"))
     assert meta["rows"] == rows[:10_000] + f"… [truncated {len(rows) - 10_000} chars]"
     assert meta["n"] == 7 and meta["team"] == "search"
+
+
+def _wait_until(check, seconds=3.0):
+    """The sender thread tidies the spool right after flush() returns, so give it a moment."""
+    import time
+    deadline = time.monotonic() + seconds
+    while not check() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return check()
+
+
+def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(ingest_server, tmp_path):
+    import os
+    import socket
+    host, received, rejected, _ = ingest_server
+    with socket.socket() as probe:  # a port with nothing listening stands in for a network outage
+        probe.bind(("127.0.0.1", 0))
+        dead_host = f"http://127.0.0.1:{probe.getsockname()[1]}"
+    offline = UncoilClient(api_key=KEY, host=dead_host, spool=str(tmp_path), on_error=lambda e: None)
+    uncoil.tool_call("get_weather", {"city": "Oslo"}, {"tempC": 4}, 30, client=offline)
+    assert offline.flush(10)
+    assert _wait_until(lambda: len(os.listdir(tmp_path)) == 1)
+    files = os.listdir(tmp_path)
+    assert "get_weather" in (tmp_path / files[0]).read_text()
+    # Rename the file as if the process that wrote it had exited.
+    os.rename(tmp_path / files[0], tmp_path / files[0].replace(f".{os.getpid()}.", ".999999999."))
+
+    other_key = UncoilClient(api_key="uncoil_sk_live_zzzzzzzzzzzz", host=host, spool=str(tmp_path))
+    assert other_key.flush(10) and received == []
+
+    client = UncoilClient(api_key=KEY, host=host, spool=str(tmp_path))
+    assert client.flush(10)
+    assert rejected == [] and [s.get("toolName") for s in received] == ["get_weather"]
+    assert _wait_until(lambda: os.listdir(tmp_path) == [])
+
+
+def test_spool_false_writes_nothing(tmp_path, monkeypatch):
+    import os
+    import socket
+    monkeypatch.setenv("UNCOIL_SPOOL_DIR", str(tmp_path))
+    monkeypatch.delenv("UNCOIL_SPOOL", raising=False)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        dead_host = f"http://127.0.0.1:{probe.getsockname()[1]}"
+    client = UncoilClient(api_key=KEY, host=dead_host, spool=False, on_error=lambda e: None)
+    uncoil.tool_call("get_weather", {"city": "Oslo"}, {"tempC": 4}, 30, client=client)
+    assert client.flush(10)
+    assert os.listdir(tmp_path) == []
+
+
+def test_a_forked_child_writes_its_own_spool_file(tmp_path, monkeypatch):
+    import os
+    from uncoil.spool import Spool
+    spool = Spool(str(tmp_path), "abcdefabcdef")
+    spool.write("parent-span", '{"spanId": "parent-span"}')
+    parent_file = spool.file
+    monkeypatch.setattr(os, "getpid", lambda: 424242)
+    spool.write("child-span", '{"spanId": "child-span"}')
+    spool.compact()
+    assert spool.file != parent_file
+    assert "parent-span" in open(parent_file).read() and "child-span" not in open(parent_file).read()

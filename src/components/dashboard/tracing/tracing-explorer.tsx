@@ -54,7 +54,7 @@ export type TraceQuery = Record<string, string>;
 const COLUMN_STORAGE = "uncoil.tracing.columns";
 const ERRORS_STORAGE = "uncoil.tracing.errorGroups";
 /** URL keys that change the view, not the data, so they are not sent to the API. */
-const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step"];
+const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step", "ask"];
 const EDGE_SEPARATOR = "\u2192";
 
 function currentUrlQuery(): TraceQuery {
@@ -217,13 +217,19 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
         setError(null);
         setSettledKey(requestKey);
         if (body.facets) setFacets(body.facets);
+        // A question handed over from the command menu opens the newest trace in Ask AI.
+        const { ask, trace } = currentUrlQuery();
+        if (ask && !trace && body.rows[0]) {
+          setFix({ runId: body.rows[0].runId, question: ask });
+          update({ trace: body.rows[0].runId, ask: "" }, false);
+        }
       })
       .catch((reason: unknown) => {
         if (id !== requestId.current) return;
         setError(reason instanceof Error ? reason.message : "Could not load traces");
         setSettledKey(requestKey);
       });
-  }, [listParams, projectId, requestKey, refreshKey]);
+  }, [listParams, projectId, requestKey, refreshKey, update]);
 
   // Live updates: for relative ranges, quietly refetch the list with the window moved forward so new traces
   // appear without pressing Refresh. Skipped while paused, for fixed from/to windows, hidden tabs, and while a

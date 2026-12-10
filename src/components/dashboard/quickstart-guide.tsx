@@ -38,7 +38,7 @@ const BARS = [
 export const SNIPPETS: Record<Lang, { install: string; doctor: string; code: string; file: string }> = {
   python: {
     install: "pip install uncoil-sdk",
-    doctor: "python -m uncoil doctor",
+    doctor: "uncoil doctor",
     file: "agent.py",
     code: `import uncoil
 

@@ -101,7 +101,7 @@ test("hideContent is stored on the link and exposed to the page", async () => {
   expect(await owner.query(api.sharedTraces.getForRun, { projectId, runId: "run-1" })).toMatchObject({ hideContent: true });
 });
 
-test("revokeAll turns off every live link in the project, and viewers cannot", async () => {
+test("revokeAll turns off every live link in the project, and viewers and annotators cannot", async () => {
   const { t, owner, projectId } = await setup();
   await t.run(async (ctx) => {
     await ctx.db.insert("agentRuns", { projectId, runId: "run-2", status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: "2026-01-01T00:00:00.000Z", primaryModel: "m" });
@@ -112,6 +112,9 @@ test("revokeAll turns off every live link in the project, and viewers cannot", a
 
   const viewer = t.withIdentity({ subject: "v", orgId: "org", orgRole: "org:viewer" });
   await expect(viewer.mutation(api.sharedTraces.revokeAll, { projectId })).rejects.toThrow("Developer access required");
+  const annotator = t.withIdentity({ subject: "ann", orgId: "org", orgRole: "annotator" });
+  await expect(annotator.mutation(api.sharedTraces.create, { projectId, runId: "run-1" })).rejects.toThrow("Developer access required");
+  await expect(annotator.mutation(api.sharedTraces.revokeAll, { projectId })).rejects.toThrow("Developer access required");
 
   expect(await owner.mutation(api.sharedTraces.revokeAll, { projectId })).toEqual({ count: 2 });
   expect(await t.query(api.sharedTraces.resolve, { token: a.token })).toBeNull();

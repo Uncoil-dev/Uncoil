@@ -1,5 +1,6 @@
 "use client";
 
+import { findUnhappySignals } from "@/lib/unhappy-user";
 import { chip } from "./group-controls";
 import { compactNumber, formatCost, formatDuration, formatTime, previewText, relativeTime } from "../tracing/format";
 import type { GroupView } from "./group-view";
@@ -8,6 +9,11 @@ import { useCopy, useGroupDetail } from "./use-group-detail";
 
 const PAGE_FONT = "font-[family-name:var(--font-geist-pixel-square)]";
 
+/** How many times this user sent the same ask again (identical or reworded), judged from the prompts of their runs, oldest first. */
+export function askedAgainCount(prompts: string[]): number {
+  return findUnhappySignals(prompts).turns.filter((turn) => turn.signals.some((signal) => signal === "repeat" || signal === "rephrase")).length;
+}
+
 /** One user as a black profile card that slides over the ledger: identity, totals, their sessions and their runs. */
 export function UserProfile({ view, id }: { view: GroupView; id: string }) {
   const { projectId, basePath, clock, stats } = view;
@@ -15,6 +21,7 @@ export function UserProfile({ view, id }: { view: GroupView; id: string }) {
   const { label: copyText, copy } = useCopy();
   const tracingBase = `${basePath}/tracing`;
   const encoded = encodeURIComponent(encodeURIComponent(id));
+  const askedAgain = askedAgainCount(runRows.map((run) => previewText(run.inputPreview)));
   const share = row && stats?.totalCostUsd ? row.totalCostUsd / stats.totalCostUsd : null;
   return (
     <aside aria-label={`User ${id}`} className="fixed inset-y-0 right-0 z-30 flex min-h-0 w-full max-w-[480px] flex-col border-l border-[#f4d44d] bg-[#090909] text-[#eceae3] shadow-[-24px_0_48px_rgba(0,0,0,0.45)]">
@@ -72,6 +79,7 @@ export function UserProfile({ view, id }: { view: GroupView; id: string }) {
             <div className="flex flex-wrap gap-2 border-b border-[#2A2A25] px-5 py-3">
               <a className={`${chip} inline-flex items-center`} href={`${tracingBase}?endUserId=${encoded}&range=90d`}>Open all in Tracing</a>
               {row.failedRuns ? <a className={`${chip} inline-flex items-center`} href={`${tracingBase}?endUserId=${encoded}&status=error&range=90d`}>Only failed runs</a> : null}
+              {askedAgain ? <span className="inline-flex items-center border border-[#f4d44d] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[#f4d44d]" title="This user sent the same question again, or a reworded version of it">Asked again x{askedAgain}</span> : null}
             </div>
           </>
         ) : null}

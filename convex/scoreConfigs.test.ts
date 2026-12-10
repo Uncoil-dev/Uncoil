@@ -94,3 +94,13 @@ test("update changes the description and list returns the updated config", async
     max: 10,
   });
 });
+
+test("only developers and up can define score types; annotators and viewers are refused", async () => {
+  const { t, projectId } = await setup();
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    const reader = t.withIdentity({ subject: orgRole, orgId: "org", orgRole });
+    await expect(reader.mutation(api.scoreConfigs.create, { projectId, ...numeric })).rejects.toThrow("Developer access required");
+  }
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.scoreConfigs.create, { projectId, ...numeric });
+  expect(await t.run((ctx) => ctx.db.query("scoreConfigs").collect())).toHaveLength(1);
+});

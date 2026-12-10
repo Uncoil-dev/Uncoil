@@ -234,3 +234,20 @@ test("level events arriving late or from a replaced subscription never change th
   expect(await sync("sub_c", "active", 500, 60_000)).toEqual({ synced: true, cancelDuplicate: "sub_c" });
   expect(await level()).toBe(5_000);
 });
+
+test("getDailyUsage groups this month's runs by day and hides other projects", async () => {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Usage", clerkOrgId: "org", clerkUserId: "owner" }));
+  const today = new Date().toISOString();
+  const run = (runId: string, spanCount: number) =>
+    t.run((ctx) =>
+      ctx.db.insert("agentRuns", { projectId, runId, status: "completed", startedAt: today, createdAt: today, spanCount, totalCostUsd: 0 }),
+    );
+  await run("r1", 3);
+  await run("r2", 4);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  const usage = await owner.query(api.billing.getDailyUsage, { projectId });
+  expect(usage?.days.at(-1)).toMatchObject({ day: today.slice(0, 10), spans: 7, runs: 2 });
+  const stranger = t.withIdentity({ subject: "other", orgId: "other-org" });
+  expect(await stranger.query(api.billing.getDailyUsage, { projectId })).toBeNull();
+});

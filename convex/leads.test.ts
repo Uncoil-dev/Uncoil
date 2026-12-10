@@ -69,3 +69,11 @@ test("one sender is cut off after five leads in an hour", async () => {
   await expect(t.mutation(api.leads.submit, { ...lead, message: "try 6", sourceKey: "ip-hash" })).rejects.toThrow("Too many requests");
   await expect(t.mutation(api.leads.submit, { ...lead, message: "other sender", sourceKey: "other-hash" })).resolves.toBeTruthy();
 });
+
+test("past twenty leads an hour, new leads are stored but not emailed", async () => {
+  const t = convexTest(schema, modules);
+  for (let i = 0; i < 20; i += 1) await t.mutation(api.leads.submit, { ...lead, message: `lead ${i}`, sourceKey: `s${i}` });
+  await t.mutation(api.leads.submit, { ...lead, message: "lead 21", sourceKey: "s21" });
+  const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  expect(scheduled).toHaveLength(20);
+});

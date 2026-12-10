@@ -37,7 +37,8 @@ export async function POST(request: NextRequest) {
     const intent = clean(body.intent) || "contact";
     const marketingConsent = body.marketingConsent === true || clean(body.marketingConsent).toLowerCase() === "true" || intent === "newsletter";
     // Convex stores the lead, throttles repeat senders and emails it to the team.
-    const sourceKey = createHash("sha256").update(`lead-source|${ip}`).digest("hex").slice(0, 32);
+    // Without a known IP every visitor would share one key, so the per-sender limit is skipped.
+    const sourceKey = ip === "unknown" ? undefined : createHash("sha256").update(`lead-source|${ip}`).digest("hex").slice(0, 32);
     await getConvexClient().mutation(api.leads.submit, { name, email, company: clean(body.company) || undefined, intent, role: clean(body.role) || undefined, useCase: clean(body.useCase) || undefined, stack: clean(body.stack) || undefined, message, preferredTime: clean(body.preferredTime) || undefined, marketingConsent, sourcePath, campaign: clean(body.campaign) || undefined, dedupeKey, sourceKey });
     return browserForm ? backToContact(request, "success") : NextResponse.json({ ok: true });
   } catch (error) {

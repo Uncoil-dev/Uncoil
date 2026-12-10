@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { roleCanChange } from "./memberRoles";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -20,6 +21,7 @@ async function requireProject(ctx: QueryCtx | MutationCtx, projectId: Id<"projec
   if (!identity) throw new Error("Unauthorized");
   const project = await ctx.db.get(projectId);
   if (!project || !canAccess(project, identity)) throw new Error("Project not found or access denied");
+  if (!roleCanChange(project, identity)) throw new Error("Developer access required");
   return { identity };
 }
 

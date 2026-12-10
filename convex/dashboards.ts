@@ -1,11 +1,12 @@
 import { v } from "convex/values";
+import { roleCanChange } from "./memberRoles";
 import { mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 
 function getOrgId(identity: unknown) { const value = (identity as { orgId?: unknown; org_id?: unknown }).orgId ?? (identity as { org_id?: unknown }).org_id; return typeof value === "string" && value ? value : undefined; }
 function canAccessProject(project: Doc<"projects">, identity: { subject: string; tokenIdentifier: string }) { const orgId = getOrgId(identity); return Boolean(orgId && project.clerkOrgId === orgId) || project.clerkUserId === identity.subject; }
-async function requireProject(ctx: MutationCtx, projectId: Id<"projects">) { const identity = await ctx.auth.getUserIdentity(); if (!identity) throw new Error("Unauthorized"); const project = await ctx.db.get(projectId); if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied"); return { identity }; }
+async function requireProject(ctx: MutationCtx, projectId: Id<"projects">) { const identity = await ctx.auth.getUserIdentity(); if (!identity) throw new Error("Unauthorized"); const project = await ctx.db.get(projectId); if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied"); if (!roleCanChange(project, identity)) throw new Error("Developer access required"); return { identity }; }
 
 export const list = query({ args: { projectId: v.id("projects") }, handler: async (ctx, { projectId }) => { const identity = await ctx.auth.getUserIdentity(); if (!identity) return []; const project = await ctx.db.get(projectId); if (!project || !canAccessProject(project, identity)) return []; const dashboards = await ctx.db.query("dashboardConfigs").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("asc").take(100); return Promise.all(dashboards.map(async (dashboard) => ({ ...dashboard, widgets: await ctx.db.query("dashboardWidgets").withIndex("by_dashboardId", (q) => q.eq("dashboardId", dashboard._id)).order("asc").take(100) }))); } });
 

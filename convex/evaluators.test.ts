@@ -224,3 +224,14 @@ test("Free projects spend top-ups once the daily free AI checks are used, withou
   expect(await owner.mutation(api.evaluators.useAiCheck, { projectId })).toBe(false);
   expect(await t.run(async (ctx) => ctx.db.query("aiCheckBudget").collect())).toHaveLength(0);
 });
+
+test("annotators and viewers cannot change evaluators; a member can", async () => {
+  const { t, projectId } = await setup();
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    const reader = t.withIdentity({ subject: orgRole, orgId: "org", orgRole });
+    await expect(reader.mutation(api.evaluators.create, { projectId, ...draft })).rejects.toThrow("Developer access required");
+  }
+  expect(await t.run((ctx) => ctx.db.query("evaluators").collect())).toHaveLength(0);
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.evaluators.create, { projectId, ...draft });
+  expect(await t.run((ctx) => ctx.db.query("evaluators").collect())).toHaveLength(1);
+});

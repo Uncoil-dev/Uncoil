@@ -54,6 +54,12 @@ export function GroupControls({ view, search = true }: { view: GroupView; search
       <select id={`${kind}-sort`} className={chip} value={`${sort}:${view.direction}`} onChange={(event) => { const [nextSort, nextDir] = event.target.value.split(":"); update({ sort: nextSort, dir: nextDir }); }}>
         {SORT_CHOICES.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
       </select>
+      {kind === "session" ? (
+        <button type="button" aria-pressed={query.evals === "1"} onClick={() => update({ evals: query.evals === "1" ? "" : "1" })} className={chip}
+          title={query.evals === "1" ? "Runs from the eval runner are shown. Click to hide them." : "Runs from the eval runner are hidden. Click to show them."}>
+          {query.evals === "1" ? "Hide eval runs" : "Show eval runs"}
+        </button>
+      ) : null}
       <button type="button" onClick={view.refresh} className={chip}>Refresh</button>
       <button type="button" onClick={view.exportCsv} disabled={!view.rows.length} className={chip}>Export CSV</button>
     </div>

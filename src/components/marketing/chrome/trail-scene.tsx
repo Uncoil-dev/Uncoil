@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { YELLOW, flag, pines, type Scene } from "@/components/marketing/home/pixels";
+import { YELLOW, flag, type Scene } from "@/components/marketing/home/pixels";
 import { groundArt, robotInFront } from "@/components/marketing/home/hero-art";
 import { landscapeUnder } from "@/components/marketing/home/sky";
 import { useCalm } from "@/components/marketing/home/use-calm";
@@ -22,7 +22,7 @@ type Props = {
 };
 
 /**
- * A strip of the homepage's world on the same pixel grid: night sky, two ridges, pines and the
+ * A strip of the homepage's world on the same pixel grid: night sky, two ridges and the
  * stepping-stone path. The robot walks the path and the stones it has crossed turn yellow.
  */
 export function TrailScene({ className = "", target, loop = false, morning = false, robot = true, flagAt, stars = 60, relief = 0.55 }: Props) {
@@ -54,7 +54,6 @@ export function TrailScene({ className = "", target, loop = false, morning = fal
       const s: Scene = { px, cam: 0, groundY, t: seconds };
       landscapeUnder(s, 0.8, relief, [], { stars, sun: -1, bands: 0 });
       const flagX = flagAt === undefined ? -1 : Math.round(flagAt * px.w);
-      pines(s, flagX < 0 ? [] : [[flagX - 8, flagX + 16]], 1);
       groundArt(s, [], (wx) => (robot && wx < rx + 4 ? YELLOW : undefined));
       if (flagX >= 0) flag(px, flagX, groundY - 3, !robot || rx > flagX - 6 ? 1 : 0);
       if (robot) robotInFront(px, rx, groundY - 3, moving ? Math.floor(seconds * 8) : 0, false, false, { solid: true });

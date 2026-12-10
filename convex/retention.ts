@@ -1,5 +1,7 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { projectPlanTier } from "../src/lib/past-due-grace";
+import { canAdminProject } from "./projects";
 
 /** Purges cached Convex records older than the requested cutoff.
  * Tinybird retention should be configured separately at the datasource level;
@@ -20,10 +22,26 @@ export const listProjectsForRetention = query({
   handler: async (ctx, { jobSecret, cursor }) => {
     if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
     const page = await ctx.db.query("projects").paginate({ numItems: 200, cursor: cursor ?? null });
-    return {
-      projects: page.page.map((project) => ({ projectId: project._id, planTier: project.planTier ?? "free", retentionDays: project.retentionDays })),
-      continueCursor: page.isDone ? null : page.continueCursor,
-    };
+    const now = Date.now();
+    const projects = [];
+    for (const project of page.page) {
+      const kept = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", project._id).gt("keepUntil", now)).first();
+      projects.push({ projectId: project._id, planTier: projectPlanTier(project, now), retentionDays: project.retentionDays, hasKeptRuns: kept !== null });
+    }
+    return { projects, continueCursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+/** One page of run ids a project keeps right now, so the analytics purge can leave their steps and scores alone. */
+export const listKeptRunIds = query({
+  args: { jobSecret: v.string(), projectId: v.id("projects"), cursor: v.optional(v.union(v.string(), v.null())) },
+  handler: async (ctx, { jobSecret, projectId, cursor }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const page = await ctx.db
+      .query("keptRuns")
+      .withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", projectId).gt("keepUntil", Date.now()))
+      .paginate({ numItems: 2000, cursor: cursor ?? null });
+    return { runIds: page.page.map((row) => row.runId), continueCursor: page.isDone ? null : page.continueCursor };
   },
 });
 
@@ -35,33 +53,61 @@ export const purgeProjectData = mutation({
     if (!identity && !jobAuthorized) throw new Error("Authentication required");
     const project = await ctx.db.get(projectId);
     if (!project) throw new Error("Project not found");
-    const orgId = identity?.org_id ?? identity?.organization_id ?? null;
-    const isAdmin = Boolean(identity && (project.clerkUserId === identity.subject || Boolean(orgId && project.clerkOrgId === orgId)));
-    if (!jobAuthorized && !isAdmin) throw new Error("Project administrator access required");
+    // Deleting records is an admin action: a plain org member must not be able to purge the project's history.
+    if (!jobAuthorized && !(identity && canAdminProject(project, identity))) throw new Error("Project administrator access required");
 
+    // Each table is read oldest-first through an index on its age field and bounded by the cutoff, so a full
+    // page of newer records can never hide older ones. Records are still re-checked individually before deletion.
+    const BATCH = 500;
+    const cutoffIso = new Date(olderThan).toISOString();
     let deleted = 0;
-    const runs = await ctx.db.query("agentRuns").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(500);
+    let hasMore = false;
+
+    // Keeps that ran out are cleared first, which moves their runs back into the range below.
+    const now = Date.now();
+    const lapsed = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", projectId).lte("keepUntil", now)).take(BATCH);
+    for (const row of lapsed) {
+      const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", row.runId)).unique();
+      if (run && run.keepUntil !== undefined && run.keepUntil <= now) await ctx.db.patch(run._id, { keepUntil: undefined });
+      await ctx.db.delete(row._id);
+    }
+    hasMore ||= lapsed.length === BATCH;
+
+    // Only runs nobody keeps are read: the index range starts at keepUntil = undefined, so kept runs are never
+    // loaded here. Runs without createdAt sort first in it and are judged by startedAt.
+    const runs = await ctx.db
+      .query("agentRuns")
+      .withIndex("by_projectId_keepUntil_createdAt", (q) => q.eq("projectId", projectId).eq("keepUntil", undefined).lt("createdAt", cutoffIso))
+      .take(BATCH);
+    let runsDeleted = 0;
     for (const run of runs) {
       const timestamp = Date.parse(run.createdAt ?? run.startedAt);
       if (Number.isFinite(timestamp) && timestamp < olderThan) {
         await ctx.db.delete(run._id);
-        deleted++;
+        runsDeleted++;
       }
     }
-    const sessions = await ctx.db.query("sessions").withIndex("by_projectId_and_lastSeenAt", (q) => q.eq("projectId", projectId)).take(500);
+    deleted += runsDeleted;
+    // Only ask for another round when this one made progress, so undeletable leftovers cannot loop forever.
+    hasMore ||= runs.length === BATCH && runsDeleted > 0;
+
+    const sessions = await ctx.db.query("sessions").withIndex("by_projectId_and_lastSeenAt", (q) => q.eq("projectId", projectId).lt("lastSeenAt", cutoffIso)).take(BATCH);
+    let sessionsDeleted = 0;
     for (const session of sessions) {
       if (Date.parse(session.lastSeenAt) < olderThan) {
         await ctx.db.delete(session._id);
-        deleted++;
+        sessionsDeleted++;
       }
     }
-    const caches = await ctx.db.query("runSpanCache").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId)).take(500);
+    deleted += sessionsDeleted;
+    hasMore ||= sessions.length === BATCH && sessionsDeleted > 0;
+
+    const caches = await ctx.db.query("runSpanCache").withIndex("by_projectId_and_updatedAt", (q) => q.eq("projectId", projectId).lt("updatedAt", olderThan)).take(BATCH);
     for (const cache of caches) {
-      if (cache.updatedAt < olderThan) {
-        await ctx.db.delete(cache._id);
-        deleted++;
-      }
+      await ctx.db.delete(cache._id);
+      deleted++;
     }
-    return { deleted, hasMore: runs.length === 500 || sessions.length === 500 || caches.length === 500 };
+    hasMore ||= caches.length === BATCH;
+    return { deleted, hasMore };
   },
 });

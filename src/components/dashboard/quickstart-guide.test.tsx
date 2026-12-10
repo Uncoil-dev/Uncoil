@@ -19,8 +19,9 @@ const { KeyStep, QuickstartGuide, copyOutcome, quickstartSteps } = await import(
 const env = keyEnvLines("uncoil_sk_live_eu_••••••••abcd", "eu");
 
 describe("quickstart key step", () => {
-  it("puts the key step before the prompt in coding agent setup", () => {
-    expect(quickstartSteps("agent")).toEqual(["method", "key", "prompt", "verify"]);
+  it("leaves the key step out of coding agent setup, because the agent's sign-in makes the project a new key", () => {
+    expect(quickstartSteps("agent")).toEqual(["method", "prompt", "verify"]);
+    expect(quickstartSteps("manual")).toContain("key");
   });
 
   it("offers to copy the key while the one-time key is still available", () => {
@@ -70,7 +71,7 @@ describe("quickstart progress counter", () => {
     runIds.current = [];
     const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
     expect(html).not.toContain("Setup · step");
-    expect(html).toContain("Part 1 of 4 · ");
+    expect(html).toContain("Part 1 of 3 · ");
     expect(html).toContain('aria-current="step"');
   });
 });

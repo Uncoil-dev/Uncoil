@@ -1,5 +1,5 @@
 export type ApiEndpoint = {
-  method: "GET";
+  method: "GET" | "GET, POST";
   path: string;
   description: string;
   auth: "api-key" | "none";
@@ -25,9 +25,23 @@ export const V1_ENDPOINTS: readonly ApiEndpoint[] = [
     ],
   },
   {
+    method: "GET, POST",
+    path: "/api/v1/fixes",
+    description: "GET lists fix notes saved for a failure fingerprint, newest first. POST saves a note (up to 500 characters) under a fingerprint; JSON body: fingerprint, note, optional runId and release.",
+    auth: "api-key",
+    query: [{ name: "fingerprint", description: "GET only, required. The failure fingerprint." }],
+  },
+  {
+    method: "GET",
+    path: "/api/v1/fixes/check",
+    description: "Did a fix work? Runs that failed the same way as a failed run or error group since a fix (or since), against the same stretch before it, with a status.",
+    auth: "api-key",
+    query: [{ name: "runId", description: "A failed run (or send group)." }, { name: "group", description: "An error group id; needs since." }, { name: "since", description: "2h, 7d, a date or a release name. Default: the newest fix note." }],
+  },
+  {
     method: "GET",
     path: "/api/v1/runs/{runId}",
-    description: "One run's summary, with its first failing step when the run failed.",
+    description: "One run's summary, with its first failing step and any saved fix note (known_fix) when the run failed.",
     auth: "api-key",
     query: [],
   },

@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { apiKeyScopeValidator } from "./apiKeyAccess";
 
 export default defineSchema({
   projects: defineTable({
@@ -18,9 +19,14 @@ export default defineSchema({
       v.literal("enterprise"),
     )),
     guardMaxCostUsd: v.optional(v.number()), // project-wide cost cap per run, fetched by the SDK Spend Guard
+    aiCheckLevel: v.optional(v.number()), // extra AI checks per month bought on top of a paid plan (one of AI_CHECK_LEVELS)
+    aiCheckLevelSubscriptionId: v.optional(v.string()), // the Stripe subscription that pays for aiCheckLevel, separate from the plan's
+    aiCheckLevelEventAt: v.optional(v.number()), // Stripe event time of the last level change applied, so late events are dropped
+    aiCheckAlertsOff: v.optional(v.boolean()), // owner turned off the AI check emails at 80% and at zero
     stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),
     stripeSubscriptionStatus: v.optional(v.string()),
+    pastDueSince: v.optional(v.number()),
     stripePriceId: v.optional(v.string()),
     subscriptionCurrentPeriodEnd: v.optional(v.number()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
@@ -36,10 +42,15 @@ export default defineSchema({
     apiKeyPausedAt: v.optional(v.number()),
     apiKeyPauseReason: v.optional(v.string()),
     apiKeyCreatedAt: v.optional(v.number()),
+    // What the key may do; unset means full access, so keys made before scopes keep working.
+    apiKeyScope: v.optional(apiKeyScopeValidator),
+    // When the key stops working (ms since epoch); unset means it never expires.
+    apiKeyExpiresAt: v.optional(v.number()),
     // Month (UTC, "2026-11") for which the owner was already emailed about nearing the Free span limit.
     usageWarnedMonth: v.optional(v.string()),
     // Month for which the owner was already emailed that new data is paused at the Free span limit.
     usagePausedMonth: v.optional(v.string()),
+    usageReachedMonth: v.optional(v.string()),
     apiKeyLastUsedAt: v.optional(v.number()),
     // When the owner was sent the one setup reminder for a project that had received no trace.
     nudgedAt: v.optional(v.number()),
@@ -106,9 +117,13 @@ export default defineSchema({
     .index("by_projectId_and_shared", ["projectId", "shared"]),
 
   // When a project member marked an error group (by its signature id) resolved. Rows are only ever updated.
+  // `cameBackAlertedAt` is set once the group was seen again after `resolvedAt` and an alert went out; resolving
+  // again clears it, so the group is watched again.
   resolvedErrorGroups: defineTable({
     projectId: v.id("projects"), signature: v.string(), resolvedAt: v.number(), resolvedBy: v.string(),
-  }).index("by_projectId_and_signature", ["projectId", "signature"]),
+    cameBackAlertedAt: v.optional(v.number()),
+  }).index("by_projectId_and_signature", ["projectId", "signature"])
+    .index("by_cameBackAlertedAt", ["cameBackAlertedAt"]),
 
   agentRuns: defineTable({
     runId: v.string(),
@@ -134,8 +149,14 @@ export default defineSchema({
     recentSpanIds: v.optional(v.array(v.string())),
     // True for runs sent by the SDK `test-trace` command; they stay listed but are left out of usage and totals.
     testTrace: v.optional(v.boolean()),
+    // Which Spend Guard primitive stopped the run (cost_cap, loop_stop or kill_switch), from its guard_stop step.
+    guardStop: v.optional(v.string()),
     // Error spans counted into this run. A completed run with errors recovered through a retry.
     errorCount: v.optional(v.number()),
+    // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
+    failureCheck: v.optional(v.number()),
+    // Epoch ms until which this run is kept past the plan's history window; set when someone keeps the run.
+    keepUntil: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])
@@ -143,7 +164,18 @@ export default defineSchema({
     .index("by_projectId_createdAt", ["projectId", "createdAt"])
     .index("by_projectId_status", ["projectId", "status"])
     .index("by_projectId_and_sessionId", ["projectId", "sessionId"])
-    .index("by_projectId_environment_createdAt", ["projectId", "environment", "createdAt"]),
+    .index("by_projectId_environment_createdAt", ["projectId", "environment", "createdAt"])
+    .index("by_projectId_keepUntil_createdAt", ["projectId", "keepUntil", "createdAt"]),
+
+  // One small row per kept run, so counting and listing kept runs never reads the large run documents.
+  // Mirrors agentRuns.keepUntil; keptRuns.keepRun writes both and the daily purge clears lapsed ones.
+  keptRuns: defineTable({
+    projectId: v.id("projects"),
+    runId: v.string(),
+    keepUntil: v.number(),
+  })
+    .index("by_projectId_and_keepUntil", ["projectId", "keepUntil"])
+    .index("by_projectId_and_runId", ["projectId", "runId"]),
 
   sessions: defineTable({
     projectId: v.id("projects"),
@@ -182,6 +214,8 @@ export default defineSchema({
     // Set when the alert was recorded but nobody was messaged because the rule was snoozed or quiet hours were on.
     silencedBy: v.optional(v.union(v.literal("snoozed"), v.literal("quiet_hours"))),
     resolvedAt: v.optional(v.number()),
+    // For run_failed: the run's failure check (agentRuns.failureCheck) this alert is waiting to post for.
+    failureCheck: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_runId", ["runId"])
@@ -198,14 +232,20 @@ export default defineSchema({
       v.literal("slow_p95_seconds"),
       v.literal("minutes_without_runs"),
       v.literal("max_steps_per_run"),
+      v.literal("failed_runs_change_pct"),
+      v.literal("cost_change_pct"),
     ),
     threshold: v.number(),
     windowMinutes: v.number(),
+    // The rule only fires when at least this many runs started inside the window.
+    minRuns: v.optional(v.number()),
     environment: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
     emailTo: v.array(v.string()),
     slackUrl: v.optional(v.string()),
     webhookUrl: v.optional(v.string()),
+    // Shared secret chosen by the owner; webhook posts carry an HMAC signature made with it. Never sent back to the browser.
+    webhookSecret: v.optional(v.string()),
     enabled: v.boolean(),
     // While this is in the future the rule still records alerts but sends no email, Slack or webhook.
     snoozedUntil: v.optional(v.number()),
@@ -305,9 +345,12 @@ export default defineSchema({
     createdBy: v.string(),
     createdAt: v.number(),
     revokedAt: v.optional(v.number()),
+    expiresAt: v.optional(v.number()),
+    hideContent: v.optional(v.boolean()),
   })
     .index("by_token", ["token"])
-    .index("by_projectId_and_runId", ["projectId", "runId"]),
+    .index("by_projectId_and_runId", ["projectId", "runId"])
+    .index("by_projectId", ["projectId"]),
 
   analyticsStatsCache: defineTable({
     projectId: v.id("projects"),
@@ -389,7 +432,8 @@ export default defineSchema({
     source: v.string(),
     lastManualRefreshAt: v.optional(v.number()),
   })
-    .index("by_projectId_and_runId", ["projectId", "runId"]),
+    .index("by_projectId_and_runId", ["projectId", "runId"])
+    .index("by_projectId_and_updatedAt", ["projectId", "updatedAt"]),
 
   tinybirdReadBudget: defineTable({
     day: v.string(),
@@ -420,6 +464,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_enabled", ["enabled"]),
 
+  // Owners who unsubscribed from an email kind. A row means "do not send"; the id is the Better Auth user id.
+  emailOptOuts: defineTable({
+    ownerId: v.string(),
+    scope: v.literal("setup"),
+    createdAt: v.number(),
+  }).index("by_ownerId_scope", ["ownerId", "scope"]),
+
   // One weekly email (and optional Slack post) per project, sent Monday morning UTC.
   weeklySummaries: defineTable({
     projectId: v.id("projects"),
@@ -427,6 +478,9 @@ export default defineSchema({
     emailTo: v.array(v.string()),
     slackUrl: v.optional(v.string()),
     lastSentWeek: v.optional(v.string()),
+    // When to send, in UTC. Day 0 is Monday. Missing means Monday 08:00.
+    sendDay: v.optional(v.number()),
+    sendHour: v.optional(v.number()),
     lastTestAt: v.optional(v.number()),
     updatedAt: v.number(),
   })
@@ -439,7 +493,8 @@ export default defineSchema({
     costUsd: v.number(),
     updatedAt: v.number(),
   })
-    .index("by_projectId_and_period", ["projectId", "period"]),
+    .index("by_projectId_and_period", ["projectId", "period"])
+    .index("by_updatedAt", ["updatedAt"]),
 
   guardHalts: defineTable({
     projectId: v.id("projects"),
@@ -449,6 +504,16 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_projectId_and_scope_and_target", ["projectId", "scope", "target"]),
+
+  fixes: defineTable({
+    projectId: v.id("projects"),
+    fingerprint: v.string(),
+    note: v.string(),
+    runId: v.optional(v.string()),
+    release: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_projectId_and_fingerprint", ["projectId", "fingerprint"]),
 
   prompts: defineTable({
     projectId: v.id("projects"),
@@ -579,12 +644,28 @@ export default defineSchema({
     type: v.union(v.literal("code"), v.literal("llm_judge")),
     criteria: v.string(),
     active: v.boolean(),
+    // Set when someone switches the evaluator off; cleared when it is switched back on.
+    deactivatedAt: v.optional(v.number()),
     createdBy: v.string(),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_name", ["projectId", "name"]),
+
+  // "Your setup broke" notices: one row per problem. Closed automatically when the problem goes away.
+  setupNotices: defineTable({
+    projectId: v.id("projects"),
+    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data")),
+    // Which thing is broken (automation or evaluator id); empty for the project-wide "no data" notice.
+    subject: v.string(),
+    message: v.string(),
+    createdAt: v.number(),
+    emailedAt: v.optional(v.number()),
+    resolvedAt: v.optional(v.number()),
+  })
+    .index("by_projectId", ["projectId"])
+    .index("by_projectId_kind_subject", ["projectId", "kind", "subject"]),
 
   experiments: defineTable({
     projectId: v.id("projects"),
@@ -706,6 +787,51 @@ export default defineSchema({
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
     .index("by_evaluatorId", ["evaluatorId"])
     .index("by_dedupeKey", ["dedupeKey"]),
+
+  // AI checks a project has used per UTC day; only kept for plans with a daily limit.
+  aiCheckUsage: defineTable({
+    projectId: v.id("projects"),
+    day: v.string(),
+    used: v.number(),
+  }).index("by_projectId_and_day", ["projectId", "day"]),
+
+  // AI checks a paid project has used on Uncoil's model key per UTC month, against its included checks plus level.
+  aiCheckMonthlyUsage: defineTable({
+    projectId: v.id("projects"),
+    month: v.string(),
+    used: v.number(),
+    // Set once the owner was emailed this month, so each notice goes out once.
+    warnedAt80: v.optional(v.boolean()),
+    warnedEmpty: v.optional(v.boolean()),
+  }).index("by_projectId_and_month", ["projectId", "month"]),
+
+  // AI checks run on Uncoil's model key per project and UTC day, by kind, for the Billing usage chart. Kept counters, so the page never scans results.
+  aiCheckDaily: defineTable({
+    projectId: v.id("projects"),
+    day: v.string(),
+    judge: v.number(),
+    tests: v.number(),
+  }).index("by_projectId_and_day", ["projectId", "day"]),
+
+  // Prepaid AI check packs. Spent after the plan's own checks run out, soonest expiry first; never billed after use.
+  aiCheckTopups: defineTable({
+    projectId: v.id("projects"),
+    checks: v.number(),
+    remaining: v.number(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    stripeCheckoutSessionId: v.optional(v.string()),
+    stripePaymentIntentId: v.optional(v.string()),
+  })
+    .index("by_projectId_and_expiresAt", ["projectId", "expiresAt"])
+    .index("by_stripeCheckoutSessionId", ["stripeCheckoutSessionId"])
+    .index("by_stripePaymentIntentId", ["stripePaymentIntentId"]),
+
+  // AI checks all Free projects together have used on Uncoil's model key per UTC month.
+  aiCheckBudget: defineTable({
+    month: v.string(),
+    used: v.number(),
+  }).index("by_month", ["month"]),
 
   evaluationMonitors: defineTable({
     projectId: v.id("projects"),

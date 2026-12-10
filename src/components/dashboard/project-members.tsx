@@ -1,19 +1,21 @@
 "use client";
 
-import { PageScene } from "@/components/dashboard/page-scenes";
+import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { useCallback, useEffect, useState } from "react";
-import { Copy, Mail, Shield, Trash2, UserPlus, X } from "lucide-react";
+import { Copy, Shield, Trash2, UserPlus, X } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { seatCounterLabel } from "@/lib/plan-limits";
 import { Button, card, eyebrow, field } from "./settings-kit";
 import { Skeleton } from "@/components/ui/skeleton";
 
-type Role = "admin" | "member" | "viewer";
+type Role = "admin" | "member" | "annotator" | "viewer";
 type Invitation = { id: string; email: string; role: string; status: string; expiresAt: string | Date };
 
 const ROLE_HELP: Record<string, string> = {
   owner: "Full control, including billing.",
   admin: "Manage the team and project settings.",
   member: "Open traces, add notes, share traces.",
+  annotator: "Open traces, add notes and labels, work the review queue. Can't change or share anything else.",
   viewer: "Open traces and read notes. Can't change or share anything.",
 };
 const selectClass = "h-9 border border-[#262C35] bg-[#0B0D10] px-2 font-mono text-[10px] uppercase text-[#E6E9EE] outline-none focus:border-[#F4D44D]";
@@ -33,7 +35,7 @@ export async function runTeamCall<T>(call: () => Promise<AuthResult<T>>, failure
   }
 }
 
-export function ProjectMembers({ readOnly = false, decor = true }: { readOnly?: boolean; decor?: boolean }) {
+export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { readOnly?: boolean; /** People the plan allows (null = no limit); the seat counter shows only when given. */ seatLimit?: number | null; /** Shows the page heading and counters. */ decor?: boolean }) {
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: organization, isPending: organizationPending, refetch } = authClient.useActiveOrganization();
   const [inviteEmail, setInviteEmail] = useState("");
@@ -101,27 +103,27 @@ export function ProjectMembers({ readOnly = false, decor = true }: { readOnly?: 
   if (sessionPending || organizationPending) return <div className="space-y-4">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-12 w-full rounded-none bg-[#161B22]" />)}</div>;
   if (!organization) return <PersonalMember name={session?.user.name || "You"} email={session?.user.email || ""} />;
 
+  const people = organization.members?.length ?? 0;
+  const inviteForm = <>
+    <input value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@example.com" type="email" aria-label="Teammate email" className={`${field} h-9 !w-52 !py-0 text-[10px]`} />
+    <select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)} aria-label="Role" className={selectClass}><option value="member">Developer</option><option value="annotator">Annotator</option><option value="viewer">Viewer</option><option value="admin">Admin</option></select>
+    <Button tone="primary" onClick={() => void invite()} disabled={inviting || !inviteEmail.trim()} className="h-9"><UserPlus className="size-4" />{inviting ? "Creating..." : "Invite by email"}</Button>
+  </>;
+
   return <div className="space-y-6">
-    <div className="relative flex flex-wrap items-end justify-between gap-4">
-      {decor ? <PageScene kind="team" height={40} className="pointer-events-none absolute left-[44%] top-0 hidden min-[1400px]:block" /> : null}
-      <div><h3 className="font-mono text-[14px] uppercase tracking-widest text-[#E6E9EE]">{organization.name} members</h3><p className="mt-1 text-[11px] text-[#8B93A1]">Manage who has access to this workspace.</p></div>
-      {canManage ? <div className="flex flex-wrap gap-2">
-        <input value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@example.com" type="email" aria-label="Teammate email" className={`${field} h-9 !w-52 !py-0 text-[10px]`} />
-        <select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)} aria-label="Role" className={selectClass}><option value="member">Developer</option><option value="viewer">Viewer</option><option value="admin">Admin</option></select>
-        <Button tone="primary" onClick={() => void invite()} disabled={inviting || !inviteEmail.trim()} className="h-9"><UserPlus className="size-4" />{inviting ? "Creating..." : "Invite"}</Button>
-      </div> : <span className="font-mono text-[10px] uppercase tracking-widest text-[#566070]">{readOnly ? "Read only" : "Only owners and admins can change the team"}</span>}
-    </div>
+    {decor ? <TeamHeader people={people} pending={canManage ? invitations.length : 0} /> : null}
     <div className={dividedCard}>
       {organization.members?.map((membership) => {
         const isMe = membership.userId === session?.user.id;
         const editable = canManage && !isMe && membership.role !== "owner";
-        return <MemberRow key={membership.id} name={membership.user.name} email={membership.user.email} isMe={isMe} role={membership.role}>
+        return <MemberRow key={membership.id} name={membership.user.name} email={membership.user.email} image={membership.user.image} isMe={isMe} role={membership.role}>
           {editable ? <>
-            <select value={membership.role} onChange={(event) => void changeRole(membership.id, event.target.value as Role)} aria-label={`Role for ${membership.user.name}`} className={selectClass}><option value="admin">Admin</option><option value="member">Developer</option><option value="viewer">Viewer</option></select>
+            <select value={membership.role} onChange={(event) => void changeRole(membership.id, event.target.value as Role)} aria-label={`Role for ${membership.user.name}`} className={selectClass}><option value="admin">Admin</option><option value="member">Developer</option><option value="annotator">Annotator</option><option value="viewer">Viewer</option></select>
             <button type="button" onClick={() => void removeMember(membership.id, membership.user.name)} aria-label={`Remove ${membership.user.name}`} title="Remove from team" className="flex size-9 items-center justify-center border border-[#262C35] text-[#8B93A1] hover:border-[#FF6B6B] hover:text-[#FF6B6B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D]"><Trash2 className="size-4" /></button>
-          </> : <span className="bg-[#161B22] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#8B93A1]">{formatRole(membership.role)}</span>}
+          </> : null}
         </MemberRow>;
       })}
+      <EmptySeat text={canManage ? (seatLimit === undefined ? "Empty seat" : `Empty seat · ${seatCounterLabel(seatLimit, people + invitations.length)}`) : readOnly ? "Read only" : "Only owners and admins can change the team"}>{canManage ? inviteForm : null}</EmptySeat>
     </div>
     {canManage && invitations.length > 0 ? <div className="space-y-2">
       <h4 className={eyebrow}>Waiting to join</h4>
@@ -136,10 +138,32 @@ export function ProjectMembers({ readOnly = false, decor = true }: { readOnly?: 
       </div>
     </div> : null}
     {status ? <p role="status" className="border border-[#262C35] bg-[#0E1115] p-3 font-mono text-[10px] text-[#8B93A1]">{status}</p> : null}
-    <div className="grid border-l border-t border-[#262C35] sm:grid-cols-2">
-      {(["admin", "member", "viewer"] as const).map((role) => <p key={role} className="border-b border-r border-[#262C35] bg-[#0E1115] p-3 font-mono text-[10px] leading-relaxed text-[#8B93A1]"><span className="uppercase text-[#E6E9EE]">{formatRole(role)}</span> · {ROLE_HELP[role]}</p>)}
-    </div>
+    <RoleStrip />
     <div className="flex items-start gap-4 border border-[#262C35] bg-[#0E1115] p-4"><Shield className="mt-0.5 size-5 shrink-0 text-[#8B93A1]" /><p className="font-mono text-[10px] leading-relaxed text-[#8B93A1]">Access is checked on the server for every request. Removing someone ends their access right away.</p></div>
+  </div>;
+}
+
+/** Pixel heading with the people and pending-invite counters. */
+export function TeamHeader({ people, pending }: { people: number; pending: number }) {
+  const counter = (label: string, value: number) => <div><p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#6B7380]">{label}</p><p className="mt-1 font-pixel text-2xl leading-none text-[#E6E9EE]">{value}</p></div>;
+  return <div className="flex flex-wrap items-end justify-between gap-4">
+    <div><h1 className="font-pixel text-4xl leading-none tracking-[-0.04em] text-[#E6E9EE]">Team</h1><p className="mt-2 text-[13px] text-[#8B93A1]">Who can see this workspace&apos;s projects, and what they can change.</p></div>
+    <div className="flex gap-8">{counter("People", people)}{counter("Pending invites", pending)}</div>
+  </div>;
+}
+
+/** The bottom roster row: a plus box, a short line, and the invite or create action. */
+export function EmptySeat({ text, children }: { text: string; children?: React.ReactNode }) {
+  return <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+    <div className="flex items-center gap-3"><span aria-hidden className="flex size-10 shrink-0 items-center justify-center border border-[#262C35] font-mono text-[16px] text-[#8B93A1]">+</span><p className="font-mono text-[11px] text-[#8B93A1]">{text}</p></div>
+    <div className="flex flex-wrap items-center gap-2">{children}</div>
+  </div>;
+}
+
+/** What each role the team page offers can do. */
+export function RoleStrip() {
+  return <div className="grid border-l border-t border-[#262C35] sm:grid-cols-2 lg:grid-cols-4">
+    {(["admin", "member", "annotator", "viewer"] as const).map((role) => <div key={role} className="border-b border-r border-[#262C35] bg-[#0E1115] p-4"><p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#E6E9EE]">{formatRole(role)}</p><p className="mt-2 text-[13px] leading-relaxed text-[#8B93A1]">{ROLE_HELP[role]}</p></div>)}
   </div>;
 }
 
@@ -156,11 +180,14 @@ function PersonalMember({ name, email }: { name: string; email: string }) {
     }
     setMessage("Workspace created.");
   }
-  return <div className="space-y-4"><div className="flex flex-wrap items-end justify-between gap-3"><div><h3 className="font-mono text-[14px] uppercase tracking-widest text-[#E6E9EE]">Personal project</h3><p className="mt-1 text-[11px] text-[#8B93A1]">This project is only visible to you.</p></div><div className="flex gap-2"><input value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} placeholder="Workspace name" aria-label="Workspace name" className={`${field} h-9 !w-52 !py-0 text-[10px]`} /><Button tone="primary" onClick={() => void createOrganization()} disabled={!organizationName.trim()} className="h-9">Create workspace</Button></div></div><div className={card}><MemberRow name={name} email={email} role="Owner" isMe /></div>{message ? <p className="font-mono text-[10px] text-[#8B93A1]">{message}</p> : null}</div>;
+  return <div className="space-y-6"><TeamHeader people={1} pending={0} /><div className={dividedCard}><MemberRow name={name} email={email} role="owner" isMe /><EmptySeat text="Personal project, only visible to you"><input value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} placeholder="Workspace name" aria-label="Workspace name" className={`${field} h-9 !w-52 !py-0 text-[10px]`} /><Button tone="primary" onClick={() => void createOrganization()} disabled={!organizationName.trim()} className="h-9">Create workspace</Button></EmptySeat></div>{message ? <p className="font-mono text-[10px] text-[#8B93A1]">{message}</p> : null}<RoleStrip /></div>;
 }
 
-function formatRole(role: string) { return role === "owner" ? "Owner" : role === "admin" ? "Admin" : role === "member" ? "Developer" : role === "viewer" ? "Viewer" : role; }
+function formatRole(role: string) { return role === "owner" ? "Owner" : role === "admin" ? "Admin" : role === "member" ? "Developer" : role === "annotator" ? "Annotator" : role === "viewer" ? "Viewer" : role; }
 
-function MemberRow({ name, email, isMe, children }: { name: string; email: string; role: string; isMe?: boolean; children?: React.ReactNode }) {
-  return <div className="flex flex-wrap items-center justify-between gap-3 p-4"><div className="flex items-center gap-3"><div className="flex size-8 items-center justify-center border border-[#262C35] bg-[#161B22] font-mono text-xs uppercase text-[#E6E9EE]">{name.slice(0, 1)}</div><div><p className="font-mono text-[13px] text-[#E6E9EE]">{name}{isMe ? <span className="ml-1 text-[#8B93A1]">(me)</span> : null}</p><p className="flex items-center gap-2 font-mono text-[11px] text-[#8B93A1]"><Mail className="size-3" />{email}</p></div></div><div className="flex items-center gap-2">{children}</div></div>;
+export function MemberRow({ name, email, image, role, isMe, children }: { name: string; email: string; image?: string | null; role: string; isMe?: boolean; children?: React.ReactNode }) {
+  return <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+    <div className="flex min-w-0 items-center gap-3"><UserAvatar image={image} name={name} size={32} className="text-xs uppercase" /><div className="min-w-0"><p className="font-mono text-[13px] text-[#E6E9EE]">{name}{isMe ? <span className="ml-1 text-[10px] text-[#8B93A1]">(you)</span> : null}</p><p className="truncate font-mono text-[11px] text-[#8B93A1]">{email}</p></div></div>
+    <div className="flex items-center gap-2">{children ?? <span className="border border-[#F4D44D] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-[#F4D44D]">{formatRole(role)}</span>}</div>
+  </div>;
 }

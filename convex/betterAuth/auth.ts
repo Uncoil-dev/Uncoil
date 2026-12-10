@@ -4,7 +4,8 @@ import { convex } from "@convex-dev/better-auth/plugins";
 import type { GenericCtx } from "@convex-dev/better-auth/utils";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { organization } from "better-auth/plugins";
-import { components } from "../_generated/api";
+import { APIError } from "better-auth/api";
+import { components, internal } from "../_generated/api";
 import type { DataModel } from "../_generated/dataModel";
 import authConfig from "../auth.config";
 import schema from "./schema";
@@ -164,7 +165,15 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       ac,
       roles,
       organizationLimit: 10,
-      membershipLimit: 100,
+      // Plan member limits: checked again on accept so a downgraded workspace cannot fill past its plan.
+      membershipLimit: async (_user, org) => (await ctx.runQuery(internal.billing.memberLimitForOrg, { organizationId: org.id })) ?? 100,
+      organizationHooks: {
+        // An invitation takes a seat while it is open, so members plus open invitations must stay within the plan.
+        beforeCreateInvitation: async ({ organization: org }) => {
+          const message = await ctx.runQuery(internal.billing.inviteRefusalForOrg, { organizationId: org.id });
+          if (message) throw new APIError("FORBIDDEN", { message });
+        },
+      },
       invitationExpiresIn: 60 * 60 * 24 * 7,
       disableOrganizationDeletion: true,
     }),

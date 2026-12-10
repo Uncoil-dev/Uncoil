@@ -13,7 +13,7 @@ import { snapCell, targetCell } from "./grid.ts";
 import { flagKeepOut, placeSun, signKeepOut, skySun } from "./sun.ts";
 import { CARRY_FROM, carrierX, exitProgress, riseOf, standingX } from "./handoff.ts";
 import { compare } from "./compare.ts";
-import { planAction, planPath } from "./price-links.ts";
+import { planAction, planPath, retentionDays, spanBlocks } from "./price-links.ts";
 import { plans } from "../../../lib/pricing-plans.ts";
 import { drawGround } from "./morning.ts";
 import { PALE, INK, YELLOW, Px } from "./pixels.ts";
@@ -26,6 +26,7 @@ import { integrationGuides } from "../../../lib/integration-guides.ts";
 import { HOME_LINKS, KIT_LINKS } from "./links.ts";
 import { STACKS, langsOf } from "./stacks.ts";
 import { FOR_YOU, SCREENS, SPEND } from "./after-data.ts";
+import { GROUPS, START } from "./rounds/stack-data.ts";
 
 test("every inventory item has a square 12-cell sprite drawn only in cream and yellow", () => {
   assert.equal(new Set(KIT.map((k) => k.id)).size, KIT.length);
@@ -498,6 +499,27 @@ test("every link the homepage sections end on leads to a page that exists", () =
   for (const id of Object.keys(KIT_LINKS)) assert.ok(KIT.some((k) => k.id === id), `${id}: not an inventory item`);
 });
 
+test("every works-with name opens a real setup page, once, and the start code uses only README calls", () => {
+  const guide = readFileSync("public/llms.txt", "utf8");
+  const pages = readFileSync("src/lib/seo-pages.ts", "utf8") + readFileSync("src/lib/integration-guides.ts", "utf8");
+  const names = GROUPS.flatMap((g) => g.tools.map((t) => t.name));
+  assert.equal(new Set(names).size, names.length, "a name is listed twice");
+  for (const g of GROUPS) {
+    for (const t of [...g.tools, ...(g.more ? [{ name: "more", href: g.more }] : [])]) {
+      const [, area, slug] = t.href.split("/");
+      if (!slug) assert.ok(existsSync(`src/app/(frontend)/${area}/page.tsx`), `${t.name}: ${t.href} is not a page`);
+      else if (area === "integrations") assert.ok(pages.includes(`slug: "${slug}"`), `${t.name}: ${t.href} is not an integration page`);
+      else if (area === "docs") assert.ok(guide.includes(`https://www.uncoil.dev${t.href})`), `${t.name}: ${t.href} is not a listed docs page`);
+      else assert.fail(`${t.href}: unknown area`);
+    }
+  }
+  const readme = { TypeScript: readFileSync("packages/ts-sdk/README.md", "utf8"), Python: readFileSync("packages/python-sdk/README.md", "utf8") };
+  for (const s of START) {
+    assert.ok(readme[s.lang].includes(s.install), `${s.lang}: install line is not in the README`);
+    for (const line of s.code.split("\n")) assert.ok(readme[s.lang].includes(line), `${s.lang}: ${line} is not in the README`);
+  }
+});
+
 test("every stack's code uses only calls the SDK READMEs document, and links to a real setup page", () => {
   const readme = { ts: readFileSync("packages/ts-sdk/README.md", "utf8"), py: readFileSync("packages/python-sdk/README.md", "utf8") };
   assert.equal(new Set(STACKS.map((s) => s.id)).size, STACKS.length);
@@ -529,4 +551,13 @@ test("the hero's sparks name one failed step in red and its cause in yellow, wit
     assert.match(yellow[0].text, new RegExp(`${c.steps[(c.cause === 6 ? 4 : c.cause) - 1].name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
     for (const t of tags) assert.doesNotMatch(t.text, /\b0[1-6]\b/, `${c.id}: no step numbers in the hero`);
   }
+});
+
+test("the price section draws each plan's allowance: more spans fill more blocks, and the day strip keeps the plan's days", () => {
+  const blocks = plans.map((p) => spanBlocks(p.spanLimit));
+  for (let i = 1; i < blocks.length; i++) assert.ok(blocks[i] > blocks[i - 1], `${plans[i].name} should fill more blocks than ${plans[i - 1].name}`);
+  assert.equal(blocks.at(-1), 12);
+  assert.ok(blocks[0] >= 1);
+  assert.deepEqual(plans.map(retentionDays), [30, 90, 90]);
+  for (const p of plans) assert.ok(retentionDays(p) <= 90, `${p.name} keeps more days than the strip shows`);
 });

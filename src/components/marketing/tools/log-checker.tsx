@@ -12,7 +12,7 @@ const formatLabel = { "json-trace": "JSON trace", "json-lines": "JSON lines", me
 
 export function LogChecker() {
   const [text, setText] = useState("");
-  const [modelId, setModelId] = useState("gpt-4o");
+  const [modelId, setModelId] = useState("gpt-6.2-sol");
   const [fileNote, setFileNote] = useState("");
   const deferred = useDeferredValue(text);
   const analysis = useMemo(() => analyzeLog(deferred), [deferred]);

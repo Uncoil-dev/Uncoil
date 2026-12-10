@@ -29,7 +29,7 @@ describe("CLI command parsing", () => {
   });
 
   it("rejects an unknown command instead of treating it as an option", () => {
-    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "status", "test-trace", "runs", "tail", "check", "open", "report", "import", "guard" or "users".' });
+    expect(parseCommand(["logn"])).toEqual({ error: 'Unknown command "logn". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users", "fix", "verify", "kill" or "resume".' });
   });
 
   it("runs doctor with no arguments or only options", () => {
@@ -89,6 +89,74 @@ describe("uncoil open", () => {
     runOpen(base);
     expect(opened).toEqual(["https://eu.cloud.uncoil.dev/dashboard/p1/runs"]);
     expect(parseCommand(["open", "r1", "--print"])).toEqual({ command: "open", args: ["r1", "--print"] });
+  });
+});
+
+describe("uncoil fix", () => {
+  const key = "uncoil_sk_live_xxxxxxxxxxxx";
+  const reply = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status });
+
+  it("sends the run id and note and reports the saved fingerprint", async () => {
+    const { runFix, formatFix } = await import("../src/fix");
+    const calls: { url: string; init: RequestInit }[] = [];
+    const result = await runFix("run_1", "  raise the timeout to 30s  ", {
+      apiKey: key, host: "https://example.test/",
+      fetch: (async (url: string, init: RequestInit) => { calls.push({ url, init }); return new Response(JSON.stringify({ fingerprint: "abc123def456" }), { status: 201 }); }) as typeof fetch,
+    });
+    expect(calls[0].url).toBe("https://example.test/api/v1/fixes");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ runId: "run_1", note: "raise the timeout to 30s" });
+    expect((calls[0].init.headers as Record<string, string>).Authorization).toBe(`Bearer ${key}`);
+    expect(formatFix(result)).toContain("abc123def456");
+  });
+
+  it("rejects an empty or too long note before calling the host", async () => {
+    const { runFix } = await import("../src/fix");
+    const fetchSpy = (async () => { throw new Error("should not be called"); }) as typeof fetch;
+    await expect(runFix("r", "   ", { apiKey: key, fetch: fetchSpy })).rejects.toThrow("empty");
+    await expect(runFix("r", "x".repeat(501), { apiKey: key, fetch: fetchSpy })).rejects.toThrow("limit is 500");
+    await expect(runFix("r", "note", { env: {}, fetch: fetchSpy })).rejects.toThrow("No API key");
+  });
+
+  it("explains a missing run and a rejected key", async () => {
+    const { runFix } = await import("../src/fix");
+    await expect(runFix("nope", "n", { apiKey: key, fetch: reply(404, { error: "Run not found." }) as typeof fetch })).rejects.toThrow("Run not found.");
+    await expect(runFix("r", "n", { apiKey: key, fetch: reply(401, {}) as typeof fetch })).rejects.toThrow("rejected this API key");
+  });
+
+  it("reads the run id and the quoted note from the command line", () => {
+    expect(parseCommand(["fix", "r1", "bump timeout"])).toEqual({ command: "fix", args: ["r1", "bump timeout"] });
+  });
+});
+
+describe("uncoil verify", () => {
+  const check = { groupId: "abc123", since: "2026-12-09T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, lastFailedRunId: null, lastFailedAt: null };
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+  function answer(body: unknown, status = 200) {
+    const calls: string[] = [];
+    vi.stubEnv("UNCOIL_API_KEY", "uncoil_sk_live_xxxxxxxxxxxx");
+    vi.stubEnv("UNCOIL_HOST", "https://example.test");
+    vi.stubGlobal("fetch", async (url: string) => { calls.push(url); return new Response(JSON.stringify(body), { status }); });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    return calls;
+  }
+
+  it("asks about the run's failure since the given time and exits 0 when it is fixed", async () => {
+    const calls = answer({ check: { ...check, status: "fixed" } });
+    expect(await main(["verify", "run_1", "--since", "v1.4.0"])).toBe(0);
+    expect(calls[0]).toBe("https://example.test/api/v1/fixes/check?runId=run_1&since=v1.4.0");
+    expect(String(vi.mocked(console.log).mock.calls[0][0])).toContain("0 of 140 runs failed this way. Before: 9 of 120 runs.");
+  });
+
+  it("exits 1 while the failure still happens, and 2 on usage or host errors", async () => {
+    answer({ check: { ...check, status: "still_failing", failedAfter: 12, lastFailedRunId: "run_9", lastFailedAt: "2026-12-09T11:00:00.000Z" } });
+    expect(await main(["verify", "--group", "abc123", "--since", "2h"])).toBe(1);
+    expect(String(vi.mocked(console.log).mock.calls[0][0])).toContain("Last failed run: run_9");
+    expect(await main(["verify", "--group", "abc123"])).toBe(2);
+    answer({ error: "No fix is saved for this failure yet." }, 404);
+    expect(await main(["verify", "run_1"])).toBe(2);
+    expect(vi.mocked(console.error).mock.calls.at(-1)?.[0]).toContain("No fix is saved");
   });
 });
 
@@ -158,6 +226,44 @@ describe("guard set-cap", () => {
     expect(url).toMatch(/\/api\/guard\/cap$/);
     expect(init).toMatchObject({ method: "PUT", body: JSON.stringify({ maxCostUsd: 5 }) });
     expect(await runSetCap("5", { env, fetch: fetchMock })).toEqual({ ok: false, message: "A project cost cap is part of Pro and Team." });
+  });
+});
+
+describe("uncoil kill and resume", () => {
+  const env = { UNCOIL_API_KEY: "uncoil_sk_live_xxxxxxxxxxxx" } as NodeJS.ProcessEnv;
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it("reads exactly one of --run, --agent or --project", async () => {
+    const { parseHaltTarget } = await import("../src/guard-halt");
+    expect(parseHaltTarget(["--run", "run_1"])).toEqual({ scope: "run", target: "run_1" });
+    expect(parseHaltTarget(["--agent", "planner", "--reason", "loop"])).toEqual({ scope: "agent", target: "planner", reason: "loop" });
+    expect(parseHaltTarget(["--project"])).toEqual({ scope: "project" });
+    for (const bad of [[], ["--run"], ["--run", "a", "--project"], ["--agent", "--project"]]) expect(typeof parseHaltTarget(bad), bad.join(" ")).toBe("string");
+  });
+
+  it("turns a halt on with POST and clears it with DELETE, from the command line", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    vi.stubGlobal("fetch", (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify(init.method === "POST" ? { halted: true } : { halted: false, cleared: 1 }));
+    }) as typeof fetch);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect(await main(["kill", "--agent", "planner", "--reason", "runaway", "--key", env.UNCOIL_API_KEY!])).toBe(0);
+    expect(await main(["resume", "--agent", "planner", "--key", env.UNCOIL_API_KEY!])).toBe(0);
+    expect(calls.map((c) => [c.init.method, c.url.replace(/^https:\/\/[^/]+/, ""), JSON.parse(String(c.init.body))])).toEqual([
+      ["POST", "/api/guard/halts", { scope: "agent", target: "planner", reason: "runaway" }],
+      ["DELETE", "/api/guard/halts", { scope: "agent", target: "planner" }],
+    ]);
+  });
+
+  it("says when nothing was on, and passes the plan message through", async () => {
+    const { runHalt } = await import("../src/guard-halt");
+    const reply = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
+    expect(await runHalt("resume", { scope: "project" }, { env, fetch: reply(200, { halted: false, cleared: 0 }) }))
+      .toEqual({ ok: true, message: "The kill switch was not on for the whole project. Nothing changed." });
+    expect(await runHalt("kill", { scope: "project" }, { env, fetch: reply(402, { error: "The remote kill switch is part of Pro and Team." }) }))
+      .toEqual({ ok: false, message: "The remote kill switch is part of Pro and Team." });
+    expect(await runHalt("kill", { scope: "project" }, { env: {}, fetch: reply(200, {}) })).toMatchObject({ ok: false, message: expect.stringContaining("No API key") });
   });
 });
 

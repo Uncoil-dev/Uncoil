@@ -24,9 +24,10 @@ process.env.CLICKHOUSE_URL = "https://ch.example.test/";
 process.env.CLICKHOUSE_USER = "reader";
 process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 
-const { sqlString, IS_ERROR, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
+const { sqlString, IS_ERROR, ensureRunLabelsTable, failureImpact, RUN_LABELS_DDL, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, findSubjectRuns, deleteRunAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
   await import("./tinybird.ts");
 
+const { traceStats } = await import("./tinybird.ts");
 import { groupTraceTopics } from "./trace-topics.ts";
 
 type Call = { url: string; init: RequestInit };
@@ -143,11 +144,34 @@ test("getSpansForRun returns one row per re-sent span but keeps distinct stream 
 
 test("deleteProjectAnalytics issues one delete per table and surfaces failures", async () => {
   await deleteProjectAnalytics("p'1");
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   assert.match(String(calls[0].init.body), /^ALTER TABLE spans DELETE WHERE projectId = 'p''1'$/);
   assert.match(String(calls[1].init.body), /^ALTER TABLE evaluation_scores DELETE/);
+  assert.match(String(calls[2].init.body), /^ALTER TABLE run_labels DELETE WHERE projectId = 'p''1'$/);
   reply = () => new Response("", { status: 500 });
   await assert.rejects(deleteProjectAnalytics("p"), /Could not delete spans: 500/);
+});
+
+test("findSubjectRuns lists one end user's or one session's runs with their step counts", async () => {
+  reply = () => Response.json({ data: [{ runId: "r1", sessionId: "s1", steps: "3" }, { runId: "r2", sessionId: "", steps: "2" }, { runId: "r3", sessionId: "s1", steps: "1" }] });
+  const found = await findSubjectRuns("p'1", { kind: "endUser", value: "user'7" });
+  assert.match(String(calls[0].init.body), /WHERE projectId = 'p''1' AND endUserId = 'user''7' GROUP BY runId/);
+  assert.deepEqual(found, { runIds: ["r1", "r2", "r3"], sessionIds: ["s1"], steps: 6 });
+  await findSubjectRuns("p", { kind: "session", value: "s1" });
+  assert.match(String(calls[1].init.body), /WHERE projectId = 'p' AND sessionId = 's1' GROUP BY runId/);
+  await assert.rejects(findSubjectRuns("p", { kind: "endUser", value: "" }), /needs a value/);
+});
+
+test("deleteRunAnalytics removes whole runs' steps and scores and skips an empty list", async () => {
+  await deleteRunAnalytics("p", []);
+  assert.equal(calls.length, 0);
+  await deleteRunAnalytics("p'1", ["r1", "r'2"]);
+  assert.match(String(calls[0].init.body), /^ALTER TABLE evaluation_scores DELETE WHERE projectId = 'p''1' AND traceId IN \('r1','r''2'\)$/);
+  assert.match(String(calls[1].init.body), /^ALTER TABLE run_labels DELETE WHERE projectId = 'p''1' AND runId IN \('r1','r''2'\)$/);
+  assert.match(String(calls[2].init.body), /^ALTER TABLE spans DELETE WHERE projectId = 'p''1' AND runId IN \('r1','r''2'\)$/);
+  assert.match(String(calls[0].url), /max_query_size=8388608/);
+  reply = () => new Response("", { status: 500 });
+  await assert.rejects(deleteRunAnalytics("p", ["r1"]), /Could not delete evaluation_scores: 500/);
 });
 
 test("purgeExpiredAnalytics validates input and builds an IN list", async () => {
@@ -156,10 +180,64 @@ test("purgeExpiredAnalytics validates input and builds an IN list", async () => 
   await assert.rejects(purgeExpiredAnalytics(["a"], 0), /positive integer/);
   await assert.rejects(purgeExpiredAnalytics(["a"], 1.5), /positive integer/);
   await purgeExpiredAnalytics(["a", "b'c"], 30);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   assert.match(String(calls[0].init.body), /projectId IN \('a','b''c'\) AND createdAt < now\(\) - INTERVAL 30 DAY/);
   reply = () => new Response("", { status: 502 });
   await assert.rejects(purgeExpiredAnalytics(["a"], 7), /Could not purge spans: 502/);
+});
+
+test("purgeExpiredAnalytics leaves kept runs' steps and scores in place", async () => {
+  await purgeExpiredAnalytics(["a", "b"], 7, [{ projectId: "b", runId: "run-1" }, { projectId: "b", runId: "run'2" }]);
+  assert.match(String(calls[0].init.body), /ALTER TABLE spans DELETE WHERE projectId IN \('a','b'\) AND createdAt < now\(\) - INTERVAL 7 DAY AND \(projectId, runId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
+  assert.match(String(calls[1].init.body), /ALTER TABLE evaluation_scores DELETE .* AND \(projectId, traceId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
+  assert.match(String(calls[2].init.body), /ALTER TABLE run_labels DELETE .* AND \(projectId, runId\) NOT IN \(\('b','run-1'\),\('b','run''2'\)\)$/);
+  assert.match(String(calls[0].url), /max_query_size=8388608/);
+});
+
+test("failureImpact compares with the period just before and reads latest labels only", async () => {
+  reply = () => Response.json({ data: [{ failureType: "looped", runCount: "4", recoveredRuns: "1", userCount: "2", repliedRuns: "2", frustratedRuns: "1", totalCost: 0.5, wastedCost: 0.2, meanTimeToFail: 1500, previousRunCount: "1" }] });
+  const day = 86_400_000;
+  const result = await failureImpact("p'1", 10 * day, 11 * day);
+  const [types, series] = calls.map((call) => String(call.init.body));
+  assert.match(types, /FROM run_labels FINAL WHERE projectId = 'p''1' AND createdAt >= toDateTime\(777600\) AND createdAt < toDateTime\(950400\)/);
+  assert.match(types, /countIf\(NOT createdAt >= toDateTime\(864000\)\) AS previousRunCount/);
+  // No alias may reuse a column name, or ClickHouse nests one aggregate inside another.
+  for (const column of ["runs", "recovered", "replied", "frustrated", "costUsd", "wastedAfterFailureUsd", "users"]) assert.doesNotMatch(types, new RegExp(`AS ${column}\\b`));
+  assert.match(series, /toStartOfHour\(createdAt\) AS bucket/);
+  assert.deepEqual(result.types[0], { failureType: "looped", runs: 4, recovered: 1, users: 2, replied: 2, frustrated: 1, costUsd: 0.5, wastedAfterFailureUsd: 0.2, avgTimeToFailMs: 1500, previousRuns: 1 });
+  calls.length = 0;
+  await failureImpact("p", 0, 30 * day);
+  assert.match(String(calls[1].init.body), /toStartOfDay\(createdAt\) AS bucket/);
+});
+
+test("the run_labels layout in code matches clickhouse/run_labels.sql, and creating it is idempotent", async () => {
+  const { readFileSync } = await import("node:fs");
+  const file = readFileSync(new URL("../../clickhouse/run_labels.sql", import.meta.url), "utf8");
+  const squash = (text: string) => text.replace(/--.*$/gm, "").replace(/\s+/g, " ").replace(/;\s*$/, "").trim();
+  assert.equal(squash(RUN_LABELS_DDL), squash(file));
+  await ensureRunLabelsTable();
+  assert.match(String(calls[0].init.body), /^CREATE TABLE IF NOT EXISTS run_labels/);
+});
+
+test("deleting run labels before the table exists counts as done, other failures still throw", async () => {
+  reply = (call) => /run_labels/.test(String(call.init.body)) ? new Response("Code: 60. DB::Exception: Table default.run_labels does not exist. (UNKNOWN_TABLE)", { status: 404 }) : new Response("");
+  await deleteProjectAnalytics("p");
+  calls.length = 0;
+  await purgeExpiredAnalytics(["a"], 7);
+  calls.length = 0;
+  reply = () => new Response("Code: 241. MEMORY_LIMIT_EXCEEDED", { status: 500 });
+  await assert.rejects(deleteProjectAnalytics("p"), /Could not delete spans: 500/);
+});
+
+test("insertRunLabels sends one JSON row per line and skips an empty batch", async () => {
+  await insertRunLabels([]);
+  assert.equal(calls.length, 0);
+  const row = { projectId: "p", runId: "r1", failureType: "looped" } as Parameters<typeof insertRunLabels>[0][number];
+  await insertRunLabels([row, { ...row, runId: "r2" }]);
+  assert.match(String(calls[0].url), /INSERT\+INTO\+run_labels\+FORMAT\+JSONEachRow/);
+  assert.deepEqual(String(calls[0].init.body).split("\n").map((line) => JSON.parse(line).runId), ["r1", "r2"]);
+  reply = () => new Response("", { status: 500 });
+  await assert.rejects(insertRunLabels([row]), /Could not save run labels: 500/);
 });
 
 test("a topic filter limits the list to that topic's runs and an unknown topic matches none", async () => {
@@ -243,6 +321,24 @@ test("cost and savings queries escape the project id and clamp the day window", 
   }
 });
 
+test("costBreakdown ranks spend by coding session and by repo tag", async () => {
+  const filters = { fromMs: Date.parse("2026-01-02"), toMs: Date.parse("2026-01-03") } as Parameters<typeof costBreakdown>[1];
+  reply = (call) => {
+    const sql = String(call.init.body);
+    if (!sql.includes("UNION ALL")) return Response.json({ data: [] });
+    return Response.json({ data: [
+      { field: "session", key: "sess-a", calls: 4, traces: 2, costUsd: 3.5, inputTokens: 900, outputTokens: 80, avgLatencyMs: 500 },
+      { field: "repo", key: "repo:shop-api", calls: 4, traces: 2, costUsd: 3.5, inputTokens: 900, outputTokens: 80, avgLatencyMs: 500 },
+    ] });
+  };
+  const result = await costBreakdown("proj_1", filters);
+  assert.deepEqual(result.groups.session.map((row) => [row.key, row.costUsd]), [["sess-a", 3.5]]);
+  assert.deepEqual(result.groups.repo.map((row) => [row.key, row.costUsd]), [["repo:shop-api", 3.5]]);
+  const sql = calls.map((call) => String(call.init.body)).find((body) => body.includes("UNION ALL")) ?? "";
+  assert.ok(sql.includes("sessionId AS key"));
+  assert.ok(sql.includes("arrayFirst(t -> startsWith(t, 'repo:'), tags) AS key"));
+});
+
 test("costBreakdown groups spend by a metadata key and keeps an (unset) bucket", async () => {
   const filters = { fromMs: Date.parse("2026-01-02"), toMs: Date.parse("2026-01-03") } as Parameters<typeof costBreakdown>[1];
   reply = (call) => {
@@ -256,4 +352,32 @@ test("costBreakdown groups spend by a metadata key and keeps an (unset) bucket",
   calls.length = 0;
   assert.equal((await costBreakdown("proj_1", filters, "bad'key")).metadata, null);
   assert.ok(!calls.some((call) => String(call.init.body).includes("(unset)")));
+});
+
+test("the slowest-step column skips wrapper steps and names the step", async () => {
+  const listRow = { runId: "r1", traceName: "agent", startedAt: "2026-12-09 10:00:00", lastSeenAt: "2026-12-09 10:00:05", durationMs: 5000, spanCount: 3, errorCount: 0, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, modelId: "", endUserId: "", sessionId: "", environment: "", release: "", tags: [], inputPreview: "", outputPreview: "" };
+  reply = (call) => {
+    const sql = String(call.init.body);
+    if (sql.includes("AS x_slowestStepMs")) return Response.json({ data: [{ runId: "r1", x_slowestStepMs: "3200", x_slowestStepName: "search_docs" }] });
+    return Response.json({ data: [listRow] });
+  };
+  calls = [];
+  const { rows } = await listTraces("p1", { fromMs: 0, toMs: 60_000 }, { extras: ["slowestStepMs"] });
+  const sql = calls.map((call) => String(call.init.body)).find((body) => body.includes("AS x_slowestStepMs"))!;
+  assert.match(sql, /maxIf\(latencyMs, \(parentSpanId != '' AND .* != 'agent'\)\)/);
+  assert.match(sql, /argMaxIf\(.*, latencyMs, \(parentSpanId != ''/);
+  assert.equal(rows[0]!.slowestStepMs, 3200);
+  assert.equal(rows[0]!.slowestStepName, "search_docs");
+});
+
+test("traceStats never reads a per-run column whose name an outer total reuses, which ClickHouse rejects as a nested aggregate", async () => {
+  await traceStats("p1", {} as never);
+  const sql = String(calls[0].init.body);
+  const split = sql.indexOf("FROM (SELECT");
+  const aliases = (part: string) => new Set([...part.matchAll(/\bAS (\w+)/g)].map((match) => match[1]));
+  const outer = aliases(sql.slice(0, split));
+  // `sum(x) AS x` is fine on its own; it breaks once another outer expression reads `x` and gets the total instead.
+  const head = sql.slice(0, split);
+  const reused = [...aliases(sql.slice(split))].filter((name) => outer.has(name) && (head.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length > 2);
+  assert.deepEqual(reused, []);
 });

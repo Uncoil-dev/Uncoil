@@ -31,6 +31,26 @@ test("warns once, then once more when over, and not again in the same period", a
   expect(alerts).toHaveLength(2);
 });
 
+test("names the user and the run behind the spend, with links to both", async () => {
+  const { t, projectId, owner } = await setup();
+  const id = await owner.mutation(api.budgets.create, { projectId, ...budget, limitUsd: 1 });
+  const startedAt = new Date(Date.now() - 60_000).toISOString();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("sessions", { projectId, sessionId: "s-amy", endUserId: "user 42", tags: [], firstSeenAt: startedAt, lastSeenAt: startedAt, traceCount: 1, spanCount: 2, totalCostUsd: 0, latestStatus: "completed" });
+    await ctx.db.insert("sessions", { projectId, sessionId: "s-bo", endUserId: "bo", tags: [], firstSeenAt: startedAt, lastSeenAt: startedAt, traceCount: 1, spanCount: 2, totalCostUsd: 0, latestStatus: "completed" });
+    const run = (runId: string, sessionId: string, totalCostUsd: number) => ctx.db.insert("agentRuns", { runId, sessionId, status: "completed", spanCount: 2, totalCostUsd, startedAt, projectId });
+    await run("bo-big", "s-bo", 0.4);
+    await run("amy-1", "s-amy", 0.3);
+    await run("amy-2", "s-amy", 0.35);
+  });
+  const notice = await t.mutation(internal.budgets.evaluate, { budgetId: id });
+  expect(notice?.behind).toEqual({
+    user: { id: "user 42", costUsd: 0.65, url: expect.stringMatching(/\/dashboard\/.+\/users\/user%2042$/) },
+    run: { id: "amy-2", costUsd: 0.35, url: expect.stringMatching(/\/dashboard\/.+\/runs\/amy-2$/) },
+  });
+  expect(notice?.message).toContain("Most of it came from user 42 ($0.65); their costliest run was $0.35.");
+});
+
 test("budgets are private to the project and validated", async () => {
   const { projectId, owner, outsider } = await setup();
   await expect(outsider.mutation(api.budgets.create, { projectId, ...budget })).rejects.toThrow();
@@ -43,7 +63,7 @@ test("weekly summary: saves, sends a week only once", async () => {
   const { t, projectId, owner } = await setup();
   await expect(owner.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: [] })).rejects.toThrow();
   await owner.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: ["Me@Example.com"] });
-  const [id] = await t.query(internal.weeklySummary.enabledIds, {});
+  const [id] = await t.query(internal.weeklySummary.dueIds, { day: 0, hour: 8 });
   expect(await t.mutation(internal.weeklySummary.claimWeek, { summaryId: id, weekKey: "2026-10-19" })).toBe(true);
   expect(await t.mutation(internal.weeklySummary.claimWeek, { summaryId: id, weekKey: "2026-10-19" })).toBe(false);
   const view = await owner.query(api.weeklySummary.get, { projectId });

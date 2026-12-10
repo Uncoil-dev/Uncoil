@@ -137,18 +137,32 @@ test("a full batch of 500 reports hasMore, and repeated calls drain the table an
   expect(await count(t, "runSpanCache")).toBe(0);
 });
 
-test("a full batch of newer records still reports hasMore without deleting them", async () => {
+test("old records behind a full page of newer ones are still purged, in all three tables", async () => {
   const { t, projectId } = await setup();
+  // Newer records are inserted first, so they come first in insertion order; the old ones sit behind them.
   await t.run(async (ctx) => {
     for (let i = 0; i < 500; i++) {
-      await ctx.db.insert("runSpanCache", { projectId, runId: `r${i}`, spans: [], updatedAt: CUTOFF + 1, source: "test" });
+      await ctx.db.insert("runSpanCache", { projectId, runId: `n${i}`, spans: [], updatedAt: CUTOFF + 1, source: "test" });
+      await ctx.db.insert("sessions", {
+        projectId, sessionId: `n${i}`, tags: [], firstSeenAt: iso(CUTOFF + 1), lastSeenAt: iso(CUTOFF + 1),
+        traceCount: 1, spanCount: 1, totalCostUsd: 0, latestStatus: "completed",
+      });
+      await ctx.db.insert("agentRuns", {
+        runId: `n${i}`, status: "completed", spanCount: 1, totalCostUsd: 0, projectId,
+        createdAt: iso(CUTOFF + 1), startedAt: iso(CUTOFF + 1),
+      });
     }
   });
+  await addCache(t, projectId, "old", CUTOFF - 1);
+  await addSession(t, projectId, "s-old", iso(CUTOFF - 1));
+  await addRun(t, projectId, "old", { createdAt: iso(CUTOFF - 1), startedAt: iso(CUTOFF - 1) });
 
   const result = await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
 
-  expect(result).toEqual({ deleted: 0, hasMore: true });
+  expect(result).toEqual({ deleted: 3, hasMore: false });
   expect(await count(t, "runSpanCache")).toBe(500);
+  expect(await count(t, "sessions")).toBe(500);
+  expect(await count(t, "agentRuns")).toBe(500);
 });
 
 test("purge rejects callers without a login or the job secret, and unknown projects", async () => {
@@ -170,7 +184,7 @@ test("purge rejects callers without a login or the job secret, and unknown proje
   );
 });
 
-test("the project owner and org members may purge their own project", async () => {
+test("the project owner and org admins may purge, plain org members may not", async () => {
   const { t, projectId } = await setup();
   await addRun(t, projectId, "old", { createdAt: iso(CUTOFF - 1), startedAt: iso(CUTOFF - 1) });
 
@@ -180,10 +194,15 @@ test("the project owner and org members may purge their own project", async () =
   expect(owner.deleted).toBe(1);
 
   await addRun(t, projectId, "old2", { createdAt: iso(CUTOFF - 1), startedAt: iso(CUTOFF - 1) });
-  const member = await t
-    .withIdentity({ subject: "someone", org_id: "org" })
+  await expect(
+    t.withIdentity({ subject: "someone", org_id: "org" }).mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF }),
+  ).rejects.toThrow("Project administrator access required");
+  expect(await count(t, "agentRuns")).toBe(1);
+
+  const admin = await t
+    .withIdentity({ subject: "boss", org_id: "org", org_role: "org:admin" })
     .mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF });
-  expect(member.deleted).toBe(1);
+  expect(admin.deleted).toBe(1);
 });
 
 test("job secret check: exact match only, and nothing is authorized when no secret is configured", () => {
@@ -223,6 +242,47 @@ test("listProjectsForRetention requires the secret and pages through all project
 test("projects without a plan tier are listed as free", async () => {
   const { t } = await setup();
   const page = await t.query(api.retention.listProjectsForRetention, { jobSecret: SECRET });
-  expect(page.projects).toEqual([{ projectId: expect.any(String), planTier: "free", retentionDays: undefined }]);
+  expect(page.projects).toEqual([{ projectId: expect.any(String), planTier: "free", retentionDays: undefined, hasKeptRuns: false }]);
   expect(page.continueCursor).toBeNull();
+});
+
+test("kept runs survive the purge without being read, and a lapsed keep lets its run go", async () => {
+  const { t, projectId } = await setup();
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 500; i++) {
+      await ctx.db.insert("agentRuns", {
+        runId: `kept${i}`, status: "failed", spanCount: 1, totalCostUsd: 0, projectId,
+        createdAt: iso(CUTOFF - 10_000), startedAt: iso(CUTOFF - 10_000), keepUntil: now + 60_000,
+      });
+      await ctx.db.insert("keptRuns", { projectId, runId: `kept${i}`, keepUntil: now + 60_000 });
+    }
+    await ctx.db.insert("agentRuns", {
+      runId: "lapsed", status: "failed", spanCount: 1, totalCostUsd: 0, projectId,
+      createdAt: iso(CUTOFF - 5_000), startedAt: iso(CUTOFF - 5_000), keepUntil: now - 1,
+    });
+    await ctx.db.insert("keptRuns", { projectId, runId: "lapsed", keepUntil: now - 1 });
+  });
+  await addRun(t, projectId, "old", { createdAt: iso(CUTOFF - 1), startedAt: iso(CUTOFF - 1) });
+
+  const result = await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
+
+  expect(result).toEqual({ deleted: 2, hasMore: false });
+  const runs = await t.run((ctx) => ctx.db.query("agentRuns").collect());
+  expect(runs).toHaveLength(500);
+  expect(runs.every((run) => run.runId.startsWith("kept"))).toBe(true);
+  expect(await t.run(async (ctx) => (await ctx.db.query("keptRuns").collect()).length)).toBe(500);
+});
+
+test("the job learns which projects keep runs and gets exactly their kept run ids", async () => {
+  const { t, projectId } = await setup();
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("keptRuns", { projectId, runId: "kept", keepUntil: now + 60_000 });
+    await ctx.db.insert("keptRuns", { projectId, runId: "lapsed", keepUntil: now - 1 });
+  });
+  const page = await t.query(api.retention.listProjectsForRetention, { jobSecret: SECRET });
+  expect(page.projects[0]).toMatchObject({ projectId, hasKeptRuns: true });
+  expect(await t.query(api.retention.listKeptRunIds, { jobSecret: SECRET, projectId })).toEqual({ runIds: ["kept"], continueCursor: null });
+  await expect(t.query(api.retention.listKeptRunIds, { jobSecret: "wrong", projectId })).rejects.toThrow("unauthorized");
 });

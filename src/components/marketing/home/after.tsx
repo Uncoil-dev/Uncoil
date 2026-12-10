@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { FOR_YOU, SCREENS, SPEND, VERSUS } from "./after-data";
+import { FOR_YOU, SCREENS, SPEND } from "./after-data";
 import { Eyebrow } from "./eyebrow";
 import { AFTER_EYEBROW, AFTER_HEADLINE, H2, H3, LABEL, SECTION, WRAP } from "./ui";
 
@@ -83,28 +83,13 @@ function Tick() {
   );
 }
 
-export function ForMe() {
+/** Who the product is for, right under the price strip: a buyer reads the price and the fit together. */
+export function ForYou() {
   return (
-    <section id="fit" className={`scroll-mt-16 bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="mix-fit-title">
+    <section id="fit" className="scroll-mt-16 px-5 pb-14 pt-2 text-[#090909] md:px-10 md:pb-20 md:pt-4" aria-labelledby="mix-fit-title">
       <div className={WRAP}>
-        <Eyebrow n="07" on="cream">Is this for me?</Eyebrow>
-        <h2 id="mix-fit-title" className={`${AFTER_EYEBROW} max-w-[16ch] ${H2}`}>A log file, or the step that broke.</h2>
-        <table className={`${AFTER_HEADLINE} w-full border-y-2 border-[#090909] text-left`}>
-          <thead className={LABEL}>
-            <tr><th scope="col" className="py-3 pr-4 font-normal text-black/55"><span className="sr-only">Question</span></th><th scope="col" className="py-3 pr-4 font-normal text-black/55">A log file</th><th scope="col" className="py-3 font-normal"><span className="bg-[#f4d44d] px-1.5 py-0.5">Uncoil</span></th></tr>
-          </thead>
-          <tbody>
-            {VERSUS.map(([q, log, us]) => (
-              <tr key={q} className="border-t border-black/25 align-baseline">
-                <th scope="row" className={`w-[30%] py-4 pr-4 font-normal ${LABEL}`}>{q}</th>
-                <td className="py-4 pr-4 text-base text-black/60 md:text-lg">{log}</td>
-                <td className="py-4 font-pixel text-[clamp(1.25rem,2.2vw,1.9rem)] leading-none tracking-[-0.05em]">{us}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <div className="mt-10 border-2 border-[#090909] bg-[#090909] p-6 text-[#eceae3] md:p-8">
-          <h3 className={H3}>For you if</h3>
+        <div className="border-2 border-[#090909] bg-[#090909] p-6 text-[#eceae3] md:p-8">
+          <h2 id="mix-fit-title" className={H3}>For you if</h2>
           <ul className="mt-6 grid gap-x-10 gap-y-4 lg:grid-cols-2">
             {FOR_YOU.map((l) => <li key={l} className="flex gap-4 text-base leading-7 md:text-lg"><Tick /><span className="text-[#eceae3]/90">{l}</span></li>)}
           </ul>

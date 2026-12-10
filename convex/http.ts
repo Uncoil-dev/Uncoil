@@ -1,8 +1,10 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
-import { DEFAULT_JUDGE_MODEL, judgeCost, judgeModel, startOfUtcDay, stepMatches } from "./autoScoring";
+import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, judgeCost, judgeModel, startOfUtcDay, stepMatches } from "./autoScoring";
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
+import { scopeAllows } from "./apiKeyAccess";
+import { chatUrl, checkBaseUrl, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
 
@@ -29,8 +31,9 @@ http.route({
   method: "GET",
   handler: httpAction(async (_ctx, request) => {
     const token = new URL(request.url).searchParams.get("t") ?? "";
-    if (!(await verifyUnsubscribeToken(token))) return page("This unsubscribe link is not valid.");
-    return page("Stop the weekly Uncoil summary email?", `<form method="post" action="/email/unsubscribe?t=${encodeURIComponent(token)}"><button type="submit" style="padding:8px 16px">Unsubscribe</button></form>`);
+    const parsed = await verifyUnsubscribeToken(token);
+    if (!parsed) return page("This unsubscribe link is not valid.");
+    return page(parsed?.scope === "setup" ? "Stop setup reminder emails from Uncoil?" : "Stop the weekly Uncoil summary email?", `<form method="post" action="/email/unsubscribe?t=${encodeURIComponent(token)}"><button type="submit" style="padding:8px 16px">Unsubscribe</button></form>`);
   }),
 });
 
@@ -41,6 +44,10 @@ http.route({
   handler: httpAction(async (ctx, request) => {
     const parsed = await verifyUnsubscribeToken(new URL(request.url).searchParams.get("t") ?? "");
     if (!parsed) return page("This unsubscribe link is not valid.");
+    if (parsed.scope === "setup") {
+      await ctx.runMutation(internal.setupNudge.optOut, { ownerId: parsed.id });
+      return page("Done. You will not get setup reminder emails from Uncoil anymore.");
+    }
     await ctx.runMutation(internal.weeklySummary.optOut, { summaryId: parsed.id as Id<"weeklySummaries"> });
     return page("Done. You will not get the weekly summary email anymore. You can turn it back on from Alerts in your dashboard.");
   }),
@@ -56,6 +63,8 @@ type ExecutionBody = {
   expectedOutput?: string;
   modelId?: string;
   metadata?: string;
+  /** The project's own model connection, decrypted on the web server for this request only. Never stored. */
+  judge?: { apiKey: string; baseUrl: string; model: string | null; provider: string };
 };
 
 type FeedbackBody = {
@@ -183,6 +192,8 @@ http.route({
     // Most projects have no online evaluators; skip the job write (and the rest) for them.
     if (!bundle.some((item) => item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [], alerts: [] });
     const jobId = await ctx.runMutation(internal.evaluationEngine.createOnlineJob, { projectId, traceId: body.traceId });
+    const ownAddress = body.judge?.apiKey ? checkBaseUrl(body.judge.baseUrl) : null;
+    const ownJudge = body.judge && ownAddress?.ok ? { apiKey: body.judge.apiKey, url: chatUrl(ownAddress.url), model: body.judge.model, provider: body.judge.provider } : null;
     const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string }> = [];
     const monitorAlerts: Array<{ projectId: string; runId: string; type: string; message: string; triggeredAt: string }> = [];
     for (const item of bundle) {
@@ -195,6 +206,12 @@ http.route({
         if (gradedToday >= config.trigger.dailyLimit) continue;
       }
       const dedupeKey = `${body.traceId}:${body.spanId}:${item.evaluator._id}:${item.version.version}`;
+      if (item.evaluator.type !== "code") {
+        // A step that was sent again (or a retried job) keeps its first grade, so it is never judged or counted twice.
+        if (await ctx.runQuery(internal.evaluators.alreadyGraded, { dedupeKey })) continue;
+        // Free projects get a daily number of AI checks on our model key; code checks and the project's own key are not counted.
+        if (!ownJudge && !(await ctx.runMutation(internal.evaluators.takeAiCheck, { projectId }))) continue;
+      }
       const startedAt = Date.now();
       try {
         let value: number | boolean | string;
@@ -206,12 +223,14 @@ http.route({
           const result = codeEvaluate(config.rule || item.evaluator.criteria, body.output, body.expectedOutput);
           value = result.value; status = result.status; explanation = result.explanation;
         } else {
-          const key = process.env.OPENAI_API_KEY;
-          if (!key) throw new Error("OPENAI_API_KEY is not configured");
+          const key = ownJudge?.apiKey ?? process.env.OPENAI_API_KEY;
+          if (!key) throw new JudgeKeyMissingError();
+          const configured = judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL;
+          const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
           const prompt = config.prompt || templatePrompt(config.template) || item.evaluator.criteria;
-          const judge = await fetchJudge("https://api.openai.com/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ model: judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input), output: redactSensitive(body.output), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }] }) });
+          const judge = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ model, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input), output: redactSensitive(body.output), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }] }) });
           const data = await judge.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } };
-          if (!judge.ok) throw new Error(data.error?.message || "Judge request failed");
+          if (!judge.ok) throw new Error(ownJudge ? ownKeyErrorMessage(judge.status) : data.error?.message || "Judge request failed");
           const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}");
           const score = Number(parsed.score);
           if (!Number.isFinite(score) || score < 0 || score > 1) throw new Error("Judge returned an invalid score");
@@ -219,15 +238,17 @@ http.route({
           dataType = config.scoreType;
           status = Boolean(parsed.passed ?? score >= (config.minScore ?? 0.5)) ? "passed" : "failed";
           explanation = String(parsed.explanation || "");
-          costUsd = judgeCost(judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL, data.usage?.prompt_tokens || 0, data.usage?.completion_tokens || 0);
+          // Grades on the project's own key cost Uncoil nothing; their provider bills them.
+          costUsd = ownJudge ? 0 : judgeCost(model, data.usage?.prompt_tokens || 0, data.usage?.completion_tokens || 0);
         }
         const persisted = await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value, dataType, status, explanation, latencyMs: Date.now() - startedAt, costUsd, dedupeKey });
         const resultId = persisted.resultId;
         monitorAlerts.push(...persisted.alerts);
         outputs.push({ resultId, evaluatorId: item.evaluator._id, scoreName: item.evaluator.name, value, status });
       } catch (error) {
-        await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value: false, dataType: "boolean", status: "error", explanation: "Evaluator execution failed.", latencyMs: Date.now() - startedAt, error: error instanceof Error ? error.message : "Evaluator execution failed", dedupeKey });
-        outputs.push({ evaluatorId: item.evaluator._id, status: "error" });
+        const failureStatus = gradeFailureStatus(error);
+        await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, value: false, dataType: "boolean", status: failureStatus, explanation: failureStatus === "skipped" ? "Skipped: no model key is set." : "Evaluator execution failed.", latencyMs: Date.now() - startedAt, error: error instanceof Error ? error.message : "Evaluator execution failed", dedupeKey });
+        outputs.push({ evaluatorId: item.evaluator._id, status: failureStatus });
       }
     }
     return Response.json({ ok: true, evaluated: outputs.length, results: outputs, alerts: monitorAlerts });
@@ -243,6 +264,7 @@ http.route({
     if (!body.apiKey || !body.projectId || !body.traceId || body.value === undefined) return Response.json({ error: "apiKey, projectId, traceId, and value are required" }, { status: 422 });
     const project = await ctx.runQuery(api.projects.getProjectByApiKey, { apiKeyHash: await hmacApiKey(body.apiKey) });
     if (!project || project._id !== body.projectId) return Response.json({ error: "Invalid API key" }, { status: 401 });
+    if (!scopeAllows(project.apiKeyScope, "send")) return Response.json({ error: "This API key is read-only and cannot send data. Use a full-access key.", code: "key_scope" }, { status: 403 });
     const feedbackId = await ctx.runMutation(api.evaluationEngine.recordApiFeedback, { projectId: project._id, internalSecret: process.env.EVALUATION_INTERNAL_SECRET || "", traceId: body.traceId, spanId: body.spanId, kind: body.kind, value: body.value, scoreName: body.scoreName, reason: body.reason, comment: body.comment, endUserId: body.endUserId, dedupeKey: body.dedupeKey });
     return Response.json({ ok: true, feedbackId });
   }),

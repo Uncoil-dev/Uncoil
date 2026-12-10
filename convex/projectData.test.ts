@@ -26,6 +26,26 @@ test("export leaves secrets out and only admins can export", async () => {
   await expect(owner.query(api.projectData.exportPage, { projectId, table: "projects", cursor: null })).rejects.toThrow("Unknown table");
 });
 
+test("export drops alert and automation webhook addresses and leaves out cost counters", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("alertRules", { projectId, name: "Errors", metric: "failed_runs", threshold: 1, windowMinutes: 5, emailTo: [], slackUrl: "https://hooks.slack.com/services/x", webhookUrl: "https://example.com/hook?token=x", enabled: true, state: "ok", createdBy: "owner", createdAt: 0, updatedAt: 0 });
+    await ctx.db.insert("automations", { projectId, name: "Page me", eventSource: "run.failed", actionType: "webhook", destination: "https://example.com/hook?token=x", lastError: "POST https://example.com/hook?token=x failed", active: true, createdBy: "owner", createdAt: 0, updatedAt: 0 });
+    await ctx.db.insert("automations", { projectId, name: "Dispatch", eventSource: "run.failed", actionType: "github_dispatch", destination: "acme/agents", active: true, createdBy: "owner", createdAt: 0, updatedAt: 0 });
+  });
+  const rules = await owner.query(api.projectData.exportPage, { projectId, table: "alertRules", cursor: null });
+  expect(rules.rows).toHaveLength(1);
+  expect(rules.rows[0]).toMatchObject({ name: "Errors", threshold: 1 });
+  expect(rules.rows[0]).not.toHaveProperty("slackUrl");
+  expect(rules.rows[0]).not.toHaveProperty("webhookUrl");
+  const automations = (await owner.query(api.projectData.exportPage, { projectId, table: "automations", cursor: null })).rows as Record<string, unknown>[];
+  expect(automations.find((a) => a.name === "Page me")).not.toHaveProperty("destination");
+  expect(automations.find((a) => a.name === "Page me")).not.toHaveProperty("lastError");
+  expect(automations.find((a) => a.name === "Dispatch")).toMatchObject({ destination: "acme/agents" });
+  expect(await owner.query(api.projectData.exportTables, {})).not.toContain("costCounters");
+  await expect(owner.query(api.projectData.exportPage, { projectId, table: "costCounters", cursor: null })).rejects.toThrow("Unknown table");
+});
+
 test("delete needs the exact name and word, then clears everything", async () => {
   const { t, owner, outsider, projectId } = await setup();
   await expect(owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "acme", confirmationWord: "DELETE" })).rejects.toThrow();
@@ -74,6 +94,29 @@ test("export and delete touch only the given project's rows", async () => {
   expect(left.map((c) => c.content)).toEqual(["keep"]);
 });
 
+test("delete also clears share links, alert history, budgets, halts, summaries, topics and score configs", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => {
+    const ruleId = await ctx.db.insert("alertRules", { projectId, name: "r", metric: "failed_runs", threshold: 1, windowMinutes: 5, emailTo: [], enabled: true, state: "ok", createdBy: "owner", createdAt: 0, updatedAt: 0 });
+    await ctx.db.insert("sharedTraces", { projectId, runId: "r1", token: "tok", createdBy: "owner", createdAt: 0 });
+    await ctx.db.insert("alertDeliveries", { projectId, ruleId, channel: "slack", kind: "test", ok: true, at: 0 });
+    await ctx.db.insert("alertQuietHours", { projectId, enabled: true, startMinute: 0, endMinute: 60, timezone: "UTC", updatedAt: 0 });
+    await ctx.db.insert("costBudgets", { projectId, name: "b", period: "month", limitUsd: 1, warnAtPercent: 80, emailTo: [], enabled: true, createdBy: "owner", createdAt: 0, updatedAt: 0 });
+    await ctx.db.insert("guardHalts", { projectId, scope: "project", target: "", reason: "x", createdAt: 0 });
+    await ctx.db.insert("weeklySummaries", { projectId, enabled: true, emailTo: [], updatedAt: 0 });
+    await ctx.db.insert("topicMaps", { projectId, filters: {}, facets: [], sampleRate: 1, status: "ready", builtAt: 0 });
+    await ctx.db.insert("topics", { projectId, facet: "f", name: "n", description: "d", count: 1, share: 1, sampleRunIds: [] });
+    await ctx.db.insert("traceSummaries", { projectId, runId: "r1", intent: "i", sentiment: "s", outcome: "o", issues: [] });
+    await ctx.db.insert("scoreConfigs", { projectId, name: "q", dataType: "numeric", createdBy: "owner", createdAt: 0, updatedAt: 0 });
+    await ctx.db.insert("resolvedErrorGroups", { projectId, signature: "sig", resolvedAt: 0, resolvedBy: "owner" });
+  });
+  await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Acme", confirmationWord: "DELETE" });
+  await t.finishAllScheduledFunctions(() => {});
+  for (const table of ["sharedTraces", "alertDeliveries", "alertQuietHours", "costBudgets", "guardHalts", "weeklySummaries", "topicMaps", "topics", "traceSummaries", "scoreConfigs", "resolvedErrorGroups"] as const) {
+    expect(await t.run((ctx) => ctx.db.query(table).collect()), table).toHaveLength(0);
+  }
+});
+
 test("stored model keys are deleted with the project and never exported", async () => {
   const { t, owner, projectId } = await setup();
   await t.run((ctx) => ctx.db.insert("llmConnections", { projectId, label: "Main", provider: "openai", baseUrl: "https://api.example.com/v1", ciphertext: "v1.aaaa.bbbb", keyLast4: "xxxx", isDefault: true, createdBy: "owner", createdAt: 0 }));
@@ -81,4 +124,45 @@ test("stored model keys are deleted with the project and never exported", async 
   await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Acme", confirmationWord: "DELETE" });
   await t.finishAllScheduledFunctions(() => {});
   expect(await t.run((ctx) => ctx.db.query("llmConnections").collect())).toHaveLength(0);
+});
+
+test("erasing runs removes them and everything tied to them, kept runs included, and the audit entry leaves the id out", async () => {
+  const { t, owner, projectId } = await setup();
+  const member = t.withIdentity({ subject: "m", orgId: "org", orgRole: "org:member" });
+  await t.run(async (ctx) => {
+    for (const runId of ["r0", "r1", "other"]) {
+      await ctx.db.insert("agentRuns", { runId, status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: "2026-01-01T00:00:00.000Z", projectId, sessionId: "s1", keepUntil: runId === "r1" ? 9e15 : undefined });
+      await ctx.db.insert("scores", { projectId, traceId: runId, name: "q", value: 1, source: "code", dataType: "numeric", createdBy: "x", createdAt: 0 });
+    }
+    await ctx.db.insert("keptRuns", { projectId, runId: "r1", keepUntil: 9e15 });
+    await ctx.db.insert("sessions", { projectId, sessionId: "s1", endUserId: "u1", tags: [], firstSeenAt: "", lastSeenAt: "", traceCount: 3, spanCount: 3, totalCostUsd: 0, latestStatus: "completed" });
+  });
+  const args = { projectId, runIds: ["r0", "r1"], sessionIds: ["s1"] };
+  await expect(member.mutation(api.projectData.eraseRuns, args)).rejects.toThrow("Admin access required");
+  await expect(member.mutation(api.projectData.recordErasure, { projectId, kind: "endUser", subjectHash: "h", runs: 1, steps: 1 })).rejects.toThrow("Admin access required");
+  expect(await owner.mutation(api.projectData.eraseRuns, args)).toEqual({ deleted: 8, hasMore: false });
+  await owner.mutation(api.projectData.recordErasure, { projectId, kind: "endUser", subjectHash: "abc123", runs: 2, steps: 4 });
+  const left = await t.run(async (ctx) => ({
+    runs: (await ctx.db.query("agentRuns").collect()).map((run) => run.runId),
+    comments: (await ctx.db.query("comments").collect()).map((c) => c.runId),
+    scores: (await ctx.db.query("scores").collect()).length,
+    kept: (await ctx.db.query("keptRuns").collect()).length,
+    sessions: (await ctx.db.query("sessions").collect()).length,
+    audit: await ctx.db.query("auditLogs").collect(),
+  }));
+  expect(left).toMatchObject({ runs: ["other"], comments: ["r2"], scores: 1, kept: 0, sessions: 0 });
+  expect(left.audit).toHaveLength(1);
+  expect(left.audit[0]).toMatchObject({ action: "data.erase", actorId: "owner", metadata: { kind: "endUser", subjectHash: "abc123", runs: "2", steps: "4" } });
+  expect(JSON.stringify(left.audit)).not.toContain("u1");
+});
+
+test("erasing a run with more rows than one call may read stops early and finishes on the next call", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 1200; i++) await ctx.db.insert("comments", { spanId: `x${i}`, projectId, runId: "big", userId: "o", userName: "O", content: "c", createdAt: i });
+  });
+  const args = { projectId, runIds: ["big"], sessionIds: [] };
+  expect(await owner.mutation(api.projectData.eraseRuns, args)).toMatchObject({ hasMore: true });
+  expect(await owner.mutation(api.projectData.eraseRuns, args)).toMatchObject({ hasMore: false });
+  expect(await t.run(async (ctx) => (await ctx.db.query("comments").collect()).filter((c) => c.runId === "big").length)).toBe(0);
 });

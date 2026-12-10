@@ -26,6 +26,11 @@ describe("TracePanel navigation", () => {
     expect(panel({})).toContain('aria-label="Copy trace as JSON"');
   });
 
+  it("offers Find similar runs on real projects but not the demo", () => {
+    expect(panel({})).toContain("Find similar runs");
+    expect(panel({ projectId: "demo" })).not.toContain("Find similar runs");
+  });
+
   it("names the JSON Lines download button", () => {
     expect(panel({})).toContain('aria-label="Download trace as JSON Lines"');
   });
@@ -60,5 +65,30 @@ describe("copyWithFlag", () => {
     expect(await copyWithFlag("x", flag)).toBe(true);
     expect(flag).toHaveBeenCalledWith(true);
     vi.useRealTimers();
+  });
+});
+
+describe("TracePanel recovered label", () => {
+  it("labels a run that completed after errors with the error count, not a try count", async () => {
+    const { getFunctionName } = await import("convex/server");
+    useQuery.mockImplementation(((ref: Parameters<typeof getFunctionName>[0]) =>
+      getFunctionName(ref) === "agentRuns:getByRunIdForViewer" ? { status: "completed", errorCount: 2 } : undefined) as never);
+    try {
+      const html = panel({});
+      expect(html).toContain(">Recovered</span>");
+      expect(html).toContain('title="Recovered after 2 errors"');
+    } finally {
+      useQuery.mockImplementation(() => undefined);
+    }
+  });
+
+  it("shows no label for a run that still failed or never errored", async () => {
+    const { getFunctionName } = await import("convex/server");
+    for (const run of [{ status: "failed", errorCount: 2 }, { status: "completed", errorCount: 0 }, { status: "completed" }]) {
+      useQuery.mockImplementation(((ref: Parameters<typeof getFunctionName>[0]) =>
+        getFunctionName(ref) === "agentRuns:getByRunIdForViewer" ? run : undefined) as never);
+      expect(panel({})).not.toContain("Recovered");
+    }
+    useQuery.mockImplementation(() => undefined);
   });
 });

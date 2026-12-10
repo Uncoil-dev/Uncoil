@@ -26,12 +26,14 @@ process.env.NEXT_PUBLIC_UNCOIL_REGION = "eu";
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 
 const { GET } = await import("./route");
+const { apiKeyProjectCache } = await import("@/lib/ingest-cache");
 
 const call = (authorization?: string) =>
   GET({ headers: { get: () => authorization ?? null } } as never) as Promise<Response>;
 
 describe("GET /api/sdk/whoami", () => {
   beforeEach(() => {
+    apiKeyProjectCache.clear();
     state.limited = false;
     state.project = { _id: "p1", name: "Support bot", planTier: "pro", apiKeyLastUsedAt: 1_700_000_000_000 };
     state.lookups = [];
@@ -70,11 +72,32 @@ describe("GET /api/sdk/whoami", () => {
     expect(state.lookups).toHaveLength(1);
   });
 
+  it("looks a repeated key up once through the shared key cache", async () => {
+    await call("Bearer uncoil_sk_live_eu_abc");
+    await call("Bearer uncoil_sk_live_eu_abc");
+    expect(state.lookups).toHaveLength(1);
+  });
+
   it("returns the project for a valid key without caching", async () => {
     const res = await call("Bearer  uncoil_sk_live_eu_abc ");
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(await res.json()).toEqual({ projectId: "p1", projectName: "Support bot", planTier: "pro", lastUsedAt: 1_700_000_000_000 });
     expect(state.lookups[0]).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("stops honouring a revoked key once the 30 second cache window ends", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_800_000_000_000);
+      expect((await call("Bearer uncoil_sk_live_eu_abc")).status).toBe(200);
+      state.project = null; // key rotated or paused
+      vi.advanceTimersByTime(29_000);
+      expect((await call("Bearer uncoil_sk_live_eu_abc")).status).toBe(200);
+      vi.advanceTimersByTime(1_000);
+      expect((await call("Bearer uncoil_sk_live_eu_abc")).status).toBe(401);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

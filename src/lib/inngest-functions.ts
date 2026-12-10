@@ -2,6 +2,9 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
+import { getProjectLlm } from "@/lib/project-llm";
+
+const noConnectionCache = new Map<string, number>();
 import { inngest } from "@/lib/inngest";
 import { noEvaluatorsCache } from "@/lib/ingest-cache";
 import { recordRunSummary, recordSessionSummary, storeSpanRow, type SpanEvent } from "@/lib/span-pipeline";
@@ -21,6 +24,8 @@ export const processSpan = inngest.createFunction(
     id: "process-span",
     name: "Process ingested span",
     retries: 3,
+    // At most 10 spans per project run at once, so one noisy project cannot use up the shared run slots.
+    concurrency: { limit: 10, key: "event.data.projectDocId" },
     triggers: [{ event: "uncoil/span.received" }],
   },
   async ({ event, step }) => {
@@ -46,6 +51,11 @@ export const processSpan = inngest.createFunction(
       if (noEvaluatorsCache.get(span.projectDocId)) return { skipped: true, reason: "no-evaluators" };
       let alerts: EvaluationAlert[] = [];
       try {
+        // A project's own model connection grades on its own key, so it is not held to the Free daily AI check limit.
+        // Projects without a connection are remembered for a minute, so most spans skip the lookup.
+        const noConnectionUntil = noConnectionCache.get(span.projectDocId) ?? 0;
+        const own = noConnectionUntil > Date.now() ? null : await getProjectLlm(getConvexClient(), span.projectDocId, true);
+        if (!own) noConnectionCache.set(span.projectDocId, Math.max(noConnectionUntil, Date.now() + 60_000));
         const response = await fetch(`${convexUrl.replace(/\/$/, "")}/evaluation/online`, {
           method: "POST",
           // A stalled evaluation call must not hold the span's background run open until the platform kills it.
@@ -60,9 +70,14 @@ export const processSpan = inngest.createFunction(
             output: span.output ?? "",
             modelId: span.modelId ?? "",
             metadata: JSON.stringify(span.metadata ?? {}),
+            judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model, provider: own.provider } : undefined,
           }),
         });
-        if (!response.ok) console.warn("Online evaluation returned", response.status);
+        if (!response.ok) {
+          console.error("Online evaluation failed", { runId: span.runId, spanId: span.spanId, status: response.status });
+          // Server errors are transient: fail the step so Inngest retries it. Client errors will not improve on retry.
+          if (response.status >= 500) throw new Error(`Online evaluation returned ${response.status}`);
+        }
         if (response.ok) {
           const body = await response.json().catch(() => null) as { noEvaluators?: boolean; results?: Array<{ resultId?: string; evaluatorId?: string; scoreName?: string; value?: number | boolean | string; status?: string }>; alerts?: EvaluationAlert[] } | null;
           if (body?.noEvaluators) noEvaluatorsCache.set(span.projectDocId, true);
@@ -71,13 +86,14 @@ export const processSpan = inngest.createFunction(
           for (const result of body?.results ?? []) {
             if (!result.resultId || !result.evaluatorId || !result.scoreName || result.value === undefined) continue;
             const dataType = typeof result.value === "number" ? "numeric" : typeof result.value === "boolean" ? "boolean" : "categorical";
-            await tinybird.ingestEvaluationScore({ scoreId: result.resultId, projectId: span.projectDocId, traceId: span.runId, evaluatorId: result.evaluatorId, scoreName: result.scoreName, dataType, valueNumeric: typeof result.value === "number" ? result.value : 0, valueBoolean: typeof result.value === "boolean" ? result.value : false, valueCategorical: typeof result.value === "string" ? result.value : "", status: result.status ?? "passed", modelId: span.modelId ?? "", environment: span.environment ?? "", createdAt: new Date().toISOString() }).catch((error) => console.warn("Tinybird score ingest failed without blocking ingestion", error));
+            await tinybird.ingestEvaluationScore({ scoreId: result.resultId, projectId: span.projectDocId, traceId: span.runId, evaluatorId: result.evaluatorId, scoreName: result.scoreName, dataType, valueNumeric: typeof result.value === "number" ? result.value : 0, valueBoolean: typeof result.value === "boolean" ? result.value : false, valueCategorical: typeof result.value === "string" ? result.value : "", status: result.status ?? "passed", modelId: span.modelId ?? "", environment: span.environment ?? "", createdAt: new Date().toISOString() }).catch((error) => console.error("Evaluation score was not stored", { runId: span.runId, spanId: span.spanId, evaluatorId: result.evaluatorId, error }));
           }
         }
         return { skipped: false, status: response.status, alerts };
       } catch (error) {
-        console.warn("Online evaluation failed without blocking ingestion", error);
-        return { skipped: false, error: error instanceof Error ? error.message : "Online evaluation failed", alerts };
+        console.error("Online evaluation failed", { runId: span.runId, spanId: span.spanId, error });
+        // Timeouts, network errors and 5xx responses are rethrown so the step retries instead of dropping the evaluation.
+        throw error;
       }
     });
 
@@ -157,7 +173,7 @@ export const processAlert = inngest.createFunction(
       });
     });
 
-    // alerts.createFromServer posts a new alert to the project's Discord, Slack and Teams channels; a repeat for the same run posts nothing.
+    // alerts.createFromServer posts a new alert to the project's Discord, Slack and Teams channels (a failed run after a 90-second retry wait); a repeat for the same run posts nothing.
     return { ok: true, duplicate: !logged.created };
   },
 );

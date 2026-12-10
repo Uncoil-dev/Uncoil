@@ -9,8 +9,8 @@ crons.interval("check alert rules", { minutes: 5 }, internal.alertRules.checkAll
 // Warns once when spending passes the warning level of a budget, and once when it passes the limit.
 crons.interval("check cost budgets", { minutes: 15 }, internal.budgets.checkAll, {});
 
-// Weekly email of runs, failures and spend. Monday 08:00 UTC.
-crons.weekly("weekly summary", { dayOfWeek: "monday", hourUTC: 8, minuteUTC: 0 }, internal.weeklySummary.sendAll, {});
+// Weekly email of runs, failures and spend. Runs every hour and sends to projects whose chosen day and hour (UTC, default Monday 08:00) it is.
+crons.hourly("weekly summary", { minuteUTC: 0 }, internal.weeklySummary.sendAll, {});
 
 // Emails Free project owners once a month when they pass 80% of the monthly spans.
 crons.interval("usage notices", { hours: 6 }, internal.usageNotices.checkAll, {});
@@ -18,7 +18,13 @@ crons.interval("usage notices", { hours: 6 }, internal.usageNotices.checkAll, {}
 // One setup reminder to owners whose project got no trace in its first day. Daily, 10:00 UTC.
 crons.daily("setup nudges", { hourUTC: 10, minuteUTC: 0 }, internal.setupNudge.sendAll, {});
 
+// Opens and closes "your setup broke" notices, and emails the project's alert addresses once per new one.
+crons.interval("check setup health", { hours: 1 }, internal.setupHealth.checkAll, {});
+
 // Removes finished or expired terminal sign-in requests.
 crons.interval("clean device logins", { minutes: 10 }, internal.deviceLogins.cleanup, {});
+
+// Deletes cost counters nobody has written to for 30 days. Daily 03:30 UTC.
+crons.daily("prune cost counters", { hourUTC: 3, minuteUTC: 30 }, internal.costCounters.pruneOld, {});
 
 export default crons;

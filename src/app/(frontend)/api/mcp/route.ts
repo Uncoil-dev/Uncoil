@@ -1,8 +1,13 @@
+import { api } from "convex/_generated/api";
+import { getConvexClient } from "@/lib/convex";
+import { hashApiKey } from "@/lib/api-keys";
+import { fingerprintOfFailure, summarizeFailure } from "@/lib/run-failure";
 import { reportHandledError } from "@/lib/crash-report";
 import { projectForApiKeyRequest } from "@/lib/api-key-auth";
 import { frameUntrusted } from "@/lib/mcp-untrusted";
 import { redactString } from "@/lib/redaction";
 import { toRunSummary } from "@/lib/run-summary";
+import { fixCheckFor } from "@/lib/fix-check";
 import { getRunSummary, getSpansForRun, listTraces } from "@/lib/tinybird";
 
 export const runtime = "nodejs";
@@ -10,6 +15,7 @@ export const runtime = "nodejs";
 const protocolVersion = "2025-03-26";
 const MAX_LIMIT = 20;
 const MAX_TEXT = 300;
+const MAX_PAYLOAD_BYTES = 8192;
 const MAX_BODY_BYTES = 16_384;
 const MAX_OUTPUT_BYTES = 20_480;
 
@@ -28,7 +34,7 @@ const TOOLS = [
   },
   {
     name: "get_run",
-    description: "Get one run: totals, first error and its failing steps.",
+    description: "Get one run: totals, first error, its failing steps and, when the same failure was fixed before, the saved fix note.",
     inputSchema: { type: "object", properties: { runId: { type: "string" } }, required: ["runId"] },
   },
   {
@@ -36,9 +42,27 @@ const TOOLS = [
     description: "Find runs that failed in the last 24 hours.",
     inputSchema: { type: "object", properties: { limit: { type: "number", minimum: 1, maximum: MAX_LIMIT } } },
   },
+  {
+    name: "get_span",
+    description: "Get one step of a run: its input and output (each trimmed to 8 KB), tool name, error, timings and the names of its parent steps.",
+    inputSchema: { type: "object", properties: { runId: { type: "string" }, spanId: { type: "string" } }, required: ["runId", "spanId"] },
+  },
+  {
+    name: "check_fix",
+    description: "Check whether a fix worked: compares how many runs failed the same way before and after the fix. Give a failed runId (the check starts at its newest saved fix note) or an error group id with since. Returns fixed, better, still_failing, too_early or no_baseline.",
+    inputSchema: { type: "object", properties: { runId: { type: "string" }, group: { type: "string" }, since: { type: "string", description: "2h, 7d, a date, or a release name" } } },
+  },
 ];
 
 const clip = (value: unknown, rules: Rules) => redactString(String(value ?? ""), rules?.length ? rules : undefined).replace(/\s+/g, " ").slice(0, MAX_TEXT);
+
+/** Redacts first, then trims to a byte budget so a secret cut in half can never slip through. */
+function payload(value: unknown, rules: Rules) {
+  const full = redactString(String(value ?? ""), rules?.length ? rules : undefined);
+  const bytes = Buffer.from(full, "utf8");
+  if (bytes.length <= MAX_PAYLOAD_BYTES) return { text: full, truncated: false };
+  return { text: bytes.subarray(0, MAX_PAYLOAD_BYTES).toString("utf8").replace(/\uFFFD+$/, ""), truncated: true };
+}
 
 /** Keeps a tool result under the output cap and says so when it cut something. */
 function capOutput(value: string) {
@@ -63,12 +87,37 @@ async function recentRuns(projectId: string, rules: Rules, status: "all" | "erro
   return lines.length ? lines.join("\n") : "No runs found in the last 24 hours.";
 }
 
-async function callTool(projectId: string, rules: Rules, name: string, args: Record<string, unknown>) {
+/** The newest fix note saved for this failure, as one line. A lookup problem never fails the run request. */
+async function knownFixLine(request: Request, fingerprint: string, rules: Rules) {
+  try {
+    const notes = await getConvexClient().query(api.fixes.listByFingerprint, { apiKeyHash: hashApiKey(request.headers.get("authorization")!.slice(7).trim()), fingerprint });
+    const latest = notes?.[0];
+    return latest ? `known fix: this failed before and was fixed by: ${clip(latest.note, rules)}${latest.runId ? ` (run ${clip(latest.runId, rules)})` : ""}` : null;
+  } catch { return null; }
+}
+
+/** When the newest fix note saved for this run's failure was created, or null. */
+async function fixSavedAt(request: Request, projectId: string, runId: string, rules: Rules) {
+  const failure = summarizeFailure(await getSpansForRun(runId, projectId), rules);
+  if (!failure) return null;
+  const notes = await getConvexClient().query(api.fixes.listByFingerprint, { apiKeyHash: hashApiKey(request.headers.get("authorization")!.slice(7).trim()), fingerprint: fingerprintOfFailure(failure) });
+  return notes?.[0]?.createdAt ?? null;
+}
+
+async function callTool(request: Request, projectId: string, rules: Rules, name: string, args: Record<string, unknown>) {
   if (name === "list_runs") {
     const status = args.status === "failed" ? "error" : args.status === "succeeded" ? "healthy" : "all";
     return recentRuns(projectId, rules, status, limitArg(args.limit));
   }
   if (name === "find_failed_runs") return recentRuns(projectId, rules, "error", limitArg(args.limit));
+  if (name === "check_fix") {
+    const runId = typeof args.runId === "string" ? args.runId.trim() : undefined;
+    const group = typeof args.group === "string" ? args.group.trim() : undefined;
+    const since = typeof args.since === "string" ? args.since.trim() : undefined;
+    if ((!runId && !group) || [runId, group, since].some((value) => value && value.length > 200)) return { error: "Send runId (a failed run) or group (an error group id), and optionally since: 2h, 7d, a date, or a release name." };
+    const result = await fixCheckFor(projectId, { runId, group, since }, (id) => fixSavedAt(request, projectId, id, rules));
+    return "error" in result ? { error: result.error } : JSON.stringify(result.check, null, 2);
+  }
   if (name === "get_run") {
     const runId = String(args.runId ?? "");
     if (!runId || runId.length > 200) return null;
@@ -76,10 +125,46 @@ async function callTool(projectId: string, rules: Rules, name: string, args: Rec
     if (!row) return null;
     const lines = [runLine(toRunSummary(row, rules)), `steps: ${Number(row.spanCount)}, errors: ${Number(row.errorCount)}`];
     if (Number(row.errorCount) > 0) {
-      const failed = (await getSpansForRun(runId, projectId)).filter((span) => span.errorMessage || span.errorType).slice(0, 5);
-      for (const span of failed) lines.push(`failed step: ${span.toolName || span.modelId || span.spanType} | ${clip(span.errorType, rules)} | ${clip(span.errorMessage, rules)}`);
+      const spans = await getSpansForRun(runId, projectId);
+      for (const span of spans.filter((span) => span.errorMessage || span.errorType).slice(0, 5)) lines.push(`failed step: ${span.toolName || span.modelId || span.spanType} | ${clip(span.errorType, rules)} | ${clip(span.errorMessage, rules)}`);
+      const failure = summarizeFailure(spans, rules);
+      if (failure) {
+        lines.push(`first failure: step ${failure.stepIndex + 1} ${failure.stepName}${failure.parentChain.length ? ` (inside ${failure.parentChain.join(" > ")})` : ""}`);
+        const fix = await knownFixLine(request, fingerprintOfFailure(failure), rules);
+        if (fix) lines.push(fix);
+      }
     }
     return lines.join("\n");
+  }
+  if (name === "get_span") {
+    const runId = String(args.runId ?? "");
+    const spanId = String(args.spanId ?? "");
+    if (!runId || runId.length > 200 || !spanId || spanId.length > 200) return null;
+    const spans = await getSpansForRun(runId, projectId);
+    const span = spans.find((item) => item.spanId === spanId);
+    if (!span) return null;
+    const byId = new Map(spans.map((item) => [item.spanId, item]));
+    const parents: string[] = [];
+    for (let id = span.parentSpanId, hops = 0; id && byId.has(id) && hops < 50; hops++) {
+      const parent = byId.get(id)!;
+      parents.unshift(clip(parent.toolName || parent.modelId || parent.spanType, rules));
+      id = parent.parentSpanId;
+    }
+    const input = payload(span.input, rules);
+    const output = payload(span.output, rules);
+    return JSON.stringify({
+      spanId: span.spanId,
+      type: span.spanType,
+      toolName: span.toolName || null,
+      modelId: span.modelId || null,
+      latencyMs: Number(span.latencyMs),
+      createdAt: span.createdAt,
+      parents,
+      error: span.errorMessage || span.errorType ? { type: clip(span.errorType, rules), message: clip(span.errorMessage, rules) } : null,
+      input: input.text,
+      output: output.text,
+      truncated: input.truncated || output.truncated,
+    }, null, 2);
   }
   return undefined;
 }
@@ -107,13 +192,16 @@ export async function POST(request: Request) {
     case "tools/list": return rpc(id, { tools: TOOLS });
     case "tools/call": {
       const name = String(message.params?.name ?? "");
-      if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32601, "Unknown tool. Available tools: list_runs, get_run, find_failed_runs");
+      if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32601, "Unknown tool. Available tools: list_runs, get_run, find_failed_runs, get_span, check_fix");
       try {
         const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
         if (args.limit !== undefined && !Number.isFinite(Number(args.limit))) return rpcError(id, -32602, `limit must be a number between 1 and ${MAX_LIMIT}`);
-        if (name === "get_run" && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
-        const output = await callTool(auth.projectId, auth.redactionRules, name, args);
-        return output === null ? text(id, "Run not found.", true) : text(id, frameUntrusted(capOutput(String(output))));
+        if ((name === "get_run" || name === "get_span") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
+        if (name === "get_span" && typeof args.spanId !== "string") return rpcError(id, -32602, "spanId must be a string");
+        for (const key of ["runId", "group", "since"]) if (name === "check_fix" && args[key] !== undefined && typeof args[key] !== "string") return rpcError(id, -32602, `${key} must be a string`);
+        const output = await callTool(request, auth.projectId, auth.redactionRules, name, args);
+        if (output && typeof output === "object") return text(id, output.error, true);
+        return output === null ? text(id, name === "get_span" ? "Step not found." : "Run not found.", true) : text(id, frameUntrusted(capOutput(String(output))));
       } catch (error) {
         await reportHandledError("POST /api/mcp", error);
         return text(id, "Run data is temporarily unavailable. Try again in a moment.", true);

@@ -1,5 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
+import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
 /**
  * Kill switch flags for the SDK's Spend Guard. A halt stops matching runs and stays until it is cleared:
@@ -10,9 +12,9 @@ const scope = v.union(v.literal("run"), v.literal("agent"), v.literal("project")
 const MAX_TARGET = 200;
 const MAX_REASON = 500;
 
-async function projectFor(ctx: QueryCtx, apiKeyHash: string) {
+async function projectFor(ctx: QueryCtx, apiKeyHash: string, action: ApiKeyAction) {
   const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
-  return project && project.apiKeyStatus === "active" ? project : null;
+  return project && keyAllows(project, action, Date.now()) ? project : null;
 }
 
 function targetFor(kind: "run" | "agent" | "project", target: string | undefined) {
@@ -26,7 +28,7 @@ function targetFor(kind: "run" | "agent" | "project", target: string | undefined
 export const check = query({
   args: { apiKeyHash: v.string(), runId: v.optional(v.string()), agent: v.optional(v.string()) },
   handler: async (ctx, { apiKeyHash, runId, agent }) => {
-    const project = await projectFor(ctx, apiKeyHash);
+    const project = await projectFor(ctx, apiKeyHash, "runtime");
     if (!project) return null;
     const maxCostUsd = project.guardMaxCostUsd ?? null;
     const lookups: ["run" | "agent" | "project", string | undefined][] = [["run", runId], ["agent", agent], ["project", ""]];
@@ -49,9 +51,9 @@ export const check = query({
 export const set = mutation({
   args: { apiKeyHash: v.string(), scope, target: v.optional(v.string()), reason: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const project = await projectFor(ctx, args.apiKeyHash);
+    const project = await projectFor(ctx, args.apiKeyHash, "manage");
     if (!project) return null;
-    if ((project.planTier ?? "free") === "free") return { upgradeRequired: true as const };
+    if (projectPlanTier(project, Date.now()) === "free") return { upgradeRequired: true as const };
     const target = targetFor(args.scope, args.target);
     const reason = (args.reason ?? "").trim().slice(0, MAX_REASON) || "Stopped by kill switch.";
     const existing = await ctx.db.query("guardHalts")
@@ -67,7 +69,7 @@ export const set = mutation({
 export const clear = mutation({
   args: { apiKeyHash: v.string(), scope, target: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const project = await projectFor(ctx, args.apiKeyHash);
+    const project = await projectFor(ctx, args.apiKeyHash, "manage");
     if (!project) return null;
     const target = targetFor(args.scope, args.target);
     const halts = await ctx.db.query("guardHalts")
@@ -85,7 +87,7 @@ export const clear = mutation({
 export const setCap = mutation({
   args: { apiKeyHash: v.string(), maxCostUsd: v.union(v.number(), v.null()) },
   handler: async (ctx, { apiKeyHash, maxCostUsd }) => {
-    const project = await projectFor(ctx, apiKeyHash);
+    const project = await projectFor(ctx, apiKeyHash, "manage");
     if (!project) return null;
     if (maxCostUsd === null) {
       await ctx.db.patch(project._id, { guardMaxCostUsd: undefined });

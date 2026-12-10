@@ -156,3 +156,33 @@ test("redactForShare leaves harmless text alone and survives odd input", () => {
   assert.doesNotThrow(() => redactForShare(deep));
   assert.doesNotThrow(() => redactForShare(circular));
 });
+
+test("redactForShare masks secrets written as plain text key-value pairs", () => {
+  const cases: [string, string][] = [
+    ["password: hunter2secret", "password: [REDACTED_SECRET]"],
+    ["db password=hunter2secret ok", "db password=[REDACTED_SECRET] ok"],
+    ["curl -H 'X-Api-Key: xxxxxxxxxxxxxxxx'", "curl -H 'X-Api-Key: [REDACTED_SECRET]'"],
+    ["client_secret = abc/def+123", "client_secret = [REDACTED_SECRET]"],
+  ];
+  for (const [input, expected] of cases) assert.equal(redactForShare(input), expected);
+  assert.equal(redactForShare("token count: 120"), "token count: 120");
+  assert.equal(redactForShare("whsec_abcdefghijklmnop12345"), "[REDACTED_API_KEY]");
+});
+
+// Inputs near 1 MB: a linear pass takes tens of milliseconds, a quadratic one takes minutes, so a
+// one-second budget catches a regression without failing on a busy CI runner.
+test("redactForShare handles long adversarial tokens in linear time", () => {
+  const inputs = [
+    "secret".repeat(170_000),
+    "x-secret".repeat(125_000),
+    `?${"token".repeat(200_000)}`,
+    `${"password-".repeat(110_000)} = `,
+  ];
+  for (const input of inputs) {
+    const start = performance.now();
+    redactForShare(input);
+    assert.ok(performance.now() - start < 1000, `took ${Math.round(performance.now() - start)}ms`);
+  }
+  assert.equal(redactForShare("db_password: hunter2"), "db_password: [REDACTED_SECRET]");
+  assert.equal(redactForShare("https://x.test/?my_token=abc"), "https://x.test/?my_token=[REDACTED_SECRET]");
+});

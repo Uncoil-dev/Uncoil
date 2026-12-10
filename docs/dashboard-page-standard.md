@@ -24,7 +24,7 @@ dashboard page. A new or rebuilt page is done only when it meets each section be
   routes use `denyProjectAccess(request, projectId)` from `src/lib/project-route-access.ts`, which does both. Per-poll
   Convex calls trip Convex's JWKS rate limit (HTTP 429) for every viewer.
 - Every route that returns project data checks the viewer's access (`canAccessProject`), including
-  detail routes looked up by id. Never use an unchecked lookup such as `agentRuns.getByRunId` for viewers.
+  detail routes looked up by id. Never use an unchecked lookup such as `agentRuns.getByRunId` (internal only) for viewers.
 - Show the state in the header: a "Live" control with a pulsing dot that the viewer can pause. Remember
   the choice per browser. Fixed (zoomed) time windows do not poll and say why.
 - Re-render only when data changed, keep scroll and selection, and do not flash a loading state on polls.
@@ -88,6 +88,8 @@ Detail panels for a record made of steps offer `Tree | Timeline | Graph` tabs (`
   work and gaps show waiting. Hover or focus shows name, latency, cost and tokens.
 - Timeline: a fixed name column with type icons, a time axis with gridlines, duration and cost written on
   every bar (beside it when the bar is short), and zoom in/out/fit.
+- Timeline: a Critical path toggle (on by default) underlines the steps that set the run's duration
+  and dims the rest (`criticalSteps` in `src/lib/trace-critical-path.ts`).
 - Graph: use the shared React Flow canvas (`tracing/trace-canvas.tsx`). Flow is the default,
   with All steps and Grouped alternatives. Flow uses the same `src/lib/trace-flow.ts` rules as the
   aggregate map: canonical step types, distinct type/name cards, caller tool branches, counted returns,

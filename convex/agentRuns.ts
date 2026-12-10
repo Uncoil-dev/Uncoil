@@ -1,21 +1,18 @@
 import { v } from "convex/values";
-import { internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { paginationOptsValidator } from "convex/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
+import { requireServer } from "./serverAuth";
+import { keyAllows } from "./apiKeyAccess";
 import { MAX_RUNS_SCANNED } from "./budgets";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
 import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
-const runStatusValidator = v.union(
-  v.literal("running"),
-  v.literal("completed"),
-  v.literal("failed"),
-  v.literal("cancelled"),
-);
 const MAX_COUNTABLE_RUNS = 1000;
 /** How many recent span ids a run remembers to recognise a span that is delivered again. */
 export const RECENT_SPAN_ID_LIMIT = 100;
@@ -30,10 +27,39 @@ function canAccessProject(
   return typeof project.clerkUserId === "string" && project.clerkUserId === identity.subject;
 }
 
-/** Tells any "a run fails" automation. Scheduled, so ingestion never waits on someone else's server. */
-async function announceFailure(ctx: MutationCtx, projectId: Id<"projects">, runId: string, environment?: string) {
-  await ctx.scheduler.runAfter(0, internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "A run failed", message: `Run ${runId} ended in an error${environment ? ` in ${environment}` : ""}.`, data: { runId, environment } });
+/**
+ * How long a failed run waits before "a run fails" automations hear about it. A retry in the same run
+ * often succeeds within seconds, so the run is checked again after this delay and only announced if it
+ * is still failed.
+ */
+export const FAILURE_ANNOUNCE_DELAY_MS = 90_000;
+
+/**
+ * Schedules the failure check, so ingestion never waits on someone else's server. Returns the check's
+ * number, which the caller stores on the run as `failureCheck`.
+ *
+ * Re-fail rule: every time a run turns failed it gets a new check, so a run that recovered and later
+ * fails again is announced again, once. Only the newest check may announce, so a fail, recover, fail
+ * inside the grace period sends one announcement for the final failure, not one per failure.
+ */
+async function scheduleFailureCheck(ctx: MutationCtx, runDocId: Id<"agentRuns">, previousCheck: number | undefined) {
+  const check = (previousCheck ?? 0) + 1;
+  await ctx.scheduler.runAfter(FAILURE_ANNOUNCE_DELAY_MS, internal.agentRuns.announceFailureIfStillFailed, { runDocId, check });
+  return check;
 }
+
+/** Tells any "a run fails" automation, unless a retry has completed the run or a newer check replaced this one. */
+export const announceFailureIfStillFailed = internalMutation({
+  args: { runDocId: v.id("agentRuns"), check: v.optional(v.number()) },
+  handler: async (ctx, { runDocId, check }) => {
+    const run = await ctx.db.get(runDocId);
+    if (!run || run.status !== "failed") return false;
+    if (check !== undefined && run.failureCheck !== check) return false;
+    const { projectId, runId, environment } = run;
+    await ctx.scheduler.runAfter(0, internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "A run failed", message: `Run ${runId} ended in an error${environment ? ` in ${environment}` : ""}.`, data: { runId, environment } });
+    return true;
+  },
+});
 
 async function upsertRunSummary(
   ctx: MutationCtx,
@@ -49,6 +75,7 @@ async function upsertRunSummary(
     release?: string;
     spanId?: string;
     testTrace?: boolean;
+    guardStop?: string;
     latencyMs?: number;
   },
 ) {
@@ -94,9 +121,10 @@ async function upsertRunSummary(
       release: args.release,
       recentSpanIds,
       testTrace: args.testTrace || undefined,
+      guardStop: args.guardStop,
       errorCount: isFailed ? 1 : undefined,
     });
-    if (status === "failed") await announceFailure(ctx, args.projectId, args.runId, args.environment);
+    if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
     return { id, created: true };
   }
 
@@ -116,8 +144,11 @@ async function upsertRunSummary(
 
   // Spans can be stored out of order, so the run's time range only ever widens.
   const isLater = args.createdAt >= (existing.lastSpanAt ?? "");
-  // Announce a failure once per run: only the first error that leaves the run failed.
-  if (nextStatus === "failed" && existing.status !== "failed" && priorErrors === 0) await announceFailure(ctx, args.projectId, args.runId, args.environment ?? existing.environment);
+  // Each time the run turns failed it gets a new failure check; the check stays quiet if a retry recovers the run first.
+  const failureCheck =
+    nextStatus === "failed" && existing.status !== "failed"
+      ? await scheduleFailureCheck(ctx, existing._id, existing.failureCheck)
+      : existing.failureCheck;
   await ctx.db.patch(existing._id, {
     status: nextStatus,
     spanCount: existing.spanCount + 1,
@@ -126,12 +157,14 @@ async function upsertRunSummary(
     lastSpanAt: isLater ? args.createdAt : existing.lastSpanAt,
     finishedAt: isLaterTerminal ? finishedAt : existing.finishedAt,
     errorCount,
+    failureCheck,
     primaryModel: existing.primaryModel ?? args.modelId ?? undefined,
     sessionId: existing.sessionId || sessionId,
     environment: existing.environment ?? args.environment,
     release: existing.release ?? args.release,
     updatedAt: isLater ? args.createdAt : existing.updatedAt,
     recentSpanIds,
+    guardStop: existing.guardStop ?? args.guardStop,
   });
 
   return { id: existing._id, created: false };
@@ -139,6 +172,7 @@ async function upsertRunSummary(
 
 export const upsertRunFromSpan = mutation({
   args: {
+    serverSecret: v.string(),
     runId: v.string(),
     projectId: v.id("projects"),
     costUsd: v.number(),
@@ -150,62 +184,12 @@ export const upsertRunFromSpan = mutation({
     release: v.optional(v.string()),
     spanId: v.optional(v.string()),
     testTrace: v.optional(v.boolean()),
+    guardStop: v.optional(v.string()),
     latencyMs: v.optional(v.number()),
   },
-  handler: async (ctx, args) => {
+  handler: async (ctx, { serverSecret, ...args }) => {
+    requireServer(serverSecret);
     return await upsertRunSummary(ctx, args);
-  },
-});
-
-export const upsertRun = mutation({
-  args: {
-    runId: v.string(),
-    projectId: v.id("projects"),
-    costUsd: v.number(),
-    startedAt: v.string(),
-    lastSpanAt: v.string(),
-    status: runStatusValidator,
-    finishedAt: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    return await upsertRunSummary(ctx, {
-      runId: args.runId,
-      projectId: args.projectId,
-      costUsd: args.costUsd,
-      spanType:
-        args.status === "failed"
-          ? "error"
-          : args.status === "completed"
-            ? "run_end"
-            : "custom",
-      createdAt: args.lastSpanAt,
-    });
-  },
-});
-
-export const upsert = mutation({
-  args: {
-    runId: v.string(),
-    projectId: v.id("projects"),
-    costUsd: v.number(),
-    startedAt: v.string(),
-    lastSpanAt: v.optional(v.string()),
-    status: v.optional(v.string()),
-    finishedAt: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    return await upsertRunSummary(ctx, {
-      runId: args.runId,
-      projectId: args.projectId,
-      costUsd: args.costUsd,
-      spanType:
-        args.status === "failed"
-          ? "error"
-          : args.status === "completed"
-            ? "run_end"
-            : "custom",
-      createdAt: args.lastSpanAt ?? args.startedAt,
-    });
   },
 });
 
@@ -311,7 +295,7 @@ export const getRunsPageByProject = query({
     }
 
     // Runs past the plan's history window stay hidden even before the daily purge removes them.
-    const days = effectiveRetentionDays(project.planTier, project.retentionDays);
+    const days = effectiveRetentionDays(projectPlanTier(project, Date.now()), project.retentionDays);
     const now = Date.now();
     const withinWindow = <T extends { page: { createdAt?: string; startedAt: string }[] }>(result: T): T => ({
       ...result,
@@ -547,7 +531,8 @@ export const listByProject = query({
   },
 });
 
-export const getByRunId = query({
+/** Unchecked lookup for the beta smoke script (run through the Convex CLI). Dashboards use `getByRunIdForViewer`. */
+export const getByRunId = internalQuery({
   args: { runId: v.string(), projectId: v.id("projects") },
   handler: async (ctx, { runId, projectId }) => {
     return await ctx.db
@@ -598,8 +583,8 @@ export const endUserCostsByApiKey = query({
   args: { apiKeyHash: v.string(), from: v.string(), to: v.string() },
   handler: async (ctx, { apiKeyHash, from, to }) => {
     const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
-    if (!project || project.apiKeyStatus !== "active") return null;
-    const days = effectiveRetentionDays(project.planTier, project.retentionDays);
+    if (!project || !keyAllows(project, "read", Date.now())) return null;
+    const days = effectiveRetentionDays(projectPlanTier(project, Date.now()), project.retentionDays);
     const fromMs = Date.parse(from);
     const keptFromMs = days === null ? fromMs : Math.max(fromMs, Date.now() - days * 24 * 60 * 60_000);
     if (keptFromMs >= Date.parse(to)) return { users: [], truncated: false };

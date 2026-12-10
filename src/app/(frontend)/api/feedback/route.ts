@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { keyAccessError, lookupProjectByKeyHash } from "@/lib/api-key-auth";
 import { getConvexClient } from "@/lib/convex";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 
@@ -40,8 +41,10 @@ export async function POST(request: NextRequest) {
     if (wrongRegion) return wrongRegion;
     try {
       const convex = getConvexClient();
-      const project = await convex.query(api.projects.getProjectByApiKey, { apiKeyHash: hashApiKey(apiKey) });
+      const project = await lookupProjectByKeyHash(hashApiKey(apiKey));
       if (!project || project._id !== body.projectId) return Response.json({ error: "Invalid API key" }, { status: 401 });
+      const denied = keyAccessError(project, "send");
+      if (denied) return denied;
       const id = await convex.mutation(api.evaluationEngine.recordApiFeedback, {
         projectId: project._id,
         internalSecret: process.env.EVALUATION_INTERNAL_SECRET || "",

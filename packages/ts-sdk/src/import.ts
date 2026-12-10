@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { UNCOIL_REGION_HOSTS, type SpanData, type UncoilRegion } from "./index";
 
-export type ImportFormat = "gateway-json" | "usage-csv" | "otlp-json";
+export type ImportFormat = "gateway-json" | "portkey-json" | "langfuse-json" | "langsmith-json" | "usage-csv" | "otlp-json";
 
 export interface ImportOptions {
   /** Export layout; defaults to a gateway log export. */
@@ -52,7 +52,7 @@ function parseCsv(text: string): string[][] {
   return rows;
 }
 
-/** Reads a gateway log export: a JSON array, an object with a `data` or `rows` array, JSON lines, or CSV with a header row. */
+/** Reads a log export: a JSON array, an object with a `data`, `rows`, `requests` or `runs` array, JSON lines, or CSV with a header row. */
 export function parseGatewayExport(text: string): Row[] {
   const trimmed = text.replace(/^﻿/, "").trim();
   if (!trimmed) return [];
@@ -60,7 +60,7 @@ export function parseGatewayExport(text: string): Row[] {
     try {
       const parsed = JSON.parse(trimmed) as unknown;
       if (Array.isArray(parsed)) return parsed as Row[];
-      const inner = (parsed as Row).data ?? (parsed as Row).rows ?? (parsed as Row).requests;
+      const inner = (parsed as Row).data ?? (parsed as Row).rows ?? (parsed as Row).requests ?? (parsed as Row).runs;
       return Array.isArray(inner) ? (inner as Row[]) : [parsed as Row];
     } catch {
       return trimmed.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line) as Row);
@@ -89,11 +89,12 @@ const objectOf = (value: unknown): Row => {
   return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Row) : {};
 };
 
-const SESSION_KEYS = ["Session-Id", "session_id"];
+/** Property names that hold a session id. Helicone stores its Helicone-Session-Id header under its own name. */
+const SESSION_KEYS = ["Helicone-Session-Id", "Session-Id", "session_id"];
 
-/** Turns one exported row into an Uncoil span, or null when it has no request id. Custom properties become metadata; the session and user properties become sessionId and endUserId. */
+/** Turns one exported row into an Uncoil span, or null when it has no request id. Helicone's CSV export has no request id column, so its response id stands in. Custom properties become metadata; the session and user properties become sessionId and endUserId. */
 export function mapGatewayRow(row: Row): SpanData | null {
-  const id = text(pick(row, "request_id", "id"));
+  const id = text(pick(row, "request_id", "id", "response_id"));
   if (!id) return null;
   const properties = objectOf(pick(row, "properties", "custom_properties", "request_properties"));
   const sessionId = text(pick(row, "session_id") ?? SESSION_KEYS.map((key) => properties[key]).find((v) => v !== undefined && v !== ""));
@@ -123,6 +124,106 @@ export function mapGatewayRow(row: Row): SpanData | null {
     errorMessage: failed ? `Request failed with status ${status}` : undefined,
     tags: ["gateway-import"],
     metadata: { ...metadata, source: "gateway-import" },
+  };
+}
+
+/** Turns one row of a Portkey log export into an Uncoil span, or null when it has no id. Portkey records cost in cents and has its own field names; logs that share a trace id become one run, and the `_user` metadata key becomes the end user. */
+export function mapPortkeyRow(row: Row): SpanData | null {
+  const id = text(pick(row, "id"));
+  const { _user, ...properties } = objectOf(row.metadata);
+  const provider = pick(row, "ai_org", "ai_provider");
+  // Portkey costs are cents in cost_currency; only USD can be stored as costUsd.
+  const currency = text(pick(row, "cost_currency"));
+  const cents = currency && currency.toUpperCase() !== "USD" ? undefined : num(row.cost);
+  const span = mapGatewayRow({
+    id, created_at: row.created_at, request: row.request, response: row.response, model: row.ai_model,
+    input_tokens: pick(row, "req_units", "request_tokens"), output_tokens: pick(row, "res_units", "response_tokens"),
+    latency_ms: row.response_time, status_code: row.response_status_code, user_id: _user,
+    cost_usd: cents === undefined ? undefined : cents / 100,
+    properties: provider === undefined ? properties : { ...properties, provider },
+  });
+  if (!span) return null;
+  const trace = text(pick(row, "trace_id"));
+  return { ...span, spanId: `import_portkey_${id}`, runId: `import_portkey_${trace ?? id}`, traceName: "Imported Portkey request", tags: ["portkey-import"], metadata: { ...span.metadata, source: "portkey-import" } };
+}
+
+/** Reads a timestamp as UTC; trace exports often write UTC times without a zone. */
+const utc = (value: unknown): string | undefined => {
+  const s = text(value)?.trim().replace(/^(\d{4}-\d\d-\d\d) /, "$1T");
+  if (!s) return undefined;
+  const ms = Date.parse(s.includes("T") && !/(Z|[+-]\d\d:?\d\d)$/i.test(s) ? `${s}Z` : s);
+  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+};
+const elapsed = (start?: string, end?: string): number | undefined => (start && end ? Math.max(0, Date.parse(end) - Date.parse(start)) : undefined);
+const STEP_TYPES: Record<string, string> = { generation: "llm_call", llm: "llm_call", tool: "tool_call", retriever: "retrieval", retrieval: "retrieval" };
+
+/** Turns one observation of a Langfuse export (camelCase from the UI or API, snake_case from blob storage) into an Uncoil span, or null when it has no id. Observations keep their trace and parent, so each trace imports as one run with the same step tree. */
+export function mapLangfuseRow(row: Row): SpanData | null {
+  const id = text(pick(row, "id"));
+  if (!id) return null;
+  const parent = text(pick(row, "parentObservationId", "parent_observation_id"));
+  const usage = objectOf(pick(row, "usageDetails", "usage_details", "usage"));
+  const start = utc(pick(row, "startTime", "start_time", "timestamp"));
+  const type = STEP_TYPES[text(pick(row, "type"))?.toLowerCase() ?? ""] ?? "agent";
+  const name = text(pick(row, "name"));
+  const failed = text(pick(row, "level"))?.toUpperCase() === "ERROR";
+  return {
+    spanId: `import_langfuse_${id}`,
+    runId: `import_langfuse_${text(pick(row, "traceId", "trace_id")) ?? id}`,
+    parentSpanId: parent ? `import_langfuse_${parent}` : undefined,
+    spanType: type,
+    traceName: text(pick(row, "traceName", "trace_name")) ?? (parent ? undefined : name),
+    toolName: type === "tool_call" ? name : undefined,
+    modelId: text(pick(row, "model", "providedModelName", "provided_model_name")),
+    input: body(row.input),
+    output: body(row.output),
+    inputTokens: num(pick(usage, "input") ?? row.promptTokens),
+    outputTokens: num(pick(usage, "output") ?? row.completionTokens),
+    costUsd: num(pick(row, "calculatedTotalCost", "totalCost", "total_cost") ?? objectOf(pick(row, "costDetails", "cost_details")).total),
+    latencyMs: elapsed(start, utc(pick(row, "endTime", "end_time"))),
+    endUserId: text(pick(row, "userId", "user_id")),
+    sessionId: text(pick(row, "sessionId", "session_id")),
+    createdAt: start,
+    errorType: failed ? "imported_error" : undefined,
+    errorMessage: failed ? text(pick(row, "statusMessage", "status_message")) ?? "Step failed" : undefined,
+    tags: ["langfuse-import"],
+    metadata: { ...objectOf(row.metadata), ...(name ? { step: name } : {}), source: "langfuse-import" },
+  };
+}
+
+/** Turns one run of a LangSmith export (the runs API or SDK list_runs written as JSON) into an Uncoil span, or null when it has no id. Runs keep their trace and parent run; the model, thread and user come from the run metadata. LangSmith's own session_id is the tracing project, so it is not used as the session. */
+export function mapLangSmithRow(row: Row): SpanData | null {
+  const id = text(pick(row, "id"));
+  if (!id) return null;
+  const extra = objectOf(row.extra);
+  const meta = objectOf(extra.metadata);
+  const params = objectOf(extra.invocation_params);
+  const parent = text(pick(row, "parent_run_id"));
+  const start = utc(row.start_time);
+  const type = STEP_TYPES[text(pick(row, "run_type"))?.toLowerCase() ?? ""] ?? "agent";
+  const name = text(pick(row, "name"));
+  const error = text(pick(row, "error"));
+  return {
+    spanId: `import_langsmith_${id}`,
+    runId: `import_langsmith_${text(pick(row, "trace_id")) ?? id}`,
+    parentSpanId: parent ? `import_langsmith_${parent}` : undefined,
+    spanType: type,
+    traceName: parent ? undefined : name,
+    toolName: type === "tool_call" ? name : undefined,
+    modelId: text(pick(meta, "ls_model_name") ?? pick(params, "model", "model_name")),
+    input: body(row.inputs),
+    output: body(row.outputs),
+    inputTokens: num(row.prompt_tokens),
+    outputTokens: num(row.completion_tokens),
+    costUsd: num(row.total_cost),
+    latencyMs: elapsed(start, utc(row.end_time)),
+    endUserId: text(pick(meta, "user_id")),
+    sessionId: text(pick(meta, "thread_id", "session_id", "conversation_id")),
+    createdAt: start,
+    errorType: error ? "imported_error" : undefined,
+    errorMessage: error,
+    tags: ["langsmith-import"],
+    metadata: { ...Object.fromEntries(Object.entries(meta).filter(([key]) => !key.startsWith("ls_"))), ...(name ? { step: name } : {}), source: "langsmith-import" },
   };
 }
 
@@ -225,7 +326,9 @@ export async function runImport(file: string, options: ImportOptions = {}): Prom
   let rows: Row[];
   try { rows = parseGatewayExport(readFileSync(file, "utf8")); }
   catch (error) { throw new Error(`Could not read ${file}: ${(error as Error).message}`); }
-  const spans = options.format === "usage-csv" ? rows.map(mapUsageRow) : rows.map((row) => mapGatewayRow(row));
+  const mappers: Partial<Record<ImportFormat, (row: Row) => SpanData | null>> = { "portkey-json": mapPortkeyRow, "langfuse-json": mapLangfuseRow, "langsmith-json": mapLangSmithRow };
+  const mapper = mappers[options.format ?? "gateway-json"] ?? mapGatewayRow;
+  const spans = options.format === "usage-csv" ? rows.map(mapUsageRow) : rows.map((row) => mapper(row));
   const valid = spans.filter((span): span is SpanData => span !== null);
   const summary: ImportSummary = { rows: rows.length, sent: 0, failed: 0, skipped: spans.length - valid.length, dryRun: Boolean(options.dryRun) };
   if (options.dryRun) return summary;

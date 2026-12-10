@@ -29,6 +29,11 @@ test("quick answers cover failures, slowness, cost", () => {
   assert.equal(quickAnswer("tell me a joke", spans), null);
 });
 
+test("the failure answer does not double the error message's own full stop", () => {
+  const answer = quickAnswer("What went wrong?", [{ spanId: "d", spanType: "tool", toolName: "lookup_order", errorType: "ValidationError", errorMessage: "order_id 'ORD-1' was not found." }])?.answer ?? "";
+  assert.match(answer, /was not found\. Start there/);
+});
+
 test("hides more kinds of private data", () => {
   const text = redactSecrets(`jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123 password="hunter2" card 4242 4242 4242 4242 call +49 170 1234567 ${"AK" + "IA"}ABCDEFGHIJKLMNOP`);
   assert.doesNotMatch(text, /eyJhbGci|hunter2|4242|1234567|AKIA/);
@@ -66,4 +71,12 @@ test("steps are labelled s1..sN in start-time order", () => {
   ];
   assert.deepEqual(labelSteps(unordered).map(({ label, span }) => `${label}=${span.spanId}`), ["s1=early", "s2=mid", "s3=late"]);
   assert.equal(unordered[0].spanId, "late");
+});
+
+test("the prompt asks for rule breaks, unsupported claims, quoted evidence and where the fix belongs", async () => {
+  const { SYSTEM_PROMPT } = await import("./ask-ai.ts");
+  assert.match(SYSTEM_PROMPT, /broke/);
+  assert.match(SYSTEM_PROMPT, /no tool result or earlier step supports/);
+  assert.match(SYSTEM_PROMPT, /exact quote/);
+  assert.match(SYSTEM_PROMPT, /where the fix belongs/);
 });

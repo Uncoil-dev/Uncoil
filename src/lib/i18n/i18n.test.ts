@@ -123,7 +123,7 @@ test("pricing feature rows mark a plan as missing a feature only where the backe
   ];
   const gated = await Promise.all(modules.map(async (files) => {
     const sources = await Promise.all(files.map((file) => readFile(new URL(`../../../convex/${file}`, import.meta.url), "utf8").catch(() => "")));
-    return sources.some((source) => /planTier \?\? "free"\) === "free"/.test(source));
+    return sources.some((source) => /(planTier \?\? "free"\)|projectPlanTier\(project, [\w.()]+\)) === "free"/.test(source));
   }));
   for (const dict of [en, de, no]) {
     const rows = dict.pricing.compareGroups[2].rows;

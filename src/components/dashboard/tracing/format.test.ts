@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   argKeyDrift,
+  parseTypedRange,
   errorRateHint,
   runRecovered,
   chatMessages,
@@ -525,4 +526,17 @@ test("traceTotals sums errors and cost and takes the median latency of the liste
   assert.ok(Math.abs(totals.costUsd - 0.16) < 1e-9);
   assert.equal(totals.p50Ms, 400);
   assert.equal(traceTotals([]).p50Ms, null);
+});
+
+test("parseTypedRange reads a number and unit, caps at the maximum, and rejects anything else", () => {
+  const day = 86_400_000;
+  assert.equal(parseTypedRange("45m", 90 * day), 45 * 60_000);
+  assert.equal(parseTypedRange(" 2H ", 90 * day), 2 * 3_600_000);
+  assert.equal(parseTypedRange("3d", 90 * day), 3 * day);
+  assert.equal(parseTypedRange("2w", 90 * day), 14 * day);
+  assert.equal(parseTypedRange("100d", 30 * day), 30 * day);
+  assert.equal(parseTypedRange("999999999d", 90 * day), 90 * day);
+  for (const bad of ["", "h", "0m", "1.5h", "-2h", "2 hours", "2y", "abc"]) {
+    assert.equal(parseTypedRange(bad, 90 * day), null, bad);
+  }
 });

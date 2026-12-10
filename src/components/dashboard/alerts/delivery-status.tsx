@@ -48,7 +48,7 @@ export function SendTest({ ruleId, name }: { ruleId: Id<"alertRules">; name: str
 }
 
 /** Used in the new-rule form: tries a pasted link before anything is saved. */
-export function TestLink({ projectId, kind, url }: { projectId: string; kind: "slack" | "webhook"; url: string }) {
+export function TestLink({ projectId, kind, url, secret }: { projectId: string; kind: "slack" | "webhook"; url: string; secret?: string }) {
   const test = useAction(api.alertRules.testLink);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Result | null>(null);
@@ -56,7 +56,7 @@ export function TestLink({ projectId, kind, url }: { projectId: string; kind: "s
     setBusy(true);
     setOutcome(null);
     try {
-      const result = await test({ projectId: projectId as Id<"projects">, ...(kind === "slack" ? { slackUrl: url.trim() } : { webhookUrl: url.trim() }) });
+      const result = await test({ projectId: projectId as Id<"projects">, ...(kind === "slack" ? { slackUrl: url.trim() } : { webhookUrl: url.trim(), webhookSecret: secret?.trim() || undefined }) });
       setOutcome((kind === "slack" ? result.slack : result.webhook) ?? { ok: false, error: "Nothing was sent." });
     } catch (caught) { setOutcome({ ok: false, error: cleanError(caught, "The test could not be sent.") }); }
     setBusy(false);

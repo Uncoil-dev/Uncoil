@@ -82,6 +82,18 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // Health report page: a ruler over the upload panel, a plug where the file goes in, a hatched strip under it.
+  upload: [
+    { kind: "ruler", top: "5%", left: "70%", w: 240, strong: true },
+    { kind: "plug", top: "40%", left: "-5%", w: 220 },
+    { kind: "hatch", top: "calc(100% - 44px)", left: "56%", w: 420, strong: true },
+  ],
+  // Health report questions: a cut corner behind the price card, crop marks and a fan.
+  beforeBuy: [
+    { kind: "notch", top: "8%", left: "88%", w: 200, flip: true },
+    { kind: "crop", top: "calc(100% - 120px)", left: "3%", w: 150, strong: true },
+    { kind: "fan", top: "-6%", left: "-3%", w: 280 },
+  ],
   // The error page's ways on: a stepped bracket, a notch and a ruler, like a detour sketched in.
   detour: [
     { kind: "bracket", top: "14%", left: "calc(100% - 76px)", w: 56, strong: true },

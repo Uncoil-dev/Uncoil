@@ -8,6 +8,15 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
 
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/** The chosen UTC slot in the viewer's own time zone, e.g. "Your time: Tuesday 18:00". */
+function localTime(day: number, hour: number) {
+  const date = new Date(Date.UTC(2024, 0, 1 + day, hour));
+  const text = new Intl.DateTimeFormat("en-US", { weekday: "long", hour: "2-digit", minute: "2-digit", hour12: false }).format(date);
+  return `Your time: ${text}`;
+}
+
 export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
   const id = projectId as Id<"projects">;
   const data = useQuery(api.weeklySummary.get, { projectId: id });
@@ -18,6 +27,7 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
   const [slackUrl, setSlackUrl] = useState("");
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [when, setWhen] = useState<{ day: number; hour: number } | null>(null);
 
 
   async function run(action: () => Promise<unknown>, done: string) {
@@ -30,14 +40,16 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
 
   const emailText = emails ?? (data?.emailTo.length ? data.emailTo.join(", ") : session?.user?.email ?? "");
   const list = emailText.split(/[,\s]+/).filter(Boolean);
-  const persist = (enabled: boolean, clearSlack?: boolean) => save({ projectId: id, enabled, emailTo: list, slackUrl: slackUrl.trim() || undefined, clearSlack });
+  const persist = (enabled: boolean, clearSlack?: boolean) => save({ projectId: id, enabled, emailTo: list, slackUrl: slackUrl.trim() || undefined, clearSlack, sendDay: day, sendHour: hour });
+  const day = when?.day ?? data?.sendDay ?? 0;
+  const hour = when?.hour ?? data?.sendHour ?? 8;
   const input = "h-9 w-full border border-[#262C35] bg-[#111418] px-2.5 font-mono text-[12px] outline-none focus:border-[#4A5260]";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
       <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2">
         <PageTitle>Weekly summary</PageTitle>
-        <span className="text-[12px] text-[#8B93A1]">One short email every Monday with runs, failures and spend.</span>
+        <span className="text-[12px] text-[#8B93A1]">One short email every week with runs, failures and spend.</span>
         {data ? <span className={`ml-auto border px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-[0.1em] ${data.enabled ? "border-[#5BE3A0] text-[#5BE3A0]" : "border-[#6B7380] text-[#6B7380]"}`}>{data.enabled ? "ON" : "OFF"}</span> : null}
       </header>
       {data === undefined ? (
@@ -56,6 +68,19 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
             </label>
             {data.hasSlack ? <button type="button" disabled={busy} onClick={() => void run(() => persist(data.enabled, true), "Slack link removed.")} className="mt-1.5 text-[11px] text-[#8B93A1] underline hover:text-[#E6E9EE]">Remove saved Slack link</button> : null}
             {!data.emailConfigured && list.length > 0 ? <p className="mt-3 border border-[#F4D44D]/40 bg-[#17150a] p-2 text-[12px] text-[#F4D44D]">Email sending isn’t switched on for this Uncoil yet, so emails won’t go out until it is. Slack works either way.</p> : null}
+            <div className="mt-3 flex flex-wrap items-end gap-2 text-[12px] text-[#8B93A1]">
+              <label>Day
+                <select aria-label="Day of the week" value={day} onChange={(event) => setWhen({ day: Number(event.target.value), hour })} className={`${input} mt-1 w-36`}>
+                  {DAYS.map((name, index) => <option key={name} value={index}>{name}</option>)}
+                </select>
+              </label>
+              <label>Time (UTC)
+                <select aria-label="Hour (UTC)" value={hour} onChange={(event) => setWhen({ day, hour: Number(event.target.value) })} className={`${input} mt-1 w-28`}>
+                  {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>)}
+                </select>
+              </label>
+              <span className="pb-2 text-[11px] text-[#6B7380]">{localTime(day, hour)}</span>
+            </div>
             <div className="mt-4 flex flex-wrap items-center gap-2">
               {data.enabled ? (
                 <>
@@ -68,7 +93,7 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
               <button type="button" disabled={busy} onClick={() => void run(async () => { await persist(data.enabled); await sendTest({ projectId: id }); }, "Test sent. It can take a minute to arrive.")} className="h-8 border border-[#262C35] px-3 text-[#E6E9EE] hover:border-[#4A5260] disabled:opacity-50">Send me a test now</button>
             </div>
             {message ? <p role={message.kind === "error" ? "alert" : "status"} className={`mt-3 text-[12px] ${message.kind === "error" ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}`}>{message.text}</p> : null}
-            <p className="mt-4 text-[11px] text-[#6B7380]">Sent Mondays at 08:00 UTC. Covers the last 7 days against the 7 before.{data.lastSentWeek ? ` Last sent for the week of ${data.lastSentWeek}.` : ""}</p>
+            <p className="mt-4 text-[11px] text-[#6B7380]">Sent {DAYS[day]}s at {String(hour).padStart(2, "0")}:00 UTC. Covers the last 7 days against the 7 before.{data.lastSentWeek ? ` Last sent for the week of ${data.lastSentWeek}.` : ""}</p>
           </section>
           <section className="border border-[#1F242C] bg-[#0E1115] p-4" aria-label="What it looks like">
             <div className="mb-2 text-[10px] tracking-[0.12em] text-[#6B7380]">PREVIEW · THE LAST 7 DAYS RIGHT NOW</div>

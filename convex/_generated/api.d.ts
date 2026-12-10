@@ -10,6 +10,7 @@
 
 import type * as admin from "../admin.js";
 import type * as agentRuns from "../agentRuns.js";
+import type * as aiChecks from "../aiChecks.js";
 import type * as alertMessages from "../alertMessages.js";
 import type * as alertMetrics from "../alertMetrics.js";
 import type * as alertRules from "../alertRules.js";
@@ -17,6 +18,7 @@ import type * as alerts from "../alerts.js";
 import type * as autoScoring from "../autoScoring.js";
 import type * as analyticsCache from "../analyticsCache.js";
 import type * as annotations from "../annotations.js";
+import type * as apiKeyAccess from "../apiKeyAccess.js";
 import type * as auditLogs from "../auditLogs.js";
 import type * as auth from "../auth.js";
 import type * as automationRuntime from "../automationRuntime.js";
@@ -68,6 +70,7 @@ import type * as scoreConfigRules from "../scoreConfigRules.js";
 import type * as scoreConfigs from "../scoreConfigs.js";
 import type * as settingsAccess from "../settingsAccess.js";
 import type * as serverAuth from "../serverAuth.js";
+import type * as setupHealth from "../setupHealth.js";
 import type * as setupNudge from "../setupNudge.js";
 import type * as spendMetrics from "../spendMetrics.js";
 import type * as usageNotices from "../usageNotices.js";
@@ -83,6 +86,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
   agentRuns: typeof agentRuns;
+  aiChecks: typeof aiChecks;
   alertMessages: typeof alertMessages;
   alertMetrics: typeof alertMetrics;
   alertRules: typeof alertRules;
@@ -90,6 +94,7 @@ declare const fullApi: ApiFromModules<{
   autoScoring: typeof autoScoring;
   analyticsCache: typeof analyticsCache;
   annotations: typeof annotations;
+  apiKeyAccess: typeof apiKeyAccess;
   auditLogs: typeof auditLogs;
   auth: typeof auth;
   automationRuntime: typeof automationRuntime;
@@ -141,6 +146,7 @@ declare const fullApi: ApiFromModules<{
   scoreConfigs: typeof scoreConfigs;
   serverAuth: typeof serverAuth;
   settingsAccess: typeof settingsAccess;
+  setupHealth: typeof setupHealth;
   setupNudge: typeof setupNudge;
   spendMetrics: typeof spendMetrics;
   usageNotices: typeof usageNotices;

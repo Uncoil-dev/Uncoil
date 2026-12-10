@@ -1,28 +1,53 @@
 /** Model prices a project defines for itself, and the maths that turns tokens into dollars. Pure, so ingest and the settings page share it. */
 
-export type ModelPrice = { pattern: string; inputPerM: number; outputPerM: number; note?: string };
+/** Prices in US dollars per million tokens. Cache prices are optional: without one, cached input tokens cost the normal input price. */
+export type ModelPrice = { pattern: string; inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number; note?: string };
+
+/** Input tokens a provider served from (read) or wrote to (write) its prompt cache. Both are part of the step's input tokens. */
+export type CacheTokens = { read: number; write: number };
 
 export const MAX_MODEL_PRICES = 50;
 export const MAX_PRICE_PER_M = 10_000;
 
 /** Well-known list prices offered as one-click starting points. They are never applied unless the project saves them. */
 export const SUGGESTED_PRICES: ModelPrice[] = [
-  { pattern: "gpt-4o-mini", inputPerM: 0.15, outputPerM: 0.6 },
-  { pattern: "gpt-4o", inputPerM: 2.5, outputPerM: 10 },
-  { pattern: "gpt-4.1-nano", inputPerM: 0.1, outputPerM: 0.4 },
-  { pattern: "gpt-4.1-mini", inputPerM: 0.4, outputPerM: 1.6 },
-  { pattern: "gpt-4.1", inputPerM: 2, outputPerM: 8 },
+  { pattern: "gpt-6.2-astra", inputPerM: 8, outputPerM: 40 },
+  { pattern: "gpt-6.2-sol", inputPerM: 2, outputPerM: 10 },
+  { pattern: "gpt-6.1-terra", inputPerM: 1, outputPerM: 5 },
+  { pattern: "gpt-6.1-sol", inputPerM: 2, outputPerM: 10 },
+  { pattern: "gpt-6-astra", inputPerM: 10, outputPerM: 50 },
+  { pattern: "gpt-6-sol", inputPerM: 2, outputPerM: 10 },
+  { pattern: "gpt-6-luna", inputPerM: 0.1, outputPerM: 0.5 },
+  { pattern: "gpt-5.6-sol", inputPerM: 5, outputPerM: 30 },
+  { pattern: "gpt-5.6-terra", inputPerM: 2, outputPerM: 12 },
+  { pattern: "gpt-5.6-luna", inputPerM: 0.2, outputPerM: 1.2 },
+  { pattern: "gpt-5.5", inputPerM: 5, outputPerM: 30 },
+  { pattern: "gpt-5.4-mini", inputPerM: 0.75, outputPerM: 4.5 },
+  { pattern: "gpt-5.4-nano", inputPerM: 0.2, outputPerM: 1.25 },
+  { pattern: "gpt-5.4", inputPerM: 2.5, outputPerM: 15 },
   { pattern: "gpt-5-nano", inputPerM: 0.05, outputPerM: 0.4 },
   { pattern: "gpt-5-mini", inputPerM: 0.25, outputPerM: 2 },
   { pattern: "gpt-5", inputPerM: 1.25, outputPerM: 10 },
-  { pattern: "claude-haiku-5-5", inputPerM: 0.1, outputPerM: 0.5 },
-  { pattern: "claude-sonnet-5-5", inputPerM: 2, outputPerM: 10 },
+  { pattern: "gpt-4.1-nano", inputPerM: 0.1, outputPerM: 0.4 },
+  { pattern: "gpt-4.1-mini", inputPerM: 0.4, outputPerM: 1.6 },
+  { pattern: "gpt-4.1", inputPerM: 2, outputPerM: 8 },
+  { pattern: "gpt-4o-mini", inputPerM: 0.15, outputPerM: 0.6 },
+  { pattern: "gpt-4o", inputPerM: 2.5, outputPerM: 10 },
+  { pattern: "claude-fable-5-2", inputPerM: 8, outputPerM: 40 },
+  { pattern: "claude-fable-5", inputPerM: 10, outputPerM: 50 },
   { pattern: "claude-opus-5-5", inputPerM: 4, outputPerM: 20 },
-  { pattern: "claude-haiku-4-5", inputPerM: 1, outputPerM: 5 },
-  { pattern: "claude-sonnet-4-6", inputPerM: 3, outputPerM: 15 },
+  { pattern: "claude-opus-5", inputPerM: 5, outputPerM: 25 },
+  { pattern: "claude-sonnet-5", inputPerM: 2, outputPerM: 10 },
+  { pattern: "claude-haiku-5-5", inputPerM: 0.1, outputPerM: 0.5, note: "Prompts over 100K tokens cost $0.50 in, $2.50 out" },
+  { pattern: "claude-opus-4-8", inputPerM: 5, outputPerM: 25 },
   { pattern: "claude-opus-4-7", inputPerM: 5, outputPerM: 25 },
-  { pattern: "claude-3-5-haiku", inputPerM: 0.8, outputPerM: 4 },
-  { pattern: "claude-3-5-sonnet", inputPerM: 3, outputPerM: 15 },
+  { pattern: "claude-sonnet-4-6", inputPerM: 3, outputPerM: 15 },
+  { pattern: "claude-haiku-4-5", inputPerM: 1, outputPerM: 5 },
+  { pattern: "gemini-4-carbon", inputPerM: 4, outputPerM: 20 },
+  { pattern: "gemini-4-argon", inputPerM: 4, outputPerM: 20 },
+  { pattern: "gemini-3.8-flash", inputPerM: 0.75, outputPerM: 3.75, note: "Launch price until 31 December 2026" },
+  { pattern: "gemini-3.5-flash-lite", inputPerM: 0.3, outputPerM: 2.5 },
+  { pattern: "gemini-2.5-flash-lite", inputPerM: 0.1, outputPerM: 0.4 },
 ];
 
 /** Reads a price typed into a text field. A blank field is NaN (so the list check flags it) instead of Number("")'s silent 0, which would save the model as free. */
@@ -71,7 +96,7 @@ export function findPrice(modelId: string | undefined, prices: ModelPrice[] | un
 }
 
 /** The model id, lower-cased, plus the same id with gateway path segments and Bedrock region/vendor prefixes dropped. */
-function idCandidates(modelId: string | undefined): string[] {
+export function idCandidates(modelId: string | undefined): string[] {
   const id = modelId?.trim().toLowerCase();
   if (!id) return [];
   const candidates = [id];
@@ -87,7 +112,7 @@ function idCandidates(modelId: string | undefined): string[] {
 }
 
 /** What may follow a list-price model name: full release dates, Bedrock versions, "-latest" and "-preview" tags. A short tag such as "-2411" often names another model generation, so it never matches. */
-const VERSION_TAIL = /^(?:[-@](?:\d{4}-\d{2}-\d{2}|\d{8}|v\d+(?::\d+)?|latest|preview(?:-\d{2}-\d{2})?))+$/;
+export const VERSION_TAIL = /^(?:[-@](?:\d{4}-\d{2}-\d{2}|\d{8}|v\d+(?::\d+)?|latest|preview(?:-\d{2}-\d{2})?))+$/;
 
 /**
  * Finds a public list price for a model. Stricter than findPrice: the id must be the listed name, optionally followed by a
@@ -106,10 +131,46 @@ export function findListPrice(modelId: string | undefined, prices: ModelPrice[])
   return best;
 }
 
-export function costFromTokens(price: ModelPrice, inputTokens: number, outputTokens: number) {
-  const input = Number.isFinite(inputTokens) && inputTokens > 0 ? inputTokens : 0;
-  const output = Number.isFinite(outputTokens) && outputTokens > 0 ? outputTokens : 0;
-  return (input * price.inputPerM + output * price.outputPerM) / 1_000_000;
+const count = (value: unknown) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+/**
+ * Cached input tokens are priced at the cache rates and the rest at the input rate. Most sources count cached tokens inside
+ * inputTokens; when the cache counts are larger than inputTokens, the source counted them apart, so they are added on top.
+ */
+export function costFromTokens(price: ModelPrice, inputTokens: number, outputTokens: number, cache?: CacheTokens) {
+  const output = count(outputTokens);
+  const read = count(cache?.read);
+  const write = count(cache?.write);
+  const reported = count(inputTokens);
+  const input = read + write > reported ? reported + read + write : reported;
+  return ((input - read - write) * price.inputPerM + read * (price.cacheReadPerM ?? price.inputPerM) + write * (price.cacheWritePerM ?? price.inputPerM) + output * price.outputPerM) / 1_000_000;
+}
+
+const pick = (source: unknown, ...path: string[]): unknown =>
+  path.reduce<unknown>((value, key) => (value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined), source);
+
+/**
+ * Reads cache token counts from step metadata: the OpenTelemetry fields ingest saves (cacheReadTokens, cacheWriteTokens), or
+ * the provider usage object the SDKs keep under metadata.usage (Anthropic, OpenAI chat and responses, Gemini, and the
+ * input_token_details shape the LangChain and AI SDK integrations use).
+ */
+export function cacheTokensFrom(metadata: unknown): CacheTokens {
+  const usage = pick(metadata, "usage");
+  const first = (...values: unknown[]) => count(values.find((value) => count(value) > 0));
+  return {
+    read: first(
+      pick(metadata, "cacheReadTokens"), pick(usage, "cache_read_input_tokens"), pick(usage, "prompt_tokens_details", "cached_tokens"),
+      pick(usage, "input_tokens_details", "cached_tokens"), pick(usage, "input_token_details", "cache_read"),
+      pick(usage, "cached_content_token_count"), pick(usage, "cachedContentTokenCount"),
+    ),
+    write: first(
+      pick(metadata, "cacheWriteTokens"), pick(usage, "cache_creation_input_tokens"), pick(usage, "input_token_details", "cache_creation"),
+      pick(usage, "input_token_details", "cache_write"),
+    ),
+  };
 }
 
 /**
@@ -125,7 +186,8 @@ export function resolveCostUsd(reported: number | undefined, modelId: string | u
 }
 
 /** Where a stored cost came from: sent by the caller, the project's own prices, public list prices, or nothing known. */
-export type CostSource = "reported" | "project" | "list" | "none";
+export type CostSource = "reported" | "project" | "list" | "none" | "unpriced";
+// "unpriced" is a step with token counts and no known price for its model; its 0 is unknown, not free.
 
 /**
  * Like resolveCostUsd, and also says where the cost came from. Order: a positive reported cost, a zero the caller marked
@@ -139,19 +201,21 @@ export function resolveCost(
   projectPrices: ModelPrice[] | undefined,
   listPrices: ModelPrice[],
   reportedKnown = false,
+  cache?: CacheTokens,
 ): { costUsd: number; source: CostSource } {
   if (typeof reported === "number" && Number.isFinite(reported) && reported > 0) return { costUsd: reported, source: "reported" };
   if (reportedKnown && reported === 0) return { costUsd: 0, source: "reported" };
   if (!(inputTokens > 0 || outputTokens > 0)) return { costUsd: 0, source: "none" };
   const own = findPrice(modelId, projectPrices);
-  if (own) return { costUsd: costFromTokens(own, inputTokens, outputTokens), source: "project" };
+  if (own) return { costUsd: costFromTokens(own, inputTokens, outputTokens, cache), source: "project" };
   const list = findListPrice(modelId, listPrices);
-  if (list) return { costUsd: costFromTokens(list, inputTokens, outputTokens), source: "list" };
-  return { costUsd: 0, source: "none" };
+  if (list) return { costUsd: costFromTokens(list, inputTokens, outputTokens, cache), source: "list" };
+  return { costUsd: 0, source: "unpriced" };
 }
 
-/** Metadata to store with a priced step: only ingest may mark a cost as list-priced, so a mark the sender put there is dropped. */
+/** Metadata to store with a priced step: only ingest may mark a cost as list-priced or unknown, so a mark the sender put there is dropped. */
 export function withCostSource<T extends Record<string, unknown>>(metadata: T, source: CostSource): Record<string, unknown> {
   const kept = Object.fromEntries(Object.entries(metadata).filter(([key]) => key !== "costSource"));
-  return source === "list" ? { ...kept, costSource: "list" } : kept;
+  if (source === "list") return { ...kept, costSource: "list" };
+  return source === "unpriced" ? { ...kept, costSource: "none" } : kept;
 }

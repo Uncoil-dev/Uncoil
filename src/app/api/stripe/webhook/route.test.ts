@@ -7,13 +7,19 @@ vi.mock("convex/browser", () => ({ ConvexHttpClient: class { mutation = mutation
 
 const SECRET = "whsec_test_xxxxxxxxxxxx";
 
-function signedRequest() {
-  const payload = JSON.stringify({
-    id: "evt_test_1",
-    object: "event",
-    type: "customer.subscription.updated",
-    data: { object: { id: "sub_1", customer: "cus_1", status: "active", cancel_at_period_end: false, metadata: { projectId: "p1" }, items: { data: [] } } },
-  });
+const subscriptionEvent = {
+  id: "evt_test_1",
+  object: "event",
+  type: "customer.subscription.updated",
+  data: { object: { id: "sub_1", customer: "cus_1", status: "active", cancel_at_period_end: false, metadata: { projectId: "p1" }, items: { data: [] } } },
+};
+
+function topupEvent(type: string, paymentStatus: string) {
+  return { id: "evt_topup", object: "event", type, data: { object: { id: "cs_topup", customer: "cus_1", mode: "payment", payment_intent: "pi_topup", payment_status: paymentStatus, client_reference_id: "p1", metadata: { projectId: "p1", kind: "ai_checks", pack: "10k", checks: "10000" } } } };
+}
+
+function signedRequest(event: object = subscriptionEvent) {
+  const payload = JSON.stringify(event);
   const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret: SECRET });
   return new Request("http://localhost/api/stripe/webhook", { method: "POST", body: payload, headers: { "stripe-signature": signature } });
 }
@@ -41,5 +47,41 @@ describe("stripe webhook", () => {
     mutation.mockRejectedValue(new Error("Convex unavailable"));
     const { POST } = await import("./route");
     await expect(POST(signedRequest())).rejects.toThrow("Convex unavailable");
+  });
+
+  test("a paid AI check top-up adds its pack once paid, and never touches the subscription", async () => {
+    mutation.mockResolvedValue({ added: true });
+    const { POST } = await import("./route");
+    await POST(signedRequest(topupEvent("checkout.session.completed", "unpaid")));
+    expect(mutation).not.toHaveBeenCalled();
+    await POST(signedRequest(topupEvent("checkout.session.async_payment_succeeded", "paid")));
+    expect(mutation).toHaveBeenCalledTimes(1);
+    expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", projectId: "p1", pack: "10k", checks: 10_000, stripeCheckoutSessionId: "cs_topup", stripePaymentIntentId: "pi_topup" });
+  });
+
+  test("a refund takes back the refunded share of a top-up", async () => {
+    mutation.mockResolvedValue(undefined);
+    const { POST } = await import("./route");
+    const res = await POST(signedRequest({ id: "evt_refund", object: "event", type: "charge.refunded", data: { object: { id: "ch_1", payment_intent: "pi_topup", amount: 1000, amount_refunded: 250, metadata: {} } } }));
+    expect(res.status).toBe(200);
+    expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", stripePaymentIntentId: "pi_topup", refundedShare: 0.25 });
+  });
+
+  test("a monthly AI check level subscription syncs the level and never replaces the plan subscription", async () => {
+    mutation.mockResolvedValue({ synced: true });
+    const { POST } = await import("./route");
+    const metadata = { projectId: "p1", kind: "ai_checks_level" };
+    await POST(signedRequest({ id: "evt_lvl_checkout", object: "event", type: "checkout.session.completed", data: { object: { id: "cs_lvl", customer: "cus_1", mode: "subscription", subscription: "sub_level", client_reference_id: "p1", metadata } } }));
+    expect(mutation).not.toHaveBeenCalled();
+    await POST(signedRequest({ id: "evt_lvl", object: "event", created: 1_800_000_000, type: "customer.subscription.updated", data: { object: { id: "sub_level", customer: "cus_1", status: "active", cancel_at_period_end: false, metadata, items: { data: [{ price: { id: "price_x", unit_amount: 1_500 } }] } } } }));
+    expect(mutation).toHaveBeenCalledTimes(1);
+    expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", projectId: "p1", stripeSubscriptionId: "sub_level", status: "active", level: 20_000, eventCreated: 1_800_000_000 });
+  });
+
+  test("a disputed top-up payment takes all of its unused checks back", async () => {
+    mutation.mockResolvedValue(undefined);
+    const { POST } = await import("./route");
+    await POST(signedRequest({ id: "evt_dispute", object: "event", type: "charge.dispute.created", data: { object: { id: "dp_1", payment_intent: "pi_topup", metadata: {} } } }));
+    expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", stripePaymentIntentId: "pi_topup", refundedShare: 1 });
   });
 });

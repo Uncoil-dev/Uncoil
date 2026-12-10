@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { explainFailure, postJson, sendEmail } from "./notify";
+import { explainFailure, postJson, sendEmail, signWebhookBody } from "./notify";
 import { isBlockedIp, webhookBlockReason } from "./webhookGuard";
 import { siteBase, slackEscape, slackPayload, webhookPayload } from "./alertMessages";
 
@@ -63,7 +63,7 @@ test("Slack messages escape user text and link to the dashboard", () => {
 
 test("webhook messages keep a stable shape for each event", () => {
   const base = { ruleId: "r1", ruleName: "R", metric: "failed_runs", threshold: 2, value: 3, message: "m", projectId: "p1", dashboardUrl: "u", at: "t" };
-  expect(webhookPayload({ ...base, event: "alert.resolved" })).toEqual({ event: "alert.resolved", rule: { id: "r1", name: "R", metric: "failed_runs", threshold: 2 }, value: 3, message: "m", projectId: "p1", dashboardUrl: "u", firedAt: "t" });
+  expect(webhookPayload({ ...base, event: "alert.resolved" })).toEqual({ event: "alert.resolved", rule: { id: "r1", name: "R", metric: "failed_runs", threshold: 2 }, value: 3, message: "m", projectId: "p1", dashboardUrl: "u", firedAt: "t", runs: [] });
   expect(webhookPayload({ event: "alert.test", ruleName: "R", metric: "failed_runs", threshold: 2, message: "m", projectId: "p1", dashboardUrl: "u", at: "t" }).value).toBeNull();
 });
 
@@ -140,4 +140,22 @@ test("failed lookups block the send instead of skipping the check", async () => 
 test("private, loopback, metadata and mapped addresses are blocked, public ones are not", () => {
   for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "::", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:a9fe:a9fe"]) expect(isBlockedIp(ip), ip).toBe(true);
   for (const ip of ["93.184.216.34", "8.8.8.8", "2606:2800:220:1::1", "::ffff:5db8:d822"]) expect(isBlockedIp(ip), ip).toBe(false);
+});
+
+test("a webhook with a signing secret carries a signature the receiver can recompute", async () => {
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply(204));
+  await postJson("webhook", "https://example.com/hook", { a: 1 }, publicDns, "s3cret-s3cret-s3cret");
+  const init = fetchMock.mock.calls[0][1] as RequestInit;
+  const header = (init.headers as Record<string, string>)["X-Uncoil-Signature"];
+  const [, t, sig] = header.match(/^t=(\d+),v1=([0-9a-f]{64})$/)!;
+  expect(sig).toBe(await signWebhookBody("s3cret-s3cret-s3cret", Number(t), init.body as string));
+  // independent check with node's HMAC
+  const { createHmac } = await import("node:crypto");
+  expect(sig).toBe(createHmac("sha256", "s3cret-s3cret-s3cret").update(`${t}.${init.body}`).digest("hex"));
+});
+
+test("a webhook without a secret is sent unsigned", async () => {
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply(204));
+  await postJson("webhook", "https://example.com/hook", {}, publicDns);
+  expect((fetchMock.mock.calls[0][1] as RequestInit).headers).not.toHaveProperty("X-Uncoil-Signature");
 });

@@ -82,6 +82,39 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // The use case pages: one set per section, so the four sheets never share a backdrop.
+  caseTop: [
+    { kind: "bracket", top: "10%", left: "1%", w: 48, strong: true },
+    { kind: "ruler", top: "3%", left: "62%", w: 260, strong: true },
+    { kind: "frames", top: "calc(100% - 150px)", left: "-3%", w: 240 },
+  ],
+  caseScreens: [
+    { kind: "spans", top: "5%", left: "2%", w: 170, strong: true },
+    { kind: "notch", top: "calc(100% - 140px)", left: "-4%", w: 200, flip: true },
+  ],
+  caseRecord: [
+    { kind: "hatch", top: "20px", left: "4%", w: 380, strong: true },
+    { kind: "crop", top: "6%", left: "86%", w: 150, strong: true },
+    { kind: "steps", top: "calc(100% - 180px)", left: "88%", w: 200 },
+    { kind: "fan", top: "calc(100% - 90px)", left: "-3%", w: 240, flip: true },
+  ],
+  caseClose: [
+    { kind: "frames", top: "6%", left: "-3%", w: 260 },
+    { kind: "hatch", top: "18px", left: "56%", w: 420, strong: true },
+    { kind: "arcs", top: "60%", left: "90%", w: 220, flip: true },
+  ],
+  // Health report page: a ruler over the upload panel, a plug where the file goes in, a hatched strip under it.
+  upload: [
+    { kind: "ruler", top: "5%", left: "70%", w: 240, strong: true },
+    { kind: "plug", top: "40%", left: "-5%", w: 220 },
+    { kind: "hatch", top: "calc(100% - 44px)", left: "56%", w: 420, strong: true },
+  ],
+  // Health report questions: a cut corner behind the price card, crop marks and a fan.
+  beforeBuy: [
+    { kind: "notch", top: "8%", left: "88%", w: 200, flip: true },
+    { kind: "crop", top: "calc(100% - 120px)", left: "3%", w: 150, strong: true },
+    { kind: "fan", top: "-6%", left: "-3%", w: 280 },
+  ],
   // The error page's ways on: a stepped bracket, a notch and a ruler, like a detour sketched in.
   detour: [
     { kind: "bracket", top: "14%", left: "calc(100% - 76px)", w: 56, strong: true },
@@ -228,26 +261,25 @@ const SETS = {
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
   ],
-  // The use case pages: one set per section, so the four sheets never share a backdrop.
-  caseTop: [
-    { kind: "bracket", top: "10%", left: "1%", w: 48, strong: true },
-    { kind: "ruler", top: "3%", left: "62%", w: 260, strong: true },
-    { kind: "frames", top: "calc(100% - 150px)", left: "-3%", w: 240 },
+  // The switch page: a sheet per section, none shared with the homepage.
+  moveFrom: [
+    { kind: "plug", top: "8%", left: "88%", w: 200, flip: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "58%", w: 240, strong: true },
+    { kind: "fault", top: "64%", left: "-4%", w: 240 },
   ],
-  caseScreens: [
-    { kind: "spans", top: "5%", left: "2%", w: 170, strong: true },
-    { kind: "notch", top: "calc(100% - 140px)", left: "-4%", w: 200, flip: true },
+  swap: [
+    { kind: "hatch", top: "18px", left: "6%", w: 420, strong: true },
+    { kind: "frames", top: "58%", left: "88%", w: 220, flip: true },
+    { kind: "bracket", top: "20%", left: "1%", w: 48 },
   ],
-  caseRecord: [
-    { kind: "hatch", top: "20px", left: "4%", w: 380, strong: true },
-    { kind: "crop", top: "6%", left: "86%", w: 150, strong: true },
-    { kind: "steps", top: "calc(100% - 180px)", left: "88%", w: 200 },
-    { kind: "fan", top: "calc(100% - 90px)", left: "-3%", w: 240, flip: true },
+  history: [
+    { kind: "spans", top: "6%", left: "82%", w: 200, strong: true },
+    { kind: "arcs", top: "70%", left: "-5%", w: 260 },
   ],
-  caseClose: [
-    { kind: "frames", top: "6%", left: "-3%", w: 260 },
-    { kind: "hatch", top: "18px", left: "56%", w: 420, strong: true },
-    { kind: "arcs", top: "60%", left: "90%", w: 220, flip: true },
+  leaving: [
+    { kind: "crop", top: "6%", left: "4%", w: 160, strong: true },
+    { kind: "notch", top: "56%", left: "90%", w: 200 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "30%", w: 420, flip: true },
   ],
   // The sign-in sheet: marks only in the form's margins, a hatch by the logo, a fan low left, crop marks and a ruler.
   access: [

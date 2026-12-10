@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { action, mutation, query } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import { roleCanChange } from "./memberRoles";
 
 type Identity = { subject: string; tokenIdentifier: string };
 
@@ -229,6 +230,7 @@ export const createRun = mutation({
     if (!identity) throw new Error("Unauthorized");
     const project = await ctx.db.get(args.projectId);
     if (!project || !canAccess(project, identity)) throw new Error("Project not found or access denied");
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     if (!Number.isInteger(args.iterations) || args.iterations < 1 || args.iterations > 200) throw new Error("Iterations must be between 1 and 200");
     const failureMix = normalizeFailureMix(args.failureMix);
     const now = Date.now();
@@ -267,6 +269,7 @@ export const recordIterations = mutation({
     if (!identity) throw new Error("Unauthorized");
     const project = await ctx.db.get(args.projectId);
     if (!project || !canAccess(project, identity)) throw new Error("Project not found or access denied");
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const run = await ctx.db.get(args.runId);
     if (!run || run.projectId !== args.projectId) throw new Error("Resilience run not found");
     const now = Date.now();
@@ -294,6 +297,7 @@ export const completeRun = mutation({
     if (!identity) throw new Error("Unauthorized");
     const project = await ctx.db.get(args.projectId);
     if (!project || !canAccess(project, identity)) throw new Error("Project not found or access denied");
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const run = await ctx.db.get(args.runId);
     if (!run || run.projectId !== args.projectId) throw new Error("Resilience run not found");
     await ctx.db.patch(args.runId, { status: args.status, error: args.error?.slice(0, 2000), completedAt: Date.now() });

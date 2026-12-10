@@ -13,14 +13,18 @@ export const SETTINGS_TAB_GROUPS: { label: string; items: string[] }[] = [
   { label: "Connect", items: ["Integrations", "Notifications", "Audit log"] },
 ];
 
-/** Checks the redaction and retention form; retention may not exceed what the plan keeps. */
+/**
+ * Checks the redaction and retention form; neither window may exceed what the plan keeps.
+ * An empty experiments field means keep experiments (sent as null).
+ */
 export function validatePrivacySettings(values: {
   redactionEnabled: boolean;
   redactionRules: string[];
   retentionDays: string;
+  experimentRetentionDays?: string;
   planTier?: string;
 }):
-  | { ok: true; value: { redactionEnabled: boolean; redactionRules: string[]; retentionDays: number } }
+  | { ok: true; value: { redactionEnabled: boolean; redactionRules: string[]; retentionDays: number; experimentRetentionDays?: number | null } }
   | { ok: false; error: string } {
   if (values.redactionEnabled && values.redactionRules.length === 0) {
     return { ok: false, error: "Select at least one rule, or turn redaction off" };
@@ -33,5 +37,16 @@ export function validatePrivacySettings(values: {
   if (planDays !== null && retentionDays > planDays) {
     return { ok: false, error: `Your plan keeps data for ${planDays} days at most` };
   }
-  return { ok: true, value: { redactionEnabled: values.redactionEnabled, redactionRules: values.redactionRules, retentionDays } };
+  const value = { redactionEnabled: values.redactionEnabled, redactionRules: values.redactionRules, retentionDays };
+  if (values.experimentRetentionDays === undefined) return { ok: true, value };
+  const raw = values.experimentRetentionDays.trim();
+  if (raw === "") return { ok: true, value: { ...value, experimentRetentionDays: null } };
+  const experimentDays = Number(raw);
+  if (!Number.isInteger(experimentDays) || experimentDays < 1 || experimentDays > 3650) {
+    return { ok: false, error: "Experiment retention must be a whole number of days between 1 and 3650, or empty to keep them" };
+  }
+  if (planDays !== null && experimentDays > planDays) {
+    return { ok: false, error: `Your plan keeps experiments for ${planDays} days at most` };
+  }
+  return { ok: true, value: { ...value, experimentRetentionDays: experimentDays } };
 }

@@ -65,6 +65,15 @@ export const tools: readonly ToolEntry[] = [
     trackLine: "Shorter prompts only matter if you can see them add up. Uncoil shows cost per prompt, per step and per run.",
   },
   {
+    slug: "prompt-diff",
+    name: "Prompt diff",
+    title: "Prompt diff: compare two prompt versions and catch dropped rules",
+    description: "Paste an old and a new prompt and see every changed word, the instructions that were dropped or reworded, and the token and cost change per call and per month. Free, runs in your browser.",
+    blurb: "Compare two prompts. See what changed, which rules went missing and the cost difference.",
+    group: "Build",
+    trackLine: "A diff shows what you changed. Uncoil marks when a prompt changed in production and shows failures and cost before and after.",
+  },
+  {
     slug: "context-window-checker",
     name: "Context window checker",
     title: "Context window checker: does my text fit in the model?",

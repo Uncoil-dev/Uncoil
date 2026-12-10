@@ -328,3 +328,15 @@ test("a posted alert whose run recovers and later fails again posts once more", 
   await waitOut();
   expect(slackPosts(fetchMock)).toBe(2);
 });
+
+test("annotators and viewers cannot change alert state; developers can", async () => {
+  const { t, addAlert } = await setup();
+  const id = await addAlert("r1");
+  const state = () => t.run(async (ctx) => (await ctx.db.get(id))?.state);
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    await expect(t.withIdentity({ subject: orgRole, orgId: "org", orgRole }).mutation(api.alerts.updateState, { alertId: id, state: "muted" })).rejects.toThrow("Developer access required");
+  }
+  expect(await state()).toBe("active");
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.alerts.updateState, { alertId: id, state: "muted" });
+  expect(await state()).toBe("muted");
+});

@@ -6,6 +6,9 @@
  * provider's own pricing page on PRICES_CHECKED and are standard list prices
  * only: batch, priority, off-peak and regional pricing are not included.
  * Always confirm against the provider before you commit to a budget.
+ *
+ * The LiteLLM price list is MIT licensed. Copyright (c) 2023 Berri AI.
+ * scripts/ci/price-refresh.mjs refreshes these prices weekly.
  */
 
 export const PRICES_CHECKED = "2026-12-08";

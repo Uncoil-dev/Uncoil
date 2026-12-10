@@ -5,8 +5,8 @@ import { NoKeyPanel } from "./playground-workspace";
 
 describe("NoKeyPanel", () => {
   it("points to the project's LLM Connections settings", () => {
-    const html = renderToStaticMarkup(createElement(NoKeyPanel));
+    const html = renderToStaticMarkup(createElement(NoKeyPanel, { projectId: "p1" }));
     expect(html).toContain("Connect a model to run this");
-    expect(html).toContain("OPENAI_API_KEY");
+    expect(html).toContain('href="/dashboard/p1/settings/llm-connections"');
   });
 });

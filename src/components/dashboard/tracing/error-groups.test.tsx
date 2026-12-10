@@ -51,6 +51,16 @@ describe("ErrorGroupsPanel", () => {
     expect(html).not.toContain("Show resolved");
   });
 
+  it("shows how many users a group hit and a likely fix when a rule matches", () => {
+    const unknown = { ...group("odd", "2026-11-20 01:00:00"), errorType: "CardDeclined", message: "limit odd card declined" };
+    const html = render([{ ...group("busy", "2026-11-20 01:00:00"), users: 13 }, unknown]);
+    expect(rowFor(html, "busy")).toContain("13 users hit");
+    expect(rowFor(html, "busy")).toContain("Likely fix");
+    expect(rowFor(html, "busy")).toContain("exponential backoff");
+    expect(rowFor(html, "odd")).not.toContain("users hit");
+    expect(rowFor(html, "odd")).not.toContain("Likely fix");
+  });
+
   it("shows whether the fix worked on a resolved group, and nothing on groups never resolved", () => {
     const fixCheck = { groupId: "back", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, lastFailedRunId: null, lastFailedAt: null };
     const html = render([{ ...group("back", "2026-11-20 01:00:00"), resolved: true, fixCheck }, group("plain", "2026-11-20 01:00:00")], { showResolved: true });

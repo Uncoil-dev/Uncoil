@@ -15,9 +15,9 @@ updates:
       # production build image cannot require(); stay on 4.3.3 until the
       # build image moves to Node 22.12 or later.
       - dependency-name: "tailwindcss"
-        versions: [">=4.3.5"]
+        versions: [">=4.3.4"]
       - dependency-name: "@tailwindcss/postcss"
-        versions: [">=4.3.5"]
+        versions: [">=4.3.4"]
     open-pull-requests-limit: 5
 
   - package-ecosystem: "npm"

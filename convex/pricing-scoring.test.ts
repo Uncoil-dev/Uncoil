@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SUGGESTED_PRICES, cacheTokensFrom, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, type ModelPrice } from "./modelPricing.ts";
+import { SUGGESTED_PRICES, cacheTokensFrom, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, withCostSource, type ModelPrice } from "./modelPricing.ts";
 import { LIST_PRICES } from "../src/lib/list-prices.ts";
 import { DEFAULT_JUDGE_MODEL, MAX_DAILY_LIMIT, checkTrigger, estimatedGradeCost, judgeCost, judgeModel, startOfUtcDay, stepMatches, type RuleTrigger } from "./autoScoring.ts";
 
@@ -49,6 +49,19 @@ test("suggested prices cover current Claude and GPT-5 dated model ids", () => {
   assert.deepEqual(rate("claude-sonnet-5-5"), [2, 10]);
   assert.deepEqual(rate("gpt-5-mini-2025-08-07"), [0.25, 2]);
   assert.deepEqual(rate("gpt-5-2025-08-07"), [1.25, 10]);
+});
+
+test("newer models get their own suggested rate, not an older model's that shares the prefix", () => {
+  const rate = (id: string) => {
+    const found = findPrice(id, SUGGESTED_PRICES);
+    return found && [found.inputPerM, found.outputPerM];
+  };
+  assert.deepEqual(rate("gpt-5.6-luna"), [0.2, 1.2]);
+  assert.deepEqual(rate("gpt-5.5-2026-04-23"), [5, 30]);
+  assert.deepEqual(rate("gpt-6.2-sol"), [2, 10]);
+  assert.deepEqual(rate("gpt-6-luna"), [0.1, 0.5]);
+  assert.deepEqual(rate("claude-fable-5-2"), [8, 40]);
+  assert.deepEqual(rate("gemini-4-argon"), [4, 20]);
 });
 
 test("findPrice matches Bedrock ids with region and vendor prefixes", () => {
@@ -130,8 +143,15 @@ test("resolveCost orders reported, known zero, project prices, list prices, and 
   assert.deepEqual(resolveCost(0, "gpt-4o", 1000, 1000, undefined, list, true), { costUsd: 0, source: "reported" });
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 1000, 0, [price("gpt-4o", 1, 1)], list), { costUsd: 0.001, source: "project" });
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 1000, 0, undefined, list), { costUsd: 0.0025, source: "list" });
-  assert.deepEqual(resolveCost(undefined, "mystery", 1000, 0, undefined, list), { costUsd: 0, source: "none" });
+  assert.deepEqual(resolveCost(undefined, "mystery", 1000, 0, undefined, list), { costUsd: 0, source: "unpriced" });
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 0, 0, undefined, list), { costUsd: 0, source: "none" });
+});
+
+test("withCostSource marks unknown prices and drops a mark the sender set", () => {
+  assert.deepEqual(withCostSource({ a: 1 }, "unpriced"), { a: 1, costSource: "none" });
+  assert.deepEqual(withCostSource({ costSource: "list" }, "unpriced"), { costSource: "none" });
+  assert.deepEqual(withCostSource({ costSource: "none" }, "none"), {});
+  assert.deepEqual(withCostSource({}, "list"), { costSource: "list" });
 });
 
 test("resolveCostUsd prefers a reported cost", () => {

@@ -161,6 +161,9 @@ If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of 
   same address. Guarded runs check before they start and every 2 seconds (`refreshMs`); a halt stays on until
   it is cleared, so stopped agents do not restart on their own. If the switch cannot be reached for 10 seconds
   (`maxStaleMs`), or at the start of a run, the run stops. Trouble sending traces never stops a run.
+  From a terminal: `npx @uncoil.dev/sdk kill --agent planner --reason "runaway"` turns it on (or `--run <id>`,
+  `--project`), and `npx @uncoil.dev/sdk resume --agent planner` clears it. Turning it on is part of Pro and
+  Team; clearing works on every plan.
 
 - **Project cost cap (Pro and Team):** `npx @uncoil.dev/sdk guard set-cap 5` sets a cost cap per run for the
   whole project (`guard set-cap off` removes it; over HTTP it is `PUT /api/guard/cap` with `{ "maxCostUsd": 5 }`).
@@ -228,6 +231,37 @@ client.score(runId, "answer_quality", 0.92, { dataType: "numeric" });
 
 These helpers use the project API key, deduplicate when given a `dedupeKey`, and never throw into the agent process. A `NaN` or infinite number is not sent; it is reported once through `onError` as `bad_score_value`.
 
+## Evals in CI
+
+`Eval` runs your agent over a list of test cases, scores each answer from 0 to 1, records each case as a run in Uncoil, and fails the process (exit code 1) when too few cases pass or a case that passed before now fails.
+
+```typescript
+// evals/support.eval.ts
+import { Eval, exactMatch, includes } from "@uncoil.dev/sdk";
+
+await Eval("support answers", {
+  data: [
+    { name: "refund window", input: "How long do I have to ask for a refund?", expected: "30 days" },
+    { name: "reset password", input: "How do I reset my password?", expected: "Settings" },
+  ],
+  task: (question) => answerQuestion(question),
+  scores: [includes, ({ output }) => String(output).length < 600],
+  minPassRate: 0.9, // fail under 90% (default: every case must pass)
+  baseline: "eval-main.json", // a case that passed on main and fails now fails the build
+  out: "eval-results.json",
+});
+```
+
+A case passes when every score is at least `threshold` (default 1). A task that throws counts as a failed case with its error message. `exactMatch` and `includes` are built in; any function returning a number or a boolean is a scorer. Pass `trace: false` to skip recording runs.
+
+In GitHub Actions, run the eval as a step; the step fails when the eval fails:
+
+```yaml
+- run: npx tsx evals/support.eval.ts
+  env:
+    UNCOIL_API_KEY: ${{ secrets.UNCOIL_API_KEY }}
+```
+
 ## Overhead
 
 Recording a step adds about 0.02 ms on a laptop-class machine (10,000 steps, instant transport), and a dead network never blocks your code: sends happen in the background and are dropped when too many are waiting. A test keeps this under 0.2 ms per step.
@@ -258,6 +292,7 @@ Prompt responses are cached for 60 seconds by default. Pass `{ cacheTtlMs: 0, fa
 | `buildRedactor()` | Build the `redact` clean-up function from `RedactionOptions`. |
 | `sampleBucket()` | The stable 0 to 1 number behind the per-run `sampleRate` decision. |
 | `Step` | The step handle passed to `step()` callbacks. |
+| `formatEval()` | Format an eval report as the PASS or FAIL summary `Eval` prints. |
 | `formatReport()`, `maskKey()` | Format a doctor report, and show an API key as a safe fragment. |
 | `MAX_PAYLOAD_CHARS`, `MAX_STACK_TRACE_CHARS`, `MAX_IN_FLIGHT_SPANS` | Size limits: payload text, stack traces, spans kept in flight per client. |
 
@@ -432,6 +467,8 @@ export async function POST(request: Request) {
 
 `flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`. In Node.js the SDK also flushes when the process runs out of work to do, so a plain script needs no call at all; pass `flushOnExit: false` to turn that off. A process that calls `process.exit()` skips that step, so call `flush()` first.
 
+Spans survive crashes and outages. In Node.js 20.16 and later each span is kept in a small file under `~/.uncoil/spool` until Uncoil has it; if the process crashes or the network is down, the next start of your app sends what was left (files older than 7 days are dropped, and each file stops growing at 10 MB). Set `UNCOIL_SPOOL_DIR` or `spool: "/path"` to choose the folder, and `spool: false` or `UNCOIL_SPOOL=off` to turn it off. Where the disk is read-only, such as most serverless hosts, the SDK simply skips it.
+
 Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, set `redact: { pii: false }`.
 
 When a project reaches its monthly or daily plan limit, `onError` gets a `plan_limit_reached` or `daily_limit_reached` error that says when data is saved again and links to the plans page. A lower `sampleRate` does not lift a plan limit.
@@ -461,7 +498,7 @@ Opens your browser so you can sign in (or create a free account), pick or create
 
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
 
-`npx @uncoil.dev/sdk mcp install` adds the Uncoil trace MCP server to this project's coding agent config so it can read your runs. Claude Code is the default (`.mcp.json`); pass `--client cursor` for `.cursor/mcp.json`, `--client vscode` for `.vscode/mcp.json` `--client opencode` for `opencode.json` or `--client codex` for `.codex/config.toml` (Codex reads the key from `UNCOIL_API_KEY`). The entry uses your region's host (`--region`, `--host`, or the region `login` saved to `.env.local`) and refers to the key as `UNCOIL_API_KEY` by name, so the key itself is never written. Editors do not read `.env.local`, so set `UNCOIL_API_KEY` in the environment you start the editor from; the command warns when the key is only in `.env.local`. Existing servers in the file are kept, running it again changes nothing, and a file that is not valid JSON is left untouched. `--dry-run` prints the result without writing.
+`npx @uncoil.dev/sdk mcp install` adds the Uncoil trace MCP server to this project's coding agent config so it can read your runs. Claude Code is the default (`.mcp.json`); pass `--client cursor` for `.cursor/mcp.json`, `--client vscode` for `.vscode/mcp.json` `--client opencode` for `opencode.json` or `--client codex` for `.codex/config.toml` (Codex reads the key from `UNCOIL_API_KEY`). `--client claude-desktop` edits Claude Desktop's own config in your user folder and runs the server through `mcp-remote`; because that app cannot read variables, this is the one client where the key is written into the file, so keep it private and restart the app. The entry uses your region's host (`--region`, `--host`, or the region `login` saved to `.env.local`) and refers to the key as `UNCOIL_API_KEY` by name, so the key itself is never written. Editors do not read `.env.local`, so set `UNCOIL_API_KEY` in the environment you start the editor from; the command warns when the key is only in `.env.local`. Existing servers in the file are kept, running it again changes nothing, and a file that is not valid JSON is left untouched. `--dry-run` prints the result without writing.
 
 ## Project check
 

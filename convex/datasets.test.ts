@@ -51,3 +51,18 @@ test("editing and deleting a row bumps the dataset version and validates", async
   expect(await t.run((ctx) => ctx.db.get(itemId))).toBeNull();
   expect((await t.run((ctx) => ctx.db.get(id)))!.version).toBe(before + 2);
 });
+
+test("annotators and viewers cannot edit or delete dataset rows", async () => {
+  const { t, owner, projectId } = await setup();
+  const datasetId = await owner.mutation(api.evaluation.createDataset, { projectId, name: "d" });
+  await owner.mutation(api.evaluation.addDatasetItem, { projectId, datasetId, input: "a" });
+  const [item] = await t.run((ctx) => ctx.db.query("datasetItems").collect());
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    const reader = t.withIdentity({ subject: orgRole, orgId: "org", orgRole });
+    await expect(reader.mutation(api.datasets.updateItem, { projectId, itemId: item._id, input: "x" })).rejects.toThrow("Developer access required");
+    await expect(reader.mutation(api.datasets.deleteItem, { projectId, itemId: item._id })).rejects.toThrow("Developer access required");
+  }
+  expect((await t.run((ctx) => ctx.db.get(item._id)))?.input).toBe("a");
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.datasets.updateItem, { projectId, itemId: item._id, input: "x" });
+  expect((await t.run((ctx) => ctx.db.get(item._id)))?.input).toBe("x");
+});

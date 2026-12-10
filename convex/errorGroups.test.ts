@@ -42,9 +42,11 @@ test("resolving again moves the resolve time forward without a second row", asyn
   expect(await t.run((ctx) => ctx.db.query("resolvedErrorGroups").collect())).toHaveLength(1);
 });
 
-test("viewers and outsiders cannot resolve; outsiders read nothing", async () => {
-  const { viewer, outsider, owner, projectId } = await setup();
+test("viewers, annotators and outsiders cannot resolve; outsiders read nothing", async () => {
+  const { t, viewer, outsider, owner, projectId } = await setup();
   await expect(viewer.mutation(api.errorGroups.resolve, { projectId, signature: "abc" })).rejects.toThrow("Developer access required");
+  const annotator = t.withIdentity({ subject: "ann", orgId: "org", orgRole: "org:annotator" });
+  await expect(annotator.mutation(api.errorGroups.resolve, { projectId, signature: "abc" })).rejects.toThrow("Developer access required");
   await expect(outsider.mutation(api.errorGroups.resolve, { projectId, signature: "abc" })).rejects.toThrow("Project not found or access denied");
   await owner.mutation(api.errorGroups.resolve, { projectId, signature: "abc" });
   expect(await outsider.query(api.errorGroups.listResolved, { projectId })).toEqual({});

@@ -238,7 +238,7 @@ export const PAPER: React.CSSProperties = {
 };
 
 /** The hero's own drafting marks: a ruler along the top edge, the column guides and a hatched wedge. */
-function HeroMarks() {
+export function HeroMarks() {
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 hidden md:block">
       <svg className="absolute left-0 top-0 h-3 w-full" preserveAspectRatio="none">

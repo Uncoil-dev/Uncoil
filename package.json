@@ -19,6 +19,7 @@
     "test:unit": "vitest run src && npm run test:tools",
     "test:groups-sql": "vitest run src/lib/tinybird-groups.integration.test.ts",
     "test:paths-sql": "vitest run src/lib/trace-paths.integration.test.ts",
+    "test:coding-agents-sql": "vitest run src/lib/coding-agents.integration.test.ts",
     "test:versions-sql": "vitest run src/lib/prompt-versions.integration.test.ts",
     "test:ask-ai": "node --test --experimental-strip-types src/lib/ask-ai.test.ts src/lib/openai-chat.test.ts src/lib/llm-chain.test.ts src/lib/llm-trace.test.ts src/lib/site-assistant.test.ts src/lib/assistant.test.ts",
     "test:activation": "node scripts/activation-contract.test.mjs",

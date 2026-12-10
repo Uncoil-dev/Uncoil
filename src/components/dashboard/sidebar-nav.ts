@@ -20,6 +20,7 @@ export function observeLeaves({
     ...(liveProject ? [{ title: "Failures", href: href("failures"), badge: "New" as const }] : []),
     ...(liveProject ? [{ title: "Steps", href: href("steps") }] : []),
     ...(liveProject || demo ? [{ title: "Costs", href: href("costs") }] : []),
+    ...(liveProject ? [{ title: "Coding agents", href: href("coding-agents") }] : []),
     ...(synthetic || demo ? [{ title: "Explore", href: href("explore") }] : []),
     ...(showSessions ? [{ title: "Sessions", href: href("sessions") }] : []),
     { title: "Users", href: href("users") },

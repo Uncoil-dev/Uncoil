@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { roleCanChange } from "./memberRoles";
 
 const MAX_ITEMS_SHOWN = 500;
 const MAX_TEXT = 20_000;
@@ -17,11 +18,12 @@ function canAccess(project: Doc<"projects">, identity: { subject: string; tokenI
 function canAccessDataset(dataset: Doc<"datasets">, identity: { subject: string }) {
   return dataset.access !== "restricted" || dataset.createdBy === identity.subject || Boolean(dataset.allowedUserIds?.includes(identity.subject));
 }
-async function requireDatasetItem(ctx: QueryCtx | MutationCtx, projectId: Id<"projects">, itemId: Id<"datasetItems">) {
+async function requireDatasetItem(ctx: QueryCtx | MutationCtx, projectId: Id<"projects">, itemId: Id<"datasetItems">, change = false) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Unauthorized");
   const project = await ctx.db.get(projectId);
   if (!project || !canAccess(project, identity)) throw new Error("Project not found or access denied");
+  if (change && !roleCanChange(project, identity)) throw new Error("Developer access required");
   const item = await ctx.db.get(itemId);
   const dataset = item ? await ctx.db.get(item.datasetId) : null;
   if (!item || item.projectId !== projectId || !dataset || !canAccessDataset(dataset, identity)) throw new Error("Dataset item not found");
@@ -65,7 +67,7 @@ export const items = query({
 export const updateItem = mutation({
   args: { projectId: v.id("projects"), itemId: v.id("datasetItems"), input: v.string(), expectedOutput: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const { item, dataset } = await requireDatasetItem(ctx, args.projectId, args.itemId);
+    const { item, dataset } = await requireDatasetItem(ctx, args.projectId, args.itemId, true);
     const input = args.input.trim();
     const expectedOutput = args.expectedOutput?.trim() || undefined;
     if (!input) throw new Error("A row needs an input");
@@ -79,7 +81,7 @@ export const updateItem = mutation({
 export const deleteItem = mutation({
   args: { projectId: v.id("projects"), itemId: v.id("datasetItems") },
   handler: async (ctx, args) => {
-    const { item, dataset } = await requireDatasetItem(ctx, args.projectId, args.itemId);
+    const { item, dataset } = await requireDatasetItem(ctx, args.projectId, args.itemId, true);
     await ctx.db.delete(item._id);
     await ctx.db.patch(dataset._id, { updatedAt: Date.now(), version: (dataset.version ?? 1) + 1 });
   },

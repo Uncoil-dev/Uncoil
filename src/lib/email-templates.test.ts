@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderFirstTraceEmail, renderNoTraceEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderFirstTraceEmail, renderNoTraceEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -50,4 +50,13 @@ test("no-trace email starts the fixes with the login and doctor commands", () =>
     assert.ok(login !== -1 && doctor !== -1, "both commands are present");
     assert.ok(login < body.indexOf("never ran through the wrapper"), "the commands come before the other fixes");
   }
+});
+
+test("setup email carries the whole prompt and escapes the name", () => {
+  const prompt = "Set up Uncoil.\n1. Install <sdk>\n2. Run doctor";
+  const email = renderSetupEmail({ name: "<b>Eve</b>", projectId: "abc123", origin, prompt });
+  assert.ok(email.text.includes(prompt));
+  assert.ok(email.html.includes("Install &lt;sdk&gt;"));
+  assert.ok(!email.html.includes("<b>Eve</b>"));
+  assert.ok(email.html.includes(`${origin}/dashboard/abc123/quickstart`));
 });

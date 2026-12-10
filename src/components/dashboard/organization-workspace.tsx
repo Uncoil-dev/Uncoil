@@ -6,6 +6,7 @@ import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { NewProjectButton, NewProjectTile, planLabel, ProjectTile, WorkspaceHeader } from "./workspace-tiles";
 import { api } from "../../../convex/_generated/api";
+import { DomainJoinOffer } from "./domain-join";
 
 export function OrganizationWorkspace() {
   const [organizationName, setOrganizationName] = useState("");
@@ -33,6 +34,7 @@ export function OrganizationWorkspace() {
 
   return <div className="space-y-4">
     <WorkspaceHeader name={name} line={line} projects={projects?.length ?? "…"} people={activeOrganization?.members?.length ?? 1} plan={planLabel(plan)} action={<NewProjectButton />} />
+    <DomainJoinOffer />
     {organizationNotice ? <p className="font-mono text-[11px] text-[#8B93A1]" role="status">{organizationNotice}</p> : null}
     {organizations?.length ? <div className="flex flex-wrap items-center gap-2">{organizations.map((organization) => <button type="button" key={organization.id} onClick={() => void authClient.organization.setActive({ organizationId: organization.id })} className={`border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.16em] ${activeOrganization?.id === organization.id ? "border-[#F4D44D] text-[#F4D44D]" : "border-[#262C35] text-[#8B93A1] hover:text-[#E6E9EE]"}`}>{organization.name}</button>)}{activeOrganization ? <Link href="/dashboard/organization-settings" className="border border-[#262C35] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1] hover:border-[#F4D44D] hover:text-[#E6E9EE]">Organization settings</Link> : null}</div> : null}
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{(projects ?? []).map((project) => <ProjectTile key={project._id} name={project.name} plan={project.planTier} href={`/dashboard/${project._id}`} />)}<NewProjectTile /></div>

@@ -13,6 +13,7 @@ import type { BackfillPlan } from "@/lib/evaluator-backfill";
 import { formatScoreValue } from "@/lib/score-utils";
 import { EmptyState } from "../empty/empty-state";
 import { SampleEvaluators } from "../empty/samples";
+import { TryOnRuns } from "./try-on-runs";
 import { AgreementCheck } from "./agreement-check";
 
 type Row = FunctionReturnType<typeof api.evaluators.overview>[number];
@@ -179,11 +180,11 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
         </main>
         {creating ? (
           <aside className="absolute inset-y-0 right-0 z-20 flex w-full max-w-[460px] min-h-0 flex-col border-l border-[#1F242C] bg-[#0B0D10] shadow-[-24px_0_48px_rgba(0,0,0,0.5)]">
-            <EvaluatorForm existing={existingNames} onCancel={() => setCreating(false)} onSave={async (input) => { const id = await create({ projectId: typedProjectId, ...input }); setCreating(false); update({ id }); setNotice({ tone: "ok", text: `${input.name} created. It starts switched on.` }); }} />
+            <EvaluatorForm projectId={projectId} existing={existingNames} onCancel={() => setCreating(false)} onSave={async (input) => { const id = await create({ projectId: typedProjectId, ...input }); setCreating(false); update({ id }); setNotice({ tone: "ok", text: `${input.name} created. It starts switched on.` }); }} />
           </aside>
         ) : selected && editing ? (
           <aside className="absolute inset-y-0 right-0 z-20 flex w-full max-w-[460px] min-h-0 flex-col border-l border-[#1F242C] bg-[#0B0D10] shadow-[-24px_0_48px_rgba(0,0,0,0.5)]">
-            <EvaluatorForm key={`${selected.evaluator._id}-${selected.config?.version ?? 0}`} editing={selected} existing={existingNames.filter((item) => item !== selected.evaluator.name)} onCancel={() => setEditing(false)} onSave={async (input) => {
+            <EvaluatorForm projectId={projectId} key={`${selected.evaluator._id}-${selected.config?.version ?? 0}`} editing={selected} existing={existingNames.filter((item) => item !== selected.evaluator.name)} onCancel={() => setEditing(false)} onSave={async (input) => {
               await edit({ projectId: typedProjectId, evaluatorId: selected.evaluator._id, name: input.name, criteria: input.criteria, scoreType: input.scoreType, model: input.model, sampleRate: input.sampleRate, enabledOnline: input.enabledOnline, trigger: input.trigger, template: input.template });
               setEditing(false); setNotice({ tone: "ok", text: `${input.name} saved. New traces use the new settings; earlier runs keep their results.` });
             }} />
@@ -310,7 +311,7 @@ function TryRule({ criteria }: { criteria: string }) {
 
 type FormInput = { name: string; type: "code" | "llm_judge"; criteria: string; target: "trace"; scoreType: "boolean" | "numeric"; prompt?: string; model?: string; rule?: string; minScore?: number; maxScore?: number; sampleRate: number; enabledOnline: boolean; trigger?: { when: RuleWhen; modelContains?: string; dailyLimit?: number }; template?: Template };
 
-function EvaluatorForm({ existing, editing, onCancel, onSave }: { existing: string[]; editing?: Row; onCancel: () => void; onSave: (input: FormInput) => Promise<void> }) {
+function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { projectId: string; existing: string[]; editing?: Row; onCancel: () => void; onSave: (input: FormInput) => Promise<void> }) {
   const config = editing?.config ?? null;
   const [name, setName] = useState(editing?.evaluator.name ?? "");
   const [type, setType] = useState<"code" | "llm_judge">(editing?.evaluator.type ?? "code");
@@ -392,6 +393,7 @@ function EvaluatorForm({ existing, editing, onCancel, onSave }: { existing: stri
           </fieldset>
         ) : null}
       </div>
+      <TryOnRuns projectId={projectId} type={type} criteria={criteria} model={type === "llm_judge" ? model : undefined} trigger={online ? { when, modelContains: modelContains.trim() || undefined, dailyLimit: dailyLimit.trim() ? Number(dailyLimit) : undefined } : { when: "every" }} sampleRate={online ? sample / 100 : 1} />
       {error ? <p role="alert" className="rounded border border-[#5B2B2B] bg-[#1A1010] px-3 py-2 text-xs text-[#FF8A8A]">{error}</p> : null}
       <div className="flex gap-2"><button type="submit" disabled={saving} className="h-8 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] disabled:opacity-50">{saving ? "Saving…" : editing ? "Save changes" : "Create evaluator"}</button><button type="button" onClick={onCancel} disabled={saving} className="h-8 rounded border border-[#262C35] px-3 text-xs text-[#C9CED6] hover:text-white">Cancel</button></div>
     </form>

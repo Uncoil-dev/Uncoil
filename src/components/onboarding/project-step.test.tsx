@@ -9,6 +9,7 @@ vi.mock("convex/react", () => ({
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
 }));
 vi.mock("next/image", () => ({ default: () => null }));
+vi.mock("@/components/dashboard/domain-join", () => ({ DomainJoinOffer: () => null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/lib/auth-client", () => ({
   authClient: { useSession: () => ({ data: authState.signedIn ? { user: { email: "a@example.com", name: "A" } } : null, isPending: false }) },

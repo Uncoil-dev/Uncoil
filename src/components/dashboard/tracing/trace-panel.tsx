@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { MessageMarkdown } from "./message-markdown";
@@ -31,6 +31,7 @@ import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
 import { findRepeatedToolCalls } from "@/lib/trace-loops";
+import { isInternalCall } from "@/lib/internal-calls";
 import { findSaidDoneDidNothing } from "@/lib/said-done";
 import { stepKind, TraceGraph, TraceTimeline, TypeIcon } from "./trace-views";
 
@@ -119,6 +120,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const [stepFilter, setStepFilter] = useState<StepFilter>("all");
   const [stepSearch, setStepSearch] = useState("");
   const [matchesOnly, setMatchesOnly] = useState(true);
+  const [hideInternal, setHideInternal] = useState(false);
   const [side, setSide] = useState<"step" | "ask">(askQuestion ? "ask" : "step");
 
   useEffect(() => {
@@ -175,12 +177,14 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     return () => { stopped = true; clearTimeout(timer); };
   }, [projectId, runId]);
 
-  const bySpanId = useMemo(() => new Map((spans ?? []).map((span) => [span.spanId, span])), [spans]);
-  const tree = useMemo(() => buildSpanTree((spans ?? []).map((span) => ({
+  const internalCount = useMemo(() => (spans ?? []).filter(isInternalCall).length, [spans]);
+  const shownSpans = useMemo(() => (hideInternal ? (spans ?? []).filter((span) => !isInternalCall(span)) : (spans ?? [])), [spans, hideInternal]);
+  const bySpanId = useMemo(() => new Map(shownSpans.map((span) => [span.spanId, span])), [shownSpans]);
+  const tree = useMemo(() => buildSpanTree(shownSpans.map((span) => ({
     spanId: span.spanId, parentSpanId: span.parentSpanId && bySpanId.has(span.parentSpanId) ? span.parentSpanId : "",
     spanType: span.spanType, name: spanName(span), createdAt: toIso(span.createdAt), latencyMs: Number(span.latencyMs ?? 0),
     costUsd: Number(span.costUsd ?? 0), modelId: span.modelId, toolName: span.toolName,
-  }))), [spans, bySpanId]);
+  }))), [shownSpans, bySpanId]);
 
   const failedInside = useMemo(() => idsWithFailedDescendant(tree.roots, (id) => { const span = bySpanId.get(id); return span ? isFailed(span) : false; }), [tree, bySpanId]);
 
@@ -269,6 +273,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const name = summary?.traceName || spans?.find((span) => span.traceName)?.traceName || "Trace";
   const tokens = summary ? Number(summary.inputTokens) + Number(summary.outputTokens) : (spans ?? []).reduce((sum, span) => sum + Number(span.inputTokens ?? 0) + Number(span.outputTokens ?? 0), 0);
   const cost = summary?.totalCostUsd ?? (spans ?? []).reduce((sum, span) => sum + Number(span.costUsd ?? 0), 0);
+  const runSplit = useMemo(() => runTokenSplit(spans ?? []), [spans]);
   const whatIf = useMemo(() => modelWhatIf(spans ?? []), [spans]);
   const firstWithUser = spans?.find((span) => span.endUserId);
   const firstWithSession = spans?.find((span) => span.sessionId);
@@ -343,6 +348,9 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         <span>{formatDuration(summary?.durationMs ?? totalMs)}</span>
         <span>{formatCost(cost)}</span>
         <span>{compactNumber(tokens)} tokens</span>
+        {runSplit.cacheHitPct !== null && runSplit.cacheRead + runSplit.cacheWrite > 0 ? (
+          <span title={`Fresh input ${runSplit.fresh.toLocaleString("en-US")} · cache read ${runSplit.cacheRead.toLocaleString("en-US")} · cache write ${runSplit.cacheWrite.toLocaleString("en-US")} · output ${runSplit.output.toLocaleString("en-US")}`}>{runSplit.cacheHitPct}% cached</span>
+        ) : null}
         {spans ? <span>{spans.length} step{spans.length === 1 ? "" : "s"}</span> : null}
         {deadEnds ? <span title="Tool calls that succeeded but returned nothing">{deadEnds} empty tool result{deadEnds === 1 ? "" : "s"}</span> : null}
         {counts.error ? <button type="button" onClick={jumpToError} className="rounded bg-[#3A1C1F] px-1.5 py-0.5 text-[#FF8A8A] hover:bg-[#4A2226]">{counts.error} error{counts.error === 1 ? "" : "s"} · jump</button> : null}
@@ -419,6 +427,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               <label htmlFor="step-search" className="sr-only">Search steps</label>
               <input id="step-search" value={stepSearch} onChange={(event) => setStepSearch(event.target.value)} onKeyDown={(event) => escapeSearch(event, () => setStepSearch(""))} placeholder="Search steps"
                 className="h-7 min-w-[90px] flex-1 rounded-md border border-[#262C35] bg-[#111418] px-2 text-xs outline-none placeholder:text-[#6B7380] focus:border-[#4A5260]" />
+              {internalCount > 0 && (
+                <button type="button" aria-pressed={hideInternal} onClick={() => setHideInternal((value) => !value)} title="Hides side calls such as chat title writing"
+                  className={`h-7 rounded-md border border-[#262C35] px-2 text-xs ${hideInternal ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>Hide internal calls <span className="font-mono text-[10px] text-[#6B7380]">{internalCount}</span></button>
+              )}
               {filtering && (
                 <button type="button" aria-pressed={matchesOnly} onClick={() => setMatchesOnly((value) => !value)} title="Off keeps the parents of matching steps"
                   className={`h-7 rounded-md border border-[#262C35] px-2 text-xs ${matchesOnly ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>Matches only</button>
@@ -519,11 +531,16 @@ function StepDetail({ span, projectId, drift, previousInput }: { span: Span; pro
   const usage = contextUsage(span.modelId, span.inputTokens);
   const retiredNote = stepKind(span.spanType) === "llm" ? retiredModelNote(span.modelId) : null;
   const contextLabel = usage ? formatContextUsage(usage) : "";
+  const split = tokenSplit(span);
+  const cached = split.cacheRead > 0 || split.cacheWrite > 0;
+  const num = (n: number) => n.toLocaleString("en-US");
   const attributes: Array<[string, string]> = [
     ["Type", span.spanType], ["Started", formatTime(span.createdAt)], ["Latency", formatDuration(span.latencyMs)],
     ["Time to first token", span.ttftMs ? formatDuration(span.ttftMs) : ""], ["Model", span.modelId ?? ""], ["Finish reason", finish?.reason ?? ""], ["Tool", span.toolName ?? ""],
     ["Tool definitions", schemas ? `~${schemas.tokens.toLocaleString("en-US")} tokens (${schemas.count} ${schemas.count === 1 ? "tool" : "tools"}, estimated)` : ""],
-    ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
+    ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""],
+    ["Fresh input", cached ? num(split.fresh) : ""], ["Cache read", split.cacheRead ? num(split.cacheRead) : ""], ["Cache write", split.cacheWrite ? num(split.cacheWrite) : ""],
+    ["Cache hit", cached && split.cacheHitPct !== null ? `${split.cacheHitPct}% of input` : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
     ["Cost", Number(span.costUsd) ? `${formatCost(Number(span.costUsd))}${listPriced(span.metadata) ? " (list price)" : ""}` : unpriced(span.metadata) ? "no price yet" : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],
   ].filter(([, value]) => value) as Array<[string, string]>;

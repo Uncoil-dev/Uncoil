@@ -9,7 +9,7 @@ const root = new URL("../", import.meta.url).pathname;
 const stubs: Record<string, string> = {
   "convex/_generated/api": `
     export const api = {
-      retention: { listProjectsForRetention: "retention.list", listKeptRunIds: "retention.kept", purgeProjectData: "retention.purge" },
+      retention: { listProjectsForRetention: "retention.list", listKeptRunIds: "retention.kept", purgeProjectData: "retention.purge", purgeExperiments: "retention.experiments" },
     };`,
   "@/lib/convex": `
     export const getConvexClient = () => ({
@@ -37,7 +37,7 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-type Project = { projectId: string; planTier?: string; retentionDays?: number; hasKeptRuns?: boolean };
+type Project = { projectId: string; planTier?: string; retentionDays?: number; experimentRetentionDays?: number; hasKeptRuns?: boolean };
 type Page = { projects: Project[]; continueCursor: string | null };
 const g = globalThis as unknown as {
   __calls: unknown[][];
@@ -139,4 +139,25 @@ test("one failing project does not stop the others, and the job still reports th
   // Project a is left out of the analytics delete because its kept runs are unknown.
   assert.deepEqual(callsOf("analytics").map((c) => c.slice(1)), [[["b"], 30], [["c"], 14]]);
   assert.deepEqual(callsOf("mutation").map((c) => (c[2] as { projectId: string }).projectId), ["a", "b", "c"]);
+});
+
+test("purges experiments only for projects that set a window, capped at the plan's history", async () => {
+  g.__pages = {
+    start: {
+      projects: [
+        { projectId: "keep", planTier: "free" },
+        { projectId: "short", planTier: "pro", experimentRetentionDays: 14 },
+        { projectId: "capped", planTier: "free", experimentRetentionDays: 365 },
+        { projectId: "ent", planTier: "enterprise", experimentRetentionDays: 400 },
+      ],
+      continueCursor: null,
+    },
+  };
+  await runRetention("secret", NOW);
+
+  assert.deepEqual(callsOf("mutation").filter((c) => c[1] === "retention.experiments").map((c) => c[2]), [
+    { projectId: "short", olderThan: NOW - 14 * DAY_MS, jobSecret: "secret" },
+    { projectId: "capped", olderThan: NOW - 30 * DAY_MS, jobSecret: "secret" },
+    { projectId: "ent", olderThan: NOW - 400 * DAY_MS, jobSecret: "secret" },
+  ]);
 });

@@ -11,7 +11,11 @@ import {
   runRecovered,
   chatMessages,
   unchangedPrefix,
+  tokenSplit,
+  runTokenSplit,
   costOutlier,
+  quickFilterThresholds,
+  traceTotals,
   compactNumber,
   costShareLabel,
   contentNotRecorded,
@@ -524,6 +528,11 @@ test("runsPageTotalLabel marks a capped total only for the status being shown", 
   assert.equal(runsPageTotalLabel({ counts, status: "failed", pageSize: 10, filters: {} }), " of 2");
 });
 
+test("quickFilterThresholds uses p95 latency and a multiple of the median cost", () => {
+  assert.deepEqual(quickFilterThresholds(2400.4, [0, 0.01, 0.03, 0.02]), { slow: "2400", costly: String(0.02 * 3) });
+  assert.deepEqual(quickFilterThresholds(0, [0, 0]), { slow: null, costly: null });
+});
+
 test("a run saved by a retry reads as recovered, and the error rate hint keeps it apart from failures", () => {
   assert.equal(runRecovered({ recovered: 1 }), true);
   assert.equal(runRecovered({ recovered: "1" }), true);
@@ -532,6 +541,35 @@ test("a run saved by a retry reads as recovered, and the error rate hint keeps i
   assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 recovered");
   assert.equal(errorRateHint({ errors: 0 }), "0 failed");
   assert.match(traceRowLabel({ traceName: "checkout agent", runId: "run_1", errorCount: 2, recovered: 1, startedAt: new Date(0).toISOString() }), /^checkout agent, recovered, /);
+});
+
+test("tokenSplit: cache counts inside the input are subtracted, counts beyond it are added", () => {
+  const inside = tokenSplit({ inputTokens: 1000, outputTokens: 50, metadata: JSON.stringify({ usage: { prompt_tokens_details: { cached_tokens: 800 } } }) });
+  assert.deepEqual(inside, { fresh: 200, cacheRead: 800, cacheWrite: 0, output: 50, cacheHitPct: 80 });
+  const apart = tokenSplit({ inputTokens: 100, outputTokens: 10, metadata: JSON.stringify({ usage: { cache_read_input_tokens: 900, cache_creation_input_tokens: 100 } }) });
+  assert.deepEqual(apart, { fresh: 100, cacheRead: 900, cacheWrite: 100, output: 10, cacheHitPct: 82 });
+  assert.equal(tokenSplit({ outputTokens: 5 }).cacheHitPct, null);
+});
+
+test("runTokenSplit: hit rate is taken over all input of the run, not averaged per step", () => {
+  const cached = JSON.stringify({ cacheReadTokens: 900 });
+  const run = runTokenSplit([{ inputTokens: 1000, outputTokens: 1, metadata: cached }, { inputTokens: 9000, outputTokens: 2 }]);
+  assert.equal(run.cacheRead, 900);
+  assert.equal(run.fresh, 9100);
+  assert.equal(run.cacheHitPct, 9);
+});
+
+test("traceTotals sums errors and cost and takes the median latency of the listed runs", () => {
+  const totals = traceTotals([
+    { errorCount: 2, totalCostUsd: "0.10", durationMs: 100 },
+    { errorCount: 0, totalCostUsd: 0.05, durationMs: 900 },
+    { errorCount: 1, totalCostUsd: null, durationMs: 300 },
+    { errorCount: 0, totalCostUsd: 0.01, durationMs: 500 },
+  ]);
+  assert.equal(totals.errors, 3);
+  assert.ok(Math.abs(totals.costUsd - 0.16) < 1e-9);
+  assert.equal(totals.p50Ms, 400);
+  assert.equal(traceTotals([]).p50Ms, null);
 });
 
 test("parseTypedRange reads a number and unit, caps at the maximum, and rejects anything else", () => {

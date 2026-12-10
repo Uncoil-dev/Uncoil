@@ -1,3 +1,5 @@
+import { cacheTokensFrom } from "../../../../convex/modelPricing.ts";
+
 export function formatDuration(ms: number | null | undefined) {
   const value = Number(ms ?? 0);
   if (!Number.isFinite(value) || value <= 0) return "0 ms";
@@ -17,6 +19,19 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+/** Errors, cost and median latency across the listed runs; null latency when there are none. */
+export function traceTotals(rows: { errorCount?: number | string | null; totalCostUsd?: number | string | null; durationMs?: number | string | null }[]) {
+  const durations = rows.map((row) => Number(row.durationMs) || 0).sort((a, b) => a - b);
+  const mid = Math.floor(durations.length / 2);
+  const p50 = !durations.length ? null : durations.length % 2 ? durations[mid] : (durations[mid - 1] + durations[mid]) / 2;
+  return {
+    count: rows.length,
+    errors: rows.reduce((sum, row) => sum + (Number(row.errorCount) || 0), 0),
+    costUsd: rows.reduce((sum, row) => sum + (Number(row.totalCostUsd) || 0), 0),
+    p50Ms: p50,
+  };
+}
+
 export const OUTLIER_MIN_PEERS = 10;
 export const OUTLIER_FACTOR = 3;
 
@@ -31,6 +46,20 @@ export function costOutlier(cost: number, peerCosts: number[]): number | null {
   const median = peers.length % 2 ? peers[mid] : (peers[mid - 1] + peers[mid]) / 2;
   const multiple = cost / median;
   return multiple >= OUTLIER_FACTOR ? multiple : null;
+}
+
+/**
+ * Thresholds behind the Slow and Costly quick filters, taken from the current results.
+ * Slow starts at the p95 latency; Costly starts at OUTLIER_FACTOR times the median priced run.
+ * A value is null when the results have nothing to compare against.
+ */
+export function quickFilterThresholds(p95DurationMs: number, runCosts: number[]) {
+  const slow = Number(p95DurationMs) > 0 ? String(Math.round(Number(p95DurationMs))) : null;
+  const peers = runCosts.filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
+  if (!peers.length) return { slow, costly: null };
+  const mid = Math.floor(peers.length / 2);
+  const median = peers.length % 2 ? peers[mid] : (peers[mid - 1] + peers[mid]) / 2;
+  return { slow, costly: String(Number((median * OUTLIER_FACTOR).toPrecision(3))) };
 }
 
 /** Share of a run's cost spent in one step, e.g. "62%"; "<1%" for tiny shares, empty when there is nothing to compare. */
@@ -53,6 +82,37 @@ export function formatErrorRate(errors: number | null | undefined, calls: number
 
 export function compactNumber(value: number | null | undefined) {
   return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(Number(value ?? 0));
+}
+
+export type TokenSplit = { fresh: number; cacheRead: number; cacheWrite: number; output: number; cacheHitPct: number | null };
+
+/**
+ * Splits a step's tokens into fresh input, cache reads, cache writes and output. Cache counts come from the step metadata;
+ * like the pricing, they count as part of the input unless they are larger than it (then the source counted them apart).
+ * cacheHitPct is the share of input tokens read from the cache, or null when the step has no input.
+ */
+export function tokenSplit(span: { inputTokens?: number; outputTokens?: number; metadata?: string }): TokenSplit {
+  const cache = cacheTokensFrom(parsePayload(span.metadata));
+  const reported = Math.max(0, Number(span.inputTokens ?? 0) || 0);
+  const input = cache.read + cache.write > reported ? reported + cache.read + cache.write : reported;
+  return {
+    fresh: input - cache.read - cache.write,
+    cacheRead: cache.read,
+    cacheWrite: cache.write,
+    output: Math.max(0, Number(span.outputTokens ?? 0) || 0),
+    cacheHitPct: input > 0 ? Math.round((cache.read / input) * 100) : null,
+  };
+}
+
+/** Token split of a whole run: the sum of its steps, with the hit rate taken over all input. */
+export function runTokenSplit(spans: Array<{ inputTokens?: number; outputTokens?: number; metadata?: string }>): TokenSplit {
+  const total = { fresh: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+  for (const span of spans) {
+    const split = tokenSplit(span);
+    total.fresh += split.fresh; total.cacheRead += split.cacheRead; total.cacheWrite += split.cacheWrite; total.output += split.output;
+  }
+  const input = total.fresh + total.cacheRead + total.cacheWrite;
+  return { ...total, cacheHitPct: input > 0 ? Math.round((total.cacheRead / input) * 100) : null };
 }
 
 export const PAGE_SIZES = [25, 50, 100, 200];

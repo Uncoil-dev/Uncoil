@@ -21,6 +21,16 @@ export function effectiveRetentionDays(tier: string | undefined, projectDays: nu
   return own === null ? plan : Math.min(plan, own);
 }
 
+/**
+ * Days a project keeps experiments and their results. Unset means keep them, as before this setting existed;
+ * a chosen window is still never longer than the plan's history window.
+ */
+export function effectiveExperimentRetentionDays(tier: string | undefined, projectDays: number | undefined): number | null {
+  if (projectDays === undefined || !Number.isInteger(projectDays) || projectDays < 1) return null;
+  const plan = planRetentionDays(tier);
+  return plan === null ? projectDays : Math.min(plan, projectDays);
+}
+
 /** Groups project ids by the number of days they keep, so each group is one delete. */
 export function groupProjectsByRetention(projects: readonly { projectId: string; planTier?: string; retentionDays?: number }[]) {
   const groups = new Map<number, string[]>();

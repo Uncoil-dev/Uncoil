@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { plans } from "./pricing-plans.ts";
-import { effectiveRetentionDays, groupProjectsByRetention, isWithinRetention, keepLabel, keptRunLimit, keptRunsLine, planRetentionDays } from "./retention.ts";
+import { effectiveExperimentRetentionDays, effectiveRetentionDays, groupProjectsByRetention, isWithinRetention, keepLabel, keptRunLimit, keptRunsLine, planRetentionDays } from "./retention.ts";
 
 test("retention days match the pricing page", () => {
   for (const plan of plans) {
@@ -66,4 +66,12 @@ test("the keep button and plan lines say what is kept and until when", () => {
   assert.equal(keepLabel({ keepUntil: Date.parse("2027-03-09T12:00:00Z") }, now), "Kept to Mar 9");
   assert.equal(keptRunsLine("pro"), "Keep up to 2,000 runs for 90 days");
   assert.equal(keptRunsLine("enterprise"), "Keep up to 10,000 runs for 90 days");
+});
+
+test("experiments are kept until a project picks a window, which never passes the plan", () => {
+  assert.equal(effectiveExperimentRetentionDays("free", undefined), null);
+  assert.equal(effectiveExperimentRetentionDays("free", 7), 7);
+  assert.equal(effectiveExperimentRetentionDays("free", 365), 30);
+  assert.equal(effectiveExperimentRetentionDays("enterprise", 400), 400);
+  assert.equal(effectiveExperimentRetentionDays("pro", 0), null);
 });

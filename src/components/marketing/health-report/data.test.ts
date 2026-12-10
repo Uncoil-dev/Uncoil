@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseSpans } from "@/lib/health-report";
 import { EXAMPLE_SPANS_JSON } from "@/lib/health-report";
-import { FIELD_GROUPS, headlineFigures, previewFindings, SAMPLE_REPORT } from "./data";
+import { fieldLines, FIELD_GROUPS, headlineFigures, previewFindings, SAMPLE_REPORT } from "./data";
 
 describe("health report page data", () => {
   it("shows figures and ranked fixes that match the sample report", () => {
@@ -16,5 +16,10 @@ describe("health report page data", () => {
     const example = parseSpans(EXAMPLE_SPANS_JSON);
     expect(example.skipped).toBe(0);
     for (const key of Object.keys(JSON.parse(EXAMPLE_SPANS_JSON)[0])) if (key !== "spanId" && key !== "traceName") expect(listed.has(key)).toBe(true);
+  });
+
+  it("points every field group at lines of the example upload", () => {
+    for (const g of FIELD_GROUPS) expect(fieldLines(EXAMPLE_SPANS_JSON, g.fields).length).toBeGreaterThan(0);
+    expect(fieldLines(EXAMPLE_SPANS_JSON, ["runId"])).toEqual([2, 14]);
   });
 });

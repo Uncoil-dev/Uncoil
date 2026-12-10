@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
+import { primary, secondary } from "@/components/marketing/home/ui";
 
 /** Starts the one-off Stripe checkout. No account needed. */
-export function BuyButton({ label, kind = "primary" }: { label: string; kind?: "primary" | "secondary" }) {
+/** `on` is the colour of the ground the button sits on. */
+export function BuyButton({ label, kind = "primary", on = "ink" }: { label: string; kind?: "primary" | "secondary"; on?: "ink" | "cream" }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
@@ -22,16 +24,14 @@ export function BuyButton({ label, kind = "primary" }: { label: string; kind?: "
     }
   }
 
-  const style = kind === "primary"
-    ? "bg-[#f4d44d] text-black hover:bg-white"
-    : "border border-white/60 bg-black/70 text-white hover:bg-white hover:text-black";
+  const style = kind === "primary" ? primary(on) : secondary(on);
   return (
     <div>
-      <button type="button" onClick={() => void buy()} disabled={pending} className={`group inline-flex min-h-12 items-center gap-3 px-6 py-4 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors disabled:opacity-60 ${style}`}>
+      <button type="button" onClick={() => void buy()} disabled={pending} className={`w-full sm:w-auto disabled:opacity-60 ${style}`}>
         {pending ? "Opening checkout…" : label}
         <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
       </button>
-      {error ? <p role="alert" className="mt-3 max-w-sm bg-[#fff4b5] p-3 text-sm text-black">{error}</p> : null}
+      {error ? <p role="alert" className="mt-4 max-w-sm border-2 border-black bg-[#fff4b5] p-3 text-sm text-black">{error}</p> : null}
     </div>
   );
 }

@@ -66,6 +66,10 @@ export default defineSchema({
     redactionEnabled: v.optional(v.boolean()),
     redactionRules: v.optional(v.array(v.string())),
     retentionDays: v.optional(v.number()),
+    // Days to keep experiments and their results; unset keeps them. Never more than the plan's history window.
+    experimentRetentionDays: v.optional(v.number()),
+    // When true, only an organization admin can change either retention window.
+    retentionLocked: v.optional(v.boolean()),
     // The project's own model prices (dollars per million tokens). Ingest uses them only when a step reports no cost.
     modelPrices: v.optional(v.array(v.object({ pattern: v.string(), inputPerM: v.number(), outputPerM: v.number(), note: v.optional(v.string()) }))),
     runtimePolicy: v.optional(v.object({
@@ -226,6 +230,7 @@ export default defineSchema({
     name: v.string(),
     metric: v.union(
       v.literal("failed_runs"),
+      v.literal("failed_steps"),
       v.literal("cost_usd"),
       v.literal("slow_p95_seconds"),
       v.literal("minutes_without_runs"),
@@ -679,6 +684,7 @@ export default defineSchema({
     completedAt: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
+    .index("by_projectId_and_createdAt", ["projectId", "createdAt"])
     .index("by_datasetId", ["datasetId"]),
 
   experimentResults: defineTable({
@@ -1095,4 +1101,14 @@ export default defineSchema({
     outcome: v.string(),
     issues: v.array(v.string()),
   }).index("by_projectId_and_runId", ["projectId", "runId"]),
+
+  // A workspace that lets people with a confirmed email on its company domain join as members. One row per workspace.
+  orgDomainJoins: defineTable({
+    organizationId: v.string(),
+    domain: v.string(),
+    enabledBy: v.string(),
+    enabledAt: v.number(),
+  })
+    .index("by_organizationId", ["organizationId"])
+    .index("by_domain", ["domain"]),
 });

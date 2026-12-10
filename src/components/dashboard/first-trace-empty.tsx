@@ -4,6 +4,7 @@ import { EmptyState } from "./empty/empty-state";
 import { SampleTrace } from "./empty/samples";
 import { FirstTraceSnippet } from "./first-trace-snippet";
 import { SampleRuns } from "./sample-runs";
+import { LoadSampleDataButton } from "./tracing/sample-data-controls";
 
 /**
  * Shown on a dashboard page when the project has no data at all yet: says what the page will show
@@ -17,6 +18,7 @@ export function FirstTraceEmpty({
   sample,
   eyebrow = "Waiting for your first trace",
   sampleRuns,
+  onSampleLoaded,
 }: {
   projectId: string;
   title: string;
@@ -27,6 +29,8 @@ export function FirstTraceEmpty({
   eyebrow?: string;
   /** Show a few labelled sample runs under the setup steps. On by default for the Tracing page. */
   sampleRuns?: boolean;
+  /** When set, offers a button that fills the project with removable sample data, then calls this. */
+  onSampleLoaded?: () => void;
 }) {
   const showSampleRuns = sampleRuns ?? !sample;
   const base = `/dashboard/${encodeURIComponent(projectId)}`;
@@ -45,6 +49,7 @@ export function FirstTraceEmpty({
           Sent one and still see nothing?{" "}
           <Link href="/docs/troubleshooting" className="underline underline-offset-4 hover:text-[#E6E9EE]">Check the usual causes</Link>, or run <code>npx @uncoil.dev/sdk doctor</code>.
         </p>
+        {onSampleLoaded ? <LoadSampleDataButton projectId={projectId} onDone={onSampleLoaded} /> : null}
       </EmptyState>
       {showSampleRuns ? <SampleRuns /> : null}
     </div>

@@ -8,6 +8,7 @@ import { useCases, type UseCaseSlug } from "@/lib/use-cases";
 import { snippets } from "@/components/marketing/pages/code-section";
 import { USE_CASES } from "./use-case-data";
 import { UseCasePage } from "./use-case-page";
+import { SCREENS } from "./use-case-screens";
 
 const slugs = Object.keys(useCases) as UseCaseSlug[];
 const render = (slug: UseCaseSlug) => renderToStaticMarkup(createElement(UseCasePage, { slug }));
@@ -51,9 +52,9 @@ describe("use case pages", () => {
     }
   });
 
-  it("walks the sections in the order a buyer asks: who it is for, the failure, what is recorded, the code, the screens, start", () => {
+  it("walks the sections in the order a buyer asks: who it is for, how it breaks, the screens, what to record and the code, start", () => {
     const html = render("support");
-    const marks = ["Find the decision behind every escalation.", "A confident resolution built on stale account context.", "Four things on every ticket.", "Tie every trace", "Three screens do most of the work.", "Trace the next escalation."];
+    const marks = ["Find the decision behind every escalation.", "A confident resolution built on stale account context.", "Three screens do most of the work.", "Four things on every ticket.", "Tie every trace", "Trace the next escalation"];
     const at = marks.map((m) => html.indexOf(m));
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
@@ -64,5 +65,11 @@ describe("use case pages", () => {
     expect(html).toContain("/sign-up");
     for (const href of ["/docs/mcp-server", "/product/tool-calls", "/product/failures", "/use-cases/tool-calling"]) expect(html).toContain(`href="${href}"`);
     expect(html).not.toContain('href="/use-cases/mcp"');
+  });
+  it("shows a real product screen for every screen a page names, and picks this page's agent in the closing", () => {
+    for (const slug of slugs) for (const [tool] of USE_CASES[slug].tools) expect(SCREENS[tool], `${slug} → ${tool}`).toBeDefined();
+    const html = render("research");
+    expect(html).toContain("/images/product-screens/");
+    expect(html).toMatch(/aria-current="page"[^>]*>.*Research agents/);
   });
 });

@@ -13,11 +13,14 @@ function canAccessProject(project: Doc<"projects">, identity: { subject: string;
   return Boolean(orgId && project.clerkOrgId === orgId) || project.clerkUserId === identity.subject;
 }
 
+import { roleCanChange } from "./memberRoles";
+
 async function requireProject(ctx: MutationCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Unauthorized");
   const project = await ctx.db.get(projectId);
   if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
+  if (!roleCanChange(project, identity)) throw new Error("Developer access required");
   return { identity };
 }
 

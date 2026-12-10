@@ -946,6 +946,8 @@ export default defineSchema({
     sourcePath: v.string(),
     campaign: v.optional(v.string()),
     dedupeKey: v.optional(v.string()),
+    // Hashed sender IP, used only to throttle repeat submissions.
+    sourceKey: v.optional(v.string()),
     status: v.union(v.literal("new"), v.literal("contacted"), v.literal("qualified"), v.literal("converted"), v.literal("closed")),
     assignedTo: v.optional(v.string()),
     // Optional for backwards compatibility with submissions created before delivery tracking was added.
@@ -959,7 +961,8 @@ export default defineSchema({
     .index("by_intent", ["intent"])
     .index("by_email", ["email"])
     .index("by_company", ["company"])
-    .index("by_dedupeKey", ["dedupeKey"]),
+    .index("by_dedupeKey", ["dedupeKey"])
+    .index("by_sourceKey", ["sourceKey", "createdAt"]),
 
   leadNotes: defineTable({
     leadId: v.id("leadSubmissions"),

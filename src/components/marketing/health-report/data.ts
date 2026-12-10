@@ -19,11 +19,18 @@ export function previewFindings(report: HealthReport, count = 3) {
   return report.findings.slice(0, count).map((f) => ({ title: f.title, fix: f.fix, monthlyUsd: f.monthlyUsd, severity: f.severity }));
 }
 
-export const STEPS = [
-  { title: "Pay once", body: `Checkout is $${HEALTH_REPORT_PRICE_USD} on Stripe. No account needed.`, mock: "pay" },
-  { title: "Upload your runs", body: "Drop in a file or paste it. JSON, JSON lines or CSV.", mock: "file" },
-  { title: "Read your report", body: "A private link opens at once. Share it or save it as a PDF.", mock: "link" },
+/** Pay, upload, read: who acts at each stage and what happens there. */
+export const STAGES = [
+  { who: "you", name: "Pay once", tags: [`$${HEALTH_REPORT_PRICE_USD} on Stripe`, "no account", "no subscription"] },
+  { who: "you", name: "Upload your runs", tags: ["JSON, JSON lines, CSV", "drop a file or paste", `${MIN_REPORT_SPANS} to ${MAX_REPORT_SPANS.toLocaleString("en-US")} steps`] },
+  { who: "uncoil", name: "We add it up", tags: ["cost, errors, slow steps", "fixes ranked by money", "a few seconds"] },
+  { who: "you", name: "Read your report", tags: ["a private link", "share it", "save it as a PDF"] },
 ] as const;
+
+/** Lines of the example upload that carry any of these fields, so the page can point at them. */
+export function fieldLines(code: string, fields: readonly string[]) {
+  return code.split("\n").flatMap((line, i) => (fields.some((f) => line.includes(`"${f}":`)) ? [i] : []));
+}
 
 /** Step fields the report reads, grouped by what they unlock. Names match the SDK export. */
 export const FIELD_GROUPS = [

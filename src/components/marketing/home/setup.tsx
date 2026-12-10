@@ -12,10 +12,14 @@ import { AFTER_EYEBROW, BODY, H2, LABEL, SECTION, WRAP } from "./ui";
 
 type Lang = (typeof BY_HAND)[number]["id"];
 
-function ByHand({ start = "ts" }: { start?: Lang }) {
+/** Code to show by hand in place of the two-line start, per language; a language left out keeps the two lines. */
+export type SetupCode = { ts: string; py?: string };
+
+function ByHand({ start = "ts", code }: { start?: Lang; code?: SetupCode }) {
   const [lang, setLang] = useState<Lang>(start);
   const { done, manual, copy, closeManual } = useCopy();
-  const m = BY_HAND.find((b) => b.id === lang)!;
+  const base = BY_HAND.find((b) => b.id === lang)!;
+  const m = { ...base, code: code?.[lang] ?? base.code };
   const block = (id: "shell" | "code", text: string, body: ReactNode, label: string) => (
     <div className="relative border-b border-[#eceae3]/15 last:border-b-0">
       <pre className="overflow-x-auto p-4 pr-14 font-mono text-[12px] leading-6"><code>{body}</code></pre>
@@ -78,7 +82,8 @@ function CopyBar() {
 const TABS = [...AGENTS, "By hand"] as const;
 type Tab = (typeof TABS)[number];
 
-export function Setup() {
+/** The homepage's setup section unless told otherwise: `n` is the eyebrow number, `title` and `lede` its words, `code` what By hand shows. */
+export function Setup({ n = "06", title = "One prompt sets it up.", lede = "Paste it into your coding agent. It installs Uncoil, signs you in in the browser and sends a first trace. About five minutes, start to finish.", code }: { n?: string; title?: string; lede?: string; code?: SetupCode } = {}) {
   const [tab, setTab] = useState<Tab>("Claude Code");
   const agent: Agent = tab === "By hand" ? "Claude Code" : tab;
   const { done, manual, copy, closeManual } = useCopy();
@@ -97,11 +102,11 @@ export function Setup() {
   return (
     <section id="pw-setup" className={`scroll-mt-16 text-[#090909] ${SECTION}`} aria-labelledby="mix-setup-title">
       <div className={WRAP}>
-        <Eyebrow n="06" on="cream">Setup</Eyebrow>
+        <Eyebrow n={n} on="cream">Setup</Eyebrow>
         <div className={`${AFTER_EYEBROW} grid gap-8 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)] lg:gap-14`}>
           <div>
-            <h2 id="mix-setup-title" className={H2}>One prompt sets it up.</h2>
-            <p className={`mt-6 max-w-md text-black/75 ${BODY}`}>Paste it into your coding agent. It installs Uncoil, signs you in in the browser and sends a first trace. About five minutes, start to finish.</p>
+            <h2 id="mix-setup-title" className={H2}>{title}</h2>
+            <p className={`mt-6 max-w-md text-black/75 ${BODY}`}>{lede}</p>
             <MoreLinks links={SECTION_LINKS.setup} on="cream" className="mt-4" />
           </div>
 
@@ -136,7 +141,7 @@ export function Setup() {
                 t === "By hand" ? (
                   BY_HAND.map((b) => (
                     <div key={`${t}-${b.id}`} aria-hidden="true" inert className="invisible min-w-0">
-                      <ByHand start={b.id} />
+                      <ByHand start={b.id} code={code} />
                     </div>
                   ))
                 ) : (
@@ -147,7 +152,7 @@ export function Setup() {
                 ),
               )}
               {tab === "By hand" ? (
-                <ByHand />
+                <ByHand code={code} />
               ) : (
                 <>
                   <div className="relative flex min-w-0 flex-col">

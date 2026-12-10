@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SUGGESTED_PRICES, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, type ModelPrice } from "./modelPricing.ts";
+import { SUGGESTED_PRICES, cacheTokensFrom, checkPrices, costFromTokens, findListPrice, findPrice, parsePriceInput, resolveCost, resolveCostUsd, withCostSource, type ModelPrice } from "./modelPricing.ts";
 import { LIST_PRICES } from "../src/lib/list-prices.ts";
 import { DEFAULT_JUDGE_MODEL, MAX_DAILY_LIMIT, checkTrigger, estimatedGradeCost, judgeCost, judgeModel, startOfUtcDay, stepMatches, type RuleTrigger } from "./autoScoring.ts";
 
@@ -51,6 +51,19 @@ test("suggested prices cover current Claude and GPT-5 dated model ids", () => {
   assert.deepEqual(rate("gpt-5-2025-08-07"), [1.25, 10]);
 });
 
+test("newer models get their own suggested rate, not an older model's that shares the prefix", () => {
+  const rate = (id: string) => {
+    const found = findPrice(id, SUGGESTED_PRICES);
+    return found && [found.inputPerM, found.outputPerM];
+  };
+  assert.deepEqual(rate("gpt-5.6-luna"), [0.2, 1.2]);
+  assert.deepEqual(rate("gpt-5.5-2026-04-23"), [5, 30]);
+  assert.deepEqual(rate("gpt-6.2-sol"), [2, 10]);
+  assert.deepEqual(rate("gpt-6-luna"), [0.1, 0.5]);
+  assert.deepEqual(rate("claude-fable-5-2"), [8, 40]);
+  assert.deepEqual(rate("gemini-4-argon"), [4, 20]);
+});
+
 test("findPrice matches Bedrock ids with region and vendor prefixes", () => {
   const prices = [price("claude-3-5-sonnet", 3, 15), price("llama3-70b", 2.65, 3.5)];
   assert.equal(findPrice("anthropic.claude-3-5-sonnet-20240620-v1:0", prices)?.pattern, "claude-3-5-sonnet");
@@ -84,6 +97,33 @@ test("costFromTokens converts per-million prices and clamps bad token counts", (
   assert.equal(costFromTokens(p, Number.POSITIVE_INFINITY, 500_000), 5);
 });
 
+test("costFromTokens prices cache reads and writes at their own rates, inside the input count", () => {
+  const p: ModelPrice = { pattern: "m", inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.3, cacheWritePerM: 3.75 };
+  // 100 plain input, 800 cache reads, 100 cache writes, 500 output.
+  assert.equal(costFromTokens(p, 1000, 500, { read: 800, write: 100 }), (100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6);
+  // Cache counts larger than the input were counted apart from it, so they are added on top.
+  assert.equal(costFromTokens(p, 100, 0, { read: 800, write: 100 }), (100 * 3 + 800 * 0.3 + 100 * 3.75) / 1e6);
+  // A price without cache rates charges cached tokens as input.
+  assert.equal(costFromTokens(price("m", 2, 10), 1000, 0, { read: 800, write: 100 }), costFromTokens(price("m", 2, 10), 1000, 0));
+});
+
+test("cacheTokensFrom reads the usage shapes providers and integrations send", () => {
+  assert.deepEqual(cacheTokensFrom({ usage: { cache_read_input_tokens: 800, cache_creation_input_tokens: 100 } }), { read: 800, write: 100 });
+  assert.deepEqual(cacheTokensFrom({ usage: { prompt_tokens_details: { cached_tokens: 64 } } }), { read: 64, write: 0 });
+  assert.deepEqual(cacheTokensFrom({ usage: { input_tokens_details: { cached_tokens: 32 } } }), { read: 32, write: 0 });
+  assert.deepEqual(cacheTokensFrom({ usage: { input_token_details: { cache_read: 5, cache_write: 7 } } }), { read: 5, write: 7 });
+  assert.deepEqual(cacheTokensFrom({ usage: { cachedContentTokenCount: 9 } }), { read: 9, write: 0 });
+  assert.deepEqual(cacheTokensFrom({ cacheReadTokens: 3, cacheWriteTokens: 4 }), { read: 3, write: 4 });
+  assert.deepEqual(cacheTokensFrom(undefined), { read: 0, write: 0 });
+});
+
+test("list prices carry cache rates: listed cache reads, and Anthropic cache writes at 1.25 times input", () => {
+  const sonnet = findListPrice("claude-sonnet-4-6", LIST_PRICES);
+  assert.equal(sonnet?.cacheWritePerM, sonnet!.inputPerM * 1.25);
+  assert.ok(sonnet?.cacheReadPerM !== undefined && sonnet.cacheReadPerM < sonnet.inputPerM);
+  assert.equal(findListPrice("gpt-4o", LIST_PRICES)?.cacheWritePerM, undefined);
+});
+
 test("findListPrice takes date and version tags but never prices a newer model as an older one", () => {
   const list = [price("gpt-5"), price("gpt-4o"), price("gpt-4o-mini"), price("claude-3-5-sonnet")];
   assert.equal(findListPrice("gpt-4o-2024-08-06", list)?.pattern, "gpt-4o");
@@ -103,8 +143,15 @@ test("resolveCost orders reported, known zero, project prices, list prices, and 
   assert.deepEqual(resolveCost(0, "gpt-4o", 1000, 1000, undefined, list, true), { costUsd: 0, source: "reported" });
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 1000, 0, [price("gpt-4o", 1, 1)], list), { costUsd: 0.001, source: "project" });
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 1000, 0, undefined, list), { costUsd: 0.0025, source: "list" });
-  assert.deepEqual(resolveCost(undefined, "mystery", 1000, 0, undefined, list), { costUsd: 0, source: "none" });
+  assert.deepEqual(resolveCost(undefined, "mystery", 1000, 0, undefined, list), { costUsd: 0, source: "unpriced" });
   assert.deepEqual(resolveCost(undefined, "gpt-4o", 0, 0, undefined, list), { costUsd: 0, source: "none" });
+});
+
+test("withCostSource marks unknown prices and drops a mark the sender set", () => {
+  assert.deepEqual(withCostSource({ a: 1 }, "unpriced"), { a: 1, costSource: "none" });
+  assert.deepEqual(withCostSource({ costSource: "list" }, "unpriced"), { costSource: "none" });
+  assert.deepEqual(withCostSource({ costSource: "none" }, "none"), {});
+  assert.deepEqual(withCostSource({}, "list"), { costSource: "list" });
 });
 
 test("resolveCostUsd prefers a reported cost", () => {

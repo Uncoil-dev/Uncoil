@@ -1,8 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import { getFunctionName } from "convex/server";
 vi.mock("convex/react", () => ({
-  useQuery: () => ({ name: "Support agent", planTier: "pro" }),
+  useQuery: (ref: Parameters<typeof getFunctionName>[0]) =>
+    getFunctionName(ref) === "sharedTraces:listForProject" ? [] : { name: "Support agent", planTier: "pro" },
   useMutation: () => vi.fn(),
   useAction: () => vi.fn(),
 }));

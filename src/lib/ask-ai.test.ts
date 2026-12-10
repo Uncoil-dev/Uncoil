@@ -72,3 +72,11 @@ test("steps are labelled s1..sN in start-time order", () => {
   assert.deepEqual(labelSteps(unordered).map(({ label, span }) => `${label}=${span.spanId}`), ["s1=early", "s2=mid", "s3=late"]);
   assert.equal(unordered[0].spanId, "late");
 });
+
+test("the prompt asks for rule breaks, unsupported claims, quoted evidence and where the fix belongs", async () => {
+  const { SYSTEM_PROMPT } = await import("./ask-ai.ts");
+  assert.match(SYSTEM_PROMPT, /broke/);
+  assert.match(SYSTEM_PROMPT, /no tool result or earlier step supports/);
+  assert.match(SYSTEM_PROMPT, /exact quote/);
+  assert.match(SYSTEM_PROMPT, /where the fix belongs/);
+});

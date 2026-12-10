@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { plans } from "./pricing-plans.ts";
-import { memberLimit, memberLimitMessage, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE, usageSentence } from "./plan-limits.ts";
+import { memberLimit, memberLimitMessage, seatCounterLabel, planChangeRows, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE, usageSentence } from "./plan-limits.ts";
 
 test("free stops at its limit, Pro and Team at their limit plus 10%", () => {
   assert.equal(enforcedSpanLimit("free"), 50_000);
@@ -149,4 +149,15 @@ test("usageSentence states used of included, the reset date and what happens at 
   assert.match(pro, /^1 of 200,000 spans used this month\. Resets Jan 1\./);
   assert.match(pro, /pauses at 220,000/);
   assert.equal(usageSentence(5, "enterprise", now), "5 spans used this month. Enterprise has no monthly span cap.");
+});
+
+test("seat counter and plan change rows read from the plan table", () => {
+  assert.equal(seatCounterLabel(3, 2), "2 of 3 seats used");
+  assert.equal(seatCounterLabel(null, 5), "5 seats used");
+  assert.deepEqual(planChangeRows("free", "pro"), [
+    { label: "Steps a month", from: "50k", to: "200k" },
+    { label: "History", from: "30 days", to: "90 days" },
+    { label: "People", from: "2", to: "3" },
+  ]);
+  assert.deepEqual(planChangeRows("pro", "team").map((row) => row.label), ["Steps a month", "People"]);
 });

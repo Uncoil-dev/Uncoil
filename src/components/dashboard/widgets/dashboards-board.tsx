@@ -9,6 +9,7 @@ import { useWidgetData } from "./widget-data";
 import { WidgetBody } from "./widget-views";
 import { EmptyState } from "../empty/empty-state";
 import { SampleBoard } from "../empty/samples";
+import { StartScreen } from "./start-boards";
 
 const RANGES = [{ days: 7, label: "7 days" }, { days: 30, label: "30 days" }, { days: 90, label: "90 days" }];
 const STARTER = ["trace_volume", "error_rate", "cost_daily", "cost_by_model"];
@@ -154,11 +155,7 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
           {notice ? <p role={notice.tone === "error" ? "alert" : "status"} className={`mx-4 mt-4 border px-3 py-2 text-xs sm:mx-6 ${notice.tone === "error" ? "border-[#5B2B2B] bg-[#1A1010] text-[#FF8A8A]" : "border-[#1F4D38] bg-[#0E1A14] text-[#5BE3A0]"}`}>{notice.text}</p> : null}
           {boards === undefined ? <div className="grid gap-4 p-4 sm:p-6 md:grid-cols-2" role="status" aria-label="Loading dashboards">{Array.from({ length: 4 }, (_, i) => <div key={i} className="h-56 animate-pulse bg-[#11151A]" />)}</div>
             : !current ? (
-              <div className="mx-auto max-w-md p-10 text-center">
-                <h2 className={`${PAGE_FONT} text-2xl`}>Your own control room</h2>
-                <p className="mt-3 text-xs leading-5 text-[#8B93A1]">A board is a page of charts you choose: runs, failures, speed, cost, quality. Start with a ready-made set and change it any time.</p>
-                <form onSubmit={submitName} className="mt-5 flex gap-2"><label className="sr-only" htmlFor="first-dash">Board name</label><input id="first-dash" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Overview" className={`${field} h-8 flex-1`} /><button type="submit" disabled={busy} className={solid}>Create</button></form>
-              </div>
+              <StartScreen name={name} onName={setName} onSubmit={submitName} busy={busy} onPick={(board) => void guarded(async () => { const id = await store.create(board.name, true); for (const type of board.widgets) await store.addWidget(id, type); setPick(id); setNotice({ tone: "ok", text: `${board.name} created with ${board.widgets.length} widgets.` }); }, "That did not save. Check your connection and try again.")} />
             ) : (
               <div className="p-4 sm:p-6">
                 {edit ? (

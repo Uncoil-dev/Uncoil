@@ -8,11 +8,11 @@ import { Bench, emptyClass, Badge, buttonClass, Caption, CopyButton, ghostClass,
 import { useTokenizer } from "./use-tokenizer";
 import { samplePrompt } from "./samples";
 
-const COMPARE = ["gpt-5.4-mini", "gpt-4o", "claude-haiku-5-5", "claude-sonnet-5-5", "gemini-3.8-flash", "deepseek-v4-flash"];
+const COMPARE = ["gpt-6-luna", "gpt-6.2-sol", "claude-haiku-5-5", "claude-sonnet-5-5", "gemini-3.8-flash", "deepseek-flash"];
 
 export function PromptChecker() {
   const [text, setText] = useState("");
-  const [modelId, setModelId] = useState("gpt-4o");
+  const [modelId, setModelId] = useState("gpt-6.2-sol");
   const [reply, setReply] = useState(300);
   const [callsPerMonth, setCalls] = useState(100_000);
   const { tokenizer, status } = useTokenizer();

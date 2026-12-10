@@ -74,6 +74,7 @@ export function parseTraceFilters(searchParams: URLSearchParams, now = Date.now(
     errorGroup: /^[0-9a-f]{16}$/.test(searchParams.get("errorGroup") ?? "") ? searchParams.get("errorGroup")! : undefined,
     topic: isTopicId(searchParams.get("topic") ?? "") ? searchParams.get("topic")! : undefined,
     path: /^[0-9a-f]{1,16}$/.test(searchParams.get("path") ?? "") ? searchParams.get("path")! : undefined,
+    version: /^[0-9a-f]{1,16}$/.test(searchParams.get("version") ?? "") ? searchParams.get("version")! : undefined,
     node: stepKey(text(searchParams.get("node"))),
     edge: edge(searchParams.get("edge")),
     sort: validTraceSort(sort),

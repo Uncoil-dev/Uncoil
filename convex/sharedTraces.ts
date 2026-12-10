@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
+import { roleCanChange } from "./memberRoles";
 
 function orgField(identity: unknown, camel: "orgId" | "orgRole", snake: "org_id" | "org_role") {
   const value = (identity as Record<string, unknown>)[camel] ?? (identity as Record<string, unknown>)[snake];
@@ -13,11 +14,9 @@ function canAccessProject(project: Doc<"projects">, identity: { subject: string 
   return project.clerkUserId === identity.subject;
 }
 
-// Viewers can read traces but must not publish them outside the team.
+// Viewers and annotators can read traces but must not publish them outside the team.
 function canShare(project: Doc<"projects">, identity: { subject: string }) {
-  if (project.clerkUserId === identity.subject) return true;
-  const role = orgField(identity, "orgRole", "org_role");
-  return role !== "viewer" && role !== "org:viewer";
+  return roleCanChange(project, identity);
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;

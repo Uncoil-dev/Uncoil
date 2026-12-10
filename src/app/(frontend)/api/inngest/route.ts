@@ -1,5 +1,6 @@
 import { serve } from "inngest/next";
 import { inngest } from "@/lib/inngest";
+import { labelRuns, labelRunsSweep } from "@/inngest/run-labels";
 import { buildTopicMap, dailyTopicMaps } from "@/inngest/topics";
 import { errorCameBack } from "@/inngest/error-came-back";
 import { processSpan, processAlert, onboardingReminder, dailyRetention } from "@/lib/inngest-functions";
@@ -10,5 +11,5 @@ import { processSpan, processAlert, onboardingReminder, dailyRetention } from "@
  */
 export const { GET, POST, PUT } = serve({
   client: inngest,
-  functions: [processSpan, processAlert, onboardingReminder, dailyRetention, buildTopicMap, dailyTopicMaps, errorCameBack],
+  functions: [processSpan, processAlert, onboardingReminder, dailyRetention, buildTopicMap, dailyTopicMaps, errorCameBack, labelRuns, labelRunsSweep],
 });

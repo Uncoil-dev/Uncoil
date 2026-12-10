@@ -13,6 +13,7 @@ import type { BackfillPlan } from "@/lib/evaluator-backfill";
 import { formatScoreValue } from "@/lib/score-utils";
 import { EmptyState } from "../empty/empty-state";
 import { SampleEvaluators } from "../empty/samples";
+import { AgreementCheck } from "./agreement-check";
 
 type Row = FunctionReturnType<typeof api.evaluators.overview>[number];
 type Query = Record<string, string>;
@@ -221,6 +222,7 @@ function EvaluatorPanel({ projectId, row, now, onClose, onToggle, onEdit }: { pr
         </div>
         {evaluator.type === "code" ? <TryRule criteria={evaluator.criteria} /> : null}
         {evaluator.active ? <PastRuns projectId={projectId} evaluatorId={evaluator._id} /> : null}
+        {evaluator.type === "llm_judge" ? <AgreementCheck projectId={projectId} evaluatorId={evaluator._id} /> : null}
         {results?.some((result) => result.status === "failed") ? (
           <div>
             <h3 className="mb-1.5 text-[10px] uppercase tracking-wider text-[#FF8A8A]">Failing examples</h3>

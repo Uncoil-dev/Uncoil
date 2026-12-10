@@ -2,6 +2,7 @@
 const AUTH_ROUTES = [
   "/sign-in",
   "/sign-up",
+  "/sign-out",
   "/forgot-password",
   "/reset-password",
   "/accept-invitation",

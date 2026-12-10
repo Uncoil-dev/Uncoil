@@ -1,4 +1,7 @@
+import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
+import { api } from "./_generated/api";
+import schema from "./schema";
 import { isRetryable, normalizeFailureMix } from "./resilience";
 
 const MIX_ERROR = "failureMix must contain exactly success, timeout, 429, 500, and cost_overrun";
@@ -52,4 +55,16 @@ describe("isRetryable", () => {
     expect(isRetryable("success", all)).toBe(false);
     expect(isRetryable("cost_overrun", all)).toBe(false);
   });
+});
+
+test("annotators and viewers cannot start a resilience run", async () => {
+  const t = convexTest(schema, import.meta.glob("./**/*.ts"));
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash", apiKeyStatus: "active" }));
+  const args = { projectId, iterations: 5, failureMix: validMix, policySnapshot: { enforcementMode: "observe" as const, fallbackChain: [], retryPolicy: { maxAttempts: 1, backoffMs: 0, backoffMultiplier: 1, retryableErrors: [] } } };
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    await expect(t.withIdentity({ subject: orgRole, orgId: "org", orgRole }).mutation(api.resilience.createRun, args)).rejects.toThrow("Developer access required");
+  }
+  expect(await t.run((ctx) => ctx.db.query("resilienceRuns").collect())).toHaveLength(0);
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.resilience.createRun, args);
+  expect(await t.run((ctx) => ctx.db.query("resilienceRuns").collect())).toHaveLength(1);
 });

@@ -26,7 +26,7 @@ export const listProjectsForRetention = query({
     const projects = [];
     for (const project of page.page) {
       const kept = await ctx.db.query("keptRuns").withIndex("by_projectId_and_keepUntil", (q) => q.eq("projectId", project._id).gt("keepUntil", now)).first();
-      projects.push({ projectId: project._id, planTier: projectPlanTier(project, now), retentionDays: project.retentionDays, hasKeptRuns: kept !== null });
+      projects.push({ projectId: project._id, planTier: projectPlanTier(project, now), retentionDays: project.retentionDays, experimentRetentionDays: project.experimentRetentionDays, hasKeptRuns: kept !== null });
     }
     return { projects, continueCursor: page.isDone ? null : page.continueCursor };
   },
@@ -109,5 +109,42 @@ export const purgeProjectData = mutation({
     }
     hasMore ||= caches.length === BATCH;
     return { deleted, hasMore };
+  },
+});
+
+const EXPERIMENTS_PER_ROUND = 20;
+const RESULTS_PER_ROUND = 500;
+
+/**
+ * Deletes a project's experiments created before the cutoff, with their results, for the daily job only.
+ * Results go first, so an experiment is never removed while rows still point at it; a suite that used a removed
+ * experiment as its baseline simply has no baseline afterwards. Each call is bounded; hasMore asks for another.
+ */
+export const purgeExperiments = mutation({
+  args: { projectId: v.id("projects"), olderThan: v.number(), jobSecret: v.string() },
+  handler: async (ctx, { projectId, olderThan, jobSecret }) => {
+    if (!isJobAuthorized(jobSecret)) throw new Error("Retention job unauthorized");
+    const old = await ctx.db
+      .query("experiments")
+      .withIndex("by_projectId_and_createdAt", (q) => q.eq("projectId", projectId).lt("createdAt", olderThan))
+      .take(EXPERIMENTS_PER_ROUND);
+    if (old.length === 0) return { deleted: 0, hasMore: false };
+    const suites = await ctx.db.query("evaluationSuites").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(500);
+    let deleted = 0;
+    let budget = RESULTS_PER_ROUND;
+    for (const experiment of old) {
+      const results = await ctx.db.query("experimentResults").withIndex("by_experimentId", (q) => q.eq("experimentId", experiment._id)).take(budget + 1);
+      for (const result of results.slice(0, budget)) await ctx.db.delete(result._id);
+      deleted += Math.min(results.length, budget);
+      // Out of budget with results left: stop here and finish this experiment next round.
+      if (results.length > budget) return { deleted, hasMore: true };
+      budget -= results.length;
+      for (const suite of suites) {
+        if (suite.baselineExperimentId === experiment._id) await ctx.db.patch(suite._id, { baselineExperimentId: undefined });
+      }
+      await ctx.db.delete(experiment._id);
+      deleted++;
+    }
+    return { deleted, hasMore: old.length === EXPERIMENTS_PER_ROUND };
   },
 });

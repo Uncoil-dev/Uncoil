@@ -11,6 +11,7 @@ import {
   tokenSplit,
   runTokenSplit,
   costOutlier,
+  traceTotals,
   compactNumber,
   costShareLabel,
   contentNotRecorded,
@@ -530,6 +531,18 @@ test("runTokenSplit: hit rate is taken over all input of the run, not averaged p
   assert.equal(run.cacheRead, 900);
   assert.equal(run.fresh, 9100);
   assert.equal(run.cacheHitPct, 9);
+
+test("traceTotals sums errors and cost and takes the median latency of the listed runs", () => {
+  const totals = traceTotals([
+    { errorCount: 2, totalCostUsd: "0.10", durationMs: 100 },
+    { errorCount: 0, totalCostUsd: 0.05, durationMs: 900 },
+    { errorCount: 1, totalCostUsd: null, durationMs: 300 },
+    { errorCount: 0, totalCostUsd: 0.01, durationMs: 500 },
+  ]);
+  assert.equal(totals.errors, 3);
+  assert.ok(Math.abs(totals.costUsd - 0.16) < 1e-9);
+  assert.equal(totals.p50Ms, 400);
+  assert.equal(traceTotals([]).p50Ms, null);
 });
 
 test("parseTypedRange reads a number and unit, caps at the maximum, and rejects anything else", () => {

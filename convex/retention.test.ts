@@ -286,3 +286,95 @@ test("the job learns which projects keep runs and gets exactly their kept run id
   expect(await t.query(api.retention.listKeptRunIds, { jobSecret: SECRET, projectId })).toEqual({ runIds: ["kept"], continueCursor: null });
   await expect(t.query(api.retention.listKeptRunIds, { jobSecret: "wrong", projectId })).rejects.toThrow("unauthorized");
 });
+
+async function addExperiment(t: T, projectId: Id<"projects">, createdAt: number, results: number) {
+  return t.run(async (ctx) => {
+    const datasetId = await ctx.db.insert("datasets", { projectId, name: `d${createdAt}`, createdBy: "owner", createdAt, updatedAt: createdAt });
+    const datasetItemId = await ctx.db.insert("datasetItems", { projectId, datasetId, input: "q", createdAt });
+    const experimentId = await ctx.db.insert("experiments", { projectId, datasetId, name: "e", status: "completed", createdBy: "owner", createdAt });
+    for (let i = 0; i < results; i++) await ctx.db.insert("experimentResults", { projectId, experimentId, datasetItemId, output: "a", createdAt });
+    return { experimentId, datasetId };
+  });
+}
+const rows = (t: T, table: "experiments" | "experimentResults") => t.run(async (ctx) => (await ctx.db.query(table).collect()).length);
+
+test("old experiments go with their results; newer ones, other projects and suites stay", async () => {
+  const { t, projectId } = await setup();
+  const other = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkUserId: "x" }));
+  const old = await addExperiment(t, projectId, CUTOFF - 1, 3);
+  await addExperiment(t, projectId, CUTOFF, 2);
+  await addExperiment(t, other, CUTOFF - 1, 1);
+  const suiteId = await t.run((ctx) =>
+    ctx.db.insert("evaluationSuites", { projectId, name: "s", datasetId: old.datasetId, evaluatorIds: [], baselineExperimentId: old.experimentId, active: true, createdBy: "owner", createdAt: 1, updatedAt: 1 }),
+  );
+
+  const result = await t.mutation(api.retention.purgeExperiments, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
+  expect(result).toEqual({ deleted: 4, hasMore: false });
+  expect(await rows(t, "experiments")).toBe(2);
+  expect(await rows(t, "experimentResults")).toBe(3);
+  const suite = await t.run((ctx) => ctx.db.get(suiteId));
+  expect(suite).not.toBeNull();
+  expect(suite?.baselineExperimentId).toBeUndefined();
+});
+
+test("a large experiment is removed over several rounds, results before the experiment", async () => {
+  const { t, projectId } = await setup();
+  await addExperiment(t, projectId, CUTOFF - 1, 501);
+  const first = await t.mutation(api.retention.purgeExperiments, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
+  expect(first).toEqual({ deleted: 500, hasMore: true });
+  expect(await rows(t, "experiments")).toBe(1);
+  const second = await t.mutation(api.retention.purgeExperiments, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
+  expect(second).toEqual({ deleted: 2, hasMore: false });
+  expect(await rows(t, "experiments")).toBe(0);
+  expect(await rows(t, "experimentResults")).toBe(0);
+});
+
+test("only the retention job may purge experiments", async () => {
+  const { t, projectId } = await setup();
+  await addExperiment(t, projectId, CUTOFF - 1, 1);
+  await expect(t.withIdentity({ subject: "owner" }).mutation(api.retention.purgeExperiments, { projectId, olderThan: CUTOFF, jobSecret: "wrong" })).rejects.toThrow("Retention job unauthorized");
+  expect(await rows(t, "experiments")).toBe(1);
+});
+
+test("experiment retention is checked, capped by the plan and cleared with null", async () => {
+  const { t, projectId } = await setup();
+  const owner = t.withIdentity({ subject: "owner" });
+  await expect(owner.mutation(api.projects.updateProject, { projectId, experimentRetentionDays: 0 })).rejects.toThrow("between 1 and 3650");
+  await expect(owner.mutation(api.projects.updateProject, { projectId, experimentRetentionDays: 31 })).rejects.toThrow("30 days at most");
+  await owner.mutation(api.projects.updateProject, { projectId, experimentRetentionDays: 14, retentionDays: 7 });
+  expect(await t.run((ctx) => ctx.db.get(projectId))).toMatchObject({ experimentRetentionDays: 14, retentionDays: 7 });
+  const listed = await t.query(api.retention.listProjectsForRetention, { jobSecret: SECRET });
+  expect(listed.projects[0]).toMatchObject({ retentionDays: 7, experimentRetentionDays: 14 });
+  await owner.mutation(api.projects.updateProject, { projectId, experimentRetentionDays: null });
+  expect(await t.run((ctx) => ctx.db.get(projectId))).not.toHaveProperty("experimentRetentionDays");
+});
+
+test("a locked window can only be changed by an organization admin, and only they can lock it", async () => {
+  const { t, projectId } = await setup();
+  // The project's creator is a plain member of its organization.
+  const creator = t.withIdentity({ subject: "owner", org_id: "org", org_role: "org:member" });
+  const orgAdmin = t.withIdentity({ subject: "boss", org_id: "org", org_role: "org:admin" });
+  await creator.mutation(api.projects.updateProject, { projectId, retentionDays: 20 });
+  await expect(creator.mutation(api.projects.setRetentionLock, { projectId, locked: true })).rejects.toThrow("Only an organization admin");
+
+  await orgAdmin.mutation(api.projects.setRetentionLock, { projectId, locked: true });
+  expect(await creator.query(api.projects.getProjectForAdmin, { projectId })).toMatchObject({ retentionLocked: true, canLockRetention: false });
+  await expect(creator.mutation(api.projects.updateProject, { projectId, retentionDays: 5 })).rejects.toThrow("locked by an organization admin");
+  await expect(creator.mutation(api.projects.updateProject, { projectId, experimentRetentionDays: 5 })).rejects.toThrow("locked by an organization admin");
+  // Resending the same window with other settings still saves.
+  await creator.mutation(api.projects.updateProject, { projectId, retentionDays: 20, name: "Renamed" });
+  await orgAdmin.mutation(api.projects.updateProject, { projectId, retentionDays: 5 });
+  expect(await t.run((ctx) => ctx.db.get(projectId))).toMatchObject({ name: "Renamed", retentionDays: 5, retentionLocked: true });
+
+  await orgAdmin.mutation(api.projects.setRetentionLock, { projectId, locked: false });
+  await creator.mutation(api.projects.updateProject, { projectId, retentionDays: 3 });
+  const audit = await t.run((ctx) => ctx.db.query("auditLogs").collect());
+  expect(audit.map((row) => row.summary)).toEqual(expect.arrayContaining(["Retention locked", "Retention unlocked"]));
+});
+
+test("on a personal project the owner may lock retention", async () => {
+  const { t } = await setup();
+  const personal = await t.run((ctx) => ctx.db.insert("projects", { name: "Mine", clerkUserId: "solo" }));
+  await t.withIdentity({ subject: "solo" }).mutation(api.projects.setRetentionLock, { projectId: personal, locked: true });
+  expect(await t.run((ctx) => ctx.db.get(personal))).toMatchObject({ retentionLocked: true });
+});

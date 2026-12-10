@@ -15,7 +15,7 @@ export const noPerSeatPricing: Answer = {
   },
   points: [
     { heading: "What you pay for", body: "The bill follows spans, the steps your agents record. Members are included up to the number in the plan, with no charge per person." },
-    { heading: "Solo builders", body: "The Free plan covers one person on a real agent. Pro adds alerts and room for a small team." },
+    { heading: "Solo builders", body: "The Free plan covers two people on a real agent. Pro adds alerts and room for a small team." },
     { heading: "Check the numbers", body: "Seat prices add up before any trace arrives. Compare tools with your own team size and traffic, not a single headline price." },
   ],
   link: { href: "/pricing", label: "See the plans" },

@@ -184,7 +184,7 @@ export function PricingHero({ interval, onInterval, t, founding }: HeroProps) {
             </h1>
           </div>
           <div className="grid gap-4 lg:justify-items-end">
-            <p className={`max-w-sm text-[#eceae3]/70 lg:text-right ${BODY}`}>One price a month per project. Never a bill for going over. Only spans count: scores and evals are free.</p>
+            <p className={`max-w-sm text-[#eceae3]/70 lg:text-right ${BODY}`}>One price a month per project. Never a bill for going over. Only spans count toward the limit; scores never do.</p>
             <Toggle interval={interval} onInterval={onInterval} t={t} />
           </div>
         </div>

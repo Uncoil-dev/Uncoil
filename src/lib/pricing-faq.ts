@@ -1,6 +1,8 @@
-import { PLAN_RETENTION_DAYS } from "@/lib/retention";
+import { KEEP_DAYS, KEPT_RUN_LIMITS, PLAN_RETENTION_DAYS } from "@/lib/retention";
 import { plans } from "@/lib/pricing-plans";
 import { BACKUP_DAYS, TRACE_STORE_LOCATION } from "@/lib/data-locations";
+import { AI_CHECK_LEVEL_PRICES, AI_CHECK_PACKS } from "@/lib/ai-check-packs";
+import { FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH } from "@/lib/plan-limits";
 
 type Entry = readonly [string, string];
 type FaqCopy = { faqs: readonly Entry[]; foundingFaq: Entry };
@@ -10,7 +12,7 @@ const { free, pro, team } = PLAN_RETENTION_DAYS;
 /** Retention answer, with day counts taken from the plan limits. */
 export const retentionFaq: Entry = [
   "What happens to my traces after the history window?",
-  `Traces older than your plan's history (${free} days on Free, ${pro} on Pro, ${team} on Team) are removed. A project can choose a shorter window, but never a longer one than its plan allows. See /docs/plans-and-limits for details.`,
+  `Traces older than your plan's history (${free} days on Free, ${pro} on Pro, ${team} on Team) are removed. A project can choose a shorter window, but never a longer one than its plan allows. To hold on to a run you care about, such as a failure you are still fixing, open it and press Keep run: it stays ${KEEP_DAYS} days on every plan (up to ${KEPT_RUN_LIMITS.free} runs on Free, ${KEPT_RUN_LIMITS.pro.toLocaleString("en-US")} on Pro, ${KEPT_RUN_LIMITS.team.toLocaleString("en-US")} on Team). See /docs/plans-and-limits for details.`,
 ];
 
 /** Seat answer, with member counts taken from the plan data. */
@@ -21,9 +23,17 @@ export const seatsFaq: Entry = [
     .join(", ")}.`,
 ];
 
+const count = (value: number) => value.toLocaleString("en-US");
+
+/** AI checks answer, with allowances and prices taken from the billing constants. */
+export const aiChecksFaq: Entry = [
+  "How do AI checks work, and can they surprise me with a bill?",
+  `AI checks (AI judges and AI test grades) run on our model. Free includes ${FREE_AI_CHECKS_PER_DAY} a day, Pro ${count(INCLUDED_AI_CHECKS_PER_MONTH.pro)} a month and Team ${count(INCLUDED_AI_CHECKS_PER_MONTH.team)} a month. On Pro or Team you can add a monthly level: ${Object.entries(AI_CHECK_LEVEL_PRICES).map(([checks, cents]) => `${count(Number(checks))} more for $${cents / 100}`).join(", ")}. Anyone can buy one-time top-ups: ${AI_CHECK_PACKS.map((pack) => `${count(pack.checks)} for $${pack.priceCents / 100}`).join(", ")}, good for 12 months. Everything is paid up front and never billed after use: when it runs out, AI checks pause. With your own AI key, checks are unlimited and cost nothing from us. See /docs/evaluation.`,
+];
+
 /** Single source for the pricing questions shown on the page and in its FAQ structured data. */
 export function pricingFaqEntries(copy: FaqCopy, founding: boolean) {
-  const base = [...copy.faqs, seatsFaq, retentionFaq];
+  const base = [...copy.faqs, seatsFaq, retentionFaq, aiChecksFaq];
   return founding ? [...base, copy.foundingFaq] : base;
 }
 
@@ -40,7 +50,7 @@ export const dataFaq: Entry = [
 /** What counts toward the monthly limit: spans only. Scores and eval results are kept in their own tables. */
 export const countsFaq: Entry = [
   "What counts toward my monthly spans?",
-  "Only spans: each step your agent sends. Scores, eval results, comments and alerts are not counted, so checking your runs never eats into your plan.",
+  "Only spans: each step your agent sends. Scores, eval results, comments and alerts are not counted, so checking your runs never eats into your span limit. AI checks that run on our model have their own allowance, covered in the AI checks question.",
 ];
 
 /** Ways to use fewer spans, all built into the SDKs. */

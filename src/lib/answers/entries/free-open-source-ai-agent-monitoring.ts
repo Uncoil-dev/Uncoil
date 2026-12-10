@@ -11,11 +11,11 @@ export const freeOpenSourceMonitoring: Answer = {
     caption: "What the Free plan includes",
     columns: ["Limit", "Free plan"],
     rows: [
-      ["Spans per month", "10,000"],
-      ["Spans per day", "2,000"],
+      ["Spans per month", "50,000"],
+      ["Spans per day", "10,000"],
       ["Projects", "2 per account"],
-      ["Members", "1"],
-      ["History", "7 days"],
+      ["Members", "2"],
+      ["History", "30 days"],
     ],
   },
   points: [

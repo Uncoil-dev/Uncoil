@@ -24,6 +24,7 @@ from .release import resolve_release
 from .step_limit import StepLimitError, open_limit, close_limit, count_step
 from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, reset_guard_spend, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
 from .version import __version__
+from .spool import Spool
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Union, TypeVar, cast
@@ -438,7 +439,7 @@ class UncoilClient:
         "us": "https://us.cloud.uncoil.dev",
     }
 
-    def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None, enabled: Optional[bool] = None, metadata: Optional[Dict[str, Any]] = None, flush_on_exit: bool = True, debug: Optional[bool] = None):
+    def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None, enabled: Optional[bool] = None, metadata: Optional[Dict[str, Any]] = None, flush_on_exit: bool = True, debug: Optional[bool] = None, spool: Union[bool, str, None] = None):
         self.on_error = on_error
         # When False, spans still queued at interpreter exit are left for the caller's own flush().
         self.flush_on_exit = flush_on_exit
@@ -505,6 +506,18 @@ class UncoilClient:
         self._sender: Optional[threading.Thread] = None
         self._paused_until = 0.0  # monotonic time before which the sender holds back after a 429
         self._sender_lock = threading.Lock()
+        # Spans wait in a file on disk until Uncoil answers, and the next start sends what a crash left behind.
+        self._spool = Spool.create(self.api_key, spool) if self.api_key else None
+        if self._spool:
+            try:
+                saved, release_claimed = self._spool.take_abandoned()
+                if saved:
+                    self._log(f"sending {len(saved)} spans left on disk by an earlier run")
+                for item in saved:
+                    self._send_span(item)
+                release_claimed()  # _send_span wrote each one to this client's spool first
+            except Exception:
+                pass  # replay is best effort and must never break the app
 
     @staticmethod
     def _api_key_region(api_key: str) -> Optional[str]:
@@ -598,6 +611,15 @@ class UncoilClient:
         where = f" -> {self.host}/dashboard/{quote(project, safe='')}/tracing/{quote(run_id, safe='')}" if project else f" (run {run_id})"
         print(f'Uncoil: run failed at step "{step_name}"{where}', file=sys.stderr)
 
+    def _announce_finished_run(self, run_id: str):
+        """Print the link to a finished run in an interactive terminal. Off in production, without a project id, and when UNCOIL_RUN_LINKS is 0, false, no or off."""
+        project = (self.project_id or os.environ.get("UNCOIL_PROJECT_ID") or "").strip()
+        if not self.failure_links or not project or not (sys.stderr and sys.stderr.isatty()):
+            return
+        if (os.environ.get("UNCOIL_RUN_LINKS") or "").strip().lower() in ("0", "false", "no", "off"):
+            return
+        print(f"Uncoil: run done -> {self.host}/dashboard/{quote(project, safe='')}/tracing/{quote(run_id, safe='')}", file=sys.stderr)
+
     def _sampled_out(self, span: Dict[str, Any]) -> bool:
         if self.sample_rate >= 1:
             return False
@@ -614,6 +636,11 @@ class UncoilClient:
 
     def _send_span(self, span: Dict[str, Any]):
         """Hand the span to the background sender so tracing never waits on the network."""
+        if self._spool and isinstance(span.get("spanId"), str):
+            try:
+                self._spool.write(span["spanId"], json.dumps(span, default=str))
+            except Exception:
+                pass
         with self._sender_lock:
             # The thread check also restarts the sender in a forked child, where threads do not survive.
             if self._sender is None or not self._sender.is_alive():
@@ -645,6 +672,8 @@ class UncoilClient:
                 pass  # a failure while reporting (for example a closed stdout) or an exit request must not stop the sender and strand queued spans
             finally:
                 self._queue.task_done()
+                if self._spool and self._queue.unfinished_tasks == 0:
+                    self._spool.compact()
 
     def flush(self, timeout: Optional[float] = 10) -> bool:
         """Wait until queued spans are sent. Returns False if some are still waiting after ``timeout`` seconds; ``None`` waits until all are sent."""
@@ -679,6 +708,9 @@ class UncoilClient:
                     time.sleep(_retry_after_seconds(response))
                     continue
                 break
+            # An answer other than a 5xx, 408 or 429 is final, so the span leaves the disk copy; those are tried again on the next start.
+            if self._spool and status < 500 and status not in (408, 429):
+                self._spool.done(span.get("spanId", ""))
             if status == 429:
                 if self._report_plan_limit(response):
                     return
@@ -1226,6 +1258,8 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)
             else:
                 _mark_failed_step(error, name)
+        elif root:
+            _client(client)._announce_finished_run(current_run_id())
         try:
             _client(client).ingest(**payload)
         finally:
@@ -1455,3 +1489,4 @@ def openai_agents_processor(**options: Any) -> Any:
     from .openai_agents import UncoilTracingProcessor
     return UncoilTracingProcessor(**options)
 from .auto import init, uninit
+from .evals import Eval, exact_match, includes, format_eval

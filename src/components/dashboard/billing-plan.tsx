@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { BillingInterval } from "@/lib/billing-links";
 import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId } from "@/lib/pricing-plans";
+import { keptRunsLine } from "@/lib/retention";
 
 type PlanCardData = {
   id: PlanId | "enterprise";
@@ -49,6 +50,7 @@ export function buildPlanCards(interval: BillingInterval): PlanCardData[] {
     features: [
       `${plan.spans.toUpperCase()} spans / month`,
       `${plan.retention.replace(" days", "-day")} retention`,
+      keptRunsLine(plan.id),
       projectsLabel(plan),
       `${plan.members} team ${plan.members === "1" ? "member" : "members"}`,
       ...plan.features,
@@ -66,6 +68,8 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   const usage = useQuery(api.billing.getMonthlyUsage, projectId ? {
     projectId: projectId as Id<"projects">,
   } : "skip");
+
+  const kept = useQuery(api.keptRuns.keptRunUsage, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
 
   if (summary === undefined) {
     return (
@@ -88,7 +92,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <StatTile
           label="Current plan"
           value={currentPlan.toUpperCase()}
@@ -96,6 +100,11 @@ export function BillingPlan({ projectId }: { projectId: string }) {
         />
         <StatTile label="Saved spend" value={formatCurrency(summary.totals.totalCostUsd)} detail={`${summary.totals.totalRuns.toLocaleString()} saved runs`} />
         <StatTile label="Saved spans" value={summary.totals.totalSpans.toLocaleString()} detail={`${summary.totals.failedRuns.toLocaleString()} failed runs`} />
+        <StatTile
+          label="Kept runs"
+          value={kept ? `${kept.kept.toLocaleString()} / ${kept.limit.toLocaleString()}` : "-"}
+          detail={kept ? `Each kept ${kept.keepDays} days past your history` : "Open a run and press Keep run"}
+        />
       </div>
 
       <Panel

@@ -200,3 +200,57 @@ export function withCacheReason<T extends CachedPayload>(
     },
   };
 }
+
+/** Reads many plain string values at once; missing keys (or no Redis) come back as null. */
+export async function getStrings(keys: string[]): Promise<Array<string | null>> {
+  if (!keys.length) return [];
+  try {
+    const client = await connectRedis();
+    if (!client) return keys.map(() => null);
+    return (await client.mGet(keys)).map((value) => (typeof value === "string" ? value : null));
+  } catch (error) {
+    console.error("Failed to read Redis cache:", error);
+    return keys.map(() => null);
+  }
+}
+
+/** Writes many plain string values with one expiry; a failure only skips the cache. */
+export async function setStrings(entries: Array<[string, string]>, ttlSeconds: number) {
+  if (!entries.length) return;
+  try {
+    const client = await connectRedis();
+    if (!client) return;
+    const multi = client.multi();
+    for (const [key, value] of entries) multi.set(key, value, { EX: ttlSeconds });
+    await multi.exec();
+  } catch (error) {
+    console.error("Failed to write Redis cache:", error);
+  }
+}
+
+/** Sets `key` only if it is not set yet. True when this call claimed it, false when it was already there. Throws without Redis. */
+export async function claimOnce(key: string, ttlSeconds: number): Promise<boolean> {
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  return (await client.set(key, "1", { NX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK";
+}
+
+/** Gives a key set by `claimOnce` a new expiry; a failure is only logged. */
+export async function extendClaim(key: string, ttlSeconds: number) {
+  try {
+    const client = await connectRedis();
+    if (client) await client.expire(key, Math.max(1, Math.floor(ttlSeconds)));
+  } catch (error) {
+    console.error("Failed to extend Redis claim:", error);
+  }
+}
+
+/** Drops a key set by `claimOnce`; a failure is only logged. */
+export async function releaseClaim(key: string) {
+  try {
+    const client = await connectRedis();
+    if (client) await client.del(key);
+  } catch (error) {
+    console.error("Failed to release Redis claim:", error);
+  }
+}

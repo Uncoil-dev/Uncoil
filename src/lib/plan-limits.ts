@@ -30,6 +30,22 @@ export function memberLimitMessage(limit: number | null, seatsUsed: number): str
   return `Your plan allows ${limit} member${limit === 1 ? "" : "s"}. Upgrade to invite more people.`;
 }
 
+/** Seat counter shown beside the invite form: people plus open invitations against the plan limit. */
+export function seatCounterLabel(limit: number | null, seatsUsed: number): string {
+  return limit === null ? `${seatsUsed} seats used` : `${seatsUsed} of ${limit} seats used`;
+}
+
+/** One row per limit that changes when moving between plans, e.g. "Steps a month: 50k to 200k". */
+export function planChangeRows(from: PlanId, to: PlanId): { label: string; from: string; to: string }[] {
+  const a = planById(from);
+  const b = planById(to);
+  return [
+    { label: "Steps a month", from: a.spans, to: b.spans },
+    { label: "History", from: a.retention, to: b.retention },
+    { label: "People", from: a.members, to: b.members },
+  ].filter((row) => row.from !== row.to);
+}
+
 export type UsageLevel = "ok" | "warn" | "over" | "blocked";
 
 /** Where a project stands against its plan: ok under 80%, warn from 80%, over the included spans, blocked once new data is refused. */
@@ -119,8 +135,8 @@ export function trimOversizedSpan<T extends Record<string, unknown>>(span: T): {
   return { span: next as T, trimmed };
 }
 
-/** Daily cap for Free: 2,000 spans. Room for a heavy day of testing, but one runaway loop cannot burn the 10k month. */
-export const FREE_DAILY_SPAN_LIMIT = 2_000;
+/** Daily cap for Free: 10,000 spans. Room for a heavy day of testing, but one runaway loop cannot burn the 50k month. */
+export const FREE_DAILY_SPAN_LIMIT = 10_000;
 
 export function dailySpanLimit(tier: string | undefined): number | null {
   return (tier ?? "free") === "free" ? FREE_DAILY_SPAN_LIMIT : null;
@@ -135,3 +151,37 @@ export function secondsUntilNextDay(now: Date) {
 /** Rate-limit refusals (429s) one Free key may collect in ten minutes before it is paused automatically. */
 export const ABUSE_STRIKE_LIMIT = 30;
 export const ABUSE_STRIKE_WINDOW_SECONDS = 600;
+
+/** AI checks (AI judge grades run on Uncoil's own model key) a Free project gets per UTC day. Code checks are not counted. */
+export const FREE_AI_CHECKS_PER_DAY = 50;
+
+/** AI checks all Free projects together may run on Uncoil's model key per UTC month: about $10 at roughly $0.00025 a check. */
+export const FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS = 40_000;
+
+/** Shown when a Free project has no AI checks left on Uncoil's key, for the day or because the month's shared budget is used. */
+export const AI_CHECK_LIMIT_MESSAGE = `Free AI checks on Uncoil's model are used up for now (${FREE_AI_CHECKS_PER_DAY} a day per project). Add your own AI key in Project settings to keep checking with no limit, or upgrade: ${UPGRADE_URL}`;
+
+/** AI checks on Uncoil's model key included each UTC month with a paid plan. */
+export const INCLUDED_AI_CHECKS_PER_MONTH = { pro: 2_000, team: 5_000 } as const;
+
+/** Monthly AI check levels a paid project can add on top of its plan, in checks per month. 0 means none added. */
+export const AI_CHECK_LEVELS = [0, 5_000, 20_000, 60_000] as const;
+
+/** How long prepaid AI check top-ups stay usable after purchase. */
+export const AI_CHECK_TOPUP_DAYS = 365;
+
+/** Monthly AI checks for a paid plan (included plus the chosen level), or null when the plan has no monthly limit. */
+export function aiCheckMonthlyLimit(tier: string | undefined, level: number | undefined): number | null {
+  if (tier !== "pro" && tier !== "team") return null;
+  return INCLUDED_AI_CHECKS_PER_MONTH[tier] + (level ?? 0);
+}
+
+/** Daily AI check limit for a plan, or null when the plan has none. */
+export function aiCheckDailyLimit(tier: string | undefined): number | null {
+  return (tier ?? "free") === "free" ? FREE_AI_CHECKS_PER_DAY : null;
+}
+
+/** Calendar day in UTC, e.g. "2026-12-09"; the key the daily AI check count is kept under. */
+export function utcDay(now: number) {
+  return new Date(now).toISOString().slice(0, 10);
+}

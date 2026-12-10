@@ -37,7 +37,7 @@ function present(note: { id: string; fingerprint: string; note: string; runId?: 
 
 /** Saves a fix note under a failure fingerprint for the key's own project. */
 export async function POST(request: Request) {
-  const auth = await projectForApiKeyRequest(request);
+  const auth = await projectForApiKeyRequest(request, "manage");
   if ("error" in auth) return auth.error;
   if (!(await withinLimit(auth.projectId, "write"))) return tooMany();
 

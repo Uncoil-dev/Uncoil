@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import { BACKUP_DAYS } from "@/lib/data-locations";
 import { plans } from "@/lib/pricing-plans";
+import { KEEP_DAYS } from "@/lib/retention";
 import { Eyebrow } from "./eyebrow";
 import { AFTER_EYEBROW, LABEL, WRAP } from "./ui";
 
@@ -15,7 +16,7 @@ export const FAQS: readonly (readonly [string, string])[] = [
   ["What is a span?", "One recorded step in a run: a model call, a tool call, a retrieval. Plans are sized by spans per month."],
   ["Do I have to rewrite my agent?", "No. Call init() once at startup and every OpenAI and Anthropic call is traced, with no client wrapping; in Python that covers LangChain and LangGraph too. In TypeScript, LangChain takes one callback handler and the Vercel AI SDK one middleware."],
   ["Where is my data kept?", "Traces are stored in a database we run ourselves in Frankfurt, Germany. Queued span events pass through a service in the United States, so there is no claim of end-to-end EU residency. Email, phone, card, SSN and API-key patterns are removed before they leave the EU region. The security page lists every place."],
-  ["How long are traces kept?", `${free.retention} on ${free.name}, ${pro.retention} on ${pro.name} and ${team.retention} on ${team.name}. Enterprise sets its own retention.`],
+  ["How long are traces kept?", `${free.retention} on ${free.name}, ${pro.retention} on ${pro.name} and ${team.retention} on ${team.name}. Enterprise sets its own retention. Any run you press Keep run on stays ${KEEP_DAYS} days on every plan.`],
   ["Does it take OpenTelemetry?", "Yes. If your framework already emits spans, point an OTLP HTTP JSON exporter at Uncoil with your project key. The integrations docs show the endpoint."],
   ["Is the code open?", "Yes. The code is public on GitHub under the MIT license, and the docs cover self-hosting."],
   ["Can I export or delete my data?", `Yes. A project admin can download one JSON file with a project's traces, scores, alerts, comments, prompts and datasets, and can delete the project. Deleting removes its traces and records and stops its API key. Encrypted backups roll off within ${BACKUP_DAYS} days.`],
@@ -43,18 +44,20 @@ type FaqProps = {
   items?: readonly (readonly [string, string])[];
   title?: string;
   titleId?: string;
+  /** Chapter number in the eyebrow; empty shows the eyebrow without a number. */
   n?: string;
+  eyebrow?: boolean;
   more?: { href: string; label: string };
 };
 
-/** The landing page's questions; other pages pass their own list, heading and side link. */
-export function Faq({ items = FAQS, title = "Quick answers.", titleId = "mix-faq-title", n = "08", more = { href: "/docs", label: "More in the docs" } }: FaqProps = {}) {
+/** The homepage's questions by default; another page passes its own list, heading and side link. */
+export function Faq({ items = FAQS, title = "Quick answers.", titleId = "mix-faq-title", n = "08", eyebrow = true, more = { href: "/docs", label: "More in the docs" } }: FaqProps = {}) {
   return (
     <section id="faq" className="scroll-mt-16 px-5 py-10 text-[#090909] md:px-10 md:py-14" aria-labelledby={titleId}>
       <div className={WRAP}>
-        <Eyebrow n={n || undefined} on="cream">Questions</Eyebrow>
+        {eyebrow && <Eyebrow n={n || undefined} on="cream">Questions</Eyebrow>}
         {/* Compact: the heading and docs link on one line, the questions in two columns below. */}
-        <div className={`${AFTER_EYEBROW} flex flex-wrap items-end justify-between gap-x-10 gap-y-3`}>
+        <div className={`${eyebrow ? AFTER_EYEBROW : ""} flex flex-wrap items-end justify-between gap-x-10 gap-y-3`}>
           <h2 id={titleId} className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em]">{title}</h2>
           <Link href={more.href} className={`inline-flex min-h-11 w-fit items-center gap-2 underline underline-offset-4 hover:text-black/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`}>
             {more.label} <ArrowRight className="size-3.5" aria-hidden="true" />

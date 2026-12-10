@@ -182,7 +182,7 @@ export const getMonthlyUsage = query({
       .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gte("createdAt", monthStart))
       .take(USAGE_RUN_SCAN_LIMIT + 1);
     const truncated = runs.length > USAGE_RUN_SCAN_LIMIT;
-    const spans = runs.slice(0, USAGE_RUN_SCAN_LIMIT).reduce((sum, run) => sum + run.spanCount, 0);
+    const spans = runs.slice(0, USAGE_RUN_SCAN_LIMIT).reduce((sum, run) => sum + (run.testTrace ? 0 : run.spanCount), 0);
     return { spans, truncated, planTier: projectPlanTier(project, Date.now()), trialAvailable: trialDaysFor(project) > 0 };
   },
 });

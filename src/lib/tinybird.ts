@@ -835,6 +835,24 @@ export async function finishedTraceRunIds(projectId: string, filters: TraceListF
   return rows.map((row) => row.runId);
 }
 
+export type BackfillRun = { runId: string; spanId: string; spanType: string; modelId: string; input: string; output: string };
+
+/**
+ * Finished runs (quiet for 5 minutes) in a time range with the step an evaluator grades: the run's closing step,
+ * or its last step when none closed. Text is read only for the runs asked for, never for the whole scan.
+ */
+export async function backfillRuns(projectId: string, fromMs: number, toMs: number, limit: number, runIds?: string[]) {
+  const where = `projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${Math.floor(fromMs / 1000)}) AND createdAt <= toDateTime(${Math.ceil(toMs / 1000)})${runIds ? ` AND runId IN (${runIds.map((id) => `'${sqlString(id)}'`).join(",")})` : ""}`;
+  const last = `tuple(spanType = 'run_end', createdAt)`;
+  const text = runIds ? `substring(argMax(input, ${last}), 1, 8000) AS input, substring(argMax(output, ${last}), 1, 8000) AS output` : `'' AS input, '' AS output`;
+  const [rows, total] = await Promise.all([
+    tinybirdRows<BackfillRun>(`SELECT runId, argMax(spanId, ${last}) AS spanId, argMax(spanType, ${last}) AS spanType, argMax(modelId, ${last}) AS modelId, ${text}
+      FROM spans WHERE ${where} GROUP BY runId HAVING max(createdAt) < now() - INTERVAL 5 MINUTE ORDER BY min(createdAt) DESC, runId LIMIT ${Math.max(1, Math.floor(limit))}`),
+    runIds ? Promise.resolve(null) : tinybirdRows<{ total: string | number }>(`SELECT count() AS total FROM (SELECT runId FROM spans WHERE ${where} GROUP BY runId HAVING max(createdAt) < now() - INTERVAL 5 MINUTE)`),
+  ]);
+  return { rows, total: total ? Number(total[0]?.total ?? 0) : rows.length };
+}
+
 /** Projects with steps in the last hour: the ones that may have runs waiting for a failure label. */
 export async function projectsWithRecentRuns() {
   const rows = await tinybirdRows<{ projectId: string }>(`SELECT DISTINCT projectId FROM spans WHERE createdAt > now() - INTERVAL 1 HOUR LIMIT 5000`);

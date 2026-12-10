@@ -220,6 +220,34 @@ export const gradesToday = internalQuery({
   },
 });
 
+/** Dedupe keys of this evaluator's grades at one version, so a past-runs backfill can skip steps it already graded. */
+export const gradedKeys = query({
+  args: { projectId: v.id("projects"), evaluatorId: v.id("evaluators"), version: v.number() },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+    const project = await ctx.db.get(args.projectId);
+    if (!project || !canAccess(project, identity)) return [];
+    const results = await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(5000);
+    return results.filter((result) => result.evaluatorVersion === args.version && result.dedupeKey).map((result) => result.dedupeKey as string);
+  },
+});
+
+/** The evaluator's newest saved version number (0 when it has none). */
+export const latestVersion = query({
+  args: { projectId: v.id("projects"), evaluatorId: v.id("evaluators") },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return 0;
+    const project = await ctx.db.get(args.projectId);
+    if (!project || !canAccess(project, identity)) return 0;
+    const evaluator = await ctx.db.get(args.evaluatorId);
+    if (!evaluator || evaluator.projectId !== args.projectId) return 0;
+    const latest = await ctx.db.query("evaluatorVersions").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").first();
+    return latest?.version ?? 0;
+  },
+});
+
 /** True when this step has already been graded by this evaluator version. */
 export const alreadyGraded = internalQuery({
   args: { dedupeKey: v.string() },

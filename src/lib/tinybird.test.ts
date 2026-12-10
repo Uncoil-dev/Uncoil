@@ -370,6 +370,15 @@ test("the slowest-step column skips wrapper steps and names the step", async () 
   assert.equal(rows[0]!.slowestStepName, "search_docs");
 });
 
+test("listTraces text search looks inside input, output and errors, limited to the selected range", async () => {
+  reply = () => Response.json({ data: [] });
+  calls = [];
+  await listTraces("p1", { fromMs: 5_000, toMs: 60_000, query: "refund" });
+  const body = String(calls[0].init.body);
+  assert.match(body, /SELECT runId FROM spans WHERE projectId = 'p1' AND createdAt >= toDateTime\(5\) AND createdAt <= toDateTime\(60\) AND \(positionCaseInsensitive\(runId/);
+  for (const column of ["input", "output", "errorMessage", "stackTrace"]) assert.match(body, new RegExp(`positionCaseInsensitive\\(${column}, 'refund'\\)`));
+});
+
 test("traceStats never reads a per-run column whose name an outer total reuses, which ClickHouse rejects as a nested aggregate", async () => {
   await traceStats("p1", {} as never);
   const sql = String(calls[0].init.body);

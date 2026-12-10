@@ -14,4 +14,9 @@ describe("contact data", () => {
     for (const r of ROUTES) expect(r.href.startsWith(`mailto:${r.to}?subject=`)).toBe(true);
     expect(BRING).toHaveLength(4);
   });
+
+  it("ties each thing to bring to a line the fit call email really asks for", () => {
+    const lines = FIT_CALL_BODY.split("\n");
+    for (const [, , line] of BRING) expect(lines).toContain(line);
+  });
 });

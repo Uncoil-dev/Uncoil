@@ -46,6 +46,20 @@ export function costOutlier(cost: number, peerCosts: number[]): number | null {
   return multiple >= OUTLIER_FACTOR ? multiple : null;
 }
 
+/**
+ * Thresholds behind the Slow and Costly quick filters, taken from the current results.
+ * Slow starts at the p95 latency; Costly starts at OUTLIER_FACTOR times the median priced run.
+ * A value is null when the results have nothing to compare against.
+ */
+export function quickFilterThresholds(p95DurationMs: number, runCosts: number[]) {
+  const slow = Number(p95DurationMs) > 0 ? String(Math.round(Number(p95DurationMs))) : null;
+  const peers = runCosts.filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
+  if (!peers.length) return { slow, costly: null };
+  const mid = Math.floor(peers.length / 2);
+  const median = peers.length % 2 ? peers[mid] : (peers[mid - 1] + peers[mid]) / 2;
+  return { slow, costly: String(Number((median * OUTLIER_FACTOR).toPrecision(3))) };
+}
+
 /** Share of a run's cost spent in one step, e.g. "62%"; "<1%" for tiny shares, empty when there is nothing to compare. */
 export function costShareLabel(stepCostUsd: number, runCostUsd: number) {
   const step = Number(stepCostUsd), run = Number(runCostUsd);

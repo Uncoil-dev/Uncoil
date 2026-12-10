@@ -1,11 +1,12 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, type Ref } from "react";
 import Link from "next/link";
 import { useInView } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 import { appHref } from "@/lib/app-links";
-import { ANNUAL_DISCOUNT, plans, type Plan } from "@/lib/pricing-plans";
+import { pricingCheckoutHref, type BillingInterval } from "@/lib/billing-links";
+import { ANNUAL_DISCOUNT, monthlyPrice, plans, type Plan } from "@/lib/pricing-plans";
 import { Icon } from "@/components/marketing/pricing/pricing-hero";
 import { SHADE } from "./paper";
 import { planAction, planPath, retentionDays, spanBlocks } from "./price-links";
@@ -92,14 +93,16 @@ function Head({ id, name, line, ink }: { id: string; name: string; line: string;
 }
 
 /** One paid plan as a cell of the grid. Pro is the ink cell; meters fill in when the grid comes into view. */
-function PlanCell({ plan, on }: { plan: Plan; on: boolean }) {
+function PlanCell({ plan, on, interval }: { plan: Plan; on: boolean; interval: BillingInterval }) {
   const ink = plan.id === FEATURED;
+  const price = monthlyPrice(plan, interval);
+  const path = interval === "monthly" || plan.id === "free" ? planPath(plan.id) : pricingCheckoutHref(plan.id, interval);
   return (
     <li className={`relative flex flex-col p-6 ${ink ? "bg-[#090909] text-[#eceae3]" : "text-[#090909]"}`}>
       {ink && <span className={`absolute right-6 top-6 bg-[#f4d44d] px-2 py-1 text-[#090909] ${LABEL}`}>Recommended</span>}
       <Head id={plan.id} name={plan.name} line={plan.line} ink={ink} />
       <p className="mt-5 flex items-end gap-2 font-pixel leading-[0.8] tracking-[-0.08em]">
-        <span className="text-[clamp(3.5rem,5.4vw,5rem)]">${plan.monthly}</span>
+        <span className="text-[clamp(3.5rem,5.4vw,5rem)]">${price}</span>
         <span className={`pb-1.5 font-mono text-[11px] uppercase tracking-[0.14em] ${ink ? "text-[#eceae3]/55" : "text-black/50"}`}>/ mo</span>
       </p>
       <div className="mt-5 grid gap-2.5">
@@ -117,14 +120,60 @@ function PlanCell({ plan, on }: { plan: Plan; on: boolean }) {
       <Bullets items={plan.features.slice(0, 3)} ink={ink} />
       <div className="mt-auto pt-6">
         <Link
-          href={appHref(planPath(plan.id))}
-          aria-label={`${planAction(plan)}: $${plan.monthly} a month, ${plan.spans} spans, ${plan.retention} kept`}
+          href={appHref(path)}
+          aria-label={`${planAction(plan)}: $${price} a month, ${plan.spans} spans, ${plan.retention} kept`}
           className={`w-full ${ink ? primary("ink") : secondary("cream")}`}
         >
           {planAction(plan)} <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
         </Link>
       </div>
     </li>
+  );
+}
+
+/**
+ * The four plans as one framed grid: Pro (in ink), Team and Enterprise side by side, and Free as a
+ * wide row under all three. `interval` switches the paid prices and checkout links to annual
+ * billing; `on` fills the meters.
+ */
+export function PriceGrid({ on, interval = "monthly", className = "", listRef }: { on: boolean; interval?: BillingInterval; className?: string; listRef?: Ref<HTMLUListElement> }) {
+  return (
+    <div className={`border-2 border-[#090909] bg-[#eceae3] shadow-[10px_10px_0_0_#f4d44d] ${className}`}>
+      <ul ref={listRef} className="grid divide-y-2 divide-[#090909] md:grid-cols-3 md:divide-x-2 md:divide-y-0">
+        {paid.map((plan) => (
+          <PlanCell key={plan.id} plan={plan} on={on} interval={interval} />
+        ))}
+        <li className="flex flex-col p-6">
+          <Head id="enterprise" name="Enterprise" line="For larger rollouts." ink={false} />
+          <p className="mt-5 font-pixel text-[clamp(3.5rem,5.4vw,5rem)] leading-[0.8] tracking-[-0.08em]">Custom</p>
+          <p className={`mt-5 text-black/60 ${LABEL}`}>Spans and history to fit</p>
+          <Bullets items={ENTERPRISE} ink={false} />
+          <div className="mt-auto pt-6">
+            <Link href="/contact" className={`w-full ${secondary("cream")}`}>
+              Talk to us <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+            </Link>
+          </div>
+        </li>
+      </ul>
+      <div className="grid items-center gap-5 border-t-2 border-[#090909] p-6 md:grid-cols-[minmax(0,1.3fr)_auto_minmax(0,1.6fr)_auto] md:gap-8" style={SHADE}>
+        <Head id="free" name="Free" line="Try it on a real agent. No card needed." ink={false} />
+        <p className="flex items-end gap-2 font-pixel leading-[0.8] tracking-[-0.08em]">
+          <span className="text-[3.5rem]">$0</span>
+          <span className={`pb-1 text-black/50 ${LABEL}`}>/ mo</span>
+        </p>
+        <ul className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[14px] leading-5">
+          {[`${free.spans} spans a month`, `${free.retention} of history`, ...free.features.slice(0, 2)].map((f) => (
+            <li key={f} className="flex gap-2.5">
+              <Tick ink={false} />
+              {f}
+            </li>
+          ))}
+        </ul>
+        <Link href={appHref(planPath(free.id))} className={primary("cream")}>
+          {planAction(free)} <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+        </Link>
+      </div>
+    </div>
   );
 }
 
@@ -152,42 +201,7 @@ export function Price() {
           </p>
         </div>
 
-        <div className="mt-8 border-2 border-[#090909] bg-[#eceae3] shadow-[10px_10px_0_0_#f4d44d]">
-          <ul ref={ref} className="grid divide-y-2 divide-[#090909] md:grid-cols-3 md:divide-x-2 md:divide-y-0">
-            {paid.map((plan) => (
-              <PlanCell key={plan.id} plan={plan} on={on} />
-            ))}
-            <li className="flex flex-col p-6">
-              <Head id="enterprise" name="Enterprise" line="For larger rollouts." ink={false} />
-              <p className="mt-5 font-pixel text-[clamp(3.5rem,5.4vw,5rem)] leading-[0.8] tracking-[-0.08em]">Custom</p>
-              <p className={`mt-5 text-black/60 ${LABEL}`}>Spans and history to fit</p>
-              <Bullets items={ENTERPRISE} ink={false} />
-              <div className="mt-auto pt-6">
-                <Link href="/contact" className={`w-full ${secondary("cream")}`}>
-                  Talk to us <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
-                </Link>
-              </div>
-            </li>
-          </ul>
-          <div className="grid items-center gap-5 border-t-2 border-[#090909] p-6 md:grid-cols-[minmax(0,1.3fr)_auto_minmax(0,1.6fr)_auto] md:gap-8" style={SHADE}>
-            <Head id="free" name="Free" line="Try it on a real agent. No card needed." ink={false} />
-            <p className="flex items-end gap-2 font-pixel leading-[0.8] tracking-[-0.08em]">
-              <span className="text-[3.5rem]">$0</span>
-              <span className={`pb-1 text-black/50 ${LABEL}`}>/ mo</span>
-            </p>
-            <ul className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[14px] leading-5">
-              {[`${free.spans} spans a month`, `${free.retention} of history`, ...free.features.slice(0, 2)].map((f) => (
-                <li key={f} className="flex gap-2.5">
-                  <Tick ink={false} />
-                  {f}
-                </li>
-              ))}
-            </ul>
-            <Link href={appHref(planPath(free.id))} className={primary("cream")}>
-              {planAction(free)} <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
-            </Link>
-          </div>
-        </div>
+        <PriceGrid on={on} className="mt-8" listRef={ref} />
 
         <div className={`mt-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-3 ${LABEL}`}>
           <p className="text-black/60">Pay yearly and save {Math.round(ANNUAL_DISCOUNT * 100)}% · Cancel anytime</p>

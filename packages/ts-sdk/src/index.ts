@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { extractImages } from "./images";
+import { resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
@@ -44,6 +45,8 @@ export interface UncoilConfig {
   failureLinks?: boolean;
   /** Send prompts, outputs, tool data, error messages and feedback text. Defaults to true unless UNCOIL_CAPTURE_CONTENT is false, 0, no or off. */
   captureContent?: boolean;
+  /** Send inline images from prompts so the trace viewer can show them (up to 4 per step, 150 KB each). Defaults to true unless UNCOIL_CAPTURE_IMAGES is false, 0, no or off; always off when content capture is off. */
+  captureImages?: boolean;
   /** Print one line for each span sent, dropped or rejected, with HTTP status codes. Defaults to true when UNCOIL_DEBUG is 1, true, yes or on. */
   debug?: boolean;
   /** Send pending spans when a Node.js process runs out of work to do. On by default; set to false to manage it with flush() yourself. */
@@ -159,6 +162,8 @@ export interface SpanData {
   payloadFormat?: string;
   createdAt?: string;
   promptVersionId?: string;
+  /** Files shown beside the step. Inline images in `input` are added here by the SDK. */
+  attachments?: unknown[];
 }
 
 /** Options for `UncoilClient.feedback`. */
@@ -473,6 +478,7 @@ export class UncoilClient {
   private warned = new Set<string>();
   private failureLinks: boolean;
   private captureContent: boolean;
+  private captureImages: boolean;
   private debug: boolean;
   private pending = new Set<Promise<unknown>>();
   private spool: Spool | null = null;
@@ -487,6 +493,7 @@ export class UncoilClient {
     this.onError = config.onError;
     if (config.flushOnExit !== false) installExitFlush();
     this.captureContent = resolveCaptureContent(config.captureContent);
+    this.captureImages = resolveCaptureImages(config.captureImages);
     this.debug = config.debug ?? /^(1|true|yes|on)$/i.test((readEnv('UNCOIL_DEBUG') ?? '').trim());
     if (config.sampleRate !== undefined && !(typeof config.sampleRate === "number" && Number.isFinite(config.sampleRate) && config.sampleRate >= 0 && config.sampleRate <= 1)) {
       throw new UncoilError("bad_sample_rate", `sampleRate must be a number from 0 to 1, but got ${String(config.sampleRate)}.`, "Use 1 to record every run, 0.1 to record about one in ten.");
@@ -651,15 +658,17 @@ export class UncoilClient {
     // A span recorded under another run id never hangs from the active step, so the tree does not link across runs.
     const sameRun = !data.runId || data.runId === context?.runId;
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
+    const imageScan = this.captureContent ? extractImages(data.input, { keep: this.captureImages }) : undefined;
     const built = {
       ...data,
+      ...(imageScan?.images.length ? { attachments: [...(data.attachments ?? []), ...imageScan.images] } : {}),
       spanId,
       runId: data.runId || currentRunId(),
       traceName: data.traceName ?? context?.traceName,
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
       metadata: capMetadata({ ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}) }),
-      input: this.captureContent ? this.clean(data.input) : '',
+      input: this.captureContent ? this.clean(imageScan ? imageScan.value : data.input) : '',
       output: this.captureContent ? this.clean(data.output) : '',
       errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
       release: data.release ?? this.release,

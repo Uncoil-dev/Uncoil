@@ -1,6 +1,6 @@
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
-import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql";
+import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql";
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
@@ -537,8 +537,8 @@ function matchingRunIds(where: string, having: string) {
   return `SELECT runId FROM (SELECT runId, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens FROM spans WHERE ${where} GROUP BY runId ${having})`;
 }
 
-/** The run's first user input: the root step's when it has one, otherwise the earliest step that does. */
-export const INPUT_PREVIEW_EXPR = `substring(if(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, createdAt, parentSpanId = '' AND input != ''), argMinIf(input, createdAt, input != '')), 1, 280)`;
+/** The run's first user input: the root step's when it has one, otherwise the earliest step that is not a side call. */
+export const INPUT_PREVIEW_EXPR = `substring(multiIf(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, createdAt, parentSpanId = '' AND input != ''), countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, createdAt, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, createdAt, input != '')), 1, 280)`;
 
 const TRACE_AGGREGATE = `
   runId,
@@ -1454,6 +1454,30 @@ export async function deleteRunAnalytics(projectId: string, runIds: readonly str
     });
     if (!res.ok && !(await missingLabelsTable(table, res))) throw new Error(`Could not delete ${table}: ${res.status}`);
   }
+}
+
+/** Stores many span rows with one insert. */
+export async function ingestSpanRows(spans: Array<Parameters<typeof ingestSpan>[0]>) {
+  if (!spans.length) return;
+  const res = await analyticsInsert("spans", spans.map((span) => JSON.stringify(span)).join("\n") + "\n");
+  if (!res.ok) throw new Error(`Span ingest failed (${analyticsBackend()}): ${res.status} ${await res.text()}`);
+}
+
+/** How many sample-data steps and how many other steps a project holds. */
+export async function sampleDataCounts(projectId: string, environment: string) {
+  const [row] = await tinybirdRows<{ sample: string | number; total: string | number }>(
+    `SELECT countIf(environment = '${sqlString(environment)}') AS sample, count() AS total FROM spans WHERE projectId = '${sqlString(projectId)}'`,
+  );
+  return { sample: Number(row?.sample ?? 0), total: Number(row?.total ?? 0) };
+}
+
+/** Removes only the steps stored under one environment name (the sample data), leaving every real trace alone. */
+export async function deleteSpansByEnvironment(projectId: string, environment: string) {
+  const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
+    method: "POST", headers: clickhouseHeaders(), cache: "no-store",
+    body: `ALTER TABLE spans DELETE WHERE projectId = '${sqlString(projectId)}' AND environment = '${sqlString(environment)}'`,
+  });
+  if (!res.ok) throw new Error(`Could not delete sample steps: ${res.status}`);
 }
 
 /**

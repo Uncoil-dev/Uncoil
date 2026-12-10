@@ -6,6 +6,7 @@ import { StartupsPlans } from "@/components/marketing/startups/startups-plans";
 import { StartupsPrograms } from "@/components/marketing/startups/startups-programs";
 import { StartupsSteps } from "@/components/marketing/startups/startups-steps";
 import { StartupsClosing } from "@/components/marketing/startups/startups-closing";
+import { MARKS } from "@/components/marketing/startups/startups-marks";
 
 export const metadata = pageMetadata({
   title: "Uncoil for startups, students and open source",
@@ -25,16 +26,16 @@ export default function StartupsPage() {
     <div className="overflow-x-clip bg-[#eceae3]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Startups", path: "/startups" }])) }} />
       <StartupsHero />
-      <PaperGround marks="fullPlan">
+      <PaperGround marks={MARKS.fullPlan}>
         <StartupsPlans />
       </PaperGround>
-      <PaperGround marks="programs">
+      <PaperGround marks={MARKS.programs}>
         <StartupsPrograms />
       </PaperGround>
       <SeamBand from={GRID} to={INK} kind="stairs" seed={3} />
       <StartupsSteps />
       <SeamBand from={INK} to={GRID} kind="dissolve" seed={7} />
-      <PaperGround marks="startNow">
+      <PaperGround marks={MARKS.startNow}>
         <StartupsClosing />
       </PaperGround>
       <SeamBand from={GRID} to={INK_GRID} kind="scan" seed={4} />

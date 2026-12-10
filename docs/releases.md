@@ -76,6 +76,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - Landing page: a clickable sample weekly agent report (cost, errors, slow steps) that links into the public demo project, no sign-up needed.
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
 - AI checks can now run on your own AI account. In project settings under LLM Connections, Sign in with OpenRouter connects your own OpenRouter account (Claude, GPT, Gemini, Grok and more on your own credit) in one step, and xAI Grok and OpenCode join the providers you can paste a key for.
+- The Tracing page has Failed, Slow and Costly quick filters above the list. Failed shows runs with errors, Slow shows runs as slow as the slowest 5% on the page, and Costly shows runs that cost 3× the typical run or more. Click a chip again to clear it.
 
 ### Fixes
 - Spend counters behind cost caps are deleted once nobody has written to them for 30 days, so they no longer pile up. Today's and in-progress caps are unaffected.

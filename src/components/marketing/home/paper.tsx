@@ -64,7 +64,7 @@ export const SHADE: CSSProperties = {
 };
 
 type Kind = "steps" | "arcs" | "band" | "notch" | "ruler" | "fan" | "frames" | "plug" | "spans" | "crop" | "bracket" | "hatch" | "fault";
-type Mark = { kind: Kind; top: string; left: string; w: number; flip?: boolean; strong?: boolean };
+export type Mark = { kind: Kind; top: string; left: string; w: number; flip?: boolean; strong?: boolean };
 /** Placed down the page: top in percent of its height, left in percent of its width, width in px. */
 const SHAPES: readonly Mark[] = [
   { kind: "steps", top: "3%", left: "78%", w: 300 },
@@ -82,22 +82,22 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
-  // Startups page: a ruler and a cut corner beside the plan questions.
-  fullPlan: [
-    { kind: "ruler", top: "calc(100% - 40px)", left: "4%", w: 200, strong: true },
-    { kind: "notch", top: "70%", left: "-6%", w: 180 },
+  // The blog: a ruled index sheet, a quiet reading sheet with marks only in the far margins, and its dark closing.
+  blogShelf: [
+    { kind: "ruler", top: "2%", left: "4%", w: 220, strong: true },
+    { kind: "bracket", top: "14%", left: "calc(100% - 76px)", w: 56 },
+    { kind: "spans", top: "58%", left: "-2%", w: 160 },
+    { kind: "crop", top: "calc(100% - 110px)", left: "86%", w: 150 },
   ],
-  // Startups page: nested frames and a stepped bracket round the three program tiles.
-  programs: [
-    { kind: "frames", top: "4%", left: "86%", w: 240 },
-    { kind: "bracket", top: "38%", left: "calc(100% - 64px)", w: 48, strong: true },
-    { kind: "spans", top: "calc(100% - 90px)", left: "4%", w: 170, strong: true },
+  blogRead: [
+    { kind: "notch", top: "1%", left: "-4%", w: 200 },
+    { kind: "crop", top: "46%", left: "91%", w: 120 },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "2%", w: 180 },
   ],
-  // Startups page closing: a fan from the top right, crop marks and a hatched strip.
-  startNow: [
-    { kind: "fan", top: "-10%", left: "84%", w: 300, flip: true },
-    { kind: "crop", top: "8%", left: "3%", w: 150, strong: true },
-    { kind: "hatch", top: "calc(100% - 70px)", left: "50%", w: 420, strong: true },
+  blogEnd: [
+    { kind: "frames", top: "-3%", left: "-2%", w: 260 },
+    { kind: "hatch", top: "6%", left: "56%", w: 420, strong: true },
+    { kind: "steps", top: "64%", left: "88%", w: 220, flip: true },
   ],
   // The roadmap page: one sheet per light section, none shared with the homepage.
   roadTop: [
@@ -463,6 +463,28 @@ const SETS = {
     { kind: "bracket", top: "40px", left: "calc(100% - 70px)", w: 48 },
     { kind: "ruler", top: "18px", left: "3%", w: 200 },
   ],
+  // Pricing page: span bars and a ruler for what counts, a cut corner and stepped bracket for the table,
+  // nested frames and a fan for AI checks, arcs and hatching for the questions.
+  counts: [
+    { kind: "spans", top: "6%", left: "2%", w: 200, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "30%", w: 260, strong: true },
+    { kind: "notch", top: "60%", left: "-4%", w: 180 },
+  ],
+  table: [
+    { kind: "bracket", top: "30%", left: "calc(100% - 76px)", w: 56, strong: true },
+    { kind: "steps", top: "-2%", left: "-4%", w: 240 },
+    { kind: "crop", top: "calc(100% - 90px)", left: "6%", w: 160, strong: true },
+  ],
+  checks: [
+    { kind: "frames", top: "4%", left: "-5%", w: 240 },
+    { kind: "fan", top: "70%", left: "88%", w: 260, flip: true },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "50%", w: 420, strong: true },
+  ],
+  pricefaq: [
+    { kind: "arcs", top: "8%", left: "86%", w: 260 },
+    { kind: "hatch", top: "16px", left: "4%", w: 360, strong: true },
+    { kind: "ruler", top: "calc(100% - 50px)", left: "70%", w: 220, strong: true },
+  ],
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";
@@ -542,7 +564,8 @@ export function PaperGround({
 }: {
   children: ReactNode;
   className?: string;
-  marks?: keyof typeof SETS;
+  /** A named set, or a page's own list of marks. */
+  marks?: keyof typeof SETS | readonly Mark[];
   /** A stronger grid and a fine grain, for a section where the paper only shows in margins. */
   rich?: boolean;
 }) {
@@ -550,7 +573,7 @@ export function PaperGround({
     <div data-doc-grid="" className={`relative isolate overflow-x-clip text-[#090909] ${className}`} style={rich ? GRID_RICH : GRID}>
       {rich && <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 hidden md:block">
-        {(SETS[marks] as readonly Mark[]).map((s, i) => (
+        {(typeof marks === "string" ? (SETS[marks] as readonly Mark[]) : marks).map((s, i) => (
           <span key={i} className="absolute" style={{ top: s.top, left: s.left }}>
             <Shape kind={s.kind} w={s.w} flip={s.flip} strong={s.strong} />
           </span>

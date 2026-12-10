@@ -151,6 +151,8 @@ export default defineSchema({
     release: v.optional(v.string()),
     // Most recent span ids counted into this run, so a span delivered twice is counted once.
     recentSpanIds: v.optional(v.array(v.string())),
+    // True for runs sent by the SDK `test-trace` command; they stay listed but are left out of usage and totals.
+    testTrace: v.optional(v.boolean()),
     // Which Spend Guard primitive stopped the run (cost_cap, loop_stop or kill_switch), from its guard_stop step.
     guardStop: v.optional(v.string()),
     // Error spans counted into this run. A completed run with errors recovered through a retry.

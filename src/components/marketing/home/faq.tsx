@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import { BACKUP_DAYS } from "@/lib/data-locations";
 import { plans } from "@/lib/pricing-plans";
@@ -32,6 +33,19 @@ function Toggle() {
   );
 }
 
+/** Site paths in an answer ("/docs/evaluation") become links; the rest stays plain text. */
+export function linkPaths(text: string): ReactNode[] {
+  return text.split(/((?<=^|[\s(])\/[a-z0-9][a-z0-9\-/#]*[a-z0-9])/g).map((part, i) =>
+    i % 2 ? (
+      <Link key={i} href={part} className="underline underline-offset-4 hover:text-black">
+        {part}
+      </Link>
+    ) : (
+      part
+    ),
+  );
+}
+
 /** The homepage's questions by default; another page passes its own `items` and `title`, and either its own eyebrow number `n` or no eyebrow. */
 export function Faq({ items = FAQS, title = "Quick answers.", eyebrow = true, n = "08" }: { items?: readonly (readonly [string, string])[]; title?: string; eyebrow?: boolean; n?: string } = {}) {
   return (
@@ -60,7 +74,7 @@ export function Faq({ items = FAQS, title = "Quick answers.", eyebrow = true, n 
                 </span>
                 <Toggle />
               </summary>
-              <p className="translate-y-1 pb-4 pl-9 text-[15px] leading-6 text-black/75 opacity-0 transition-[opacity,translate] duration-300 ease-out group-open:translate-y-0 group-open:opacity-100 motion-reduce:transition-none">{a}</p>
+              <p className="translate-y-1 pb-4 pl-9 text-[15px] leading-6 text-black/75 opacity-0 transition-[opacity,translate] duration-300 ease-out group-open:translate-y-0 group-open:opacity-100 motion-reduce:transition-none">{linkPaths(a)}</p>
             </details>
           ))}
         </div>

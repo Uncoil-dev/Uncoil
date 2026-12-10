@@ -1,9 +1,13 @@
 import { pageMetadata, breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
-import { AboutScene } from "@/components/marketing/company/scenes";
-import { PageHeader } from "@/components/marketing/page-header";
-import { HeaderAction } from "@/components/marketing/company/blocks";
 import { ORG_PROFILES } from "@/lib/about";
-import { FindUs, WaysIn, WhatItIs } from "@/components/marketing/about/about-sections";
+import { GRID, PaperGround } from "@/components/marketing/home/paper";
+import { SeamBand } from "@/components/marketing/home/seam-band";
+import { AboutHero } from "@/components/marketing/about/about-hero";
+import { AboutWhy } from "@/components/marketing/about/about-why";
+import { AboutFacts } from "@/components/marketing/about/about-facts";
+import { AboutRules } from "@/components/marketing/about/about-rules";
+import { AboutTimeline } from "@/components/marketing/about/about-timeline";
+import { AboutClosing } from "@/components/marketing/about/about-closing";
 
 export const metadata = pageMetadata({
   title: "About us",
@@ -11,21 +15,34 @@ export const metadata = pageMetadata({
   path: "/about",
 });
 
+const INK = { backgroundColor: "#090909" };
+
+/**
+ * About Uncoil, built from the homepage's parts. Each section answers one question: who is behind
+ * it, why it exists, how real it is, what decides what gets built, what has shipped, and how to
+ * reach the person who builds it.
+ */
 export default function AboutPage() {
   const schema = [
     breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "About", path: "/about" }]),
     { "@context": "https://schema.org", "@type": "AboutPage", name: "About Uncoil", url: "https://www.uncoil.dev/about", about: { "@type": "Organization", name: "Uncoil", url: "https://www.uncoil.dev", sameAs: ORG_PROFILES } },
   ];
   return (
-    <div className="overflow-x-clip bg-[#090909]">
+    <div className="overflow-x-clip bg-[#eceae3]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} />
-      <PageHeader eyebrow="Company / about" title="About Uncoil" lede="Uncoil is an observability and evaluation platform for AI agents, at uncoil.dev." scene={<AboutScene />}>
-        <HeaderAction href="/docs/quickstart">Send your first trace</HeaderAction>
-        <HeaderAction href="/contact" kind="secondary">Contact us</HeaderAction>
-      </PageHeader>
-      <WhatItIs />
-      <WaysIn />
-      <FindUs profiles={ORG_PROFILES} />
+      <AboutHero />
+      <PaperGround marks="aboutWhy">
+        <AboutWhy />
+      </PaperGround>
+      <SeamBand from={GRID} to={INK} kind="dissolve" seed={3} />
+      <AboutFacts />
+      <SeamBand from={INK} to={GRID} kind="stairs" seed={4} />
+      <PaperGround marks="aboutRules">
+        <AboutRules />
+      </PaperGround>
+      <SeamBand from={GRID} to={INK} kind="scan" seed={6} />
+      <AboutTimeline />
+      <AboutClosing profiles={ORG_PROFILES} />
     </div>
   );
 }

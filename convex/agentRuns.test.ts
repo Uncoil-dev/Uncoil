@@ -50,6 +50,22 @@ test("a span that arrives after a later one does not move the run's timestamps b
   expect(run?.totalCostUsd).toBeCloseTo(0.5);
 });
 
+test("runs tagged as test traces stay listed but do not count toward usage or totals", async () => {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  const createdAt = new Date().toISOString();
+  await t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret, runId: "real", projectId, costUsd: 0.5, spanType: "llm", createdAt });
+  await t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret, runId: "sample", projectId, costUsd: 0.25, spanType: "llm", createdAt, testTrace: true });
+  await t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret, runId: "sample", projectId, costUsd: 0.25, spanType: "run_end", createdAt, testTrace: true });
+
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  expect((await owner.query(api.billing.getMonthlyUsage, { projectId }))?.spans).toBe(1);
+  const summary = await owner.query(api.projects.getProjectManagementSummary, { projectId });
+  expect(summary?.totals.totalCostUsd).toBe(0.5);
+  expect(summary?.totals.totalSpans).toBe(1);
+  expect(summary?.recentRuns.map((run: { runId: string }) => run.runId).sort()).toEqual(["real", "sample"]);
+});
+
 test("the unchecked run lookup is not callable by clients", async () => {
   const t = convexTest(schema, modules);
   const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));

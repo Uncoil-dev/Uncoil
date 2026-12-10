@@ -531,6 +531,7 @@ test("runTokenSplit: hit rate is taken over all input of the run, not averaged p
   assert.equal(run.cacheRead, 900);
   assert.equal(run.fresh, 9100);
   assert.equal(run.cacheHitPct, 9);
+});
 
 test("traceTotals sums errors and cost and takes the median latency of the listed runs", () => {
   const totals = traceTotals([

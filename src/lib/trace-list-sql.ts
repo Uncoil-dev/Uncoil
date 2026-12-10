@@ -8,6 +8,13 @@
 export const IS_ERROR = `(spanType = 'error' OR errorType != '')`;
 export const DURATION_EXPR = `if(countIf(parentSpanId = '') > 0, maxIf(latencyMs, parentSpanId = ''), greatest(dateDiff('millisecond', min(createdAt), max(createdAt)), max(latencyMs)))`;
 export const ERROR_COUNT_EXPR = `countIf(${IS_ERROR})`;
+/**
+ * A run that hit errors but whose closing step that ends last is run_end: a retry saved it. This is the same rule
+ * as the stored run summary, so the trace list and the run page agree. A run with no closing step yet stays failed.
+ */
+export const RECOVERED_EXPR = `(${ERROR_COUNT_EXPR} > 0 AND argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs, spanType IN ('run_end', 'error')) = 'run_end')`;
+/** Over lean rows: a run that ended failed. Recovered runs keep their error count but are not failures. */
+export const FAILED_RUN = `(errorCount > 0 AND NOT recovered)`;
 
 /** One row per run with only the cheap columns: enough for sorting, HAVING filters, totals and the chart. */
 export const LEAN_AGGREGATE = `
@@ -17,6 +24,7 @@ export const LEAN_AGGREGATE = `
   ${DURATION_EXPR} AS durationMs,
   count() AS spanCount,
   ${ERROR_COUNT_EXPR} AS errorCount,
+  ${RECOVERED_EXPR} AS recovered,
   sum(costUsd) AS totalCostUsd,
   sum(inputTokens) AS inputTokens,
   sum(outputTokens) AS outputTokens`;

@@ -51,6 +51,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Token counter](https://www.uncoil.dev/tools/token-counter): Token counts and prices for GPT, Claude, Gemini and more (exact for OpenAI, estimates for others).
 - [Model price comparison](https://www.uncoil.dev/tools/llm-price-comparison): List prices for every major LLM API and a monthly cost calculator.
 - [Prompt cost checker](https://www.uncoil.dev/tools/prompt-cost-checker): Shorten a prompt safely and see the cost per call.
+- [Prompt diff](https://www.uncoil.dev/tools/prompt-diff): Compare two prompt versions, spot dropped instructions and the cost change.
 - [Context window checker](https://www.uncoil.dev/tools/context-window-checker): See which models can fit a document in their context window.
 - [Tool definition checker](https://www.uncoil.dev/tools/tool-definition-checker): Find mistakes in OpenAI, Anthropic, MCP and Gemini tool definitions.
 - [AI API status](https://www.uncoil.dev/tools/ai-api-status): Live status of OpenAI, Anthropic, Gemini and other AI providers.
@@ -60,6 +61,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Rate limit calculator](https://www.uncoil.dev/tools/rate-limit-calculator): How many users an app can serve within its provider's rate limits.
 - [Tracing bill calculator](https://www.uncoil.dev/tools/ai-observability-cost-calculator): Compare monthly bills on Langfuse, LangSmith, Helicone and Uncoil.
 - [Switch to Uncoil](https://www.uncoil.dev/switch): Move agent tracing from Langfuse, LangSmith, Helicone or OpenTelemetry.
+- [Coding session cost](https://www.uncoil.dev/tools/claude-code-cost): What each prompt in a Claude Code or Codex session cost at API prices.
 - [Free AI agent cost estimator](https://www.uncoil.dev/tools/ai-cost-estimator): Estimate cost per run, task and month.
 - [Best LLM observability tools](https://www.uncoil.dev/best-llm-observability-tools): How to choose a tool, and who each option fits.
 - [Questions answered](https://www.uncoil.dev/answers): Short answers on tracing and catching agent failures.
@@ -85,6 +87,7 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Agent health report](https://www.uncoil.dev/health-report): One-off paid report on an AI agent's cost, errors and slow steps, built from a file of runs.
 - [Integrations directory](https://www.uncoil.dev/integrations): Frameworks, providers and alert channels that work with Uncoil, marked Native or Compatible.
 - [Security](https://www.uncoil.dev/security): Encryption, project isolation, where each kind of data is stored, redaction, deletion and how to report a vulnerability.
+- [Rate limits](https://www.uncoil.dev/rate-limits): Every limit by plan (spans a month and a day, ingest calls a minute, request sizes, API and AI feature limits) and what a refused call returns.
 - [Status](https://www.uncoil.dev/status): Live health check of the EU cloud, run from your browser, and how to report an incident. Automated uptime history is not public yet.
 - [Roadmap](https://www.uncoil.dev/roadmap): Public product direction; roadmap entries are not availability commitments.
 

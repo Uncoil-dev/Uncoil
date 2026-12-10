@@ -17,8 +17,9 @@ export const AREAS: readonly Area[] = [
   { name: "Homepage", icon: "flag", match: /^(new )?homepage|^landing page|^(on )?the homepage/i, product: false },
   { name: "Website", icon: "cursor", match: /redrawn|\bfooter\b|\bmenus?\b|^new [\w ]*pages?\b|ideas board|Request a feature|Switch to Uncoil page|answer page|contact form|shared in chat|RSS feed/i, product: false },
   { name: "Error groups", icon: "error", match: /error groups?/i, product: true },
-  { name: "Runs and traces", icon: "timeline", match: /\brun (page|view|header)\b|failed runs?\b|step inputs?|traces? list|topics endpoint/i, product: true },
-  { name: "Plans and billing", icon: "coin", match: /free trial|subscription|plan (cards?|limits)|part of Pro|spans a month|\$\d/i, product: true },
+  { name: "Runs and traces", icon: "timeline", match: /\brun (page|view|header)\b|failed runs?\b|step inputs?|traces? list|topics endpoint|\bruns table\b|Tracing page|Ask AI|\bretry\b/i, product: true },
+  { name: "Costs", icon: "coin", match: /Costs page|\bshow a cost\b|\bspend\b|list prices?/i, product: true },
+  { name: "Plans and billing", icon: "tokens", match: /free trial|subscription|plan (cards?|limits)|part of Pro|spans a month|\$\d/i, product: true },
   { name: "Alerts", icon: "bell", match: /\balerts?\b|Slack|Discord|Microsoft Teams/i, product: true },
   { name: "SDKs", icon: "code", match: /\bSDKs?\b|`UNCOIL_|\bplugins?\b|context fields/i, product: true },
   { name: "Email", icon: "mail", match: /\bemails?\b/i, product: true },
@@ -79,25 +80,6 @@ export function buildChapters(releases: readonly LogRelease[]): Chapter[] {
 
 /** Every note that is a change to Uncoil (not a release-keeping note), newest first. */
 export const shipped = (chapters: readonly Chapter[]) => chapters.flatMap((c) => c.entries).filter((e) => e.kind !== "Notes");
-
-/** The newest change in each of the `count` areas that changed most recently, newest first. */
-export function newestPerArea(chapters: readonly Chapter[], count: number) {
-  const seen = new Set<string>();
-  return shipped(chapters).filter((e) => !seen.has(e.area) && seen.add(e.area)).slice(0, count);
-}
-
-/** The product areas with the most notes, busiest first, each with its newest note. */
-export function busiestAreas(chapters: readonly Chapter[], count = 4) {
-  const all = shipped(chapters);
-  return AREAS.filter((a) => a.product)
-    .map((a) => {
-      const own = all.filter((e) => e.area === a.name);
-      return { name: a.name, icon: a.icon, count: own.length, newest: own[0]?.lead ?? "" };
-    })
-    .filter((a) => a.count > 0)
-    .sort((a, b) => b.count - a.count)
-    .slice(0, count);
-}
 
 export type Filter = { kind: Kind | "All"; area: string | null; query: string };
 

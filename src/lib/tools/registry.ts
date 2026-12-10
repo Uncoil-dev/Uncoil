@@ -65,6 +65,15 @@ export const tools: readonly ToolEntry[] = [
     trackLine: "Shorter prompts only matter if you can see them add up. Uncoil shows cost per prompt, per step and per run.",
   },
   {
+    slug: "prompt-diff",
+    name: "Prompt diff",
+    title: "Prompt diff: compare two prompt versions and catch dropped rules",
+    description: "Paste an old and a new prompt and see every changed word, the instructions that were dropped or reworded, and the token and cost change per call and per month. Free, runs in your browser.",
+    blurb: "Compare two prompts. See what changed, which rules went missing and the cost difference.",
+    group: "Build",
+    trackLine: "A diff shows what you changed. Uncoil marks when a prompt changed in production and shows failures and cost before and after.",
+  },
+  {
     slug: "context-window-checker",
     name: "Context window checker",
     title: "Context window checker: does my text fit in the model?",
@@ -126,6 +135,15 @@ export const tools: readonly ToolEntry[] = [
     blurb: "How much would prompt caching save me each month?",
     group: "Cost",
     trackLine: "Caching only saves money if calls actually hit it. Uncoil shows tokens and cost on every call so you can see which ones paid full price.",
+  },
+  {
+    slug: "claude-code-cost",
+    name: "Coding session cost",
+    title: "Claude Code and Codex session cost viewer",
+    description: "Open a Claude Code or Codex session file and see what every prompt cost at API prices, with cache hits, models, tool calls and failures. Free, runs in your browser, nothing is uploaded.",
+    blurb: "Open a Claude Code or Codex session. See what each prompt cost.",
+    group: "Cost",
+    trackLine: "One file shows one session. With its plugin on, Uncoil tracks every Claude Code and Codex session, with spend by session and repo.",
   },
   {
     slug: "ai-cost-estimator",

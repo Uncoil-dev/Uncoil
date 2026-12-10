@@ -5,25 +5,12 @@ import { robotInFront } from "@/components/marketing/home/hero-art";
 import { CREAM } from "@/components/marketing/home/pixels";
 import { useCalm } from "@/components/marketing/home/use-calm";
 import { useGridCanvas } from "@/components/marketing/home/use-grid";
-import { getCopy } from "@/lib/i18n";
-import { pricingPageFaqEntries } from "@/lib/pricing-faq";
 import { BODY, H2, LABEL } from "@/components/marketing/home/ui";
 
-type PricingCopy = ReturnType<typeof getCopy>["pricing"];
 type Entry = readonly [string, string];
 
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-[#090909]";
-
-/** The questions left for the FAQ once the page above has done its work. */
-export function remainingQuestions(t: PricingCopy, founding: boolean): Entry[] {
-  return pricingPageFaqEntries(t, founding);
-}
-
-/** The three a buyer asks first; they lead every look. */
-const FIRST = ["What happens when I reach my limit?", "Is there a trial for Pro and Team?", "Do I pay per seat or per project?"];
-const ordered = (list: Entry[]) => [...list].sort((a, b) => rank(a[0]) - rank(b[0]));
-const rank = (q: string) => (FIRST.includes(q) ? FIRST.indexOf(q) : FIRST.length);
 
 function Eyebrow({ children }: { children: string }) {
   return (
@@ -109,9 +96,4 @@ export function AskTheRobot({ items, heading = "Ask before you pay." }: { items:
       </div>
     </section>
   );
-}
-
-/** The pricing page's FAQ: pick a question and the robot answers it. */
-export function PricingQuestions({ t, founding }: { t: PricingCopy; founding: boolean }) {
-  return <AskTheRobot items={ordered(remainingQuestions(t, founding))} />;
 }

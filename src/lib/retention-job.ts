@@ -2,7 +2,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
-import { MAX_KEPT_RUNS, effectiveRetentionDays, groupProjectsByRetention } from "@/lib/retention";
+import { MAX_KEPT_RUNS, effectiveExperimentRetentionDays, effectiveRetentionDays, groupProjectsByRetention } from "@/lib/retention";
 import { purgeExpiredAnalytics } from "@/lib/tinybird";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -12,7 +12,7 @@ export const MAX_KEPT_PER_PROJECT = MAX_KEPT_RUNS;
 /** Most kept runs named in one analytics delete, so the statement stays a few MiB at most. */
 const MAX_KEPT_PER_DELETE = 10_000;
 
-type Project = { projectId: string; planTier?: string; retentionDays?: number; hasKeptRuns?: boolean };
+type Project = { projectId: string; planTier?: string; retentionDays?: number; experimentRetentionDays?: number; hasKeptRuns?: boolean };
 type Convex = ReturnType<typeof getConvexClient>;
 
 /** Every run id the project keeps, or null when there are more than MAX_KEPT_PER_PROJECT. */
@@ -97,6 +97,26 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
     } catch (error) {
       errors++;
       console.error("Retention purge failed", { projectId: project.projectId, error });
+    }
+  }
+  // Experiments are kept unless a project chose a window for them.
+  for (const project of projects) {
+    const days = effectiveExperimentRetentionDays(project.planTier, project.experimentRetentionDays);
+    if (days === null) continue;
+    try {
+      for (let round = 0; round < MAX_ROUNDS_PER_PROJECT; round++) {
+        const result: { deleted: number; hasMore: boolean } = await convex.mutation(api.retention.purgeExperiments, {
+          projectId: project.projectId as Id<"projects">,
+          olderThan: now - days * DAY_MS,
+          jobSecret,
+        });
+        deleted += result.deleted;
+        if (!result.hasMore) break;
+        if (round === MAX_ROUNDS_PER_PROJECT - 1) hasMore = true;
+      }
+    } catch (error) {
+      errors++;
+      console.error("Experiment retention purge failed", { projectId: project.projectId, error });
     }
   }
   // Everything else has run by now; failing at the end still lets the scheduler see and retry the job.

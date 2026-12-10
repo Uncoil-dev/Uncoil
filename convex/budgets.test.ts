@@ -69,3 +69,13 @@ test("weekly summary: saves, sends a week only once", async () => {
   const view = await owner.query(api.weeklySummary.get, { projectId });
   expect(view?.emailTo).toEqual(["me@example.com"]);
 });
+
+test("annotators and viewers cannot create budgets; developers can", async () => {
+  const { t, projectId } = await setup();
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    await expect(t.withIdentity({ subject: orgRole, orgId: "org", orgRole }).mutation(api.budgets.create, { projectId, ...budget })).rejects.toThrow("Developer access required");
+  }
+  expect(await t.run((ctx) => ctx.db.query("costBudgets").collect())).toHaveLength(0);
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.budgets.create, { projectId, ...budget });
+  expect(await t.run((ctx) => ctx.db.query("costBudgets").collect())).toHaveLength(1);
+});

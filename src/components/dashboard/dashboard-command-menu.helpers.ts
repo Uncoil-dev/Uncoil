@@ -16,6 +16,7 @@ export function buildCommandItems(query: string, projectId?: string, basePath?: 
     ["Automations", `${base}/automations`],
     ["Search traces", `${base}/search`],
     ["Costs", `${base}/costs`],
+    ["Coding agents", `${base}/coding-agents`],
     ["Scores", `${base}/scores`],
     ["Scores analytics", `${base}/scores/analytics`],
     ["Evaluators", `${base}/evaluators`],

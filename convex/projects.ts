@@ -1,4 +1,4 @@
-import { planRetentionDays } from "../src/lib/retention";
+import { effectiveRetentionDays, planRetentionDays } from "../src/lib/retention";
 import { DEFAULT_REDACTION_RULES } from "../src/lib/redaction";
 import { FREE_MAX_PROJECTS } from "../src/lib/free-plan-limits";
 import { projectSlugBase } from "../src/lib/project-slug";
@@ -109,6 +109,20 @@ export function canAdminProject(
   );
 }
 
+/**
+ * Who may lock retention and change it while locked: an organization admin for an organization's project,
+ * the owner for a personal one, and site admins. A project creator who is a plain member is not enough.
+ */
+export function canLockRetention(
+  project: Doc<"projects">,
+  identity: { subject: string; tokenIdentifier: string },
+) {
+  if (isAdmin(identity)) return true;
+  if (!project.clerkOrgId) return project.clerkUserId === identity.subject;
+  const orgRole = getOrgRole(identity);
+  return getOrgId(identity) === project.clerkOrgId && (orgRole === "owner" || orgRole === "admin" || orgRole === "org:admin");
+}
+
 export function validateSlackWebhookUrl(value: string | undefined) {
   if (!value) return undefined;
 
@@ -189,6 +203,7 @@ function validateProjectSettings(args: {
   redactionEnabled?: boolean;
   redactionRules?: string[];
   retentionDays?: number;
+  experimentRetentionDays?: number | null;
   runtimePolicy?: {
     enforcementMode?: "observe" | "enforce";
     maxCostPerRun?: number;
@@ -230,6 +245,10 @@ function validateProjectSettings(args: {
   if (args.retentionDays !== undefined && (!Number.isInteger(args.retentionDays) || args.retentionDays < 1 || args.retentionDays > 3650)) {
     throw new Error("Retention must be between 1 and 3650 days");
   }
+  const experimentDays = args.experimentRetentionDays;
+  if (experimentDays !== undefined && experimentDays !== null && (!Number.isInteger(experimentDays) || experimentDays < 1 || experimentDays > 3650)) {
+    throw new Error("Experiment retention must be between 1 and 3650 days");
+  }
   if (
     args.maxDurationSeconds !== undefined &&
     (!Number.isInteger(args.maxDurationSeconds) || args.maxDurationSeconds <= 0)
@@ -256,6 +275,8 @@ function validateProjectSettings(args: {
     redactionEnabled: args.redactionEnabled,
     redactionRules: args.redactionRules?.slice(0, 20),
     retentionDays: args.retentionDays,
+    // null clears the window, which keeps experiments again.
+    experimentRetentionDays: experimentDays ?? undefined,
     runtimePolicy: args.runtimePolicy ? validateRuntimePolicy(args.runtimePolicy) : undefined,
   };
 }
@@ -378,6 +399,8 @@ function publicProject(project: Doc<"projects">) {
     redactionEnabled: project.redactionEnabled ?? true,
     redactionRules: project.redactionRules ?? [],
     retentionDays: project.retentionDays ?? 365,
+    experimentRetentionDays: project.experimentRetentionDays ?? null,
+    retentionLocked: project.retentionLocked ?? false,
   };
 }
 
@@ -720,7 +743,31 @@ export const getProjectForAdmin = query({
     if (!project || !canAccessProject(project, identity)) return null;
     if (!canAdminProject(project, identity)) return null;
 
-    return publicProject(project);
+    return { ...publicProject(project), canLockRetention: canLockRetention(project, identity) };
+  },
+});
+
+/** Locks or unlocks both retention windows. Locked, only an organization admin can change them. */
+export const setRetentionLock = mutation({
+  args: { projectId: v.id("projects"), locked: v.boolean() },
+  handler: async (ctx, { projectId, locked }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Not authenticated");
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
+    if (!canLockRetention(project, identity)) throw new Error("Only an organization admin can lock retention");
+    if ((project.retentionLocked ?? false) === locked) return;
+    const now = Date.now();
+    await ctx.db.patch(projectId, { retentionLocked: locked || undefined, updatedAt: now });
+    await ctx.db.insert("auditLogs", {
+      projectId,
+      actorId: identity.subject,
+      actorEmail: identity.email,
+      action: "updated",
+      resource: "project_settings",
+      summary: locked ? "Retention locked" : "Retention unlocked",
+      createdAt: now,
+    });
   },
 });
 
@@ -862,8 +909,10 @@ export const getProjectManagementSummary = query({
     const activeRuns = filteredRuns.filter((run) => run.status === "running").length;
     const failedRuns = filteredRuns.filter((run) => run.status === "failed").length;
     const completedRuns = filteredRuns.filter((run) => run.status === "completed").length;
-    const totalSpans = filteredRuns.reduce((sum, run) => sum + run.spanCount, 0);
-    const totalCostUsd = filteredRuns.reduce((sum, run) => sum + run.totalCostUsd, 0);
+    // Test-trace runs stay in the list but do not count toward totals.
+    const countedRuns = filteredRuns.filter((run) => !run.testTrace);
+    const totalSpans = countedRuns.reduce((sum, run) => sum + run.spanCount, 0);
+    const totalCostUsd = countedRuns.reduce((sum, run) => sum + run.totalCostUsd, 0);
     const lastRun = filteredRuns[0] ?? null;
 
     return {
@@ -943,6 +992,7 @@ export const updateProject = mutation({
     redactionEnabled: v.optional(v.boolean()),
     redactionRules: v.optional(v.array(v.string())),
     retentionDays: v.optional(v.number()),
+    experimentRetentionDays: v.optional(v.union(v.number(), v.null())),
     runtimePolicy: v.optional(v.object({
       enforcementMode: v.union(v.literal("observe"), v.literal("enforce")),
       maxCostPerRun: v.optional(v.number()),
@@ -975,9 +1025,19 @@ export const updateProject = mutation({
     const updates = Object.fromEntries(
       Object.entries(validateProjectSettings(rawUpdates)).filter(([key]) => key in rawUpdates),
     ) as Partial<ReturnType<typeof validateProjectSettings>>;
-    const planDays = planRetentionDays(projectPlanTier(project, Date.now()));
+    const tier = projectPlanTier(project, Date.now());
+    const planDays = planRetentionDays(tier);
     if (updates.retentionDays !== undefined && planDays !== null && updates.retentionDays > planDays) {
       throw new Error(`Your plan keeps data for ${planDays} days. Upgrade to keep it longer.`);
+    }
+    if (updates.experimentRetentionDays !== undefined && planDays !== null && updates.experimentRetentionDays > planDays) {
+      throw new Error(`Your plan keeps experiments for ${planDays} days at most. Upgrade to keep them longer.`);
+    }
+    // Forms resend the current window with every save, so only a real change counts against the lock.
+    const tracesChange = updates.retentionDays !== undefined && effectiveRetentionDays(tier, updates.retentionDays) !== effectiveRetentionDays(tier, project.retentionDays);
+    const experimentsChange = "experimentRetentionDays" in updates && updates.experimentRetentionDays !== project.experimentRetentionDays;
+    if (project.retentionLocked && (tracesChange || experimentsChange) && !canLockRetention(project, identity)) {
+      throw new Error("Retention is locked by an organization admin");
     }
     await ctx.db.patch(projectId, {
       ...updates,

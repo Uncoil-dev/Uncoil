@@ -4,8 +4,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { parseReleaseLog } from "@/lib/changelog-feed";
-import { areaOf, buildChapters, busiestAreas, matches, newestPerArea, splitLead } from "./changelog-data";
-import { ChangelogPage } from "./changelog-page";
+import { areaOf, buildChapters, matches, splitLead } from "./changelog-data";
+import { ChangelogPage, featured } from "./changelog-page";
 
 const feature = (n: number) => `- Feature ${n} is here. It does a thing.`;
 const LOG = `# Log
@@ -53,11 +53,12 @@ describe("changelog page", () => {
     expect(chapters[1].entries.map((e) => e.kind)).toEqual(["SDK", "Notes"]);
   });
 
-  it("counts product areas busiest first and gives the scene one newest change per area", () => {
-    expect(busiestAreas(chapters).map((a) => [a.name, a.count])).toEqual([["Alerts", 2], ["SDKs", 2], ["Error groups", 1]]);
-    const stones = newestPerArea(chapters, 6);
-    expect(stones.map((e) => e.area)).toEqual(["Alerts", "Error groups", "SDKs", "Other"]);
-    expect(stones[0].lead).toBe("Alerts can be sent to a Discord channel.");
+  it("tops the page with the newest change that has a real product screen", () => {
+    const pick = featured(chapters);
+    expect(pick?.entry.lead).toBe("Alerts can be sent to a Discord channel.");
+    expect(pick?.chapter.title).toBe("Since 0.2.0");
+    expect(html).toContain("Newest in Alerts");
+    expect(html).toContain("alerts-2.webp");
   });
 
   it("filters by tab, area and every search word", () => {
@@ -76,18 +77,20 @@ describe("changelog page", () => {
     expect(html).toContain('id="release-Unreleased"');
   });
 
-  it("marks the kind filter as pressed buttons in a plain list, not a tablist", () => {
+  it("marks the area and kind filters as pressed buttons in plain lists, one pressed in each", () => {
     expect(html).not.toContain('role="tab');
     expect(html).not.toContain("aria-selected");
-    expect(html).toMatch(/<ul aria-label="Kind of change"/);
-    expect(html.match(/<button[^>]*aria-pressed="true"/g)).toHaveLength(1);
+    for (const label of ["Part of Uncoil", "Kind of change"]) {
+      const list = html.match(new RegExp(`<ul aria-label="${label}"[\\s\\S]*?</ul>`))?.[0] ?? "";
+      expect(list.match(/<button[^>]*aria-pressed="true"/g)).toHaveLength(1);
+    }
   });
 
-  it("walks the sections in order: what changed, where the work went, the log, how to keep up, start", () => {
-    const marks = ["What changed, and when.", "Most of it lands in the product.", "Did your thing ship?", "Follow along, or ask for the next one.", "Ship with eyes open."];
+  it("walks the sections in order: the newest change, the counts, the log, how to keep up", () => {
+    const marks = ["What changed, and when", "The log in numbers", "Did your thing ship?", "Follow along, or ask for the next one."];
     const at = marks.map((m) => html.indexOf(m));
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
-    for (const href of ["/changelog/rss.xml", "/roadmap", "/sign-up", "/docs"]) expect(html).toContain(`href="${href}`);
+    for (const href of ["/changelog/rss.xml", "/roadmap", "/sign-up", "/docs", "https://github.com/Uncoil-dev/Uncoil/releases"]) expect(html).toContain(`href="${href}`);
   });
 });

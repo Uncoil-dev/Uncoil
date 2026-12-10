@@ -123,6 +123,18 @@ def test_maps_langfuse_and_langsmith_steps_like_the_typescript_cli():
     assert import_cmd.map_langsmith_row({"run_type": "llm"}) is None and len(import_cmd.parse_gateway_export('{"runs": [{"id": "a"}, {"id": "b"}]}')) == 2
 
 
+@pytest.mark.parametrize("raw", ["2026-12-01T10:00:00Z", "2026-12-01T10:00:00+0000", "2026-12-01T10:00:00+00:00", "2026-12-01T12:00:00+02:00",
+                                 "2026-12-01T12:00:00+0200", "2026-12-01T12:00:00+02", "2026-12-01T10:00:00.0000000Z", "2026-12-01T10:00:00.1234567891+0000", "2026-12-01t10:00:00z"])
+def test_timestamps_with_any_offset_or_fraction_keep_their_time(raw):
+    assert import_cmd._iso(raw) == ("2026-12-01T10:00:00.123Z" if ".1234" in raw else "2026-12-01T10:00:00.000Z")
+    span = import_cmd.map_langfuse_row({"id": "o", "startTime": raw, "endTime": "2026-12-01T10:00:01.5+0000"})
+    assert span["createdAt"] == import_cmd._iso(raw)
+
+
+def test_date_only_timestamps_are_not_read_as_offsets():
+    assert import_cmd._iso("2026-12-01") == "2026-12-01T00:00:00.000Z"
+
+
 def test_maps_portkey_logs_like_the_typescript_cli():
     log = {"id": "log-1", "trace_id": "tr-1", "ai_org": "openai", "ai_model": "gpt-4o", "req_units": 40, "res_units": 8,
            "cost": 0.25, "response_time": 912, "response_status_code": 500, "metadata": {"_user": "user-3", "feature": "search"}}

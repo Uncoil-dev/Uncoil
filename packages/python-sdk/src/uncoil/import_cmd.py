@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -74,11 +75,25 @@ def _num(value: Any) -> Optional[float]:
     return (int(n) if n.is_integer() else n) if math.isfinite(n) else None
 
 
+_TIMESTAMP_TAIL = re.compile(r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)?$", re.I)
+
+
+def _parse_when(value: str) -> datetime:
+    """Parses an ISO timestamp on every supported Python: older versions of fromisoformat reject Z, +HHMM offsets and fractions that are not 3 or 6 digits, so those parts are rewritten first."""
+    match = _TIMESTAMP_TAIL.match(value.strip())
+    if not match:
+        return datetime.fromisoformat(value.strip())
+    head, fraction, offset = match.groups()
+    if offset:
+        offset = "+00:00" if offset.upper() == "Z" else offset[:3] + ":" + (offset[-2:] if len(offset) > 3 else "00")
+    return datetime.fromisoformat(head + ("." + fraction[:6].ljust(6, "0") if fraction else "") + (offset or ""))
+
+
 def _iso(value: Any) -> Optional[str]:
     if not value or not isinstance(value, str):
         return None
     try:
-        when = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        when = _parse_when(value)
         when = when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when.astimezone(timezone.utc)
     except (ValueError, OverflowError):
         return None
@@ -202,7 +217,7 @@ def map_portkey_row(row: Row) -> Optional[Dict[str, Any]]:
 def _elapsed(start: Optional[str], end: Optional[str]) -> Optional[int]:
     if not start or not end:
         return None
-    started, ended = (datetime.fromisoformat(value.replace("Z", "+00:00")) for value in (start, end))
+    started, ended = (_parse_when(value) for value in (start, end))
     return max(0, round((ended - started).total_seconds() * 1000))
 
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderFirstTraceEmail, renderInviteEmail, renderNoTraceEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderNoTraceEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -73,4 +73,19 @@ test("invite email names the inviter and workspace, links the invitation and esc
 test("invite email still reads well without an inviter name", () => {
   const email = renderInviteEmail({ workspace: "Acme", role: "viewer", url: `${origin}/accept-invitation?id=x`, origin });
   assert.match(email.subject, /^A teammate invited you to Acme/);
+});
+
+test("failure email links the failed run, escapes the error and offers one-click unsubscribe", () => {
+  const unsubscribe = "https://api.uncoil.dev/email/unsubscribe?t=abc";
+  const email = renderFailureEmail({ projectName: "<b>Bot</b>", projectId: "p1", runId: "r 1", message: "Tool <x> timed out", cameBack: false, unsubscribe, origin });
+  const run = `${origin}/dashboard/p1/tracing/r%201`;
+  assert.ok(email.html.includes(run) && email.text.includes(run));
+  assert.ok(!email.html.includes("<b>Bot</b>") && !email.html.includes("Tool <x>"));
+  assert.ok(email.html.includes(unsubscribe) && email.text.includes(unsubscribe));
+  assert.match(email.subject, /failed/);
+});
+
+test("failure email says when a resolved error came back", () => {
+  const email = renderFailureEmail({ projectName: "Bot", projectId: "p1", runId: "r1", message: "boom", cameBack: true, unsubscribe: "https://x", origin });
+  assert.match(email.subject, /came back/);
 });

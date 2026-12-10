@@ -15,6 +15,7 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Features
 - Inviting a teammate now emails them a link to accept, with who invited them and to which workspace. The link is still shown on the Members page to copy, and works for 7 days.
+- Project owners now get an email when a run fails or a resolved error comes back, with the error and a link to the run. At most one an hour per project, with a one-click link to stop them.
 - The Users page now shows a "(no user)" line under the list with the runs and cost that were sent without a user id, so untagged spend is no longer missing.
 - The Costs page has a "Spend by metadata" table: pick any metadata key your runs send (for example `feature` or `environment`) and see each value's total cost, average cost per run and run count, with untagged runs shown as `(none)`.
 - The usage meter on the Billing page opens with one plain sentence: spans used of your plan's included spans, the reset date, and what happens at the limit.

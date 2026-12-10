@@ -8,6 +8,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
 import { UserAvatar } from "@/components/dashboard/user-avatar";
+import { PixelFace } from "@/components/dashboard/pixel-face";
 import { UsageTab } from "@/components/dashboard/account/usage-tab";
 import { cn } from "@/lib/utils";
 
@@ -105,26 +106,41 @@ function Profile() {
     setNote(result.error ? { tone: "error", text: result.error.message ?? "Could not save." } : { tone: "ok", text: "Saved." });
   }
 
+  const since = user?.createdAt ? new Date(user.createdAt).toLocaleDateString(undefined, { month: "short", year: "numeric" }) : "—";
+  const shownLabel = user?.name || user?.email || "You";
+
+  if (isPending) return <p className="font-mono text-sm text-[#8B93A1]">Loading…</p>;
+
   return (
-    <Panel title="Profile" text="This is how you appear to teammates in your projects.">
-      {isPending ? (
-        <p className="font-mono text-sm text-[#8B93A1]">Loading…</p>
-      ) : (
-        <form onSubmit={save} className="grid max-w-xl gap-5">
-          <div className="flex items-center gap-4">
-            <UserAvatar image={user?.image} name={user?.name || user?.email || "T"} size={56} alt="Your profile picture" className="size-14 font-mono text-2xl" />
-            <div className="min-w-0">
-              <div className="truncate font-mono text-sm text-[#E6E9EE]">{user?.name || "No name yet"}</div>
-              <div className="truncate font-mono text-xs text-[#8B93A1]">{user?.email}</div>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <label className={cn(ghost, "cursor-pointer", busy && "pointer-events-none opacity-50")}>
-                  {user?.image ? "Change picture" : "Upload picture"}
-                  <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="sr-only" disabled={busy} onChange={(e) => { void changePicture(e.target.files?.[0]); e.target.value = ""; }} />
-                </label>
-                {user?.image ? <button type="button" className={ghost} disabled={busy} onClick={() => void removePicture()}>Remove</button> : null}
-              </div>
-            </div>
+    <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
+      <section aria-label="Your account card" className="border-2 border-[#eceae3] bg-[#090909] p-6 shadow-[8px_8px_0_0_#f4d44d]">
+        <div className="flex justify-between font-mono text-[10px] uppercase tracking-[0.16em] text-[#6B7380]">
+          <span className="text-[#eceae3]">Uncoil account</span>
+          <span>{user?.emailVerified ? "Verified" : "Not verified"}</span>
+        </div>
+        <div className="mt-6">
+          {user?.image ? (
+            <UserAvatar image={user.image} name={shownLabel} size={100} alt="Your profile picture" className="size-[100px] font-mono text-4xl" />
+          ) : (
+            <PixelFace name={shownLabel} />
+          )}
+        </div>
+        <p className="mt-5 break-words font-pixel text-[34px] leading-[0.95] tracking-[-0.04em] text-[#eceae3]">{user?.name || "No name yet"}</p>
+        <p className="mt-3 truncate font-mono text-xs text-[#8B93A1]">{user?.email}</p>
+        <dl className="mt-6 grid grid-cols-2 gap-2 border-t border-[#262C35] pt-4 font-mono">
+          <div>
+            <dt className="text-[10px] uppercase tracking-[0.16em] text-[#6B7380]">Member since</dt>
+            <dd className="mt-1.5 text-sm text-[#E6E9EE]">{since}</dd>
           </div>
+          <div>
+            <dt className="text-[10px] uppercase tracking-[0.16em] text-[#6B7380]">Picture</dt>
+            <dd className="mt-1.5 text-sm text-[#E6E9EE]">{user?.image ? "Your photo" : "Pixel face"}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <div className="grid gap-5">
+        <form onSubmit={save} className="grid gap-5 border border-[#1F242C] bg-[#0E1115] p-6">
           <label className="grid gap-2 font-mono text-[11px] uppercase tracking-widest text-[#8B93A1]">
             Name
             <input className={field} value={shownName} onChange={(e) => { setEdited(true); setName(e.target.value); }} maxLength={80} placeholder="Your name" />
@@ -136,6 +152,20 @@ function Profile() {
               {user?.emailVerified ? "Verified." : "Not verified yet."} To change your email, contact support.
             </span>
           </label>
+          <div className="grid gap-2 font-mono text-[11px] uppercase tracking-widest text-[#8B93A1]">
+            Picture
+            <div className="flex flex-wrap items-center gap-2">
+              <label className={cn(ghost, "cursor-pointer", busy && "pointer-events-none opacity-50")}>
+                {user?.image ? "Change photo" : "Upload photo"}
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="sr-only" disabled={busy} onChange={(e) => { void changePicture(e.target.files?.[0]); e.target.value = ""; }} />
+              </label>
+              {user?.image ? (
+                <button type="button" className={ghost} disabled={busy} onClick={() => void removePicture()}>Use pixel face</button>
+              ) : (
+                <span className="normal-case tracking-normal text-[#6B7380]">or keep your pixel face</span>
+              )}
+            </div>
+          </div>
           <div className="flex items-center gap-4">
             <button type="submit" className={primary} disabled={busy || !shownName.trim() || shownName.trim() === (user?.name ?? "")}>
               {busy ? "Saving…" : "Save"}
@@ -143,10 +173,25 @@ function Profile() {
             {note ? <Notice tone={note.tone}>{note.text}</Notice> : null}
           </div>
         </form>
-      )}
-    </Panel>
+        <nav aria-label="More account settings" className="grid border border-[#1F242C] sm:grid-cols-3">
+          {QUICK_LINKS.map((link) => (
+            <Link key={link.tab} href={`/dashboard/account?tab=${link.tab}`} scroll={false} className="group border-b border-[#1F242C] p-4 last:border-b-0 hover:bg-[#111418] sm:border-b-0 sm:border-r sm:last:border-r-0">
+              <span className="block font-mono text-[10px] uppercase tracking-[0.16em] text-[#6B7380]">{link.label}</span>
+              <span className="mt-2 block font-sans text-[13px] text-[#E6E9EE]">{link.text}</span>
+              <span className="mt-2 block font-mono text-[10px] uppercase tracking-[0.14em] text-[#F4D44D] group-hover:underline">Open →</span>
+            </Link>
+          ))}
+        </nav>
+      </div>
+    </div>
   );
 }
+
+const QUICK_LINKS = [
+  { tab: "security", label: "Password", text: "Change how you sign in" },
+  { tab: "sessions", label: "Devices", text: "See where you are signed in" },
+  { tab: "usage", label: "Usage", text: "Spans used this month" },
+] as const;
 
 function Password() {
   const [current, setCurrent] = useState("");
@@ -382,8 +427,8 @@ export function AccountSettings() {
         </button>
       </aside>
       <main className="min-w-0 px-4 pb-16 pt-8 sm:px-8 md:pt-12">
-        <div className="mx-auto w-full max-w-3xl">
-          <h1 className="text-2xl">{TABS.find((t) => t.id === active)?.label}</h1>
+        <div className={cn("mx-auto w-full", active === "profile" ? "max-w-5xl" : "max-w-3xl")}>
+          <h1 className="font-pixel text-[40px] leading-none tracking-[-0.04em]">{TABS.find((t) => t.id === active)?.label}</h1>
           <p className="mb-6 mt-1 font-sans text-sm text-[#8B93A1]">Account settings follow you across every project.</p>
           {active === "profile" ? <Profile /> : null}
           {active === "security" ? <Password /> : null}

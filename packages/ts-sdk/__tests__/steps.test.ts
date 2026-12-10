@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { UncoilClient, span, observe, traceAgent, llmCall, currentRunId, currentSpanId, type SpanData } from "../src/index";
 
 class Recorder extends UncoilClient {
@@ -155,6 +155,7 @@ describe("failed run link", () => {
   }, { apiKey: "uncoil_sk_live_eu_test", projectId: "proj_1", name: "answer", ...config });
   let bodies: Array<Record<string, unknown>> = [];
   const lines = async (config: Record<string, unknown>, fail = true) => {
+    vi.restoreAllMocks();
     bodies = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => { bodies.push(JSON.parse(init.body)); return new Response("{}"); }));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -175,5 +176,20 @@ describe("failed run link", () => {
     expect(await lines({ environment: "production" })).toEqual([]);
     vi.stubEnv("NODE_ENV", "production");
     expect(await lines({})).toEqual([]);
+  });
+
+  it("prints the run link after a passing run only in an interactive terminal", async () => {
+    const original = process.stderr.isTTY;
+    const tty = (value: boolean) => { process.stderr.isTTY = value; };
+    onTestFinished(() => { process.stderr.isTTY = original; });
+    tty(false);
+    expect(await lines({}, false)).toEqual([]);
+    tty(true);
+    const printed = await lines({}, false);
+    const runId = bodies.find((b) => b.spanType === "run_end")?.runId;
+    expect(printed).toEqual([`Uncoil: run done -> https://eu.cloud.uncoil.dev/dashboard/proj_1/tracing/${runId}`]);
+    expect(await lines({ failureLinks: false }, false)).toEqual([]);
+    vi.stubEnv("UNCOIL_RUN_LINKS", "0");
+    expect(await lines({}, false)).toEqual([]);
   });
 });

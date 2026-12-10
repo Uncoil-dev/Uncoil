@@ -6,6 +6,8 @@ import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { pricingCheckoutHref } from "@/lib/billing-links";
+import { planRetentionDays } from "@/lib/retention";
+import { parseTypedRange } from "./format";
 
 /** Relative ranges, shortest first. The server keeps at most 90 days. */
 export const RANGES = [
@@ -25,8 +27,8 @@ export const RANGES = [
   { id: "90d", label: "Last 90 days", ms: 7_776_000_000 },
 ];
 export const MAX_RANGE_DAYS = 90;
-/** Free projects keep 7 days of data, so longer ranges are a Pro feature. */
-export const FREE_RANGE_DAYS = 7;
+/** Free projects keep only their plan's history, so longer ranges are a Pro feature. */
+export const FREE_RANGE_DAYS = planRetentionDays("free") ?? 30;
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 const addDays = (date: Date, days: number) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
@@ -99,7 +101,7 @@ export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onRe
   onPreset: (id: string) => void; onCustom: (from: number, to: number) => void; onReset: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  // Free projects keep 7 days; longer ranges are part of Pro.
+  // Free projects keep their plan's history; longer ranges are part of Pro.
   const projectId = /\/dashboard\/([^/]+)/.exec(usePathname() ?? "")?.[1];
   const project = useQuery(api.projects.getProjectById, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
   const freeProject = project ? (project.planTier ?? "free") === "free" : false;
@@ -113,6 +115,7 @@ export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onRe
   const [startTime, setStartTime] = useState("00:00");
   const [endTime, setEndTime] = useState("23:59");
   const [error, setError] = useState("");
+  const [typed, setTyped] = useState("");
   const custom = from !== undefined;
 
   const openPicker = () => {
@@ -148,6 +151,14 @@ export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onRe
     const b = new Date(Math.min(withTime(end ?? start, endTime).getTime(), now));
     if (b.getTime() - a.getTime() < 60_000) { setError("The end must be at least a minute after the start."); return; }
     choose(a, b);
+  };
+
+  const applyTyped = () => {
+    const ms = parseTypedRange(typed, (freeProject ? FREE_RANGE_DAYS : MAX_RANGE_DAYS) * 86_400_000);
+    if (ms === null) { setError("Type a range like 45m, 2h, 3d or 2w."); return; }
+    setTyped("");
+    onCustom(now - ms, now);
+    close(true);
   };
 
   const button = "h-8 rounded-md border border-[#262C35] bg-[#111418] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]";
@@ -189,6 +200,12 @@ export function TimeRangePicker({ range, from, to, now, onPreset, onCustom, onRe
             })}
           </ul>
           <div className="flex min-w-0 flex-1 flex-col gap-3 p-3">
+            <label className="flex items-center gap-2 text-xs text-[#8B93A1]">Last
+              <input type="text" inputMode="text" autoComplete="off" aria-label="Type a range, for example 2h" placeholder="2h, 45m, 3d, 2w" value={typed} maxLength={12}
+                onChange={(event) => { setTyped(event.target.value); setError(""); }}
+                onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); applyTyped(); } }}
+                className={`${input} w-32`} />
+            </label>
             <p className="text-[11px] font-medium uppercase tracking-wide text-[#6B7380]">Custom range</p>
             <Calendar month={month} onMonth={setMonth} start={start} end={end} min={min} max={today} onPick={pick} />
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#8B93A1]">

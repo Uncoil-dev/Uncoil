@@ -6,6 +6,7 @@ const state = vi.hoisted(() => ({
   afterResponse: [] as Array<() => unknown>,
   noEvaluators: new Map<string, true>(),
   markUsed: vi.fn(),
+  seen: new Set<string>(),
 }));
 
 // Outside a Next.js request there is no response to run after, so queue the work and run it by hand.
@@ -26,7 +27,13 @@ vi.mock("@/lib/api-keys", () => ({
   isUncoilApiKey: (key: string) => key.startsWith("uncoil_sk_live_"),
 }));
 vi.mock("@/lib/plan-limits-server", () => ({ planLimitResponse: vi.fn(async () => null), recordRateLimitStrike: vi.fn() }));
-vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: vi.fn(async () => state.quota) }));
+// Redis stand-in for the span de-duplication keys.
+vi.mock("@/lib/redis-cache", () => ({
+  consumeRateLimit: vi.fn(async () => state.quota),
+  claimOnce: vi.fn(async (key: string) => (state.seen.has(key) ? false : (state.seen.add(key), true))),
+  releaseClaim: vi.fn(async (key: string) => { state.seen.delete(key); }),
+  extendClaim: vi.fn(async () => {}),
+}));
 vi.mock("@/lib/ingest-cache", () => ({
   apiKeyProjectCache: new Map(),
   noEvaluatorsCache: state.noEvaluators,
@@ -51,7 +58,9 @@ describe("POST /api/ingest rejections", () => {
     state.quota = { allowed: true, remaining: 5, retryAfterSeconds: 42 };
     state.afterResponse = [];
     state.noEvaluators.clear();
+    state.seen.clear();
     vi.mocked(inngest.send).mockReset();
+    vi.mocked(persistSpan).mockReset();
   });
 
   it("413 names the size limit and says to send fewer spans", async () => {
@@ -125,6 +134,31 @@ describe("POST /api/ingest rejections", () => {
     expect(res.headers.get("X-Request-Id")).toBeTruthy();
   });
 
+  it("stores a span sent twice only once, so a replayed span is not counted again", async () => {
+    const first = await call(JSON.stringify(span));
+    const again = await call(JSON.stringify(span));
+    expect(first.status).toBe(202);
+    expect(again.status).toBe(202);
+    expect(await again.json()).toMatchObject({ ok: true, spanId: "s1", duplicate: true });
+    expect(persistSpan).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores a retry of a span whose first storage attempt failed", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.mocked(persistSpan).mockRejectedValueOnce(new Error("storage down"));
+    expect((await call(JSON.stringify(span))).status).toBe(503);
+    expect((await call(JSON.stringify(span))).status).toBe(202);
+    expect(persistSpan).toHaveBeenCalledTimes(2);
+    vi.unstubAllEnvs();
+  });
+
+  it("stores the span when the de-duplication store is down", async () => {
+    const { claimOnce } = await import("@/lib/redis-cache");
+    vi.mocked(claimOnce).mockRejectedValueOnce(new Error("redis down"));
+    expect((await call(JSON.stringify(span))).status).toBe(202);
+    expect(persistSpan).toHaveBeenCalledTimes(1);
+  });
+
   it("202 reports the rate-limit headroom as numbers", async () => {
     state.quota = { allowed: true, remaining: 57, retryAfterSeconds: 33 };
     const res = await call(JSON.stringify(span));
@@ -144,6 +178,14 @@ describe("POST /api/ingest rejections", () => {
     expect(listed.metadata).toMatchObject({ costSource: "list" });
     expect(local.costUsd).toBe(0);
     expect(local.metadata).not.toHaveProperty("costSource");
+  });
+
+  it("prices the cache reads and writes in the SDK's usage object at the cache rates", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const usage = { input_tokens: 100, cache_read_input_tokens: 800, cache_creation_input_tokens: 100, output_tokens: 500 };
+    await call(JSON.stringify({ ...span, modelId: "claude-sonnet-4-6", inputTokens: 1000, outputTokens: 500, metadata: { usage } }));
+    const [[event]] = vi.mocked(persistSpan).mock.calls;
+    expect(event.costUsd).toBeCloseTo((100 * 3 + 800 * 0.3 + 100 * 3.75 + 500 * 15) / 1e6, 10);
   });
 
   it("rejects with 401 when the last-used write reports the key is revoked", async () => {

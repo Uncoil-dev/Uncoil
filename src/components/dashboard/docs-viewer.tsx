@@ -150,7 +150,7 @@ Send each partial as a span with \`isStreamChunk: true\`, an increasing \`stream
 
 ## Privacy and retention
 
-Obvious secrets are removed from inputs and outputs by default. Data older than your plan keeps (Free 7 days, Pro 30, Team 90) is removed every day by a built-in schedule. You can also run it with \`POST /api/retention\` and the \`x-retention-secret\` header; set \`UNCOIL_RETENTION_SECRET\` in the deployment environment.
+Obvious secrets are removed from inputs and outputs by default. Data older than your plan keeps (Free 30 days, Pro 90, Team 90) is removed every day by a built-in schedule. You can also run it with \`POST /api/retention\` and the \`x-retention-secret\` header; set \`UNCOIL_RETENTION_SECRET\` in the deployment environment.
 
 See the [full observability guide](https://www.uncoil.dev/docs/observability) for details.
     `,

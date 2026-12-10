@@ -1,14 +1,12 @@
-import { AuthSceneShell } from "@/components/auth/auth-scene-shell";
 import { BetterAuthForm } from "@/components/auth/better-auth-form";
-import { PlanTeaser } from "@/components/auth/plan-teaser";
+import { SignUpShell } from "@/components/auth/sign-up-shell";
 
 export const revalidate = 300;
 
 export default function SignUpPage() {
   return (
-    <AuthSceneShell mode="sign-up">
-      <BetterAuthForm mode="sign-up" />
-      <PlanTeaser founding={Boolean(process.env.STRIPE_FOUNDING_COUPON_ID)} />
-    </AuthSceneShell>
+    <SignUpShell founding={Boolean(process.env.STRIPE_FOUNDING_COUPON_ID)}>
+      <BetterAuthForm mode="sign-up" titled={false} />
+    </SignUpShell>
   );
 }

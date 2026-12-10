@@ -5,7 +5,7 @@ import { CREAM, INK, YELLOW, LEGS, ROBOT_TOP, type Px } from "@/components/marke
 import { useCalm } from "@/components/marketing/home/use-calm";
 import { useGridCanvas } from "@/components/marketing/home/use-grid";
 
-export type PageSceneKind = "start" | "settings" | "team" | "org" | "sessions" | "keys";
+export type PageSceneKind = "start" | "team" | "org" | "sessions" | "keys";
 
 const LOOP = 6;
 const clamp = (p: number) => Math.min(1, Math.max(0, p));
@@ -14,11 +14,9 @@ const ROBOT = [...ROBOT_TOP, ...LEGS[0]];
 // A square head over wider shoulders and a body, so it reads as a person.
 const PERSON = [".CCC.", ".CCC.", ".CCC.", "CCCCC", "CCCCC", ".C.C."];
 const PERSON_STEP = [".CCC.", ".CCC.", ".CCC.", "CCCCC", "CCCCC", "..CC."];
-const SLIDERS = ["Retention", "Redaction", "Alerts"];
 
 export const sceneLabels: Record<PageSceneKind, { left: string; right: string; aria: string }> = {
   start: { left: "Your agent", right: "Your first project", aria: "The robot stands beside an empty project box with a lid." },
-  settings: { left: "Project settings", right: "Per project", aria: "A control panel with three sliders: retention, redaction and alerts. One nudges." },
   team: { left: "Your team", right: "Invite", aria: "A row of people with a new teammate walking in." },
   org: { left: "Projects", right: "Members", aria: "A building holding project boxes, with its members beside it." },
   keys: { left: "Your agent", right: "This project", aria: "A robot hands a yellow key to a project box, which opens its lid." },
@@ -49,7 +47,7 @@ export function PageScene({ kind, className = "", height = 80 }: { kind: PageSce
 
   useGridCanvas(
     canvasRef,
-    ({ px, seconds, scale }) => {
+    ({ px, seconds }) => {
       const { w: W, h: H } = px;
       const t = seconds % LOOP;
       const mid = Math.round(H / 2);
@@ -63,18 +61,6 @@ export function PageScene({ kind, className = "", height = 80 }: { kind: PageSce
         outline(px, bx, base - 9, bw, 9);
         const lift = still ? 0 : Math.round(Math.sin(clamp(t / 3) * Math.PI) * 2);
         px.rect(bx - 1, base - 12 - lift, bw + 2, 3, YELLOW);
-      } else if (kind === "settings") {
-        // Three tracks, one handle per setting; the yellow handle (retention) nudges right and back.
-        const x0 = Math.round(W * 0.34);
-        const x1 = W - 3;
-        const handles = [0.62, 0.3, 0.78];
-        SLIDERS.forEach((_, i) => {
-          const y = Math.round((height * [0.18, 0.5, 0.82][i]) / scale);
-          px.rect(x0, y, x1 - x0, 1, CREAM);
-          const nudge = i === 0 && !still ? Math.sin(clamp(t / 4) * Math.PI) * 0.18 : 0;
-          const hx = Math.round(x0 + (x1 - x0 - 3) * (handles[i] + nudge));
-          px.rect(hx, y - 1, 3, 3, i === 0 ? YELLOW : CREAM);
-        });
       } else if (kind === "team") {
         // Three teammates stand in a row; the newest one (yellow) walks in and joins them.
         const gap = 9;
@@ -146,13 +132,6 @@ export function PageScene({ kind, className = "", height = 80 }: { kind: PageSce
         <div className="absolute inset-0 overflow-hidden" aria-hidden="true">
           <canvas ref={canvasRef} className="block [image-rendering:pixelated]" />
         </div>
-        {kind === "settings" ? (
-          <ul className="absolute inset-y-0 left-0 m-0 list-none p-0 font-mono text-[11px] leading-none text-[#E6E9EE]/65" aria-hidden="true">
-            {SLIDERS.map((name, i) => (
-              <li key={name} className="absolute" style={{ top: height * [0.18, 0.5, 0.82][i] - 6 }}>{name}</li>
-            ))}
-          </ul>
-        ) : null}
       </div>
       <figcaption className="mt-2 flex justify-between gap-3 font-mono text-[11px] leading-none text-[#E6E9EE]/65">
         <span>{labels.left}</span>

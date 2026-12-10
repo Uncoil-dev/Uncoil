@@ -1,7 +1,7 @@
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
 import { AGENT_TABLE_LIMIT, type AgentRow } from "./agent-table";
-import { DURATION_EXPR, ERROR_COUNT_EXPR, IS_ERROR, LEAN_AGGREGATE, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql";
+import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql";
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
 import { topicRunIds } from "./trace-topics";
 import { unresolvedGroupCondition, type ResolvedAtBySignature } from "./error-group-resolution";
+import type { RunLabelRow } from "./run-labels";
 /**
  * ClickHouse query client (the file name is historical).
  * All span analytics queries go through here — never Convex.
@@ -52,12 +53,62 @@ async function insertResult(res: Response) {
 }
 
 /** Appends newline-delimited JSON rows to a table (ClickHouse INSERT). */
-function analyticsInsert(table: "spans" | "evaluation_scores", ndjson: string) {
+function analyticsInsert(table: "spans" | "evaluation_scores" | "run_labels", ndjson: string) {
   const params = new URLSearchParams({
     database: CLICKHOUSE_DATABASE, query: `INSERT INTO ${table} FORMAT JSONEachRow`,
     date_time_input_format: "best_effort", input_format_skip_unknown_fields: "1",
   });
   return fetch(`${requireClickhouseUrl()}/?${params}`, { method: "POST", headers: clickhouseHeaders(), body: ndjson });
+}
+
+/** Same layout as clickhouse/run_labels.sql (a test keeps them in step). The table is new and additive, so the app creates it. */
+export const RUN_LABELS_DDL = [
+  "CREATE TABLE IF NOT EXISTS run_labels",
+  "(",
+  "    `projectId` String,",
+  "    `runId` String,",
+  "    `createdAt` DateTime,",
+  "    `environment` String DEFAULT '',",
+  "    `release` String DEFAULT '',",
+  "    `endUserId` String DEFAULT '',",
+  "    `sessionId` String DEFAULT '',",
+  "    `status` LowCardinality(String),",
+  "    `failureType` LowCardinality(String) DEFAULT '',",
+  "    `failureSource` LowCardinality(String) DEFAULT 'rules',",
+  "    `evidenceSpanId` String DEFAULT '',",
+  "    `evidence` String DEFAULT '',",
+  "    `frustrated` UInt8 DEFAULT 0,",
+  "    `replied` UInt8 DEFAULT 0,",
+  "    `costUsd` Float64 DEFAULT 0,",
+  "    `wastedAfterFailureUsd` Float64 DEFAULT 0,",
+  "    `timeToFailMs` UInt32 DEFAULT 0,",
+  "    `classifierVersion` UInt16 DEFAULT 1,",
+  "    `updatedAt` DateTime DEFAULT now()",
+  ")",
+  "ENGINE = ReplacingMergeTree(updatedAt)",
+  "PARTITION BY toYYYYMM(createdAt)",
+  "ORDER BY (projectId, runId)",
+  "TTL createdAt + toIntervalDay(365)",
+].join("\n");
+
+/** Creates the run_labels table when it is missing; does nothing when it exists. */
+export async function ensureRunLabelsTable() {
+  const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
+    method: "POST", headers: clickhouseHeaders(), body: RUN_LABELS_DDL, cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Could not create run_labels: ${res.status}`);
+}
+
+/** A delete from run_labels before the table exists has nothing to remove, so it counts as done. */
+async function missingLabelsTable(table: string, res: Response) {
+  return table === "run_labels" && /UNKNOWN_TABLE/.test(await res.text().catch(() => ""));
+}
+
+/** Saves failure labels for finished runs in one insert. A later row for the same run replaces the earlier one. */
+export async function insertRunLabels(rows: readonly RunLabelRow[]) {
+  if (!rows.length) return;
+  const res = await analyticsInsert("run_labels", rows.map((row) => JSON.stringify(row)).join("\n"));
+  if (!res.ok) throw new Error(`Could not save run labels: ${res.status}`);
 }
 
 export async function checkTinybirdHealth() {
@@ -386,6 +437,10 @@ export type TraceListFilters = {
   topicSampled?: boolean;
   /** Traces containing this agent-map step ("tool:<name>" or "model:<id>"). */
   node?: string;
+  /** Traces that took this path (id from the paths endpoint). */
+  path?: string;
+  /** Traces that ran on this prompt version (id from the versions endpoint, for the same time range). */
+  version?: string;
   /** Traces where step `to` ran directly after step `from` (agent-map arrow). */
   edge?: { from: string; to: string };
   /** Internal: matching ids resolved through the same Flow rules as the drawing. */
@@ -399,7 +454,7 @@ export type TraceListFilters = {
 export type TraceListRow = {
   /** Optional columns, present only when the list asked for them. */
   meta?: Record<string, string>;
-  llmCalls?: number; toolCalls?: number; slowestStepMs?: number; avgStepMs?: number; ttftMs?: number; retries?: number; timeouts?: number;
+  llmCalls?: number; toolCalls?: number; slowestStepMs?: number; slowestStepName?: string; avgStepMs?: number; ttftMs?: number; retries?: number; timeouts?: number;
   firstErrorType?: string; firstErrorMessage?: string; tools?: string; models?: string; rootType?: string;
   runId: string; traceName: string; startedAt: string; lastSeenAt: string; durationMs: number;
   spanCount: number; errorCount: number; totalCostUsd: number; inputTokens: number; outputTokens: number;
@@ -422,9 +477,12 @@ const ERROR_MESSAGE_KEY = `leftUTF8(trimBoth(replaceRegexpAll(replaceRegexpAll(r
   '"[^"]*"|[\\x27][^\\x27]*[\\x27]', '<value>'),
   '[0-9]+([.][0-9]+)?', '<n>'),
   '[[:space:]]+', ' ')), 120)`;
-const ERROR_GROUP_ID = `lower(hex(cityHash64(${ERROR_TOOL}, errorType, ${ERROR_MESSAGE_KEY})))`;
+/** Id of an error group: the same failure (step, error type, cleaned message) gets the same id. */
+export const ERROR_GROUP_ID = `lower(hex(cityHash64(${ERROR_TOOL}, errorType, ${ERROR_MESSAGE_KEY})))`;
 const STEP_TYPE = `transform(lower(spanType), [${Object.keys(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], [${Object.values(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], lower(spanType))`;
 const STEP_NAME = `multiIf(toolName != '', toolName, modelId != '', modelId, traceName != '', traceName, spanType != '', spanType, 'span')`;
+/** A step that does work itself: not the run's root and not an agent/chain step that only wraps other steps (its time includes theirs). */
+const WORK_STEP = `(parentSpanId != '' AND ${STEP_TYPE} != 'agent')`;
 const NODE_KEY = `concat(${STEP_TYPE}, ':', ${STEP_NAME})`;
 
 function rangeScope(projectId: string, filters: Pick<TraceListFilters, "fromMs" | "toMs">) {
@@ -455,6 +513,8 @@ function traceListClauses(projectId: string, filters: TraceListFilters) {
   if (filters.errorGroup) where.push(`runId IN (SELECT runId FROM spans WHERE ${scope} AND ${IS_ERROR} AND ${ERROR_GROUP_ID} = '${sqlString(filters.errorGroup)}')`);
   if (filters.topic) where.push(filters.topicRunIds?.length ? `runId IN (${filters.topicRunIds.map((id) => `'${sqlString(id)}'`).join(',')})` : '0');
   if (filters.node && !['__start__', '__end__'].includes(filters.node)) where.push(`runId IN (SELECT runId FROM spans WHERE ${scope} AND ${NODE_KEY} = '${sqlString(filters.node)}')`);
+  if (filters.path) where.push(`runId IN (SELECT runId FROM (${pathRunsSql(scope)}) WHERE pathId = '${sqlString(filters.path)}')`);
+  if (filters.version) where.push(`runId IN (SELECT runId FROM (${versionRunsSql(scope)}) WHERE versionId = '${sqlString(filters.version)}')`);
   if (filters.edge) where.push(filters.flowRunIds?.length ? `runId IN (${filters.flowRunIds.map((id) => `'${sqlString(id)}'`).join(',')})` : '0');
   const having: string[] = [];
   if (filters.status === "error") having.push("errorCount > 0");
@@ -478,6 +538,9 @@ function matchingRunIds(where: string, having: string) {
   return `SELECT runId FROM (SELECT runId, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens FROM spans WHERE ${where} GROUP BY runId ${having})`;
 }
 
+/** The run's first user input: the root step's when it has one, otherwise the earliest step that does. */
+export const INPUT_PREVIEW_EXPR = `substring(if(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, createdAt, parentSpanId = '' AND input != ''), argMinIf(input, createdAt, input != '')), 1, 280)`;
+
 const TRACE_AGGREGATE = `
   runId,
   argMinIf(traceName, createdAt, traceName != '') AS traceName,
@@ -486,6 +549,7 @@ const TRACE_AGGREGATE = `
   ${DURATION_EXPR} AS durationMs,
   count() AS spanCount,
   ${ERROR_COUNT_EXPR} AS errorCount,
+  ${RECOVERED_EXPR} AS recovered,
   sum(costUsd) AS totalCostUsd,
   sum(inputTokens) AS inputTokens,
   sum(outputTokens) AS outputTokens,
@@ -495,7 +559,7 @@ const TRACE_AGGREGATE = `
   anyIf(environment, environment != '') AS environment,
   anyIf(release, release != '') AS release,
   groupUniqArrayArray(tags) AS tags,
-  substring(if(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, createdAt, parentSpanId = '' AND input != ''), argMinIf(input, createdAt, input != '')), 1, 280) AS inputPreview,
+  ${INPUT_PREVIEW_EXPR} AS inputPreview,
   substring(if(countIf(parentSpanId = '' AND output != '') > 0, argMaxIf(output, createdAt, parentSpanId = '' AND output != ''), argMaxIf(output, createdAt, output != '' AND spanType NOT IN ('tool', 'retrieval'))), 1, 280) AS outputPreview`;
 
 export async function tinybirdRows<T>(sql: string): Promise<T[]> {
@@ -511,7 +575,8 @@ export async function tinybirdRows<T>(sql: string): Promise<T[]> {
 const EXTRA_COLUMNS: Record<string, { sql: string; numeric?: boolean }> = {
   llmCalls: { sql: `countIf(${STEP_TYPE} = 'llm')`, numeric: true },
   toolCalls: { sql: `countIf(${STEP_TYPE} = 'tool')`, numeric: true },
-  slowestStepMs: { sql: `max(latencyMs)`, numeric: true },
+  slowestStepMs: { sql: `if(countIf(${WORK_STEP}) > 0, maxIf(latencyMs, ${WORK_STEP}), max(latencyMs))`, numeric: true },
+  slowestStepName: { sql: `if(countIf(${WORK_STEP}) > 0, argMaxIf(${STEP_NAME}, latencyMs, ${WORK_STEP}), argMax(${STEP_NAME}, latencyMs))` },
   avgStepMs: { sql: `avg(latencyMs)`, numeric: true },
   ttftMs: { sql: `minIf(ttftMs, ttftMs > 0)`, numeric: true },
   retries: { sql: `sum(retryCount)`, numeric: true },
@@ -579,7 +644,9 @@ export async function getRunSummary(projectId: string, runId: string, options: L
 }
 
 async function withExtraColumns(projectId: string, filters: TraceListFilters, rows: TraceListRow[], options: ListOptions) {
-  const extras = (options.extras ?? []).filter((id) => id in EXTRA_COLUMNS);
+  const requested = (options.extras ?? []).filter((id) => id in EXTRA_COLUMNS);
+  // The slowest-step column shows the step's name beside its time.
+  const extras = requested.includes("slowestStepMs") ? [...requested, "slowestStepName"] : requested;
   const keys = [...new Set((options.meta ?? []).map(metadataKey).filter((key): key is string => key !== null))].slice(0, MAX_META_COLUMNS);
   if (!rows.length || (!extras.length && !keys.length)) return rows;
   const selects = [
@@ -624,7 +691,7 @@ export async function traceHistogram(projectId: string, filters: TraceListFilter
   // Up to 120 bars: a day is 15 minute bars, a week is 2 hour bars, a month is 6 hour bars.
   const bucketSeconds = [60, 300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].find((size) => spanSeconds / size <= 120) ?? 86400;
   const rows = await tinybirdRows<Record<keyof HistogramBucket | "finishedTraces", number | string>>(`
-    SELECT toStartOfInterval(startedAt, INTERVAL ${bucketSeconds} SECOND) AS bucket, count() AS traces, countIf(errorCount > 0) AS errors,
+    SELECT toStartOfInterval(startedAt, INTERVAL ${bucketSeconds} SECOND) AS bucket, count() AS traces, countIf(${FAILED_RUN}) AS errors,
       sum(totalCostUsd) AS costUsd, sum(inputTokens + outputTokens) AS tokens, countIf(finished) AS finishedTraces,
       quantileExactIf(0.5)(durationMs, finished) AS p50DurationMs, quantileExactIf(0.95)(durationMs, finished) AS p95DurationMs
     FROM (SELECT ${LEAN_AGGREGATE}, ${FINISHED_EXPR} AS finished FROM spans WHERE ${where} GROUP BY runId ${having})
@@ -662,7 +729,7 @@ export async function traceActivity(projectId: string, filters: TraceListFilters
   const { where, having } = traceListClauses(projectId, scoped);
   const zone = sqlString(activityTimeZone(timeZone));
   const rows = await tinybirdRows<{ day: string; traces: number; errors: number; costUsd: number }>(`
-    SELECT toString(toDate(startedAt, '${zone}')) AS day, count() AS traces, countIf(errorCount > 0) AS errors, sum(totalCostUsd) AS costUsd
+    SELECT toString(toDate(startedAt, '${zone}')) AS day, count() AS traces, countIf(${FAILED_RUN}) AS errors, sum(totalCostUsd) AS costUsd
     FROM (SELECT ${LEAN_AGGREGATE} FROM spans WHERE ${where} GROUP BY runId ${having})
     GROUP BY day ORDER BY day`);
   const finite = (value: number | string) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
@@ -670,25 +737,26 @@ export async function traceActivity(projectId: string, filters: TraceListFilters
 }
 
 export type TraceStats = {
-  traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; p99DurationMs: number;
+  /** errors counts runs that ended failed; recovered counts runs that hit errors and finished through a retry. */
+  traces: number; errors: number; recovered: number; p50DurationMs: number; p95DurationMs: number; p99DurationMs: number;
   totalCostUsd: number; inputTokens: number; outputTokens: number; runningTraces: number;
 };
 
 /** Totals for every trace matching the filters (not just the visible page) for the summary strip. */
 export async function traceStats(projectId: string, filters: TraceListFilters): Promise<TraceStats> {
   const { where, having } = traceListClauses(projectId, filters);
-  const rows = await tinybirdRows<Record<keyof TraceStats, number | string>>(`
-    SELECT count() AS traces, countIf(errorCount > 0) AS errors,
+  const rows = await tinybirdRows<Record<string, number | string>>(`
+    SELECT count() AS traces, countIf(${FAILED_RUN}) AS errors, countIf(recovered) AS recoveredRuns,
       quantileExactIf(0.5)(durationMs, finished) AS p50DurationMs, quantileExactIf(0.95)(durationMs, finished) AS p95DurationMs, quantileExactIf(0.99)(durationMs, finished) AS p99DurationMs, countIf(NOT finished) AS runningTraces,
       sum(totalCostUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
     FROM (SELECT ${LEAN_AGGREGATE}, ${FINISHED_EXPR} AS finished FROM spans WHERE ${where} GROUP BY runId ${having})`);
   const row = rows[0] ?? {};
-  const value = (key: keyof TraceStats) => {
+  const value = (key: keyof TraceStats | "recoveredRuns") => {
     const parsed = Number(row[key] ?? 0);
     return Number.isFinite(parsed) ? parsed : 0;
   };
   return {
-    traces: value("traces"), runningTraces: value("runningTraces"), errors: value("errors"), p50DurationMs: value("p50DurationMs"), p95DurationMs: value("p95DurationMs"), p99DurationMs: value("p99DurationMs"),
+    traces: value("traces"), recovered: value("recoveredRuns"), runningTraces: value("runningTraces"), errors: value("errors"), p50DurationMs: value("p50DurationMs"), p95DurationMs: value("p95DurationMs"), p99DurationMs: value("p99DurationMs"),
     totalCostUsd: value("totalCostUsd"), inputTokens: value("inputTokens"), outputTokens: value("outputTokens"),
   };
 }
@@ -766,6 +834,64 @@ export async function finishedTraceRunIds(projectId: string, filters: TraceListF
     ORDER BY startedAt DESC, runId
     LIMIT ${Math.max(1, Math.floor(limit))}`);
   return rows.map((row) => row.runId);
+}
+
+/** Projects with steps in the last hour: the ones that may have runs waiting for a failure label. */
+export async function projectsWithRecentRuns() {
+  const rows = await tinybirdRows<{ projectId: string }>(`SELECT DISTINCT projectId FROM spans WHERE createdAt > now() - INTERVAL 1 HOUR LIMIT 5000`);
+  return rows.map((row) => row.projectId);
+}
+
+/** Runs from the last day that have been quiet for 5 minutes and have no failure label yet, oldest first. */
+export async function unlabelledFinishedRunIds(projectId: string, limit: number) {
+  const project = `projectId = '${sqlString(projectId)}'`;
+  const rows = await tinybirdRows<{ runId: string }>(`
+    SELECT runId FROM spans WHERE ${project} AND createdAt > now() - INTERVAL 1 DAY
+      AND runId NOT IN (SELECT runId FROM run_labels WHERE ${project})
+    GROUP BY runId HAVING max(createdAt) < now() - INTERVAL 5 MINUTE
+    ORDER BY min(createdAt), runId
+    LIMIT ${Math.max(1, Math.floor(limit))}`);
+  return rows.map((row) => row.runId);
+}
+
+export type FailureImpactRow = {
+  failureType: string; runs: number; recovered: number; users: number; replied: number; frustrated: number;
+  costUsd: number; wastedAfterFailureUsd: number; avgTimeToFailMs: number; previousRuns: number;
+};
+
+/**
+ * Impact of each failure type between `fromMs` and `toMs`, with the run count for the period of the same length
+ * just before it, and runs per hour (spans up to two days) or per day for each type. The row with an empty
+ * failureType holds the runs that did not fail, so shares can be taken of all runs.
+ */
+export async function failureImpact(projectId: string, fromMs: number, toMs: number) {
+  const span = Math.max(1, toMs - fromMs);
+  const at = (ms: number) => `toDateTime(${Math.floor(ms / 1000)})`;
+  const scope = `projectId = '${sqlString(projectId)}' AND createdAt >= ${at(fromMs - span)} AND createdAt < ${at(toMs)}`;
+  const cur = `createdAt >= ${at(fromMs)}`;
+  const bucket = span <= 2 * 86_400_000 ? "toStartOfHour(createdAt)" : "toStartOfDay(createdAt)";
+  const num = (value: unknown) => { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; };
+  const [types, series] = await Promise.all([
+    // Aliases differ from the column names: ClickHouse would otherwise read `replied` inside a later aggregate as the alias.
+    tinybirdRows<Record<string, string | number>>(`
+      SELECT failureType, countIf(${cur}) AS runCount, countIf(${cur} AND status = 'recovered') AS recoveredRuns,
+        uniqExactIf(endUserId, ${cur} AND endUserId != '') AS userCount, countIf(${cur} AND replied = 1) AS repliedRuns,
+        countIf(${cur} AND replied = 1 AND frustrated = 1) AS frustratedRuns, sumIf(costUsd, ${cur}) AS totalCost,
+        sumIf(wastedAfterFailureUsd, ${cur}) AS wastedCost, avgIf(timeToFailMs, ${cur} AND timeToFailMs > 0) AS meanTimeToFail,
+        countIf(NOT ${cur}) AS previousRunCount
+      FROM run_labels FINAL WHERE ${scope} GROUP BY failureType ORDER BY runCount DESC`),
+    tinybirdRows<{ bucket: string; failureType: string; runs: string | number }>(`
+      SELECT ${bucket} AS bucket, failureType, count() AS runs FROM run_labels FINAL
+      WHERE ${scope} AND ${cur} AND failureType != '' GROUP BY bucket, failureType ORDER BY bucket, failureType`),
+  ]);
+  return {
+    types: types.map((row) => ({
+      failureType: String(row.failureType), runs: num(row.runCount), recovered: num(row.recoveredRuns), users: num(row.userCount),
+      replied: num(row.repliedRuns), frustrated: num(row.frustratedRuns), costUsd: num(row.totalCost),
+      wastedAfterFailureUsd: num(row.wastedCost), avgTimeToFailMs: num(row.meanTimeToFail), previousRuns: num(row.previousRunCount),
+    })),
+    series: series.map((row) => ({ bucket: String(row.bucket), failureType: row.failureType, runs: num(row.runs) })),
+  };
 }
 
 export type MapNode = { id: string; kind: string; name: string; count: number; traces: number; errors: number; p50LatencyMs: number };
@@ -874,6 +1000,178 @@ export async function traceAgentMap(projectId: string, filters: TraceListFilters
   const collapsed = collapseFlowReturns(nodes.map((node) => ({ key: node.id })), [...edges.values()], pairs);
   const mapped: MapEdge[] = collapsed.sort((a, b) => b.count + (b.back ?? 0) - a.count - (a.back ?? 0)).slice(0, MAP_EDGE_LIMIT).map((edge) => ({ source: edge.source, target: edge.target, count: edge.count, back: edge.back, errors: edge.errors, traces: edge.traces, errorRate: edge.errors / Math.max(1, edge.count + (edge.back ?? 0)), p50LatencyMs: median(edge.latencies) }));
   return { nodes, edges: mapped, totalNodes: Number(rows[0]?.totalNodes ?? 0) + 2, totalEdges: collapsed.length };
+}
+
+/** Most paths returned; the rest are counted in `totalPaths`. */
+export const PATH_LIMIT = 20;
+/** Longest path kept for grouping; longer runs group by their first steps. */
+export const PATH_MAX_STEPS = 30;
+export type AgentPath = {
+  id: string; agent: string; steps: string[]; truncated: boolean;
+  runs: number; share: number; successRate: number; p50DurationMs: number; p95DurationMs: number; avgCostUsd: number; totalCostUsd: number; sampleRunId: string;
+};
+
+/**
+ * One row per run with its path: the steps in start order (steps in the same second ordered by name so a run always
+ * gets the same path), repeats in a row folded into one, and the wrapping root step left out when the run has others.
+ */
+function pathRunsSql(where: string, having = "") {
+  return `SELECT runId, agent, path, truncated, lower(hex(cityHash64(agent, arrayStringConcat(path, '\n')))) AS pathId, startedAt, durationMs, errorCount, recovered, totalCostUsd FROM (
+      SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount,
+        ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
+        arraySort(groupArrayIf(tuple(createdAt, ${NODE_KEY}, parentSpanId = ''), NOT isStreamChunk AND spanType != 'run_end')) AS raw,
+        arrayCompact(arrayMap(x -> x.2, if(arrayExists(x -> NOT x.3, raw), arrayFilter(x -> NOT x.3, raw), raw))) AS full,
+        arraySlice(full, 1, ${PATH_MAX_STEPS}) AS path, length(full) > ${PATH_MAX_STEPS} AS truncated
+      FROM spans WHERE ${where} GROUP BY runId ${having})`;
+}
+
+/** Path id of one run, the same id the Tracing path filter uses, or null when the run has no steps. */
+export async function pathIdOfRun(projectId: string, runId: string) {
+  const [row] = await tinybirdRows<{ pathId: string }>(
+    `SELECT pathId FROM (${pathRunsSql(`projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}'`)}) WHERE notEmpty(path) LIMIT 1`);
+  return row?.pathId ?? null;
+}
+
+/** The most common step paths among the runs matching the filters, with how often each ends well, its speed and its cost. */
+export async function traceAgentPaths(projectId: string, filters: TraceListFilters) {
+  const { where, having } = traceListClauses(projectId, filters);
+  const rows = await tinybirdRows<Omit<AgentPath, "share" | "successRate" | "totalCostUsd"> & { pathCostUsd: number; succeeded: number; totalPaths: number; totalRuns: number }>(`
+    SELECT pathId AS id, agent, path AS steps, max(truncated) AS truncated, count() AS runs, countIf(NOT ${FAILED_RUN}) AS succeeded,
+      quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.95)(durationMs) AS p95DurationMs,
+      avg(totalCostUsd) AS avgCostUsd, sum(totalCostUsd) AS pathCostUsd, argMax(runId, startedAt) AS sampleRunId,
+      count() OVER () AS totalPaths, sum(count()) OVER () AS totalRuns
+    FROM (${pathRunsSql(where, having)})
+    WHERE notEmpty(path)
+    GROUP BY id, agent, steps
+    ORDER BY runs DESC, id
+    LIMIT ${PATH_LIMIT}`);
+  const totalRuns = Number(rows[0]?.totalRuns ?? 0);
+  return {
+    totalPaths: Number(rows[0]?.totalPaths ?? 0),
+    totalRuns,
+    paths: rows.map((row): AgentPath => ({
+      id: row.id, agent: row.agent, steps: row.steps, truncated: Boolean(Number(row.truncated)), runs: Number(row.runs),
+      share: Number(row.runs) / Math.max(1, totalRuns), successRate: Number(row.succeeded) / Math.max(1, Number(row.runs)),
+      p50DurationMs: Number(row.p50DurationMs), p95DurationMs: Number(row.p95DurationMs),
+      avgCostUsd: Number(row.avgCostUsd), totalCostUsd: Number(row.pathCostUsd), sampleRunId: row.sampleRunId,
+    })),
+  };
+}
+
+/** Most prompt versions returned per agent, newest first; the rest are counted in `totalVersions`. */
+export const VERSION_LIMIT = 12;
+/** Most agents returned, busiest first. */
+export const VERSION_AGENT_LIMIT = 20;
+export type PromptVersionPrompt = { id: string; step: string; preview: string };
+export type PromptVersion = {
+  id: string; number: number; startedAt: string; prompts: PromptVersionPrompt[];
+  runs: number; successRate: number; p50DurationMs: number; avgCostUsd: number; sampleRunId: string;
+};
+export type AgentVersions = { agent: string; totalVersions: number; versions: PromptVersion[] };
+
+// The instructions a model step was given: the system or developer message of a chat message list, the
+// `instructions` of a responses call, or a top-level `system` field. Text blocks are joined into one string.
+const PROMPT_RAW = `multiIf(
+  JSONType(input) = 'Array', JSONExtractRaw(arrayFirst(m -> JSONExtractString(m, 'role') IN ('system', 'developer'), JSONExtractArrayRaw(input)), 'content'),
+  JSONHas(input, 'system'), JSONExtractRaw(input, 'system'),
+  JSONHas(input, 'instructions'), JSONExtractRaw(input, 'instructions'),
+  JSONHas(input, 'messages'), JSONExtractRaw(arrayFirst(m -> JSONExtractString(m, 'role') IN ('system', 'developer'), JSONExtractArrayRaw(input, 'messages')), 'content'),
+  '')`;
+const PROMPT_TEXT = `multiIf(
+  JSONType(promptRaw) = 'String', JSONExtractString(promptRaw),
+  JSONType(promptRaw) = 'Array', arrayStringConcat(arrayMap(b -> if(JSONType(b) = 'String', JSONExtractString(b), JSONExtractString(b, 'text')), JSONExtractArrayRaw(promptRaw)), '\\n'),
+  '')`;
+// Ids, emails and numbers are blanked before hashing, so a prompt that only fills in a date, a user or an order
+// number keeps one fingerprint. Any other edit to the wording gives a new one.
+const PROMPT_ID = `lower(hex(cityHash64(trimBoth(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(replaceRegexpAll(promptText,
+  '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}', '<email>'),
+  '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', '<id>'),
+  '[0-9]+', '<n>'),
+  '[[:space:]]+', ' ')))))`;
+
+/** One row per run: its agent, when it started, and the prompts its model steps were given. */
+function promptRunsSql(scope: string) {
+  return `SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS agent, min(createdAt) AS startedAt,
+      groupUniqArrayIf(tuple(promptId, stepName, preview), promptId != '') AS prompts
+    FROM (
+      SELECT runId, traceName, createdAt, ${STEP_NAME} AS stepName, promptRaw, ${PROMPT_TEXT} AS promptText,
+        if(trimBoth(promptText) = '', '', ${PROMPT_ID}) AS promptId, substring(promptText, 1, 240) AS preview
+      FROM (SELECT *, if(position(input, '"role"') > 0 OR position(input, '"instructions"') > 0 OR position(input, '"system"') > 0, ${PROMPT_RAW}, '') AS promptRaw FROM spans WHERE ${scope})
+    ) GROUP BY runId`;
+}
+
+/** Share of a step's later runs a new prompt must reach to count as a change, so a prompt used now and then (a fallback, a retry) does not. */
+export const VERSION_MIN_SHARE = 0.3;
+
+/**
+ * The prompts that start a version, with the step that uses them. The prompts of an agent's first run in the range
+ * start its first version. After that, a prompt starts a new version when its step had run with another prompt
+ * before, and it then ran in at least 2 runs and VERSION_MIN_SHARE of that step's runs since it was first seen.
+ * A prompt that only fills in names or numbers keeps one fingerprint, and a step seen for the first time is not a change.
+ */
+function promptChangesSql(scope: string) {
+  const runs = promptRunsSql(scope);
+  return `SELECT agent, promptId, step, preview, firstSeen FROM (
+      SELECT agent, tupleElement(p, 1) AS promptId, tupleElement(p, 2) AS step, argMin(tupleElement(p, 3), startedAt) AS preview, min(startedAt) AS firstSeen, uniqExact(runId) AS runs
+      FROM (${runs}) ARRAY JOIN prompts AS p GROUP BY agent, promptId, step
+    ) AS p
+    INNER JOIN (
+      SELECT agent, step, groupArray(startedAt) AS starts FROM (SELECT DISTINCT agent, runId, startedAt, tupleElement(p, 2) AS step FROM (${runs}) ARRAY JOIN prompts AS p) GROUP BY agent, step
+    ) AS s USING (agent, step)
+    INNER JOIN (SELECT agent, min(startedAt) AS agentFirst FROM (${runs}) WHERE notEmpty(prompts) GROUP BY agent) AS a USING agent
+    WHERE firstSeen = agentFirst OR (arrayExists(t -> t < firstSeen, starts) AND runs >= 2 AND runs >= ${VERSION_MIN_SHARE} * arrayCount(t -> t >= firstSeen, starts))`;
+}
+
+/**
+ * One row per run with the prompt version it ran on: every run from a change until the next belongs to that
+ * version. Versions are worked out from the time range alone, so other filters never move them.
+ */
+function versionRunsSql(scope: string) {
+  return `SELECT runId, agent, startedAt, arrayCount(t -> t <= startedAt, changes) AS versionNumber, changes[versionNumber] AS versionStart,
+      lower(hex(cityHash64(agent, versionStart))) AS versionId
+    FROM (${promptRunsSql(scope)}) AS r
+    INNER JOIN (SELECT agent, arraySort(groupUniqArray(firstSeen)) AS changes FROM (${promptChangesSql(scope)}) GROUP BY agent) AS c USING agent
+    WHERE versionNumber > 0`;
+}
+
+/** Each agent's prompt versions in the range, newest first, with how the runs matching the filters did on each. */
+export async function traceAgentVersions(projectId: string, filters: TraceListFilters): Promise<AgentVersions[]> {
+  const { where, having } = traceListClauses(projectId, filters);
+  const scope = rangeScope(projectId, filters);
+  const rows = await tinybirdRows<{ agent: string; versionId: string; versionNumber: number | string; versionStart: number | string; runs: number | string; succeeded: number | string; p50DurationMs: number | string; avgCostUsd: number | string; sampleRunId: string; totalVersions: number | string; agentRuns: number | string }>(`
+    SELECT v.agent AS agent, versionId, versionNumber, toUnixTimestamp(versionStart) AS versionStart,
+      countIf(m.runId != '') AS runs, countIf(m.runId != '' AND NOT (m.errorCount > 0 AND NOT m.recovered)) AS succeeded,
+      quantileExactIf(0.5)(m.durationMs, m.runId != '') AS p50DurationMs, avgIf(m.totalCostUsd, m.runId != '') AS avgCostUsd,
+      argMaxIf(v.runId, v.startedAt, m.runId != '') AS sampleRunId,
+      max(versionNumber) OVER (PARTITION BY v.agent) AS totalVersions, sum(countIf(m.runId != '')) OVER (PARTITION BY v.agent) AS agentRuns
+    FROM (${versionRunsSql(scope)}) AS v
+    LEFT JOIN (SELECT runId, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens FROM spans WHERE ${where} GROUP BY runId ${having}) AS m ON v.runId = m.runId
+    GROUP BY agent, versionId, versionNumber, versionStart
+    ORDER BY agentRuns DESC, agent, versionNumber DESC
+    LIMIT ${VERSION_LIMIT} BY agent
+    SETTINGS join_use_nulls = 0`);
+  const prompts = rows.length ? await tinybirdRows<{ agent: string; firstSeen: number | string; id: string; step: string; preview: string }>(`
+    SELECT agent, toUnixTimestamp(firstSeen) AS firstSeen, promptId AS id, step, preview FROM (${promptChangesSql(scope)}) ORDER BY step, id`) : [];
+  const promptsAt = new Map<string, PromptVersionPrompt[]>();
+  for (const { agent, firstSeen, id, step, preview } of prompts) {
+    const key = `${agent}\n${Number(firstSeen)}`;
+    promptsAt.set(key, [...(promptsAt.get(key) ?? []), { id, step, preview }]);
+  }
+  const byAgent = new Map<string, AgentVersions>();
+  for (const row of rows) {
+    const agent = byAgent.get(row.agent) ?? { agent: row.agent, totalVersions: Number(row.totalVersions), versions: [] };
+    if (!byAgent.has(row.agent)) {
+      if (byAgent.size >= VERSION_AGENT_LIMIT) continue;
+      byAgent.set(row.agent, agent);
+    }
+    const runs = Number(row.runs);
+    agent.versions.push({
+      id: row.versionId, number: Number(row.versionNumber), startedAt: new Date(Number(row.versionStart) * 1000).toISOString(),
+      prompts: promptsAt.get(`${row.agent}\n${Number(row.versionStart)}`) ?? [],
+      runs, successRate: runs ? Number(row.succeeded) / runs : 0, p50DurationMs: runs ? Number(row.p50DurationMs) : 0, avgCostUsd: runs ? Number(row.avgCostUsd) : 0, sampleRunId: row.sampleRunId,
+    });
+  }
+  return [...byAgent.values()];
 }
 
 export type FacetCounts = Partial<Record<FacetKey, Array<{ value: string; traces: number }>>>;
@@ -1051,9 +1349,9 @@ export type ComparisonDimension = keyof typeof COMPARISON_DIMENSIONS;
 export async function traceGroupComparison(projectId: string, filters: TraceListFilters, by: ComparisonDimension) {
   const { where, having } = traceListClauses(projectId, filters);
   const rows = await tinybirdRows<Record<keyof ComparisonGroup | "totalGroups", number | string>>(`
-    SELECT key, count() AS runs, countIf(errorCount > 0) AS failedRuns, avg(totalCostUsd) AS avgCostUsd,
+    SELECT key, count() AS runs, countIf(${FAILED_RUN}) AS failedRuns, avg(totalCostUsd) AS avgCostUsd,
       quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.95)(durationMs) AS p95DurationMs, avg(spanCount) AS avgSteps, count() OVER () AS totalGroups
-    FROM (SELECT runId, ${COMPARISON_DIMENSIONS[by]} AS key, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, sum(costUsd) AS totalCostUsd, count() AS spanCount
+    FROM (SELECT runId, ${COMPARISON_DIMENSIONS[by]} AS key, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd, count() AS spanCount
       FROM spans WHERE ${where} GROUP BY runId ${having})
     WHERE key != ''
     GROUP BY key ORDER BY runs DESC, key LIMIT 12`);
@@ -1133,29 +1431,74 @@ export async function exportAnalyticsPage(table: "spans" | "evaluation_scores", 
 /** Permanently removes every analytics row that belongs to a project. */
 export async function deleteProjectAnalytics(projectId: string) {
   const condition = `projectId = '${sqlString(projectId)}'`;
-  for (const table of ["spans", "evaluation_scores"] as const) {
+  for (const table of ["spans", "evaluation_scores", "run_labels"] as const) {
     const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
       method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE ${condition}`, cache: "no-store",
     });
-    if (!res.ok) throw new Error(`Could not delete ${table}: ${res.status}`);
+    if (!res.ok && !(await missingLabelsTable(table, res))) throw new Error(`Could not delete ${table}: ${res.status}`);
   }
 }
 
-/** Removes analytics rows older than `days` days for the given projects (one delete per table, however many projects). */
-export async function purgeExpiredAnalytics(projectIds: string[], days: number) {
+/** One end user or one session whose traces someone asked to have deleted. */
+export type ErasureSubject = { kind: "endUser" | "session"; value: string };
+const SUBJECT_COLUMNS = { endUser: "endUserId", session: "sessionId" } as const;
+
+/** Every run one end user or one session appears in, with the sessions those runs belong to and how many steps they hold. */
+export async function findSubjectRuns(projectId: string, subject: ErasureSubject) {
+  if (!subject.value) throw new Error("A deletion request needs a value");
+  const rows = await tinybirdRows<{ runId: string; sessionId: string; steps: string | number }>(
+    `SELECT runId, anyIf(sessionId, sessionId != '') AS sessionId, count() AS steps FROM spans WHERE projectId = '${sqlString(projectId)}' AND ${SUBJECT_COLUMNS[subject.kind]} = '${sqlString(subject.value)}' GROUP BY runId ORDER BY runId`,
+  );
+  return {
+    runIds: rows.map((row) => row.runId),
+    sessionIds: [...new Set(rows.map((row) => row.sessionId).filter(Boolean))],
+    steps: rows.reduce((sum, row) => sum + Number(row.steps), 0),
+  };
+}
+
+/**
+ * Permanently removes every step and score of the listed runs. Whole runs go, not only the steps that carry the
+ * user or session id, since a run's other steps hold the same conversation. Scores go first so a failure leaves
+ * the steps, and the request can simply be repeated.
+ */
+export async function deleteRunAnalytics(projectId: string, runIds: readonly string[]) {
+  if (!runIds.length) return;
+  const ids = runIds.map((id) => `'${sqlString(id)}'`).join(",");
+  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, max_query_size: "8388608" });
+  for (const [table, runColumn] of [["evaluation_scores", "traceId"], ["run_labels", "runId"], ["spans", "runId"]] as const) {
+    const res = await fetch(`${requireClickhouseUrl()}/?${params}`, {
+      method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE projectId = '${sqlString(projectId)}' AND ${runColumn} IN (${ids})`, cache: "no-store",
+    });
+    if (!res.ok && !(await missingLabelsTable(table, res))) throw new Error(`Could not delete ${table}: ${res.status}`);
+  }
+}
+
+/**
+ * Removes analytics rows older than `days` days for the given projects, one delete per table however many
+ * projects. Runs listed in `kept` are left alone (steps by runId, scores by the run they belong to), so a kept
+ * run still opens after its history window.
+ */
+export async function purgeExpiredAnalytics(projectIds: string[], days: number, kept: readonly { projectId: string; runId: string }[] = []) {
   if (!projectIds.length) return;
   if (!Number.isInteger(days) || days < 1) throw new Error("Retention days must be a positive integer");
   const ids = projectIds.map((id) => `'${sqlString(id)}'`).join(",");
-  for (const table of ["spans", "evaluation_scores"] as const) {
-    const condition = `projectId IN (${ids}) AND createdAt < now() - INTERVAL ${days} DAY`;
-    const res = await fetch(`${requireClickhouseUrl()}/?${new URLSearchParams({ database: CLICKHOUSE_DATABASE })}`, {
+  const pairs = kept.map((run) => `('${sqlString(run.projectId)}','${sqlString(run.runId)}')`).join(",");
+  // A long kept list can pass ClickHouse's default 256 KiB query size, so the limit is raised for those deletes.
+  const params = new URLSearchParams({ database: CLICKHOUSE_DATABASE, ...(pairs ? { max_query_size: "8388608" } : {}) });
+  for (const [table, runColumn] of [["spans", "runId"], ["evaluation_scores", "traceId"], ["run_labels", "runId"]] as const) {
+    const condition = `projectId IN (${ids}) AND createdAt < now() - INTERVAL ${days} DAY${pairs ? ` AND (projectId, ${runColumn}) NOT IN (${pairs})` : ""}`;
+    const res = await fetch(`${requireClickhouseUrl()}/?${params}`, {
       method: "POST", headers: clickhouseHeaders(), body: `ALTER TABLE ${table} DELETE WHERE ${condition}`, cache: "no-store",
     });
-    if (!res.ok) throw new Error(`Could not purge ${table}: ${res.status}`);
+    if (!res.ok && !(await missingLabelsTable(table, res))) throw new Error(`Could not purge ${table}: ${res.status}`);
   }
 }
 
-export const COST_DIMENSIONS = { model: "modelId", tool: "toolName", user: "endUserId", agent: "traceName", release: "release", environment: "environment" } as const;
+/** Spend groups: a step column, or for repo the first `repo:<name>` tag a coding-agent plugin puts on its steps. */
+export const COST_DIMENSIONS = {
+  model: "modelId", tool: "toolName", user: "endUserId", agent: "traceName", session: "sessionId",
+  repo: "arrayFirst(t -> startsWith(t, 'repo:'), tags)", release: "release", environment: "environment",
+} as const;
 export type CostDimension = keyof typeof COST_DIMENSIONS;
 export type CostGroup = { key: string; calls: number; traces: number; costUsd: number; inputTokens: number; outputTokens: number; avgLatencyMs: number };
 

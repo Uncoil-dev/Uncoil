@@ -52,6 +52,41 @@ export function checkTrigger(trigger: RuleTrigger | undefined): string | null {
   return null;
 }
 
+export const MIN_IDLE_MINUTES = 5;
+export const MAX_IDLE_MINUTES = 1440;
+export const DEFAULT_IDLE_MINUTES = 30;
+
+/** Returns a plain-language problem with a "chat went quiet" wait, or null when it can be saved. */
+export function checkIdleMinutes(minutes: number | undefined): string | null {
+  if (minutes === undefined) return null;
+  if (!Number.isInteger(minutes) || minutes < MIN_IDLE_MINUTES || minutes > MAX_IDLE_MINUTES) return `The quiet time must be a whole number of minutes from ${MIN_IDLE_MINUTES} to ${MAX_IDLE_MINUTES}.`;
+  return null;
+}
+
+/**
+ * Whether a chat session has gone quiet and is due its end-of-chat checks: nothing new for `idleMinutes`,
+ * and not already checked since its last activity. A session that gets a new message after a check becomes due again.
+ */
+export function sessionDueForCheck(session: { lastSeenAt: string; checkedAt?: number }, now: number, idleMinutes = DEFAULT_IDLE_MINUTES) {
+  const lastSeen = Date.parse(session.lastSeenAt);
+  if (!Number.isFinite(lastSeen)) return false;
+  if (now - lastSeen < idleMinutes * 60_000) return false;
+  return session.checkedAt === undefined || session.checkedAt < lastSeen;
+}
+
 export function startOfUtcDay(now: number) {
   return now - (now % 86_400_000);
+}
+
+/** Raised when an AI grade cannot run because no model key is available. */
+export class JudgeKeyMissingError extends Error {
+  constructor() {
+    super("No model key is set, so this AI check was skipped");
+    this.name = "JudgeKeyMissingError";
+  }
+}
+
+/** A grade that never ran for lack of a key is recorded as skipped; any other failure is an error. */
+export function gradeFailureStatus(error: unknown): "skipped" | "error" {
+  return error instanceof JudgeKeyMissingError ? "skipped" : "error";
 }

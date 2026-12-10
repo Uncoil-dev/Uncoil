@@ -19,7 +19,7 @@ const RAMPS: Record<Metric, string[]> = {
   errors: ["#3A1D1D", "#7A2B2B", "#C04646", "#FF6B6B"],
   cost: ["#1B2A44", "#2F4B7C", "#5C8AD6", "#8AB4FF"],
 };
-const METRICS: Array<{ id: Metric; label: string }> = [{ id: "traces", label: "Traces" }, { id: "errors", label: "With errors" }, { id: "cost", label: "Cost" }];
+const METRICS: Array<{ id: Metric; label: string }> = [{ id: "traces", label: "Traces" }, { id: "errors", label: "Failed" }, { id: "cost", label: "Cost" }];
 
 const pad = (value: number) => String(value).padStart(2, "0");
 const key = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -108,7 +108,7 @@ export function ActivityCalendar({ projectId, params, onZoom }: { projectId: str
   const hovered = hover ? byDay.get(key(hover.date)) : undefined;
   const width = LEFT + WEEKS * STEP;
   const height = TOP + 7 * STEP;
-  const summary = days ? `${format(total, metric)} ${metric === "traces" ? "traces" : metric === "errors" ? "traces with errors" : "spent"} in the last year` : "Loading activity…";
+  const summary = days ? `${format(total, metric)} ${metric === "traces" ? "traces" : metric === "errors" ? "failed traces" : "spent"} in the last year` : "Loading activity…";
 
   return (
     <section aria-label="Activity" className="min-w-0 rounded-lg border border-[#1F242C] bg-[#0E1115] px-3 pb-2 pt-2.5">
@@ -153,7 +153,7 @@ export function ActivityCalendar({ projectId, params, onZoom }: { projectId: str
       {table ? (
         <div className="mt-2 max-h-64 overflow-auto rounded-lg border border-[#1F242C]">
           <table className="w-full text-left text-xs">
-            <thead className="sticky top-0 bg-[#0E1115] text-[#8B93A1]"><tr>{["Day", "Traces", "With errors", "Cost"].map((head) => <th key={head} scope="col" className="px-3 py-1.5 font-medium">{head}</th>)}</tr></thead>
+            <thead className="sticky top-0 bg-[#0E1115] text-[#8B93A1]"><tr>{["Day", "Traces", "Failed", "Cost"].map((head) => <th key={head} scope="col" className="px-3 py-1.5 font-medium">{head}</th>)}</tr></thead>
             <tbody className="font-mono text-[#C9CED6]">
               {activeDays.length === 0 ? <tr><td colSpan={4} className="px-3 py-2 text-[#8B93A1]">No activity in the last 12 months.</td></tr> : activeDays.map((day) => (
                 <tr key={day.day} className="border-t border-[#1F242C]"><td className="px-3 py-1">{prettyDay(parseKey(day.day))}</td><td className="px-3 py-1">{day.traces}</td><td className="px-3 py-1">{day.errors}</td><td className="px-3 py-1">{formatCost(day.costUsd)}</td></tr>
@@ -167,7 +167,7 @@ export function ActivityCalendar({ projectId, params, onZoom }: { projectId: str
           style={{ left: Math.min(hover.x + 14, (typeof window === "undefined" ? 9999 : window.innerWidth) - 190), top: Math.max(8, hover.y - 64) }}>
           <div className="mb-0.5 font-mono text-[10px] text-[#8B93A1]">{prettyDay(hover.date)}</div>
           <div className="font-mono font-semibold text-[#E6E9EE]">{hovered ? `${hovered.traces} ${hovered.traces === 1 ? "trace" : "traces"}` : "No traces"}</div>
-          {hovered ? <div className="font-mono text-[#8B93A1]">{hovered.errors} with errors · {formatCost(hovered.costUsd)}</div> : null}
+          {hovered ? <div className="font-mono text-[#8B93A1]">{hovered.errors} failed · {formatCost(hovered.costUsd)}</div> : null}
         </div>
       ) : null}
     </section>

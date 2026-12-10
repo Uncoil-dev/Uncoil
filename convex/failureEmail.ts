@@ -4,8 +4,11 @@ import { components, internal } from "./_generated/api";
 import { sendEmail } from "./notify";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
 import { renderFailureEmail } from "../src/lib/email-templates";
+import { siteBase } from "./alertMessages";
 
 export const FAILURE_EMAIL_GAP_MS = 60 * 60_000;
+/** All projects together send at most this many failure emails a day, so they never use up the email plan's daily allowance that sign-in emails need. */
+export const FAILURE_EMAILS_PER_DAY = 40;
 
 /** True when the project's last failure email is old enough to send another. */
 export function canSendFailureEmail(lastSentAt: number | undefined, now: number) {
@@ -18,6 +21,8 @@ export const claim = internalMutation({
   handler: async (ctx, { projectId, now }) => {
     const row = await ctx.db.query("failureEmails").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
     if (!canSendFailureEmail(row?.sentAt, now)) return false;
+    const today = await ctx.db.query("failureEmails").withIndex("by_sentAt", (q) => q.gt("sentAt", now - 24 * 60 * 60_000)).take(FAILURE_EMAILS_PER_DAY);
+    if (today.length >= FAILURE_EMAILS_PER_DAY) return false;
     if (row) await ctx.db.patch(row._id, { sentAt: now });
     else await ctx.db.insert("failureEmails", { projectId, sentAt: now });
     return true;
@@ -57,7 +62,7 @@ export const send = internalAction({
       const now = Date.now();
       if (!(await ctx.runMutation(internal.failureEmail.claim, { projectId, now }))) return;
       const link = unsubscribeUrl(process.env.CONVEX_SITE_URL, await createUnsubscribeToken("alerts", found.ownerId));
-      const origin = process.env.SITE_URL ?? "https://eu.cloud.uncoil.dev";
+      const origin = siteBase(process.env.SITE_URL || "https://eu.cloud.uncoil.dev");
       await sendEmail({
         to: [owner.email],
         ...renderFailureEmail({ projectName: found.name, projectId, runId, message, cameBack, unsubscribe: link, origin }),

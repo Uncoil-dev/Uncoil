@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { roleCanAnnotate, roleCanChange } from "./memberRoles";
 import { checkValue } from "./scoreConfigRules";
 
 function getOrgId(identity: unknown) {
@@ -38,7 +39,8 @@ export const listDatasets = query({
 export const createDataset = mutation({
   args: { projectId: v.id("projects"), name: v.string(), description: v.optional(v.string()), access: v.optional(v.union(v.literal("project"), v.literal("restricted"))) },
   handler: async (ctx, args) => {
-    const { identity } = await requireProject(ctx, args.projectId);
+    const { identity, project } = await requireProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const name = args.name.trim();
     if (!name) throw new Error("Dataset name is required");
     const duplicate = await ctx.db.query("datasets").withIndex("by_projectId_and_name", (q) => q.eq("projectId", args.projectId).eq("name", name)).first();
@@ -51,7 +53,8 @@ export const createDataset = mutation({
 export const addDatasetItem = mutation({
   args: { projectId: v.id("projects"), datasetId: v.id("datasets"), input: v.string(), expectedOutput: v.optional(v.string()), metadata: v.optional(v.any()) },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    const { project, identity } = await requireProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const dataset = await ctx.db.get(args.datasetId);
     if (!dataset || dataset.projectId !== args.projectId || !canAccessDataset(dataset, (await requireProject(ctx, args.projectId)).identity)) throw new Error("Dataset not found or access denied");
     const input = args.input.trim();
@@ -64,7 +67,8 @@ export const addDatasetItem = mutation({
 export const promoteTraceToDataset = mutation({
   args: { projectId: v.id("projects"), datasetId: v.id("datasets"), traceId: v.string(), input: v.string(), expectedOutput: v.optional(v.string()), metadata: v.optional(v.any()) },
   handler: async (ctx, args) => {
-    const { identity } = await requireProject(ctx, args.projectId);
+    const { identity, project } = await requireProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const dataset = await ctx.db.get(args.datasetId);
     if (!dataset || dataset.projectId !== args.projectId || !canAccessDataset(dataset, identity)) throw new Error("Dataset not found or access denied");
     if (!args.input.trim() || !args.traceId.trim()) throw new Error("Trace and input are required");
@@ -79,7 +83,8 @@ export const promoteTraceToDataset = mutation({
 export const updateDataset = mutation({
   args: { projectId: v.id("projects"), datasetId: v.id("datasets"), name: v.optional(v.string()), description: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    const { project, identity } = await requireProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const dataset = await ctx.db.get(args.datasetId);
     if (!dataset || dataset.projectId !== args.projectId || !canAccessDataset(dataset, (await requireProject(ctx, args.projectId)).identity)) throw new Error("Dataset not found or access denied");
     const name = args.name?.trim();
@@ -90,7 +95,8 @@ export const updateDataset = mutation({
 export const importItems = mutation({
   args: { projectId: v.id("projects"), datasetId: v.id("datasets"), items: v.array(v.object({ input: v.string(), expectedOutput: v.optional(v.string()), metadata: v.optional(v.any()) })) },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    const { project, identity } = await requireProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const dataset = await ctx.db.get(args.datasetId);
     if (!dataset || dataset.projectId !== args.projectId || !canAccessDataset(dataset, (await requireProject(ctx, args.projectId)).identity)) throw new Error("Dataset not found or access denied");
     const validItems = args.items.filter((item) => item.input.trim());
@@ -103,7 +109,8 @@ export const importItems = mutation({
 export const setDatasetAccess = mutation({
   args: { projectId: v.id("projects"), datasetId: v.id("datasets"), access: v.union(v.literal("project"), v.literal("restricted")), allowedUserIds: v.optional(v.array(v.string())) },
   handler: async (ctx, args) => {
-    const { identity } = await requireProject(ctx, args.projectId);
+    const { identity, project } = await requireProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const dataset = await ctx.db.get(args.datasetId);
     if (!dataset || dataset.projectId !== args.projectId || dataset.createdBy !== identity.subject) throw new Error("Only the dataset owner can change access");
     const allowed = [...new Set([identity.subject, ...(args.allowedUserIds ?? [])].map((id) => id.trim()).filter(Boolean))];
@@ -179,7 +186,8 @@ export const createScore = mutation({
     comment: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { identity } = await requireProject(ctx, args.projectId);
+    const { identity, project } = await requireProject(ctx, args.projectId);
+    if (!roleCanAnnotate(project, identity)) throw new Error("Annotator access required");
     const name = args.name.trim();
     const traceId = args.traceId?.trim() || undefined;
     const spanId = args.spanId?.trim() || undefined;
@@ -254,7 +262,8 @@ export const feedbackCounts = query({
 export const setFeedback = mutation({
   args: { projectId: v.id("projects"), traceId: v.string(), value: v.union(v.boolean(), v.null()) },
   handler: async (ctx, { projectId, traceId, value }) => {
-    const { identity } = await requireProject(ctx, projectId);
+    const { identity, project } = await requireProject(ctx, projectId);
+    if (!roleCanAnnotate(project, identity)) throw new Error("Annotator access required");
     const id = traceId.trim();
     if (!id || id.length > 200) throw new Error("That trace id is not valid");
     const existing = (

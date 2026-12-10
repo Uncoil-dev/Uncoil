@@ -7,6 +7,7 @@ import { api } from "convex/_generated/api";
 import { BrandLogo } from "@/components/brand-logo";
 import { compactNumber, formatCost } from "@/components/dashboard/tracing/format";
 import { AdminStyles, Panel, PixelBars, Table, Tile, abs, ago, dim, mono, pill } from "./admin-ui";
+import { LeadsTable } from "./admin-leads";
 import { SearchTab, useSearchReports, type SearchReports } from "./admin-search";
 
 const tabs = [
@@ -144,10 +145,7 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
 
               {tab === "Money" && <Money data={data} q={q} openUser={openUser} />}
 
-              {tab === "Leads" && (
-                <Table head={["Name", "Email", "Company", "Wants", "Status", "From page", "Received"]} empty="No leads match."
-                  rows={data.leads.filter((l) => !q || `${l.name} ${l.email} ${l.company ?? ""} ${l.intent}`.toLowerCase().includes(q)).map((l) => [l.name, l.email, l.company ?? "—", dim(l.intent), pill(l.status, l.status === "new" ? "warn" : "mute"), dim(l.source), <span key="t" title={abs(l.createdAt)}>{dim(ago(l.createdAt))}</span>])} />
-              )}
+              {tab === "Leads" && <LeadsTable leads={data.leads} q={q} />}
 
               {tab === "Goals" && (
                 <Table head={["Person", "What they want to fix", "Answered"]} empty="No answers yet. New people see the question when they create their first project."

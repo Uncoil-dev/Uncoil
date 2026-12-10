@@ -724,7 +724,7 @@ export default defineSchema({
         modelContains: v.optional(v.string()),
         dailyLimit: v.optional(v.number()),
       })),
-      template: v.optional(v.union(v.literal("groundedness"), v.literal("toxicity"), v.literal("pii"), v.literal("jailbreak"), v.literal("prompt_injection"), v.literal("policy"))),
+      template: v.optional(v.union(v.literal("groundedness"), v.literal("toxicity"), v.literal("pii"), v.literal("jailbreak"), v.literal("prompt_injection"), v.literal("policy"), v.literal("looks_wrong"))),
     }),
     createdBy: v.string(),
     createdAt: v.number(),

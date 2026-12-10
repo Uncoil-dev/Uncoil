@@ -9,6 +9,17 @@ describe("observeLeaves", () => {
     expect(leaves).toContainEqual({ title: "Costs", href: "/dashboard/p1/costs" });
   });
 
+  it("lists Coding agents only for a live project, since the demo has no coding sessions", () => {
+    expect(observeLeaves({ liveProject: true, demo: false, synthetic: false, showSessions: true, href })).toContainEqual({ title: "Coding agents", href: "/dashboard/p1/coding-agents" });
+    expect(observeLeaves({ liveProject: false, demo: true, synthetic: false, showSessions: true, href }).map((leaf) => leaf.title)).not.toContain("Coding agents");
+  });
+
+  it("lists Failures right after Topics for a live project only, since it needs stored run labels", () => {
+    const titles = observeLeaves({ liveProject: true, demo: false, synthetic: false, showSessions: true, href }).map((leaf) => leaf.title);
+    expect(titles.slice(1, 3)).toEqual(["Topics", "Failures"]);
+    expect(observeLeaves({ liveProject: false, demo: true, synthetic: false, showSessions: true, href }).map((leaf) => leaf.title)).not.toContain("Failures");
+  });
+
   it("leaves Costs out of the playground, which has no costs page", () => {
     const leaves = observeLeaves({ liveProject: false, demo: false, synthetic: true, showSessions: true, href });
     expect(leaves.map((leaf) => leaf.title)).not.toContain("Costs");

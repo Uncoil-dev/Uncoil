@@ -1,5 +1,6 @@
 "use client";
 
+import { userInput } from "@/lib/internal-calls";
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
@@ -10,8 +11,7 @@ const MAX_INPUT = 20_000;
 
 /** The text a run is replayed with: the root step's input, or the first step that has one. */
 export function runInputForTestSet(spans: ReadonlyArray<{ parentSpanId?: string; input?: string }> | null) {
-  const root = spans?.find((span) => !span.parentSpanId && span.input?.trim());
-  return (root ?? spans?.find((span) => span.input?.trim()))?.input?.trim().slice(0, MAX_INPUT) ?? "";
+  return userInput(spans).slice(0, MAX_INPUT);
 }
 
 /**

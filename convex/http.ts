@@ -3,6 +3,7 @@ import { httpAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, judgeCost, judgeModel, startOfUtcDay, stepMatches } from "./autoScoring";
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
+import { scopeAllows } from "./apiKeyAccess";
 import { chatUrl, checkBaseUrl, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
@@ -53,6 +54,8 @@ http.route({
 });
 
 type ExecutionBody = {
+  /** Set by "run on past runs": grade with this evaluator only, ignoring its live settings. */
+  backfillEvaluatorId?: string;
   projectId: string;
   traceId: string;
   spanId?: string;
@@ -187,9 +190,11 @@ http.route({
     try { body = await request.json() as ExecutionBody; } catch { return Response.json({ error: "Invalid JSON" }, { status: 422 }); }
     if (!body.projectId || !body.traceId || !body.spanId) return Response.json({ error: "projectId, traceId, and spanId are required" }, { status: 422 });
     const projectId = body.projectId as never;
-    const bundle = await ctx.runQuery(internal.evaluationEngine.getExecutionBundle, { projectId });
+    // A backfill grades one past run with one chosen evaluator, whether or not that evaluator is switched on for live runs.
+    const backfillId = body.backfillEvaluatorId;
+    const bundle = (await ctx.runQuery(internal.evaluationEngine.getExecutionBundle, { projectId })).filter((item) => !backfillId || item.evaluator._id === backfillId);
     // Most projects have no online evaluators; skip the job write (and the rest) for them.
-    if (!bundle.some((item) => item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [], alerts: [] });
+    if (!bundle.some((item) => backfillId || item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [], alerts: [] });
     const jobId = await ctx.runMutation(internal.evaluationEngine.createOnlineJob, { projectId, traceId: body.traceId });
     const ownAddress = body.judge?.apiKey ? checkBaseUrl(body.judge.baseUrl) : null;
     const ownJudge = body.judge && ownAddress?.ok ? { apiKey: body.judge.apiKey, url: chatUrl(ownAddress.url), model: body.judge.model, provider: body.judge.provider } : null;
@@ -197,10 +202,12 @@ http.route({
     const monitorAlerts: Array<{ projectId: string; runId: string; type: string; message: string; triggeredAt: string }> = [];
     for (const item of bundle) {
       const config = item.version.config;
-      if (!config.enabledOnline) continue;
-      if (!stepMatches(config.trigger, { spanType: body.spanType, modelId: body.modelId })) continue;
-      if (Math.random() > config.sampleRate) continue;
-      if (config.trigger?.dailyLimit !== undefined) {
+      if (!backfillId) {
+        if (!config.enabledOnline) continue;
+        if (!stepMatches(config.trigger, { spanType: body.spanType, modelId: body.modelId })) continue;
+        if (Math.random() > config.sampleRate) continue;
+      }
+      if (!backfillId && config.trigger?.dailyLimit !== undefined) {
         const gradedToday = await ctx.runQuery(internal.evaluators.gradesToday, { evaluatorId: item.evaluator._id, since: startOfUtcDay(Date.now()), limit: config.trigger.dailyLimit });
         if (gradedToday >= config.trigger.dailyLimit) continue;
       }
@@ -263,6 +270,7 @@ http.route({
     if (!body.apiKey || !body.projectId || !body.traceId || body.value === undefined) return Response.json({ error: "apiKey, projectId, traceId, and value are required" }, { status: 422 });
     const project = await ctx.runQuery(api.projects.getProjectByApiKey, { apiKeyHash: await hmacApiKey(body.apiKey) });
     if (!project || project._id !== body.projectId) return Response.json({ error: "Invalid API key" }, { status: 401 });
+    if (!scopeAllows(project.apiKeyScope, "send")) return Response.json({ error: "This API key is read-only and cannot send data. Use a full-access key.", code: "key_scope" }, { status: 403 });
     const feedbackId = await ctx.runMutation(api.evaluationEngine.recordApiFeedback, { projectId: project._id, internalSecret: process.env.EVALUATION_INTERNAL_SECRET || "", traceId: body.traceId, spanId: body.spanId, kind: body.kind, value: body.value, scoreName: body.scoreName, reason: body.reason, comment: body.comment, endUserId: body.endUserId, dedupeKey: body.dedupeKey });
     return Response.json({ ok: true, feedbackId });
   }),

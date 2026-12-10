@@ -53,6 +53,6 @@ describe("GET /api/prompts/[name]", () => {
     const res = await call("uncoil_sk_live_abc");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ name: "greeting", content: "Hi" });
-    expect(state.lookups).toEqual([{ apiKeyHash: "hash:uncoil_sk_live_abc", name: "greeting", environment: "production" }]);
+    expect(state.lookups).toEqual([{ apiKeyHash: "hash:uncoil_sk_live_abc", name: "greeting", environment: "production", now: expect.any(Number) }]);
   });
 });

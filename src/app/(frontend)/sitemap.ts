@@ -16,7 +16,8 @@ const PAGE_LAST_MODIFIED: Record<string, Date> = {
   "/about": new Date("2026-11-08T03:29:55.000Z"),
   "/how-we-work": new Date("2026-11-27T00:00:00.000Z"),
   "/contact": new Date("2026-11-08T03:29:55.000Z"),
-  "/security": new Date("2026-11-08T03:29:55.000Z"),
+  "/security": new Date("2026-12-09T00:00:00.000Z"),
+  "/rate-limits": new Date("2026-12-09T00:00:00.000Z"),
   "/startups": new Date("2026-11-21T00:00:00.000Z"),
   "/status": new Date("2026-11-08T03:29:55.000Z"),
 };
@@ -59,6 +60,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${baseUrl}/integrations`, lastModified: SITE_REVIEWED, changeFrequency: "monthly", priority: 0.6 },
     { url: `${baseUrl}/startups`, lastModified: pageLastModified("/startups"), changeFrequency: "monthly", priority: 0.5 },
     { url: `${baseUrl}/security`, lastModified: pageLastModified("/security"), changeFrequency: "monthly", priority: 0.6 },
+    { url: `${baseUrl}/rate-limits`, lastModified: pageLastModified("/rate-limits"), changeFrequency: "monthly", priority: 0.5 },
     { url: `${baseUrl}/status`, lastModified: pageLastModified("/status"), changeFrequency: "daily", priority: 0.5 },
     { url: `${baseUrl}/contact`, lastModified: pageLastModified("/contact"), changeFrequency: "monthly", priority: 0.5 },
     { url: `${baseUrl}/privacy`, lastModified: new Date(`${LEGAL_UPDATED["/privacy"]}T00:00:00.000Z`), changeFrequency: "yearly", priority: 0.3 },

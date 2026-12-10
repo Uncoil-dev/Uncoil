@@ -5,6 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { checkTrigger, judgeModel } from "./autoScoring";
 import { internal } from "./_generated/api";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS, monthKey, utcDay } from "../src/lib/plan-limits";
+import { labelVerdict } from "../src/lib/judge-agreement";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
 function orgId(identity: unknown) {
@@ -54,7 +55,7 @@ export const setActive = mutation({
     await requireProject(ctx, args.projectId);
     const evaluator = await ctx.db.get(args.evaluatorId);
     if (!evaluator || evaluator.projectId !== args.projectId) throw new Error("Evaluator not found");
-    await ctx.db.patch(args.evaluatorId, { active: args.active, updatedAt: Date.now() });
+    await ctx.db.patch(args.evaluatorId, { active: args.active, deactivatedAt: args.active ? undefined : Date.now(), updatedAt: Date.now() });
   },
 });
 
@@ -96,6 +97,38 @@ export const overview = query({
         stats: { runs: results.length, windowFull: results.length === STATS_WINDOW, passed, failed, errored, passRate: judged ? passed / judged : null, average: numbers.length ? numbers.reduce((sum, value) => sum + value, 0) / numbers.length : null, lastRunAt: results[0]?.createdAt ?? null },
       };
     }));
+  },
+});
+
+const FEEDBACK_SCORE_NAME = "feedback";
+
+/** An AI judge's saved settings plus up to `limit` runs the person has already judged (reviewer labels Good or Bad, or a thumbs up or down), newest first. */
+export const agreementSetup = query({
+  args: { projectId: v.id("projects"), evaluatorId: v.id("evaluators"), limit: v.number() },
+  handler: async (ctx, { projectId, evaluatorId, limit }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return null;
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccess(project, identity)) return null;
+    const evaluator = await ctx.db.get(evaluatorId);
+    if (!evaluator || evaluator.projectId !== projectId) return null;
+    const version = await ctx.db.query("evaluatorVersions").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", evaluatorId)).order("desc").first();
+    const cap = Math.max(1, Math.min(Math.floor(limit), 20));
+    const runs = new Map<string, boolean>();
+    const reviewed = await ctx.db.query("annotations").withIndex("by_projectId_and_status", (q) => q.eq("projectId", projectId).eq("status", "completed")).order("desc").take(200);
+    for (const item of reviewed) {
+      const verdict = labelVerdict(item.label);
+      if (verdict !== null && !runs.has(item.traceId)) runs.set(item.traceId, verdict);
+    }
+    const scores = await ctx.db.query("scores").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(500);
+    for (const score of scores) {
+      if (score.name === FEEDBACK_SCORE_NAME && score.traceId && !score.spanId && typeof score.value === "boolean" && !runs.has(score.traceId)) runs.set(score.traceId, score.value);
+    }
+    return {
+      evaluator: { name: evaluator.name, type: evaluator.type, criteria: evaluator.criteria },
+      config: version ? { prompt: version.config.prompt, model: version.config.model } : null,
+      runs: [...runs].slice(0, cap).map(([traceId, good]) => ({ traceId, good })),
+    };
   },
 });
 
@@ -184,6 +217,34 @@ export const gradesToday = internalQuery({
   handler: async (ctx, args) => {
     const recent = await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(args.limit);
     return recent.filter((result) => result.createdAt >= args.since).length;
+  },
+});
+
+/** Dedupe keys of this evaluator's grades at one version, so a past-runs backfill can skip steps it already graded. */
+export const gradedKeys = query({
+  args: { projectId: v.id("projects"), evaluatorId: v.id("evaluators"), version: v.number() },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+    const project = await ctx.db.get(args.projectId);
+    if (!project || !canAccess(project, identity)) return [];
+    const results = await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(5000);
+    return results.filter((result) => result.evaluatorVersion === args.version && result.dedupeKey).map((result) => result.dedupeKey as string);
+  },
+});
+
+/** The evaluator's newest saved version number (0 when it has none). */
+export const latestVersion = query({
+  args: { projectId: v.id("projects"), evaluatorId: v.id("evaluators") },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return 0;
+    const project = await ctx.db.get(args.projectId);
+    if (!project || !canAccess(project, identity)) return 0;
+    const evaluator = await ctx.db.get(args.evaluatorId);
+    if (!evaluator || evaluator.projectId !== args.projectId) return 0;
+    const latest = await ctx.db.query("evaluatorVersions").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").first();
+    return latest?.version ?? 0;
   },
 });
 

@@ -285,6 +285,23 @@ const SETS = {
     { kind: "bracket", top: "30%", left: "1%", w: 48, strong: true },
     { kind: "fan", top: "calc(100% - 140px)", left: "78%", w: 260, flip: true },
   ],
+  // The answers pages: a stepped bracket and ruler beside the question index, crop marks round an
+  // answer's picture, and a hatched band with frames down the long-form column.
+  askIndex: [
+    { kind: "bracket", top: "30%", left: "-1%", w: 48, strong: true },
+    { kind: "ruler", top: "6%", left: "62%", w: 240 },
+    { kind: "fan", top: "82%", left: "86%", w: 260, flip: true },
+  ],
+  askTop: [
+    { kind: "crop", top: "8%", left: "88%", w: 160, strong: true },
+    { kind: "notch", top: "56%", left: "-3%", w: 200 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "52%", w: 360 },
+  ],
+  askRead: [
+    { kind: "frames", top: "4%", left: "86%", w: 220 },
+    { kind: "band", top: "46%", left: "-6%", w: 300, flip: true },
+    { kind: "steps", top: "80%", left: "88%", w: 200 },
+  ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },

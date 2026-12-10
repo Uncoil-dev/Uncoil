@@ -11,6 +11,7 @@ import authConfig from "../auth.config";
 import schema from "./schema";
 import { ac, roles } from "./roles";
 import { orgClaims } from "./orgClaims";
+import { renderInviteEmail, type RenderedEmail } from "../../src/lib/email-templates";
 
 export const authComponent = createClient<DataModel, typeof schema>(
   components.betterAuth,
@@ -36,6 +37,22 @@ async function sendAuthEmail(args: { to: string; subject: string; heading: strin
     body: JSON.stringify({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", to: args.to, subject: args.subject, html, text }),
   });
   if (!response.ok) throw new Error(`Email provider returned ${response.status}`);
+}
+
+/** Sends an already rendered email. Used for invitations, which must never block creating the invite: the link can still be copied. */
+async function sendRenderedEmail(to: string, email: RenderedEmail, idempotencyKey: string) {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) { console.info("[auth-email] no RESEND_API_KEY set, email skipped:", email.subject); return; }
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", reply_to: "kb@uncoil.dev", to, subject: email.subject, html: email.html, text: email.text }),
+    });
+    if (!response.ok) console.error("[auth-email] invitation email returned", response.status);
+  } catch (error) {
+    console.error("[auth-email] invitation email failed", error);
+  }
 }
 
 export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
@@ -175,6 +192,10 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
         },
       },
       invitationExpiresIn: 60 * 60 * 24 * 7,
+      sendInvitationEmail: async ({ id, email, role, organization: org, inviter }) => {
+        const url = `${siteUrl}/accept-invitation?id=${encodeURIComponent(id)}`;
+        await sendRenderedEmail(email, renderInviteEmail({ inviterName: inviter.user.name, workspace: org.name, role, url, origin: siteUrl }), `invite-${id}`);
+      },
       disableOrganizationDeletion: true,
     }),
     dash({ apiKey: process.env.BETTER_AUTH_API_KEY }),

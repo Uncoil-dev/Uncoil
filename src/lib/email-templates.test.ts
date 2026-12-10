@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderFirstTraceEmail, renderNoTraceEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderFirstTraceEmail, renderInviteEmail, renderNoTraceEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -59,4 +59,18 @@ test("setup email carries the whole prompt and escapes the name", () => {
   assert.ok(email.html.includes("Install &lt;sdk&gt;"));
   assert.ok(!email.html.includes("<b>Eve</b>"));
   assert.ok(email.html.includes(`${origin}/dashboard/abc123/quickstart`));
+});
+
+test("invite email names the inviter and workspace, links the invitation and escapes both", () => {
+  const url = `${origin}/accept-invitation?id=inv_1`;
+  const email = renderInviteEmail({ inviterName: "<b>Eve</b>", workspace: "Acme <AI>", role: "developer", url, origin });
+  assert.ok(email.html.includes(url) && email.text.includes(url));
+  assert.ok(!email.html.includes("<b>Eve</b>") && !email.html.includes("Acme <AI>"));
+  assert.match(email.text, /Acme <AI>/);
+  assert.match(email.html, /7 days/);
+});
+
+test("invite email still reads well without an inviter name", () => {
+  const email = renderInviteEmail({ workspace: "Acme", role: "viewer", url: `${origin}/accept-invitation?id=x`, origin });
+  assert.match(email.subject, /^A teammate invited you to Acme/);
 });

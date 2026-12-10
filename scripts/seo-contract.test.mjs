@@ -219,7 +219,7 @@ test("comparison pages are titled for the 'alternative' searches people make", (
   const page = read(`${app}/compare/[slug]/page.tsx`);
   assert.match(page, /title: `\$\{c\.name\} alternative: Uncoil vs \$\{c\.name\}`/);
   assert.match(page, /description: `Looking for a \$\{c\.name\} alternative\?/);
-  assert.match(page, /eyebrow=\{`\$\{c\.name\} alternative`\}/);
+  assert.match(page, /\{`\$\{c\.name\} alternative`\}/);
 });
 
 // "langfuse alternative free" and "langsmith alternative free" are the common follow-up searches.

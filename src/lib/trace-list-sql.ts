@@ -16,6 +16,14 @@ export const RECOVERED_EXPR = `(${ERROR_COUNT_EXPR} > 0 AND argMaxIf(spanType, t
 /** Over lean rows: a run that ended failed. Recovered runs keep their error count but are not failures. */
 export const FAILED_RUN = `(errorCount > 0 AND NOT recovered)`;
 
+/**
+ * Side calls an app makes next to the real work, such as writing a chat title. They must not be shown as what the
+ * user asked. Matches the start of the prompt (case-insensitive) and works in both ClickHouse (RE2) and JavaScript.
+ */
+export const INTERNAL_PROMPT_PATTERN = "(generate|write|create|come up with|suggest) (a |an |the )?(short |concise |brief |catchy )?((chat|conversation|thread) (title|name)|title)\\b|(title|name) (for|of) (this|the) (chat|conversation|thread)|summari[sz]e (this|the) (chat|conversation) (in|into|as) (a )?(few|\\d+|short)";
+/** A step the app marked as internal in its metadata, or whose prompt looks like a side call. */
+export const INTERNAL_CALL = `(JSONExtractBool(metadata, 'internal') OR match(lower(substring(input, 1, 400)), '${INTERNAL_PROMPT_PATTERN.replace(/\\/g, "\\\\")}'))`;
+
 /** One row per run with only the cheap columns: enough for sorting, HAVING filters, totals and the chart. */
 export const LEAN_AGGREGATE = `
   runId,

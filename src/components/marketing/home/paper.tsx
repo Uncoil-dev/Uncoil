@@ -64,7 +64,7 @@ export const SHADE: CSSProperties = {
 };
 
 type Kind = "steps" | "arcs" | "band" | "notch" | "ruler" | "fan" | "frames" | "plug" | "spans" | "crop" | "bracket" | "hatch" | "fault";
-type Mark = { kind: Kind; top: string; left: string; w: number; flip?: boolean; strong?: boolean };
+export type Mark = { kind: Kind; top: string; left: string; w: number; flip?: boolean; strong?: boolean };
 /** Placed down the page: top in percent of its height, left in percent of its width, width in px. */
 const SHAPES: readonly Mark[] = [
   { kind: "steps", top: "3%", left: "78%", w: 300 },
@@ -82,6 +82,65 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // The blog: a ruled index sheet, a quiet reading sheet with marks only in the far margins, and its dark closing.
+  blogShelf: [
+    { kind: "ruler", top: "2%", left: "4%", w: 220, strong: true },
+    { kind: "bracket", top: "14%", left: "calc(100% - 76px)", w: 56 },
+    { kind: "spans", top: "58%", left: "-2%", w: 160 },
+    { kind: "crop", top: "calc(100% - 110px)", left: "86%", w: 150 },
+  ],
+  blogRead: [
+    { kind: "notch", top: "1%", left: "-4%", w: 200 },
+    { kind: "crop", top: "46%", left: "91%", w: 120 },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "2%", w: 180 },
+  ],
+  blogEnd: [
+    { kind: "frames", top: "-3%", left: "-2%", w: 260 },
+    { kind: "hatch", top: "6%", left: "56%", w: 420, strong: true },
+    { kind: "steps", top: "64%", left: "88%", w: 220, flip: true },
+  ],
+  // The roadmap page: one sheet per light section, none shared with the homepage.
+  roadTop: [
+    { kind: "ruler", top: "20px", left: "6%", w: 260, strong: true },
+    { kind: "steps", top: "54%", left: "88%", w: 240, flip: true },
+    { kind: "crop", top: "8%", left: "84%", w: 160, strong: true },
+    { kind: "hatch", top: "calc(100% - 34px)", left: "12%", w: 420 },
+  ],
+  roadNext: [
+    { kind: "spans", top: "4%", left: "2%", w: 180, strong: true },
+    { kind: "arcs", top: "62%", left: "90%", w: 220, flip: true },
+  ],
+  roadRules: [
+    { kind: "bracket", top: "10%", left: "1%", w: 52, strong: true },
+    { kind: "fan", top: "64%", left: "86%", w: 280, flip: true },
+    { kind: "ruler", top: "calc(100% - 46px)", left: "56%", w: 220 },
+  ],
+  roadAsk: [
+    { kind: "frames", top: "8%", left: "84%", w: 240 },
+    { kind: "fault", top: "58%", left: "-3%", w: 240 },
+    { kind: "crop", top: "calc(100% - 120px)", left: "80%", w: 150, strong: true },
+  ],
+  // The use case pages: one set per section, so the four sheets never share a backdrop.
+  caseTop: [
+    { kind: "bracket", top: "10%", left: "1%", w: 48, strong: true },
+    { kind: "ruler", top: "3%", left: "62%", w: 260, strong: true },
+    { kind: "frames", top: "calc(100% - 150px)", left: "-3%", w: 240 },
+  ],
+  caseScreens: [
+    { kind: "spans", top: "5%", left: "2%", w: 170, strong: true },
+    { kind: "notch", top: "calc(100% - 140px)", left: "-4%", w: 200, flip: true },
+  ],
+  caseRecord: [
+    { kind: "hatch", top: "20px", left: "4%", w: 380, strong: true },
+    { kind: "crop", top: "6%", left: "86%", w: 150, strong: true },
+    { kind: "steps", top: "calc(100% - 180px)", left: "88%", w: 200 },
+    { kind: "fan", top: "calc(100% - 90px)", left: "-3%", w: 240, flip: true },
+  ],
+  caseClose: [
+    { kind: "frames", top: "6%", left: "-3%", w: 260 },
+    { kind: "hatch", top: "18px", left: "56%", w: 420, strong: true },
+    { kind: "arcs", top: "60%", left: "90%", w: 220, flip: true },
+  ],
   // Health report page: a ruler over the upload panel, a plug where the file goes in, a hatched strip under it.
   upload: [
     { kind: "ruler", top: "5%", left: "70%", w: 240, strong: true },
@@ -124,6 +183,19 @@ const SETS = {
     { kind: "frames", top: "52%", left: "84%", w: 300 },
     { kind: "ruler", top: "92%", left: "24%", w: 220 },
   ],
+  // The changelog's top: a stepped bracket down the right edge and spans, like entries filed in order.
+  release: [
+    { kind: "bracket", top: "10%", left: "calc(100% - 64px)", w: 52, strong: true },
+    { kind: "spans", top: "calc(100% - 96px)", left: "2%", w: 170, strong: true },
+    { kind: "crop", top: "3%", left: "4%", w: 150 },
+  ],
+  // The changelog's ledger: a ruler down each margin and hatched bars, like a ruled book.
+  logbook: [
+    { kind: "ruler", top: "2%", left: "70%", w: 260, strong: true },
+    { kind: "hatch", top: "40%", left: "-3%", w: 300 },
+    { kind: "frames", top: "72%", left: "88%", w: 220 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "52%", w: 360, flip: true },
+  ],
   // Legal pages: a stepped bracket and crop marks beside the reading sheet, a ruler under it.
   clauses: [
     { kind: "bracket", top: "4%", left: "-2%", w: 120 },
@@ -162,6 +234,22 @@ const SETS = {
     { kind: "notch", top: "70%", left: "-3%", w: 220, flip: true },
     { kind: "frames", top: "2%", left: "80%", w: 260 },
     { kind: "ruler", top: "94%", left: "70%", w: 240 },
+  ],
+  // The About page: its own sheet per light section, none shared with the homepage.
+  aboutWhy: [
+    { kind: "crop", top: "5%", left: "3%", w: 170, strong: true },
+    { kind: "steps", top: "64%", left: "88%", w: 220, flip: true },
+    { kind: "hatch", top: "calc(100% - 28px)", left: "12%", w: 420 },
+  ],
+  aboutRules: [
+    { kind: "ruler", top: "26px", left: "54%", w: 260, strong: true },
+    { kind: "notch", top: "48%", left: "-3%", w: 200 },
+    { kind: "fan", top: "72%", left: "86%", w: 260, flip: true },
+  ],
+  aboutClose: [
+    { kind: "frames", top: "6%", left: "86%", w: 220 },
+    { kind: "arcs", top: "62%", left: "-5%", w: 260 },
+    { kind: "hatch", top: "20px", left: "24%", w: 420, strong: true },
   ],
   stack: [
     { kind: "plug", top: "6%", left: "-5%", w: 260 },
@@ -223,6 +311,22 @@ const SETS = {
     { kind: "ruler", top: "36%", left: "72%", w: 220, strong: true },
     { kind: "hatch", top: "3%", left: "40%", w: 420, strong: true },
   ],
+  // Compare pages: a measured sheet for the side-by-side, a stepped run for switching, a quiet set for questions.
+  versus: [
+    { kind: "crop", top: "3%", left: "86%", w: 160, strong: true },
+    { kind: "spans", top: "calc(100% - 110px)", left: "2%", w: 170, strong: true },
+    { kind: "ruler", top: "4%", left: "4%", w: 220 },
+  ],
+  moves: [
+    { kind: "steps", top: "6%", left: "82%", w: 240 },
+    { kind: "plug", top: "64%", left: "-4%", w: 220 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "46%", w: 420, strong: true },
+  ],
+  asks: [
+    { kind: "bracket", top: "10%", left: "2%", w: 56, strong: true },
+    { kind: "frames", top: "70%", left: "86%", w: 220 },
+    { kind: "fan", top: "-6%", left: "70%", w: 280, flip: true },
+  ],
   // The integrations page: plugs and a ruler round the stack finder's sheet.
   plugs: [
     { kind: "plug", top: "4%", left: "88%", w: 220, strong: true },
@@ -234,6 +338,23 @@ const SETS = {
     { kind: "spans", top: "8%", left: "84%", w: 170, strong: true },
     { kind: "bracket", top: "30%", left: "1%", w: 48, strong: true },
     { kind: "fan", top: "calc(100% - 140px)", left: "78%", w: 260, flip: true },
+  ],
+  // The answers pages: a stepped bracket and ruler beside the question index, crop marks round an
+  // answer's picture, and a hatched band with frames down the long-form column.
+  askIndex: [
+    { kind: "bracket", top: "30%", left: "-1%", w: 48, strong: true },
+    { kind: "ruler", top: "6%", left: "62%", w: 240 },
+    { kind: "fan", top: "82%", left: "86%", w: 260, flip: true },
+  ],
+  askTop: [
+    { kind: "crop", top: "8%", left: "88%", w: 160, strong: true },
+    { kind: "notch", top: "56%", left: "-3%", w: 200 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "52%", w: 360 },
+  ],
+  askRead: [
+    { kind: "frames", top: "4%", left: "86%", w: 220 },
+    { kind: "band", top: "46%", left: "-6%", w: 300, flip: true },
+    { kind: "steps", top: "80%", left: "88%", w: 200 },
   ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
@@ -259,6 +380,29 @@ const SETS = {
     { kind: "frames", top: "6%", left: "86%", w: 220 },
     { kind: "ruler", top: "90%", left: "6%", w: 220, strong: true },
     { kind: "band", top: "70%", left: "60%", w: 280 },
+  ],
+  // Contact: a margin ruler and crop marks round the ruled sheet, then frames and a fan round the form.
+  ruled: [
+    { kind: "ruler", top: "6%", left: "4%", w: 220, strong: true },
+    { kind: "crop", top: "8%", left: "84%", w: 160, strong: true },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "58%", w: 420 },
+  ],
+  post: [
+    { kind: "frames", top: "6%", left: "86%", w: 220 },
+    { kind: "fan", top: "64%", left: "-3%", w: 300, flip: true },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "70%", w: 200 },
+  ],
+  // The status page's history sheet: a band behind the heading, crop marks round the ledger, a ruler under it.
+  uptime: [
+    { kind: "band", top: "10%", left: "-5%", w: 300 },
+    { kind: "crop", top: "6%", left: "86%", w: 160, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "52%", w: 220, strong: true },
+  ],
+  // On ink, round the status page's report: frames top right, a stepped bracket and a fan low left.
+  report: [
+    { kind: "frames", top: "6%", left: "86%", w: 220 },
+    { kind: "bracket", top: "20%", left: "2%", w: 56 },
+    { kind: "fan", top: "72%", left: "-2%", w: 260, flip: true },
   ],
   // The switch page: a sheet per section, none shared with the homepage.
   moveFrom: [
@@ -322,6 +466,44 @@ const SETS = {
     { kind: "notch", top: "10%", left: "88%", w: 180, flip: true },
     { kind: "fan", top: "calc(100% - 90px)", left: "-2%", w: 260 },
     { kind: "ruler", top: "calc(100% - 36px)", left: "64%", w: 220, strong: true },
+  ],
+  // Docs: a ruler and nested frames round the start tiles, a fan and crop marks round the shelf of
+  // guides, and a quiet bracket and ruler beside the reading column.
+  docsTop: [
+    { kind: "ruler", top: "6%", left: "4%", w: 220, strong: true },
+    { kind: "frames", top: "8%", left: "84%", w: 240 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "52%", w: 420, strong: true },
+  ],
+  docsShelf: [
+    { kind: "fan", top: "-2%", left: "-3%", w: 300 },
+    { kind: "crop", top: "3%", left: "86%", w: 160, strong: true },
+    { kind: "spans", top: "calc(100% - 90px)", left: "80%", w: 160, strong: true },
+  ],
+  docsRead: [
+    { kind: "bracket", top: "40px", left: "calc(100% - 70px)", w: 48 },
+    { kind: "ruler", top: "18px", left: "3%", w: 200 },
+  ],
+  // Pricing page: span bars and a ruler for what counts, a cut corner and stepped bracket for the table,
+  // nested frames and a fan for AI checks, arcs and hatching for the questions.
+  counts: [
+    { kind: "spans", top: "6%", left: "2%", w: 200, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "30%", w: 260, strong: true },
+    { kind: "notch", top: "60%", left: "-4%", w: 180 },
+  ],
+  table: [
+    { kind: "bracket", top: "30%", left: "calc(100% - 76px)", w: 56, strong: true },
+    { kind: "steps", top: "-2%", left: "-4%", w: 240 },
+    { kind: "crop", top: "calc(100% - 90px)", left: "6%", w: 160, strong: true },
+  ],
+  checks: [
+    { kind: "frames", top: "4%", left: "-5%", w: 240 },
+    { kind: "fan", top: "70%", left: "88%", w: 260, flip: true },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "50%", w: 420, strong: true },
+  ],
+  pricefaq: [
+    { kind: "arcs", top: "8%", left: "86%", w: 260 },
+    { kind: "hatch", top: "16px", left: "4%", w: 360, strong: true },
+    { kind: "ruler", top: "calc(100% - 50px)", left: "70%", w: 220, strong: true },
   ],
 } satisfies Record<string, readonly Mark[]>;
 
@@ -402,7 +584,8 @@ export function PaperGround({
 }: {
   children: ReactNode;
   className?: string;
-  marks?: keyof typeof SETS;
+  /** A named set, or a page's own list of marks. */
+  marks?: keyof typeof SETS | readonly Mark[];
   /** A stronger grid and a fine grain, for a section where the paper only shows in margins. */
   rich?: boolean;
 }) {
@@ -410,7 +593,7 @@ export function PaperGround({
     <div data-doc-grid="" className={`relative isolate overflow-x-clip text-[#090909] ${className}`} style={rich ? GRID_RICH : GRID}>
       {rich && <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 hidden md:block">
-        {(SETS[marks] as readonly Mark[]).map((s, i) => (
+        {(typeof marks === "string" ? (SETS[marks] as readonly Mark[]) : marks).map((s, i) => (
           <span key={i} className="absolute" style={{ top: s.top, left: s.left }}>
             <Shape kind={s.kind} w={s.w} flip={s.flip} strong={s.strong} />
           </span>

@@ -9,6 +9,7 @@ import { authClient } from "@/lib/auth-client";
 
 import { QuickstartGuide } from "@/components/dashboard/quickstart-guide";
 import { ConnectionCheck, type ProbeState } from "@/components/onboarding/connection-check";
+import { EmailSetupCard } from "@/components/onboarding/email-setup-card";
 import { FirstRunPanel } from "@/components/onboarding/first-run-panel";
 import { WaitingChecklist, WaitingLinks } from "@/components/onboarding/waiting-links";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
@@ -131,7 +132,10 @@ export function InstallStep() {
     return <FirstRunPanel projectName={projectName} projectId={projectId} keyDisplay={keyDisplay} elapsed={elapsed} run={realFirstRun} probeState={probeState} />;
   }
   return projectId ? (
-    <QuickstartGuide projectId={projectId} apiKey={liveKey} aside={listening} />
+    <>
+      <EmailSetupCard projectId={projectId} lang={onboardingState?.onboardingSdk === "typescript" ? "typescript" : "python"} />
+      <QuickstartGuide projectId={projectId} apiKey={liveKey} aside={listening} />
+    </>
   ) : (
     <div className="max-w-xl space-y-4">{listening}</div>
   );

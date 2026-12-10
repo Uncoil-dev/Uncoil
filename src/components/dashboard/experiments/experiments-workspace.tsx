@@ -7,7 +7,7 @@ import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { compareRows, summarise, verdictCounts, type CompareRow, type Summary, type Verdict } from "@/lib/experiment-compare";
+import { compareRows, diffWords, summarise, verdictCounts, type CompareRow, type Summary, type Verdict } from "@/lib/experiment-compare";
 import { readJson } from "@/lib/safe-json";
 import { EmptyState } from "../empty/empty-state";
 import { SampleExperiment } from "../empty/samples";
@@ -19,9 +19,10 @@ const field = "w-full rounded border border-[#262C35] bg-[#0E1115] px-2.5 text-x
 const friendly = (reason: unknown, fallback: string) => ((reason instanceof Error ? reason.message : "").match(/Uncaught Error: ([^\n]+)/)?.[1] ?? fallback);
 const percent = (value: number) => `${Math.round(value * 100)}%`;
 const clip = (value: string, length: number) => (value.length > length ? `${value.slice(0, length)}…` : value);
-const VERDICTS: Array<{ id: Verdict; label: string; tone: string }> = [
-  { id: "worse", label: "Worse", tone: "text-[#FF8A8A]" }, { id: "better", label: "Better", tone: "text-[#5BE3A0]" }, { id: "changed", label: "Changed", tone: "text-[#F4D44D]" }, { id: "same", label: "Same", tone: "text-[#8B93A1]" }, { id: "missing", label: "Not run", tone: "text-[#6B7380]" },
+const VERDICTS: Array<{ id: Verdict; label: string; plural: string; tone: string }> = [
+  { id: "worse", label: "Regression", plural: "regressions", tone: "text-[#FF8A8A]" }, { id: "better", label: "Improvement", plural: "improvements", tone: "text-[#5BE3A0]" }, { id: "changed", label: "Changed", plural: "changed", tone: "text-[#F4D44D]" }, { id: "same", label: "Tie", plural: "ties", tone: "text-[#8B93A1]" }, { id: "missing", label: "Not run", plural: "not run", tone: "text-[#6B7380]" },
 ];
+const countLabel = (verdict: (typeof VERDICTS)[number], count: number) => (count === 1 && verdict.id !== "changed" && verdict.id !== "missing" ? verdict.label.toLowerCase() : verdict.plural);
 
 function readUrl(initial: Query): Query {
   if (typeof window === "undefined") return initial;
@@ -62,6 +63,7 @@ export function ExperimentsWorkspace({ projectId, initialQuery }: { projectId: s
   const sumB = useMemo(() => (items && b ? summarise(items.rows, b.results) : null), [items, b]);
   const counts = useMemo(() => verdictCounts(rows), [rows]);
   const filter = VERDICTS.some((verdict) => verdict.id === query.show) ? (query.show as Verdict) : "";
+  const showDiff = query.diff === "1";
   const shown = filter ? rows.filter((row) => row.verdict === filter) : rows;
   const datasetName = (id: string) => datasets?.find((row) => row.dataset._id === id)?.dataset.name ?? "dataset";
 
@@ -116,13 +118,14 @@ export function ExperimentsWorkspace({ projectId, initialQuery }: { projectId: s
                 ) : b && b.status === "running" && b.results.length ? <div className="flex flex-wrap items-center gap-3 border-b border-[#1F242C] px-4 py-2 text-xs text-[#8B93A1]"><span>{b.name} is still marked running with {b.results.length} answers.</span><button type="button" onClick={() => void finish(b)} className={button}>Mark complete</button></div> : null}
                 <nav aria-label="Filter rows" className="flex flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-4 py-2">
                   <button type="button" aria-pressed={!filter} onClick={() => update({ show: "" })} className={`${button} ${!filter ? "border-[#F4D44D] text-white" : ""}`}>All {rows.length}</button>
-                  {VERDICTS.map((verdict) => <button key={verdict.id} type="button" aria-pressed={filter === verdict.id} disabled={!counts[verdict.id]} onClick={() => update({ show: filter === verdict.id ? "" : verdict.id })} className={`${button} ${filter === verdict.id ? "border-[#F4D44D] text-white" : ""}`}><span className={verdict.tone}>{verdict.label}</span> {counts[verdict.id]}</button>)}
+                  {VERDICTS.map((verdict) => <button key={verdict.id} type="button" aria-pressed={filter === verdict.id} disabled={!counts[verdict.id]} onClick={() => update({ show: filter === verdict.id ? "" : verdict.id })} className={`${button} ${filter === verdict.id ? "border-[#F4D44D] text-white" : ""}`}><span className={verdict.tone}>{counts[verdict.id]} {countLabel(verdict, counts[verdict.id])}</span></button>)}
+                  <button type="button" aria-pressed={showDiff} onClick={() => update({ diff: showDiff ? "" : "1" })} className={`${button} ml-auto ${showDiff ? "border-[#F4D44D] text-white" : ""}`}>Show output diff</button>
                 </nav>
                 <div className="min-h-0 flex-1 overflow-auto">
                   {items === undefined ? <p className="p-6 text-xs text-[#8B93A1]" role="status">Loading rows…</p> : !shown.length ? <p className="p-8 text-center text-xs text-[#8B93A1]">{rows.length ? "No rows in this group." : "This dataset has no rows yet. Add rows on the Datasets page or save traces to it."} {filter ? <button type="button" onClick={() => update({ show: "" })} className="text-[#8AB4FF] underline">Show all</button> : null}</p> : (
                     <table className="w-full min-w-[860px] border-collapse text-left">
                       <thead className="sticky top-0 z-10 bg-[#0E1115] text-[10px] uppercase tracking-wider text-[#6B7380]"><tr><th scope="col" className="w-10 border-b border-r border-[#1F242C] px-2 py-2 text-right font-medium">#</th><th scope="col" className="w-[26%] border-b border-r border-[#1F242C] px-3 py-2 font-medium">Input and expected</th><th scope="col" className="border-b border-r border-[#1F242C] px-3 py-2 font-medium">Baseline · {a.name}</th><th scope="col" className="border-b border-[#1F242C] px-3 py-2 font-medium">Candidate · {b?.name}</th></tr></thead>
-                      <tbody>{shown.map((row) => <Line key={row.item._id} row={row} index={rows.indexOf(row) + 1} />)}</tbody>
+                      <tbody>{shown.map((row) => <Line key={row.item._id} row={row} index={rows.indexOf(row) + 1} diff={showDiff} />)}</tbody>
                     </table>
                   )}
                   {items?.more ? <p className="p-3 text-center text-[11px] text-[#8B93A1]">Comparing the first 500 rows of this dataset.</p> : null}
@@ -170,24 +173,35 @@ function RunPicker({ label, hint, runs, value, onChange }: { label: string; hint
   );
 }
 
-function Answer({ result, match }: { result: CompareRow["a"]; match: boolean | null }) {
+function Answer({ result, match, against }: { result: CompareRow["a"]; match: boolean | null; against?: CompareRow["a"] }) {
   if (!result) return <span className="text-[11px] text-[#4A5260]">Not run</span>;
   return (
     <div>
       <div className="mb-1 flex items-center gap-2 font-mono text-[10px] text-[#6B7380]">{match === null ? null : <span className={match ? "text-[#5BE3A0]" : "text-[#FF8A8A]"}>{match ? "✓ matches" : "✗ differs"}</span>}{typeof result.score === "number" ? <span>score {result.score}</span> : null}{typeof result.latencyMs === "number" ? <span>{Math.round(result.latencyMs)}ms</span> : null}</div>
-      {result.error ? <p className="text-xs text-[#FF8A8A]">{result.error}</p> : <p className="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-[#C9CED6]">{result.output ? clip(result.output, 600) : <span className="font-sans text-[#6B7380]">Empty answer</span>}</p>}
+      {result.error ? <p className="text-xs text-[#FF8A8A]">{result.error}</p> : against && !against.error && result.output ? <DiffText before={against.output} after={result.output} /> : <p className="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-[#C9CED6]">{result.output ? clip(result.output, 600) : <span className="font-sans text-[#6B7380]">Empty answer</span>}</p>}
     </div>
   );
 }
 
-function Line({ row, index }: { row: CompareRow; index: number }) {
+/** The candidate's answer with the words it added highlighted and the words it dropped struck through. */
+function DiffText({ before, after }: { before: string; after: string }) {
+  const parts = diffWords(clip(before, 600), clip(after, 600));
+  return (
+    <p className="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-[#C9CED6]" aria-label="Answer with changes from the baseline marked">
+      {parts.map((part, index) => part.kind === "added" ? <ins key={index} className="bg-[#14301F] text-[#5BE3A0] no-underline">{part.text}</ins> : part.kind === "removed" ? <del key={index} className="bg-[#2A1414] text-[#FF8A8A]">{part.text}</del> : <span key={index}>{part.text}</span>)}
+    </p>
+  );
+}
+
+function Line({ row, index, diff }: { row: CompareRow; index: number; diff: boolean }) {
+  const verdict = VERDICTS.find((entry) => entry.id === row.verdict);
   const tone = row.verdict === "worse" ? "shadow-[inset_3px_0_0_#FF6B6B]" : row.verdict === "better" ? "shadow-[inset_3px_0_0_#5BE3A0]" : row.verdict === "changed" ? "shadow-[inset_3px_0_0_#F4D44D]" : "";
   return (
     <tr className={`align-top ${tone}`}>
       <td className="border-b border-r border-[#161B21] px-2 py-3 text-right font-mono text-[11px] text-[#4A5260]">{index}</td>
-      <td className="border-b border-r border-[#161B21] px-3 py-3"><p className="whitespace-pre-wrap break-words text-xs leading-5">{clip(row.item.input, 300)}</p>{row.item.expectedOutput ? <p className="mt-1.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-4 text-[#8B93A1]"><span className="text-[#6B7380]">Expected </span>{clip(row.item.expectedOutput, 200)}</p> : null}</td>
+      <td className="border-b border-r border-[#161B21] px-3 py-3">{verdict ? <p className={`mb-1 font-mono text-[10px] uppercase tracking-wider ${verdict.tone}`}>{verdict.label}</p> : null}<p className="whitespace-pre-wrap break-words text-xs leading-5">{clip(row.item.input, 300)}</p>{row.item.expectedOutput ? <p className="mt-1.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-4 text-[#8B93A1]"><span className="text-[#6B7380]">Expected </span>{clip(row.item.expectedOutput, 200)}</p> : null}</td>
       <td className="border-b border-r border-[#161B21] px-3 py-3"><Answer result={row.a} match={row.aMatch} /></td>
-      <td className="border-b border-[#161B21] px-3 py-3"><Answer result={row.b} match={row.bMatch} /></td>
+      <td className="border-b border-[#161B21] px-3 py-3"><Answer result={row.b} match={row.bMatch} against={diff ? row.a : undefined} /></td>
     </tr>
   );
 }

@@ -8,6 +8,7 @@ import { action, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { projectPlanTier } from "../src/lib/past-due-grace";
+import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
 
 type DeploymentRegion = "eu" | "us";
 
@@ -383,6 +384,8 @@ function publicProject(project: Doc<"projects">) {
     apiKeyStatus: project.apiKeyStatus,
     apiKeyCreatedAt: project.apiKeyCreatedAt,
     apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
+    apiKeyScope: project.apiKeyScope ?? "full",
+    apiKeyExpiresAt: project.apiKeyExpiresAt ?? null,
     onboardingStep: project.onboardingStep ?? null,
     onboardingDismissedAt: project.onboardingDismissedAt ?? null,
     onboardingSdk: project.onboardingSdk ?? null,
@@ -465,6 +468,7 @@ export async function rotateProjectKey(
   identity: KeyIdentity,
   summary = "Project API key rotated",
   presetApiKey?: string,
+  options: { scope?: ApiKeyScope; expiresInDays?: number } = {},
 ) {
   const prefix = apiKeyPrefix();
   const plaintextApiKey = presetApiKey ?? `${prefix}${randomHex(16)}`;
@@ -478,6 +482,9 @@ export async function rotateProjectKey(
     apiKeyStatus: "active",
     apiKeyCreatedAt: now,
     apiKeyLastUsedAt: undefined,
+    // A new key starts with only what was asked for; terminal sign-in passes nothing and gets a full key that never expires.
+    apiKeyScope: options.scope && options.scope !== "full" ? options.scope : undefined,
+    apiKeyExpiresAt: options.expiresInDays ? now + options.expiresInDays * 86_400_000 : undefined,
     updatedAt: now,
   });
   await ctx.db.insert("auditLogs", {
@@ -620,13 +627,16 @@ export const getProjectByApiKey = query({
       .withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash))
       .unique();
 
-    if (!project || project.apiKeyStatus !== "active") {
+    // Expired keys resolve to nothing; scope is returned so each route checks what the key may do.
+    if (!project || !keyAllows(project, "runtime", Date.now())) {
       return null;
     }
 
     return {
       _id: project._id,
       name: project.name,
+      apiKeyScope: project.apiKeyScope ?? "full",
+      apiKeyExpiresAt: project.apiKeyExpiresAt ?? null,
       apiKeyPrefix: project.apiKeyPrefix,
       apiKeyLast4: project.apiKeyLast4,
       redactionEnabled: project.redactionEnabled ?? true,
@@ -675,7 +685,7 @@ export const markApiKeyUsed = mutation({
       .query("projects")
       .withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", args.apiKeyHash))
       .unique();
-    if (!project || project._id !== args.projectId || project.apiKeyStatus !== "active") {
+    if (!project || project._id !== args.projectId || !keyAllows(project, "runtime", Date.now())) {
       throw new Error("Invalid API key");
     }
     // Skip the write when a recent one is stored, and leave updatedAt alone: it tracks edits to the project, not key traffic.
@@ -1074,7 +1084,11 @@ export const deleteProject = mutation({
 });
 
 export const rotateApiKey = mutation({
-  args: { projectId: v.id("projects") },
+  args: {
+    projectId: v.id("projects"),
+    scope: v.optional(apiKeyScopeValidator),
+    expiresInDays: v.optional(v.number()),
+  },
   handler: async (ctx, args): Promise<{
     plaintextApiKey: string;
     apiKeyPrefix: string;
@@ -1091,7 +1105,12 @@ export const rotateApiKey = mutation({
       throw new Error("Admin access required");
     }
 
-    return rotateProjectKey(ctx, project, identity);
+    if (args.expiresInDays !== undefined && !(API_KEY_EXPIRY_DAYS as readonly number[]).includes(args.expiresInDays)) {
+      throw new ConvexError({ code: "invalid_expiry", message: `Expiry must be one of ${API_KEY_EXPIRY_DAYS.join(", ")} days.` });
+    }
+    const scopeNote = args.scope && args.scope !== "full" ? `, ${args.scope} only` : "";
+    const expiryNote = args.expiresInDays ? `, expires in ${args.expiresInDays} days` : "";
+    return rotateProjectKey(ctx, project, identity, `Project API key rotated${scopeNote}${expiryNote}`, undefined, { scope: args.scope, expiresInDays: args.expiresInDays });
   },
 });
 
@@ -1116,7 +1135,7 @@ export const getRuntimePolicyByApiKey = query({
       .withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash))
       .unique();
 
-    if (!project || project.apiKeyStatus !== "active") return null;
+    if (!project || !keyAllows(project, "runtime", Date.now())) return null;
 
     return project.runtimePolicy ?? null;
   },

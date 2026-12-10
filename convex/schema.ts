@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { apiKeyScopeValidator } from "./apiKeyAccess";
 
 export default defineSchema({
   projects: defineTable({
@@ -41,10 +42,15 @@ export default defineSchema({
     apiKeyPausedAt: v.optional(v.number()),
     apiKeyPauseReason: v.optional(v.string()),
     apiKeyCreatedAt: v.optional(v.number()),
+    // What the key may do; unset means full access, so keys made before scopes keep working.
+    apiKeyScope: v.optional(apiKeyScopeValidator),
+    // When the key stops working (ms since epoch); unset means it never expires.
+    apiKeyExpiresAt: v.optional(v.number()),
     // Month (UTC, "2026-11") for which the owner was already emailed about nearing the Free span limit.
     usageWarnedMonth: v.optional(v.string()),
     // Month for which the owner was already emailed that new data is paused at the Free span limit.
     usagePausedMonth: v.optional(v.string()),
+    usageReachedMonth: v.optional(v.string()),
     apiKeyLastUsedAt: v.optional(v.number()),
     // When the owner was sent the one setup reminder for a project that had received no trace.
     nudgedAt: v.optional(v.number()),
@@ -228,6 +234,8 @@ export default defineSchema({
       v.literal("slow_p95_seconds"),
       v.literal("minutes_without_runs"),
       v.literal("max_steps_per_run"),
+      v.literal("failed_runs_change_pct"),
+      v.literal("cost_change_pct"),
     ),
     threshold: v.number(),
     windowMinutes: v.number(),
@@ -238,6 +246,8 @@ export default defineSchema({
     emailTo: v.array(v.string()),
     slackUrl: v.optional(v.string()),
     webhookUrl: v.optional(v.string()),
+    // Shared secret chosen by the owner; webhook posts carry an HMAC signature made with it. Never sent back to the browser.
+    webhookSecret: v.optional(v.string()),
     enabled: v.boolean(),
     // While this is in the future the rule still records alerts but sends no email, Slack or webhook.
     snoozedUntil: v.optional(v.number()),
@@ -470,6 +480,9 @@ export default defineSchema({
     emailTo: v.array(v.string()),
     slackUrl: v.optional(v.string()),
     lastSentWeek: v.optional(v.string()),
+    // When to send, in UTC. Day 0 is Monday. Missing means Monday 08:00.
+    sendDay: v.optional(v.number()),
+    sendHour: v.optional(v.number()),
     lastTestAt: v.optional(v.number()),
     updatedAt: v.number(),
   })
@@ -633,12 +646,28 @@ export default defineSchema({
     type: v.union(v.literal("code"), v.literal("llm_judge")),
     criteria: v.string(),
     active: v.boolean(),
+    // Set when someone switches the evaluator off; cleared when it is switched back on.
+    deactivatedAt: v.optional(v.number()),
     createdBy: v.string(),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_name", ["projectId", "name"]),
+
+  // "Your setup broke" notices: one row per problem. Closed automatically when the problem goes away.
+  setupNotices: defineTable({
+    projectId: v.id("projects"),
+    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data")),
+    // Which thing is broken (automation or evaluator id); empty for the project-wide "no data" notice.
+    subject: v.string(),
+    message: v.string(),
+    createdAt: v.number(),
+    emailedAt: v.optional(v.number()),
+    resolvedAt: v.optional(v.number()),
+  })
+    .index("by_projectId", ["projectId"])
+    .index("by_projectId_kind_subject", ["projectId", "kind", "subject"]),
 
   experiments: defineTable({
     projectId: v.id("projects"),

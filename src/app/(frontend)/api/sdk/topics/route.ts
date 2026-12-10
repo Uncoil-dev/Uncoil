@@ -2,7 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 import { overLimit, requestIp } from "@/lib/cli-login";
-import { lookupProjectByKeyHash } from "@/lib/api-key-auth";
+import { keyAccessError, lookupProjectByKeyHash } from "@/lib/api-key-auth";
 import { reportHandledError } from "@/lib/crash-report";
 import { resolveTraceFlowFilters, traceTopicInputs } from "@/lib/tinybird";
 import { parseTraceFilters } from "@/lib/trace-filters";
@@ -26,6 +26,8 @@ export async function GET(request: NextRequest) {
   try {
     const project = await lookupProjectByKeyHash(keyHash);
     if (!project) return NextResponse.json({ error: "Invalid API key" }, { status: 401 });
+    const denied = keyAccessError(project, "read");
+    if (denied) return denied;
     const projectId = String(project._id);
     if (await overLimit(`sdk-topics-project:${projectId}`, 10, 60)) return tooMany();
     const filters = await resolveTraceFlowFilters(projectId, parseTraceFilters(request.nextUrl.searchParams));

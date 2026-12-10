@@ -21,10 +21,9 @@ describe("TraceArchive", () => {
 });
 
 describe("JournalHero", () => {
-  it("features the newest article and says what the shelf shows", () => {
-    const html = renderToStaticMarkup(createElement(JournalHero, { posts, total: 1 }));
-    expect(html).toMatch(/<a[^>]*href="\/blog\/first"[^>]*>.*Newest.*First post/);
-    expect(html).toContain("One book per article");
+  it("features the newest article with its own picture", () => {
+    const html = renderToStaticMarkup(createElement(JournalHero, { posts: [{ ...posts[0], image: "/media/first-hero.png", alt: "A first trace" }], total: 1 }));
+    expect(html).toMatch(/<a[^>]*href="\/blog\/first"[^>]*>.*Newest.*alt="A first trace".*First post/);
   });
 
   it("gives a topic without its own icon the page icon", () => {

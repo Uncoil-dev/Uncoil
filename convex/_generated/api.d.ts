@@ -70,6 +70,7 @@ import type * as scoreConfigRules from "../scoreConfigRules.js";
 import type * as scoreConfigs from "../scoreConfigs.js";
 import type * as settingsAccess from "../settingsAccess.js";
 import type * as serverAuth from "../serverAuth.js";
+import type * as setupHealth from "../setupHealth.js";
 import type * as setupNudge from "../setupNudge.js";
 import type * as spendMetrics from "../spendMetrics.js";
 import type * as usageNotices from "../usageNotices.js";
@@ -145,6 +146,7 @@ declare const fullApi: ApiFromModules<{
   scoreConfigs: typeof scoreConfigs;
   serverAuth: typeof serverAuth;
   settingsAccess: typeof settingsAccess;
+  setupHealth: typeof setupHealth;
   setupNudge: typeof setupNudge;
   spendMetrics: typeof spendMetrics;
   usageNotices: typeof usageNotices;

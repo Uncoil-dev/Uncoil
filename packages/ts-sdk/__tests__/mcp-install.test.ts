@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { formatMcpInstall, mcpServerEntry, mergeCodexConfig, mergeMcpConfig, runMcpInstall } from "../src/mcp-install";
+import { claudeDesktopConfigPath, formatMcpInstall, mcpServerEntry, mergeCodexConfig, mergeMcpConfig, runMcpInstall } from "../src/mcp-install";
 import { parseCommand } from "../src/cli";
 
 describe("mcpServerEntry", () => {
@@ -52,6 +52,21 @@ describe("mergeCodexConfig", () => {
     const stale = '[mcp_servers.uncoil]\nurl = "old"\n\n[other]\na = 1\n';
     expect(mergeCodexConfig(stale, entry).text).toBe(`${table}\n[other]\na = 1\n`);
     expect(mergeCodexConfig(undefined, entry).text).toBe(table);
+  });
+});
+
+describe("claude-desktop", () => {
+  it("writes the key into the user config, never prints it, and needs a key", () => {
+    const home = mkdtempSync(join(tmpdir(), "uncoil-home-"));
+    const cwd = mkdtempSync(join(tmpdir(), "uncoil-mcp-"));
+    expect(runMcpInstall({ cwd, home, platform: "linux", client: "claude-desktop", env: {} })).toMatchObject({ ok: false });
+    const result = runMcpInstall({ cwd, home, platform: "linux", client: "claude-desktop", env: { UNCOIL_API_KEY: "uncoil_sk_live_secret" } });
+    expect(result).toMatchObject({ ok: true, wrote: true });
+    const file = join(home, ".config", "Claude", "claude_desktop_config.json");
+    expect(JSON.parse(readFileSync(file, "utf8")).mcpServers.uncoil.env.UNCOIL_AUTH).toBe("Bearer uncoil_sk_live_secret");
+    expect((result as { text: string }).text).not.toContain("uncoil_sk_live_secret");
+    expect(claudeDesktopConfigPath("win32", { APPDATA: "C:\\Users\\k\\AppData\\Roaming" }, home)).toContain("claude_desktop_config.json");
+    expect(existsSync(join(cwd, ".mcp.json"))).toBe(false);
   });
 });
 

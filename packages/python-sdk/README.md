@@ -47,7 +47,7 @@ print(reply.choices[0].message.content)
 
 To group several calls into one run, or to record steps yourself, see [Manual instrumentation](#manual-instrumentation).
 
-4. Run `python -m uncoil doctor` to [check your setup](#setup-checker).
+4. Run `uncoil doctor` to [check your setup](#setup-checker).
 
 ## Manual instrumentation
 
@@ -481,7 +481,7 @@ Opens your browser, asks you to confirm (and pick or create a project), then sav
 Not seeing traces? One command checks your key, region and network, then sends a test trace:
 
 ```bash
-uncoil doctor            # or: uncoil-doctor, or python -m uncoil doctor
+uncoil doctor            # same as: python -m uncoil doctor
 ```
 
 It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. If the key is missing from the environment, the check reads it from `.env.local` or `.env` in the current folder, the same as the client. It never prints the key. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. It also tells you which project traces will land in (`Traces will land in: <name>`). The text report ends with a link to the troubleshooting guide for traces that do not appear.

@@ -82,11 +82,48 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // The error page's ways on: a stepped bracket, a notch and a ruler, like a detour sketched in.
+  detour: [
+    { kind: "bracket", top: "14%", left: "calc(100% - 76px)", w: 56, strong: true },
+    { kind: "notch", top: "58%", left: "-3%", w: 220, flip: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "54%", w: 220, strong: true },
+  ],
+  // Free tools: a workbench shelf of frames, the once-versus-always sheet, the how-to bench and the letter.
+  toolsShelf: [
+    { kind: "frames", top: "6%", left: "88%", w: 200 },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "6%", w: 260 },
+    { kind: "hatch", top: "40%", left: "-4%", w: 220 },
+  ],
+  toolsOnce: [
+    { kind: "spans", top: "8%", left: "-3%", w: 260 },
+    { kind: "bracket", top: "30%", left: "93%", w: 90 },
+  ],
+  toolsBench: [
+    { kind: "notch", top: "6%", left: "88%", w: 180, flip: true },
+    { kind: "fan", top: "70%", left: "-2%", w: 240 },
+  ],
+  toolsMail: [
+    { kind: "crop", top: "12%", left: "86%", w: 160 },
+    { kind: "steps", top: "40%", left: "-2%", w: 180, flip: true },
+  ],
   facts: [
     { kind: "fan", top: "-18%", left: "-3%", w: 380 },
     { kind: "band", top: "6%", left: "38%", w: 300, flip: true },
     { kind: "frames", top: "52%", left: "84%", w: 300 },
     { kind: "ruler", top: "92%", left: "24%", w: 220 },
+  ],
+  // Legal pages: a stepped bracket and crop marks beside the reading sheet, a ruler under it.
+  clauses: [
+    { kind: "bracket", top: "4%", left: "-2%", w: 120 },
+    { kind: "crop", top: "2%", left: "86%", w: 180 },
+    { kind: "spans", top: "46%", left: "90%", w: 220 },
+    { kind: "ruler", top: "calc(100% - 36px)", left: "8%", w: 240 },
+  ],
+  // On ink, round the legal closing: crop marks, a fan and a hatched strip.
+  legalClose: [
+    { kind: "crop", top: "8%", left: "2%", w: 200 },
+    { kind: "fan", top: "56%", left: "86%", w: 260, flip: true },
+    { kind: "hatch", top: "calc(100% - 26px)", left: "40%", w: 360 },
   ],
   costs: [
     { kind: "steps", top: "70%", left: "-4%", w: 260, flip: true },
@@ -174,6 +211,18 @@ const SETS = {
     { kind: "ruler", top: "36%", left: "72%", w: 220, strong: true },
     { kind: "hatch", top: "3%", left: "40%", w: 420, strong: true },
   ],
+  // The integrations page: plugs and a ruler round the stack finder's sheet.
+  plugs: [
+    { kind: "plug", top: "4%", left: "88%", w: 220, strong: true },
+    { kind: "frames", top: "62%", left: "-4%", w: 240 },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "52%", w: 240, strong: true },
+  ],
+  // Under its questions: span bars, a bracket and a fan, none of them shared with the homepage.
+  wire: [
+    { kind: "spans", top: "8%", left: "84%", w: 170, strong: true },
+    { kind: "bracket", top: "30%", left: "1%", w: 48, strong: true },
+    { kind: "fan", top: "calc(100% - 140px)", left: "78%", w: 260, flip: true },
+  ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
@@ -190,6 +239,49 @@ const SETS = {
     { kind: "frames", top: "6%", left: "86%", w: 220 },
     { kind: "bracket", top: "20%", left: "2%", w: 56 },
     { kind: "fan", top: "72%", left: "-2%", w: 260, flip: true },
+  ],
+  // The sign-in sheet: marks only in the form's margins, a hatch by the logo, a fan low left, crop marks and a ruler.
+  access: [
+    { kind: "hatch", top: "4%", left: "24%", w: 300, flip: true },
+    { kind: "fan", top: "56%", left: "-6%", w: 340, flip: true, strong: true },
+    { kind: "crop", top: "84%", left: "31%", w: 150, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "16%", w: 220, strong: true },
+  ],
+  // The sign-up sheet: a fan low on the right, a ruler under the form and a stepped corner on the left.
+  signup: [
+    { kind: "fan", top: "calc(100% - 250px)", left: "74%", w: 260, strong: true },
+    { kind: "ruler", top: "calc(100% - 92px)", left: "8%", w: 200, strong: true },
+    { kind: "steps", top: "36%", left: "-14%", w: 180, flip: true },
+  ],
+  // The password reset sheet: a ruler across the top, a stepped corner low right and crop marks low left.
+  recover: [
+    { kind: "ruler", top: "5%", left: "30%", w: 240, strong: true },
+    { kind: "steps", top: "calc(100% - 190px)", left: "70%", w: 200, strong: true },
+    { kind: "crop", top: "78%", left: "-2%", w: 150, strong: true },
+  ],
+  // The sign-in error sheet: one fault mark by the form and a notch in the bottom margin.
+  fault: [
+    { kind: "fault", top: "16%", left: "72%", w: 200, strong: true },
+    { kind: "notch", top: "calc(100% - 150px)", left: "6%", w: 180, strong: true },
+  ],
+  // The invitation sheet: nested frames top right, arcs low left and a ruler under the form.
+  invite: [
+    { kind: "frames", top: "4%", left: "76%", w: 220, strong: true },
+    { kind: "arcs", top: "64%", left: "-8%", w: 260, strong: true },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "40%", w: 200, strong: true },
+  ],
+  // The terminal sheet: span bars by the heading, a bracket down the right margin and a hatch at the foot.
+  terminal: [
+    { kind: "spans", top: "12%", left: "2%", w: 140, strong: true },
+    { kind: "bracket", top: "40%", left: "calc(100% - 70px)", w: 56, strong: true },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "10%", w: 380, strong: true },
+  ],
+  // Refer: crop marks and a ruler round the ruled sheet, a notch and a fan in the far margins.
+  fine: [
+    { kind: "crop", top: "6%", left: "3%", w: 170, strong: true },
+    { kind: "notch", top: "10%", left: "88%", w: 180, flip: true },
+    { kind: "fan", top: "calc(100% - 90px)", left: "-2%", w: 260 },
+    { kind: "ruler", top: "calc(100% - 36px)", left: "64%", w: 220, strong: true },
   ],
 } satisfies Record<string, readonly Mark[]>;
 

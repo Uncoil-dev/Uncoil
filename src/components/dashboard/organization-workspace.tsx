@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useQuery } from "convex/react";
-import { Building2, FolderKanban, Plus } from "lucide-react";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { NewProjectButton, NewProjectTile, planLabel, ProjectTile, WorkspaceHeader } from "./workspace-tiles";
 import { api } from "../../../convex/_generated/api";
 
 export function OrganizationWorkspace() {
@@ -25,14 +25,17 @@ export function OrganizationWorkspace() {
     setOrganizationNotice("Workspace created and selected.");
   }
 
-  if (isPending) return <div className="uncoil-workspace-panel">Loading workspaces…</div>;
+  if (isPending) return <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]">Loading workspaces…</div>;
 
-  return <section className="uncoil-workspace-panel">
-    <div className="uncoil-workspace-heading"><div><span className="uncoil-eyebrow">UNCOIL / WORKSPACES</span><h1>Organizations</h1><p>Choose a workspace, manage projects, and open your observability dashboard.</p></div><div className="uncoil-workspace-actions"><label className="uncoil-workspace-create"><input value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} placeholder="Workspace name" aria-label="Workspace name" /><button type="button" onClick={() => void createOrganization()} disabled={!organizationName.trim()}><Plus /> New organization</button></label><Link href="/onboarding/project" className="uncoil-workspace-action"><Plus /> New project</Link></div></div>
-    {organizationNotice ? <p className="uncoil-dashboard-notice" role="status">{organizationNotice}</p> : null}
-    <div className="uncoil-org-list">{(organizations ?? []).map((organization) => <button type="button" key={organization.id} className={`uncoil-org-card${activeOrganization?.id === organization.id ? " is-active" : ""}`} onClick={() => void authClient.organization.setActive({ organizationId: organization.id })}><Building2 /><span><strong>{organization.name}</strong><small>{activeOrganization?.id === organization.id ? "Active workspace" : "Switch workspace"}</small></span></button>)}{!organizations?.length ? <div className="uncoil-empty-workspace">Personal workspace is active.</div> : null}</div>
-    <div className="uncoil-project-heading"><span>PROJECTS</span><span>{projects?.length ?? "…"}</span></div>
-    {activeOrganization ? <Link href="/dashboard/organization-settings" className="mb-4 inline-flex border border-[#262C35] px-3 py-2 font-mono text-[10px] uppercase tracking-widest text-[#8B93A1] hover:border-[#F4D44D] hover:text-[#E6E9EE]">Organization settings</Link> : null}
-    <div className="uncoil-project-grid">{(projects ?? []).map((project) => <Link href={`/dashboard/${project._id}`} key={project._id} className="uncoil-project-card"><FolderKanban /><span><strong>{project.name}</strong><small>{project.planTier} · Open dashboard</small></span></Link>)}{projects?.length === 0 ? <Link href="/onboarding/project" className="uncoil-empty-workspace">Create the first project <Plus /></Link> : null}</div>
-  </section>;
+  const name = activeOrganization?.name ?? "Personal";
+  const line = activeOrganization ? "Projects here are shared with the workspace members." : "Only you can see it. Invite someone to make it a team.";
+  const plan = projects?.[0]?.planTier;
+
+  return <div className="space-y-4">
+    <WorkspaceHeader name={name} line={line} projects={projects?.length ?? "…"} people={activeOrganization?.members?.length ?? 1} plan={planLabel(plan)} action={<NewProjectButton />} />
+    {organizationNotice ? <p className="font-mono text-[11px] text-[#8B93A1]" role="status">{organizationNotice}</p> : null}
+    {organizations?.length ? <div className="flex flex-wrap items-center gap-2">{organizations.map((organization) => <button type="button" key={organization.id} onClick={() => void authClient.organization.setActive({ organizationId: organization.id })} className={`border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.16em] ${activeOrganization?.id === organization.id ? "border-[#F4D44D] text-[#F4D44D]" : "border-[#262C35] text-[#8B93A1] hover:text-[#E6E9EE]"}`}>{organization.name}</button>)}{activeOrganization ? <Link href="/dashboard/organization-settings" className="border border-[#262C35] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1] hover:border-[#F4D44D] hover:text-[#E6E9EE]">Organization settings</Link> : null}</div> : null}
+    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{(projects ?? []).map((project) => <ProjectTile key={project._id} name={project.name} plan={project.planTier} href={`/dashboard/${project._id}`} />)}<NewProjectTile /></div>
+    <label className="flex flex-col gap-3 border border-[#262C35] bg-[#0E1115] p-4 sm:flex-row sm:items-center sm:justify-between"><span className="text-[12px] text-[#8B93A1]">Need a second workspace for a client or team?</span><span className="flex gap-2"><input value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} placeholder="Workspace name" aria-label="Workspace name" className="min-w-0 flex-1 border border-[#262C35] bg-[#0B0D10] px-3 py-2 font-mono text-[11px] text-[#E6E9EE] outline-none focus:border-[#F4D44D]" /><button type="button" onClick={() => void createOrganization()} disabled={!organizationName.trim()} className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#F4D44D] disabled:opacity-40">Create workspace →</button></span></label>
+  </div>;
 }

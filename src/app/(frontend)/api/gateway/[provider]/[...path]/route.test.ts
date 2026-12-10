@@ -1,0 +1,118 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({
+  project: null as unknown,
+  afterResponse: [] as Array<() => unknown>,
+  spans: [] as Array<Record<string, unknown>>,
+}));
+
+// Outside a Next.js request there is no response to run after, so queue the work and run it by hand.
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  after: (task: () => unknown) => { state.afterResponse.push(task); },
+}));
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query: vi.fn() }) }));
+vi.mock("@/lib/api-keys", () => ({
+  getWrongRegionApiKeyResponse: () => null,
+  hashApiKey: (key: string) => `hash:${key}`,
+  isUncoilApiKey: (key: string) => key.startsWith("uncoil_sk_live_"),
+}));
+vi.mock("@/lib/ingest-cache", () => ({ apiKeyProjectCache: new Map(), cachedProjectForKey: vi.fn(async () => state.project) }));
+vi.mock("../../../ingest/route", () => ({
+  POST: vi.fn(async (request: Request) => {
+    state.spans.push(await request.json());
+    return Response.json({ ok: true }, { status: 202 });
+  }),
+}));
+
+import { POST } from "./route";
+
+const KEY = "uncoil_sk_live_test";
+const upstream = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+
+function call(provider: string, path: string[], body: unknown, headers: Record<string, string> = {}) {
+  const request = new Request(`http://localhost/api/gateway/${provider}/${path.join("/")}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+    headers: { "content-type": "application/json", [`x-uncoil-key`]: KEY, ...headers },
+  });
+  return POST(request as never, { params: Promise.resolve({ provider, path }) });
+}
+
+function sse(events: unknown[]) {
+  return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+}
+
+async function finish(response: Response) {
+  const text = await response.text();
+  for (const task of state.afterResponse) await task();
+  return text;
+}
+
+describe("AI gateway", () => {
+  beforeEach(() => {
+    state.project = { _id: "p1", modelPrices: [] };
+    state.afterResponse = [];
+    state.spans = [];
+    upstream.mockReset();
+    vi.stubGlobal("fetch", upstream);
+  });
+
+  it("streams an Anthropic reply through and traces model, tokens, cost and caller", async () => {
+    upstream.mockResolvedValue(sse([
+      { type: "message_start", message: { model: "claude-sonnet-5-5", usage: { input_tokens: 1000, cache_read_input_tokens: 10_000, output_tokens: 1 } } },
+      { type: "content_block_delta", delta: { type: "text_delta", text: "Hel" } },
+      { type: "content_block_delta", delta: { type: "text_delta", text: "lo" } },
+      { type: "message_delta", usage: { output_tokens: 500 } },
+    ]));
+    const response = await call("anthropic", ["v1", "messages"], { model: "claude-sonnet-5-5", stream: true }, { "x-api-key": "sk-ant-user", "x-uncoil-user": "dana", cookie: "session=1" });
+    expect(response.status).toBe(200);
+    expect(await finish(response)).toContain("content_block_delta");
+
+    const [url, init] = upstream.mock.calls[0];
+    expect(String(url)).toBe("https://api.anthropic.com/v1/messages");
+    const sent = new Headers(init.headers);
+    expect(sent.get("x-api-key")).toBe("sk-ant-user");
+    expect(sent.get("x-uncoil-key")).toBeNull();
+    expect(sent.get("cookie")).toBeNull();
+
+    const [call1, root] = state.spans;
+    expect(call1).toMatchObject({ spanType: "llm_call", modelId: "claude-sonnet-5-5", inputTokens: 11_000, outputTokens: 500, output: "Hello", endUserId: "dana", parentSpanId: root.spanId, runId: root.runId });
+    // 1,000 input + 10,000 cache reads at a tenth of the input price + 500 output, at $2 / $10 per million.
+    expect(call1.costUsd).toBeCloseTo((2_000 * 2 + 500 * 10) / 1_000_000);
+    expect(root.spanType).toBe("run_end");
+    expect(JSON.stringify(state.spans)).not.toContain("sk-ant-user");
+  });
+
+  it("asks OpenAI for stream usage and records it", async () => {
+    upstream.mockResolvedValue(sse([
+      { model: "gpt-5", choices: [{ delta: { content: "Hi" } }] },
+      { model: "gpt-5", choices: [], usage: { prompt_tokens: 40, completion_tokens: 2 } },
+      "[DONE]",
+    ]));
+    await finish(await call("openai", ["v1", "chat", "completions"], { model: "gpt-5", stream: true }, { authorization: "Bearer sk-user" }));
+
+    const [, init] = upstream.mock.calls[0];
+    expect(JSON.parse(String(init.body)).stream_options).toEqual({ include_usage: true });
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer sk-user");
+    expect(state.spans[0]).toMatchObject({ modelId: "gpt-5", inputTokens: 40, outputTokens: 2, output: "Hi" });
+  });
+
+  it("records a refused call as a failed run and passes the provider's answer back", async () => {
+    upstream.mockResolvedValue(Response.json({ error: { message: "invalid x-api-key" } }, { status: 401 }));
+    const response = await call("anthropic", ["v1", "messages"], { model: "claude-opus-5-5" });
+    expect(response.status).toBe(401);
+    await finish(response);
+    expect(state.spans).toHaveLength(1);
+    expect(state.spans[0]).toMatchObject({ spanType: "error", errorType: "http_401" });
+  });
+
+  it("refuses calls without an Uncoil key, and unknown providers or paths, without calling out", async () => {
+    expect((await call("openai", ["v1", "models"], {}, { "x-uncoil-key": "" })).status).toBe(401);
+    expect((await call("example", ["v1"], {})).status).toBe(404);
+    expect((await call("openai", ["..", "v1"], {})).status).toBe(404);
+    state.project = null;
+    expect((await call("openai", ["v1", "responses"], {})).status).toBe(401);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+});

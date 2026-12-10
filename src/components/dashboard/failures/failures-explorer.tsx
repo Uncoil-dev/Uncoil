@@ -1,0 +1,201 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PageTitle } from "@/components/dashboard/page-title";
+import { RANGES, TimeRangePicker } from "@/components/dashboard/tracing/time-range-picker";
+import { compactNumber, formatCost, formatDuration } from "@/components/dashboard/tracing/format";
+import { failureChart, failureImpactView, type FailureSort } from "@/lib/failure-impact-view";
+import type { FailureImpactRow } from "@/lib/tinybird";
+
+type Body = { types: FailureImpactRow[]; series: { bucket: string; failureType: string; runs: number }[]; error?: string };
+const LIVE_STORAGE = "uncoil.tracing.live";
+const BASE_POLL_MS = 5_000, MAX_POLL_MS = 60_000;
+/** Band looks for the chart: yellow and cream shades, told apart by fill patterns as well as tone. */
+const BANDS = [
+  "#F4D44D", "repeating-linear-gradient(45deg,#F4D44D 0 3px,#8A7420 3px 6px)", "#eceae3",
+  "repeating-linear-gradient(-45deg,#eceae3 0 3px,#5E5C57 3px 6px)", "#8B93A1", "repeating-linear-gradient(0deg,#4A5260 0 2px,#262C35 2px 4px)",
+];
+const pct = (value: number) => `${Math.round(value * 100)}%`;
+const trendLabel = (trend: number | null) => (trend === null ? "new" : `${trend >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(trend * 100))}%`);
+
+export function FailuresExplorer({ projectId }: { projectId: string }) {
+  const [range, setRange] = useState<string | null>(null);
+  const [custom, setCustom] = useState<{ from: number; to: number } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [body, setBody] = useState<Body | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [sort, setSort] = useState<FailureSort>("runs");
+  const [picked, setPicked] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const last = useRef("");
+  const busy = useRef(false);
+  const latest = useRef(0);
+
+  // The range is read from the URL after the first render, so server and client render the same markup.
+  useEffect(() => {
+    const timer = setTimeout(() => setRange(new URLSearchParams(window.location.search).get("range") ?? "24h"), 0);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (!range) return;
+    const params = new URLSearchParams(window.location.search);
+    params.set("range", range);
+    window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
+  }, [range]);
+  useEffect(() => {
+    const timer = setTimeout(() => setPaused(window.localStorage.getItem(LIVE_STORAGE) === "paused"), 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const load = useCallback(async (quiet: boolean, signal?: AbortSignal) => {
+    if (!range || (quiet && busy.current)) return false;
+    busy.current = true;
+    // Only the newest request may change the page: a slow answer for an older range is dropped.
+    const id = ++latest.current;
+    const to = custom?.to ?? Date.now();
+    const from = custom?.from ?? to - (RANGES.find((item) => item.id === range)?.ms ?? 86_400_000);
+    try {
+      const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/failures?from=${from}&to=${to}`, { cache: "no-store", signal });
+      const next = (await response.json()) as Body;
+      if (id !== latest.current) return false;
+      if (!response.ok) throw new Error(next.error ?? `Request failed (${response.status})`);
+      const text = JSON.stringify(next);
+      const changed = text !== last.current;
+      if (changed) { last.current = text; setBody(next); }
+      setError(null);
+      return changed;
+    } catch (reason) {
+      if (!signal?.aborted && id === latest.current) setError(reason instanceof Error ? reason.message : "Failure types are temporarily unavailable.");
+      return false;
+    } finally {
+      if (!signal?.aborted && id === latest.current) busy.current = false;
+    }
+  }, [projectId, range, custom]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => void load(false, controller.signal), 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [load, reload]);
+
+  useEffect(() => {
+    if (paused || custom) return;
+    let delay = BASE_POLL_MS, timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      if (document.visibilityState === "visible") delay = (await load(true)) ? BASE_POLL_MS : Math.min(delay * 2, MAX_POLL_MS);
+      timer = setTimeout(tick, delay);
+    };
+    timer = setTimeout(tick, delay);
+    return () => clearTimeout(timer);
+  }, [paused, custom, load]);
+
+  const view = useMemo(() => failureImpactView(body?.types ?? [], sort), [body, sort]);
+  const chart = useMemo(() => failureChart(body?.series ?? [], view.types), [body, view.types]);
+  const peak = Math.max(1, ...chart.map((bucket) => bucket.bands.reduce((sum, band) => sum + band.runs, 0)));
+  const focus = view.types.find((type) => type.id === picked) ?? view.types[0];
+  const bandIndex = new Map(chart[0]?.bands.map((band, i) => [band.id, i]) ?? []);
+
+  return (
+    <div className="flex min-h-svh flex-col bg-[#0B0D10] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
+      <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2">
+        <PageTitle>Failures</PageTitle>
+        <span className="flex-1" />
+        <TimeRangePicker range={range ?? "24h"} from={custom?.from} to={custom?.to} now={now}
+          onPreset={(id) => { setNow(Date.now()); setCustom(null); setRange(id); }}
+          onCustom={(from, to) => setCustom({ from, to: Math.min(to, Date.now()) })} onReset={() => setCustom(null)} />
+        <button type="button" disabled={Boolean(custom)} aria-pressed={!paused && !custom} title={custom ? "A fixed time window does not update live" : paused ? "Resume live updates" : "Pause live updates"}
+          onClick={() => { const next = !paused; setPaused(next); try { window.localStorage.setItem(LIVE_STORAGE, next ? "paused" : "live"); } catch {} }}
+          className="flex h-7 items-center gap-1.5 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-50">
+          <span aria-hidden="true" className={`size-1.5 rounded-full ${paused || custom ? "bg-[#6B7380]" : "animate-pulse bg-[#5BE3A0]"}`} />{paused || custom ? "Paused" : "Live"}
+        </button>
+        <button type="button" onClick={() => { setNow(Date.now()); setReload((n) => n + 1); }} className="h-7 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white">Refresh</button>
+      </header>
+
+      <main className="flex flex-1 flex-col gap-3 p-3 md:p-4">
+        {error ? <div role="alert" className="border border-[#FF6B6B]/40 bg-[#FF6B6B]/10 px-3 py-2 text-[#FF8A8A]">{error}</div> : null}
+        {!body && !error ? <div role="status" aria-label="Loading failure types" className="h-48 animate-pulse bg-[#111418]" /> : null}
+
+        {body ? (
+          <dl className="flex flex-wrap gap-x-8 gap-y-2 border-b border-[#1F242C] pb-3 font-mono text-xs">
+            <div><dt className="text-[#6B7380]">Runs with a failure</dt><dd className="text-sm">{compactNumber(view.failedRuns)} <span className="text-[#8B93A1]">({pct(view.failedShare)} of {compactNumber(view.allRuns)})</span></dd></div>
+            <div><dt className="text-[#6B7380]">Recovered after a retry</dt><dd className="text-sm">{compactNumber(view.recoveredRuns)}</dd></div>
+            <div><dt className="text-[#6B7380]">Spent on these runs</dt><dd className="text-sm">{formatCost(view.costUsd)} <span className="text-[#8B93A1]">({formatCost(view.wastedAfterFailureUsd)} after the failing step)</span></dd></div>
+            <div><dt className="text-[#6B7380]">Against the period before</dt><dd className={`text-sm ${view.trend !== null && view.trend > 0 ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}`}>{view.failedRuns || view.trend !== null ? trendLabel(view.trend) : "–"}</dd></div>
+          </dl>
+        ) : null}
+
+        {body && !view.types.length ? (
+          <div className="flex flex-col items-center gap-2 border border-dashed border-[#262C35] py-16 text-center">
+            <p className="text-sm">No failed runs in this window</p>
+            <p className="max-w-sm text-[#8B93A1]">Each finished run gets a failure type a few minutes after it ends. Try a longer range.</p>
+          </div>
+        ) : null}
+
+        {view.types.length ? (
+          <>
+            <figure aria-label="Failed runs over time by type" className="border border-[#1F242C] bg-[#0E1115] p-3">
+              <div className="flex h-32 items-end gap-px">
+                {chart.map((bucket) => (
+                  <div key={bucket.bucket} title={`${bucket.bucket}: ${bucket.bands.filter((b) => b.runs).map((b) => `${b.name} ${b.runs}`).join(", ")}`}
+                    className="flex min-w-[3px] flex-1 flex-col-reverse" style={{ height: `${(bucket.bands.reduce((sum, b) => sum + b.runs, 0) / peak) * 100}%` }}>
+                    {bucket.bands.map((band, i) => band.runs ? <span key={band.id} style={{ flexGrow: band.runs, background: BANDS[i] }} /> : null)}
+                  </div>
+                ))}
+              </div>
+              <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#8B93A1]">
+                {chart[0]?.bands.map((band, i) => <span key={band.id} className="flex items-center gap-1.5"><span aria-hidden="true" className="size-2.5" style={{ background: BANDS[i] }} />{band.name}</span>)}
+              </figcaption>
+            </figure>
+
+            <div className="grid min-h-0 gap-3 lg:grid-cols-[2fr_3fr]">
+              <section aria-label="Failure types" className="min-h-0 border border-[#1F242C] bg-[#0E1115]">
+                <div className="flex items-center justify-between border-b border-[#1F242C] px-3 py-2 text-[11px] text-[#8B93A1]">
+                  <span>Why runs failed</span>
+                  <button type="button" onClick={() => setSort(sort === "runs" ? "cost" : "runs")} className="hover:text-white">Sort by {sort === "runs" ? "cost" : "runs"}</button>
+                </div>
+                <ul>
+                  {view.types.map((type) => (
+                    <li key={type.id}>
+                      <button type="button" aria-pressed={focus?.id === type.id} onClick={() => setPicked(type.id)}
+                        className={`grid w-full grid-cols-[10px_1fr_auto_auto] items-center gap-2 border-l-2 px-3 py-1.5 text-left hover:bg-[#14181D] ${focus?.id === type.id ? "border-[#F4D44D] bg-[#14181D]" : "border-transparent"}`}>
+                        <span aria-hidden="true" className="size-2.5" style={{ background: BANDS[bandIndex.get(type.id) ?? bandIndex.get("other") ?? 5] }} />
+                        <span className="truncate">{type.name}{type.isNew ? <span className="ml-1.5 border border-[#F4D44D]/50 px-1 text-[10px] text-[#F4D44D]">New</span> : null}</span>
+                        <span className="font-mono text-xs">{sort === "cost" ? formatCost(type.costUsd) : compactNumber(type.runs)} <span className="text-[#6B7380]">{pct(type.share)}</span></span>
+                        <span className={`w-14 text-right font-mono text-[11px] ${type.trend !== null && type.trend > 0 ? "text-[#FF8A8A]" : "text-[#8B93A1]"}`}>{trendLabel(type.trend)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+
+              {focus ? (
+                <section aria-live="polite" aria-label={`${focus.name} impact`} className="border border-[#1F242C] bg-[#0E1115] p-4">
+                  <h2 className="font-[family-name:var(--font-geist-pixel)] text-xl uppercase tracking-tight text-[#F4D44D]">{focus.name}</h2>
+                  <p className="mt-1 text-[#8B93A1]">{focus.definition}</p>
+                  <dl className="mt-4 grid grid-cols-2 gap-px bg-[#1F242C] font-mono text-xs sm:grid-cols-3">
+                    {[
+                      ["Runs", `${compactNumber(focus.runs)}`, `${pct(focus.share)} of failed runs${focus.recovered ? `, ${focus.recovered} recovered` : ""}`],
+                      ["Users affected", focus.users ? compactNumber(focus.users) : "–", focus.users ? "distinct end users" : "no user ids sent"],
+                      ["Frustrated", focus.replied ? `${focus.frustrated} of ${focus.replied}` : "–", focus.replied ? "runs where the user wrote again" : "no follow-up messages"],
+                      ["Cost", formatCost(focus.costUsd), `${formatCost(focus.wastedAfterFailureUsd)} after the failing step`],
+                      ["Time to fail", focus.avgTimeToFailMs ? formatDuration(focus.avgTimeToFailMs) : "–", "average, from the run's start"],
+                      ["Trend", trendLabel(focus.trend), `${compactNumber(focus.previousRuns)} runs the period before`],
+                    ].map(([label, value, note]) => (
+                      <div key={label} className="bg-[#0E1115] p-3">
+                        <dt className="text-[#6B7380]">{label}</dt>
+                        <dd className="mt-1 text-lg text-[#E6E9EE]">{value}</dd>
+                        <dd className="mt-0.5 font-[family-name:var(--font-geist-sans)] text-[11px] text-[#8B93A1]">{note}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <p className="mt-4 text-[11px] text-[#6B7380]">Types are decided by rules from your trace data, with the step that shows why on every run.</p>
+                </section>
+              ) : null}
+            </div>
+          </>
+        ) : null}
+      </main>
+    </div>
+  );
+}

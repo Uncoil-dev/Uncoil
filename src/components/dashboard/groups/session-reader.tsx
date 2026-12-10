@@ -1,8 +1,10 @@
 "use client";
 
+import { useMemo } from "react";
 import { compactNumber, formatCost, formatDuration, formatTime, parseTime, previewText, relativeTime } from "../tracing/format";
 import type { GroupView } from "./group-view";
 import { PixelId } from "./pixel";
+import { findUnhappySignals, type UnhappyResult, type UnhappySignal } from "@/lib/unhappy-user";
 import { useCopy, useGroupDetail, type Run } from "./use-group-detail";
 
 const PAGE_FONT = "font-[family-name:var(--font-geist-pixel-square)]";
@@ -31,14 +33,24 @@ function Timeline({ runs }: { runs: Run[] }) {
   );
 }
 
+const SIGNAL_TEXT: Record<UnhappySignal, string> = {
+  wrong: "Said it was wrong",
+  human: "Asked for a person",
+  frustration: "Sounded frustrated",
+  repeat: "Asked the same thing again",
+  rephrase: "Rephrased the last ask",
+};
+
 /** The conversation as chat bubbles: the user on the right in black, the agent on the left on paper. Each turn shows its time, duration and cost, with a running total. */
-export function Transcript({ runs, tracingBase }: { runs: Run[]; tracingBase: string }) {
+export function Transcript({ runs, tracingBase, unhappy }: { runs: Run[]; tracingBase: string; unhappy: UnhappyResult }) {
+  const signalsByIndex = new Map(unhappy.turns.map((turn) => [turn.index, turn.signals]));
   const totals = runs.reduce<number[]>((list, run) => [...list, (list[list.length - 1] ?? 0) + run.totalCostUsd], []);
   return (
     <ol aria-label="Conversation" className="mx-5 mb-6 space-y-6">
       {runs.map((run, index) => {
         const prompt = previewText(run.inputPreview), answer = previewText(run.outputPreview);
         const failed = run.errorCount > 0;
+        const signals = signalsByIndex.get(index) ?? [];
         return (
           <li key={run.runId} id={`run-${run.runId}`} className="scroll-mt-4" data-turn={index + 1}>
             <div className="mb-2 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-[#55534a]">
@@ -63,6 +75,7 @@ export function Transcript({ runs, tracingBase }: { runs: Run[]; tracingBase: st
                   <span>{run.spanCount} steps</span>
                   {failed ? <span style={{ color: RED }}>{run.errorCount} {run.errorCount === 1 ? "error" : "errors"}</span> : null}
                   {run.modelId ? <span>{run.modelId}</span> : null}
+                  {signals.map((signal) => <span key={signal} className="border px-1.5 py-px" style={{ borderColor: RED, color: RED }}>{SIGNAL_TEXT[signal]}</span>)}
                   <a href={`${tracingBase}?trace=${encodeURIComponent(run.runId)}&range=90d`} className="text-[#090909] underline underline-offset-2 hover:no-underline">Open trace</a>
                 </div>
               </div>
@@ -79,6 +92,8 @@ export function SessionReader({ view, id }: { view: GroupView; id: string }) {
   const { projectId, basePath, clock } = view;
   const { detail, runs, error, retry, row, loaded, runRows } = useGroupDetail(projectId, "session", id, view.selectedRow);
   const { label: copyText, copy } = useCopy();
+  const unhappy = useMemo(() => findUnhappySignals(runRows.map((run) => previewText(run.inputPreview))), [runRows]);
+  const labels = unhappy.labels;
   const tracingBase = `${basePath}/tracing`;
   const encoded = encodeURIComponent(encodeURIComponent(id));
   return (
@@ -87,6 +102,11 @@ export function SessionReader({ view, id }: { view: GroupView; id: string }) {
         <div className="min-w-0 flex-1">
           <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#55534a]">Session transcript</div>
           <h2 className={`${PAGE_FONT} mt-1 break-all text-2xl leading-tight`} title={id}>{id}</h2>
+          {labels.length ? (
+            <ul aria-label="Session labels" className="mt-2 flex flex-wrap gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em]">
+              {labels.map((label) => <li key={label} className="border px-1.5 py-0.5" style={label === "Possible frustration" ? { borderColor: RED, color: RED } : { borderColor: "#090909" }}>{label}</li>)}
+            </ul>
+          ) : null}
         </div>
         <button type="button" className={ghost} onClick={() => copy("id", id)}>{copyText("id", "Copy id")}</button>
         <button type="button" className={ghost} onClick={() => copy("link", window.location.href)}>{copyText("link", "Copy link")}</button>
@@ -158,7 +178,7 @@ export function SessionReader({ view, id }: { view: GroupView; id: string }) {
           </h3>
           {!runs ? <p className="px-5 pb-5 text-[#55534a]">Loading runs…</p> : null}
           {runs && !runRows.length ? <p className="px-5 pb-5 text-[#55534a]">No runs in the last 90 days.</p> : null}
-          <Transcript runs={runRows} tracingBase={tracingBase} />
+          <Transcript runs={runRows} tracingBase={tracingBase} unhappy={unhappy} />
         </section>
       ) : null}
     </aside>

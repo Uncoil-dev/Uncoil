@@ -39,6 +39,8 @@ const KEYS = new Set([
   "node",
   "edge",
   "errorGroup",
+  "path",
+  "version",
   "topic",
 ]);
 export function savedViewQuery(query: Record<string, string>) {

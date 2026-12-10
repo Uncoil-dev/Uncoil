@@ -37,7 +37,8 @@ except ImportError:
 
 import requests as _requests_fallback
 
-from .privacy import resolve_capture_content, resolve_enabled, strip_feedback_content, strip_span_content, with_error_code
+from .images import extract_images
+from .privacy import resolve_capture_content, resolve_capture_images, resolve_enabled, strip_feedback_content, strip_span_content, with_error_code
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
 INGEST_TIMEOUT_SECONDS = 10
@@ -439,11 +440,12 @@ class UncoilClient:
         "us": "https://us.cloud.uncoil.dev",
     }
 
-    def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None, enabled: Optional[bool] = None, metadata: Optional[Dict[str, Any]] = None, flush_on_exit: bool = True, debug: Optional[bool] = None, spool: Union[bool, str, None] = None):
+    def __init__(self, api_key: Optional[str] = None, host: Optional[str] = None, project_id: Optional[str] = None, region: Optional[str] = None, release: Optional[str] = None, environment: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, sample_rate: float = 1.0, keep_errors: bool = True, redact: Optional[Dict[str, Any]] = None, on_error: Optional[Callable[["UncoilError"], None]] = None, failure_links: Optional[bool] = None, capture_content: Optional[bool] = None, capture_images: Optional[bool] = None, enabled: Optional[bool] = None, metadata: Optional[Dict[str, Any]] = None, flush_on_exit: bool = True, debug: Optional[bool] = None, spool: Union[bool, str, None] = None):
         self.on_error = on_error
         # When False, spans still queued at interpreter exit are left for the caller's own flush().
         self.flush_on_exit = flush_on_exit
         self.capture_content = resolve_capture_content(capture_content)
+        self.capture_images = resolve_capture_images(capture_images)
         self._warned: set = set()
         if not api_key and not (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")):
             load_uncoil_env()
@@ -757,6 +759,11 @@ class UncoilClient:
         content_ok = self.capture_content
         if content_ok:
             try:
+                if "input" in span:
+                    scanned, images = extract_images(span["input"], keep=self.capture_images)
+                    if images:
+                        span["input"] = scanned
+                        span["attachments"] = [*(span.get("attachments") or []), *images]
                 for key in ("input", "output", "errorMessage"):
                     if key in span:
                         span[key] = _payload(span[key])

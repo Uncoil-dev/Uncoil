@@ -16,6 +16,7 @@ import { EXCLUDE_PREFIX, parseSearch } from "@/lib/trace-search";
 import { looksLikeSentence } from "@/lib/plain-words-filter";
 import { LoadError } from "./load-error";
 import { SearchBox } from "./search-box";
+import { MeaningResults } from "./meaning-results";
 import { FeedbackCell, useFeedback, type FeedbackState } from "./feedback";
 import { RANGES, TimeRangePicker } from "./time-range-picker";
 import { EnvironmentSwitch } from "../environment-switch";
@@ -31,7 +32,7 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type 
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
-import { compactNumber, costOutlier, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel, traceTotals } from "./format";
+import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel, traceTotals } from "./format";
 import { recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
 import { SampleDataBanner } from "./sample-data-controls";
@@ -113,6 +114,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const [searchDraft, setSearchDraft] = useState(query.q ?? "");
   const [wordsBusy, setWordsBusy] = useState(false);
   const [searchError, setSearchError] = useState("");
+  // The open search by meaning, with the filters it ran on, so live refreshes do not start (and pay for) a new one.
+  const [meaning, setMeaning] = useState<{ text: string; params: string } | null>(null);
   const [columns, setColumns] = useState<string[]>(DEFAULT_COLUMNS);
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [now, setNow] = useState(() => Date.now());
@@ -424,6 +427,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     return { max: costs.length ? costs[costs.length - 1] : 0, median: costs.length ? costs[Math.floor(costs.length / 2)] : 0 };
   }, [rows]);
 
+  const quick = useMemo(() => quickFilterThresholds(stats?.p95DurationMs ?? 0, rows.map((row) => Number(row.totalCostUsd) || 0)), [stats, rows]);
   const costsByAgent = useMemo(() => {
     const map = new Map<string, number[]>();
     for (const row of rows) map.set(row.traceName, [...(map.get(row.traceName) ?? []), Number(row.totalCostUsd) || 0]);
@@ -442,7 +446,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 text-[#8B93A1]" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <label htmlFor="trace-search" className="sr-only">Search traces</label>
           <SearchBox id="trace-search" inputRef={searchRef} value={searchDraft} onChange={(value) => { setSearchDraft(value); setSearchError(""); }}
-            onApply={(patch) => update(patch)} facets={facets} query={query} error={searchError}
+            onApply={(patch) => update(patch)} onMeaning={projectId === DEMO_PROJECT_ID ? undefined : (text) => setMeaning({ text, params: apiParams.toString() })} facets={facets} query={query} error={searchError}
             placeholder="Search text, errors or stack traces, or filter: model:gpt-5  status:error  latency:>2s" />
           {looksLikeSentence(searchDraft) ? <button type="button" disabled={wordsBusy} onClick={() => void askPlainWords()} title="Turn this sentence into filters. Uses one AI check on Uncoil's model; your own model key is not limited." className="shrink-0 rounded border border-[#4A5260] px-1.5 py-0.5 text-xs text-[#E6E9EE] hover:border-[#F4D44D] disabled:opacity-50">{wordsBusy ? "Working…" : "Words to filters"}</button> : null}
           {query.q ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => { setSearchDraft(""); update({ q: "" }); }}>Clear</button> : <kbd className="hidden rounded border border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] sm:block" aria-hidden="true">/</kbd>}
@@ -497,6 +501,17 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               })}
             </div>
             {!filtersOpen ? <button type="button" onClick={() => setFiltersOpen(true)} className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260]">Show filters</button> : null}
+            <div role="group" aria-label="Quick filters" className="flex gap-1.5 text-xs">
+              {([
+                { label: "Failed", active: query.status === "error", patch: { status: "error" }, off: { status: "" }, ready: true },
+                { label: "Slow", active: Boolean(query.minLatencyMs), patch: { minLatencyMs: quick.slow ?? "" }, off: { minLatencyMs: "" }, ready: Boolean(quick.slow), hint: "Runs as slow as the slowest 5%" },
+                { label: "Costly", active: Boolean(query.minCostUsd), patch: { minCostUsd: quick.costly ?? "" }, off: { minCostUsd: "" }, ready: Boolean(quick.costly), hint: "Runs that cost 3× the typical run or more" },
+              ] as { label: string; active: boolean; patch: TraceQuery; off: TraceQuery; ready: boolean; hint?: string }[]).map((chip) => (
+                <button key={chip.label} type="button" aria-pressed={chip.active} disabled={!chip.ready && !chip.active} title={chip.hint}
+                  onClick={() => update(chip.active ? chip.off : chip.patch)}
+                  className={`h-7 rounded-md border px-2.5 disabled:opacity-40 ${chip.active ? "border-[#F4D44D] bg-[#232A34] text-white" : "border-[#262C35] text-[#C9CED6] hover:border-[#4A5260]"}`}>{chip.label}</button>
+              ))}
+            </div>
             {activeFilters.map((filter) => (
               <button key={filter.key} type="button" onClick={() => update({ [filter.key]: "" })} className="flex h-7 items-center gap-2 rounded-md bg-[#1A1F27] px-2.5 text-xs text-[#E6E9EE] hover:bg-[#232A34]" aria-label={`Remove filter ${filter.label}`}>
                 {filter.label}<span aria-hidden="true" className="text-[#8B93A1]">×</span>
@@ -516,6 +531,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           <StatsStrip stats={stats} loading={!data} onErrors={() => update({ status: "error" })} />
 
           {chartMode ? null : <TracesOverTime histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} />}
+
+          {meaning && !chartMode ? (
+            <MeaningResults key={`${meaning.text}\n${meaning.params}`} projectId={projectId} query={meaning.text} params={meaning.params}
+              onOpen={(runId) => update({ trace: runId }, false)} onClose={() => setMeaning(null)} />
+          ) : null}
 
           {chartMode ? null : (
             <GroupsPanel projectId={projectId} data={data ? data.errorGroups : undefined} open={errorsOpen} loading={loading} active={query.errorGroup} clock={clock}

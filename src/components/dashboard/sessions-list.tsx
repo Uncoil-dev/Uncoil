@@ -8,7 +8,8 @@ import { formatCurrency, formatRelativeTime } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DashboardEmptyState } from "./dashboard-primitives";
 import { Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { SessionStepStrip, type StripStep } from "./session-step-strip";
 
 export function SessionsList({ projectId }: { projectId: string }) {
   const [query, setQuery] = useState("");
@@ -18,6 +19,18 @@ export function SessionsList({ projectId }: { projectId: string }) {
     projectId ? { projectId: projectId as Id<"projects">, limit: 100 } : "skip",
   );
   const sessionRows = sessions ?? [];
+  const [strips, setStrips] = useState<Record<string, StripStep[]>>({});
+  const stripKey = sessionRows.map((session) => session.sessionId).join("\n");
+  useEffect(() => {
+    if (!projectId || !stripKey) return;
+    const controller = new AbortController();
+    const query = stripKey.split("\n").map((id) => `id=${encodeURIComponent(id)}`).join("&");
+    fetch(`/api/projects/${projectId}/sessions/steps?${query}`, { signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { strips?: Record<string, StripStep[]> } | null) => { if (body?.strips) setStrips(body.strips); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [projectId, stripKey]);
   const environments = [...new Set(sessionRows.map((session) => session.environment).filter((value): value is string => Boolean(value)))].sort();
   const filteredSessions = useMemo(() => (sessions ?? []).filter((session) => {
     const matchesQuery = `${session.sessionId} ${session.endUserId ?? ""}`.toLowerCase().includes(query.toLowerCase());
@@ -50,6 +63,7 @@ export function SessionsList({ projectId }: { projectId: string }) {
               {session.endUserId && <span>user:{session.endUserId}</span>}
               <span className="dashboard-number">{formatCurrency(session.totalCostUsd)}</span>
             </div>
+            {strips[session.sessionId] && <div className="mt-2"><SessionStepStrip steps={strips[session.sessionId]} /></div>}
           </div>
           <div className="grid grid-cols-3 gap-3 md:contents">
             <span className="font-mono text-sm text-black/70"><span className="mr-2 text-[9px] uppercase tracking-widest text-black/55 md:hidden">Traces</span>{session.traceCount}</span>

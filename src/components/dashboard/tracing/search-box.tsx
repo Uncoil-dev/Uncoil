@@ -4,12 +4,14 @@ import { useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "r
 import { EXCLUDE_PREFIX, SEARCH_FIELDS, comparisonBound, parseCost, parseLatency, parseTokens, replaceToken, splitToken, tokenAt, type SearchField } from "@/lib/trace-search";
 import { compactNumber } from "./format";
 import { decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
+import { meaningQuery } from "./meaning-results";
 
 type Action =
   | { type: "facet"; field: SearchField; value: string; negate: boolean }
   | { type: "status"; value: "error" | "healthy" }
   | { type: "numeric"; field: SearchField; example: string }
-  | { type: "field"; field: SearchField; prefix?: string };
+  | { type: "field"; field: SearchField; prefix?: string }
+  | { type: "meaning"; text: string };
 type Option = { id: string; group: string; primary: string; hint?: string; count?: number; action: Action };
 
 const NUMERIC_EXAMPLES: Record<string, string[]> = {
@@ -26,9 +28,9 @@ const SUGGESTED = ["name", "model", "tool", "env", "error", "type"];
  * offers common values with their counts and the available fields, and picking a value applies the same filter
  * as the sidebar. It never blocks typing; Enter with nothing highlighted searches the text as before.
  */
-export function SearchBox({ id, inputRef, value, onChange, onApply, facets, query, error, placeholder }: {
+export function SearchBox({ id, inputRef, value, onChange, onApply, onMeaning, facets, query, error, placeholder }: {
   id: string; inputRef: RefObject<HTMLInputElement | null>; value: string; onChange: (value: string) => void;
-  onApply: (patch: Record<string, string>) => void; facets: FacetCounts; query: Record<string, string>; error: string; placeholder: string;
+  onApply: (patch: Record<string, string>) => void; onMeaning?: (text: string) => void; facets: FacetCounts; query: Record<string, string>; error: string; placeholder: string;
 }) {
   const [open, setOpen] = useState(false);
   const [caret, setCaret] = useState(0);
@@ -69,6 +71,10 @@ export function SearchBox({ id, inputRef, value, onChange, onApply, facets, quer
       return out;
     }
 
+    // Plain words can also be searched by meaning, which finds traces that say the same thing in other words.
+    const meaning = onMeaning ? meaningQuery(value) : null;
+    if (meaning) out.push({ id: "meaning", group: "Search by meaning", primary: `≈ ${meaning}`, hint: "Traces that mean this, in any words", action: { type: "meaning", text: meaning } });
+
     if (typed.startsWith("-")) {
       const rest = typed.slice(1);
       for (const field of SEARCH_FIELDS) {
@@ -88,7 +94,7 @@ export function SearchBox({ id, inputRef, value, onChange, onApply, facets, quer
       out.push({ id: `field:${field.token}`, group: "Fields", primary: `${field.token}:`, hint: field.hint, action: { type: "field", field } });
     }
     return out.slice(0, 30);
-  }, [facets, query, split, token]);
+  }, [facets, query, split, token, value, onMeaning]);
 
   /** Do what a suggestion says: apply a filter and clear its token, or write `field:` and keep typing. */
   function select(option: Option) {
@@ -102,6 +108,7 @@ export function SearchBox({ id, inputRef, value, onChange, onApply, facets, quer
       onApply({ [add]: encodeValues(current.includes(action.value) ? current : [...current, action.value]), [drop]: encodeValues(decodeValues(query[drop]).filter((value) => value !== action.value)) });
       clear();
     } else if (action.type === "status") { onApply({ status: action.value }); clear(); }
+    else if (action.type === "meaning") onMeaning?.(action.text);
     else if (action.type === "numeric") {
       const amount = String(NUMERIC_PARSERS[action.field.kind as keyof typeof NUMERIC_PARSERS](action.example) ?? "");
       const bound = comparisonBound(action.example);

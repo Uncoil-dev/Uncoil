@@ -5,6 +5,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["__tests__/**/*.test.ts"],
+    // Test files run as separate processes; a shared spool folder would replay one file's spans into another.
+    env: { UNCOIL_SPOOL: "off" },
     typecheck: { enabled: true, include: ["__tests__/**/*.test-d.ts"], tsconfig: "./tsconfig.test.json" },
   },
 });

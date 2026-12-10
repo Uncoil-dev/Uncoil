@@ -10,6 +10,7 @@ import { compilePrompt, estimateTokens, extractVariables, MAX_PLAYGROUND_MODELS,
 import { readJson } from "@/lib/safe-json";
 import { DEMO_PROMPTS, demoResults } from "@/lib/demo/playground-demo-data";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
+import { takeReplay } from "@/components/dashboard/tracing/replay";
 import type { PlaygroundResult } from "@/app/(frontend)/api/playground/route";
 
 type Providers = { openai: boolean; anthropic: boolean };
@@ -17,13 +18,23 @@ type Run = { id: number; at: number; source: string; text: string; models: strin
 const STARTER = "You are a helpful assistant.\n\nUser: {{question}}";
 const field = "w-full rounded border border-[#262C35] bg-[#0E1115] px-2.5 text-xs text-[#E6E9EE] placeholder:text-[#6B7380] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D]";
 const stamp = () => Date.now();
-const KEY_NAMES = [["OPENAI_API_KEY", "OpenAI models"], ["ANTHROPIC_API_KEY", "Claude models"]] as const;
 const providerOf = (model: string) => (/^claude/i.test(model) ? "anthropic" : "openai");
 
 type SavedPrompt = { _id: string; name: string; versions: Array<{ _id: string; version?: number; content: string; model?: string; labels: string[] }> };
 
+/** Shown where the answers would appear when no model provider is connected on the server. */
+export function NoKeyPanel() {
+  return (
+    <div className="m-auto w-full max-w-md border border-[#262C35] bg-[#0E1115] p-6" data-testid="playground-add-key">
+      <h2 className="font-pixel text-2xl leading-none tracking-[-0.05em] text-[#E6E9EE]">Connect a model to run this</h2>
+      <p className="mt-3 text-[13px] leading-6 text-[#8B93A1]">Runs are off until a model key is connected, so you only ever see real answers. You can still write the prompt and fill in values.</p>
+      <p className="mt-4 font-mono text-[10px] uppercase tracking-[0.16em] text-[#6B7380]">Server keys: OPENAI_API_KEY or ANTHROPIC_API_KEY</p>
+    </div>
+  );
+}
+
 /** `demo` runs the same screen on sample prompts and canned answers: nothing is saved, sent or billed. */
-export function PlaygroundWorkspace({ projectId, initialPrompt, initialVersion, demo = false }: { projectId: string; initialPrompt?: string; initialVersion?: number; demo?: boolean }) {
+export function PlaygroundWorkspace({ projectId, initialPrompt, initialVersion, replay = false, demo = false }: { projectId: string; initialPrompt?: string; initialVersion?: number; replay?: boolean; demo?: boolean }) {
   const livePrompts = useQuery(api.prompts.list, demo ? "skip" : { projectId: projectId as Id<"projects"> });
   const prompts: SavedPrompt[] | undefined = demo ? DEMO_PROMPTS : livePrompts;
   const [source, setSource] = useState<string>("");
@@ -73,6 +84,17 @@ export function PlaygroundWorkspace({ projectId, initialPrompt, initialVersion, 
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (prompt && version) { setSource(`${prompt.name} v${version.version}`); setText(version.content); if (version.model) setModels([version.model]); }
   }, [prompts, initialPrompt, initialVersion]);
+
+  // ?replay=1 opens the model call the trace view handed over, with its messages and model.
+  const replayed = useRef(false);
+  useEffect(() => {
+    if (replayed.current || !replay || demo) return;
+    replayed.current = true;
+    const handed = takeReplay();
+    if (!handed) return;
+    // Applied after the effect returns: the page renders first, then the handed-over step fills it.
+    queueMicrotask(() => { setSource(handed.step ? `Replay: ${handed.step}` : "Replayed step"); setText(handed.text); if (handed.model) setModels([handed.model]); });
+  }, [replay, demo]);
 
   function pick(value: string) {
     const [promptId, versionId] = value.split("|");
@@ -147,9 +169,6 @@ export function PlaygroundWorkspace({ projectId, initialPrompt, initialVersion, 
         <button type="button" onClick={run} disabled={Boolean(blocker) || running} className="h-8 rounded bg-[#F4D44D] px-5 text-xs font-medium text-[#090909] hover:bg-[#f7de70] disabled:cursor-not-allowed disabled:opacity-40">{running ? "Running…" : models.length > 1 ? `Run on ${models.length} models` : "Run"}</button>
       </header>
       {demo ? <div role="status" className="border-b border-[#3A3420] bg-[#1A170C] px-4 py-2 text-xs text-[#F4D44D]">Demo: edit the prompt, fill in values and run it. Answers here are samples, nothing is sent to a model. <Link href="/sign-up" className="underline">Start free to run it on real models →</Link></div> : null}
-      {notConnected && !demo ? (
-        <div role="status" className="border-b border-[#3A3420] bg-[#1A170C] px-4 py-2 text-xs text-[#F4D44D]">Add a model key to run prompts. Until one is connected, runs are switched off and no answers are made up. You can still write the prompt and fill in values to see the final text.</div>
-      ) : null}
       <section aria-label="Models" className="flex flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-4 py-2">
         <span className="mr-1 text-[11px] text-[#6B7380]">Models (up to {MAX_PLAYGROUND_MODELS})</span>
         {[...PLAYGROUND_MODELS, ...models.filter((model) => !(PLAYGROUND_MODELS as readonly string[]).includes(model))].map((model) => {
@@ -191,14 +210,7 @@ export function PlaygroundWorkspace({ projectId, initialPrompt, initialVersion, 
             ))}
           </div>
         ) : notConnected && !demo ? (
-          <div className="m-auto max-w-sm p-8 text-center" data-testid="playground-add-key">
-            <h2 className="text-sm font-semibold">Add a key to run prompts</h2>
-            <p className="mt-2 text-xs leading-5 text-[#8B93A1]">The Playground only shows real answers from a real model. Add a key for one provider on the server and this page switches on.</p>
-            <ul className="mt-4 grid gap-1.5 text-left font-mono text-[11px] text-[#C9CED6]">
-              {KEY_NAMES.map(([name, label]) => <li key={name} className="flex items-center justify-between gap-3 rounded border border-[#1F242C] bg-[#0E1115] px-3 py-1.5"><span>{name}</span><span className="text-[#6B7380]">{label}</span></li>)}
-            </ul>
-            <p className="mt-3 text-[11px] text-[#6B7380]">One is enough. Your prompt and values stay here while you set it up.</p>
-          </div>
+          <NoKeyPanel />
         ) : (
           <div className="m-auto max-w-sm p-8 text-center">
             <h2 className="text-sm font-semibold">Nothing run yet</h2>

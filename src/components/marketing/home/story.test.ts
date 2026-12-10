@@ -558,6 +558,6 @@ test("the price section draws each plan's allowance: more spans fill more blocks
   for (let i = 1; i < blocks.length; i++) assert.ok(blocks[i] > blocks[i - 1], `${plans[i].name} should fill more blocks than ${plans[i - 1].name}`);
   assert.equal(blocks.at(-1), 12);
   assert.ok(blocks[0] >= 1);
-  assert.deepEqual(plans.map(retentionDays), [7, 30, 90]);
+  assert.deepEqual(plans.map(retentionDays), [30, 90, 90]);
   for (const p of plans) assert.ok(retentionDays(p) <= 90, `${p.name} keeps more days than the strip shows`);
 });

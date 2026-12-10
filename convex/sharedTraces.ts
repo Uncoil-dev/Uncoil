@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
+import { roleCanChange } from "./memberRoles";
 
 function orgField(identity: unknown, camel: "orgId" | "orgRole", snake: "org_id" | "org_role") {
   const value = (identity as Record<string, unknown>)[camel] ?? (identity as Record<string, unknown>)[snake];
@@ -13,11 +14,17 @@ function canAccessProject(project: Doc<"projects">, identity: { subject: string 
   return project.clerkUserId === identity.subject;
 }
 
-// Viewers can read traces but must not publish them outside the team.
+// Viewers and annotators can read traces but must not publish them outside the team.
 function canShare(project: Doc<"projects">, identity: { subject: string }) {
-  if (project.clerkUserId === identity.subject) return true;
-  const role = orgField(identity, "orgRole", "org_role");
-  return role !== "viewer" && role !== "org:viewer";
+  return roleCanChange(project, identity);
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_EXPIRY_DAYS = 365;
+const LIST_LIMIT = 100;
+
+function isActive(link: Doc<"sharedTraces">, now: number) {
+  return link.revokedAt === undefined && (link.expiresAt === undefined || link.expiresAt > now);
 }
 
 function newToken() {
@@ -38,19 +45,30 @@ export const getForRun = query({
       .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId))
       .order("desc")
       .take(20);
-    const active = links.find((link) => link.revokedAt === undefined);
-    return active ? { token: active.token, createdAt: active.createdAt } : null;
+    const now = Date.now();
+    const active = links.find((link) => isActive(link, now));
+    return active
+      ? { token: active.token, createdAt: active.createdAt, expiresAt: active.expiresAt ?? null, hideContent: active.hideContent === true }
+      : null;
   },
 });
 
 export const create = mutation({
-  args: { projectId: v.id("projects"), runId: v.string() },
-  handler: async (ctx, { projectId, runId }) => {
+  args: {
+    projectId: v.id("projects"),
+    runId: v.string(),
+    expiresInDays: v.optional(v.number()),
+    hideContent: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { projectId, runId, expiresInDays, hideContent }) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
     if (!canShare(project, identity)) throw new Error("Developer access required");
+    if (expiresInDays !== undefined && !(Number.isInteger(expiresInDays) && expiresInDays >= 1 && expiresInDays <= MAX_EXPIRY_DAYS)) {
+      throw new Error(`Expiry must be 1 to ${MAX_EXPIRY_DAYS} days`);
+    }
     const run = await ctx.db
       .query("agentRuns")
       .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId))
@@ -62,11 +80,20 @@ export const create = mutation({
       .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId))
       .order("desc")
       .take(20);
-    const active = existing.find((link) => link.revokedAt === undefined);
+    const now = Date.now();
+    const active = existing.find((link) => isActive(link, now));
     if (active) return { token: active.token };
 
     const token = newToken();
-    await ctx.db.insert("sharedTraces", { projectId, runId, token, createdBy: identity.subject, createdAt: Date.now() });
+    await ctx.db.insert("sharedTraces", {
+      projectId,
+      runId,
+      token,
+      createdBy: identity.subject,
+      createdAt: now,
+      ...(expiresInDays !== undefined ? { expiresAt: now + expiresInDays * DAY_MS } : {}),
+      ...(hideContent ? { hideContent: true } : {}),
+    });
     await ctx.db.insert("auditLogs", {
       projectId,
       actorId: identity.subject,
@@ -98,13 +125,61 @@ export const revoke = mutation({
   },
 });
 
+// Every live link in the project, newest first, for the "who can see what" list.
+export const listForProject = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) return [];
+    const links = await ctx.db.query("sharedTraces").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(LIST_LIMIT);
+    const now = Date.now();
+    return links
+      .filter((link) => isActive(link, now))
+      .map((link) => ({ runId: link.runId, token: link.token, createdAt: link.createdAt, expiresAt: link.expiresAt ?? null, hideContent: link.hideContent === true }));
+  },
+});
+
+// Ends every live link in the project at once. Returns how many were turned off.
+export const revokeAll = mutation({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthorized");
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
+    if (!canShare(project, identity)) throw new Error("Developer access required");
+    const links = await ctx.db.query("sharedTraces").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(LIST_LIMIT);
+    const now = Date.now();
+    let count = 0;
+    for (const link of links) {
+      if (!isActive(link, now)) continue;
+      await ctx.db.patch(link._id, { revokedAt: now });
+      count++;
+    }
+    if (count > 0) {
+      await ctx.db.insert("auditLogs", {
+        projectId,
+        actorId: identity.subject,
+        actorEmail: identity.email,
+        action: "deleted",
+        resource: "shared_trace",
+        summary: `Turned off ${count} public share link${count === 1 ? "" : "s"}`,
+        createdAt: now,
+      });
+    }
+    return { count };
+  },
+});
+
 // Public: no sign-in. Knowing the token is the permission, and revoking it ends access immediately.
 export const resolve = query({
   args: { token: v.string() },
   handler: async (ctx, { token }) => {
     if (token.length < 20 || token.length > 80) return null;
     const link = await ctx.db.query("sharedTraces").withIndex("by_token", (q) => q.eq("token", token)).unique();
-    if (!link || link.revokedAt !== undefined) return null;
+    if (!link || !isActive(link, Date.now())) return null;
     const run = await ctx.db
       .query("agentRuns")
       .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", link.projectId).eq("runId", link.runId))
@@ -120,6 +195,8 @@ export const resolve = query({
       finishedAt: run.finishedAt,
       primaryModel: run.primaryModel,
       sharedAt: link.createdAt,
+      expiresAt: link.expiresAt ?? null,
+      hideContent: link.hideContent === true,
     };
   },
 });

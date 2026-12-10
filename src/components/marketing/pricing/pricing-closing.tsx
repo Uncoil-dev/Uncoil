@@ -39,7 +39,7 @@ function Cta({ on, founding }: { on: "ink" | "cream"; founding: boolean }) {
   return (
     <div>
       <p className={`${HERO} !text-[clamp(3rem,7vw,6.5rem)]`}>Start free.</p>
-      <p className={`mt-4 max-w-md ${on === "ink" ? "text-[#eceae3]/70" : "text-[#090909]/70"} ${BODY}`}>10,000 spans a month, no card. Move up when your agent gets busy.</p>
+      <p className={`mt-4 max-w-md ${on === "ink" ? "text-[#eceae3]/70" : "text-[#090909]/70"} ${BODY}`}>50,000 spans a month, no card. Move up when your agent gets busy.</p>
       <div className="mt-8 flex flex-wrap gap-4">
         <Link href={appHref("/sign-up")} className={primary(on)}>
           Start free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />

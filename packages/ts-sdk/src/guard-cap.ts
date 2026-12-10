@@ -8,6 +8,15 @@ export interface SetCapOptions {
   env?: NodeJS.ProcessEnv;
 }
 
+/** Finds the API key and the host for its region. Returns an error message when there is no key. */
+export function guardTarget(options: SetCapOptions): { apiKey: string; host: string } | string {
+  const env = options.env ?? process.env;
+  const apiKey = (options.apiKey || env.UNCOIL_API_KEY || "").trim();
+  if (!apiKey) return "No API key was found. Set UNCOIL_API_KEY or pass --key.";
+  const region: UncoilRegion = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : (env.UNCOIL_REGION?.toLowerCase() === "us" ? "us" : "eu"));
+  return { apiKey, host: (options.host || env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "") };
+}
+
 /** Parses the cap argument: a dollar amount above 0, or "off" to remove the cap. Returns an error string when it is neither. */
 export function parseCap(value: string | undefined): number | null | string {
   if (value === "off") return null;
@@ -22,11 +31,9 @@ export function parseCap(value: string | undefined): number | null | string {
 export async function runSetCap(value: string | undefined, options: SetCapOptions = {}): Promise<{ ok: boolean; message: string }> {
   const cap = parseCap(value);
   if (typeof cap === "string") return { ok: false, message: cap };
-  const env = options.env ?? process.env;
-  const apiKey = (options.apiKey || env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) return { ok: false, message: "No API key was found. Set UNCOIL_API_KEY or pass --key." };
-  const region: UncoilRegion = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : (env.UNCOIL_REGION?.toLowerCase() === "us" ? "us" : "eu"));
-  const host = (options.host || env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "");
+  const target = guardTarget(options);
+  if (typeof target === "string") return { ok: false, message: target };
+  const { apiKey, host } = target;
   try {
     const response = await (options.fetch ?? fetch)(`${host}/api/guard/cap`, {
       method: "PUT",

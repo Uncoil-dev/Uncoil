@@ -82,6 +82,12 @@ describe("GET /api/sdk/topics", () => {
     expect(topics[0].sampleRunIds.length).toBeGreaterThan(0);
   });
 
+  it("refuses a send-only key without reading traces", async () => {
+    state.current.project = { _id: "p1", apiKeyScope: "ingest" };
+    expect((await call("uncoil_sk_live_x")).status).toBe(403);
+    expect(state.current.calls).toHaveLength(0);
+  });
+
   it("answers 429 when rate limited and 503 when the trace store fails", async () => {
     state.current.limited = "sdk-topics-ip";
     expect((await call("uncoil_sk_live_x")).status).toBe(429);

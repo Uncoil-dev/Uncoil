@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ApiKeysView, NewKeyNotice } from "./api-keys-manager";
+import { ApiKeysView, NewKeyNotice, expiryText } from "./api-keys-manager";
 import { COPY_FAILED_LABEL } from "./scores/copy-feedback";
 
 const render = (copyStatus: string | null) =>
@@ -39,5 +39,28 @@ describe("ApiKeysView", () => {
     const html = view({ newKey: "uncoil_sk_live_fresh" });
     expect(html).toContain("Copy your new key now");
     expect(html).not.toContain("************abcd");
+  });
+
+  it("shows what the key can do and when it expires", () => {
+    const html = view({ scope: "ingest", expiresAt: Date.UTC(2027, 2, 9) });
+    expect(html).toContain("Send data only");
+    expect(html).toContain("9 Mar 2027");
+  });
+
+  it("opens the new key choices only when asked", () => {
+    expect(view()).not.toContain("What can it do");
+    const html = view({ choosing: true });
+    expect(html).toContain("What can it do");
+    expect(html).toContain("Read only");
+    expect(html).toContain("1 year");
+  });
+});
+
+describe("expiryText", () => {
+  it("reads never, a future date, or expired", () => {
+    const now = Date.UTC(2026, 11, 9);
+    expect(expiryText(null, now)).toBe("Never");
+    expect(expiryText(Date.UTC(2027, 0, 8), now)).toBe("8 Jan 2027");
+    expect(expiryText(Date.UTC(2026, 11, 1), now)).toBe("Expired 1 Dec 2026");
   });
 });

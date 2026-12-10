@@ -1,0 +1,28 @@
+import { describe, expect, it } from "vitest";
+import { pathLabel, pathsRequest, percent } from "./paths-panel";
+
+describe("paths panel", () => {
+  it("asks for the same paths on live polls within a minute, whatever page or path is picked", () => {
+    const at = (to: number, extra: Record<string, string> = {}) => pathsRequest(new URLSearchParams({ from: String(to - 86_400_000), to: String(to), status: "error", ...extra }));
+    const minute = Date.UTC(2026, 11, 9, 13, 0, 0);
+    expect(at(minute + 4_000)).toBe(at(minute + 55_000, { page: "3", sort: "cost", path: "abc123" }));
+    expect(at(minute + 61_000)).not.toBe(at(minute + 4_000));
+    const params = new URLSearchParams(at(minute + 4_000));
+    expect(Number(params.get("to")) - Number(params.get("from"))).toBe(86_400_000);
+    expect(params.get("status")).toBe("error");
+  });
+
+  it("names a path by its step names and marks one cut short", () => {
+    expect(pathLabel({ steps: ["retrieval:search_kb", "llm:gpt-4.1", "tool:send_email"], truncated: false })).toBe("search_kb → gpt-4.1 → send_email");
+    expect(pathLabel({ steps: ["tool:a"], truncated: true })).toBe("a → …");
+  });
+});
+
+describe("percent", () => {
+  it("never rounds a near miss up to 100% or a small share down to 0%", () => {
+    expect(percent(1393 / 1394)).toBe("99.9%");
+    expect(percent(1)).toBe("100%");
+    expect(percent(0.004)).toBe("0.4%");
+    expect(percent(0.104)).toBe("10%");
+  });
+});

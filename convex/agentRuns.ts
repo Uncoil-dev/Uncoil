@@ -6,6 +6,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
 import { requireServer } from "./serverAuth";
+import { keyAllows } from "./apiKeyAccess";
 import { MAX_RUNS_SCANNED } from "./budgets";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
@@ -579,7 +580,7 @@ export const endUserCostsByApiKey = query({
   args: { apiKeyHash: v.string(), from: v.string(), to: v.string() },
   handler: async (ctx, { apiKeyHash, from, to }) => {
     const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
-    if (!project || project.apiKeyStatus !== "active") return null;
+    if (!project || !keyAllows(project, "read", Date.now())) return null;
     const days = effectiveRetentionDays(projectPlanTier(project, Date.now()), project.retentionDays);
     const fromMs = Date.parse(from);
     const keptFromMs = days === null ? fromMs : Math.max(fromMs, Date.now() - days * 24 * 60 * 60_000);

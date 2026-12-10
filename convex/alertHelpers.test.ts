@@ -252,6 +252,13 @@ test("runAlertTeamsPayload upper-cases the label and links to the trace", () => 
   assert.equal(card.potentialAction[0].targets[0].uri, "https://example.com/r/1");
 });
 
+test("failed_steps counts error steps even in runs that recovered, and blames the worst runs", () => {
+  const runs = [run({ errorCount: 2 }), run({ errorCount: 1, startedAt: minutesAgo(20) }), run({ startedAt: minutesAgo(5) }), run({ errorCount: 9, startedAt: minutesAgo(90) })];
+  assert.equal(metricAt(runs, "failed_steps", 60, AT), 3);
+  assert.equal(topRunsAt(runs, "failed_steps", 60, AT).length, 2);
+  assert.match(describeBreach({ name: "Steps", metric: "failed_steps", threshold: 0, windowMinutes: 60 }, 1), /1 failed step in the last hour/);
+});
+
 test("the run floor ignores quiet windows and counts only runs in scope", () => {
   const runs = [run({ startedAt: minutesAgo(5) }), run({ startedAt: minutesAgo(10), environment: "staging" }), run({ startedAt: minutesAgo(90) })];
   assert.equal(runCountAt(runs, 60, AT), 2);

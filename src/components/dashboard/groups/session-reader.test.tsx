@@ -20,4 +20,19 @@ describe("Transcript", () => {
     expect(html).toContain("Asked for a person");
     expect(html.match(/Said it was wrong/g)).toHaveLength(1);
   });
+
+  it("shows each turn as a user bubble then an agent bubble with its cost and a running total", () => {
+    const html = renderToStaticMarkup(<Transcript tracingBase="/t" runs={[run("a", "question 1"), run("b", "question 2")]} unhappy={findUnhappySignals(["question 1", "question 2"])} />);
+    expect(html.indexOf("question 1")).toBeLessThan(html.indexOf("ok"));
+    expect(html.match(/data-bubble="user"/g)).toHaveLength(2);
+    expect(html).toContain("$0.0100<");
+    expect(html).toContain("$0.0200 so far");
+  });
+
+  it("marks a failed run without an answer inside the agent bubble", () => {
+    const failed = { ...run("a", "hi"), errorCount: 1, outputPreview: "" };
+    const html = renderToStaticMarkup(<Transcript tracingBase="/t" runs={[failed]} unhappy={findUnhappySignals(["hi"])} />);
+    expect(html).toContain("This run failed before it gave an answer.");
+    expect(html).toContain("1 error");
+  });
 });

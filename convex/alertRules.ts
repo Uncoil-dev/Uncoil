@@ -14,6 +14,7 @@ import { projectPlanTier } from "../src/lib/past-due-grace";
 
 const metricValidator = v.union(
   v.literal("failed_runs"),
+  v.literal("failed_steps"),
   v.literal("cost_usd"),
   v.literal("slow_p95_seconds"),
   v.literal("minutes_without_runs"),

@@ -7,7 +7,7 @@ export default function DocsLayout({ children }: { children: React.ReactNode }) 
   return (
     <>
       {children}
-      <div aria-hidden className="h-20 bg-[#eceae3]" />
+      <div aria-hidden className="h-20 bg-[#090909]" />
       <DocsDock links={links} />
     </>
   );

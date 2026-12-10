@@ -24,6 +24,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { getOnboardingHref } from "@/lib/onboarding-navigation";
 import { getUncoilRegion } from "@/lib/regions";
 import { topbarControlsFor } from "@/lib/dashboard-topbar-controls";
+import { WhatsNewPanel } from "@/components/dashboard/whats-new-panel";
 import { AlertBellItem } from "@/components/dashboard/alerts/alert-bell-item";
 
 import { authClient } from "@/lib/auth-client";
@@ -294,6 +295,8 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
             </DropdownMenuContent>
           </DropdownMenu>
         )}
+
+        <WhatsNewPanel />
 
         <a
           href="https://www.uncoil.dev/docs"

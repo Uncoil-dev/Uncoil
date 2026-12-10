@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { sampleBrokenJson, sampleLeakyLog, sampleLog, samplePrompt, sampleSchema, sampleTools, sampleTrace } from "./samples.ts";
+import { compareRules } from "../../../lib/tools/prompt-diff.ts";
+import { sampleBrokenJson, sampleLeakyLog, sampleLog, samplePrompt, samplePromptV1, samplePromptV2, sampleSchema, sampleTools, sampleTrace } from "./samples.ts";
 
 type Span = {
   name?: unknown;
@@ -21,7 +22,7 @@ type ToolDef = {
   };
 };
 
-const all = { sampleTrace, sampleLog, sampleBrokenJson, sampleTools, samplePrompt, sampleSchema, sampleLeakyLog };
+const all = { sampleTrace, sampleLog, sampleBrokenJson, sampleTools, samplePrompt, sampleSchema, sampleLeakyLog, samplePromptV1, samplePromptV2 };
 
 test("every sample is a non-empty string", () => {
   for (const [name, value] of Object.entries(all)) {
@@ -93,4 +94,9 @@ test("samplePrompt contains the content the prompt checker demonstrates", () => 
   const lines = samplePrompt.split("\n").filter((l) => l.trim());
   assert.ok(new Set(lines).size < lines.length, "expected a duplicated line");
   assert.ok(samplePrompt.includes("\n\n\n"), "expected repeated blank lines");
+});
+
+test("the prompt diff sample shows a dropped, a reworded and a new rule", () => {
+  const kinds = compareRules(samplePromptV1, samplePromptV2).map((c) => c.kind);
+  for (const kind of ["removed", "reworded", "added"]) assert.ok(kinds.includes(kind as never), `sample has no ${kind} rule`);
 });

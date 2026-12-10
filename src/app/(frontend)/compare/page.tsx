@@ -1,10 +1,12 @@
 import { appHref } from "@/lib/app-links";
 import { pageMetadata, breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
 import { comparisons } from "@/lib/seo-pages";
-import { PageHeader } from "@/components/marketing/page-header";
-import { TracksScene } from "@/components/marketing/directory/scenes";
-import { Alongside, Checks, Cost, Tools } from "@/components/marketing/compare/compare-sections";
-import { HeaderAction } from "@/components/marketing/company/blocks";
+import Link from "next/link";
+import { Alongside, Checks, CompareTop, Cost, INK, PAPER, Tools, TraceRun } from "@/components/marketing/compare/compare-sections";
+import { Closing } from "@/components/marketing/home/closing";
+import { GRID, GRID_RICH, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
+import { SeamBand } from "@/components/marketing/home/seam-band";
+import { primary } from "@/components/marketing/home/ui";
 
 export const metadata = pageMetadata({
   title: "Uncoil alternatives and comparisons",
@@ -23,19 +25,36 @@ export default function ComparePage() {
     },
   ];
   return (
-    <div className="overflow-x-clip bg-[#090909]">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} />
-      <PageHeader eyebrow="Compare / alternatives" title="Uncoil vs the rest." lede="Plain comparisons with the other tools teams look at, including the cases where they are the better pick." scene={<TracksScene />}>
-        <HeaderAction href={appHref("/demo/project")}>See Uncoil live</HeaderAction>
-        <HeaderAction href="/pricing" kind="secondary">Pricing</HeaderAction>
-        <HeaderAction href="/tools/ai-observability-cost-calculator" kind="secondary">Compare your bill</HeaderAction>
-        <HeaderAction href="/switch" kind="secondary">Switch to Uncoil</HeaderAction>
-        <HeaderAction href="/best-llm-observability-tools" kind="secondary">Best tools list</HeaderAction>
-      </PageHeader>
-      <Tools />
-      <Checks />
-      <Cost />
-      <Alongside />
-    </div>
+    <>
+      <div className="overflow-x-clip bg-[#eceae3]">
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} />
+        <CompareTop
+          title="Uncoil vs the rest"
+          lede="Plain comparisons with the other tools teams look at, including the cases where they are the better pick."
+          actions={
+            <>
+              <a href={appHref("/demo/project")} className={primary("cream")}>See Uncoil live</a>
+              <Link href="/best-llm-observability-tools" className="inline-flex min-h-11 items-center px-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909]/75 underline decoration-[#090909]/30 underline-offset-4 hover:text-[#090909]">Best tools list</Link>
+            </>
+          }
+        >
+          <Tools />
+        </CompareTop>
+        <SeamBand from={PAPER} to={INK} kind="dissolve" seed={3} />
+        <TraceRun />
+        <SeamBand from={INK} to={GRID} kind="stairs" seed={2} />
+        <PaperGround marks="versus">
+          <Checks />
+        </PaperGround>
+        <SeamBand from={GRID} to={INK} kind="scan" seed={4} />
+        <Cost />
+        <SeamBand from={INK} to={GRID} kind="stairs" seed={6} />
+        <PaperGround marks="moves" rich>
+          <Alongside />
+        </PaperGround>
+        <SeamBand from={GRID_RICH} to={INK_GRID} kind="dissolve" seed={5} />
+        <Closing />
+      </div>
+    </>
   );
 }

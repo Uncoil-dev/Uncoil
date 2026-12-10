@@ -55,3 +55,14 @@ test("enterprise gets the largest cap, and strangers can neither keep nor read t
   expect(await stranger.query(api.keptRuns.keptRunUsage, { projectId })).toBeNull();
   await expect(owner.mutation(api.keptRuns.keepRun, { projectId, runId: "missing", keep: true })).rejects.toThrow("Run not found");
 });
+
+test("annotators and viewers cannot keep runs; developers can", async () => {
+  const { t, projectId, addRun } = await setup();
+  await addRun("r1");
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    await expect(t.withIdentity({ subject: orgRole, orgId: "org", orgRole }).mutation(api.keptRuns.keepRun, { projectId, runId: "r1", keep: true })).rejects.toThrow("Developer access required");
+  }
+  expect(await t.run((ctx) => ctx.db.query("keptRuns").collect())).toHaveLength(0);
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.keptRuns.keepRun, { projectId, runId: "r1", keep: true });
+  expect(await t.run((ctx) => ctx.db.query("keptRuns").collect())).toHaveLength(1);
+});

@@ -1,0 +1,81 @@
+name: Price refresh
+
+# Weekly: compares the model prices in src/lib/tools/models.ts with a public
+# MIT-licensed price list and opens a draft pull request when any changed.
+# Uses only the built-in token. Pull requests it opens are reviewed by the owner.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: price-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: automation/price-refresh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Skip when a refresh pull request is already open
+        id: open
+        run: echo "count=$(gh pr list --head "$BRANCH" --state open --json number --jq length)" >> "$GITHUB_OUTPUT"
+      - name: Fetch prices and rewrite the list
+        if: steps.open.outputs.count == '0'
+        env:
+          PRICE_REFRESH_SUMMARY: ${{ runner.temp }}/summary.md
+        run: node scripts/ci/price-refresh.mjs
+      - name: Open a draft pull request
+        if: steps.open.outputs.count == '0'
+        env:
+          SUMMARY: ${{ runner.temp }}/summary.md
+        run: |
+          if git diff --quiet -- src/lib/tools/models.ts; then echo "No changes."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add src/lib/tools/models.ts
+          git commit -m "chore(tools): refresh model list prices"
+          git push --force origin "$BRANCH"
+          {
+            echo "## What changed"
+            echo
+            echo "Updates list prices for models already in the shared model list, from the public MIT-licensed LiteLLM price list (Copyright (c) 2023 Berri AI)."
+            echo
+            cat "$SUMMARY"
+            echo
+            echo "## Linked issue"
+            echo
+            echo "None."
+            echo
+            echo "## Type of change"
+            echo
+            echo "- [x] Tooling or CI"
+            echo
+            echo "## Changelog"
+            echo
+            echo "- [ ] Features"
+            echo
+            echo "Line: None"
+            echo
+            echo "## Checklist"
+            echo
+            echo "- [ ] I reviewed my own diff"
+            echo "- [ ] Tests added or updated for code changes"
+            echo "- [ ] Docs updated where behavior changed"
+          } > "$RUNNER_TEMP/body.md"
+          gh pr create --draft --base main --head "$BRANCH" --title "chore(tools): refresh model list prices" --body-file "$RUNNER_TEMP/body.md"

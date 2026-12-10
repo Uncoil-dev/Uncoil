@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, Check, Copy } from "lucide-react";
 import { appHref } from "@/lib/app-links";
 import type { ProductFeatureSlug } from "@/lib/product-features";
+import { MotionConfig } from "framer-motion";
 import { TrailScene } from "@/components/marketing/chrome/trail-scene";
 import { ManualCopy, useCopy } from "@/components/marketing/home/copy-prompt";
 import { spritePaths } from "@/components/marketing/home/kit";
@@ -12,13 +13,15 @@ import { BY_HAND } from "@/components/marketing/home/prompt";
 import { BODY, H2, HERO, LABEL, primary, secondary } from "@/components/marketing/home/ui";
 import { useCalm } from "@/components/marketing/home/use-calm";
 import { snippets } from "@/components/marketing/pages/code-section";
-import { DitherSeam } from "@/components/marketing/pricing/dither-seam";
-import { PathStrip } from "@/components/marketing/pricing/path-strip";
-import { LiveDemo } from "@/components/marketing/pricing/pricing-proof";
-import { AskTheRobot } from "@/components/marketing/pricing/pricing-questions";
-import { FEATURES, type FeatureCopy } from "./feature-data";
+import { Faq } from "@/components/marketing/home/faq";
+import { PAPER } from "@/components/marketing/home/hero";
+import { GRID, GRID_RICH, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
+import { SeamBand } from "@/components/marketing/home/seam-band";
+import { Setup } from "@/components/marketing/home/setup";
+import { FEATURES } from "./feature-data";
+import { FeatureClosing, FeatureHero, ReadIt, RunBento } from "./feature-sections";
+import { SHOTS } from "./feature-shots";
 import { ICONS, type IconName } from "./feature-icons";
-import { FeatureScene } from "./feature-scene";
 
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 const ring = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2";
@@ -40,90 +43,6 @@ export function Icon({ name, size = 60 }: { name: IconName; size?: number }) {
       <path d={cream} fill="currentColor" />
       <path d={yellow} fill="#f4d44d" />
     </svg>
-  );
-}
-
-/** The top: what the feature is, one way in, and one run drawn the way this feature sees it. */
-function Top({ c }: { c: FeatureCopy }) {
-  return (
-    <header className="[overflow:clip] bg-[#090909] text-[#eceae3]">
-      <div className={`${WRAP} pt-10 md:pt-14`}>
-        <p className={`text-[#eceae3]/60 ${LABEL}`}>Product · {c.name}</p>
-        <div className="mt-4 grid items-end gap-8 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)] lg:gap-16">
-          <h1 className={`${HERO} !text-[clamp(2.8rem,6vw,5.75rem)]`}>{c.headline}</h1>
-          <div>
-            <p className={`text-[#eceae3]/75 ${BODY}`}>{c.lead}</p>
-            <div className="mt-7 flex flex-wrap gap-4">
-              <Link href={appHref("/sign-up")} className={primary("ink")}>Start free <Arrow /></Link>
-              <a href="#see-it" className={secondary("ink")}>See it live</a>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div className={`${WRAP} mt-10 md:mt-14`}>
-        <figure className="border-2 border-[#eceae3]">
-          <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-1 border-b-2 border-[#eceae3] px-5 py-3">
-            <p className={LABEL}>One run of a support agent</p>
-            <p className="text-[14px] text-[#eceae3]/70">{c.run.key}</p>
-          </div>
-          <FeatureScene kind={c.scene} className="h-[200px] overflow-hidden md:h-[276px]" />
-          <ol className="grid grid-cols-7 border-t-2 border-[#eceae3]" aria-label="The steps of the run">
-            {c.run.steps.map((step, i) => (
-              <li key={i} className={`px-1 py-3 text-center ${LABEL} max-md:text-[8px] max-md:tracking-normal ${i === c.run.hot?.[0] ? "bg-[#f4d44d] text-[#090909]" : "text-[#eceae3]/70"}`}>
-                {step}
-              </li>
-            ))}
-          </ol>
-          {c.run.hot && (
-            <figcaption className="flex items-center gap-3 border-t-2 border-[#eceae3] px-5 py-3 text-[15px]">
-              <span className="size-2.5 shrink-0 bg-[#f4d44d]" aria-hidden="true" />
-              {c.run.hot[1]}
-            </figcaption>
-          )}
-        </figure>
-      </div>
-    </header>
-  );
-}
-
-/** One bad run in three steps: the robot walks the stops and the screen plays the step it is on. */
-function Story({ c }: { c: FeatureCopy }) {
-  const [at, setAt] = useState(0);
-  const [pinned, setPinned] = useState(false);
-  const n = c.steps.length;
-  return (
-    <section className="bg-[#eceae3] pb-16 pt-8 text-[#090909] md:pb-24 md:pt-12" aria-labelledby="story">
-      <div className={WRAP}>
-        <Eyebrow on="cream">One bad run</Eyebrow>
-        <h2 id="story" className={`mt-6 max-w-4xl ${H2}`}>{c.story}</h2>
-        <PathStrip morning stops={[1 / 6, 1 / 2, 5 / 6]} wait={3.4} onStop={(i) => !pinned && i >= 0 && setAt(i)} className="mt-8 h-[84px] max-lg:hidden" />
-        <ol className="grid border-l-2 border-t-2 border-[#090909] max-lg:mt-8 lg:grid-cols-3">
-          {c.steps.map(([title, body], i) => (
-            <li key={title} className="border-b-2 border-r-2 border-[#090909]">
-              <button
-                type="button"
-                aria-pressed={i === at}
-                onClick={() => {
-                  setPinned(true);
-                  setAt(i);
-                }}
-                className={`block h-full w-full p-5 text-left transition-colors duration-300 md:p-6 ${i === at ? "bg-[#090909] text-[#eceae3]" : "hover:bg-[#090909]/10"} ${ring} focus-visible:outline-[#090909]`}
-              >
-                <span className="block font-pixel text-[1.75rem] leading-none tracking-[-0.05em]">{title}</span>
-                <span className={`mt-3 block text-[15px] leading-6 ${i === at ? "text-[#eceae3]/75" : "text-[#090909]/70"}`}>{body}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
-        <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,0.65fr)] lg:gap-16">
-          <div className="min-h-[420px] border-2 border-[#090909] bg-[#eceae3] p-5 shadow-[10px_10px_0_0_#090909] md:p-8">{c.stage({ p: (at + 0.999) / n, active: at, count: n })}</div>
-          <div className="lg:pt-6">
-            <p className={`text-[#090909]/60 ${LABEL}`}>Who it is for</p>
-            <p className="mt-5 font-pixel text-[1.75rem] leading-[1.1] tracking-[-0.04em] text-balance">{c.who}</p>
-          </div>
-        </div>
-      </div>
-    </section>
   );
 }
 
@@ -247,25 +166,35 @@ export function Closing({ line = "Start free.", label, next }: { line?: string; 
 
 export type FeaturePageProps = { slug: ProductFeatureSlug; faq: readonly { q: string; a: string }[]; related: readonly ProductFeatureSlug[] };
 
+const INK = { backgroundColor: "#090909" };
+
 /**
- * A /product/<feature> page, top to bottom: what it is, the real screen, one bad run, what is
- * inside, the code, questions and a way in. Each section answers one question a buyer has.
+ * A /product/<feature> page, built from the homepage's parts, top to bottom: the feature in one
+ * line over the live demo, what it adds to a run, how to read it on a real screen, setup, questions
+ * and a way in. Each section answers one question a buyer has, and neighbours differ in shape.
  */
 export function FeaturePage({ slug, faq, related }: FeaturePageProps) {
   const c = FEATURES[slug];
+  const snippet = snippets[slug];
   return (
-    <div className="overflow-x-clip bg-[#090909]">
-      <Top c={c} />
-      <div id="see-it" className="scroll-mt-20">
-        <LiveDemo tabs={c.demo} eyebrow="See it live" heading="Click around the real thing." note={c.demoNote} />
+    <MotionConfig reducedMotion="user">
+      <div className="overflow-x-clip bg-[#eceae3]">
+        <FeatureHero c={c} />
+        <SeamBand from={PAPER} to={INK} kind="dissolve" seed={3} />
+        <RunBento c={c} />
+        <SeamBand from={INK} to={GRID} kind="stairs" seed={4} />
+        <PaperGround marks="trace">
+          <ReadIt c={c} shot={SHOTS[slug]} />
+        </PaperGround>
+        <PaperGround marks="setup">
+          <Setup n="03" title={snippet ? snippet.title : "Two lines. Then it's on."} lede={snippet ? snippet.lede : "Paste the prompt into your coding agent, or add the SDK by hand. Every model call and tool call your agent makes is recorded from there."} code={snippet ? { ts: snippet.ts, py: snippet.py } : undefined} />
+        </PaperGround>
+        <PaperGround marks="answers" rich>
+          <Faq n="04" title="Questions about it." items={faq.map((f) => [f.q, f.a] as const)} />
+        </PaperGround>
+        <SeamBand from={GRID_RICH} to={INK_GRID} kind="scan" seed={6} />
+        <FeatureClosing c={c} related={related.map((s) => ({ href: `/product/${s}`, title: FEATURES[s].name, sub: FEATURES[s].headline }))} />
       </div>
-      <DitherSeam from="ink" to="cream" />
-      <Story c={c} />
-      <Inside heading={c.inside} items={c.items} />
-      <TurnOn slug={slug} />
-      <DitherSeam from="ink" to="cream" shape="slope" />
-      <AskTheRobot items={faq.map((f) => [f.q, f.a] as const)} heading="Ask the robot." />
-      <Closing label="More of the product" next={related.map((s) => ({ href: `/product/${s}`, title: FEATURES[s].name, sub: FEATURES[s].headline }))} />
-    </div>
+    </MotionConfig>
   );
 }

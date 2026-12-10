@@ -31,7 +31,7 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type 
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
-import { compactNumber, costOutlier, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel } from "./format";
+import { compactNumber, costOutlier, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel, traceTotals } from "./format";
 import { recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
@@ -277,6 +277,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   }, [listParams, live, projectId, query.from, query.range, query.to, requestKey, settledKey]);
 
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
+  const totals = useMemo(() => traceTotals(rows), [rows]);
   const feedback = useFeedback(projectId, useMemo(() => rows.map((row) => row.runId), [rows]), projectId !== DEMO_PROJECT_ID && columns.includes("feedback"));
   const stats = data?.stats;
   // Ticked runs that a filter or page change removed from the list no longer count.
@@ -567,6 +568,16 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                         </th>
                       );
                     })}
+                  </tr>
+                  <tr className="text-left font-mono text-xs text-[#C9CED6]" data-testid="trace-totals">
+                    {columns.map((id, index) => (
+                      <td key={id} className="border-b border-[#1F242C] bg-[#10141A] px-2.5 py-1.5">
+                        {index === 0 ? <span className="whitespace-nowrap" title={`Totals for the ${totals.count} traces listed on this page, after filters`}>Totals</span>
+                          : id === "status" ? `${totals.errors} error${totals.errors === 1 ? "" : "s"}`
+                          : id === "cost" ? formatCost(totals.costUsd)
+                          : id === "latency" ? `p50 ${formatDuration(totals.p50Ms)}` : null}
+                      </td>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className={loading ? "opacity-60" : ""}>

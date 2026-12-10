@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { plans } from "./pricing-plans.ts";
-import { memberLimit, memberLimitMessage, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE } from "./plan-limits.ts";
+import { FREE_MAX_SPAN_BYTES, memberLimit, memberLimitMessage, seatCounterLabel, planChangeRows, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE } from "./plan-limits.ts";
 
 test("free stops at its limit, Pro and Team at their limit plus 10%", () => {
   assert.equal(enforcedSpanLimit("free"), 50_000);
@@ -137,4 +137,36 @@ test("member limits follow the best plan in the workspace and count open invitat
   assert.equal(memberLimitMessage(3, 2), null);
   assert.equal(memberLimitMessage(3, 3), "Your plan allows 3 members. Upgrade to invite more people.");
   assert.equal(memberLimitMessage(null, 500), null);
+});
+
+test("the rate limits page quotes the numbers each route enforces", async () => {
+  const limits = await import("./rate-limits.ts");
+  const source = (path: string) => readFileSync(new URL(`../app/(frontend)/api/${path}`, import.meta.url), "utf8");
+  const ingest = source("ingest/route.ts");
+  const otel = source("otel/route.ts");
+  for (const route of [ingest, otel]) assert.match(route, new RegExp(`\\?\\? ${limits.PAID_INGEST_PER_MINUTE.toLocaleString("en-US").replace(",", "_")}\\)`));
+  const bodyBytes = (route: string) => (route.match(/MAX_BODY_BYTES = ([\d *]+);/)?.[1] ?? "0").split("*").reduce((product, part) => product * Number(part), 1);
+  assert.equal(bodyBytes(ingest), limits.INGEST_BODY_MB * 1024 * 1024);
+  assert.equal(bodyBytes(otel), limits.OTLP_BODY_MB * 1024 * 1024);
+  assert.match(source("v1/fixes/route.ts"), new RegExp(`WRITES_PER_MINUTE = ${limits.FIX_WRITES_PER_MINUTE};[\\s\\S]*READS_PER_MINUTE = ${limits.FIX_READS_PER_MINUTE};`));
+  assert.match(source("v1/fixes/check/route.ts"), new RegExp(`CHECKS_PER_MINUTE = ${limits.FIX_CHECKS_PER_MINUTE};`));
+  const ask = source("projects/[projectId]/runs/[runId]/ask/route.ts");
+  assert.match(ask, new RegExp(`"UNCOIL_ASK_AI_PER_MINUTE", ${limits.ASK_AI_PER_MINUTE}\\)`));
+  assert.match(ask, new RegExp(`"UNCOIL_ASK_AI_PER_DAY", ${limits.ASK_AI_PER_DAY}\\)`));
+  assert.match(readFileSync(new URL("./api-key-auth.ts", import.meta.url), "utf8"), new RegExp(`V1_RATE_LIMIT_PER_MINUTE = ${limits.V1_API_PER_MINUTE};`));
+  const meaning = await import("./meaning-search.ts");
+  assert.equal(meaning.meaningSearchesPerDay("free"), limits.MEANING_SEARCHES_PER_DAY.free);
+  assert.equal(meaning.meaningSearchesPerDay("pro"), limits.MEANING_SEARCHES_PER_DAY.paid);
+  assert.equal(FREE_MAX_SPAN_BYTES, limits.FREE_TRIM_KB * 1024);
+});
+
+test("seat counter and plan change rows read from the plan table", () => {
+  assert.equal(seatCounterLabel(3, 2), "2 of 3 seats used");
+  assert.equal(seatCounterLabel(null, 5), "5 seats used");
+  assert.deepEqual(planChangeRows("free", "pro"), [
+    { label: "Steps a month", from: "50k", to: "200k" },
+    { label: "History", from: "30 days", to: "90 days" },
+    { label: "People", from: "2", to: "3" },
+  ]);
+  assert.deepEqual(planChangeRows("pro", "team").map((row) => row.label), ["Steps a month", "People"]);
 });

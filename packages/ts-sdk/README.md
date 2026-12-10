@@ -443,6 +443,8 @@ An explicit option wins over the environment variable, so `enabled: true` turns 
 
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status, the error type and a safe error code are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
+Inline images in prompts (OpenAI `image_url`, Anthropic `image` and Gemini `inlineData` parts) are sent as attachments so the trace viewer can show them: up to 4 per step, 150 KB each. Larger ones are left out and only their size is recorded. Set `UNCOIL_CAPTURE_IMAGES=false` (or `captureImages: false`) to send no pictures; the SDK's text redaction cannot clean pixels. With content capture off no images are sent either.
+
 ```ts
 import { UncoilClient } from "@uncoil.dev/sdk";
 
@@ -466,6 +468,8 @@ export async function POST(request: Request) {
 ```
 
 `flush(timeoutMs)` resolves to `true` once every pending span has finished sending, or `false` if some are still in flight when the timeout (10 seconds by default) passes. A single client has the same method: `await uncoil.flush()`. In Node.js the SDK also flushes when the process runs out of work to do, so a plain script needs no call at all; pass `flushOnExit: false` to turn that off. A process that calls `process.exit()` skips that step, so call `flush()` first.
+
+Spans survive crashes and outages. In Node.js 20.16 and later each span is kept in a small file under `~/.uncoil/spool` until Uncoil has it; if the process crashes or the network is down, the next start of your app sends what was left (files older than 7 days are dropped, and each file stops growing at 10 MB). Set `UNCOIL_SPOOL_DIR` or `spool: "/path"` to choose the folder, and `spool: false` or `UNCOIL_SPOOL=off` to turn it off. Where the disk is read-only, such as most serverless hosts, the SDK simply skips it.
 
 Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, set `redact: { pii: false }`.
 
@@ -496,7 +500,7 @@ Opens your browser so you can sign in (or create a free account), pick or create
 
 `npx @uncoil.dev/sdk doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key.
 
-`npx @uncoil.dev/sdk mcp install` adds the Uncoil trace MCP server to this project's coding agent config so it can read your runs. Claude Code is the default (`.mcp.json`); pass `--client cursor` for `.cursor/mcp.json`, `--client vscode` for `.vscode/mcp.json` `--client opencode` for `opencode.json` or `--client codex` for `.codex/config.toml` (Codex reads the key from `UNCOIL_API_KEY`). The entry uses your region's host (`--region`, `--host`, or the region `login` saved to `.env.local`) and refers to the key as `UNCOIL_API_KEY` by name, so the key itself is never written. Editors do not read `.env.local`, so set `UNCOIL_API_KEY` in the environment you start the editor from; the command warns when the key is only in `.env.local`. Existing servers in the file are kept, running it again changes nothing, and a file that is not valid JSON is left untouched. `--dry-run` prints the result without writing.
+`npx @uncoil.dev/sdk mcp install` adds the Uncoil trace MCP server to this project's coding agent config so it can read your runs. Claude Code is the default (`.mcp.json`); pass `--client cursor` for `.cursor/mcp.json`, `--client vscode` for `.vscode/mcp.json` `--client opencode` for `opencode.json` or `--client codex` for `.codex/config.toml` (Codex reads the key from `UNCOIL_API_KEY`). `--client claude-desktop` edits Claude Desktop's own config in your user folder and runs the server through `mcp-remote`; because that app cannot read variables, this is the one client where the key is written into the file, so keep it private and restart the app. The entry uses your region's host (`--region`, `--host`, or the region `login` saved to `.env.local`) and refers to the key as `UNCOIL_API_KEY` by name, so the key itself is never written. Editors do not read `.env.local`, so set `UNCOIL_API_KEY` in the environment you start the editor from; the command warns when the key is only in `.env.local`. Existing servers in the file are kept, running it again changes nothing, and a file that is not valid JSON is left untouched. `--dry-run` prints the result without writing.
 
 ## Project check
 

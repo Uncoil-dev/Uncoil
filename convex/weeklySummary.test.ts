@@ -93,6 +93,27 @@ test("claimWeek succeeds once per week key and never for a disabled summary", as
   expect((await settings())?.lastSentWeek).toBe("2026-11-30");
 });
 
+test("a summary is due only on its chosen day and hour, Monday 08:00 by default", async () => {
+  const { t, owner, projectId, settings } = await setup();
+  await owner.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: ["ada@example.com"] });
+  const due = (day: number, hour: number) => t.query(internal.weeklySummary.dueIds, { day, hour });
+  const id = (await settings())!._id;
+  expect(await due(0, 8)).toEqual([id]);
+  expect(await due(2, 17)).toEqual([]);
+
+  await owner.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: ["ada@example.com"], sendDay: 2, sendHour: 17 });
+  expect(await due(2, 17)).toEqual([id]);
+  expect(await due(0, 8)).toEqual([]);
+  expect(await owner.query(api.weeklySummary.get, { projectId })).toMatchObject({ sendDay: 2, sendHour: 17 });
+});
+
+test("save rejects a day or hour that does not exist", async () => {
+  const { owner, projectId } = await setup();
+  const base = { projectId, enabled: false, emailTo: [] };
+  await expect(owner.mutation(api.weeklySummary.save, { ...base, sendDay: 7 })).rejects.toThrow("Pick a day of the week");
+  await expect(owner.mutation(api.weeklySummary.save, { ...base, sendHour: 24 })).rejects.toThrow("Pick an hour");
+});
+
 afterEach(() => vi.useRealTimers());
 
 test("a monthly budget line counts spend from the whole month, not only the last two weeks", async () => {
@@ -106,4 +127,14 @@ test("a monthly budget line counts spend from the whole month, not only the last
   vi.setSystemTime(Date.UTC(2026, 10, 22, 12));
   const summary = await owner.query(api.weeklySummary.get, { projectId });
   expect(summary?.preview.lines).toContain('Budget "Monthly": $80.00 of $100 this month');
+});
+
+test("annotators and viewers cannot change the weekly summary; developers can", async () => {
+  const { t, projectId, settings } = await setup();
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    await expect(t.withIdentity({ subject: orgRole, orgId: "org", orgRole }).mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: ["a@example.com"] })).rejects.toThrow("Developer access required");
+  }
+  expect(await settings()).toBeNull();
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: ["a@example.com"] });
+  expect((await settings())?.emailTo).toEqual(["a@example.com"]);
 });

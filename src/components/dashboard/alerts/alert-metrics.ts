@@ -1,4 +1,4 @@
-export type Metric = "failed_runs" | "cost_usd" | "slow_p95_seconds" | "minutes_without_runs" | "max_steps_per_run";
+export type Metric = "failed_runs" | "failed_steps" | "cost_usd" | "slow_p95_seconds" | "minutes_without_runs" | "max_steps_per_run" | "failed_runs_change_pct" | "cost_change_pct";
 
 type MetricConfig = {
   title: string;
@@ -19,6 +19,12 @@ export const METRICS: Record<Metric, MetricConfig> = {
   failed_runs: {
     title: "Failures", hint: "failed runs", sentence: "failed runs", unit: "runs", defaultLimit: 5,
     defaultName: (w) => `Failed runs per ${per(w)}`,
+    format: (value) => String(value),
+    condition: (t, w) => `> ${t} / ${per(w)}`,
+  },
+  failed_steps: {
+    title: "Failed steps", hint: "any step errors, even if a retry saved the run", sentence: "failed steps (retried ones too)", unit: "steps", defaultLimit: 0,
+    defaultName: (w) => `Failed steps per ${per(w)}`,
     format: (value) => String(value),
     condition: (t, w) => `> ${t} / ${per(w)}`,
   },
@@ -45,5 +51,17 @@ export const METRICS: Record<Metric, MetricConfig> = {
     defaultName: (w) => `Long runs per ${per(w)}`,
     format: (value) => `${value} steps`,
     condition: (t, w) => `> ${t} steps / ${per(w)}`,
+  },
+  failed_runs_change_pct: {
+    title: "Failures vs before", hint: "failures jump compared to the period before", sentence: "how much failed runs grew over the period before", unit: "percent", defaultLimit: 50,
+    defaultName: (w) => `Failures up vs last ${per(w)}`,
+    format: (value) => `+${value}%`,
+    condition: (t, w) => `> +${t}% vs last ${per(w)}`,
+  },
+  cost_change_pct: {
+    title: "Spend vs before", hint: "spend jumps compared to the period before", sentence: "how much spend grew over the period before", unit: "percent", defaultLimit: 50,
+    defaultName: (w) => `Spend up vs last ${per(w)}`,
+    format: (value) => `+${value}%`,
+    condition: (t, w) => `> +${t}% vs last ${per(w)}`,
   },
 };

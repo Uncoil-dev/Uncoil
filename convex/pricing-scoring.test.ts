@@ -51,6 +51,19 @@ test("suggested prices cover current Claude and GPT-5 dated model ids", () => {
   assert.deepEqual(rate("gpt-5-2025-08-07"), [1.25, 10]);
 });
 
+test("newer models get their own suggested rate, not an older model's that shares the prefix", () => {
+  const rate = (id: string) => {
+    const found = findPrice(id, SUGGESTED_PRICES);
+    return found && [found.inputPerM, found.outputPerM];
+  };
+  assert.deepEqual(rate("gpt-5.6-luna"), [0.2, 1.2]);
+  assert.deepEqual(rate("gpt-5.5-2026-04-23"), [5, 30]);
+  assert.deepEqual(rate("gpt-6.2-sol"), [2, 10]);
+  assert.deepEqual(rate("gpt-6-luna"), [0.1, 0.5]);
+  assert.deepEqual(rate("claude-fable-5-2"), [8, 40]);
+  assert.deepEqual(rate("gemini-4-argon"), [4, 20]);
+});
+
 test("findPrice matches Bedrock ids with region and vendor prefixes", () => {
   const prices = [price("claude-3-5-sonnet", 3, 15), price("llama3-70b", 2.65, 3.5)];
   assert.equal(findPrice("anthropic.claude-3-5-sonnet-20240620-v1:0", prices)?.pattern, "claude-3-5-sonnet");

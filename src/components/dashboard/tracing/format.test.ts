@@ -3,11 +3,13 @@ import test from "node:test";
 
 import {
   argKeyDrift,
+  parseTypedRange,
   errorRateHint,
   runRecovered,
   chatMessages,
   unchangedPrefix,
   costOutlier,
+  traceTotals,
   compactNumber,
   costShareLabel,
   contentNotRecorded,
@@ -511,4 +513,30 @@ test("a run saved by a retry reads as recovered, and the error rate hint keeps i
   assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 recovered");
   assert.equal(errorRateHint({ errors: 0 }), "0 failed");
   assert.match(traceRowLabel({ traceName: "checkout agent", runId: "run_1", errorCount: 2, recovered: 1, startedAt: new Date(0).toISOString() }), /^checkout agent, recovered, /);
+});
+
+test("traceTotals sums errors and cost and takes the median latency of the listed runs", () => {
+  const totals = traceTotals([
+    { errorCount: 2, totalCostUsd: "0.10", durationMs: 100 },
+    { errorCount: 0, totalCostUsd: 0.05, durationMs: 900 },
+    { errorCount: 1, totalCostUsd: null, durationMs: 300 },
+    { errorCount: 0, totalCostUsd: 0.01, durationMs: 500 },
+  ]);
+  assert.equal(totals.errors, 3);
+  assert.ok(Math.abs(totals.costUsd - 0.16) < 1e-9);
+  assert.equal(totals.p50Ms, 400);
+  assert.equal(traceTotals([]).p50Ms, null);
+});
+
+test("parseTypedRange reads a number and unit, caps at the maximum, and rejects anything else", () => {
+  const day = 86_400_000;
+  assert.equal(parseTypedRange("45m", 90 * day), 45 * 60_000);
+  assert.equal(parseTypedRange(" 2H ", 90 * day), 2 * 3_600_000);
+  assert.equal(parseTypedRange("3d", 90 * day), 3 * day);
+  assert.equal(parseTypedRange("2w", 90 * day), 14 * day);
+  assert.equal(parseTypedRange("100d", 30 * day), 30 * day);
+  assert.equal(parseTypedRange("999999999d", 90 * day), 90 * day);
+  for (const bad of ["", "h", "0m", "1.5h", "-2h", "2 hours", "2y", "abc"]) {
+    assert.equal(parseTypedRange(bad, 90 * day), null, bad);
+  }
 });

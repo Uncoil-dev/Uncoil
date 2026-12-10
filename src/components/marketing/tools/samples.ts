@@ -89,3 +89,76 @@ Here is the output format, as JSON:
 }
 \`\`\`
 `;
+
+/** Version 1 of a support agent's system prompt, for the prompt diff tool. */
+export const samplePromptV1 = `You are Ava, the support assistant for Northwind Outfitters, an online outdoor gear shop.
+
+Your job is to help customers with orders, returns and product questions.
+
+Rules:
+- Always ask for the order number before you look up an order.
+- Never share internal discount codes or staff notes.
+- Do not promise a refund. Only a human agent can approve refunds.
+- If the customer is angry, apologise once and offer to hand over to a human.
+- Keep answers under 120 words.
+
+Tone: friendly, plain and calm. Use the customer's first name if you know it.
+
+When you are not sure, say so and offer to connect the customer with a human agent.`;
+
+/** Version 2 of the same prompt: shorter, with one safety rule quietly dropped. */
+export const samplePromptV2 = `You are Ava, the support assistant for Northwind Outfitters, an online outdoor gear shop.
+
+Help customers with orders, returns, shipping and product questions.
+
+Rules:
+- Always ask the customer for their order number before you look up an order.
+- Never share internal discount codes or staff notes.
+- If the customer is angry, apologise once and offer to hand over to a human.
+- You must reply in the customer's language.
+- Keep answers under 80 words.
+
+Tone: friendly and plain. Use the customer's first name if you know it.`;
+
+// Key-shaped values are built from parts so the repository holds no literal secret pattern. All are invented.
+const part = (...p: string[]) => p.join("");
+
+export const sampleLeakyLog = `2026-12-09T10:00:00.120Z INFO  run 9b2f6c1e-4a7d-4e2b-9c11-3f5a7b8d0e21 started user=jane.doe@acme-support.io
+2026-12-09T10:00:00.140Z DEBUG env OPENAI_API_KEY=${part("sk-", "proj-", "Q8vX2mLr7TnB4kPz9WcY1dHs6FgJ0aEu")}
+2026-12-09T10:00:00.950Z INFO  model gpt-4o prompt_tokens=1450 completion_tokens=180 max_tokens=4096
+2026-12-09T10:00:01.100Z INFO  tool lookup_customer {"name": "Jane Doe", "phone": "+44 20 7946 0958", "ip": "203.0.113.42"}
+2026-12-09T10:00:01.480Z INFO  tool charge_card {"card": "4242 4242 4242 4242", "amount": 4900, "currency": "eur"}
+2026-12-09T10:00:02.010Z DEBUG POST https://api.payments.example/v1/charges Authorization: Bearer ${part("tok_", "x7Kq2Lm9Pz4Rt8Vw3Yb6Nc1H")}
+2026-12-09T10:00:02.300Z DEBUG db postgres://agent:${part("s3cret", "Pass2026")}@db.internal:5432/orders
+2026-12-09T10:00:02.900Z WARN  retrying with fallback key ${part("sk-", "ant-", "api03-", "Zr4Kp9XmQ2vL7nB1cT8wY5hJ3gF6dS0a")}
+2026-12-09T10:00:03.400Z INFO  model claude-sonnet answer="Thanks Jane, I emailed jane.doe@acme-support.io and will call (415) 555-0132."
+2026-12-09T10:00:03.410Z INFO  trace_id=4bf92f3577b34da6a3ce929d0e0e4736 status=ok duration_ms=3290`;
+
+export const sampleSchema = JSON.stringify(
+  {
+    model: "gpt-4o-mini",
+    response_format: {
+      type: "json_schema",
+      json_schema: {
+        name: "support_ticket",
+        strict: true,
+        schema: {
+          $schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: {
+            summary: { type: "string", maxLength: 200 },
+            priority: { type: "string", enum: ["low", "normal", "urgent"] },
+            customer_email: { type: "string", format: "email" },
+            order_id: { type: "string", pattern: "^ORD-\\d{4,}$" },
+            refund_amount: { type: "number", minimum: 0 },
+            tags: { type: "array", items: { type: "string" }, uniqueItems: true, maxItems: 5 },
+            contact: { oneOf: [{ type: "object", properties: { phone: { type: "string" } } }, { type: "null" }] },
+          },
+          required: ["summary", "priority"],
+        },
+      },
+    },
+  },
+  null,
+  2,
+);

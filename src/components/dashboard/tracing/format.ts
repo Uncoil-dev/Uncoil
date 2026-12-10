@@ -17,6 +17,19 @@ export function formatCost(usd: number | null | undefined) {
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
+/** Errors, cost and median latency across the listed runs; null latency when there are none. */
+export function traceTotals(rows: { errorCount?: number | string | null; totalCostUsd?: number | string | null; durationMs?: number | string | null }[]) {
+  const durations = rows.map((row) => Number(row.durationMs) || 0).sort((a, b) => a - b);
+  const mid = Math.floor(durations.length / 2);
+  const p50 = !durations.length ? null : durations.length % 2 ? durations[mid] : (durations[mid - 1] + durations[mid]) / 2;
+  return {
+    count: rows.length,
+    errors: rows.reduce((sum, row) => sum + (Number(row.errorCount) || 0), 0),
+    costUsd: rows.reduce((sum, row) => sum + (Number(row.totalCostUsd) || 0), 0),
+    p50Ms: p50,
+  };
+}
+
 export const OUTLIER_MIN_PEERS = 10;
 export const OUTLIER_FACTOR = 3;
 
@@ -504,4 +517,14 @@ export function runRecovered(row: { recovered?: number | boolean | string }) {
 export function errorRateHint(stats: { errors: number; recovered?: number }) {
   const failed = `${compactNumber(stats.errors)} failed`;
   return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} recovered` : failed;
+}
+
+const TYPED_RANGE_UNITS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
+
+/** Reads "45m", "2h", "3d" or "2w" as a duration in milliseconds, capped at `maxMs`. Returns null for anything else. */
+export function parseTypedRange(input: string, maxMs: number): number | null {
+  const match = /^(\d{1,9})([mhdw])$/.exec(input.trim().toLowerCase());
+  if (!match) return null;
+  const ms = Number(match[1]) * TYPED_RANGE_UNITS[match[2]];
+  return ms > 0 ? Math.min(ms, maxMs) : null;
 }

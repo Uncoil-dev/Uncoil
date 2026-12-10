@@ -1,9 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolveCaptureContent, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { extractImages } from "./images";
+import { resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { resolveRelease } from "./release";
 import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
+import { Spool } from "./spool";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
@@ -43,12 +45,20 @@ export interface UncoilConfig {
   failureLinks?: boolean;
   /** Send prompts, outputs, tool data, error messages and feedback text. Defaults to true unless UNCOIL_CAPTURE_CONTENT is false, 0, no or off. */
   captureContent?: boolean;
+  /** Send inline images from prompts so the trace viewer can show them (up to 4 per step, 150 KB each). Defaults to true unless UNCOIL_CAPTURE_IMAGES is false, 0, no or off; always off when content capture is off. */
+  captureImages?: boolean;
   /** Print one line for each span sent, dropped or rejected, with HTTP status codes. Defaults to true when UNCOIL_DEBUG is 1, true, yes or on. */
   debug?: boolean;
   /** Send pending spans when a Node.js process runs out of work to do. On by default; set to false to manage it with flush() yourself. */
   flushOnExit?: boolean;
   /** Turn the client into a no-op: nothing is sent, no warnings are printed, your code runs as usual. Defaults to true unless UNCOIL_DISABLED is true, 1, yes or on. */
   enabled?: boolean;
+  /**
+   * Keep each span in a file on disk until Uncoil has it, so spans from a crash or a network outage are sent
+   * the next time your app starts. On by default in Node.js 20.16 and later, in ~/.uncoil/spool (or UNCOIL_SPOOL_DIR).
+   * Pass a folder path to choose where, or false (or UNCOIL_SPOOL=off) to turn it off.
+   */
+  spool?: boolean | string;
 }
 
 export interface RedactionOptions {
@@ -152,6 +162,8 @@ export interface SpanData {
   payloadFormat?: string;
   createdAt?: string;
   promptVersionId?: string;
+  /** Files shown beside the step. Inline images in `input` are added here by the SDK. */
+  attachments?: unknown[];
 }
 
 /** Options for `UncoilClient.feedback`. */
@@ -466,8 +478,10 @@ export class UncoilClient {
   private warned = new Set<string>();
   private failureLinks: boolean;
   private captureContent: boolean;
+  private captureImages: boolean;
   private debug: boolean;
   private pending = new Set<Promise<unknown>>();
+  private spool: Spool | null = null;
 
   constructor(config: UncoilConfig = {}) {
     const cwd = workingDirectory();
@@ -479,6 +493,7 @@ export class UncoilClient {
     this.onError = config.onError;
     if (config.flushOnExit !== false) installExitFlush();
     this.captureContent = resolveCaptureContent(config.captureContent);
+    this.captureImages = resolveCaptureImages(config.captureImages);
     this.debug = config.debug ?? /^(1|true|yes|on)$/i.test((readEnv('UNCOIL_DEBUG') ?? '').trim());
     if (config.sampleRate !== undefined && !(typeof config.sampleRate === "number" && Number.isFinite(config.sampleRate) && config.sampleRate >= 0 && config.sampleRate <= 1)) {
       throw new UncoilError("bad_sample_rate", `sampleRate must be a number from 0 to 1, but got ${String(config.sampleRate)}.`, "Use 1 to record every run, 0.1 to record about one in ten.");
@@ -525,6 +540,21 @@ export class UncoilClient {
     }
     this.ingestUrl = `${this.host}/api/ingest`;
     this.checkCostUrl = `${this.host}/api/orchestration/check-cost`;
+    this.spool = Spool.create(this.apiKey, config.spool);
+    if (this.spool) {
+      const spool = this.spool;
+      queueMicrotask(() => {
+        try {
+          const { spans, release } = spool.takeAbandoned();
+          if (spans.length) this.log(`sending ${spans.length} spans left on disk by an earlier run`);
+          // send() writes each span to this client's spool first, so the old files can go once the loop ends.
+          for (const saved of spans) this.send(saved as unknown as SpanData & { spanId: string });
+          release();
+        } catch {
+          // Replay is best effort and must never throw into the app.
+        }
+      });
+    }
   }
 
   private clean(value: unknown) {
@@ -628,15 +658,17 @@ export class UncoilClient {
     // A span recorded under another run id never hangs from the active step, so the tree does not link across runs.
     const sameRun = !data.runId || data.runId === context?.runId;
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
+    const imageScan = this.captureContent ? extractImages(data.input, { keep: this.captureImages }) : undefined;
     const built = {
       ...data,
+      ...(imageScan?.images.length ? { attachments: [...(data.attachments ?? []), ...imageScan.images] } : {}),
       spanId,
       runId: data.runId || currentRunId(),
       traceName: data.traceName ?? context?.traceName,
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
       metadata: capMetadata({ ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}) }),
-      input: this.captureContent ? this.clean(data.input) : '',
+      input: this.captureContent ? this.clean(imageScan ? imageScan.value : data.input) : '',
       output: this.captureContent ? this.clean(data.output) : '',
       errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
       release: data.release ?? this.release,
@@ -647,7 +679,13 @@ export class UncoilClient {
       tags: this.limitTags(data.tags ?? this.tags),
     };
     const span = this.captureContent ? built : stripSpanContent(built);
+    this.send(span);
+  }
 
+  private send(span: SpanData & { spanId: string }) {
+    let body: string;
+    try { body = JSON.stringify(span, safeReplacer()); } catch { return; } // telemetry must never throw into the app
+    this.spool?.write(span.spanId, body);
     if (this.pending.size >= MAX_IN_FLIGHT_SPANS) {
       this.log(`dropped span "${span.toolName ?? span.spanType}": ${this.pending.size} sends already in flight`);
       this.report(new UncoilError("queue_full", `${MAX_IN_FLIGHT_SPANS} spans are still waiting to be sent to Uncoil.`, "Uncoil is slow or unreachable, so new spans are dropped until sends finish. Your app keeps running."));
@@ -663,7 +701,7 @@ export class UncoilClient {
           'Authorization': `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(span, safeReplacer()),
+        body,
       });
       // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
       const fetchOnce = () => doFetch().catch(async (err) => {
@@ -678,11 +716,17 @@ export class UncoilClient {
           response = await doFetch();
         }
         this.log(`ingest responded with status ${response.status}`);
+        // An answer other than a 5xx, 408 or 429 is final, so the span leaves the disk copy; those are tried again on the next start.
+        if (response.status < 500 && response.status !== 408 && response.status !== 429) this.spool?.done(span.spanId);
         return this.checkIngestResponse(response);
       }).catch((err) => this.report(new UncoilError("network", `Could not reach Uncoil (${err?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped.")));
       this.pending.add(send);
       pendingSends.add(send);
-      send.finally(() => { this.pending.delete(send); pendingSends.delete(send); });
+      send.finally(() => {
+        this.pending.delete(send);
+        pendingSends.delete(send);
+        if (this.pending.size === 0) this.spool?.compact();
+      });
     } catch {
       // Ignore errors in telemetry
     }

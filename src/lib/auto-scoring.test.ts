@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkTrigger, estimatedGradeCost, gradeFailureStatus, JudgeKeyMissingError, judgeModel, startOfUtcDay, stepMatches } from "../../convex/autoScoring.ts";
+import { checkIdleMinutes, checkTrigger, sessionDueForCheck, estimatedGradeCost, gradeFailureStatus, JudgeKeyMissingError, judgeModel, startOfUtcDay, stepMatches } from "../../convex/autoScoring.ts";
 
 test("no rule grades every step", () => {
   assert.equal(stepMatches(undefined, { spanType: "llm_call" }), true);
@@ -41,4 +41,22 @@ test("a grade that could not run because no model key is set is skipped, other f
   assert.equal(gradeFailureStatus(new JudgeKeyMissingError()), "skipped");
   assert.equal(gradeFailureStatus(new Error("Judge request failed")), "error");
   assert.equal(gradeFailureStatus("boom"), "error");
+});
+
+test("a chat is checked once it has been quiet long enough, and again only after new activity", () => {
+  const lastSeenAt = "2026-12-09T10:00:00.000Z";
+  const at = (minutes: number) => Date.parse(lastSeenAt) + minutes * 60_000;
+  assert.equal(sessionDueForCheck({ lastSeenAt }, at(29), 30), false);
+  assert.equal(sessionDueForCheck({ lastSeenAt }, at(30), 30), true);
+  assert.equal(sessionDueForCheck({ lastSeenAt, checkedAt: at(31) }, at(90), 30), false);
+  assert.equal(sessionDueForCheck({ lastSeenAt: "2026-12-09T11:00:00.000Z", checkedAt: at(31) }, at(200), 30), true);
+  assert.equal(sessionDueForCheck({ lastSeenAt: "not a date" }, at(500), 30), false);
+});
+
+test("the quiet time must be a whole number of minutes in range", () => {
+  assert.equal(checkIdleMinutes(undefined), null);
+  assert.equal(checkIdleMinutes(30), null);
+  assert.match(checkIdleMinutes(2) ?? "", /quiet time/);
+  assert.match(checkIdleMinutes(10.5) ?? "", /quiet time/);
+  assert.match(checkIdleMinutes(5000) ?? "", /quiet time/);
 });

@@ -1,3 +1,4 @@
+import { roleCanChange } from "./memberRoles";
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { paginationOptsValidator } from "convex/server";
@@ -6,6 +7,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
 import { requireServer } from "./serverAuth";
+import { keyAllows } from "./apiKeyAccess";
 import { MAX_RUNS_SCANNED } from "./budgets";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
@@ -73,6 +75,7 @@ async function upsertRunSummary(
     environment?: string;
     release?: string;
     spanId?: string;
+    testTrace?: boolean;
     guardStop?: string;
     latencyMs?: number;
   },
@@ -118,6 +121,7 @@ async function upsertRunSummary(
       environment: args.environment,
       release: args.release,
       recentSpanIds,
+      testTrace: args.testTrace || undefined,
       guardStop: args.guardStop,
       errorCount: isFailed ? 1 : undefined,
     });
@@ -180,6 +184,7 @@ export const upsertRunFromSpan = mutation({
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
     spanId: v.optional(v.string()),
+    testTrace: v.optional(v.boolean()),
     guardStop: v.optional(v.string()),
     latencyMs: v.optional(v.number()),
   },
@@ -420,6 +425,9 @@ export const cancelRun = mutation({
     if (!project || !canAccessProject(project, identity)) {
       throw new Error("Project not found or access denied");
     }
+    if (!roleCanChange(project, identity)) {
+      throw new Error("Developer access required");
+    }
 
     const run = await ctx.db
       .query("agentRuns")
@@ -579,7 +587,7 @@ export const endUserCostsByApiKey = query({
   args: { apiKeyHash: v.string(), from: v.string(), to: v.string() },
   handler: async (ctx, { apiKeyHash, from, to }) => {
     const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
-    if (!project || project.apiKeyStatus !== "active") return null;
+    if (!project || !keyAllows(project, "read", Date.now())) return null;
     const days = effectiveRetentionDays(projectPlanTier(project, Date.now()), project.retentionDays);
     const fromMs = Date.parse(from);
     const keptFromMs = days === null ? fromMs : Math.max(fromMs, Date.now() - days * 24 * 60 * 60_000);

@@ -47,7 +47,7 @@ print(reply.choices[0].message.content)
 
 To group several calls into one run, or to record steps yourself, see [Manual instrumentation](#manual-instrumentation).
 
-4. Run `python -m uncoil doctor` to [check your setup](#setup-checker).
+4. Run `uncoil doctor` to [check your setup](#setup-checker).
 
 ## Manual instrumentation
 
@@ -447,6 +447,8 @@ Spans are queued and sent from a background thread, so tracing never waits on th
 uncoil.flush()  # waits up to 10 seconds by default for every client; client.flush() waits for one. Returns False if spans were still waiting.
 ```
 
+Spans survive crashes and outages. Each span is kept in a small file under `~/.uncoil/spool` until Uncoil has it; if the process crashes or the network is down, the next start of your app sends what was left (files older than 7 days are dropped, and each file stops growing at 10 MB). Set `UNCOIL_SPOOL_DIR` or `spool="/path"` to choose the folder, and `spool=False` or `UNCOIL_SPOOL=off` to turn it off. Where the disk is read-only, such as most serverless hosts, the SDK simply skips it.
+
 Up to 1,000 spans can wait at once; past that, new spans are dropped and reported once through `on_error` (code `queue_full`).
 
 A custom `host` that uses plain `http://` (other than `localhost`, `127.0.0.1` or `::1`) reports an `insecure_host` error once through `on_error`, because the API key would travel unencrypted. The client keeps working.
@@ -479,7 +481,7 @@ Opens your browser, asks you to confirm (and pick or create a project), then sav
 Not seeing traces? One command checks your key, region and network, then sends a test trace:
 
 ```bash
-uncoil doctor            # or: uncoil-doctor, or python -m uncoil doctor
+uncoil doctor            # same as: python -m uncoil doctor
 ```
 
 It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells you in plain words what is wrong and how to fix it, and exits with code 1 if anything fails. If the key is missing from the environment, the check reads it from `.env.local` or `.env` in the current folder, the same as the client. It never prints the key. Options: `--key`, `--region eu|us`, `--host`, `--no-send` (skip the test trace) and `--json`. The test trace is named "Uncoil setup check" and tagged `uncoil-doctor`; it counts as one trace on your plan. It also tells you which project traces will land in (`Traces will land in: <name>`). The text report ends with a link to the troubleshooting guide for traces that do not appear.

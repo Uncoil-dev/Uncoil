@@ -6,6 +6,8 @@ process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 const query = vi.fn();
 const mutation = vi.fn();
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query, mutation }) }));
+const lookup = vi.fn();
+vi.mock("@/lib/api-key-auth", () => ({ lookupProjectByKeyHash: (hash: string) => lookup(hash) }));
 
 const { GET, POST, DELETE } = await import("./route");
 
@@ -14,12 +16,18 @@ const auth = { authorization: "Bearer uncoil_sk_live_test", "content-type": "app
 const send = (handler: typeof POST, method: string, body: unknown) =>
   handler(new NextRequest(url, { method, body: JSON.stringify(body), headers: auth }));
 
-beforeEach(() => { query.mockReset(); mutation.mockReset(); });
+beforeEach(() => { query.mockReset(); mutation.mockReset(); lookup.mockReset(); lookup.mockResolvedValue({ _id: "p1" }); });
 
 describe("/api/guard/halts", () => {
   it("rejects a request without an Uncoil key", async () => {
     const response = await GET(new NextRequest(`${url}?runId=r1`));
     expect(response.status).toBe(401);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("refuses an expired key before checking halts", async () => {
+    lookup.mockResolvedValueOnce(null);
+    expect((await GET(new NextRequest(`${url}?runId=r1`, { headers: auth }))).status).toBe(401);
     expect(query).not.toHaveBeenCalled();
   });
 

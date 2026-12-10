@@ -23,6 +23,8 @@ vi.mock("@/lib/auth-client", () => ({
   },
 }));
 vi.mock("convex/react", () => ({ useQuery: () => [{ _id: "p1", name: "Support agent", planTier: "free" }] }));
+// The join-by-domain cards have their own Convex queries; these tests cover the page shell.
+vi.mock("./domain-join", () => ({ DomainJoinSetting: () => null, DomainJoinOffer: () => null }));
 
 import { ProjectMembers, RoleStrip, TeamHeader, runTeamCall } from "./project-members";
 import { OrganizationSettings } from "./organization-settings";
@@ -44,6 +46,7 @@ describe("team and organization pages", () => {
     expect(header).toMatch(/Pending invites<\/p><p[^>]*>2</);
     const roles = renderToStaticMarkup(createElement(RoleStrip));
     expect(roles).toContain("Developer");
+    expect(roles).toContain("Annotator");
     expect(roles).not.toContain("Owner");
   });
 

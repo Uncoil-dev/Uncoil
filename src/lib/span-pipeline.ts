@@ -36,6 +36,9 @@ export async function storeSpanRow(span: SpanEvent) {
   });
 }
 
+/** Tag the SDK `test-trace` command puts on its sample run. */
+export const TEST_TRACE_TAG = "uncoil-test-trace";
+
 /** Adds the span to its Convex run summary. Each call adds the span's cost again, so run it once per span. */
 const GUARD_PRIMITIVES = new Set(["cost_cap", "loop_stop", "kill_switch"]);
 
@@ -53,6 +56,7 @@ export async function recordRunSummary(span: SpanEvent) {
     modelId: span.modelId || undefined, sessionId: span.sessionId || undefined,
     environment: span.environment || undefined, release: span.release || undefined,
     spanId: span.spanId || undefined, latencyMs: span.latencyMs || undefined, guardStop: guardStopOf(span),
+    testTrace: span.tags?.includes(TEST_TRACE_TAG) || undefined,
   });
 }
 

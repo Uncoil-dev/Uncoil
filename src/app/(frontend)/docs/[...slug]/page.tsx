@@ -9,8 +9,13 @@ import { ReadPlayhead } from "@/components/reading/read-playhead";
 import { LegalToc } from "@/components/reading/legal-toc";
 import { BODY, LABEL } from "@/components/marketing/home/ui";
 import { MarkdocDoc } from "@/components/docs/markdoc-doc";
+import { DocsStart } from "@/components/docs/docs-front";
+import { PaperGround } from "@/components/marketing/home/paper";
+import { SeamBand } from "@/components/marketing/home/seam-band";
 import { getAdjacentDocs, getDocBySegments, getDocs, getDocMarkdown } from "@/lib/markdoc-docs";
 
+const CREAM = { backgroundColor: "#eceae3" };
+const INK = { backgroundColor: "#090909" };
 const TURN = "transition-colors duration-300 hover:bg-[#090909] hover:text-[#eceae3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]";
 
 export function generateStaticParams() {
@@ -42,33 +47,33 @@ export default async function DocsArticlePage({ params }: { params: Promise<{ sl
     <div className="bg-[#eceae3] text-[#090909]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(structuredData) }} />
       <ReadPlayhead sections={toc} />
-      <header className="bg-[#090909] text-[#eceae3]">
-        <div className="mx-auto w-full max-w-[1440px] px-5 pb-10 pt-16 md:px-10 md:pb-14 md:pt-20">
-          <p className={`flex flex-wrap items-center gap-3 text-[#eceae3]/60 ${LABEL}`}>
-            <Link href="/docs" className="inline-flex items-center gap-2 transition-colors hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d]">
+      <PaperGround marks="docsRead" rich className="border-b-2 border-[#090909]">
+        <header className="relative mx-auto w-full max-w-[1440px] px-5 pb-10 pt-14 md:px-10 md:pb-14 md:pt-20">
+          <p className={`flex flex-wrap items-center gap-3 text-[#090909]/60 ${LABEL}`}>
+            <Link href="/docs" className="inline-flex min-h-8 items-center gap-2 transition-colors hover:text-[#090909] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]">
               <ArrowLeft className="size-3.5" aria-hidden="true" /> Docs
             </Link>
             <span aria-hidden="true">/</span>
             <span>{doc.section}</span>
           </p>
           <h1 className="mt-6 max-w-5xl text-balance font-pixel normal-case text-[clamp(2.2rem,4.4vw,4rem)] leading-[0.94] tracking-[-0.06em]">{doc.title}</h1>
-          <p className={`mt-5 max-w-3xl text-[#eceae3]/75 ${BODY}`}>{doc.description}</p>
-        </div>
-      </header>
+          <p className={`mt-5 max-w-3xl text-[#090909]/75 ${BODY}`}>{doc.description}</p>
+        </header>
+      </PaperGround>
       <div className="mx-auto grid max-w-[1440px] lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_260px]">
         <DocsSidebar docs={navigationDocs} activeSlug={doc.slug} />
         <div className="min-w-0 px-5 py-10 md:px-10 lg:border-l-2 lg:border-[#090909] lg:px-14 lg:py-14">
           <div className="mb-10 xl:hidden"><DocsActions markdown={markdown} installUrl="/docs/mcp-server" /></div>
           <article><MarkdocDoc content={doc.content} /></article>
-          <nav aria-label="Previous and next guide" className="mt-16 grid max-w-[760px] border-l-2 border-t-2 border-[#090909] sm:grid-cols-2">
+          <nav aria-label="Previous and next guide" className="mt-16 grid max-w-[760px] gap-5 sm:grid-cols-2">
             {previous ? (
-              <Link href={`/docs/${previous.slug}`} className={`group flex flex-col border-b-2 border-r-2 border-[#090909] p-6 ${TURN}`}>
+              <Link href={`/docs/${previous.slug}`} className={`group flex flex-col border-2 border-[#090909] bg-[#eceae3] p-6 shadow-[5px_5px_0_0_#090909] ${TURN}`}>
                 <span className={`flex items-center gap-2 opacity-60 ${LABEL}`}><ArrowLeft className="size-3.5 transition-transform group-hover:-translate-x-1 motion-reduce:transition-none" aria-hidden="true" /> Previous</span>
                 <span className="mt-4 block font-pixel text-[1.6rem] leading-none tracking-[-0.05em]">{previous.title}</span>
               </Link>
-            ) : <span className="border-b-2 border-r-2 border-[#090909] max-sm:hidden" />}
+            ) : <span className="max-sm:hidden" />}
             {next ? (
-              <Link href={`/docs/${next.slug}`} className={`group flex flex-col border-b-2 border-r-2 border-[#090909] p-6 sm:items-end sm:text-right ${TURN}`}>
+              <Link href={`/docs/${next.slug}`} className={`group flex flex-col border-2 border-[#090909] bg-[#eceae3] p-6 shadow-[5px_5px_0_0_#090909] sm:items-end sm:text-right ${TURN}`}>
                 <span className={`flex items-center gap-2 opacity-60 ${LABEL}`}>Next <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden="true" /></span>
                 <span className="mt-4 block font-pixel text-[1.6rem] leading-none tracking-[-0.05em]">{next.title}</span>
               </Link>
@@ -82,10 +87,12 @@ export default async function DocsArticlePage({ params }: { params: Promise<{ sl
             <div className="mt-4"><DocsActions markdown={markdown} installUrl="/docs/mcp-server" /></div>
             <p className={`mt-10 text-[#090909]/60 ${LABEL}`}>For your coding agent</p>
             <p className="mt-3 text-sm leading-6 text-[#090909]/70">Claude Code, Cursor and Codex can read every guide through the docs MCP server.</p>
-            <Link href="/docs/mcp-server" className={`mt-4 inline-flex underline decoration-[#f4d44d] decoration-2 underline-offset-4 hover:bg-[#f4d44d] ${LABEL}`}>Set it up</Link>
+            <Link href="/docs/mcp-server" className={`mt-4 inline-flex border-b-2 border-[#090909] pb-0.5 hover:bg-[#090909] hover:text-[#eceae3] ${LABEL}`}>Set it up</Link>
           </div>
         </aside>
       </div>
+      <SeamBand from={CREAM} to={INK} kind="dissolve" seed={4} />
+      <DocsStart />
     </div>
   );
 }

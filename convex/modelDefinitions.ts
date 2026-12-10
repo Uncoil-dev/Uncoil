@@ -3,7 +3,7 @@ import { mutation, query } from "./_generated/server";
 import { checkPrices } from "./modelPricing";
 import { readProject, recordAudit, requireMember } from "./settingsAccess";
 
-const priceValidator = v.object({ pattern: v.string(), inputPerM: v.number(), outputPerM: v.number(), note: v.optional(v.string()) });
+const priceValidator = v.object({ pattern: v.string(), inputPerM: v.number(), outputPerM: v.number(), cacheReadPerM: v.optional(v.number()), cacheWritePerM: v.optional(v.number()), note: v.optional(v.string()) });
 
 /** The project's saved prices, plus the models its recent runs used, so unpriced ones are easy to spot. */
 export const get = query({
@@ -29,7 +29,7 @@ export const save = mutation({
   args: { projectId: v.id("projects"), prices: v.array(priceValidator) },
   handler: async (ctx, { projectId, prices }) => {
     const { identity } = await requireMember(ctx, projectId);
-    const cleaned = prices.map((price) => ({ pattern: price.pattern.trim(), inputPerM: price.inputPerM, outputPerM: price.outputPerM, note: price.note?.trim() || undefined }));
+    const cleaned = prices.map((price) => ({ pattern: price.pattern.trim(), inputPerM: price.inputPerM, outputPerM: price.outputPerM, cacheReadPerM: price.cacheReadPerM, cacheWritePerM: price.cacheWritePerM, note: price.note?.trim() || undefined }));
     const problem = checkPrices(cleaned);
     if (problem) throw new Error(problem);
     await ctx.db.patch(projectId, { modelPrices: cleaned, updatedAt: Date.now() });

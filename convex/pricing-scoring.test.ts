@@ -205,3 +205,9 @@ test("startOfUtcDay rounds down to midnight UTC", () => {
   assert.equal(startOfUtcDay(midnight), midnight);
   assert.equal(startOfUtcDay(0), 0);
 });
+
+test("checkPrices rejects a bad cache price and accepts blank or zero ones", () => {
+  assert.equal(checkPrices([{ ...price("m", 1, 2), cacheReadPerM: 0.1, cacheWritePerM: 0 }]), null);
+  assert.match(checkPrices([{ ...price("m", 1, 2), cacheReadPerM: -1 }]) ?? "", /between 0 and/);
+  assert.match(checkPrices([{ ...price("m", 1, 2), cacheWritePerM: Number.NaN }]) ?? "", /between 0 and/);
+});

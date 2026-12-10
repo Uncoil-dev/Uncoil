@@ -65,6 +65,12 @@ test("save trims patterns and notes and stores the cleaned list", async () => {
     { pattern: "mini", inputPerM: 0.1, outputPerM: 0.4 },
   ]);
 });
+test("save keeps cache prices and drops blank ones", async () => {
+  const { t, owner, projectId } = await setup();
+  await owner.mutation(api.modelDefinitions.save, { projectId, prices: [{ pattern: "claude-x", inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.3, cacheWritePerM: 3.75 }] });
+  const project = await t.run((ctx) => ctx.db.get(projectId));
+  expect(project?.modelPrices).toEqual([{ pattern: "claude-x", inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.3, cacheWritePerM: 3.75 }]);
+});
 test("save rejects a list the price check flags and keeps the stored prices", async () => {
   const { t, owner, projectId } = await setup();
   await expect(

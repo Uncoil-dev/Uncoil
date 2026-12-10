@@ -8,9 +8,9 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, parsePriceInput, type ModelPrice } from "../../../convex/modelPricing";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, usd } from "./settings-kit";
 
-type Row = { pattern: string; inputPerM: string; outputPerM: string; note: string };
-const toRow = (price: ModelPrice): Row => ({ pattern: price.pattern, inputPerM: String(price.inputPerM), outputPerM: String(price.outputPerM), note: price.note ?? "" });
-const toPrice = (row: Row): ModelPrice => ({ pattern: row.pattern.trim(), inputPerM: parsePriceInput(row.inputPerM), outputPerM: parsePriceInput(row.outputPerM), note: row.note.trim() || undefined });
+type Row = { pattern: string; inputPerM: string; outputPerM: string; cacheReadPerM: string; cacheWritePerM: string; note: string };
+const toRow = (price: ModelPrice): Row => ({ pattern: price.pattern, inputPerM: String(price.inputPerM), outputPerM: String(price.outputPerM), cacheReadPerM: price.cacheReadPerM === undefined ? "" : String(price.cacheReadPerM), cacheWritePerM: price.cacheWritePerM === undefined ? "" : String(price.cacheWritePerM), note: price.note ?? "" });
+const toPrice = (row: Row): ModelPrice => ({ pattern: row.pattern.trim(), inputPerM: parsePriceInput(row.inputPerM), outputPerM: parsePriceInput(row.outputPerM), cacheReadPerM: row.cacheReadPerM.trim() ? parsePriceInput(row.cacheReadPerM) : undefined, cacheWritePerM: row.cacheWritePerM.trim() ? parsePriceInput(row.cacheWritePerM) : undefined, note: row.note.trim() || undefined });
 
 /** Prices a project sets for its own models. A step that arrives with tokens but no cost is priced from this list. */
 export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
@@ -32,7 +32,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
   if (data === null) return <div className={`${card} p-6 ${eyebrow}`}>You do not have access to this project.</div>;
 
   const edit = (next: Row[]) => { setDraft(next); setNotice({ text: "" }); };
-  const addRow = (price?: ModelPrice) => edit([...rows, price ? toRow(price) : { pattern: "", inputPerM: "", outputPerM: "", note: "" }]);
+  const addRow = (price?: ModelPrice) => edit([...rows, price ? toRow(price) : { pattern: "", inputPerM: "", outputPerM: "", cacheReadPerM: "", cacheWritePerM: "", note: "" }]);
   const suggestionFor = (model: string) => SUGGESTED_PRICES.find((item) => model.toLowerCase().startsWith(item.pattern));
   const calcPrice = findPrice(calc.model || prices[0]?.pattern, prices);
   const calcCost = calcPrice ? costFromTokens(calcPrice, Number(calc.input), Number(calc.output)) : null;
@@ -55,19 +55,21 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
     <div className="uncoil-settings-panel grid gap-5">
       <section className={`${card} p-6`}>
         <PanelHeading kicker="Project settings / Pricing" title="Price your own models.">
-          When a step arrives with token counts but no cost, Uncoil prices it from this list. A cost your code already reports is never changed. A name matches every model that starts with it, and the longest match wins.
+          When a step arrives with token counts but no cost, Uncoil prices it from this list. Cache read and write prices are optional; left blank, cached tokens cost the input price. A cost your code already reports is never changed. A name matches every model that starts with it, and the longest match wins.
         </PanelHeading>
 
         <div className="overflow-x-auto">
-          <div className="grid min-w-[640px] grid-cols-[1.6fr_1fr_1fr_1.2fr_36px] gap-2 pb-2">
-            {["Model name starts with", "Input $ / 1M", "Output $ / 1M", "Note", ""].map((head) => <span key={head} className={eyebrow}>{head}</span>)}
+          <div className="grid min-w-[880px] grid-cols-[1.6fr_1fr_1fr_1fr_1fr_1.2fr_36px] gap-2 pb-2">
+            {["Model name starts with", "Input $ / 1M", "Output $ / 1M", "Cache read $ / 1M", "Cache write $ / 1M", "Note", ""].map((head) => <span key={head} className={eyebrow}>{head}</span>)}
           </div>
           {rows.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] text-[#8B93A1]">No prices yet. Add the models you use, or start from common prices below.</p> : null}
           {rows.map((row, index) => (
-            <div key={index} className="mb-2 grid min-w-[640px] grid-cols-[1.6fr_1fr_1fr_1.2fr_36px] gap-2">
+            <div key={index} className="mb-2 grid min-w-[880px] grid-cols-[1.6fr_1fr_1fr_1fr_1fr_1.2fr_36px] gap-2">
               <input aria-label="Model name" className={field} value={row.pattern} placeholder="gpt-4o-mini" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, pattern: event.target.value } : item)))} />
               <input aria-label="Input price per million tokens" className={field} inputMode="decimal" value={row.inputPerM} placeholder="0.15" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, inputPerM: event.target.value } : item)))} />
               <input aria-label="Output price per million tokens" className={field} inputMode="decimal" value={row.outputPerM} placeholder="0.60" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, outputPerM: event.target.value } : item)))} />
+              <input aria-label="Cache read price per million tokens" className={field} inputMode="decimal" value={row.cacheReadPerM} placeholder="same as input" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, cacheReadPerM: event.target.value } : item)))} />
+              <input aria-label="Cache write price per million tokens" className={field} inputMode="decimal" value={row.cacheWritePerM} placeholder="same as input" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, cacheWritePerM: event.target.value } : item)))} />
               <input aria-label="Note" className={field} value={row.note} placeholder="Negotiated rate" onChange={(event) => edit(rows.map((item, i) => (i === index ? { ...item, note: event.target.value } : item)))} />
               <Button aria-label={`Remove ${row.pattern || "row"}`} className="justify-center !px-0" onClick={() => edit(rows.filter((_, i) => i !== index))}><Trash2 className="size-3.5" /></Button>
             </div>

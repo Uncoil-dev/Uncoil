@@ -15,13 +15,10 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Features
 - The run page shows images sent in prompts as pictures inside the message, instead of an "[image]" marker. This needs a recent SDK that sends images as attachments; images left out for size or privacy show a short note saying why, and web addresses show as links that are not loaded.
-<<<<<<< HEAD
 - A trace's step details now split input tokens into fresh input, cache read and cache write, with the cache hit rate, when the step reports cache counts. The run header shows the whole run's share of input read from the cache (for example "72% cached"), with the full split on hover.
-=======
 - A What's new button in the dashboard top bar lists the latest changes from the changelog and shows a yellow dot until you open it.
 - Search traces by meaning: type a short description such as "angry customer asking for a human" in the Tracing search box and pick Search by meaning. It lists the traces whose first message means that, even with no words in common, with how close each one is and whether it failed. Free projects get 20 searches a day and paid plans 200; they do not use AI checks.
 - TypeScript SDK: inline images in prompts (OpenAI, Anthropic and Gemini formats) are sent as step attachments, up to 4 per step and 150 KB each, instead of being cut off inside the prompt text. `captureImages: false` or `UNCOIL_CAPTURE_IMAGES=false` turns it off, and `captureContent: false` already sends none. Showing them in the trace viewer follows in a separate change.
->>>>>>> origin/main
 - New free tool: the log scrubber. Paste a prompt, trace or log and it marks API keys, passwords, tokens, emails, phone numbers, card numbers and IP addresses, counts each kind and gives you a redacted copy to share, with labels like `[EMAIL_1]` or stars. It runs in your browser and nothing is uploaded.
 - Error groups on the Tracing page now show how many of your users hit each error, and a one-line likely fix for common causes such as rate limits, timeouts, prompts that outgrow the context window, missing keys and unparsable model output. The fix is worked out from the error itself, with no model call.
 - The project home opens with a daily briefing for the last whole UTC day: runs, failure rate and cost against the day before, then the top three open error groups, ranked by how many users each one hit, marked new, up, down or steady against the day before, each with its likely fix and a link to the failing traces. A day with no runs reads as quiet. It is worked out from your data with no model call.

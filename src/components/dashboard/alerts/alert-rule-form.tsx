@@ -21,6 +21,7 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
   const [useWebhook, setUseWebhook] = useState(false);
   const [slackUrl, setSlackUrl] = useState("");
   const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookSecret, setWebhookSecret] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -53,7 +54,7 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
     setSaving(true);
     setError("");
     try {
-      await create({ projectId: projectId as Id<"projects">, name: name.trim() || autoName, metric, threshold: limit, windowMinutes: effectiveWindow, minRuns: effectiveMinRuns, environment: environment.trim() || undefined, emailTo: useEmail ? emails.split(/[,\s]+/).filter(Boolean) : [], slackUrl: useSlack ? slackUrl.trim() : undefined, webhookUrl: useWebhook ? webhookUrl.trim() : undefined });
+      await create({ projectId: projectId as Id<"projects">, name: name.trim() || autoName, metric, threshold: limit, windowMinutes: effectiveWindow, minRuns: effectiveMinRuns, environment: environment.trim() || undefined, emailTo: useEmail ? emails.split(/[,\s]+/).filter(Boolean) : [], slackUrl: useSlack ? slackUrl.trim() : undefined, webhookUrl: useWebhook ? webhookUrl.trim() : undefined, webhookSecret: useWebhook ? webhookSecret.trim() || undefined : undefined });
       onClose();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message.replace(/^.*Uncaught Error:\s*/, "") : "Could not save the rule.");
@@ -138,7 +139,9 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
               <div className="mt-2.5">
                 <input aria-label="Webhook link" type="password" autoComplete="off" value={webhookUrl} onChange={(event) => setWebhookUrl(event.target.value)} placeholder="https://example.com/uncoil-alerts" className="h-9 w-full border border-[#262C35] bg-[#111418] px-2.5 font-mono text-[12px] outline-none focus:border-[#4A5260]" />
                 <p className="mt-1 text-[11px] text-[#6B7380]">We send a JSON message to this address whenever the rule fires. It must be a public https link.</p>
-                <TestLink projectId={projectId} kind="webhook" url={webhookUrl} />
+                <input aria-label="Signing secret (optional)" type="password" autoComplete="off" value={webhookSecret} onChange={(event) => setWebhookSecret(event.target.value)} placeholder="Signing secret (optional, 16+ characters)" className="mt-2 h-9 w-full border border-[#262C35] bg-[#111418] px-2.5 font-mono text-[12px] outline-none focus:border-[#4A5260]" />
+                <p className="mt-1 text-[11px] text-[#6B7380]">With a secret, every message carries an X-Uncoil-Signature header so your server can check it came from Uncoil.</p>
+                <TestLink projectId={projectId} kind="webhook" url={webhookUrl} secret={webhookSecret} />
               </div>
             ) : null}
           </div>

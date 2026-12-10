@@ -46,6 +46,7 @@ describe("team and organization pages", () => {
     expect(header).toMatch(/Pending invites<\/p><p[^>]*>2</);
     const roles = renderToStaticMarkup(createElement(RoleStrip));
     expect(roles).toContain("Developer");
+    expect(roles).toContain("Annotator");
     expect(roles).not.toContain("Owner");
   });
 

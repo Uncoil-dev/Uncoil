@@ -5,6 +5,7 @@ import { PageTitle } from "@/components/dashboard/page-title";
 import { RANGES, TimeRangePicker } from "@/components/dashboard/tracing/time-range-picker";
 import { compactNumber } from "@/components/dashboard/tracing/format";
 import { DEMO_BASE_PATH, DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
+import { TopicsEmpty } from "./topics-empty";
 import { squarify } from "@/lib/treemap";
 import type { TraceTopic } from "@/lib/trace-topics";
 
@@ -126,12 +127,13 @@ export function TopicsExplorer({ projectId }: { projectId: string }) {
   const failed = topics.reduce((sum, topic) => sum + Math.round(topic.count * topic.errorRate), 0);
   const focus = topics.find((topic) => topic.id === active) ?? topics[0];
   const filters = Object.entries(query).filter(([key]) => !VIEW_KEYS.includes(key));
-  const tracingHref = (topicId: string) => {
+  const tracingBase = (topicId: string | false) => {
     const params = new URLSearchParams(query);
-    for (const key of ["trace", "view", "mode", "page"]) params.delete(key);
-    params.set("topic", topicId);
+    for (const key of ["trace", "view", "mode", "page", "topic"]) params.delete(key);
+    if (topicId) params.set("topic", topicId);
     return `${projectId === DEMO_PROJECT_ID ? DEMO_BASE_PATH : `/dashboard/${encodeURIComponent(projectId)}`}/tracing?${params}`;
   };
+  const tracingHref = (topicId: string) => tracingBase(topicId);
 
   return (
     <div className="flex min-h-svh flex-col bg-[#0B0D10] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
@@ -192,10 +194,10 @@ export function TopicsExplorer({ projectId }: { projectId: string }) {
         ) : null}
 
         {data && topics.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 border border-dashed border-[#262C35] py-16 text-center">
-            <p className="text-sm text-[#E6E9EE]">{loading ? "Loading topics" : "No topics in this window"}</p>
-            <p className="max-w-sm text-[#8B93A1]">Topics appear once traces with an input arrive in the selected time range. Try a longer range or clear the filters.</p>
-          </div>
+          loading ? <p role="status" className="py-16 text-center text-[#8B93A1]">Loading topics</p> : (
+            <TopicsEmpty widened={query.range === "30d" && !query.from} tracingHref={tracingBase(false)}
+              onWiden={() => { setNow(Date.now()); update({ range: "30d", from: "", to: "" }); }} />
+          )
         ) : null}
 
         {topics.length ? (

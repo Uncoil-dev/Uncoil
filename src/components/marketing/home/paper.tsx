@@ -186,6 +186,12 @@ const SETS = {
     { kind: "crop", top: "84%", left: "31%", w: 150, strong: true },
     { kind: "ruler", top: "calc(100% - 44px)", left: "16%", w: 220, strong: true },
   ],
+  // The sign-up sheet: a fan low on the right, a ruler under the form and a stepped corner on the left.
+  signup: [
+    { kind: "fan", top: "calc(100% - 250px)", left: "74%", w: 260, strong: true },
+    { kind: "ruler", top: "calc(100% - 92px)", left: "8%", w: 200, strong: true },
+    { kind: "steps", top: "36%", left: "-14%", w: 180, flip: true },
+  ],
 } satisfies Record<string, readonly Mark[]>;
 
 const LINE = "rgba(9,9,9,0.14)";

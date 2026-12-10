@@ -1,4 +1,4 @@
-// What the dark panel on the sign-in and sign-up pages shows. Plain data, so tests can check it without a browser.
+// What the dark panel on the sign-in page shows. Plain data, so tests can check it without a browser.
 
 export type AuthMode = "sign-in" | "sign-up";
 
@@ -18,9 +18,9 @@ export type AuthPanel = {
 };
 
 const TRACING = { src: "/images/product-screens/tracing-2.webp", w: 2000, h: 985, crop: { x: 380, y: 90, w: 1620, h: 680 } };
-const TRACE = { src: "/images/product-screens/trace-2.webp", w: 2000, h: 958, crop: { x: 0, y: 0, w: 2000, h: 958 } };
 
-export const AUTH_PANELS: Record<AuthMode, AuthPanel> = {
+/** Sign-up has its own panel with the free plan and first steps (sign-up-shell.tsx). */
+export const AUTH_PANELS: Record<"sign-in", AuthPanel> = {
   "sign-in": {
     title: "Your runs are waiting.",
     body: "Sign in to pick up where you left off: the latest runs, the step that broke and what each run cost.",
@@ -32,12 +32,5 @@ export const AUTH_PANELS: Record<AuthMode, AuthPanel> = {
     ],
     phoneCrop: { x: 396, y: 545, w: 1000, h: 330 },
     rest: 1,
-  },
-  "sign-up": {
-    title: "Three stops to your first trace.",
-    body: "Make an account, paste one prompt into your coding agent and run your agent once. Every step lands here.",
-    picture: { ...TRACE, alt: "An Uncoil trace: every step of one agent run with its timing" },
-    notes: [],
-    rest: 0,
   },
 };

@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { tokensPerSecond } from "@/lib/trace-steps";
 import { contextUsage, formatContextUsage } from "@/lib/trace-context-usage";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -577,7 +578,7 @@ function MessageImage({ image, attachments }: { image: { ref: number } | { url: 
   if ("url" in image) return <a href={image.url} target="_blank" rel="noopener noreferrer nofollow" className="max-w-full truncate rounded border border-[#1F242C] px-2 py-1 text-xs text-[#8B93A1] underline hover:text-white">Image at {imageHost(image.url)}</a>;
   const attachment = attachments[image.ref];
   const src = imageDataUrl(attachment);
-  return src ? <img src={src} alt="Image sent in this message" className="max-h-64 max-w-full rounded border border-[#1F242C] bg-[#0B0D10] object-contain" />
+  return src ? <Image unoptimized src={src} alt="Image sent in this message" width={512} height={256} className="h-auto max-h-64 w-auto max-w-full rounded border border-[#1F242C] bg-[#0B0D10] object-contain" />
     : <span className="rounded border border-dashed border-[#1F242C] px-2 py-1 text-xs text-[#8B93A1]">{missingImageNote(attachment)}</span>;
 }
 

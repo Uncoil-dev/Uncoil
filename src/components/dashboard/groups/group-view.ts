@@ -1,10 +1,10 @@
 import type { RefObject } from "react";
 import type { GroupKind } from "@/lib/group-filters";
-import type { GroupRow, GroupStats } from "@/lib/tinybird-groups";
+import type { GroupRow, GroupStats, UntaggedRuns } from "@/lib/tinybird-groups";
 
 export type Query = Record<string, string>;
 export type ListResponse = {
-  rows: GroupRow[]; total: number; page: number; pageSize: number; stats: GroupStats;
+  rows: GroupRow[]; total: number; page: number; pageSize: number; stats: GroupStats; untagged?: UntaggedRuns | null;
   environments: Array<{ value: string; groups: number }>; error?: string;
 };
 

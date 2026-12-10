@@ -23,6 +23,9 @@ export type GroupRow = {
 
 export type GroupStats = { groups: number; runs: number; failedRuns: number; groupsWithErrors: number; totalCostUsd: number; tokens: number };
 
+/** Runs that carry no user id, shown as one extra "(no user)" row so the page adds up. */
+export type UntaggedRuns = { runs: number; failedRuns: number; totalCostUsd: number };
+
 const num = (value: unknown) => {
   const parsed = Number(value ?? 0);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -86,7 +89,9 @@ export async function listGroups(projectId: string, kind: GroupKind, filters: Gr
   const where = scope(projectId, kind, filters);
   const grouped = `SELECT ${aggregate(kind)} FROM spans WHERE ${where} GROUP BY id ${having(filters.status)}`;
   const direction = filters.direction === "asc" ? "ASC" : "DESC";
-  const [rows, stats, environments] = await Promise.all([
+  // The untagged row cannot match a text search or a status filter, so it only appears on the plain list.
+  const wantsUntagged = kind === "user" && !filters.query && filters.status === "all";
+  const [rows, stats, environments, untaggedRows] = await Promise.all([
     tinybirdRows<Record<string, unknown>>(`${grouped} ORDER BY ${SORT_COLUMN[filters.sort] ?? "lastSeenAt"} ${direction}, id LIMIT ${filters.pageSize} OFFSET ${filters.page * filters.pageSize}`),
     tinybirdRows<Record<string, unknown>>(`
       SELECT count() AS groups, sum(runs) AS sumRuns, sum(failedRuns) AS sumFailedRuns, countIf(failedRuns > 0) AS groupsWithErrors,
@@ -97,13 +102,20 @@ export async function listGroups(projectId: string, kind: GroupKind, filters: Gr
       SELECT environment, uniqExact(${KEYS[kind].key}) AS groups FROM spans
       WHERE ${scope(projectId, kind, { ...filters, environment: undefined })} AND environment != ''
       GROUP BY environment ORDER BY groups DESC LIMIT 20`),
+    wantsUntagged ? tinybirdRows<Record<string, unknown>>(`
+      SELECT uniqExact(runId) AS untaggedRuns, uniqExactIf(runId, ${IS_ERROR}) AS untaggedFailed, sum(costUsd) AS untaggedCost
+      FROM spans WHERE ${scope(projectId, kind, filters).replace("endUserId != ''", "endUserId = ''")}`) : Promise.resolve([]),
   ]);
+  const untaggedRow = untaggedRows[0];
+  const untagged: UntaggedRuns | null = untaggedRow && num(untaggedRow.untaggedRuns) > 0
+    ? { runs: num(untaggedRow.untaggedRuns), failedRuns: num(untaggedRow.untaggedFailed), totalCostUsd: num(untaggedRow.untaggedCost) }
+    : null;
   const first = stats[0] ?? {};
   const totals: GroupStats = {
     groups: num(first.groups), runs: num(first.sumRuns), failedRuns: num(first.sumFailedRuns),
     groupsWithErrors: num(first.groupsWithErrors), totalCostUsd: num(first.sumCostUsd), tokens: num(first.sumTokens),
   };
-  return { rows: rows.map(cleanRow), total: totals.groups, stats: totals, environments: environments.map((item) => ({ value: item.environment, groups: num(item.groups) })), page: filters.page, pageSize: filters.pageSize };
+  return { rows: rows.map(cleanRow), total: totals.groups, stats: totals, untagged, environments: environments.map((item) => ({ value: item.environment, groups: num(item.groups) })), page: filters.page, pageSize: filters.pageSize };
 }
 
 const DETAIL_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;

@@ -1,7 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { PageTitle } from "@/components/dashboard/page-title";
-import type { GroupRow } from "@/lib/tinybird-groups";
+import type { GroupRow, UntaggedRuns } from "@/lib/tinybird-groups";
 import { compactNumber, formatCost, formatErrorRate, formatTime, relativeTime } from "../tracing/format";
 import { FilterChips, GroupControls, GroupFooter } from "./group-controls";
 import type { GroupView } from "./group-view";
@@ -43,6 +44,16 @@ export function FailureMeter({ row }: { row: GroupRow }) {
       <span className="flex gap-px">{Array.from({ length: 10 }, (_, index) => <span key={index} className={`h-3 w-1.5 ${index < lit ? "bg-[#C2362B]" : "bg-[#d3d0c1]"}`} />)}</span>
       <span className={`font-mono text-[11px] ${row.failedRuns ? "text-[#C2362B]" : "text-[#55534a]"}`}>{label}</span>
     </span>
+  );
+}
+
+/** The "(no user)" line: runs sent without an end user id, so the list adds up to the whole spend. */
+export function NoUserHint({ untagged }: { untagged: UntaggedRuns }) {
+  return (
+    <p className="border-b border-[#090909]/25 px-5 py-2 font-mono text-[11px] text-[#55534a]">
+      <span className="font-semibold text-[#090909]">(no user)</span> · {compactNumber(untagged.runs)} {untagged.runs === 1 ? "run" : "runs"} · {formatCost(untagged.totalCostUsd)} · Runs sent without a user id.{" "}
+      <Link href="/docs/tags-and-metadata" className="underline decoration-[#f4d44d] decoration-2 underline-offset-4 hover:text-[#090909]">Set user ids</Link>
+    </p>
   );
 }
 
@@ -174,6 +185,7 @@ export function UsersView({ view }: { view: GroupView }) {
                 </tbody>
               </table>
             </div>
+            {data?.untagged ? <NoUserHint untagged={data.untagged} /> : null}
             <ul aria-label="Users" className={`md:hidden ${loading ? "opacity-60" : ""}`}>
               {rows.map((row, index) => (
                 <li key={row.id} className="border-b border-[#090909]/25">

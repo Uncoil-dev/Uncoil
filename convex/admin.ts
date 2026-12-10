@@ -1,42 +1,12 @@
-import { query, type QueryCtx } from "./_generated/server";
+import { query } from "./_generated/server";
 import { components } from "./_generated/api";
-import { isAllowedAdminEmail } from "./adminAccess";
+import { adminEmail, requireAdmin, type AuthUser } from "./adminGuard";
 import { isSetupCheckRun, minutesToFirstTrace } from "../src/lib/onboarding-runs";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
 // Who may enter: see adminAccess.ts. More admins come from the same environment variables
 // the lead inbox already uses (UNCOIL_LIBRARY_ADMIN_EMAILS, UNCOIL_ADMIN_USER_IDS).
 const CAP = 500;
-
-type AuthUser = { id?: string; _id?: string; name: string; email: string; emailVerified: boolean; createdAt: number };
-
-function list(name: string) {
-  return ((process.env[name] ?? process.env[name.replace("UNCOIL_", "TRACIFY_")]) ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-}
-
-/**
- * Admin access is enforced here, on the backend. The caller must be on the
- * allowlist AND have a verified email address on their account.
- */
-async function adminEmail(ctx: QueryCtx) {
-  const identity = await ctx.auth.getUserIdentity();
-  if (!identity) return null;
-  const email = identity.email?.toLowerCase();
-  const allowed = list("UNCOIL_ADMIN_USER_IDS").includes(identity.subject) || isAllowedAdminEmail(email, list("UNCOIL_LIBRARY_ADMIN_EMAILS"));
-  if (!allowed || !email) return null;
-  const account = (await ctx.runQuery(components.betterAuth.adapter.findOne, {
-    model: "user",
-    where: [{ field: "email", value: email }],
-  })) as AuthUser | null;
-  if (!account || account.emailVerified !== true) return null;
-  return email;
-}
-
-async function requireAdmin(ctx: QueryCtx) {
-  const email = await adminEmail(ctx);
-  if (!email) throw new Error("Admin access required");
-  return { email };
-}
 
 /** Lets the app decide whether to show the Admin link and page. Never throws. */
 export const access = query({
@@ -129,10 +99,14 @@ export const overview = query({
     const answerDocs = await ctx.db.query("onboardingAnswers").withIndex("by_createdAt").order("desc").take(CAP);
     const answers = answerDocs.map((a) => ({ id: a._id, email: a.email ?? null, name: a.name ?? null, answer: a.answer, createdAt: a.createdAt }));
     const auditDocs = await ctx.db.query("auditLogs").order("desc").take(200);
-    const audit = auditDocs.map((a) => ({
-      id: a._id, actor: a.actorEmail ?? a.actorId, action: a.action, summary: a.summary,
-      project: nameById.get(a.projectId) ?? "Deleted project", createdAt: a.createdAt,
-    }));
+    const adminAuditDocs = await ctx.db.query("adminAuditLog").withIndex("by_createdAt").order("desc").take(100);
+    const audit = [
+      ...auditDocs.map((a) => ({
+        id: String(a._id), actor: a.actorEmail ?? a.actorId, action: a.action, summary: a.summary,
+        project: nameById.get(a.projectId) ?? "Deleted project", createdAt: a.createdAt,
+      })),
+      ...adminAuditDocs.map((a) => ({ id: String(a._id), actor: a.actorEmail, action: a.action, summary: a.summary, project: "Admin", createdAt: a.createdAt })),
+    ].sort((x, y) => y.createdAt - x.createdAt).slice(0, 200);
 
     const planCounts: Record<string, number> = { free: 0, pro: 0, team: 0, enterprise: 0 };
     for (const p of projects) planCounts[p.plan] = (planCounts[p.plan] ?? 0) + 1;

@@ -1,9 +1,22 @@
 import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, components } from "./_generated/api";
+import authSchema from "./betterAuth/schema";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
+// A test backend with one signed-in account. Admin data needs the email on the admin list AND verified.
+async function withAccount(email: string, emailVerified = true) {
+  process.env.UNCOIL_LIBRARY_ADMIN_EMAILS = "admin@example.com";
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const now = Date.now();
+  const user = (await t.mutation(components.betterAuth.adapter.create, {
+    input: { model: "user", data: { name: email, email, emailVerified, createdAt: now, updatedAt: now } } as never,
+  })) as { _id: string };
+  return { t, admin: t.withIdentity({ subject: user._id, email }) };
+}
+
 const lead = { name: "Test User", email: "test@example.com", intent: "contact", message: "A useful request", marketingConsent: false, sourcePath: "/contact" };
 
 test("unauthorized users cannot list or mutate leads", async () => {
@@ -14,21 +27,30 @@ test("unauthorized users cannot list or mutate leads", async () => {
   await expect(t.mutation(api.leads.addNote, { leadId: id, body: "no" })).rejects.toThrow("Admin access required");
 });
 
-test("admins can transition, assign, and annotate a lead", async () => {
-  process.env.UNCOIL_LIBRARY_ADMIN_EMAILS = "admin@example.com";
-  const t = convexTest(schema, modules);
+test("admins can transition, assign, and annotate a lead, and each change is in the admin audit log", async () => {
+  const { t, admin } = await withAccount("admin@example.com");
   const id = await t.mutation(api.leads.submit, lead);
-  const admin = t.withIdentity({ subject: "admin", email: "admin@example.com" });
   await admin.mutation(api.leads.updateStatus, { leadId: id, status: "qualified", assignedTo: "owner@example.com" });
   await admin.mutation(api.leads.addNote, { leadId: id, body: "Follow up this week" });
   await expect(admin.query(api.leads.list, { status: "qualified" })).resolves.toHaveLength(1);
-  await expect(admin.query(api.leads.listNotes, { leadId: id })).resolves.toMatchObject([{ body: "Follow up this week" }]);
+  await expect(admin.query(api.leads.listNotes, { leadId: id })).resolves.toMatchObject([{ body: "Follow up this week", author: "admin@example.com" }]);
+  const log = await t.run((ctx) => ctx.db.query("adminAuditLog").collect());
+  expect(log).toMatchObject([
+    { actorEmail: "admin@example.com", action: "lead.update", targetId: id, before: JSON.stringify({ status: "new" }), after: JSON.stringify({ status: "qualified", assignedTo: "owner@example.com" }) },
+    { actorEmail: "admin@example.com", action: "lead.note", targetId: id },
+  ]);
+});
+
+test("an admin-listed account whose email is not verified cannot read or change leads", async () => {
+  const { t, admin } = await withAccount("admin@example.com", false);
+  const id = await t.mutation(api.leads.submit, lead);
+  await expect(admin.query(api.leads.list, {})).rejects.toThrow("Admin access required");
+  await expect(admin.mutation(api.leads.updateStatus, { leadId: id, status: "contacted" })).rejects.toThrow("Admin access required");
+  expect(await t.run((ctx) => ctx.db.query("adminAuditLog").collect())).toEqual([]);
 });
 
 test("blank notes are rejected and duplicate keys are idempotent", async () => {
-  process.env.UNCOIL_LIBRARY_ADMIN_EMAILS = "admin@example.com";
-  const t = convexTest(schema, modules);
-  const admin = t.withIdentity({ subject: "admin", email: "admin@example.com" });
+  const { t, admin } = await withAccount("admin@example.com");
   const first = await t.mutation(api.leads.submit, { ...lead, dedupeKey: "same-key" });
   await expect(admin.mutation(api.leads.addNote, { leadId: first, body: "   " })).rejects.toThrow("Note must contain");
   const second = await t.mutation(api.leads.submit, { ...lead, dedupeKey: "same-key" });
@@ -36,9 +58,7 @@ test("blank notes are rejected and duplicate keys are idempotent", async () => {
 });
 
 test("authorized empty lead list is empty", async () => {
-  process.env.UNCOIL_LIBRARY_ADMIN_EMAILS = "admin@example.com";
-  const t = convexTest(schema, modules);
-  const admin = t.withIdentity({ subject: "admin", email: "admin@example.com" });
+  const { admin } = await withAccount("admin@example.com");
   await expect(admin.query(api.leads.list, {})).resolves.toEqual([]);
 });
 

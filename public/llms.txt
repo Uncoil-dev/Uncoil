@@ -21,6 +21,8 @@ Use the documentation for implementation details and the blog for explanatory gu
 - [Troubleshoot your first trace](https://www.uncoil.dev/docs/troubleshooting): Fix missing runs, zero cost and duplicate calls.
 - [Set up Uncoil with your coding agent](https://www.uncoil.dev/docs/agent-setup): One prompt for any coding agent, or the Claude Code [plugin](https://www.uncoil.dev/docs/claude-plugin).
 - [API reference](https://www.uncoil.dev/docs/api): Uncoil API concepts and endpoints.
+- [AI gateway](https://www.uncoil.dev/docs/ai-gateway): Trace OpenAI and Anthropic calls with no code changes by pointing Claude Code, Codex or your own app at the Uncoil gateway.
+- [Why runs fail](https://www.uncoil.dev/docs/failure-types): Every finished run gets a failure type from fixed rules, with the step that proves it and what it costs.
 - [Evaluation](https://www.uncoil.dev/docs/evaluation): Guidance for evaluating agent behavior and quality.
 - Observe: [Alerts](https://www.uncoil.dev/docs/alerts), [Costs](https://www.uncoil.dev/docs/costs), [Spend Guard](https://www.uncoil.dev/docs/spend-guard), [Tool calls](https://www.uncoil.dev/docs/tool-calls), [Tags and metadata](https://www.uncoil.dev/docs/tags-and-metadata), [Redaction](https://www.uncoil.dev/docs/redaction), [Export](https://www.uncoil.dev/docs/export).
 - Evaluate: [Datasets](https://www.uncoil.dev/docs/datasets), [Prompts](https://www.uncoil.dev/docs/prompts), [Playground](https://www.uncoil.dev/docs/playground), [Release gates](https://www.uncoil.dev/docs/release-gates), [Review queues](https://www.uncoil.dev/docs/annotation-queues), [Resilience testing](https://www.uncoil.dev/docs/resilience-testing).

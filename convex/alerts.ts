@@ -38,6 +38,9 @@ async function scheduleDelivery(
   if (project?.slackWebhookUrl || project?.teamsWebhookUrl) {
     await ctx.scheduler.runAfter(0, internal.chatAlerts.deliver, { projectId, runId, type, message });
   }
+  if (type === "run_failed" || type === "error_came_back") {
+    await ctx.scheduler.runAfter(0, internal.failureEmail.send, { projectId, runId, cameBack: type === "error_came_back", message });
+  }
 }
 
 /** The run an alert belongs to. */

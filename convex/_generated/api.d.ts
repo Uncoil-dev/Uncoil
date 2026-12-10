@@ -41,6 +41,7 @@ import type * as emailUnsubscribe from "../emailUnsubscribe.js";
 import type * as evaluationEngine from "../evaluationEngine.js";
 import type * as evaluators from "../evaluators.js";
 import type * as experiments from "../experiments.js";
+import type * as failureEmail from "../failureEmail.js";
 import type * as fixes from "../fixes.js";
 import type * as guardHalts from "../guardHalts.js";
 import type * as healthReports from "../healthReports.js";
@@ -118,6 +119,7 @@ declare const fullApi: ApiFromModules<{
   evaluationEngine: typeof evaluationEngine;
   evaluators: typeof evaluators;
   experiments: typeof experiments;
+  failureEmail: typeof failureEmail;
   fixes: typeof fixes;
   guardHalts: typeof guardHalts;
   healthReports: typeof healthReports;

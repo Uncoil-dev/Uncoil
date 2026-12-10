@@ -82,6 +82,27 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // The roadmap page: one sheet per light section, none shared with the homepage.
+  roadTop: [
+    { kind: "ruler", top: "20px", left: "6%", w: 260, strong: true },
+    { kind: "steps", top: "54%", left: "88%", w: 240, flip: true },
+    { kind: "crop", top: "8%", left: "84%", w: 160, strong: true },
+    { kind: "hatch", top: "calc(100% - 34px)", left: "12%", w: 420 },
+  ],
+  roadNext: [
+    { kind: "spans", top: "4%", left: "2%", w: 180, strong: true },
+    { kind: "arcs", top: "62%", left: "90%", w: 220, flip: true },
+  ],
+  roadRules: [
+    { kind: "bracket", top: "10%", left: "1%", w: 52, strong: true },
+    { kind: "fan", top: "64%", left: "86%", w: 280, flip: true },
+    { kind: "ruler", top: "calc(100% - 46px)", left: "56%", w: 220 },
+  ],
+  roadAsk: [
+    { kind: "frames", top: "8%", left: "84%", w: 240 },
+    { kind: "fault", top: "58%", left: "-3%", w: 240 },
+    { kind: "crop", top: "calc(100% - 120px)", left: "80%", w: 150, strong: true },
+  ],
   // The use case pages: one set per section, so the four sheets never share a backdrop.
   caseTop: [
     { kind: "bracket", top: "10%", left: "1%", w: 48, strong: true },

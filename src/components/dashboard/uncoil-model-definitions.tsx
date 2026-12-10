@@ -33,7 +33,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
 
   const edit = (next: Row[]) => { setDraft(next); setNotice({ text: "" }); };
   const addRow = (price?: ModelPrice) => edit([...rows, price ? toRow(price) : { pattern: "", inputPerM: "", outputPerM: "", note: "" }]);
-  const suggestionFor = (model: string) => SUGGESTED_PRICES.find((item) => model.toLowerCase().startsWith(item.pattern));
+  const suggestionFor = (model: string) => findPrice(model, SUGGESTED_PRICES);
   const calcPrice = findPrice(calc.model || prices[0]?.pattern, prices);
   const calcCost = calcPrice ? costFromTokens(calcPrice, Number(calc.input), Number(calc.output)) : null;
 

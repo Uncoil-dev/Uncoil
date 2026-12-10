@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
+import { roleCanAnnotate } from "./memberRoles";
 
 function getOrgId(identity: unknown) {
   const orgId = (identity as { orgId?: unknown; org_id?: unknown }).orgId ??
@@ -23,18 +24,14 @@ function canAccessProject(
   return project.clerkUserId === identity.subject;
 }
 
+/** Notes are annotation work: annotators may write them, viewers may not. */
 function canComment(
   project: Doc<"projects">,
   identity: { subject: string; tokenIdentifier: string },
 ) {
   if (project.clerkUserId === identity.subject) return true;
   const clerkOrgId = getOrgId(identity);
-  const orgRole = getOrgRole(identity);
-  return (
-    Boolean(clerkOrgId && project.clerkOrgId === clerkOrgId) &&
-    orgRole !== "viewer" &&
-    orgRole !== "org:viewer"
-  );
+  return Boolean(clerkOrgId && project.clerkOrgId === clerkOrgId) && roleCanAnnotate(project, identity);
 }
 
 function normalizeContent(raw: string) {

@@ -106,7 +106,7 @@ export function YesterdayFailures({ projectId }: { projectId: string }) {
   const [digest, setDigest] = useState<DailyFailureDigest | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
-    fetch(`/api/projects/${projectId}/failures`)
+    fetch(`/api/projects/${projectId}/yesterday-failures`)
       .then((res) => (res.ok ? res.json() : null))
       .then((body: DailyFailureDigest | null) => { if (live) setDigest(body); })
       .catch(() => { if (live) setDigest(null); });

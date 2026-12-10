@@ -92,7 +92,19 @@ test("Python integration pages that promise model calls switch on init() in thei
   for (const page of integrationPages) {
     if (page.language !== "python" || !page.captures.some((c) => /model calls/i.test(c))) continue;
     const code = [page.code, ...(page.steps ?? []).filter((s) => s.language === "python").map((s) => s.code ?? "")].join("\n");
-    expect(code, page.slug).toMatch(/uncoil\.init\(/);
+    // A framework hook records the model calls itself; adding init() as well would record each call twice.
+    expect(code, page.slug).toMatch(/uncoil\.(init|llamaindex_instrument)\(/);
+  }
+});
+
+test("Python integration pages only call functions the Python SDK defines", () => {
+  const sdk = readFileSync("packages/python-sdk/src/uncoil/__init__.py", "utf8");
+  for (const page of integrationPages) {
+    const code = [page.code, ...(page.steps ?? []).map((s) => s.code ?? ""), ...(page.troubleshooting ?? []).map((t) => t.code ?? "")].join("\n");
+    if (page.language !== "python") continue;
+    for (const [, name] of code.matchAll(/\buncoil\.([a-z_]+)\(/g)) {
+      expect(sdk, `${page.slug}: uncoil.${name}`).toMatch(new RegExp(`^((def|class) ${name}\\b|from \\.\\S* import .*\\b${name}\\b)`, "m"));
+    }
   }
 });
 

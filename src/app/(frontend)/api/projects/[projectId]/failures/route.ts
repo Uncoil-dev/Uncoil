@@ -1,46 +1,27 @@
-import { NextRequest, NextResponse } from "next/server";
-import { api } from "convex/_generated/api";
-import type { Id } from "convex/_generated/dataModel";
-import { getAuthedConvexClient } from "@/lib/convex-server";
-import { reportHandledError } from "@/lib/crash-report";
-import { dailyFailureDigest, dailyWindows, summarizeDay } from "@/lib/daily-failures";
-import { applyResolutions, type ResolvedAtBySignature } from "@/lib/error-group-resolution";
+import type { NextRequest } from "next/server";
+import { privateJson } from "@/lib/private-json";
 import { denyProjectAccess } from "@/lib/project-route-access";
-import { traceErrorGroups, traceStats } from "@/lib/tinybird";
-import { parseTraceFilters } from "@/lib/trace-filters";
+import { failureImpact } from "@/lib/tinybird";
 
-/** Yesterday's briefing: run, failure-rate and cost change plus the top failure groups (whole UTC day), with users hit, the day-before count and a likely fix. */
+const DAY_MS = 86_400_000;
+const MAX_RANGE_MS = 90 * DAY_MS;
+
+/** Failure types for the project with their impact, for `from`..`to` in ms (default: the last 24 hours, at most 90 days). */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
   const denied = await denyProjectAccess(request, projectId);
   if (denied) return denied;
-  const window = dailyWindows();
-  const filtersFor = (range: { fromMs: number; toMs: number }) =>
-    parseTraceFilters(new URLSearchParams({ from: String(range.fromMs), to: String(range.toMs) }), range.toMs);
+  const now = Date.now();
+  const read = (name: string, fallback: number) => {
+    const value = Number(request.nextUrl.searchParams.get(name));
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+  };
+  const to = Math.min(read("to", now), now);
+  const from = Math.max(Math.min(read("from", to - DAY_MS), to - 60_000), to - MAX_RANGE_MS);
   try {
-    const [resolvedAt, yesterday, before, totalsYesterday, totalsBefore] = await Promise.all([
-      loadResolutions(projectId),
-      traceErrorGroups(projectId, filtersFor(window.yesterday)),
-      traceErrorGroups(projectId, filtersFor(window.before)),
-      traceStats(projectId, filtersFor(window.yesterday)),
-      traceStats(projectId, filtersFor(window.before)),
-    ]);
-    const open = applyResolutions(yesterday.groups, resolvedAt, true);
-    const digest = dailyFailureDigest(open, before.groups, { day: window.day, ...window.yesterday }, 3, summarizeDay(totalsYesterday, totalsBefore));
-    return NextResponse.json(digest, { headers: { "Cache-Control": "private, max-age=300" } });
+    return privateJson({ from, to, ...(await failureImpact(projectId, from, to)) });
   } catch (error) {
-    await reportHandledError("GET /api/projects/[projectId]/failures", error);
-    return NextResponse.json({ error: "Failure data is temporarily unavailable. Try again in a moment." }, { status: 503 });
-  }
-}
-
-/** Resolve times for the project; none when the lookup fails, so the digest still loads. */
-async function loadResolutions(projectId: string): Promise<ResolvedAtBySignature> {
-  try {
-    const convex = await getAuthedConvexClient();
-    return await convex.query(api.errorGroups.listResolved, { projectId: projectId as Id<"projects"> });
-  } catch (error) {
-    await reportHandledError("GET /api/projects/[projectId]/failures resolutions", error);
-    return {};
+    console.error("Failure impact failed", error);
+    return privateJson({ error: "Failure types are temporarily unavailable. Try again." }, { status: 503 });
   }
 }

@@ -8,7 +8,7 @@ import { escapeHtml, postJson, sendEmail, type DeliveryResult } from "./notify";
 import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
 import { runUrl } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
-import { describeBreach, meetsRunFloor, metricAt, metricSeries, topRunsAt, type SpikeRun } from "./alertMetrics";
+import { describeBreach, isChangeMetric, meetsRunFloor, metricAt, metricSeries, topRunsAt, type SpikeRun } from "./alertMetrics";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
 const metricValidator = v.union(
@@ -17,6 +17,8 @@ const metricValidator = v.union(
   v.literal("slow_p95_seconds"),
   v.literal("minutes_without_runs"),
   v.literal("max_steps_per_run"),
+  v.literal("failed_runs_change_pct"),
+  v.literal("cost_change_pct"),
 );
 
 const SITE = siteBase(process.env.SITE_URL);
@@ -326,7 +328,7 @@ export const evaluate = internalMutation({
     const rule = await ctx.db.get(ruleId);
     if (!rule || !rule.enabled) return { fired: false };
     const now = Date.now();
-    const runs = await recentRuns(ctx, rule.projectId, now - rule.windowMinutes * 60_000 - 60_000);
+    const runs = await recentRuns(ctx, rule.projectId, now - (isChangeMetric(rule.metric) ? 2 : 1) * rule.windowMinutes * 60_000 - 60_000);
     const value = metricAt(runs, rule.metric, rule.windowMinutes, now, rule.environment);
     const over = value > rule.threshold && meetsRunFloor(runs, rule.minRuns, rule.windowMinutes, now, rule.environment);
     await ctx.db.patch(ruleId, { lastValue: value, lastCheckedAt: now });

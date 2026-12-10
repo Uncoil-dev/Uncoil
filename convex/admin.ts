@@ -1,6 +1,7 @@
 import { query } from "./_generated/server";
 import { components } from "./_generated/api";
 import { adminEmail, requireAdmin, type AuthUser } from "./adminGuard";
+import { attentionItems } from "./adminAttention";
 import { isSetupCheckRun, minutesToFirstTrace } from "../src/lib/onboarding-runs";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
@@ -93,8 +94,8 @@ export const overview = query({
 
     const leadDocs = await ctx.db.query("leadSubmissions").withIndex("by_createdAt").order("desc").take(CAP);
     const leads = leadDocs.map((l) => ({
-      id: l._id, name: l.name, email: l.email, company: l.company ?? null, intent: l.intent,
-      status: l.status, source: l.sourcePath, createdAt: l.createdAt,
+      id: l._id, name: l.name, email: l.email, company: l.company ?? null, intent: l.intent, message: l.message ?? null,
+      status: l.status, source: l.sourcePath, emailStatus: l.internalEmailStatus ?? null, createdAt: l.createdAt,
     }));
     const answerDocs = await ctx.db.query("onboardingAnswers").withIndex("by_createdAt").order("desc").take(CAP);
     const answers = answerDocs.map((a) => ({ id: a._id, email: a.email ?? null, name: a.name ?? null, answer: a.answer, createdAt: a.createdAt }));
@@ -133,13 +134,13 @@ export const overview = query({
 
     // Things a person should look at first.
     const pastDue = projects.filter((p) => p.subscription === "past_due" || p.subscription === "unpaid");
-    const attention = [
-      ...(leads.filter((l) => l.status === "new").length ? [{ kind: "leads", tone: "warn", text: `${leads.filter((l) => l.status === "new").length} new lead(s) waiting for a reply`, tab: "Leads" }] : []),
-      ...(pastDue.length ? [{ kind: "billing", tone: "bad", text: `${pastDue.length} project(s) with a failed payment`, tab: "Billing" }] : []),
-      ...(alertDocs.some((a) => (a.state ?? "active") === "active") ? [{ kind: "alerts", tone: "warn", text: `${alertDocs.filter((a) => (a.state ?? "active") === "active").length} active alert(s)`, tab: "Alerts" }] : []),
-      ...(runs24h.filter((r) => r.status === "failed").length ? [{ kind: "runs", tone: "warn", text: `${runs24h.filter((r) => r.status === "failed").length} failed run(s) in the last day`, tab: "Activity" }] : []),
-      ...(users.filter((u) => !u.verified && u.signedUpAt >= now - 7 * DAY).length ? [{ kind: "users", tone: "mute", text: `${users.filter((u) => !u.verified && u.signedUpAt >= now - 7 * DAY).length} new sign-up(s) not verified yet`, tab: "Users" }] : []),
-    ];
+    const attention = attentionItems({
+      newLeads: leads.filter((l) => l.status === "new").length,
+      pastDue: pastDue.length,
+      activeAlerts: alertDocs.filter((a) => (a.state ?? "active") === "active").length,
+      failedRuns24h: runs24h.filter((r) => r.status === "failed").length,
+      unverifiedSignups7d: users.filter((u) => !u.verified && u.signedUpAt >= now - 7 * DAY).length,
+    });
 
     return {
       generatedAt: now,

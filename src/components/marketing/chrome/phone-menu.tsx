@@ -39,7 +39,19 @@ const slide = {
  * description, and the section's featured page last. Opened on a page inside a section, it starts
  * on that section. The buttons stay pinned at the bottom.
  */
-export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: string; signedIn: boolean; onClose: () => void }) {
+export function PhoneMenu({
+  currentPath,
+  signedIn,
+  dashboardHref = appHref("/dashboard"),
+  onSignOut,
+  onClose,
+}: {
+  currentPath: string;
+  signedIn: boolean;
+  dashboardHref?: string;
+  onSignOut?: () => void;
+  onClose: () => void;
+}) {
   const here = findHere(SECTIONS, currentPath);
   const calm = useReducedMotion();
   const [open, setOpen] = useState<number | null>(here && here.section < MENUS.length ? here.section : null);
@@ -218,15 +230,19 @@ export function PhoneMenu({ currentPath, signedIn, onClose }: { currentPath: str
             </button>
           </div>
         )}
-        <Link href={appHref(signedIn ? "/dashboard" : "/sign-up")} onClick={onClose} className={`${primary("ink")} !w-full !justify-between`}>
+        <Link href={signedIn ? dashboardHref : appHref("/sign-up")} onClick={onClose} className={`${primary("ink")} !w-full !justify-between`}>
           {signedIn ? "Dashboard" : "Start free"} <ArrowRight className="size-5" aria-hidden="true" />
         </Link>
-        <div className={`grid gap-3 ${signedIn ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_auto]"}`}>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
           <button type="button" onClick={copyPrompt} className={`${LABEL} flex h-12 min-w-0 items-center justify-between gap-2 border-2 px-4 outline-offset-2 focus-visible:outline-2 focus-visible:outline-[#f4d44d] ${copy === "copied" ? "border-[#eceae3] bg-[#eceae3] text-[#090909]" : "border-[#eceae3]"}`}>
             <span className="truncate">{copy === "copied" ? "Copied · paste it in" : "Copy setup prompt"}</span>
             {copy === "copied" ? <Check className="size-4 shrink-0" aria-hidden="true" /> : <Copy className="size-4 shrink-0" aria-hidden="true" />}
           </button>
-          {!signedIn && (
+          {signedIn ? (
+            <button type="button" onClick={onSignOut} className={`${LABEL} flex h-12 items-center border-2 border-[#eceae3] px-4 outline-offset-2 focus-visible:outline-2 focus-visible:outline-[#f4d44d]`}>
+              Sign out
+            </button>
+          ) : (
             <Link href="/cloud?next=/sign-in" onClick={onClose} className={`${LABEL} flex h-12 items-center border-2 border-[#eceae3] px-4 outline-offset-2 focus-visible:outline-2 focus-visible:outline-[#f4d44d]`}>
               Sign in
             </Link>

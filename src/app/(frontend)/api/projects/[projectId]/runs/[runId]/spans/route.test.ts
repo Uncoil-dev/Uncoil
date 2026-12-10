@@ -17,6 +17,7 @@ vi.mock("@/lib/tinybird", () => ({
 }));
 
 const { GET } = await import("./route");
+const { accessKey, rememberAccess } = await import("@/lib/access-cache");
 const { isAuthenticated } = await import("@/lib/auth-server");
 const { getSpansForRun } = await import("@/lib/tinybird");
 
@@ -93,3 +94,21 @@ test.each(["?sort=name", "?sort=cost&direction=up", "?direction=asc", "?limit=0"
     expect(getSpansForRun).not.toHaveBeenCalled();
   },
 );
+
+test("opening a trace right after this session loaded the project's list reads spans without another sign-in check", async () => {
+  const signedIn = (cookie: string) => new NextRequest("https://uncoil.test/api/projects/p1/runs/r1/spans", { headers: { cookie: `__session_token=${cookie}` } });
+  const open = (cookie: string) => GET(signedIn(cookie), { params: Promise.resolve({ projectId: "p1", runId: "r1" }) });
+  vi.mocked(isAuthenticated).mockClear();
+  vi.mocked(getSpansForRun).mockResolvedValue([span("a", 1)] as never);
+  rememberAccess(accessKey(signedIn("listed"), "project", "p1"));
+
+  const fast = await open("listed");
+  expect(fast.status).toBe(200);
+  expect((await fast.json()).spans.map((s: { spanId: string }) => s.spanId)).toEqual(["a"]);
+  expect(isAuthenticated).not.toHaveBeenCalled();
+  expect(query).not.toHaveBeenCalled();
+
+  // Another session, with no recent project check of its own, still goes through the full check.
+  vi.mocked(isAuthenticated).mockResolvedValue(false);
+  expect((await open("other")).status).toBe(401);
+});

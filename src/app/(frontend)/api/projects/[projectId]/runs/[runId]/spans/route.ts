@@ -48,6 +48,22 @@ async function readSpans(
     }
   }
 
+  // Opening a trace from the Tracing list: the list request checked this session's access to the project
+  // within the last minute (denyProjectAccess), so self-hosted ClickHouse is read directly, the same way the
+  // list itself is, without a Convex token, run lookup or cache write. Tinybird keeps the budgeted path below.
+  if (
+    req.nextUrl.searchParams.get("refresh") !== "manual" &&
+    analyticsBackend() === "clickhouse" &&
+    hasRecentAccess(accessKey(req, "project", projectId))
+  ) {
+    try {
+      const spans = (await getSpansForRun(runId, projectId)).map(normalizeSpan);
+      return NextResponse.json({ spans, meta: { source: "analytics", cacheStatus: "fresh", reason: "recent_access", updatedAt: Date.now(), ageMs: 0 } });
+    } catch (error) {
+      console.error("Direct span read failed, using the cached path:", error);
+    }
+  }
+
   if (!(await isAuthenticated())) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

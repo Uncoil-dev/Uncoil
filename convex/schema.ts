@@ -240,6 +240,8 @@ export default defineSchema({
     emailTo: v.array(v.string()),
     slackUrl: v.optional(v.string()),
     webhookUrl: v.optional(v.string()),
+    // Shared secret chosen by the owner; webhook posts carry an HMAC signature made with it. Never sent back to the browser.
+    webhookSecret: v.optional(v.string()),
     enabled: v.boolean(),
     // While this is in the future the rule still records alerts but sends no email, Slack or webhook.
     snoozedUntil: v.optional(v.number()),

@@ -16,6 +16,7 @@ import { EXCLUDE_PREFIX, parseSearch } from "@/lib/trace-search";
 import { looksLikeSentence } from "@/lib/plain-words-filter";
 import { LoadError } from "./load-error";
 import { SearchBox } from "./search-box";
+import { MeaningResults } from "./meaning-results";
 import { FeedbackCell, useFeedback, type FeedbackState } from "./feedback";
 import { RANGES, TimeRangePicker } from "./time-range-picker";
 import { EnvironmentSwitch } from "../environment-switch";
@@ -34,6 +35,7 @@ import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { compactNumber, costOutlier, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel, traceTotals } from "./format";
 import { recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
+import { SampleDataBanner } from "./sample-data-controls";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
 import { BatchBar } from "./batch-bar";
 import { keepListed, togglePage, toggleRun } from "./batch-select";
@@ -112,6 +114,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const [searchDraft, setSearchDraft] = useState(query.q ?? "");
   const [wordsBusy, setWordsBusy] = useState(false);
   const [searchError, setSearchError] = useState("");
+  // The open search by meaning, with the filters it ran on, so live refreshes do not start (and pay for) a new one.
+  const [meaning, setMeaning] = useState<{ text: string; params: string } | null>(null);
   const [columns, setColumns] = useState<string[]>(DEFAULT_COLUMNS);
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [now, setNow] = useState(() => Date.now());
@@ -441,7 +445,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 text-[#8B93A1]" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <label htmlFor="trace-search" className="sr-only">Search traces</label>
           <SearchBox id="trace-search" inputRef={searchRef} value={searchDraft} onChange={(value) => { setSearchDraft(value); setSearchError(""); }}
-            onApply={(patch) => update(patch)} facets={facets} query={query} error={searchError}
+            onApply={(patch) => update(patch)} onMeaning={projectId === DEMO_PROJECT_ID ? undefined : (text) => setMeaning({ text, params: apiParams.toString() })} facets={facets} query={query} error={searchError}
             placeholder="Search text, errors or stack traces, or filter: model:gpt-5  status:error  latency:>2s" />
           {looksLikeSentence(searchDraft) ? <button type="button" disabled={wordsBusy} onClick={() => void askPlainWords()} title="Turn this sentence into filters. Uses one AI check on Uncoil's model; your own model key is not limited." className="shrink-0 rounded border border-[#4A5260] px-1.5 py-0.5 text-xs text-[#E6E9EE] hover:border-[#F4D44D] disabled:opacity-50">{wordsBusy ? "Working…" : "Words to filters"}</button> : null}
           {query.q ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => { setSearchDraft(""); update({ q: "" }); }}>Clear</button> : <kbd className="hidden rounded border border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] sm:block" aria-hidden="true">/</kbd>}
@@ -516,6 +520,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
           {chartMode ? null : <TracesOverTime histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} />}
 
+          {meaning && !chartMode ? (
+            <MeaningResults key={`${meaning.text}\n${meaning.params}`} projectId={projectId} query={meaning.text} params={meaning.params}
+              onOpen={(runId) => update({ trace: runId }, false)} onClose={() => setMeaning(null)} />
+          ) : null}
+
           {chartMode ? null : (
             <GroupsPanel projectId={projectId} data={data ? data.errorGroups : undefined} open={errorsOpen} loading={loading} active={query.errorGroup} clock={clock}
               showResolved={query.showResolved === "1"} onResolved={() => setRefreshKey((key) => key + 1)} onToggleShowResolved={() => update({ showResolved: query.showResolved === "1" ? "" : "1" })}
@@ -524,6 +533,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                 setWhy((current) => current?.groupId === group.id && query.errorGroup === group.id ? current : { groupId: group.id, text: whyFailingAnswer(group, query.errorGroup ? 0 : stats?.errors ?? 0) }); setPickedGroup({ id: group.id, label: errorGroupLabel(group) }); update({ errorGroup: group.id, trace: group.sampleRunId ?? "" }); }}
               onSelect={(group) => { setWhy(null); setPickedGroup({ id: group.id, label: errorGroupLabel(group) }); update({ errorGroup: query.errorGroup === group.id ? "" : group.id }); }} />
           )}
+
+          {!chartMode && projectId !== DEMO_PROJECT_ID && rows.some((row) => row.environment === "sample") ? <SampleDataBanner projectId={projectId} onDone={() => setRefreshKey((key) => key + 1)} /> : null}
 
           {chartMode ? null : (
             <PathsPanel projectId={projectId} params={apiParams} open={pathsOpen} active={query.path} onToggle={() => setPathsOpen(!pathsOpen)}
@@ -541,7 +552,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             ) : chartMode ? (
               <TraceCharts projectId={projectId} filterParams={activityParams} histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} />
             ) : !loading && rows.length === 0 && emptyState.kind === "setup" && projectId !== DEMO_PROJECT_ID ? (
-              <FirstTraceEmpty projectId={projectId} title="Every run of your agent will land here" description="Each trace shows the steps, the model calls, what it cost and where it failed. Send one and this page fills in within seconds." />
+              <FirstTraceEmpty projectId={projectId} onSampleLoaded={() => setRefreshKey((key) => key + 1)} title="Every run of your agent will land here" description="Each trace shows the steps, the model calls, what it cost and where it failed. Send one and this page fills in within seconds." />
             ) : !loading && rows.length === 0 && emptyState.kind === "range" ? (
               <div className="my-10"><EmptyNotice art="filtered" title={emptyState.title} description="Older traces may still be in this project. Widen the time range to see them."
                 action="Show 90 days" onClick={() => { setNow(Date.now()); update({ range: "90d", from: "", to: "" }); }} /></div>

@@ -32,6 +32,7 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type 
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
+import { prefetchSpans } from "./span-prefetch";
 import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel, traceTotals } from "./format";
 import { recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -61,6 +62,7 @@ const ERRORS_STORAGE = "uncoil.tracing.errorGroups";
 /** URL keys that change the view, not the data, so they are not sent to the API. */
 const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step", "ask"];
 const EDGE_SEPARATOR = "\u2192";
+const HOVER_PREFETCH_MS = 120;
 
 function currentUrlQuery(): TraceQuery {
   if (typeof window === "undefined") return {};
@@ -139,6 +141,13 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const searchRef = useRef<HTMLInputElement>(null);
   const selected = query.trace ?? null;
   const requestId = useRef(0);
+  // Resting on a row for a moment starts loading its steps; a pointer sweeping across the list starts nothing.
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const hoverRow = useCallback((runId: string | null) => {
+    clearTimeout(hoverTimer.current);
+    if (runId && runId !== selected) hoverTimer.current = setTimeout(() => void prefetchSpans(projectId, runId).catch(() => undefined), HOVER_PREFETCH_MS);
+  }, [projectId, selected]);
+  useEffect(() => () => clearTimeout(hoverTimer.current), []);
 
   // Column choice lives in this browser's storage, which only exists after hydration.
   // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -612,6 +621,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                     <tr key={row.runId} aria-selected={selected === row.runId} tabIndex={0} aria-label={traceRowLabel(row)}
                       className={`cursor-pointer transition-colors duration-700 ${selected === row.runId ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : fresh.has(row.runId) ? "bg-[#1F2A1F]" : Number(row.errorCount) > 0 && !runRecovered(row) ? "bg-[#1A1012] shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : "hover:bg-[#12161C]"}`}
                       onClick={() => update({ trace: row.runId }, false)}
+                      onPointerEnter={() => hoverRow(row.runId)} onPointerLeave={() => hoverRow(null)} onFocus={() => hoverRow(row.runId)}
                       onKeyDown={(event) => {
                         // Enter or Space on the row itself opens it; keys on links and buttons inside the row keep their own action.
                         if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;

@@ -40,3 +40,8 @@ test("only sessions and users are valid kinds", () => {
   assert.ok(isGroupKind("session") && isGroupKind("user"));
   assert.ok(!isGroupKind("runs") && !isGroupKind(""));
 });
+
+test("eval runs are hidden unless the link asks for them", () => {
+  assert.equal(parseGroupFilters(new URLSearchParams(), NOW).evals, false);
+  assert.equal(parseGroupFilters(new URLSearchParams({ evals: "1" }), NOW).evals, true);
+});

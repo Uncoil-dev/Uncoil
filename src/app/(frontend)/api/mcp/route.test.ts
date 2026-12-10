@@ -5,6 +5,7 @@ const listTraces = vi.fn();
 const getRunSummary = vi.fn();
 const getSpansForRun = vi.fn();
 const consumeRateLimit = vi.fn();
+const fixCheckFor = vi.fn();
 
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query }) }));
 vi.mock("@/lib/tinybird", () => ({
@@ -12,6 +13,7 @@ vi.mock("@/lib/tinybird", () => ({
   getRunSummary: (...args: unknown[]) => getRunSummary(...args),
   getSpansForRun: (...args: unknown[]) => getSpansForRun(...args),
 }));
+vi.mock("@/lib/fix-check", () => ({ fixCheckFor: (...args: unknown[]) => fixCheckFor(...args) }));
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
 
@@ -36,6 +38,7 @@ beforeEach(() => {
   getRunSummary.mockReset();
   getSpansForRun.mockReset();
   consumeRateLimit.mockReset();
+  fixCheckFor.mockReset();
   consumeRateLimit.mockResolvedValue({ allowed: true, remaining: 119, retryAfterSeconds: 60 });
   query.mockImplementation(async (_fn: unknown, args: { apiKeyHash?: string }) => (args.apiKeyHash ? { _id: "proj_A" } : null));
   listTraces.mockResolvedValue({ rows: [row], total: 1, page: 0, pageSize: 20 });
@@ -58,7 +61,7 @@ describe("POST /api/mcp", () => {
     const init = await (await call({ jsonrpc: "2.0", id: 1, method: "initialize" })).json();
     expect(init.result.serverInfo.name).toBe("uncoil-traces");
     const list = await (await call({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
-    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_runs", "get_run", "find_failed_runs", "get_span"]);
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_runs", "get_run", "find_failed_runs", "get_span", "check_fix"]);
   });
 
   it("list_runs scopes to the key's project, clamps the limit and redacts errors", async () => {
@@ -176,5 +179,28 @@ describe("POST /api/mcp", () => {
     expect((await call({ jsonrpc: "2.0", id: 1, method: "tools/list", pad: "x".repeat(20_000) })).status).toBe(413);
     expect((await (await tool("list_runs", { limit: "lots" })).json()).error.code).toBe(-32602);
     expect((await (await tool("get_run", { runId: 42 })).json()).error.code).toBe(-32602);
+  });
+
+  it("check_fix returns the before/after check for a run and looks up the fix note time from the run's failure", async () => {
+    const check = { groupId: "ab12", status: "fixed", runsBefore: 40, failedBefore: 10, runsAfter: 50, failedAfter: 0 };
+    fixCheckFor.mockImplementation(async (_project: string, _target: unknown, savedAt: (id: string) => Promise<number | null>) => {
+      expect(await savedAt("run_1")).toBe(1700000000000);
+      return { check };
+    });
+    query.mockImplementation(async (_fn: unknown, args: { fingerprint?: string }) => (args.fingerprint ? [{ note: "x", createdAt: 1700000000000 }] : { _id: "proj_A" }));
+    const output = (await (await tool("check_fix", { runId: "run_1" })).json()).result.content[0].text as string;
+    expect(output).toContain('"status": "fixed"');
+    expect(fixCheckFor.mock.calls[0][0]).toBe("proj_A");
+    expect(fixCheckFor.mock.calls[0][1]).toEqual({ runId: "run_1", group: undefined, since: undefined });
+  });
+
+  it("check_fix reports a tool error when nothing can be checked and rejects bad arguments", async () => {
+    fixCheckFor.mockResolvedValue({ status: 404, error: "No fix is saved for this failure yet." });
+    const missing = (await (await tool("check_fix", { runId: "run_1" })).json()).result;
+    expect(missing.isError).toBe(true);
+    expect(missing.content[0].text).toContain("No fix is saved");
+    expect((await (await tool("check_fix", {})).json()).result.isError).toBe(true);
+    expect((await (await tool("check_fix", { runId: "r", since: 7 })).json()).error.code).toBe(-32602);
+    expect(fixCheckFor).toHaveBeenCalledTimes(1);
   });
 });

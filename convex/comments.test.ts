@@ -152,6 +152,15 @@ test("viewers and outsiders cannot add notes but viewers can read them", async (
   expect(notes.map((n) => n.content)).toEqual(["hello"]);
 });
 
+test("annotators can add run notes and span comments", async () => {
+  const { t, projectId } = await setup();
+  const annotator = t.withIdentity({ subject: "ann", orgId: "org", orgRole: "org:annotator" });
+  await annotator.mutation(api.comments.createRunNote, { projectId, runId: "run-1", content: "wrong tool" });
+  await annotator.mutation(api.comments.create, { projectId, spanId: "span-1", runId: "run-1", content: "here" });
+  const notes = await annotator.query(api.comments.listRunNotes, { projectId, runId: "run-1" });
+  expect(notes.map((n) => n.content)).toEqual(["wrong tool"]);
+});
+
 test("span comments are trimmed, validated and scoped to the project", async () => {
   const { t, owner, outsider, projectId } = await setup();
   const otherProject = await t.run((ctx) =>

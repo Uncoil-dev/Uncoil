@@ -99,6 +99,27 @@ const SETS = {
     { kind: "hatch", top: "6%", left: "56%", w: 420, strong: true },
     { kind: "steps", top: "64%", left: "88%", w: 220, flip: true },
   ],
+  // The roadmap page: one sheet per light section, none shared with the homepage.
+  roadTop: [
+    { kind: "ruler", top: "20px", left: "6%", w: 260, strong: true },
+    { kind: "steps", top: "54%", left: "88%", w: 240, flip: true },
+    { kind: "crop", top: "8%", left: "84%", w: 160, strong: true },
+    { kind: "hatch", top: "calc(100% - 34px)", left: "12%", w: 420 },
+  ],
+  roadNext: [
+    { kind: "spans", top: "4%", left: "2%", w: 180, strong: true },
+    { kind: "arcs", top: "62%", left: "90%", w: 220, flip: true },
+  ],
+  roadRules: [
+    { kind: "bracket", top: "10%", left: "1%", w: 52, strong: true },
+    { kind: "fan", top: "64%", left: "86%", w: 280, flip: true },
+    { kind: "ruler", top: "calc(100% - 46px)", left: "56%", w: 220 },
+  ],
+  roadAsk: [
+    { kind: "frames", top: "8%", left: "84%", w: 240 },
+    { kind: "fault", top: "58%", left: "-3%", w: 240 },
+    { kind: "crop", top: "calc(100% - 120px)", left: "80%", w: 150, strong: true },
+  ],
   // The use case pages: one set per section, so the four sheets never share a backdrop.
   caseTop: [
     { kind: "bracket", top: "10%", left: "1%", w: 48, strong: true },
@@ -214,6 +235,22 @@ const SETS = {
     { kind: "frames", top: "2%", left: "80%", w: 260 },
     { kind: "ruler", top: "94%", left: "70%", w: 240 },
   ],
+  // The About page: its own sheet per light section, none shared with the homepage.
+  aboutWhy: [
+    { kind: "crop", top: "5%", left: "3%", w: 170, strong: true },
+    { kind: "steps", top: "64%", left: "88%", w: 220, flip: true },
+    { kind: "hatch", top: "calc(100% - 28px)", left: "12%", w: 420 },
+  ],
+  aboutRules: [
+    { kind: "ruler", top: "26px", left: "54%", w: 260, strong: true },
+    { kind: "notch", top: "48%", left: "-3%", w: 200 },
+    { kind: "fan", top: "72%", left: "86%", w: 260, flip: true },
+  ],
+  aboutClose: [
+    { kind: "frames", top: "6%", left: "86%", w: 220 },
+    { kind: "arcs", top: "62%", left: "-5%", w: 260 },
+    { kind: "hatch", top: "20px", left: "24%", w: 420, strong: true },
+  ],
   stack: [
     { kind: "plug", top: "6%", left: "-5%", w: 260 },
     { kind: "ruler", top: "3%", left: "70%", w: 220 },
@@ -324,6 +361,17 @@ const SETS = {
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
   ],
+  // Contact: a margin ruler and crop marks round the ruled sheet, then frames and a fan round the form.
+  ruled: [
+    { kind: "ruler", top: "6%", left: "4%", w: 220, strong: true },
+    { kind: "crop", top: "8%", left: "84%", w: 160, strong: true },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "58%", w: 420 },
+  ],
+  post: [
+    { kind: "frames", top: "6%", left: "86%", w: 220 },
+    { kind: "fan", top: "64%", left: "-3%", w: 300, flip: true },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "70%", w: 200 },
+  ],
   // The status page's history sheet: a band behind the heading, crop marks round the ledger, a ruler under it.
   uptime: [
     { kind: "band", top: "10%", left: "-5%", w: 300 },
@@ -414,6 +462,28 @@ const SETS = {
   docsRead: [
     { kind: "bracket", top: "40px", left: "calc(100% - 70px)", w: 48 },
     { kind: "ruler", top: "18px", left: "3%", w: 200 },
+  ],
+  // Pricing page: span bars and a ruler for what counts, a cut corner and stepped bracket for the table,
+  // nested frames and a fan for AI checks, arcs and hatching for the questions.
+  counts: [
+    { kind: "spans", top: "6%", left: "2%", w: 200, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "30%", w: 260, strong: true },
+    { kind: "notch", top: "60%", left: "-4%", w: 180 },
+  ],
+  table: [
+    { kind: "bracket", top: "30%", left: "calc(100% - 76px)", w: 56, strong: true },
+    { kind: "steps", top: "-2%", left: "-4%", w: 240 },
+    { kind: "crop", top: "calc(100% - 90px)", left: "6%", w: 160, strong: true },
+  ],
+  checks: [
+    { kind: "frames", top: "4%", left: "-5%", w: 240 },
+    { kind: "fan", top: "70%", left: "88%", w: 260, flip: true },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "50%", w: 420, strong: true },
+  ],
+  pricefaq: [
+    { kind: "arcs", top: "8%", left: "86%", w: 260 },
+    { kind: "hatch", top: "16px", left: "4%", w: 360, strong: true },
+    { kind: "ruler", top: "calc(100% - 50px)", left: "70%", w: 220, strong: true },
   ],
 } satisfies Record<string, readonly Mark[]>;
 

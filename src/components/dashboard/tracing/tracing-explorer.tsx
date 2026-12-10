@@ -31,9 +31,10 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type 
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
-import { compactNumber, costOutlier, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel } from "./format";
+import { compactNumber, costOutlier, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel, traceTotals } from "./format";
 import { recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
+import { SampleDataBanner } from "./sample-data-controls";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
 import { BatchBar } from "./batch-bar";
 import { keepListed, togglePage, toggleRun } from "./batch-select";
@@ -277,6 +278,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   }, [listParams, live, projectId, query.from, query.range, query.to, requestKey, settledKey]);
 
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
+  const totals = useMemo(() => traceTotals(rows), [rows]);
   const feedback = useFeedback(projectId, useMemo(() => rows.map((row) => row.runId), [rows]), projectId !== DEMO_PROJECT_ID && columns.includes("feedback"));
   const stats = data?.stats;
   // Ticked runs that a filter or page change removed from the list no longer count.
@@ -524,6 +526,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               onSelect={(group) => { setWhy(null); setPickedGroup({ id: group.id, label: errorGroupLabel(group) }); update({ errorGroup: query.errorGroup === group.id ? "" : group.id }); }} />
           )}
 
+          {!chartMode && projectId !== DEMO_PROJECT_ID && rows.some((row) => row.environment === "sample") ? <SampleDataBanner projectId={projectId} onDone={() => setRefreshKey((key) => key + 1)} /> : null}
+
           {chartMode ? null : (
             <PathsPanel projectId={projectId} params={apiParams} open={pathsOpen} active={query.path} onToggle={() => setPathsOpen(!pathsOpen)}
               onSelect={(path) => { setPickedPath({ id: path.id, label: pathLabel(path) }); update({ path: query.path === path.id ? "" : path.id }); }} />
@@ -540,7 +544,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             ) : chartMode ? (
               <TraceCharts projectId={projectId} filterParams={activityParams} histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} />
             ) : !loading && rows.length === 0 && emptyState.kind === "setup" && projectId !== DEMO_PROJECT_ID ? (
-              <FirstTraceEmpty projectId={projectId} title="Every run of your agent will land here" description="Each trace shows the steps, the model calls, what it cost and where it failed. Send one and this page fills in within seconds." />
+              <FirstTraceEmpty projectId={projectId} onSampleLoaded={() => setRefreshKey((key) => key + 1)} title="Every run of your agent will land here" description="Each trace shows the steps, the model calls, what it cost and where it failed. Send one and this page fills in within seconds." />
             ) : !loading && rows.length === 0 && emptyState.kind === "range" ? (
               <div className="my-10"><EmptyNotice art="filtered" title={emptyState.title} description="Older traces may still be in this project. Widen the time range to see them."
                 action="Show 90 days" onClick={() => { setNow(Date.now()); update({ range: "90d", from: "", to: "" }); }} /></div>
@@ -567,6 +571,16 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                         </th>
                       );
                     })}
+                  </tr>
+                  <tr className="text-left font-mono text-xs text-[#C9CED6]" data-testid="trace-totals">
+                    {columns.map((id, index) => (
+                      <td key={id} className="border-b border-[#1F242C] bg-[#10141A] px-2.5 py-1.5">
+                        {index === 0 ? <span className="whitespace-nowrap" title={`Totals for the ${totals.count} traces listed on this page, after filters`}>Totals</span>
+                          : id === "status" ? `${totals.errors} error${totals.errors === 1 ? "" : "s"}`
+                          : id === "cost" ? formatCost(totals.costUsd)
+                          : id === "latency" ? `p50 ${formatDuration(totals.p50Ms)}` : null}
+                      </td>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className={loading ? "opacity-60" : ""}>

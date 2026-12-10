@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { redactString } from "@/lib/redaction";
-import { RedactionRuleTable, RULE_ROWS, toggleRule } from "./project-privacy-controls";
+import { RedactionRuleTable, RetentionPanel, RULE_ROWS, toggleRule } from "./project-privacy-controls";
 
 describe("privacy rule rows", () => {
   it("shows the exact token the server stores for each example", () => {
@@ -29,5 +29,17 @@ describe("privacy rule rows", () => {
     const html = renderToStaticMarkup(createElement(RedactionRuleTable, { enabled: false, rules: ["email", "phone"], onChange: () => {} }));
     expect(html).not.toContain('aria-checked="true"');
     expect(html.match(/disabled=""/g)).toHaveLength(RULE_ROWS.length);
+  });
+
+  it("leaves retention editable for an organization admin and read-only for others once locked", () => {
+    const base = { planDays: 30, traceDays: "30", experimentDays: "", onTraceDays: () => {}, onExperimentDays: () => {}, onLock: () => {} };
+    const admin = renderToStaticMarkup(createElement(RetentionPanel, { ...base, locked: true, canLock: true }));
+    expect(admin.match(/disabled=""/g)).toBeNull();
+    expect(admin).toContain('aria-checked="true"');
+    const member = renderToStaticMarkup(createElement(RetentionPanel, { ...base, locked: true, canLock: false }));
+    expect(member.match(/disabled=""/g)).toHaveLength(3);
+    expect(member).toContain("Locked by an organization admin");
+    const unlocked = renderToStaticMarkup(createElement(RetentionPanel, { ...base, locked: false, canLock: false }));
+    expect(unlocked.match(/disabled=""/g)).toHaveLength(1);
   });
 });

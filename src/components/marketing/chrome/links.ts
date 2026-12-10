@@ -13,6 +13,7 @@ export const FOOTER_GROUPS = [
 
 export const FINE_PRINT = [
   ["Where your data lives", "/security#data"],
+  ["Rate limits", "/rate-limits"],
   ["Privacy", "/privacy"],
   ["Terms", "/terms"],
   ["Cookies", "/cookie-policy"],

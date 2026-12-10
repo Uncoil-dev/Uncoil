@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PREFETCH_TTL_MS, clearPrefetchedSpans, prefetchSpans, takeSpans } from "./span-prefetch";
+import { PREFETCH_TTL_MS, clearPrefetchedSpans, neighbourRunIds, prefetchSpans, takeSpans } from "./span-prefetch";
 
 const spans = (status = 200) => vi.fn(async () => new Response(JSON.stringify({ spans: [{ spanId: "s1" }] }), { status }));
 
@@ -28,5 +28,13 @@ describe("span prefetch", () => {
     const read = await takeSpans("p1", "run-1", fetcher, 1_100);
     expect(read.status).toBe(503);
     expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("names the traces the arrow keys open next, and none when nothing in the list is open", () => {
+    expect(neighbourRunIds(["a", "b", "c"], "b")).toEqual(["c", "a"]);
+    expect(neighbourRunIds(["a", "b", "c"], "a")).toEqual(["b"]);
+    expect(neighbourRunIds(["a", "b", "c"], "c")).toEqual(["b"]);
+    expect(neighbourRunIds(["a", "b"], "gone")).toEqual([]);
+    expect(neighbourRunIds(["a", "b"], null)).toEqual([]);
   });
 });

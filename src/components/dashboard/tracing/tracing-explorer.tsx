@@ -32,7 +32,7 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type 
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
-import { prefetchSpans } from "./span-prefetch";
+import { neighbourRunIds, prefetchSpans } from "./span-prefetch";
 import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel, traceTotals } from "./format";
 import { recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -63,6 +63,8 @@ const ERRORS_STORAGE = "uncoil.tracing.errorGroups";
 const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step", "ask"];
 const EDGE_SEPARATOR = "\u2192";
 const HOVER_PREFETCH_MS = 120;
+// Long enough that the open trace's own request goes first.
+const NEIGHBOUR_PREFETCH_MS = 400;
 
 function currentUrlQuery(): TraceQuery {
   if (typeof window === "undefined") return {};
@@ -315,6 +317,13 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
 
   const selectedIndex = rows.findIndex((row) => row.runId === selected);
+  // Once a trace is open, the ones above and below it start loading so the arrow keys open them at once.
+  const neighbourKey = neighbourRunIds(rows.map((row) => row.runId), selected).join("\n");
+  useEffect(() => {
+    if (!neighbourKey) return;
+    const timer = setTimeout(() => { for (const runId of neighbourKey.split("\n")) void prefetchSpans(projectId, runId).catch(() => undefined); }, NEIGHBOUR_PREFETCH_MS);
+    return () => clearTimeout(timer);
+  }, [neighbourKey, projectId]);
   const selectIndex = useCallback((delta: number) => {
     if (!rows.length) return;
     const index = rows.findIndex((row) => row.runId === selected);
@@ -621,7 +630,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                     <tr key={row.runId} aria-selected={selected === row.runId} tabIndex={0} aria-label={traceRowLabel(row)}
                       className={`cursor-pointer transition-colors duration-700 ${selected === row.runId ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : fresh.has(row.runId) ? "bg-[#1F2A1F]" : Number(row.errorCount) > 0 && !runRecovered(row) ? "bg-[#1A1012] shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : "hover:bg-[#12161C]"}`}
                       onClick={() => update({ trace: row.runId }, false)}
-                      onPointerEnter={() => hoverRow(row.runId)} onPointerLeave={() => hoverRow(null)} onFocus={() => hoverRow(row.runId)}
+                      onPointerEnter={() => hoverRow(row.runId)} onPointerDown={() => void prefetchSpans(projectId, row.runId).catch(() => undefined)} onPointerLeave={() => hoverRow(null)} onFocus={() => hoverRow(row.runId)}
                       onKeyDown={(event) => {
                         // Enter or Space on the row itself opens it; keys on links and buttons inside the row keep their own action.
                         if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;

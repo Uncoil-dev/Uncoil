@@ -23,11 +23,11 @@ export default async function AnswerPage({ params }: { params: Promise<{ slug: s
     answerFaqJsonLd(a),
   ];
   return (
-    <div className="overflow-x-clip bg-[#090909]">
+    <div className="overflow-x-clip">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(schema) }} />
       <AnswerTop a={a} />
       <AnswerDetail a={a} />
-      <MoreAnswers slug={a.slug} />
+      <MoreAnswers a={a} />
     </div>
   );
 }

@@ -302,6 +302,23 @@ const SETS = {
     { kind: "bracket", top: "30%", left: "1%", w: 48, strong: true },
     { kind: "fan", top: "calc(100% - 140px)", left: "78%", w: 260, flip: true },
   ],
+  // The answers pages: a stepped bracket and ruler beside the question index, crop marks round an
+  // answer's picture, and a hatched band with frames down the long-form column.
+  askIndex: [
+    { kind: "bracket", top: "30%", left: "-1%", w: 48, strong: true },
+    { kind: "ruler", top: "6%", left: "62%", w: 240 },
+    { kind: "fan", top: "82%", left: "86%", w: 260, flip: true },
+  ],
+  askTop: [
+    { kind: "crop", top: "8%", left: "88%", w: 160, strong: true },
+    { kind: "notch", top: "56%", left: "-3%", w: 200 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "52%", w: 360 },
+  ],
+  askRead: [
+    { kind: "frames", top: "4%", left: "86%", w: 220 },
+    { kind: "band", top: "46%", left: "-6%", w: 300, flip: true },
+    { kind: "steps", top: "80%", left: "88%", w: 200 },
+  ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
@@ -381,6 +398,22 @@ const SETS = {
     { kind: "notch", top: "10%", left: "88%", w: 180, flip: true },
     { kind: "fan", top: "calc(100% - 90px)", left: "-2%", w: 260 },
     { kind: "ruler", top: "calc(100% - 36px)", left: "64%", w: 220, strong: true },
+  ],
+  // Docs: a ruler and nested frames round the start tiles, a fan and crop marks round the shelf of
+  // guides, and a quiet bracket and ruler beside the reading column.
+  docsTop: [
+    { kind: "ruler", top: "6%", left: "4%", w: 220, strong: true },
+    { kind: "frames", top: "8%", left: "84%", w: 240 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "52%", w: 420, strong: true },
+  ],
+  docsShelf: [
+    { kind: "fan", top: "-2%", left: "-3%", w: 300 },
+    { kind: "crop", top: "3%", left: "86%", w: 160, strong: true },
+    { kind: "spans", top: "calc(100% - 90px)", left: "80%", w: 160, strong: true },
+  ],
+  docsRead: [
+    { kind: "bracket", top: "40px", left: "calc(100% - 70px)", w: 48 },
+    { kind: "ruler", top: "18px", left: "3%", w: 200 },
   ],
 } satisfies Record<string, readonly Mark[]>;
 

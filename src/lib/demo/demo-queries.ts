@@ -8,8 +8,8 @@ import { stepKind } from "@/components/dashboard/tracing/format";
 import { validTraceSort } from "@/lib/trace-sort";
 import type { GroupFilters, GroupKind } from "@/lib/group-filters";
 import type { GroupRow, GroupStats } from "@/lib/tinybird-groups";
-import { DEMO_CLASSIFY_PROMPT, DEMO_FALLBACK_PROMPT, demoGroupId, demoPromptVersion, demoRuns, demoSteps, demoSupportPrompt, type DemoRun } from "./demo-project";
 import { dailyFailureDigest, dailyWindows, summarizeDay } from "@/lib/daily-failures";
+import { DEMO_CLASSIFY_PROMPT, DEMO_FALLBACK_PROMPT, demoGroupId, demoPromptVersion, demoRuns, demoSteps, demoSupportPrompt, type DemoRun } from "./demo-project";
 
 /** In-memory twins of the analytics queries behind the Tracing page, run over the demo project's runs. */
 

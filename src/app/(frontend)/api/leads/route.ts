@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
   if (clean(body.website)) return browserForm ? backToContact(request, "success") : NextResponse.json({ ok: true });
   const inputError = leadInputError(body);
   if (inputError) return browserForm ? backToContact(request, "error") : NextResponse.json({ error: inputError }, { status: 422 });
-  const name = clean(body.name) || "Newsletter subscriber", email = clean(body.email).toLowerCase(), message = clean(body.message) || (clean(body.intent) === "newsletter" ? "Newsletter subscription" : "Contact request");
+  const name = clean(body.name) || (clean(body.intent) === "newsletter" ? "Newsletter subscriber" : "Website visitor"), email = clean(body.email).toLowerCase(), message = clean(body.message) || (clean(body.intent) === "newsletter" ? "Newsletter subscription" : "Contact request");
   const sourcePath = clean(body.sourcePath) || "/contact";
   const dedupeKey = createHash("sha256").update(`${email}|${sourcePath}|${message}`).digest("hex").slice(0, 32);
   try {

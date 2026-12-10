@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
+import { roleCanAnnotate, roleCanChange } from "./memberRoles";
 
 function orgId(identity: unknown) {
   const value = (identity as { orgId?: unknown; org_id?: unknown }).orgId ?? (identity as { org_id?: unknown }).org_id;
@@ -11,12 +12,20 @@ function canAccess(project: Doc<"projects">, identity: { subject: string; tokenI
   const id = orgId(identity);
   return Boolean(id && project.clerkOrgId === id) || project.clerkUserId === identity.subject;
 }
-async function requireProject(ctx: QueryCtx | MutationCtx, projectId: Id<"projects">) {
+/** Labelling and review work: every member but viewers. */
+async function requireAnnotator(ctx: MutationCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Unauthorized");
   const project = await ctx.db.get(projectId);
   if (!project || !canAccess(project, identity)) throw new Error("Project not found or access denied");
-  return { identity };
+  if (!roleCanAnnotate(project, identity)) throw new Error("Annotator access required");
+  return { identity, project };
+}
+/** Handing work to other people: developers and up. */
+async function requireManager(ctx: MutationCtx, projectId: Id<"projects">) {
+  const found = await requireAnnotator(ctx, projectId);
+  if (!roleCanChange(found.project, found.identity)) throw new Error("Developer access required");
+  return found;
 }
 
 export const list = query({
@@ -37,7 +46,7 @@ export const list = query({
 export const create = mutation({
   args: { projectId: v.id("projects"), traceId: v.string(), spanId: v.optional(v.string()), label: v.optional(v.string()), labels: v.optional(v.array(v.string())), notes: v.optional(v.string()), confidence: v.optional(v.number()), agreementGroupId: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const { identity } = await requireProject(ctx, args.projectId);
+    const { identity } = await requireAnnotator(ctx, args.projectId);
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
     if (args.confidence !== undefined && (args.confidence < 0 || args.confidence > 1)) throw new Error("Confidence must be between 0 and 1");
     return ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, status: "queued", label: args.label?.trim() || undefined, labels: args.labels, notes: args.notes?.trim() || undefined, confidence: args.confidence, agreementGroupId: args.agreementGroupId?.trim() || undefined, createdBy: identity.subject, createdAt: Date.now() });
@@ -47,7 +56,7 @@ export const create = mutation({
 export const update = mutation({
   args: { projectId: v.id("projects"), annotationId: v.id("annotations"), status: v.union(v.literal("queued"), v.literal("in_review"), v.literal("completed")), label: v.optional(v.string()), labels: v.optional(v.array(v.string())), notes: v.optional(v.string()), confidence: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    await requireAnnotator(ctx, args.projectId);
     const annotation = await ctx.db.get(args.annotationId);
     if (!annotation || annotation.projectId !== args.projectId) throw new Error("Annotation not found");
     if (args.confidence !== undefined && (args.confidence < 0 || args.confidence > 1)) throw new Error("Confidence must be between 0 and 1");
@@ -58,7 +67,7 @@ export const update = mutation({
 export const assign = mutation({
   args: { projectId: v.id("projects"), annotationId: v.id("annotations"), assignee: v.string(), method: v.union(v.literal("manual"), v.literal("round_robin"), v.literal("least_loaded")) },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    await requireManager(ctx, args.projectId);
     const annotation = await ctx.db.get(args.annotationId);
     if (!annotation || annotation.projectId !== args.projectId) throw new Error("Annotation not found");
     const assignee = args.assignee.trim();
@@ -70,7 +79,7 @@ export const assign = mutation({
 export const assignNext = mutation({
   args: { projectId: v.id("projects"), reviewerIds: v.array(v.string()), strategy: v.union(v.literal("round_robin"), v.literal("least_loaded")) },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    await requireManager(ctx, args.projectId);
     const reviewers = args.reviewerIds.map((reviewer) => reviewer.trim()).filter(Boolean);
     if (!reviewers.length) throw new Error("At least one reviewer is required");
     const next = await ctx.db.query("annotations").withIndex("by_projectId_and_status", (q) => q.eq("projectId", args.projectId).eq("status", "queued")).order("asc").first();
@@ -112,7 +121,7 @@ export const agreement = query({
 export const claim = mutation({
   args: { projectId: v.id("projects"), annotationId: v.id("annotations") },
   handler: async (ctx, args) => {
-    const { identity } = await requireProject(ctx, args.projectId);
+    const { identity } = await requireAnnotator(ctx, args.projectId);
     const annotation = await ctx.db.get(args.annotationId);
     if (!annotation || annotation.projectId !== args.projectId) throw new Error("Annotation not found");
     const existing = await ctx.db.query("annotationReviews").withIndex("by_annotationId_and_reviewerId", (q) => q.eq("annotationId", args.annotationId).eq("reviewerId", identity.subject)).first();
@@ -127,7 +136,7 @@ export const claim = mutation({
 export const submitReview = mutation({
   args: { projectId: v.id("projects"), annotationId: v.id("annotations"), label: v.optional(v.string()), score: v.optional(v.number()), notes: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const { identity } = await requireProject(ctx, args.projectId);
+    const { identity } = await requireAnnotator(ctx, args.projectId);
     const annotation = await ctx.db.get(args.annotationId);
     if (!annotation || annotation.projectId !== args.projectId) throw new Error("Annotation not found");
     if (args.score !== undefined && (args.score < 0 || args.score > 1)) throw new Error("Review score must be between 0 and 1");
@@ -143,7 +152,7 @@ export const submitReview = mutation({
 export const release = mutation({
   args: { projectId: v.id("projects"), annotationId: v.id("annotations") },
   handler: async (ctx, args) => {
-    const { identity } = await requireProject(ctx, args.projectId);
+    const { identity } = await requireAnnotator(ctx, args.projectId);
     const annotation = await ctx.db.get(args.annotationId);
     if (!annotation || annotation.projectId !== args.projectId) throw new Error("Annotation not found");
     if (annotation.status !== "in_review") throw new Error("Only an item in review can be put back");

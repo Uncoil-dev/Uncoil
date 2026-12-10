@@ -99,6 +99,12 @@ const SETS = {
     { kind: "band", top: "46%", left: "-6%", w: 300, flip: true },
     { kind: "steps", top: "80%", left: "88%", w: 200 },
   ],
+  // The error page's ways on: a stepped bracket, a notch and a ruler, like a detour sketched in.
+  detour: [
+    { kind: "bracket", top: "14%", left: "calc(100% - 76px)", w: 56, strong: true },
+    { kind: "notch", top: "58%", left: "-3%", w: 220, flip: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "54%", w: 220, strong: true },
+  ],
   // Free tools: a workbench shelf of frames, the once-versus-always sheet, the how-to bench and the letter.
   toolsShelf: [
     { kind: "frames", top: "6%", left: "88%", w: 200 },
@@ -222,10 +228,58 @@ const SETS = {
     { kind: "ruler", top: "36%", left: "72%", w: 220, strong: true },
     { kind: "hatch", top: "3%", left: "40%", w: 420, strong: true },
   ],
+  // The integrations page: plugs and a ruler round the stack finder's sheet.
+  plugs: [
+    { kind: "plug", top: "4%", left: "88%", w: 220, strong: true },
+    { kind: "frames", top: "62%", left: "-4%", w: 240 },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "52%", w: 240, strong: true },
+  ],
+  // Under its questions: span bars, a bracket and a fan, none of them shared with the homepage.
+  wire: [
+    { kind: "spans", top: "8%", left: "84%", w: 170, strong: true },
+    { kind: "bracket", top: "30%", left: "1%", w: 48, strong: true },
+    { kind: "fan", top: "calc(100% - 140px)", left: "78%", w: 260, flip: true },
+  ],
   secure: [
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
+  ],
+  // The sign-in sheet: marks only in the form's margins, a hatch by the logo, a fan low left, crop marks and a ruler.
+  access: [
+    { kind: "hatch", top: "4%", left: "24%", w: 300, flip: true },
+    { kind: "fan", top: "56%", left: "-6%", w: 340, flip: true, strong: true },
+    { kind: "crop", top: "84%", left: "31%", w: 150, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "16%", w: 220, strong: true },
+  ],
+  // The sign-up sheet: a fan low on the right, a ruler under the form and a stepped corner on the left.
+  signup: [
+    { kind: "fan", top: "calc(100% - 250px)", left: "74%", w: 260, strong: true },
+    { kind: "ruler", top: "calc(100% - 92px)", left: "8%", w: 200, strong: true },
+    { kind: "steps", top: "36%", left: "-14%", w: 180, flip: true },
+  ],
+  // The password reset sheet: a ruler across the top, a stepped corner low right and crop marks low left.
+  recover: [
+    { kind: "ruler", top: "5%", left: "30%", w: 240, strong: true },
+    { kind: "steps", top: "calc(100% - 190px)", left: "70%", w: 200, strong: true },
+    { kind: "crop", top: "78%", left: "-2%", w: 150, strong: true },
+  ],
+  // The sign-in error sheet: one fault mark by the form and a notch in the bottom margin.
+  fault: [
+    { kind: "fault", top: "16%", left: "72%", w: 200, strong: true },
+    { kind: "notch", top: "calc(100% - 150px)", left: "6%", w: 180, strong: true },
+  ],
+  // The invitation sheet: nested frames top right, arcs low left and a ruler under the form.
+  invite: [
+    { kind: "frames", top: "4%", left: "76%", w: 220, strong: true },
+    { kind: "arcs", top: "64%", left: "-8%", w: 260, strong: true },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "40%", w: 200, strong: true },
+  ],
+  // The terminal sheet: span bars by the heading, a bracket down the right margin and a hatch at the foot.
+  terminal: [
+    { kind: "spans", top: "12%", left: "2%", w: 140, strong: true },
+    { kind: "bracket", top: "40%", left: "calc(100% - 70px)", w: 56, strong: true },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "10%", w: 380, strong: true },
   ],
   // Refer: crop marks and a ruler round the ruled sheet, a notch and a fan in the far margins.
   fine: [

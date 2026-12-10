@@ -148,5 +148,11 @@ test("retiredModelNote names the successor of a retired model and ignores curren
   assert.equal(retiredModelNote("anthropic/claude-opus-4-1-20250805"), "Older model. Newer: claude-opus-4-8");
   assert.equal(retiredModelNote("claude-sonnet-4-6"), null);
   assert.equal(retiredModelNote("claude-opus-4-8"), null);
+  assert.equal(retiredModelNote("gpt-5-2025-08-07"), "Older model. Newer: gpt-6.2-sol");
+  assert.equal(retiredModelNote("openai/o3-mini"), "Older model. Newer: gpt-6.2-sol");
+  assert.equal(retiredModelNote("gpt-5-mini"), "Older model. Newer: gpt-6.1-terra");
+  assert.equal(retiredModelNote("claude-opus-4-5-20251101"), "Older model. Newer: claude-opus-5-5");
+  assert.equal(retiredModelNote("gpt-4o"), null);
+  assert.equal(retiredModelNote("gpt-6.2-sol"), null);
   assert.equal(retiredModelNote(undefined), null);
 });

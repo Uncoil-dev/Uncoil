@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildAgentPrompt } from "./quickstart-agent-prompt";
+import { agentLinks, buildAgentPrompt } from "./quickstart-agent-prompt";
 
 describe("buildAgentPrompt", () => {
   it("walks the agent through login, init and the setup check for TypeScript", () => {
@@ -16,7 +16,11 @@ describe("buildAgentPrompt", () => {
     const prompt = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" });
     expect(prompt).toContain("pip install uncoil-sdk");
     expect(prompt).toContain("uncoil.init()");
-    expect(prompt).toContain("uncoil-doctor");
+    expect(prompt).toContain("Run: uncoil doctor");
+    expect(prompt).toContain("Run: uncoil login");
+    expect(prompt).not.toContain("npx");
+    expect(prompt).not.toContain("uncoil-doctor");
+    expect(buildAgentPrompt({ lang: "python", region: "us", projectId: "p1" })).toContain("uncoil login --region us");
   });
 
   it("signs in to the US region when the dashboard runs there", () => {
@@ -44,5 +48,30 @@ describe("buildAgentPrompt", () => {
     const us = buildAgentPrompt({ lang: "python", region: "us", projectId: "p1" });
     expect(eu).toContain("This project is in the Europe region (UNCOIL_REGION=eu, host eu.cloud.uncoil.dev).");
     expect(us).toContain("This project is in the United States region (UNCOIL_REGION=us, host us.cloud.uncoil.dev).");
+  });
+});
+
+describe("agentLinks", () => {
+  const prompt = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
+
+  it("opens Claude Code and Cursor with the whole prompt filled in", () => {
+    const links = agentLinks(prompt);
+    const claude = new URL(links.find((l) => l.id === "claude-code")!.href);
+    const cursor = new URL(links.find((l) => l.id === "cursor")!.href);
+    expect(claude.protocol).toBe("claude-cli:");
+    expect(claude.searchParams.get("q")).toBe(prompt);
+    expect(cursor.origin + cursor.pathname).toBe("https://cursor.com/link/prompt");
+    expect(cursor.searchParams.get("text")).toBe(prompt);
+  });
+
+  it("drops a button when the prompt is too long for that app", () => {
+    expect(agentLinks("x".repeat(5001)).map((l) => l.id)).toEqual(["cursor"]);
+    expect(agentLinks("x".repeat(10_001))).toEqual([]);
+  });
+
+  it("never puts an API key in a link", () => {
+    for (const link of agentLinks(`${prompt}\nUNCOIL_API_KEY=uncoil_sk_live_eu_secret`)) {
+      expect(link.href).not.toContain("uncoil_sk_");
+    }
   });
 });

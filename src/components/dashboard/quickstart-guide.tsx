@@ -4,12 +4,12 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { motion, useReducedMotion } from "framer-motion";
-import { ArrowRight, BookOpen, Check, Copy } from "lucide-react";
+import { ArrowRight, BookOpen, Check, Copy, ExternalLink } from "lucide-react";
 
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { copyText } from "@/lib/clipboard";
-import { buildAgentPrompt } from "@/lib/quickstart-agent-prompt";
+import { agentLinks, buildAgentPrompt } from "@/lib/quickstart-agent-prompt";
 import { keyEnvLines } from "@/lib/quickstart-env";
 import { scoreSnippet } from "@/lib/score-snippets";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
@@ -38,7 +38,7 @@ const BARS = [
 export const SNIPPETS: Record<Lang, { install: string; doctor: string; code: string; file: string }> = {
   python: {
     install: "pip install uncoil-sdk",
-    doctor: "python -m uncoil doctor",
+    doctor: "uncoil doctor",
     file: "agent.py",
     code: `import uncoil
 
@@ -67,8 +67,9 @@ main(); // run it once to send your first trace
 
 const NO_KEY_HINT = "Your full key was shown only once, when it was made. Create a new key, then put it in your agent's environment.";
 
+/** Agent setup has no key step: the agent's `login` makes the project a new key, so a key copied here would stop working. */
 export function quickstartSteps(mode: "agent" | "manual"): StepId[] {
-  return mode === "agent" ? ["method", "key", "prompt", "verify"] : ["method", "install", "instrument", "key", "verify"];
+  return mode === "agent" ? ["method", "prompt", "verify"] : ["method", "install", "instrument", "key", "verify"];
 }
 
 /** Copies text; resolves to the id on success and null when the browser blocks the clipboard. */
@@ -178,10 +179,19 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
             {current === "prompt" ? (
               <div className="space-y-4">
                 <pre className="max-h-64 overflow-auto whitespace-pre-wrap border border-[#1F242C] bg-[#0B0D10] p-4 font-mono text-[12px] leading-relaxed text-[#E6E9EE]">{agentPrompt}</pre>
-                <button type="button" onClick={() => copy("prompt", agentPrompt)} className="inline-flex h-10 items-center gap-2 bg-[#f4d44d] px-5 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-colors hover:bg-[#fff4b5]">
-                  {done === "prompt" ? <Check className="size-4" /> : <Copy className="size-4" />}
-                  {done === "prompt" ? "Copied" : failed === "prompt" ? "Copy failed" : "Copy prompt"}
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => copy("prompt", agentPrompt)} className="inline-flex h-10 items-center gap-2 bg-[#f4d44d] px-5 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-colors hover:bg-[#fff4b5]">
+                    {done === "prompt" ? <Check className="size-4" /> : <Copy className="size-4" />}
+                    {done === "prompt" ? "Copied" : failed === "prompt" ? "Copy failed" : "Copy prompt"}
+                  </button>
+                  {agentLinks(agentPrompt).map((link) => (
+                    <a key={link.id} href={link.href} {...(link.id === "cursor" ? { target: "_blank", rel: "noopener noreferrer" } : {})} className="inline-flex h-10 items-center gap-2 border border-[#262C35] px-4 font-mono text-[11px] uppercase tracking-[0.1em] !text-[#E6E9EE] transition-colors hover:border-[#f4d44d]">
+                      <ExternalLink className="size-4" aria-hidden="true" />
+                      {link.label}
+                    </a>
+                  ))}
+                </div>
+                <p className="font-sans text-[12px] leading-5 text-[#8B93A1]">The open buttons type the prompt in for you; press Enter there to start. Claude Code opens in your home folder, so tell it which project to set up.</p>
               </div>
             ) : null}
             {current === "install" ? <Code code={snippet.install} id="install" file="terminal" copied={done === "install"} failed={failed === "install"} onCopy={() => copy("install", snippet.install)} /> : null}

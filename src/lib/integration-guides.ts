@@ -23,7 +23,7 @@ export const verify = (name: string): IntegrationStep => ({
 
 const COST_NOTE = {
   title: "About cost",
-  body: "Uncoil records the tokens the provider returns. A dollar cost is shown when you give the wrapper your own rates with calculate_cost (Python) or calculateCost (TypeScript), so the number always matches your real price plan.",
+  body: "Uncoil records the tokens the provider returns and prices well-known models from public list prices, so cost shows from the first trace. For your exact price plan, save your own prices in the project settings or give the wrapper your rates with calculate_cost (Python) or calculateCost (TypeScript).",
 };
 
 const LABEL_NOTE = {
@@ -486,7 +486,7 @@ const reply = await ollama.chat.completions.create({
     notes: [
       LABEL_NOTE,
       { title: "Your prompts leave your machine", body: "The model runs locally, but Uncoil is a hosted service, so the prompts and answers you record are sent to it. To keep content out, turn off input and output capture on the wrapper, or use the redaction options in the SDK." },
-      { title: "Local models cost nothing per call", body: "Uncoil only shows a dollar cost when you pass your own rates. For local models you can leave it out, or put in an estimate of your hardware cost per token." },
+      { title: "Local models cost nothing per call", body: "Local models are not on Uncoil's list of public prices, so they show tokens and no dollar cost. If a local model uses a vendor's model name, save it with a price of 0 in the project settings, or put in an estimate of your hardware cost per token." },
     ],
     doc: "provider-integrations",
     faq: [

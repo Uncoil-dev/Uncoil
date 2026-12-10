@@ -13,6 +13,8 @@ import { siteBase } from "./alertMessages";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
 
 const DAY = 24 * 60 * 60_000;
+export const DEFAULT_SEND_DAY = 0;
+export const DEFAULT_SEND_HOUR = 8;
 const SITE = siteBase(process.env.SITE_URL);
 
 async function requireProject(ctx: QueryCtx, projectId: Id<"projects">) {
@@ -53,6 +55,8 @@ export const get = query({
       emailTo: settings?.emailTo ?? [],
       hasSlack: Boolean(settings?.slackUrl),
       lastSentWeek: settings?.lastSentWeek ?? null,
+      sendDay: settings?.sendDay ?? DEFAULT_SEND_DAY,
+      sendHour: settings?.sendHour ?? DEFAULT_SEND_HOUR,
       emailConfigured: Boolean(process.env.RESEND_API_KEY),
       truncated: built.truncated || false,
       preview: { ...summaryLines(built.projectName, built.summary, built.budgets), totals: built.summary.current, topRuns: built.summary.topRuns },
@@ -62,7 +66,7 @@ export const get = query({
 });
 
 export const save = mutation({
-  args: { projectId: v.id("projects"), enabled: v.boolean(), emailTo: v.array(v.string()), slackUrl: v.optional(v.string()), clearSlack: v.optional(v.boolean()) },
+  args: { projectId: v.id("projects"), enabled: v.boolean(), emailTo: v.array(v.string()), slackUrl: v.optional(v.string()), clearSlack: v.optional(v.boolean()), sendDay: v.optional(v.number()), sendHour: v.optional(v.number()) },
   handler: async (ctx, args) => {
     await requireProject(ctx, args.projectId);
     const emailTo = [...new Set(args.emailTo.map((email) => email.trim().toLowerCase()).filter(Boolean))].slice(0, 10);
@@ -70,7 +74,11 @@ export const save = mutation({
     const existing = await ctx.db.query("weeklySummaries").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).unique();
     const slackUrl = args.clearSlack ? undefined : cleanSlackUrl(args.slackUrl) ?? existing?.slackUrl;
     if (args.enabled && emailTo.length === 0 && !slackUrl) throw new Error("Add an email address or a Slack link first");
-    const next = { enabled: args.enabled, emailTo, slackUrl, updatedAt: Date.now() };
+    const sendDay = args.sendDay ?? existing?.sendDay;
+    const sendHour = args.sendHour ?? existing?.sendHour;
+    if (sendDay !== undefined && !(Number.isInteger(sendDay) && sendDay >= 0 && sendDay <= 6)) throw new Error("Pick a day of the week");
+    if (sendHour !== undefined && !(Number.isInteger(sendHour) && sendHour >= 0 && sendHour <= 23)) throw new Error("Pick an hour between 0 and 23");
+    const next = { enabled: args.enabled, emailTo, slackUrl, sendDay, sendHour, updatedAt: Date.now() };
     if (existing) await ctx.db.patch(existing._id, next);
     else await ctx.db.insert("weeklySummaries", { projectId: args.projectId, ...next });
   },
@@ -90,9 +98,13 @@ export const sendTest = mutation({
   },
 });
 
-export const enabledIds = internalQuery({
-  args: {},
-  handler: async (ctx) => (await ctx.db.query("weeklySummaries").withIndex("by_enabled", (q) => q.eq("enabled", true)).take(500)).map((doc) => doc._id),
+/** Enabled summaries whose chosen send day (0 = Monday) and hour (UTC) match. */
+export const dueIds = internalQuery({
+  args: { day: v.number(), hour: v.number() },
+  handler: async (ctx, { day, hour }) =>
+    (await ctx.db.query("weeklySummaries").withIndex("by_enabled", (q) => q.eq("enabled", true)).take(500))
+      .filter((doc) => (doc.sendDay ?? DEFAULT_SEND_DAY) === day && (doc.sendHour ?? DEFAULT_SEND_HOUR) === hour)
+      .map((doc) => doc._id),
 });
 
 /** Marks the week as sent before sending, so a retry can never email the same week twice. */
@@ -153,12 +165,14 @@ export const deliver = internalAction({
   },
 });
 
-/** Monday morning run. The week key is the Monday it fires on. */
+/** Hourly run: sends to every summary whose chosen day and hour it is. The week key is that week's Monday. */
 export const sendAll = internalAction({
   args: {},
   handler: async (ctx) => {
-    const weekKey = periodBounds("week", Date.now()).key;
-    const ids: Id<"weeklySummaries">[] = await ctx.runQuery(internal.weeklySummary.enabledIds, {});
+    const now = Date.now();
+    const weekKey = periodBounds("week", now).key;
+    const date = new Date(now);
+    const ids: Id<"weeklySummaries">[] = await ctx.runQuery(internal.weeklySummary.dueIds, { day: (date.getUTCDay() + 6) % 7, hour: date.getUTCHours() });
     for (const summaryId of ids) {
       try {
         const claimed: boolean = await ctx.runMutation(internal.weeklySummary.claimWeek, { summaryId, weekKey });

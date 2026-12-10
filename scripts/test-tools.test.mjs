@@ -78,6 +78,7 @@ const PREVIOUSLY_LISTED = [
   "src/lib/tools/calculators.test.ts",
   "src/lib/tools/json-fixer.test.ts",
   "src/lib/tools/log-checker.test.ts",
+  "src/lib/tools/log-scrubber.test.ts",
   "src/lib/tools/models.test.ts",
   "src/lib/tools/observability-bill.test.ts",
   "src/lib/tools/prompt-checker.test.ts",

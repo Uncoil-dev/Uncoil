@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { savedViewState } from "@/lib/saved-view-state";
+import { STARTER_VIEWS } from "@/lib/starter-views";
 import { returnFocus } from "./focus-return";
 type View = {
   _id: string;
@@ -249,6 +250,27 @@ export function SavedViews({
             <p role="status" className="text-xs">
               {message}
             </p>
+          ) : null}
+          {target === "traces" ? (
+            <ul aria-label="Starter views" className="mb-2 border-b border-[#262C35] pb-2">
+              {STARTER_VIEWS.map((starter) => (
+                <li key={starter.id}>
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between gap-2 py-1 text-left text-xs hover:text-white"
+                    onClick={() => {
+                      setActive(null);
+                      applied.current = null;
+                      setOpen(false);
+                      onApply({ ...starter.query, ...(query.range ? { range: query.range } : {}) }, columns);
+                    }}
+                  >
+                    <span className="truncate">{starter.name}</span>
+                    <span className="shrink-0 text-[#8B93A1]">{starter.hint}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           ) : null}
           <ul className="max-h-52 overflow-y-auto">
             {views.map((view) => (

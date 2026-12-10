@@ -14,12 +14,14 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
   const [threshold, setThreshold] = useState("5");
   const [windowMinutes, setWindowMinutes] = useState(60);
   const [environment, setEnvironment] = useState("");
+  const [minRuns, setMinRuns] = useState("");
   const [emails, setEmails] = useState(defaultEmail);
   const [useEmail, setUseEmail] = useState(true);
   const [useSlack, setUseSlack] = useState(false);
   const [useWebhook, setUseWebhook] = useState(false);
   const [slackUrl, setSlackUrl] = useState("");
   const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookSecret, setWebhookSecret] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -28,8 +30,11 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
   const limit = Number(threshold);
   const valid = threshold.trim() !== "" && Number.isFinite(limit) && limit >= 0;
   const effectiveWindow = config.fixedWindow ?? windowMinutes;
+  const floor = Number(minRuns);
+  const floorValid = minRuns.trim() === "" || (Number.isInteger(floor) && floor >= 0);
+  const effectiveMinRuns = metric !== "minutes_without_runs" && minRuns.trim() !== "" && floor > 0 ? floor : undefined;
 
-  const preview = useQuery(api.alertRules.preview, valid ? { projectId: projectId as Id<"projects">, metric, threshold: limit, windowMinutes: effectiveWindow, environment: environment.trim() || undefined } : "skip");
+  const preview = useQuery(api.alertRules.preview, valid && floorValid ? { projectId: projectId as Id<"projects">, metric, threshold: limit, windowMinutes: effectiveWindow, minRuns: effectiveMinRuns, environment: environment.trim() || undefined } : "skip");
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -43,12 +48,13 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!valid) { setError("Enter a limit of zero or more."); return; }
+    if (!floorValid) { setError("Enter a whole number of runs, or leave it empty."); return; }
     if (!(useEmail || useSlack || useWebhook)) { setError("Choose at least one way to be told."); return; }
     if ((useSlack && !slackUrl.trim()) || (useWebhook && !webhookUrl.trim())) { setError("Paste the link for each way you switched on."); return; }
     setSaving(true);
     setError("");
     try {
-      await create({ projectId: projectId as Id<"projects">, name: name.trim() || autoName, metric, threshold: limit, windowMinutes: effectiveWindow, environment: environment.trim() || undefined, emailTo: useEmail ? emails.split(/[,\s]+/).filter(Boolean) : [], slackUrl: useSlack ? slackUrl.trim() : undefined, webhookUrl: useWebhook ? webhookUrl.trim() : undefined });
+      await create({ projectId: projectId as Id<"projects">, name: name.trim() || autoName, metric, threshold: limit, windowMinutes: effectiveWindow, minRuns: effectiveMinRuns, environment: environment.trim() || undefined, emailTo: useEmail ? emails.split(/[,\s]+/).filter(Boolean) : [], slackUrl: useSlack ? slackUrl.trim() : undefined, webhookUrl: useWebhook ? webhookUrl.trim() : undefined, webhookSecret: useWebhook ? webhookSecret.trim() || undefined : undefined });
       onClose();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message.replace(/^.*Uncaught Error:\s*/, "") : "Could not save the rule.");
@@ -94,6 +100,13 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
               <span>in environment</span>
               <input aria-label="Environment (optional)" placeholder="any" value={environment} onChange={(event) => setEnvironment(event.target.value)} className={`${field} w-28 placeholder:text-[#6B7380]`} />
             </div>
+            {metric !== "minutes_without_runs" ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-[14px]">
+                <span>Only when at least</span>
+                <input aria-label="Minimum runs (optional)" inputMode="numeric" placeholder="any" value={minRuns} onChange={(event) => setMinRuns(event.target.value)} className={`${field} w-20 placeholder:text-[#6B7380]`} />
+                <span>runs happened in that time</span>
+              </div>
+            ) : null}
           </div>
           <div className="border-b border-[#1F242C] px-4 py-3">
             <div className="mb-2 text-[10px] tracking-[0.12em] text-[#6B7380]">PREVIEW · LAST 7 DAYS</div>
@@ -126,7 +139,9 @@ export function AlertRuleForm({ projectId, defaultEmail, onClose }: { projectId:
               <div className="mt-2.5">
                 <input aria-label="Webhook link" type="password" autoComplete="off" value={webhookUrl} onChange={(event) => setWebhookUrl(event.target.value)} placeholder="https://example.com/uncoil-alerts" className="h-9 w-full border border-[#262C35] bg-[#111418] px-2.5 font-mono text-[12px] outline-none focus:border-[#4A5260]" />
                 <p className="mt-1 text-[11px] text-[#6B7380]">We send a JSON message to this address whenever the rule fires. It must be a public https link.</p>
-                <TestLink projectId={projectId} kind="webhook" url={webhookUrl} />
+                <input aria-label="Signing secret (optional)" type="password" autoComplete="off" value={webhookSecret} onChange={(event) => setWebhookSecret(event.target.value)} placeholder="Signing secret (optional, 16+ characters)" className="mt-2 h-9 w-full border border-[#262C35] bg-[#111418] px-2.5 font-mono text-[12px] outline-none focus:border-[#4A5260]" />
+                <p className="mt-1 text-[11px] text-[#6B7380]">With a secret, every message carries an X-Uncoil-Signature header so your server can check it came from Uncoil.</p>
+                <TestLink projectId={projectId} kind="webhook" url={webhookUrl} secret={webhookSecret} />
               </div>
             ) : null}
           </div>

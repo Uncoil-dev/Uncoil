@@ -26,7 +26,7 @@ export type DemoRun = {
   runId: string; seed: number; traceName: string; startMs: number; durationMs: number; spanCount: number; errorCount: number;
   totalCostUsd: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string; sessionId: string;
   environment: string; release: string; tags: string[]; input: string; output: string;
-  llmCalls: number; toolCalls: number; slowestStepMs: number; avgStepMs: number; ttftMs: number; retries: number; timeouts: number;
+  llmCalls: number; toolCalls: number; slowestStepMs: number; slowestStepName: string; avgStepMs: number; ttftMs: number; retries: number; timeouts: number;
   firstErrorType: string; firstErrorMessage: string; tools: string[]; models: string[]; spanTypes: string[]; nodeKeys: string[];
   errors: Array<{ tool: string; type: string; message: string; sample: string }>;
   meta: Record<string, string>;
@@ -188,8 +188,22 @@ const TOOL_TIMEOUT: Record<string, number> = { search_kb: 5000, lookup_order: 40
 
 type RunPlan = {
   runId: string; seed: number; traceName: string; scenario: string; startMs: number; environment: string; release: string;
-  user: string; session: string; tier: string; region: string; channel: string; ageDays: number;
+  user: string; session: string; tier: string; region: string; channel: string; ageDays: number; promptVersion: number;
 };
+
+// The shared answer prompt's history (every demo agent answers with it): v18 shipped with v1.14.0, and v19 went to
+// production 12 hours ago on its own, without a release. v19 asks for shorter answers, so final replies are shorter,
+// faster and cheaper.
+export const DEMO_CLASSIFY_PROMPT = "Classify the customer's request. Reply with one intent label.";
+export const DEMO_FALLBACK_PROMPT = "The previous step failed. Apologise and hand over to a human.";
+const SUPPORT_PROMPTS: Record<number, string> = {
+  17: "You are the support agent for Northwind. Be accurate, brief and kind.",
+  18: "You are the support agent for Northwind. Be accurate, brief and kind. Use only facts from the tool results.",
+  19: "You are the support agent for Northwind. Answer in two sentences or fewer, use only facts from the tool results, and say so when you are not sure.",
+};
+export const demoSupportPrompt = (version: number) => SUPPORT_PROMPTS[version] ?? SUPPORT_PROMPTS[18]!;
+/** The prompt version a run was made with, kept in its metadata so a rebuilt run matches the list. */
+export const demoPromptVersion = (run: { meta: Record<string, string> }) => Number(/@v(\d+)$/.exec(run.meta.prompt_version ?? "")?.[1] ?? 18);
 
 function stamp(ms: number) { return new Date(ms).toISOString().slice(0, 19).replace("T", " "); }
 
@@ -210,6 +224,7 @@ function planFor(slot: number, index: number, startMs: number, nowMs: number): R
     runId: `run_${hex(random, 12)}`, seed, traceName, scenario, startMs, environment, release: releaseAt(ageDays, environment === "staging"),
     user, session: `sess_${hashString(`${user}:${day}:${Math.floor(startMs / 21_600_000)}`).toString(36).slice(0, 8)}`,
     tier: TIERS[userIndex % TIERS.length]!, region: REGIONS[userIndex % REGIONS.length]!, channel: pick(random, CHANNELS), ageDays,
+    promptVersion: environment === "production" && ageDays <= 0.5 ? 19 : ageDays <= 9 ? 18 : 17,
   };
 }
 
@@ -269,6 +284,7 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
 
     if (step.kind === "llm") {
       tokens = tokensFor(random, step.name, isFinal);
+      if (isFinal && plan.promptVersion >= 19) tokens.output = Math.round(tokens.output * 0.55);
       ttft = step.name === MINI ? whole(random, 180, 420) : whole(random, 320, 880);
       latency = ttft + Math.round(tokens.output * (step.name === MINI ? between(random, 2.5, 5) : between(random, 4.5, 8.5)));
       const price = PRICE[step.name]!;
@@ -303,7 +319,7 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
     let input = "", output = "";
     if (full) {
       if (step.kind === "llm") {
-        const system = step.name === MINI && index === 0 ? "Classify the customer's request. Reply with one intent label." : "You are the support agent for Northwind. Be accurate, brief and kind. Use only facts from the tool results.";
+        const system = step.name === MINI && index === 0 ? DEMO_CLASSIFY_PROMPT : demoSupportPrompt(plan.promptVersion);
         const messages: Array<{ role: string; content: string }> = [{ role: "system", content: system }, { role: "user", content: question }];
         if (context) messages.push({ role: "tool", content: context });
         input = JSON.stringify(messages);
@@ -352,7 +368,7 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
       finalAnswer = FALLBACK_ANSWER;
       if (step.name === "issue_refund") tags.add("needs-review");
       spans.push({
-        ...base, spanId: `spn_${hex(random, 10)}`, spanType: "llm", input: full ? JSON.stringify([{ role: "system", content: "The previous step failed. Apologise and hand over to a human." }, { role: "user", content: question }]) : "",
+        ...base, spanId: `spn_${hex(random, 10)}`, spanType: "llm", input: full ? JSON.stringify([{ role: "system", content: DEMO_FALLBACK_PROMPT }, { role: "user", content: question }]) : "",
         output: full ? FALLBACK_ANSWER : "", latencyMs: fbLatency, costUsd: (fb.input * inPrice + fb.output * outPrice) / 1_000_000, modelId: FULL, toolName: "", parentSpanId: rootId,
         metadata: "{}", tags: [], inputTokens: fb.input, outputTokens: fb.output, ttftMs: whole(random, 300, 700), retryCount: 0, errorType: "", errorMessage: "", stackTrace: "",
         timedOut: false, timeoutMs: 0, startMs: cursor, createdAt: stamp(cursor),
@@ -362,7 +378,7 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
   });
 
   const end = cursor + whole(random, 3, 14);
-  const metadata = JSON.stringify({ channel: plan.channel, customer_tier: plan.tier, region: plan.region, prompt_version: `${plan.traceName}@v${plan.release.startsWith("v1.14") ? 18 : 17}` });
+  const metadata = JSON.stringify({ channel: plan.channel, customer_tier: plan.tier, region: plan.region, prompt_version: `${plan.traceName}@v${plan.promptVersion}` });
   for (const span of spans) span.tags = [...tags];
   spans.unshift({
     ...base, spanId: rootId, spanType: "agent", input: full ? JSON.stringify([{ role: "user", content: question }]) : "", output: full ? finalAnswer : "", latencyMs: end - plan.startMs,
@@ -388,6 +404,7 @@ function summarise(plan: RunPlan, spans: DemoSpan[]): DemoRun {
   for (const span of spans) if (span.modelId && span.costUsd > costliestValue) { costliest = span.modelId; costliestValue = span.costUsd; }
   const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
   const latencies = children.map((span) => span.latencyMs);
+  const slowest = children.reduce<DemoSpan | undefined>((best, span) => (!best || span.latencyMs > best.latencyMs ? span : best), undefined);
   const first = failedSpans[0];
   const meta = JSON.parse(root.metadata) as Record<string, string>;
   const usage: DemoRun["modelUsage"] = {};
@@ -402,7 +419,7 @@ function summarise(plan: RunPlan, spans: DemoSpan[]): DemoRun {
     totalCostUsd: spans.reduce((sum, span) => sum + span.costUsd, 0), inputTokens: spans.reduce((sum, span) => sum + span.inputTokens, 0), outputTokens: spans.reduce((sum, span) => sum + span.outputTokens, 0),
     modelId: costliest, endUserId: plan.user, sessionId: plan.session, environment: plan.environment, release: plan.release, tags: root.tags, input: root.input, output: root.output,
     llmCalls: children.filter((span) => span.spanType === "llm").length, toolCalls: children.filter((span) => span.spanType === "tool" || span.spanType === "retrieval").length,
-    slowestStepMs: Math.max(0, ...latencies), avgStepMs: latencies.length ? latencies.reduce((a, b) => a + b, 0) / latencies.length : 0,
+    slowestStepMs: Math.max(0, ...latencies), slowestStepName: slowest ? slowest.toolName || slowest.modelId || slowest.spanType : "", avgStepMs: latencies.length ? latencies.reduce((a, b) => a + b, 0) / latencies.length : 0,
     ttftMs: Math.min(...children.map((span) => span.ttftMs).filter((value) => value > 0), Infinity) === Infinity ? 0 : Math.min(...children.map((span) => span.ttftMs).filter((value) => value > 0)),
     retries: spans.reduce((sum, span) => sum + span.retryCount, 0), timeouts: spans.filter((span) => span.timedOut).length,
     firstErrorType: first?.errorType ?? "", firstErrorMessage: first?.errorMessage.slice(0, 200) ?? "",
@@ -457,7 +474,7 @@ export function demoSpans(runId: string, nowMs = Date.now()): { run: DemoRun; sp
   const startMs = run.startMs;
   const plan: RunPlan = {
     runId, seed: run.seed, traceName: run.traceName, scenario: scenarioOf(run), startMs, environment: run.environment, release: run.release,
-    user: run.endUserId, session: run.sessionId, tier: run.meta.customer_tier ?? "pro", region: run.meta.region ?? "eu-west", channel: run.meta.channel ?? "chat", ageDays: 0,
+    user: run.endUserId, session: run.sessionId, tier: run.meta.customer_tier ?? "pro", region: run.meta.region ?? "eu-west", channel: run.meta.channel ?? "chat", ageDays: 0, promptVersion: demoPromptVersion(run),
   };
   return { run, spans: buildSpans(plan, true) };
 }
@@ -474,7 +491,7 @@ function scenarioOf(run: DemoRun) {
 export function demoSteps(run: DemoRun) {
   const plan: RunPlan = {
     runId: run.runId, seed: run.seed, traceName: run.traceName, scenario: scenarioOf(run), startMs: run.startMs, environment: run.environment, release: run.release,
-    user: run.endUserId, session: run.sessionId, tier: run.meta.customer_tier ?? "pro", region: run.meta.region ?? "eu-west", channel: run.meta.channel ?? "chat", ageDays: 0,
+    user: run.endUserId, session: run.sessionId, tier: run.meta.customer_tier ?? "pro", region: run.meta.region ?? "eu-west", channel: run.meta.channel ?? "chat", ageDays: 0, promptVersion: demoPromptVersion(run),
   };
   return buildSpans(plan, false);
 }

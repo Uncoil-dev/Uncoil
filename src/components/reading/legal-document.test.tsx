@@ -27,7 +27,7 @@ describe("LegalDocument", () => {
   it("marks the document being read and links the other two", () => {
     const html = render();
     expect(html).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/terms"|<a[^>]*href="\/terms"[^>]*aria-current="page"/);
-    expect(html).toContain("You are here");
+    expect(html).toContain("Reading now");
     for (const href of ["/privacy", "/cookie-policy"]) expect(html).not.toMatch(new RegExp(`aria-current="page"[^>]*href="${href}"|href="${href}"[^>]*aria-current="page"`));
     expect(html.match(/href="\/privacy"/g)?.length).toBeGreaterThanOrEqual(2);
   });
@@ -42,11 +42,19 @@ describe("LegalDocument", () => {
     expect(html).toContain("Second duty.");
   });
 
-  it("names every key point and says what the walking robot shows, unless the page brings its own picture", () => {
+  it("names every key point and shows the date and reading time up top", () => {
     const html = render();
     for (const h of base.highlights) expect(html).toContain(`>${h.label}<`);
-    expect(html).toContain("The robot walks the three points in order.");
-    expect(render({ extra: createElement("div", null, "picture") })).not.toContain("The robot walks");
+    expect(html).toContain("16 May 2026");
+    expect(html).toContain("2 sections · 1 min read");
+  });
+
+  it("draws the data diagram only when the page has one", () => {
+    const stops = [{ icon: "code", label: "Stop 1 of 1", title: "Your app", body: "Spans leave the app." }];
+    expect(render()).not.toContain('id="data-flow"');
+    const html = render({ flow: { title: "Where a span goes.", stops } });
+    expect(html).toContain('id="data-flow"');
+    expect(html).toContain("Spans leave the app.");
   });
 
   it("never skips a heading level, so the key points sit under their own section heading", () => {

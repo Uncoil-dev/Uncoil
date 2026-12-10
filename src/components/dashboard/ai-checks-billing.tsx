@@ -1,0 +1,171 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { useMutation, useQuery } from "convex/react";
+
+import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
+import type { FunctionReturnType } from "convex/server";
+import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
+import { AI_CHECK_LEVEL_PRICES, AI_CHECK_PACKS } from "@/lib/ai-check-packs";
+import { AI_CHECK_LEVELS } from "@/lib/plan-limits";
+
+export type AiCheckSummary = FunctionReturnType<typeof api.aiChecks.summary>;
+
+const label = "font-mono text-[10px] uppercase tracking-[0.2em] text-[#8B93A1]";
+const n = (value: number) => value.toLocaleString("en-US");
+const date = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const dollars = (cents: number) => `$${cents / 100}`;
+
+/** Opens checkout for a pack or level, or applies a level change; returns where to go next, if anywhere. */
+export async function requestAiChecks(projectId: string, body: { pack: string } | { level: number }) {
+  const response = await fetch("/api/stripe/ai-checks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId, ...body }) });
+  const data = await response.json() as { url?: string; ok?: boolean; error?: string };
+  if (!response.ok) throw new Error(data.error || "Checkout is unavailable right now.");
+  return data.url ?? null;
+}
+
+/** What the section says about the balance: own checks first, then top-ups, then paused. */
+export function aiCheckStatus(summary: AiCheckSummary) {
+  const limit = summary.monthlyLimit ?? summary.dailyLimit;
+  const used = summary.monthlyLimit !== null ? summary.usedThisMonth : summary.usedToday;
+  const ownLeft = limit === null ? null : Math.max(0, limit - used);
+  const fill = limit ? Math.min(100, (used / limit) * 100) : 0;
+  const status = ownLeft === null ? "No limit" : ownLeft + summary.topupChecksLeft === 0 ? "Paused" : ownLeft === 0 ? "Using top-ups" : fill >= 80 ? "Getting close" : "On track";
+  return { limit, used, ownLeft, fill, status };
+}
+
+/** Billing page section for AI checks on Uncoil's model: what is left, the monthly level, top-ups, daily use and top-up history. */
+export function AiChecksBilling({ projectId }: { projectId: string }) {
+  const { isAuthenticated } = useConvexAuthReadiness();
+  const summary = useQuery(api.aiChecks.summary, isAuthenticated ? { projectId: projectId as Id<"projects"> } : "skip");
+  const setAlerts = useMutation(api.aiChecks.setAlerts);
+  if (!summary) return <div className="h-96 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
+  return <AiChecksBillingView summary={summary} projectId={projectId} onAlertsChange={(alerts) => setAlerts({ projectId: projectId as Id<"projects">, alerts })} />;
+}
+
+export function AiChecksBillingView({ summary, projectId, onAlertsChange }: { summary: AiCheckSummary; projectId: string; onAlertsChange?: (alerts: boolean) => Promise<unknown> }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const paid = summary.planTier === "pro" || summary.planTier === "team";
+  const { limit, used, ownLeft, fill, status } = aiCheckStatus(summary);
+  const peak = Math.max(1, ...summary.days.map((day) => day.judge + day.tests));
+
+  async function buy(key: string, body: { pack: string } | { level: number }) {
+    setBusy(key);
+    setError(null);
+    try {
+      const url = await requestAiChecks(projectId, body);
+      if (url) window.location.assign(url);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Checkout is unavailable right now.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section id="ai-checks" className="scroll-mt-24 border border-[#262C35] bg-[#0E1115] p-6" aria-label="AI checks">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className={label}>AI checks on Uncoil&apos;s model · {summary.monthlyLimit !== null ? "this month" : "today"}</div>
+          <div className="mt-3 flex items-baseline gap-3 font-mono">
+            <span className="text-4xl text-[#E6E9EE]">{n(used)}</span>
+            <span className="text-[12px] text-[#8B93A1]">{limit === null ? "used, no limit on this plan" : `of ${n(limit)} included`}</span>
+          </div>
+        </div>
+        <span className={`px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.15em] ${status === "Paused" || status === "Using top-ups" ? "bg-[#F4D44D] text-[#0B0D10]" : "border border-[#262C35] text-[#E6E9EE]"}`}>{status}</span>
+      </div>
+
+      {limit !== null ? (
+        <div className="relative mt-6 h-4 border border-[#262C35] bg-[#0B0D10]" role="meter" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={Math.min(used, limit)} aria-label={`${n(used)} of ${n(limit)} AI checks used`}>
+          <div className={`absolute inset-y-0 left-0 ${fill >= 80 ? "bg-[#F4D44D]" : "bg-[#E6E9EE]"}`} style={{ width: `${fill}%` }} />
+          <div className="absolute -inset-y-1 left-[80%] w-px bg-[#6B7380]" />
+        </div>
+      ) : null}
+
+      <dl className="mt-6 grid gap-px border border-[#262C35] bg-[#262C35] sm:grid-cols-3">
+        {[
+          ["Left on your plan", ownLeft === null ? "No limit" : n(ownLeft)],
+          ["Top-up checks left", n(summary.topupChecksLeft)],
+          [summary.monthlyLimit !== null ? "Resets" : "Free checks reset", summary.monthlyLimit !== null ? "1st of next month, UTC" : "Midnight UTC"],
+        ].map(([term, value]) => (
+          <div key={term} className="bg-[#0E1115] p-4">
+            <dt className={label}>{term}</dt>
+            <dd className="mt-2 font-mono text-lg text-[#E6E9EE]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <div>
+          <label htmlFor="ai-check-level" className={label}>Monthly AI check level</label>
+          {paid ? (
+            <select id="ai-check-level" value={summary.level} disabled={busy !== null} onChange={(event) => buy("level", { level: Number(event.target.value) })} className="mt-2 block w-full border border-[#262C35] bg-[#0B0D10] p-2.5 font-mono text-[12px] text-[#E6E9EE]">
+              {AI_CHECK_LEVELS.map((level) => <option key={level} value={level}>{level === 0 ? "None, plan only" : `+${n(level)} a month · ${dollars(AI_CHECK_LEVEL_PRICES[level])}/mo`}</option>)}
+            </select>
+          ) : (
+            <p className="mt-2 font-mono text-[11px] text-[#8B93A1]">Monthly levels come with Pro or Team. <Link href="/pricing" className="text-[#E6E9EE] underline">See plans</Link></p>
+          )}
+          <p className="mt-2 font-mono text-[11px] leading-relaxed text-[#8B93A1]">Paid up front each month. A higher level is charged in full and starts once paid; a lower one applies right away with no refund.</p>
+        </div>
+        <div>
+          <div className={label}>Top up, one-time</div>
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {AI_CHECK_PACKS.map((pack) => (
+              <button key={pack.id} type="button" disabled={busy !== null} onClick={() => buy(pack.id, { pack: pack.id })} className="border border-[#262C35] p-2.5 text-left font-mono transition-colors hover:border-[#F4D44D] disabled:opacity-50">
+                <span className="block text-[13px] text-[#E6E9EE]">{n(pack.checks)}</span>
+                <span className="block text-[11px] text-[#8B93A1]">{busy === pack.id ? "Opening…" : dollars(pack.priceCents)}</span>
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 font-mono text-[11px] leading-relaxed text-[#8B93A1]">Used after your plan&apos;s checks. Good for 12 months. No auto top-up.</p>
+        </div>
+      </div>
+      {error ? <p role="alert" className="mt-3 font-mono text-[11px] text-[#F4D44D]">{error}</p> : null}
+
+      <div className="mt-8">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className={label}>Last 30 days</div>
+          <div className="font-mono text-[10px] text-[#8B93A1]"><span className="mr-1 inline-block size-2 bg-[#E6E9EE]" />AI judges<span className="ml-3 mr-1 inline-block size-2 bg-[#6B7380]" />Test runs</div>
+        </div>
+        <div className="mt-3 flex h-24 items-end gap-[3px] border-b border-[#262C35]" role="img" aria-label={`AI checks per day over the last 30 days, highest ${n(peak)}`}>
+          {summary.days.map((day) => (
+            <div key={day.day} title={`${day.day}: ${n(day.judge)} AI judge, ${n(day.tests)} test run`} className="flex h-full flex-1 flex-col justify-end">
+              <div className="bg-[#E6E9EE]" style={{ height: `${(day.judge / peak) * 100}%` }} />
+              <div className="bg-[#6B7380]" style={{ height: `${(day.tests / peak) * 100}%` }} />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-8">
+        <div className={label}>Top-up history</div>
+        {summary.topups.length === 0 ? <p className="mt-2 font-mono text-[11px] text-[#8B93A1]">No top-ups yet.</p> : (
+          <table className="mt-2 w-full font-mono text-[11px] text-[#E6E9EE]">
+            <thead className="text-left text-[#8B93A1]"><tr><th className="py-1.5 font-normal">Bought</th><th className="font-normal">Checks</th><th className="font-normal">Left</th><th className="font-normal">Expires</th></tr></thead>
+            <tbody>
+              {summary.topups.map((topup) => (
+                <tr key={`${topup.createdAt}-${topup.checks}`} className={`border-t border-[#262C35] ${topup.expired ? "text-[#6B7380]" : ""}`}>
+                  <td className="py-1.5">{date(topup.createdAt)}</td><td>{n(topup.checks)}</td><td>{topup.expired ? "Expired" : n(topup.remaining)}</td><td>{date(topup.expiresAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {paid ? (
+        <label className="mt-6 flex items-center gap-2 font-mono text-[11px] text-[#E6E9EE]">
+          <input type="checkbox" defaultChecked={summary.alerts} disabled={!onAlertsChange} onChange={(event) => onAlertsChange?.(event.target.checked).catch(() => setError("Could not save the email setting."))} className="size-3.5 accent-[#F4D44D]" />
+          Email the project owner at 80% of this month&apos;s AI checks and when they run out
+        </label>
+      ) : null}
+
+      <p className="mt-4 font-mono text-[11px] leading-relaxed text-[#8B93A1]">
+        Never billed after use: when everything is used, AI checks pause. Your own AI key runs unlimited checks with no charge from Uncoil: <Link href={`/dashboard/${projectId}/settings/llm-connections`} className="text-[#E6E9EE] underline">add a key</Link>.
+      </p>
+    </section>
+  );
+}

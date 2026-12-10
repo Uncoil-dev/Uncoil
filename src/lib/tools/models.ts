@@ -2,17 +2,17 @@
  * One shared list of model prices and limits for every free tool, so the
  * token counter, price table, context checker and rate limit calculator agree.
  *
- * Prices are US dollars per million tokens. They were read from the public
- * LiteLLM price list (github.com/BerriAI/litellm) on PRICES_CHECKED and are
- * list prices only: batch, priority and regional pricing are not included.
+ * Prices are US dollars per million tokens. They were read from each
+ * provider's own pricing page on PRICES_CHECKED and are standard list prices
+ * only: batch, priority, off-peak and regional pricing are not included.
  * Always confirm against the provider before you commit to a budget.
  *
  * The LiteLLM price list is MIT licensed. Copyright (c) 2023 Berri AI.
  * scripts/ci/price-refresh.mjs refreshes these prices weekly.
  */
 
-export const PRICES_CHECKED = "2026-12-06";
-export const PRICES_CHECKED_LABEL = "6 December 2026";
+export const PRICES_CHECKED = "2026-12-08";
+export const PRICES_CHECKED_LABEL = "8 December 2026";
 export const PRICE_SOURCE_NOTE =
   `Prices are public list prices in US dollars per million tokens, last checked on ${PRICES_CHECKED_LABEL}. Providers change them often, so confirm on the provider page before you plan a budget.`;
 
@@ -42,8 +42,16 @@ export type Model = {
 
 export const models: readonly Model[] = [
   // OpenAI
-  { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", provider: "OpenAI", family: "openai", input: 2, output: 10, cached: 0.1, context: 1050000 },
-  { id: "gpt-5.6", name: "GPT-5.6", provider: "OpenAI", family: "openai", input: 4, output: 20, cached: 0.4, context: 922000, maxOutput: 128000 },
+  { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", provider: "OpenAI", family: "openai", input: 8, output: 40, cached: 0.4, context: 1050000, maxOutput: 128000 },
+  { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", provider: "OpenAI", family: "openai", input: 2, output: 10, cached: 0.1, context: 1050000, maxOutput: 128000 },
+  { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", provider: "OpenAI", family: "openai", input: 1, output: 5, cached: 0.05, context: 1050000, maxOutput: 128000 },
+  { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "OpenAI", family: "openai", input: 2, output: 10, cached: 0.1, context: 1050000 },
+  { id: "gpt-6-astra", name: "GPT-6 Astra", provider: "OpenAI", family: "openai", input: 10, output: 50, cached: 1, context: 1050000 },
+  { id: "gpt-6-sol", name: "GPT-6 Sol", provider: "OpenAI", family: "openai", input: 2, output: 10, cached: 0.2, context: 1050000 },
+  { id: "gpt-6-luna", name: "GPT-6 Luna", provider: "OpenAI", family: "openai", input: 0.1, output: 0.5, cached: 0.01, context: 1050000, maxOutput: 128000 },
+  { id: "gpt-5.6-sol", name: "GPT-5.6 Sol", provider: "OpenAI", family: "openai", input: 5, output: 30, cached: 0.5, context: 922000, maxOutput: 128000 },
+  { id: "gpt-5.6-terra", name: "GPT-5.6 Terra", provider: "OpenAI", family: "openai", input: 2, output: 12, cached: 0.2, context: 922000, maxOutput: 128000 },
+  { id: "gpt-5.6-luna", name: "GPT-5.6 Luna", provider: "OpenAI", family: "openai", input: 0.2, output: 1.2, cached: 0.02, context: 922000, maxOutput: 128000 },
   { id: "gpt-5.5", name: "GPT-5.5", provider: "OpenAI", family: "openai", input: 5, output: 30, cached: 0.5, context: 1050000, maxOutput: 128000 },
   { id: "gpt-5.4", name: "GPT-5.4", provider: "OpenAI", family: "openai", input: 2.5, output: 15, cached: 0.25, context: 1050000, maxOutput: 128000 },
   { id: "gpt-5.4-mini", name: "GPT-5.4 mini", provider: "OpenAI", family: "openai", input: 0.75, output: 4.5, cached: 0.075, context: 272000, maxOutput: 128000 },
@@ -71,8 +79,13 @@ export const models: readonly Model[] = [
   { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", provider: "Anthropic", family: "claude", input: 3, output: 15, cached: 0.3, context: 1000000, maxOutput: 128000 },
   { id: "claude-haiku-4-5", name: "Claude Haiku 4.5", provider: "Anthropic", family: "claude", input: 1, output: 5, cached: 0.1, context: 200000, maxOutput: 64000 },
   // Google
+  { id: "gemini-4-carbon", name: "Gemini 4 Carbon", provider: "Google", family: "gemini", input: 4, output: 20, cached: 0.2, context: 1048576 },
+  { id: "gemini-4-argon", name: "Gemini 4 Argon", provider: "Google", family: "gemini", input: 4, output: 20, cached: 0.2, context: 1048576, maxOutput: 65536 },
+  { id: "gemini-3.1-pro-preview", name: "Gemini 3.1 Pro (preview)", provider: "Google", family: "gemini", input: 2, output: 12, cached: 0.2, context: 1048576, note: "Prompts over 200K tokens cost $4 in, $18 out" },
   { id: "gemini-3.5-flash", name: "Gemini 3.5 Flash", provider: "Google", family: "gemini", input: 1.5, output: 9, cached: 0.15, context: 1048576, maxOutput: 65535 },
-  { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", provider: "Google", family: "gemini", input: 0.75, output: 3.75, cached: 0.075, context: 1048576, maxOutput: 65536 },
+  { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", provider: "Google", family: "gemini", input: 0.75, output: 3.75, cached: 0.075, context: 1048576, maxOutput: 65536, note: "Launch price; $1.50 in, $7.50 out from 1 January 2027" },
+  { id: "gemini-3.6-flash", name: "Gemini 3.6 Flash", provider: "Google", family: "gemini", input: 0.75, output: 3.75, cached: 0.075, context: 1048576, note: "Launch price; $1.50 in, $7.50 out from 1 January 2027" },
+  { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", provider: "Google", family: "gemini", input: 0.3, output: 2.5, cached: 0.03, context: 1048576 },
   { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash-Lite", provider: "Google", family: "gemini", input: 0.25, output: 1.5, cached: 0.025, context: 1048576, maxOutput: 65536 },
   { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", provider: "Google", family: "gemini", input: 1.25, output: 10, cached: 0.125, context: 1048576, maxOutput: 65535, note: "Prompts over 200K tokens cost more" },
   { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", provider: "Google", family: "gemini", input: 0.3, output: 2.5, cached: 0.03, context: 1048576, maxOutput: 65535 },
@@ -86,10 +99,11 @@ export const models: readonly Model[] = [
   { id: "mistral-large", name: "Mistral Large", provider: "Mistral", family: "mistral", input: 0.5, output: 1.5, cached: 0.05, context: 262144, maxOutput: 262144 },
   { id: "mistral-small", name: "Mistral Small", provider: "Mistral", family: "mistral", input: 0.15, output: 0.6, cached: 0.015, context: 262144, maxOutput: 262144 },
   // DeepSeek
-  { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", provider: "DeepSeek", family: "deepseek", input: 1.32, output: 3.96, cached: 0.044, context: 1000000, maxOutput: 393216 },
-  { id: "deepseek-v4-flash", name: "DeepSeek V4 Flash", provider: "DeepSeek", family: "deepseek", input: 0.3, output: 1.2, cached: 0.006, context: 1000000, maxOutput: 393216 },
-  { id: "deepseek-chat", name: "DeepSeek Chat", provider: "DeepSeek", family: "deepseek", input: 0.28, output: 0.42, cached: 0.028, context: 131072, maxOutput: 8192 },
+  { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", provider: "DeepSeek", family: "deepseek", input: 1.32, output: 3.96, cached: 0.044, context: 1000000, maxOutput: 393216, note: "Peak price; half off outside peak hours" },
+  { id: "deepseek-flash", name: "DeepSeek V4.1 Flash", provider: "DeepSeek", family: "deepseek", input: 0.3, output: 1.2, cached: 0.006, context: 1000000, maxOutput: 393216, note: "Peak price; half off outside peak hours" },
   // xAI
+  { id: "grok-4.7", name: "Grok 4.7", provider: "xAI", family: "grok", input: 2, output: 6, cached: 0.5, context: 500000, note: "Prompts over 200K tokens cost double" },
+  { id: "grok-4.6", name: "Grok 4.6", provider: "xAI", family: "grok", input: 2, output: 6, cached: 0.5, context: 500000 },
   { id: "grok-4.5", name: "Grok 4.5", provider: "xAI", family: "grok", input: 2, output: 6, cached: 0.3, context: 500000, maxOutput: 500000 },
   { id: "grok-4.3", name: "Grok 4.3", provider: "xAI", family: "grok", input: 1.25, output: 2.5, cached: 0.2, context: 1000000, maxOutput: 1000000 },
 ];

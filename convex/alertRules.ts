@@ -4,6 +4,7 @@ import type { QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
+import { roleCanChange } from "./memberRoles";
 import { escapeHtml, postJson, sendEmail, type DeliveryResult } from "./notify";
 import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alertMessages";
 import { runUrl } from "./spendMetrics";
@@ -74,6 +75,13 @@ async function requireProject(ctx: QueryCtx, projectId: Id<"projects">) {
   const project = await ctx.db.get(projectId);
   if (!project || !canAccessProject(project, identity)) throw new Error("Project not found");
   return { identity, project };
+}
+
+/** Like requireProject, but only for roles that may change the project. */
+async function requireChanger(ctx: QueryCtx, projectId: Id<"projects">) {
+  const found = await requireProject(ctx, projectId);
+  if (!roleCanChange(found.project, found.identity)) throw new Error("Developer access required");
+  return found;
 }
 
 /** Newest runs first, capped so one noisy project cannot blow the read limit. */
@@ -158,7 +166,7 @@ export const create = mutation({
     webhookSecret: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { identity, project } = await requireProject(ctx, args.projectId);
+    const { identity, project } = await requireChanger(ctx, args.projectId);
     if (projectPlanTier(project, Date.now()) === "free") throw new Error("Alerts are part of Pro. Upgrade to create alert rules.");
     const name = args.name.trim().slice(0, 80);
     if (!name) throw new Error("Give the rule a name");
@@ -203,7 +211,7 @@ export const setEnabled = mutation({
   handler: async (ctx, { ruleId, enabled }) => {
     const rule = await ctx.db.get(ruleId);
     if (!rule) throw new Error("Rule not found");
-    await requireProject(ctx, rule.projectId);
+    await requireChanger(ctx, rule.projectId);
     const now = Date.now();
     await ctx.db.patch(ruleId, { enabled, ...(enabled ? {} : { state: "ok" as const }), updatedAt: now });
     if (enabled) return;
@@ -226,7 +234,7 @@ export const setTags = mutation({
   handler: async (ctx, { ruleId, tags }) => {
     const rule = await ctx.db.get(ruleId);
     if (!rule) throw new Error("Rule not found");
-    await requireProject(ctx, rule.projectId);
+    await requireChanger(ctx, rule.projectId);
     const clean = cleanTags(tags);
     await ctx.db.patch(ruleId, { tags: clean, updatedAt: Date.now() });
     return clean;
@@ -241,7 +249,7 @@ export const snooze = mutation({
   handler: async (ctx, { ruleId, minutes }) => {
     const rule = await ctx.db.get(ruleId);
     if (!rule) throw new Error("Rule not found");
-    await requireProject(ctx, rule.projectId);
+    await requireChanger(ctx, rule.projectId);
     if (minutes === null) {
       await ctx.db.patch(ruleId, { snoozedUntil: undefined, updatedAt: Date.now() });
       return null;
@@ -257,7 +265,7 @@ export const snooze = mutation({
 export const setQuietHours = mutation({
   args: { projectId: v.id("projects"), enabled: v.boolean(), startMinute: v.number(), endMinute: v.number(), timezone: v.string() },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    await requireChanger(ctx, args.projectId);
     const whole = (n: number) => Number.isInteger(n) && n >= 0 && n < 1440;
     if (!whole(args.startMinute) || !whole(args.endMinute)) throw new Error("Pick a start and end time");
     if (args.enabled && args.startMinute === args.endMinute) throw new Error("Start and end can't be the same time");
@@ -304,7 +312,7 @@ export const remove = mutation({
   handler: async (ctx, { ruleId }) => {
     const rule = await ctx.db.get(ruleId);
     if (!rule) return;
-    await requireProject(ctx, rule.projectId);
+    await requireChanger(ctx, rule.projectId);
     await ctx.db.delete(ruleId);
   },
 });

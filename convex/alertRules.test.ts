@@ -253,3 +253,13 @@ test("the scheduled check reaches every enabled rule, not just the first 500", a
   const firing = await t.run(async (ctx) => (await ctx.db.query("alertRules").collect()).filter((rule) => rule.state === "firing").length);
   expect(firing).toBe(520);
 });
+
+test("annotators and viewers cannot create alert rules; developers can", async () => {
+  const { t, projectId } = await setup();
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    await expect(t.withIdentity({ subject: orgRole, orgId: "org", orgRole }).mutation(api.alertRules.create, { projectId, ...rule })).rejects.toThrow("Developer access required");
+  }
+  expect(await t.run((ctx) => ctx.db.query("alertRules").collect())).toHaveLength(0);
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.alertRules.create, { projectId, ...rule });
+  expect(await t.run((ctx) => ctx.db.query("alertRules").collect())).toHaveLength(1);
+});

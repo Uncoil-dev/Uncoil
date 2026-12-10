@@ -1,3 +1,4 @@
+import { roleCanChange } from "./memberRoles";
 import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -130,6 +131,7 @@ export const create = mutation({
     if (!identity) throw new Error("Unauthorized");
     const project = await ctx.db.get(args.projectId);
     if (!project || !canAccessProject(project, identity)) throw new Error("Unauthorized");
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     return await recordAlert(ctx, args);
   },
 });
@@ -226,6 +228,7 @@ export const updateState = mutation({
     if (!alert) return { updated: false };
     const project = await ctx.db.get(alert.projectId);
     if (!project || !canAccessProject(project, identity)) return { updated: false };
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     await ctx.db.patch(alertId, { state });
     return { updated: true };
   },

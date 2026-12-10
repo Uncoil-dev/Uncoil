@@ -8,13 +8,14 @@ import { seatCounterLabel } from "@/lib/plan-limits";
 import { Button, card, eyebrow, field } from "./settings-kit";
 import { Skeleton } from "@/components/ui/skeleton";
 
-type Role = "admin" | "member" | "viewer";
+type Role = "admin" | "member" | "annotator" | "viewer";
 type Invitation = { id: string; email: string; role: string; status: string; expiresAt: string | Date };
 
 const ROLE_HELP: Record<string, string> = {
   owner: "Full control, including billing.",
   admin: "Manage the team and project settings.",
   member: "Open traces, add notes, share traces.",
+  annotator: "Open traces, add notes and labels, work the review queue. Can't change or share anything else.",
   viewer: "Open traces and read notes. Can't change or share anything.",
 };
 const selectClass = "h-9 border border-[#262C35] bg-[#0B0D10] px-2 font-mono text-[10px] uppercase text-[#E6E9EE] outline-none focus:border-[#F4D44D]";
@@ -105,7 +106,7 @@ export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { 
   const people = organization.members?.length ?? 0;
   const inviteForm = <>
     <input value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@example.com" type="email" aria-label="Teammate email" className={`${field} h-9 !w-52 !py-0 text-[10px]`} />
-    <select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)} aria-label="Role" className={selectClass}><option value="member">Developer</option><option value="viewer">Viewer</option><option value="admin">Admin</option></select>
+    <select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)} aria-label="Role" className={selectClass}><option value="member">Developer</option><option value="annotator">Annotator</option><option value="viewer">Viewer</option><option value="admin">Admin</option></select>
     <Button tone="primary" onClick={() => void invite()} disabled={inviting || !inviteEmail.trim()} className="h-9"><UserPlus className="size-4" />{inviting ? "Creating..." : "Invite by email"}</Button>
   </>;
 
@@ -117,7 +118,7 @@ export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { 
         const editable = canManage && !isMe && membership.role !== "owner";
         return <MemberRow key={membership.id} name={membership.user.name} email={membership.user.email} image={membership.user.image} isMe={isMe} role={membership.role}>
           {editable ? <>
-            <select value={membership.role} onChange={(event) => void changeRole(membership.id, event.target.value as Role)} aria-label={`Role for ${membership.user.name}`} className={selectClass}><option value="admin">Admin</option><option value="member">Developer</option><option value="viewer">Viewer</option></select>
+            <select value={membership.role} onChange={(event) => void changeRole(membership.id, event.target.value as Role)} aria-label={`Role for ${membership.user.name}`} className={selectClass}><option value="admin">Admin</option><option value="member">Developer</option><option value="annotator">Annotator</option><option value="viewer">Viewer</option></select>
             <button type="button" onClick={() => void removeMember(membership.id, membership.user.name)} aria-label={`Remove ${membership.user.name}`} title="Remove from team" className="flex size-9 items-center justify-center border border-[#262C35] text-[#8B93A1] hover:border-[#FF6B6B] hover:text-[#FF6B6B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D]"><Trash2 className="size-4" /></button>
           </> : null}
         </MemberRow>;
@@ -161,8 +162,8 @@ export function EmptySeat({ text, children }: { text: string; children?: React.R
 
 /** What each role the team page offers can do. */
 export function RoleStrip() {
-  return <div className="grid border-l border-t border-[#262C35] sm:grid-cols-3">
-    {(["admin", "member", "viewer"] as const).map((role) => <div key={role} className="border-b border-r border-[#262C35] bg-[#0E1115] p-4"><p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#E6E9EE]">{formatRole(role)}</p><p className="mt-2 text-[13px] leading-relaxed text-[#8B93A1]">{ROLE_HELP[role]}</p></div>)}
+  return <div className="grid border-l border-t border-[#262C35] sm:grid-cols-2 lg:grid-cols-4">
+    {(["admin", "member", "annotator", "viewer"] as const).map((role) => <div key={role} className="border-b border-r border-[#262C35] bg-[#0E1115] p-4"><p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#E6E9EE]">{formatRole(role)}</p><p className="mt-2 text-[13px] leading-relaxed text-[#8B93A1]">{ROLE_HELP[role]}</p></div>)}
   </div>;
 }
 
@@ -182,7 +183,7 @@ function PersonalMember({ name, email }: { name: string; email: string }) {
   return <div className="space-y-6"><TeamHeader people={1} pending={0} /><div className={dividedCard}><MemberRow name={name} email={email} role="owner" isMe /><EmptySeat text="Personal project, only visible to you"><input value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} placeholder="Workspace name" aria-label="Workspace name" className={`${field} h-9 !w-52 !py-0 text-[10px]`} /><Button tone="primary" onClick={() => void createOrganization()} disabled={!organizationName.trim()} className="h-9">Create workspace</Button></EmptySeat></div>{message ? <p className="font-mono text-[10px] text-[#8B93A1]">{message}</p> : null}<RoleStrip /></div>;
 }
 
-function formatRole(role: string) { return role === "owner" ? "Owner" : role === "admin" ? "Admin" : role === "member" ? "Developer" : role === "viewer" ? "Viewer" : role; }
+function formatRole(role: string) { return role === "owner" ? "Owner" : role === "admin" ? "Admin" : role === "member" ? "Developer" : role === "annotator" ? "Annotator" : role === "viewer" ? "Viewer" : role; }
 
 export function MemberRow({ name, email, image, role, isMe, children }: { name: string; email: string; image?: string | null; role: string; isMe?: boolean; children?: React.ReactNode }) {
   return <div className="flex flex-wrap items-center justify-between gap-3 p-4">

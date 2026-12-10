@@ -4,6 +4,7 @@ import type { QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
+import { roleCanChange } from "./memberRoles";
 import { EMAIL_PATTERN, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
 import { budgetSlackPayload, siteBase } from "./alertMessages";
 import { escapeHtml, postJson, sendEmail } from "./notify";
@@ -28,6 +29,13 @@ async function requireProject(ctx: QueryCtx, projectId: Id<"projects">) {
   const project = await ctx.db.get(projectId);
   if (!project || !canAccessProject(project, identity)) throw new Error("Project not found");
   return { identity, project };
+}
+
+/** Like requireProject, but only for roles that may change the project. */
+async function requireChanger(ctx: QueryCtx, projectId: Id<"projects">) {
+  const found = await requireProject(ctx, projectId);
+  if (!roleCanChange(found.project, found.identity)) throw new Error("Developer access required");
+  return found;
 }
 
 export const overview = query({
@@ -76,7 +84,7 @@ export const create = mutation({
     webhookUrl: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { identity } = await requireProject(ctx, args.projectId);
+    const { identity } = await requireChanger(ctx, args.projectId);
     const name = args.name.trim().slice(0, 80);
     if (!name) throw new Error("Give the budget a name");
     if (!Number.isFinite(args.limitUsd) || args.limitUsd <= 0) throw new Error("The budget must be more than $0");
@@ -113,7 +121,7 @@ export const setEnabled = mutation({
   handler: async (ctx, { budgetId, enabled }) => {
     const budget = await ctx.db.get(budgetId);
     if (!budget) throw new Error("Budget not found");
-    await requireProject(ctx, budget.projectId);
+    await requireChanger(ctx, budget.projectId);
     await ctx.db.patch(budgetId, { enabled, updatedAt: Date.now() });
   },
 });
@@ -123,7 +131,7 @@ export const remove = mutation({
   handler: async (ctx, { budgetId }) => {
     const budget = await ctx.db.get(budgetId);
     if (!budget) return;
-    await requireProject(ctx, budget.projectId);
+    await requireChanger(ctx, budget.projectId);
     await ctx.db.delete(budgetId);
   },
 });

@@ -1,3 +1,4 @@
+import { roleCanChange } from "./memberRoles";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
@@ -29,6 +30,7 @@ export const keepRun = mutation({
     if (!identity) throw new Error("Not authenticated");
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const run = await ctx.db
       .query("agentRuns")
       .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId))

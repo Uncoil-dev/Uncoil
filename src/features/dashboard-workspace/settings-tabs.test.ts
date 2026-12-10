@@ -47,6 +47,14 @@ describe("validatePrivacySettings", () => {
   it.each(["", "0", "1.5", "abc", "3651"])("rejects retention %j", (retentionDays) => {
     expect(validatePrivacySettings({ redactionEnabled: true, redactionRules: ["email"], retentionDays, planTier: "enterprise" }).ok).toBe(false);
   });
+
+  it("reads an empty experiments field as keep, and caps a number at the plan", () => {
+    const base = { redactionEnabled: false, redactionRules: [], retentionDays: "5", planTier: "free" };
+    expect(validatePrivacySettings({ ...base, experimentRetentionDays: " " })).toMatchObject({ ok: true, value: { experimentRetentionDays: null } });
+    expect(validatePrivacySettings({ ...base, experimentRetentionDays: "14" })).toMatchObject({ ok: true, value: { experimentRetentionDays: 14 } });
+    expect(validatePrivacySettings({ ...base, experimentRetentionDays: "31" })).toEqual({ ok: false, error: "Your plan keeps experiments for 30 days at most" });
+    expect(validatePrivacySettings({ ...base, experimentRetentionDays: "0" }).ok).toBe(false);
+  });
 });
 
 describe("settings layout on phones", () => {

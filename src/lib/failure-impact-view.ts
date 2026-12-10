@@ -1,0 +1,62 @@
+import { FAILURE_TYPES, type FailureTypeId } from "./failure-types.ts";
+import type { FailureImpactRow } from "./tinybird.ts";
+
+export type FailureTypeView = FailureImpactRow & {
+  id: FailureTypeId; name: string; definition: string;
+  /** Share of all runs with a failure type in the period, 0..1. */
+  share: number;
+  /** Change against the period before, as a fraction (0.2 = up 20%), or null when there was nothing before. */
+  trend: number | null;
+  /** The type had no runs in the period before, while other types did (so a project's first period shows no New marks). */
+  isNew: boolean;
+};
+export type FailureSort = "runs" | "cost";
+export type ChartBucket = { bucket: string; bands: { id: string; name: string; runs: number }[] };
+
+const known = new Map(FAILURE_TYPES.map((type) => [type.id as string, type]));
+const change = (now: number, before: number) => (before > 0 ? (now - before) / before : null);
+
+/** Headline figures and one row per failure type, from the impact query's rows. Unknown type ids are left out. */
+export function failureImpactView(rows: FailureImpactRow[], sort: FailureSort = "runs") {
+  const allRuns = rows.reduce((sum, row) => sum + row.runs, 0);
+  const typed = rows.filter((row) => known.has(row.failureType) && (row.runs > 0 || row.previousRuns > 0));
+  const failedRuns = typed.reduce((sum, row) => sum + row.runs, 0);
+  const previousFailed = typed.reduce((sum, row) => sum + row.previousRuns, 0);
+  const types: FailureTypeView[] = typed.filter((row) => row.runs > 0).map((row) => {
+    const type = known.get(row.failureType)!;
+    return {
+      ...row, id: type.id, name: type.name, definition: type.definition,
+      share: failedRuns ? row.runs / failedRuns : 0, trend: change(row.runs, row.previousRuns), isNew: row.previousRuns === 0 && previousFailed > 0,
+    };
+  });
+  const order = FAILURE_TYPES.map((type) => type.id as string);
+  types.sort((a, b) => (sort === "cost" ? b.costUsd - a.costUsd : b.runs - a.runs) || order.indexOf(a.id) - order.indexOf(b.id));
+  return {
+    allRuns, failedRuns, recoveredRuns: typed.reduce((sum, row) => sum + row.recovered, 0),
+    failedShare: allRuns ? failedRuns / allRuns : 0,
+    costUsd: types.reduce((sum, row) => sum + row.costUsd, 0),
+    wastedAfterFailureUsd: types.reduce((sum, row) => sum + row.wastedAfterFailureUsd, 0),
+    trend: change(failedRuns, previousFailed),
+    types,
+  };
+}
+
+/**
+ * Chart bands: the `top` busiest types keep their own band and the rest share one "Other" band,
+ * because a three-colour palette can't tell eleven bands apart. Band order is the same in every bucket.
+ */
+export function failureChart(series: { bucket: string; failureType: string; runs: number }[], types: FailureTypeView[], top = 5): ChartBucket[] {
+  const kept = [...types].sort((a, b) => b.runs - a.runs).slice(0, top);
+  const bands = [...kept.map((type) => ({ id: type.id as string, name: type.name })), ...(types.length > top ? [{ id: "other", name: "Other" }] : [])];
+  const keptIds = new Set(kept.map((type) => type.id as string));
+  const buckets = new Map<string, Map<string, number>>();
+  for (const point of series) {
+    if (!known.has(point.failureType)) continue;
+    const counts = buckets.get(point.bucket) ?? new Map<string, number>();
+    const id = keptIds.has(point.failureType) ? point.failureType : "other";
+    counts.set(id, (counts.get(id) ?? 0) + point.runs);
+    buckets.set(point.bucket, counts);
+  }
+  return [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b))
+    .map(([bucket, counts]) => ({ bucket, bands: bands.map((band) => ({ ...band, runs: counts.get(band.id) ?? 0 })) }));
+}

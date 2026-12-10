@@ -1,5 +1,6 @@
 import { gunzipSync } from "node:zlib";
 import { recordKeyUse } from "@/lib/api-key-last-used";
+import { keyAccessError } from "@/lib/api-key-auth";
 import { withRequestId } from "@/lib/request-id";
 import { type NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
@@ -516,6 +517,9 @@ async function handlePost(request: NextRequest) {
     }
     return Response.json({ error: "Invalid API key" }, { status: 401 });
   }
+
+  const denied = keyAccessError(project, "send");
+  if (denied) return denied;
 
   const requestedSpanCount = body.resourceSpans.reduce(
     (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),

@@ -18,7 +18,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const promptName = decodePromptName(name);
   if (promptName === null) return Response.json({ error: "Prompt name is not valid" }, { status: 422 });
   try {
-    const prompt = await getConvexClient().query(api.prompts.resolveByApiKey, { apiKeyHash: hashApiKey(token), name: promptName, environment });
+    const prompt = await getConvexClient().query(api.prompts.resolveByApiKey, { apiKeyHash: hashApiKey(token), name: promptName, environment, now: Math.floor(Date.now() / 60_000) * 60_000 });
     if (!prompt) return Response.json({ error: "Prompt or deployed environment not found" }, { status: 404 });
     return Response.json(prompt, { headers: { "cache-control": "no-store" } });
   } catch (error) {

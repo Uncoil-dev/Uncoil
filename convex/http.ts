@@ -3,6 +3,7 @@ import { httpAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, judgeCost, judgeModel, LOOKS_WRONG, startOfUtcDay, stepMatches, templateMatches } from "./autoScoring";
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
+import { scopeAllows } from "./apiKeyAccess";
 import { chatUrl, checkBaseUrl, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
@@ -265,6 +266,7 @@ http.route({
     if (!body.apiKey || !body.projectId || !body.traceId || body.value === undefined) return Response.json({ error: "apiKey, projectId, traceId, and value are required" }, { status: 422 });
     const project = await ctx.runQuery(api.projects.getProjectByApiKey, { apiKeyHash: await hmacApiKey(body.apiKey) });
     if (!project || project._id !== body.projectId) return Response.json({ error: "Invalid API key" }, { status: 401 });
+    if (!scopeAllows(project.apiKeyScope, "send")) return Response.json({ error: "This API key is read-only and cannot send data. Use a full-access key.", code: "key_scope" }, { status: 403 });
     const feedbackId = await ctx.runMutation(api.evaluationEngine.recordApiFeedback, { projectId: project._id, internalSecret: process.env.EVALUATION_INTERNAL_SECRET || "", traceId: body.traceId, spanId: body.spanId, kind: body.kind, value: body.value, scoreName: body.scoreName, reason: body.reason, comment: body.comment, endUserId: body.endUserId, dedupeKey: body.dedupeKey });
     return Response.json({ ok: true, feedbackId });
   }),

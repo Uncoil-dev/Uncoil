@@ -5,7 +5,8 @@ export type QuickstartLang = "python" | "typescript";
 /** The prompt the in-app quickstart copies for a coding agent. Mirrors the steps on the agent setup docs page. */
 export function buildAgentPrompt({ lang, region, projectId }: { lang: QuickstartLang; region: UncoilRegionId; projectId: string }): string {
   const python = lang === "python";
-  const login = `npx @uncoil.dev/sdk login${region === "us" ? " --region us" : ""}`;
+  const loginCommand = python ? "uncoil login" : "npx @uncoil.dev/sdk login";
+  const login = `${loginCommand}${region === "us" ? " --region us" : ""}`;
   const install = python
     ? "pip install uncoil-sdk (use the project's own tool, such as uv or poetry, if it has one)"
     : "npm install @uncoil.dev/sdk (use the project's own package manager: npm, pnpm, yarn or bun)";
@@ -13,7 +14,7 @@ export function buildAgentPrompt({ lang, region, projectId }: { lang: Quickstart
     ? "Call uncoil.init() once at startup, before the first model call:\n     import uncoil\n     uncoil.init()"
     : 'Call init() once at startup, before the first model call:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;';
   const loadKey = python ? "" : " Next.js and Vite load .env.local on their own. For plain Node run scripts with: node --env-file=.env.local <file>.";
-  const doctor = python ? "uncoil-doctor" : "npx @uncoil.dev/sdk doctor";
+  const doctor = python ? "uncoil doctor" : "npx @uncoil.dev/sdk doctor";
   const doctorPass = 'It must name the project under "Traces will land in" and send one test trace.';
   const traceUrl = `${UNCOIL_REGIONS[region].origin}/dashboard/${projectId}/tracing`;
 
@@ -32,4 +33,22 @@ This project is in the ${regionName} region (UNCOIL_REGION=${region}, host ${hos
 6. Check the setup. Run: ${doctor}
    ${doctorPass} If it fails, fix the cause and run it again.
 7. Run the agent once for real, then tell me which files you changed and give me this link to see the trace: ${traceUrl}`;
+}
+
+export type AgentLink = { id: "claude-code" | "cursor"; label: string; href: string };
+
+/**
+ * Links that open a coding agent with the setup prompt already typed in; the person still presses
+ * Enter. Claude Code takes at most 5,000 prompt characters and Cursor 10,000 URL characters, so a
+ * button is left out when the prompt would not fit (Copy still works). Keys never go into a URL.
+ */
+export function agentLinks(prompt: string): AgentLink[] {
+  const text = prompt.replace(/uncoil_sk_\S+/g, "<key from .env.local>");
+  const links: AgentLink[] = [];
+  if (text.length <= 5000) {
+    links.push({ id: "claude-code", label: "Open Claude Code", href: `claude-cli://open?q=${encodeURIComponent(text)}` });
+  }
+  const cursor = `https://cursor.com/link/prompt?text=${encodeURIComponent(text)}`;
+  if (cursor.length <= 10_000) links.push({ id: "cursor", label: "Open Cursor", href: cursor });
+  return links;
 }

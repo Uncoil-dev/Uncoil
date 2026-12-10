@@ -31,10 +31,10 @@ const ENTERPRISE_CARD: PlanCardData = {
   id: "enterprise",
   name: "Enterprise",
   price: "Custom",
-  audience: "Compliance, SSO, retention, deployment needs",
+  audience: "Compliance, retention, deployment needs",
   popular: false,
   icon: Shield,
-  features: ["Unlimited spans", "Custom retention", "SSO / SAML", "On-prem option", "Audit logs", "Dedicated engineer"],
+  features: ["Unlimited spans", "Custom retention", "Self-hosting help", "Rollout support"],
 };
 
 /** Builds the Free, Pro and Team cards from the shared plan list, followed by Enterprise. */

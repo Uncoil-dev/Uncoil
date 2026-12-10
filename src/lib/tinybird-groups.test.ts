@@ -145,3 +145,15 @@ test("untagged runs are only looked up for an unfiltered user list", async () =>
     assert.equal(g.__sql.length, 3);
   }
 });
+
+test("sessions leave out eval runs unless asked to show them", async () => {
+  await listGroups("p", "session", filters({ evals: false }));
+  for (const sql of g.__sql) assert.match(sql, /runId NOT IN \(SELECT runId FROM spans WHERE projectId = 'p' .*JSONHas\(metadata, 'eval'\)\)/);
+  g.__sql = [];
+  await listGroups("p", "session", filters({ evals: true }));
+  for (const sql of g.__sql) assert.doesNotMatch(sql, /JSONHas\(metadata, 'eval'\)/);
+  g.__sql = [];
+  // A session opened directly (an eval session included) still shows all its runs.
+  await groupDetail("p", "session", "s1");
+  for (const sql of g.__sql) assert.doesNotMatch(sql, /JSONHas\(metadata, 'eval'\)/);
+});

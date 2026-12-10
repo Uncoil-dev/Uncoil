@@ -22,7 +22,13 @@ const COLUMNS = [
   { label: "Tokens", sort: "tokens", first: "desc", right: true },
   { label: "Cost", sort: "totalCostUsd", first: "desc", right: true },
   { label: "Last active", sort: "lastSeenAt", first: "desc", right: true },
+  { label: "Runs link", srOnly: true },
 ] as const;
+
+/** Tracing filtered to one user's runs. The id is double-encoded because the route decodes it once before the filter does. */
+export function userRunsHref(basePath: string, id: string) {
+  return `${basePath}/tracing?endUserId=${encodeURIComponent(encodeURIComponent(id))}&range=90d`;
+}
 
 /** The phone row's failure note: the same precise rate as the meter, so one failure in 300 runs reads "0.3%", not "0%". */
 export function failureSummary(row: GroupRow) {
@@ -137,7 +143,7 @@ export function UsersView({ view }: { view: GroupView }) {
         {rows.length ? (
           <>
             <div className={`hidden overflow-x-auto md:block ${loading ? "opacity-60" : ""}`}>
-              <table aria-label="Users" className="w-full min-w-[860px] border-collapse text-left">
+              <table aria-label="Users" className="w-full min-w-[940px] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-[#090909] font-mono text-[10px] uppercase tracking-[0.14em] text-[#55534a]">
                     <th scope="col" className="w-12 py-2.5 pl-5 pr-2 font-normal">#</th>
@@ -145,7 +151,7 @@ export function UsersView({ view }: { view: GroupView }) {
                       const active = "sort" in column && sort === column.sort;
                       return (
                         <th key={column.label} scope="col" aria-sort={active ? (direction === "asc" ? "ascending" : "descending") : undefined} className={`px-3 py-2.5 font-normal last:pr-5 ${"right" in column && column.right ? "text-right" : ""}`}>
-                          {"sort" in column ? <button type="button" onClick={() => setSort(column)} className={`uppercase tracking-[0.14em] hover:text-[#090909] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#090909] ${active ? "text-[#090909] underline decoration-[#f4d44d] decoration-2 underline-offset-4" : ""}`}>{column.label}{active ? (direction === "asc" ? " ↑" : " ↓") : ""}</button> : column.label}
+                          {"srOnly" in column ? <span className="sr-only">{column.label}</span> : "sort" in column ? <button type="button" onClick={() => setSort(column)} className={`uppercase tracking-[0.14em] hover:text-[#090909] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#090909] ${active ? "text-[#090909] underline decoration-[#f4d44d] decoration-2 underline-offset-4" : ""}`}>{column.label}{active ? (direction === "asc" ? " ↑" : " ↓") : ""}</button> : column.label}
                         </th>
                       );
                     })}
@@ -172,6 +178,7 @@ export function UsersView({ view }: { view: GroupView }) {
                         <td className="px-3 py-3 text-right font-mono text-[13px]">{compactNumber(row.inputTokens + row.outputTokens)}</td>
                         <td className="px-3 py-3 text-right"><span className="font-mono text-[13px] font-semibold">{formatCost(row.totalCostUsd)}</span>{totalCost > 0 ? <span className="block font-mono text-[10px] text-[#55534a]">{percent(row.totalCostUsd / totalCost)} of spend</span> : null}</td>
                         <td className="px-3 py-3 pr-5 text-right font-mono text-[11px] text-[#55534a]" title={formatTime(row.lastSeenAt)}>{relativeTime(row.lastSeenAt, clock)}</td>
+                        <td className="py-3 pr-5 text-right"><a href={userRunsHref(view.basePath, row.id)} aria-label={`Open ${row.id} in Tracing`} className="whitespace-nowrap font-mono text-[11px] uppercase underline decoration-[#f4d44d] decoration-2 underline-offset-4 hover:text-[#55534a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#090909]">Runs →</a></td>
                       </tr>
                     );
                   })}

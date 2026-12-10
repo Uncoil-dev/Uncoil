@@ -1,12 +1,13 @@
 import { gunzipSync } from "node:zlib";
 import { recordKeyUse } from "@/lib/api-key-last-used";
+import { keyAccessError } from "@/lib/api-key-auth";
 import { withRequestId } from "@/lib/request-id";
 import { type NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
 
-import { resolveCost, withCostSource } from "convex/modelPricing";
+import { cacheTokensFrom, resolveCost, withCostSource } from "convex/modelPricing";
 import { LIST_PRICES } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
@@ -178,6 +179,47 @@ function mapGenAiEvents(events: OtlpSpan["events"]): { input?: string; output?: 
   };
 }
 
+// Indexed message attributes: OpenInference (`llm.input_messages.0.message.content`) and
+// OpenLLMetry (`gen_ai.prompt.0.content`, `gen_ai.completion.0.content`).
+const INDEXED_MESSAGE_KEY = /^(?:llm\.(input|output)_messages\.(\d+)\.message\.(role|content)|gen_ai\.(prompt|completion)\.(\d+)\.(role|content))$/;
+const INDEXED_TOOL_CALL_KEY = /^llm\.output_messages\.(\d+)\.message\.tool_calls\.(\d+)\.tool_call\.function\.(name|arguments)$/;
+
+function mapIndexedMessages(attrs: OtlpKeyValue[]): { input?: string; output?: string; toolCalls: string[]; keys: Set<string> } {
+  const inputs = new Map<number, { role?: string; content?: string }>();
+  const outputs = new Map<number, { role?: string; content?: string }>();
+  const calls = new Map<string, { name?: string; arguments?: string }>();
+  const keys = new Set<string>();
+  for (const attr of attrs) {
+    const m = INDEXED_MESSAGE_KEY.exec(attr.key);
+    if (m) {
+      keys.add(attr.key);
+      const isInput = (m[1] ?? m[4]) === "input" || m[4] === "prompt";
+      const index = Number(m[2] ?? m[5]);
+      const field = (m[3] ?? m[6]) as "role" | "content";
+      const target = isInput ? inputs : outputs;
+      target.set(index, { ...target.get(index), [field]: attrValueToString(attr.value) });
+      continue;
+    }
+    const c = INDEXED_TOOL_CALL_KEY.exec(attr.key);
+    if (c) {
+      keys.add(attr.key);
+      const id = `${c[1]}.${c[2]}`;
+      calls.set(id, { ...calls.get(id), [c[3]]: attrValueToString(attr.value) });
+    }
+  }
+  const ordered = (map: Map<number, { role?: string; content?: string }>) =>
+    [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, message]) => message).filter((message) => message.content);
+  const inputMessages = ordered(inputs);
+  const outputMessages = ordered(outputs);
+  return {
+    // One message is its text; several become a JSON list of { role, content }, like GenAI events.
+    input: inputMessages.length === 0 ? undefined : inputMessages.length === 1 ? inputMessages[0].content : JSON.stringify(inputMessages.map((message) => ({ role: message.role ?? "user", content: message.content }))),
+    output: outputMessages.length === 0 ? undefined : outputMessages.map((message) => message.content).join("\n"),
+    toolCalls: [...calls.values()].filter((call) => call.name).map((call) => `${call.name}(${call.arguments ?? ""})`),
+    keys,
+  };
+}
+
 function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   input?: string;
   output?: string;
@@ -235,12 +277,17 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   let timedOut: boolean | undefined;
   let timeoutMs: number | undefined;
 
+  const indexed = mapIndexedMessages(attrs);
+
   for (const attr of attrs) {
     const val = attrValueToString(attr.value);
+    if (indexed.keys.has(attr.key)) continue;
 
     switch (attr.key) {
       // GenAI semantic conventions (OpenLLMetry, etc.)
       case "gen_ai.system":
+      case "llm.provider": // OpenInference
+      case "llm.system":
         systemId = val;
         metadata[attr.key] = val;
         break;
@@ -266,6 +313,18 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
         outputTokens = Number(val);
         metadata.outputTokens = outputTokens;
         break;
+      case "gen_ai.usage.cache_read.input_tokens":
+      case "gen_ai.usage.cache_read_input_tokens":
+      case "llm.token_count.prompt_details.cache_read":
+        metadata[attr.key] = val;
+        metadata.cacheReadTokens = Number(val);
+        break;
+      case "gen_ai.usage.cache_creation.input_tokens":
+      case "gen_ai.usage.cache_creation_input_tokens":
+      case "llm.token_count.prompt_details.cache_write":
+        metadata[attr.key] = val;
+        metadata.cacheWriteTokens = Number(val);
+        break;
       case "gen_ai.usage.total_cost":
       case "gen_ai.usage.cost":
       case "llm.cost.total":
@@ -276,11 +335,13 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
       case "gen_ai.prompt":
       case "ai.input":
       case "input.value":
+      case "traceloop.entity.input": // OpenLLMetry
         input = val;
         break;
       case "gen_ai.completion":
       case "ai.output":
       case "output.value":
+      case "traceloop.entity.output":
         output = val;
         break;
       case "ai.tool.name":
@@ -294,6 +355,15 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
       case "openinference.span.kind":
         if (val === "LLM") spanType ??= "llm_call";
         else if (val === "TOOL") spanType ??= "tool_call";
+        else if (val === "AGENT" || val === "CHAIN") spanType ??= "internal";
+        break;
+      case "traceloop.span.kind": // OpenLLMetry: workflow, task, agent, tool
+        if (val === "tool") spanType ??= "tool_call";
+        else if (val) spanType ??= "internal";
+        metadata[attr.key] = val;
+        break;
+      case "traceloop.entity.name":
+        metadata[attr.key] = val;
         break;
       case "session.id":
       case "ai.session.id":
@@ -301,6 +371,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
         sessionId = val;
         break;
       case "enduser.id":
+      case "user.id": // OpenInference
       case "ai.user.id":
         endUserId = val;
         break;
@@ -359,6 +430,11 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
         metadata[attr.key] = val;
     }
   }
+
+  input ??= indexed.input;
+  output ??= indexed.output;
+  // A model reply that only calls tools has no text: show the calls so the step is not empty.
+  if (!output && indexed.toolCalls.length > 0) output = indexed.toolCalls.join("\n");
 
   // The response model (the model version that answered) wins, then the request model, then the provider name.
   modelId = responseModelId || modelId || systemId;
@@ -442,6 +518,9 @@ async function handlePost(request: NextRequest) {
     return Response.json({ error: "Invalid API key" }, { status: 401 });
   }
 
+  const denied = keyAccessError(project, "send");
+  if (denied) return denied;
+
   const requestedSpanCount = body.resourceSpans.reduce(
     (total, resource) => total + (resource.scopeSpans ?? []).reduce((scopeTotal, scope) => scopeTotal + (scope.spans ?? []).length, 0),
     0,
@@ -524,7 +603,7 @@ async function handlePost(request: NextRequest) {
         const inputTokens = attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         const modelId = attrs.modelId ?? defaultServiceName;
-        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never));
+        const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
         const metadata = withCostSource(attrs.metadata, cost.source);
 
         const payload = {

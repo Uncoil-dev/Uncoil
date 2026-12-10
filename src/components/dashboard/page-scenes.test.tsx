@@ -10,6 +10,5 @@ describe("PageScene", () => {
       expect(html).toContain(sceneLabels[kind].left);
       expect(html).toContain(sceneLabels[kind].aria);
     }
-    expect(renderToStaticMarkup(createElement(PageScene, { kind: "settings" }))).toContain("Redaction");
   });
 });

@@ -79,7 +79,7 @@ export const de: Copy = {
       team: { line: "Für Teams, die Agenten in Produktion betreiben.", features: ["Release-Gates", "Zusammenarbeit + Reviews", "Priorisierter Support"] },
     },
     unlimited: "Unbegrenzt",
-    enterprise: { name: "Enterprise", line: "Für größere Rollouts.", price: "Individuell", spans: "Unbegrenzte Spans", features: ["Individuelle Aufbewahrung", "SSO (SAML / OIDC)", "Betrieb auf eigenen Servern", "Unterstützung beim Rollout"], cta: "Sprich mit uns" },
+    enterprise: { name: "Enterprise", line: "Für größere Rollouts.", price: "Individuell", spans: "Unbegrenzte Spans", features: ["Individuelle Aufbewahrung", "Hilfe beim Self-Hosting", "Unterstützung beim Rollout"], cta: "Sprich mit uns" },
     howWeWork: "So arbeiten wir",
     spanEyebrow: "Wofür du zahlst",
     spanTitle: "Ein Schritt, eine Span.",
@@ -121,6 +121,7 @@ export const de: Copy = {
         ["Spans pro Tag", "10.000", "Kein Tageslimit", "Kein Tageslimit", "Bei Free kann eine Endlosschleife nicht den ganzen Monat an einem Tag verbrauchen."],
         ["Am Monatslimit", "Neue Daten stoppen bis zum nächsten Monat", "10 % Puffer, dann Stopp", "10 % Puffer, dann Stopp", "Es wird nie extra berechnet. Gespeicherte Daten bleiben."],
         ["Anfragen pro Minute", "300", "6.000", "6.000", "Pro Projekt."],
+        ["KI-Prüfungen pro Tag", "50", "Kein Tageslimit", "Kein Tageslimit", "KI-Bewertungen und Testset-Antworten über unseren Modellschlüssel, pro Projekt. Code-Prüfungen und Prüfungen über Ihren eigenen Modellschlüssel zählen nicht. Der Tag beginnt um Mitternacht UTC."],
         ["Span-Größe", "256 KB, längerer Text wird gekürzt", "1 MB pro Anfrage", "1 MB pro Anfrage", "Gekürzte Spans erscheinen trotzdem, nur kürzer."]
       ] },
       { title: "Menschen und Daten", rows: [
@@ -156,7 +157,7 @@ export const de: Copy = {
       ["Kann ich später wechseln oder kündigen?", "Ja. Öffne im Dashboard den Bereich Abrechnung, um den Plan zu wechseln, die Karte zu ändern oder zu kündigen. Das öffnet das Stripe-Portal, du musst uns nicht schreiben."],
       ["Woher kann ich Traces senden?", "Mit den SDKs für TypeScript und Python, über OpenTelemetry oder per einfachem HTTP. Alle Pläne bekommen alle."],
       ["Wie viele Spans brauche ich?", "Nutze den Preisrechner oben. Stelle Läufe pro Monat und Schritte pro Lauf ein, und er zeigt den passenden Plan."],
-      ["Gibt es etwas Größeres als Team?", "Enterprise bietet individuelle Spans und Aufbewahrung, SSO, Betrieb auf eigenen Servern und Unterstützung beim Rollout. Sprich mit uns, dann dimensionieren wir es."],
+      ["Gibt es etwas Größeres als Team?", "Enterprise bietet individuelle Spans und Aufbewahrung, Unterstützung beim Rollout und Hilfe, Uncoil auf eigenen Servern zu betreiben. Single Sign-on gibt es noch nicht. Sprich mit uns, dann dimensionieren wir es."],
     ],
     closeTitle: "Kostenlos starten. Upgraden, wenn es nötig wird.",
     closeCta: "Kostenlos starten",

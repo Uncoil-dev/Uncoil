@@ -1,6 +1,7 @@
 import { type NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getConvexClient } from "@/lib/convex";
+import { lookupProjectByKeyHash } from "@/lib/api-key-auth";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 
 // Kill switch for the SDK's Spend Guard. GET is what guarded runs poll; POST turns a halt on, DELETE clears it.
@@ -26,6 +27,8 @@ export async function GET(request: NextRequest) {
   if ((runId !== undefined && !bounded(runId)) || (agent !== undefined && !bounded(agent))) {
     return Response.json({ error: "runId and agent must be at most 200 characters" }, { status: 422 });
   }
+  // Convex keeps a query's result until its data changes, so expiry is checked on the cached key lookup first.
+  if (!(await lookupProjectByKeyHash(apiKeyHash))) return Response.json({ error: "Invalid API key" }, { status: 401 });
   const result = await getConvexClient().query(api.guardHalts.check, { apiKeyHash, runId, agent });
   if (!result) return Response.json({ error: "Invalid API key" }, { status: 401 });
   const { halt, maxCostUsd } = result;

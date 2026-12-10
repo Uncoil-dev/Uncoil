@@ -1,3 +1,4 @@
+import { roleCanChange } from "./memberRoles";
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { paginationOptsValidator } from "convex/server";
@@ -74,6 +75,7 @@ async function upsertRunSummary(
     environment?: string;
     release?: string;
     spanId?: string;
+    testTrace?: boolean;
     guardStop?: string;
     latencyMs?: number;
   },
@@ -119,6 +121,7 @@ async function upsertRunSummary(
       environment: args.environment,
       release: args.release,
       recentSpanIds,
+      testTrace: args.testTrace || undefined,
       guardStop: args.guardStop,
       errorCount: isFailed ? 1 : undefined,
     });
@@ -181,6 +184,7 @@ export const upsertRunFromSpan = mutation({
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
     spanId: v.optional(v.string()),
+    testTrace: v.optional(v.boolean()),
     guardStop: v.optional(v.string()),
     latencyMs: v.optional(v.number()),
   },
@@ -420,6 +424,9 @@ export const cancelRun = mutation({
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) {
       throw new Error("Project not found or access denied");
+    }
+    if (!roleCanChange(project, identity)) {
+      throw new Error("Developer access required");
     }
 
     const run = await ctx.db

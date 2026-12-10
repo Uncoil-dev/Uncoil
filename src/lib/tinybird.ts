@@ -1,5 +1,6 @@
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
+import { AGENT_TABLE_LIMIT, type AgentRow } from "./agent-table";
 import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql";
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
@@ -1393,6 +1394,22 @@ export async function traceGroupComparison(projectId: string, filters: TraceList
   return rows.map((row): ComparisonGroup => ({
     key: String(row.key), runs: Number(row.runs), failedRuns: Number(row.failedRuns), avgCostUsd: Number(row.avgCostUsd),
     p50DurationMs: Number(row.p50DurationMs), p95DurationMs: Number(row.p95DurationMs), avgSteps: Number(row.avgSteps),
+  }));
+}
+
+/** Runs per agent (trace name) in the range: failures, cost and duration percentiles, busiest first. */
+export async function traceAgentTable(projectId: string, filters: TraceListFilters, limit = AGENT_TABLE_LIMIT): Promise<AgentRow[]> {
+  const { where, having } = traceListClauses(projectId, filters);
+  const rows = await tinybirdRows<Record<keyof AgentRow, number | string>>(`
+    SELECT name, count() AS runs, countIf(errorCount > 0) AS failedRuns, sum(totalCostUsd) AS costUsd,
+      quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.99)(durationMs) AS p99DurationMs
+    FROM (SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS name, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, sum(costUsd) AS totalCostUsd
+      FROM spans WHERE ${where} GROUP BY runId ${having})
+    WHERE name != ''
+    GROUP BY name ORDER BY runs DESC, name LIMIT ${Math.max(1, Math.floor(limit))}`);
+  return rows.map((row): AgentRow => ({
+    name: String(row.name), runs: Number(row.runs), failedRuns: Number(row.failedRuns), costUsd: Number(row.costUsd),
+    p50DurationMs: Number(row.p50DurationMs), p99DurationMs: Number(row.p99DurationMs),
   }));
 }
 

@@ -29,7 +29,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const digest = dailyFailureDigest(open, before.groups, { day: window.day, ...window.yesterday }, 3, summarizeDay(totalsYesterday, totalsBefore));
     return NextResponse.json(digest, { headers: { "Cache-Control": "private, max-age=300" } });
   } catch (error) {
-    await reportHandledError("GET /api/projects/[projectId]/yesterday-failures", error);
+    await reportHandledError("GET /api/projects/[projectId]/failures/yesterday", error);
     return NextResponse.json({ error: "Failure data is temporarily unavailable. Try again in a moment." }, { status: 503 });
   }
 }
@@ -40,7 +40,7 @@ async function loadResolutions(projectId: string): Promise<ResolvedAtBySignature
     const convex = await getAuthedConvexClient();
     return await convex.query(api.errorGroups.listResolved, { projectId: projectId as Id<"projects"> });
   } catch (error) {
-    await reportHandledError("GET /api/projects/[projectId]/yesterday-failures resolutions", error);
+    await reportHandledError("GET /api/projects/[projectId]/failures/yesterday resolutions", error);
     return {};
   }
 }

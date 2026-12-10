@@ -74,3 +74,16 @@ export function onEnvironmentChange(projectId: string, listener: (environment: s
 export function initialEnvironment(projectId: string, fromUrl: string | null | undefined, store: Storage | null = storage()) {
   return fromUrl != null ? normalizeEnvironment(fromUrl) : readEnvironment(projectId, store);
 }
+
+/** Names for the switch: the listed ones, plus the current pick when it is not among them (an old link, a quiet environment). */
+export function environmentChoices(listed: readonly { value: string }[], current: string) {
+  const names = listed.map((item) => item.value).filter(Boolean);
+  return current && !names.includes(current) ? [current, ...names] : names;
+}
+
+/** Adds the remembered environment to a page's opening query when its link names none. */
+export function withRememberedEnvironment<Q extends Record<string, string>>(projectId: string, query: Q, store: Storage | null = storage()): Q {
+  if (query.environment !== undefined) return query;
+  const environment = readEnvironment(projectId, store);
+  return environment ? { ...query, environment } : query;
+}

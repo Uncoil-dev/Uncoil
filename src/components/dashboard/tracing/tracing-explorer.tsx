@@ -13,10 +13,13 @@ import { stepLabel } from "./agent-map";
 import { PAGE_SIZES, listPaging } from "./format";
 import { traceCsv, traceJson } from "@/lib/trace-csv";
 import { EXCLUDE_PREFIX, parseSearch } from "@/lib/trace-search";
+import { looksLikeSentence } from "@/lib/plain-words-filter";
 import { LoadError } from "./load-error";
 import { SearchBox } from "./search-box";
 import { FeedbackCell, useFeedback, type FeedbackState } from "./feedback";
 import { RANGES, TimeRangePicker } from "./time-range-picker";
+import { EnvironmentSwitch } from "../environment-switch";
+import { withRememberedEnvironment } from "@/lib/dashboard-environment";
 import { traceShortcut } from "./shortcuts";
 import { ShortcutHelpDialog } from "./shortcut-help-dialog";
 import { ColumnsMenu, DEFAULT_COLUMNS, columnLabel, extraCell, extraIdsFor, isKnownColumn, metaKeysFor, orderColumns, type TraceRowExtras } from "./trace-columns";
@@ -32,6 +35,8 @@ import { compactNumber, costOutlier, downloadFile, emptyTracesState, errorRateHi
 import { recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
+import { BatchBar } from "./batch-bar";
+import { keepListed, togglePage, toggleRun } from "./batch-select";
 
 type TraceRow = TraceRowExtras & {
   runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number; recovered?: number | boolean;
@@ -52,7 +57,7 @@ export type TraceQuery = Record<string, string>;
 const COLUMN_STORAGE = "uncoil.tracing.columns";
 const ERRORS_STORAGE = "uncoil.tracing.errorGroups";
 /** URL keys that change the view, not the data, so they are not sent to the API. */
-const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step"];
+const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step", "ask"];
 const EDGE_SEPARATOR = "\u2192";
 
 function currentUrlQuery(): TraceQuery {
@@ -96,7 +101,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   // Next.js syncs our history.replaceState calls into its router and can remount this page with the search
   // params it was first rendered with. The live URL is authoritative in the browser: merging stale server
   // params back in would resurrect removed filters or map mode after Show traces.
-  const [query, setQuery] = useState<TraceQuery>(() => ({ range: "90d", ...(typeof window === "undefined" ? initialQuery : withPathTrace(currentUrlQuery(), initialQuery)) }));
+  const [query, setQuery] = useState<TraceQuery>(() => ({ range: "90d", ...(typeof window === "undefined" ? initialQuery : withRememberedEnvironment(projectId, withPathTrace(currentUrlQuery(), initialQuery))) }));
   const [helpOpen, setHelpOpen] = useState(false);
   const [data, setData] = useState<ListResponse | null>(null);
   const [facets, setFacets] = useState<FacetCounts>({});
@@ -105,6 +110,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const [refreshKey, setRefreshKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [searchDraft, setSearchDraft] = useState(query.q ?? "");
+  const [wordsBusy, setWordsBusy] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [columns, setColumns] = useState<string[]>(DEFAULT_COLUMNS);
   const [filtersOpen, setFiltersOpen] = useState(true);
@@ -124,6 +130,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   // Label of the last clicked prompt version, for its chip.
   const [pickedVersion, setPickedVersion] = useState<{ id: string; label: string } | null>(null);
   const [fix, setFix] = useState<{ runId: string; question: string } | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
   const [why, setWhy] = useState<{ groupId: string; text: string } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const selected = query.trace ?? null;
@@ -214,13 +221,19 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
         setError(null);
         setSettledKey(requestKey);
         if (body.facets) setFacets(body.facets);
+        // A question handed over from the command menu opens the newest trace in Ask AI.
+        const { ask, trace } = currentUrlQuery();
+        if (ask && !trace && body.rows[0]) {
+          setFix({ runId: body.rows[0].runId, question: ask });
+          update({ trace: body.rows[0].runId, ask: "" }, false);
+        }
       })
       .catch((reason: unknown) => {
         if (id !== requestId.current) return;
         setError(reason instanceof Error ? reason.message : "Could not load traces");
         setSettledKey(requestKey);
       });
-  }, [listParams, projectId, requestKey, refreshKey]);
+  }, [listParams, projectId, requestKey, refreshKey, update]);
 
   // Live updates: for relative ranges, quietly refetch the list with the window moved forward so new traces
   // appear without pressing Refresh. Skipped while paused, for fixed from/to windows, hidden tabs, and while a
@@ -266,6 +279,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
   const feedback = useFeedback(projectId, useMemo(() => rows.map((row) => row.runId), [rows]), projectId !== DEMO_PROJECT_ID && columns.includes("feedback"));
   const stats = data?.stats;
+  // Ticked runs that a filter or page change removed from the list no longer count.
+  const ticked = useMemo(() => keepListed(picked, rows.map((row) => row.runId)), [picked, rows]);
   const activeGroup = data?.errorGroups?.groups.find((group) => group.id === query.errorGroup);
   const activeGroupLabel = activeGroup ? errorGroupLabel(activeGroup) : pickedGroup?.id === query.errorGroup ? pickedGroup?.label : query.errorGroup?.slice(0, 8);
   const chartMode = query.mode === "chart";
@@ -313,11 +328,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const applyView = useCallback((next: TraceQuery, chosen: string[]) => { setNow(Date.now()); setQuery(next); setColumns(chosen); setSearchDraft(next.q ?? ""); try { localStorage.setItem(COLUMN_STORAGE, JSON.stringify(chosen)); } catch {} }, []);
 
   /** Enter in the search box: `field:value` tokens become filters, the remaining words are the text search. */
-  function submitSearch(text: string) {
+  function submitSearch(text: string, extra: TraceQuery = {}) {
     const parsed = parseSearch(text);
     if (parsed.errors.length) { setSearchError(parsed.errors[0]!); return; }
     setSearchError("");
-    const patch: TraceQuery = { q: parsed.text };
+    const patch: TraceQuery = { q: parsed.text, ...extra };
     for (const filter of parsed.filters) {
       if (filter.kind === "facet") {
         // A value is either included or excluded: adding it on one side removes it from the other.
@@ -336,6 +351,24 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     update(patch);
   }
 
+  /** Asks the server to turn a sentence into filters, then applies them like typed filters. */
+  async function askPlainWords() {
+    const text = searchDraft.trim();
+    setWordsBusy(true);
+    setSearchError("");
+    try {
+      const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/search/plain-words`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, tzOffsetMinutes: new Date().getTimezoneOffset() }) });
+      const data = await response.json().catch(() => ({})) as { error?: string; query?: string; range?: string; from?: number; to?: number };
+      if (!response.ok || typeof data.query !== "string") { setSearchError(data.error ?? "Couldn't turn that into filters. Try again in a moment."); return; }
+      setNow(Date.now());
+      const window: TraceQuery = data.range ? { range: data.range, from: "", to: "" } : data.from !== undefined ? { from: String(data.from), to: String(data.to) } : {};
+      submitSearch(data.query, window);
+    } catch {
+      setSearchError("Couldn't reach the server. Try again in a moment.");
+    } finally {
+      setWordsBusy(false);
+    }
+  }
 
   function toggleErrors() {
     const next = !errorsOpen;
@@ -409,8 +442,10 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           <SearchBox id="trace-search" inputRef={searchRef} value={searchDraft} onChange={(value) => { setSearchDraft(value); setSearchError(""); }}
             onApply={(patch) => update(patch)} facets={facets} query={query} error={searchError}
             placeholder="Search text, errors or stack traces, or filter: model:gpt-5  status:error  latency:>2s" />
+          {looksLikeSentence(searchDraft) ? <button type="button" disabled={wordsBusy} onClick={() => void askPlainWords()} title="Turn this sentence into filters. Uses one AI check on Uncoil's model; your own model key is not limited." className="shrink-0 rounded border border-[#4A5260] px-1.5 py-0.5 text-xs text-[#E6E9EE] hover:border-[#F4D44D] disabled:opacity-50">{wordsBusy ? "Working…" : "Words to filters"}</button> : null}
           {query.q ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => { setSearchDraft(""); update({ q: "" }); }}>Clear</button> : <kbd className="hidden rounded border border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] sm:block" aria-hidden="true">/</kbd>}
         </form>
+        <EnvironmentSwitch projectId={projectId} value={decodeValues(query.environment).join(", ")} onChange={(environment) => update({ environment: environment ? encodeValues([environment]) : "" })} />
         <TimeRangePicker range={query.range ?? "90d"} from={query.from ? Number(query.from) : undefined} to={query.to ? Number(query.to) : undefined} now={now}
           onPreset={(id) => { setNow(Date.now()); update({ range: id, from: "", to: "" }); }}
           onCustom={(from, to) => { const current = Date.now(); setNow(current); update({ from: String(from), to: String(Math.min(to, current)) }); }}
@@ -517,9 +552,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             ) : (
               <>
               {feedback.failed ? <p role="alert" className="mt-3 text-xs text-[#FF8A8A]">{feedback.failed}</p> : null}
+              {projectId !== DEMO_PROJECT_ID && ticked.length > 0 ? <BatchBar projectId={projectId} runIds={ticked} onClear={() => setPicked([])} /> : null}
               <table className="mt-3 w-full min-w-[900px] border-separate border-spacing-0 text-[13px]">
                 <thead className="sticky top-0 z-10 bg-[#0B0D10]">
                   <tr className="text-left text-xs text-[#8B93A1]">
+                    {projectId !== DEMO_PROJECT_ID ? <th scope="col" className="w-8 border-b border-[#1F242C] px-2.5 py-1.5"><input type="checkbox" aria-label="Select all runs on this page" checked={rows.length > 0 && rows.every((row) => ticked.includes(row.runId))} onChange={() => setPicked(togglePage(ticked, rows.map((row) => row.runId)))} /></th> : null}
                     {columns.map((id) => {
                       const label = columnLabel(id);
                       const sortKey = id === "feedback" ? "" : id;
@@ -543,6 +580,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                         event.preventDefault();
                         update({ trace: row.runId }, false);
                       }}>
+                      {projectId !== DEMO_PROJECT_ID ? <td className="border-b border-[#171B21] px-2.5 py-1.5 align-middle" onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`Select run ${row.traceName || row.runId}`} checked={ticked.includes(row.runId)} onChange={() => setPicked(toggleRun(ticked, row.runId))} /></td> : null}
                       {columns.map((id) => <td key={id} className="max-w-[320px] truncate border-b border-[#171B21] px-2.5 py-1.5 align-middle">{cell(id, row, update, clock, feedback, projectId, costScale, costsByAgent)}</td>)}
                     </tr>
                   ))}

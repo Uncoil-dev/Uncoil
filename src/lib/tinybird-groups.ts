@@ -28,7 +28,7 @@ const num = (value: unknown) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-function scope(projectId: string, kind: GroupKind, filters: Pick<GroupFilters, "fromMs" | "toMs" | "query" | "environment">) {
+function scope(projectId: string, kind: GroupKind, filters: Pick<GroupFilters, "fromMs" | "toMs" | "query" | "environment" | "evals">) {
   const { key, other } = KEYS[kind];
   const where = [
     `projectId = '${sqlString(projectId)}'`,
@@ -37,6 +37,11 @@ function scope(projectId: string, kind: GroupKind, filters: Pick<GroupFilters, "
     `${key} != ''`,
   ];
   if (filters.environment) where.push(`environment = '${sqlString(filters.environment)}'`);
+  // Eval runs (the SDK runner marks their root step with metadata `eval`) would crowd out real conversations.
+  // Only root steps carry the mark, which keeps the lookup small. Only an explicit `false` hides them, so a session opened directly still shows everything.
+  if (kind === "session" && filters.evals === false) {
+    where.push(`runId NOT IN (SELECT runId FROM spans WHERE projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${Math.floor(filters.fromMs / 1000)}) AND createdAt <= toDateTime(${Math.ceil(filters.toMs / 1000)}) AND parentSpanId = '' AND JSONHas(metadata, 'eval'))`);
+  }
   if (filters.query) {
     const value = sqlString(filters.query);
     where.push(`(positionCaseInsensitive(${key}, '${value}') > 0 OR positionCaseInsensitive(${other}, '${value}') > 0)`);

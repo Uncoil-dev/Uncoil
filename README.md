@@ -93,6 +93,18 @@ Uncoil ingests traces only. If your exporter shares one endpoint across signals,
 
 Run it once. Your first trace shows up in the dashboard in seconds. Full guide: [docs/quickstart](https://www.uncoil.dev/docs/quickstart).
 
+### AI gateway (no code changes)
+
+Point an OpenAI or Anthropic client at Uncoil and every call becomes a trace with its model, tokens, cost and caller. Your provider key is passed through to the provider and never stored; your Uncoil key goes in the `x-uncoil-key` header.
+
+```bash
+# Claude Code
+export ANTHROPIC_BASE_URL=https://eu.cloud.uncoil.dev/api/gateway/anthropic
+export ANTHROPIC_CUSTOM_HEADERS="x-uncoil-key: uncoil_sk_live_..."
+```
+
+OpenAI clients use `https://eu.cloud.uncoil.dev/api/gateway/openai/v1` as their base URL. Add `x-uncoil-user` to name who made the call, and `x-uncoil-session` to group calls.
+
 ### Claude Code plugin
 
 Let Claude Code set up and debug tracing for you:

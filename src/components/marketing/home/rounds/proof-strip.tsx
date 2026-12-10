@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Corners, DASHES } from "./broke-simple";
 
-export const COIN = [
+const COIN = [
   "............",
   "....####....",
   "..##....##..",
@@ -15,7 +15,7 @@ export const COIN = [
   "....####....",
   "............",
 ];
-export const CODE = [
+const CODE = [
   "............",
   "............",
   "...#....#...",
@@ -29,7 +29,7 @@ export const CODE = [
   "............",
   "............",
 ];
-export const PIN = [
+const PIN = [
   "............",
   "....####....",
   "...#....#...",
@@ -43,7 +43,7 @@ export const PIN = [
   "..########..",
   "............",
 ];
-export const LINES = [
+const LINES = [
   "............",
   ".##########.",
   ".#........#.",
@@ -58,8 +58,9 @@ export const LINES = [
   "............",
 ];
 
-/** One fact: a pixel icon, a big word, a line and the page that backs it. */
 export type Fact = { icon: readonly string[]; big: string; text: string; href: string };
+
+export const PROOF_ICONS = { COIN, CODE, PIN, LINES } as const;
 
 const FACTS: readonly Fact[] = [
   {
@@ -115,7 +116,7 @@ function Icon({ icon }: { icon: readonly string[] }) {
 }
 
 /** Four plain facts under the hero, on a dark band that runs edge to edge. Each fact links to the page that backs it. */
-export function ProofStrip({ facts = FACTS, label = "Uncoil in four facts" }: { facts?: readonly Fact[]; label?: string }) {
+export function ProofStrip({ facts = FACTS, label = "Uncoil in four facts" }: { facts?: readonly Fact[]; label?: string } = {}) {
   return (
     <section
       className="relative border-b-[6px] border-[#f4d44d] bg-[#090909] text-[#eceae3]"

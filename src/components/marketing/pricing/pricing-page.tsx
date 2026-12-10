@@ -9,7 +9,7 @@ import { plans } from "@/lib/pricing-plans";
 import { Faq } from "@/components/marketing/home/faq";
 import { PAPER as HERO_PAPER } from "@/components/marketing/home/hero";
 import { GRID, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
-import { CODE, COIN, ProofStrip, type Fact } from "@/components/marketing/home/rounds/proof-strip";
+import { PROOF_ICONS, ProofStrip, type Fact } from "@/components/marketing/home/rounds/proof-strip";
 import { DASHES } from "@/components/marketing/home/rounds/broke-simple";
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { PricingTop } from "./pricing-top";
@@ -20,6 +20,7 @@ import { PricingChecks } from "./pricing-checks";
 import { PricingClosing } from "./pricing-closing";
 
 const INK = "#090909";
+const { CODE, COIN } = PROOF_ICONS;
 const [free, pro, team] = plans;
 
 const CALENDAR = ["............", ".##########.", ".#.y....y.#.", ".##########.", ".#........#.", ".#.yy.##..#.", ".#........#.", ".#.##.##..#.", ".#........#.", ".##########.", "............", "............"];
@@ -61,7 +62,7 @@ export function PricingPage({ locale = "en", founding = false }: { locale?: Loca
           <PricingChecks />
         </PaperGround>
         <PaperGround marks="pricefaq">
-          <Faq items={pricingPageFaqEntries(t, founding)} title="Ask before you pay." n={null} />
+          <Faq items={pricingPageFaqEntries(t, founding)} title="Ask before you pay." eyebrow={false} />
         </PaperGround>
         <SeamBand from={GRID} to={INK_GRID} kind="dissolve" seed={7} />
         <PricingClosing founding={founding} interval={interval} />

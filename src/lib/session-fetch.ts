@@ -23,8 +23,13 @@ export function sessionFetch(hostname: string | undefined, embeddedDemo = false)
   return (input, init) => {
     const path = requestPath(input);
     if (publicSite && path.endsWith("/get-session")) return Promise.resolve(SIGNED_OUT());
-    // Signing out also tells the public site, so its menu stops offering the dashboard.
-    if (path.endsWith("/sign-out")) clearSignedInHint();
+    // A finished sign-out also tells the public site, so its menu stops offering the dashboard.
+    if (path.endsWith("/sign-out")) {
+      return fetch(input, init).then((response) => {
+        if (response.ok) clearSignedInHint();
+        return response;
+      });
+    }
     return fetch(input, init);
   };
 }

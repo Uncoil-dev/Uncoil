@@ -72,7 +72,8 @@ function syncSignedInHint(request: NextRequest, response: NextResponse, hostname
   const current = request.cookies.get(SIGNED_IN_HINT_COOKIE)?.value;
   const region = getRegionForHostname(hostname) ?? getDeploymentRegion();
   const domain = hintCookieDomain(hostname);
-  if (signedIn && current !== region) {
+  // Written on every signed-in page load so it lasts as long as the session keeps renewing.
+  if (signedIn) {
     response.cookies.set(SIGNED_IN_HINT_COOKIE, region, {
       domain,
       httpOnly: false,

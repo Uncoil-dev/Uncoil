@@ -43,3 +43,29 @@ export function clearSignedInHint() {
   if (domain) document.cookie = `${expired}; Domain=${domain}`;
   document.cookie = expired;
 }
+
+/**
+ * "Sign out" on the public site has to finish on the cloud host. It leaves a one-time code in a
+ * shared cookie and in the link; the cloud page signs out without asking only when both match,
+ * which another site cannot arrange, even through one of our own redirects.
+ */
+export const SIGN_OUT_CODE_COOKIE = "uncoil_sign_out";
+
+export function startSignOutHandoff(): string {
+  const code = crypto.randomUUID();
+  const domain = hintCookieDomain(window.location.hostname);
+  document.cookie = `${SIGN_OUT_CODE_COOKIE}=${code}; Max-Age=120; Path=/; SameSite=Lax${domain ? `; Domain=${domain}` : ""}`;
+  return code;
+}
+
+/** True once, when `code` matches the cookie the public site left; the cookie is used up either way. */
+export function takeSignOutHandoff(code: string, cookieHeader: string): boolean {
+  const stored = cookieHeader.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${SIGN_OUT_CODE_COOKIE}=`))?.slice(SIGN_OUT_CODE_COOKIE.length + 1);
+  if (stored && typeof document !== "undefined") {
+    const domain = hintCookieDomain(window.location.hostname);
+    const expired = `${SIGN_OUT_CODE_COOKIE}=; Max-Age=0; Path=/; SameSite=Lax`;
+    if (domain) document.cookie = `${expired}; Domain=${domain}`;
+    document.cookie = expired;
+  }
+  return Boolean(code && stored && code === stored);
+}

@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { appHref } from "@/lib/app-links";
 import { authClient } from "@/lib/auth-client";
 import { UNCOIL_REGIONS } from "@/lib/regions";
-import { clearSignedInHint, readSignedInRegion } from "@/lib/signed-in-hint";
+import { clearSignedInHint, readSignedInRegion, startSignOutHandoff } from "@/lib/signed-in-hint";
 
 const noChange = () => () => {};
 
@@ -25,8 +25,9 @@ export function useSiteAccount() {
       window.location.assign(window.location.origin);
       return;
     }
+    const code = startSignOutHandoff();
     clearSignedInHint();
-    window.location.assign(new URL("/sign-out", cloud || window.location.origin).href);
+    window.location.assign(new URL(`/sign-out#${code}`, cloud || window.location.origin).href);
   }
 
   return {

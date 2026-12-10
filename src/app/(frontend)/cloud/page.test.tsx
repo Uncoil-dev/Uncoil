@@ -27,6 +27,7 @@ describe("region step", () => {
     jar.hint = "eu";
     expect(await landing("/sign-in")).toBe("https://eu.cloud.uncoil.dev/dashboard");
     expect(await landing("/dashboard/p1/tracing")).toBe("https://eu.cloud.uncoil.dev/dashboard/p1/tracing");
+    expect(await landing()).toBe("https://eu.cloud.uncoil.dev/cloud/mode");
   });
 
   it("still asks visitors with no hint, or a hint for a region that is not offered", async () => {

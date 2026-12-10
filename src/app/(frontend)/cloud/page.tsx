@@ -23,7 +23,8 @@ export default async function CloudRegionPage({ searchParams }: { searchParams: 
   // they asked for, or to the dashboard when they asked to sign in or up.
   const signedInRegion = parseSignedInRegion((await cookies()).get(SIGNED_IN_HINT_COOKIE)?.value);
   if (signedInRegion) {
-    const wanted = typeof requested === "string" && !AUTH_ENTRY_PATHS.includes(requestedPath) && requestedPath !== "/cloud/mode" ? requested : null;
+    // No `next` is "build a real project", which continues at the Sandbox/Build step.
+    const wanted = typeof requested !== "string" ? "/cloud/mode" : AUTH_ENTRY_PATHS.includes(requestedPath) ? "/dashboard" : requested;
     // A local site goes to the local cloud, as picking a region does.
     const origin = process.env.NODE_ENV === "production" ? UNCOIL_REGIONS[signedInRegion].origin : (process.env.UNCOIL_LOCAL_CLOUD_ORIGIN ?? "http://localhost:4000");
     redirect(`${origin}${safeRelativePath(wanted, "/dashboard")}`);

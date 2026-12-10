@@ -10,7 +10,7 @@ import { useMutation } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { stepLabel } from "./agent-map";
-import { PAGE_SIZES, listPaging } from "./format";
+import { PAGE_SIZES, listPaging, listQuery } from "./format";
 import { traceCsv, traceJson } from "@/lib/trace-csv";
 import { EXCLUDE_PREFIX, parseSearch } from "@/lib/trace-search";
 import { looksLikeSentence } from "@/lib/plain-words-filter";
@@ -32,6 +32,7 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type 
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
+import { prefetchSpans } from "./span-prefetch";
 import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel, traceTotals } from "./format";
 import { recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -61,6 +62,7 @@ const ERRORS_STORAGE = "uncoil.tracing.errorGroups";
 /** URL keys that change the view, not the data, so they are not sent to the API. */
 const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step", "ask"];
 const EDGE_SEPARATOR = "\u2192";
+const HOVER_PREFETCH_MS = 120;
 
 function currentUrlQuery(): TraceQuery {
   if (typeof window === "undefined") return {};
@@ -139,6 +141,13 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const searchRef = useRef<HTMLInputElement>(null);
   const selected = query.trace ?? null;
   const requestId = useRef(0);
+  // Resting on a row for a moment starts loading its steps; a pointer sweeping across the list starts nothing.
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const hoverRow = useCallback((runId: string | null) => {
+    clearTimeout(hoverTimer.current);
+    if (runId && runId !== selected) hoverTimer.current = setTimeout(() => void prefetchSpans(projectId, runId).catch(() => undefined), HOVER_PREFETCH_MS);
+  }, [projectId, selected]);
+  useEffect(() => () => clearTimeout(hoverTimer.current), []);
 
   // Column choice lives in this browser's storage, which only exists after hydration.
   // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -166,21 +175,25 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     window.history.replaceState(null, "", `${window.location.pathname.replace(/\/tracing\/[^/]+\/?$/, "/tracing")}${params.size ? `?${params}` : ""}`);
   }, [query]);
 
+  // Opening a trace only changes panel keys in the URL; keying the list on the rest keeps the list, its filter
+  // counts and side panels from reloading (and competing with the trace's own request) on every click.
+  const listKey = JSON.stringify(listQuery(query));
+  const listInput = useMemo(() => JSON.parse(listKey) as TraceQuery, [listKey]);
   const apiParams = useMemo(() => {
     const params = new URLSearchParams();
-    const range = RANGES.find((item) => item.id === query.range);
-    const to = query.to ? Number(query.to) : now;
+    const range = RANGES.find((item) => item.id === listInput.range);
+    const to = listInput.to ? Number(listInput.to) : now;
     params.set("to", String(to));
-    params.set("from", query.from ?? String(to - (range?.ms ?? 86_400_000)));
-    for (const [key, value] of Object.entries(query)) {
+    params.set("from", listInput.from ?? String(to - (range?.ms ?? 86_400_000)));
+    for (const [key, value] of Object.entries(listInput)) {
       if (!VIEW_KEYS.includes(key)) params.set(key, value);
     }
     // Hand-edited URLs (?pageSize=abc, ?page=-3) are clamped before they reach the API.
-    const paging = listPaging(query);
-    if (query.page) params.set("page", String(paging.page));
-    if (query.pageSize) params.set("pageSize", String(paging.pageSize));
+    const paging = listPaging(listInput);
+    if (listInput.page) params.set("page", String(paging.page));
+    if (listInput.pageSize) params.set("pageSize", String(paging.pageSize));
     return params;
-  }, [query, now]);
+  }, [listInput, now]);
   // The activity grid follows the filters but ignores the time range.
   const activityParams = useMemo(() => {
     const params = new URLSearchParams(apiParams);
@@ -197,13 +210,13 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   }, [apiParams]);
   const listParams = useMemo(() => {
     const params = new URLSearchParams(apiParams);
-    if (errorsOpen && query.mode !== "map") params.set("errors", "1");
+    if (errorsOpen && listInput.mode !== "map") params.set("errors", "1");
     // Optional columns are read only for the traces on the page, and only while their column is on.
     const extras = extraIdsFor(columns), meta = metaKeysFor(columns);
     if (extras.length) params.set("extras", encodeValues(extras));
     if (meta.length) params.set("meta", encodeValues(meta));
     return params;
-  }, [apiParams, errorsOpen, query.mode, columns]);
+  }, [apiParams, errorsOpen, listInput.mode, columns]);
   const requestKey = listParams.toString();
   const loading = settledKey !== requestKey;
 
@@ -608,6 +621,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                     <tr key={row.runId} aria-selected={selected === row.runId} tabIndex={0} aria-label={traceRowLabel(row)}
                       className={`cursor-pointer transition-colors duration-700 ${selected === row.runId ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : fresh.has(row.runId) ? "bg-[#1F2A1F]" : Number(row.errorCount) > 0 && !runRecovered(row) ? "bg-[#1A1012] shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : "hover:bg-[#12161C]"}`}
                       onClick={() => update({ trace: row.runId }, false)}
+                      onPointerEnter={() => hoverRow(row.runId)} onPointerLeave={() => hoverRow(null)} onFocus={() => hoverRow(row.runId)}
                       onKeyDown={(event) => {
                         // Enter or Space on the row itself opens it; keys on links and buttons inside the row keep their own action.
                         if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;

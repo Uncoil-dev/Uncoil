@@ -122,3 +122,15 @@ export function spendChartLabel(series: StackedSeries): string {
   const count = series.buckets.length;
   return `${name} spend by model, peak ${formatCostUsd(peak)} per ${unit}, total ${formatCostUsd(total)} over ${count} ${unit}${count === 1 ? "" : "s"}`;
 }
+
+export type MetadataGroup = { key: string; traces: number; costUsd: number };
+
+/** Metadata ledger rows with cost per run; runs without the key (stored as "(unset)") show as "(none)" and sort last. */
+export function metadataLedger<T extends MetadataGroup>(rows: T[]): Array<T & { avgCostPerRunUsd: number }> {
+  const withAverage = rows.map((row) => ({
+    ...row,
+    key: row.key === "(unset)" ? "(none)" : row.key,
+    avgCostPerRunUsd: row.traces > 0 ? row.costUsd / row.traces : 0,
+  }));
+  return [...withAverage.filter((row) => row.key !== "(none)"), ...withAverage.filter((row) => row.key === "(none)")];
+}

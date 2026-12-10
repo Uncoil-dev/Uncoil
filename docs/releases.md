@@ -15,6 +15,11 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Features
 - The Users page now shows a "(no user)" line under the list with the runs and cost that were sent without a user id, so untagged spend is no longer missing.
+- The Costs page has a "Spend by metadata" table: pick any metadata key your runs send (for example `feature` or `environment`) and see each value's total cost, average cost per run and run count, with untagged runs shown as `(none)`.
+- The usage meter on the Billing page opens with one plain sentence: spans used of your plan's included spans, the reset date, and what happens at the limit.
+- Clicking a day on the overview run volume, failure rate or spend chart opens Tracing on that day; clicking the failure-rate line shows only the failed runs.
+- On a phone, the install step of setup offers an **Email me the setup** button. It sends the setup prompt and steps to the email you signed up with, so you can paste them into your coding agent on a computer.
+- The run page shows images sent in prompts as pictures inside the message, instead of an "[image]" marker. This needs a recent SDK that sends images as attachments; images left out for size or privacy show a short note saying why, and web addresses show as links that are not loaded.
 - A trace's step details now split input tokens into fresh input, cache read and cache write, with the cache hit rate, when the step reports cache counts. The run header shows the whole run's share of input read from the cache (for example "72% cached"), with the full split on hover.
 - A What's new button in the dashboard top bar lists the latest changes from the changelog and shows a yellow dot until you open it.
 - Search traces by meaning: type a short description such as "angry customer asking for a human" in the Tracing search box and pick Search by meaning. It lists the traces whose first message means that, even with no words in common, with how close each one is and whether it failed. Free projects get 20 searches a day and paid plans 200; they do not use AI checks.

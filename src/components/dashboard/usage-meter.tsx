@@ -8,7 +8,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { enforcedSpanLimit, usageLevel, type UsageLevel } from "@/lib/plan-limits";
+import { enforcedSpanLimit, usageLevel, usageSentence, type UsageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 
 const STATUS: Record<UsageLevel, string> = {
@@ -50,7 +50,7 @@ export function UsageMeterView({ usage, projectId }: { usage: { spans: number; p
       <section className="border border-[#262C35] bg-[#0E1115] p-6" aria-label="Monthly usage">
         <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#8B93A1]">Spans this month</div>
         <div className="mt-3 font-mono text-4xl text-[#E6E9EE]">{usage.spans.toLocaleString()}</div>
-        <p className="mt-2 font-mono text-[11px] text-[#8B93A1]">Enterprise has no monthly span cap.</p>
+        <p className="mt-2 font-mono text-[11px] text-[#8B93A1]">{usageSentence(usage.spans, tier, new Date())}</p>
       </section>
     );
   }
@@ -69,6 +69,7 @@ export function UsageMeterView({ usage, projectId }: { usage: { spans: number; p
       className={`border bg-[#0E1115] p-6 ${level === "blocked" ? "border-[#F4D44D]" : "border-[#262C35]"}`}
       aria-label="Monthly usage"
     >
+      <p className="mb-5 max-w-2xl font-mono text-[12px] leading-relaxed text-[#E6E9EE]">{usageSentence(usage.spans, tier, new Date())}</p>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#8B93A1]">Spans this month · {plan.name} plan</div>

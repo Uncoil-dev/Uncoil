@@ -24,8 +24,8 @@ function button(label: string, url: string) {
   return `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="background:${YELLOW};border:1px solid ${INK};padding:14px 22px;"><a href="${escapeHtml(url)}" style="color:${INK};text-decoration:none;font-family:${MONO};font-size:13px;font-weight:700;letter-spacing:1px;text-transform:uppercase;">${escapeHtml(label)}&nbsp; &rarr;</a></td></tr></table>`;
 }
 
-function codePanel(label: string, lines: string[]) {
-  const body = lines.map((line) => `<div style="white-space:pre;">${escapeHtml(line) || "&nbsp;"}</div>`).join("");
+function codePanel(label: string, lines: string[], wrap = false) {
+  const body = lines.map((line) => `<div style="white-space:${wrap ? "pre-wrap;word-break:break-word" : "pre"};">${escapeHtml(line) || "&nbsp;"}</div>`).join("");
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${INK};margin:0 0 8px;"><tr><td style="padding:16px 18px 6px;font-family:${MONO};font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:${YELLOW};">${escapeHtml(label)}</td></tr><tr><td style="padding:0 18px 16px;font-family:${MONO};font-size:13px;line-height:21px;color:${CREAM};">${body}</td></tr></table>`;
 }
 
@@ -89,4 +89,14 @@ export function renderFirstTraceEmail(args: { name?: string; projectId: string; 
   const html = shell({ tag: "First trace", hero: "welcome-hero.png", heroAlt: "A trace waterfall: spans cascading across the screen, the first trace arriving in yellow.", assets: args.assets ?? args.origin, greeting: hi.replace(/,$/, ""), heading: `Your first trace is ${mark("in.")}`, intro: "Uncoil just received your agent's first run. Open it to see every step, model call, tool call, cost and error in order.", content, footer: `You're getting this once because your project received its first trace. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
   const text = `${hi}\n\nUncoil just received your agent's first run. Open it to see every step, model call, tool call, cost and error in order:\n${trace}\n\nOne next step: run your agent a few more times with real inputs, then open Costs to see which step spends the most: ${costs}\n\nSomething look wrong in the trace? Reply and I'll take a look.\n\nKristoffer\nFounder, Uncoil\nkb@uncoil.dev`;
   return { subject: "Your first Uncoil trace is ready", html, text };
+}
+
+/** The setup prompt and steps, sent to the signed-in user's own address from the phone sign-up screen. */
+export function renderSetupEmail(args: { name?: string; projectId: string; origin: string; prompt: string; assets?: string }): RenderedEmail {
+  const hi = `Hi ${firstName(args.name)},`;
+  const url = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/quickstart`;
+  const content = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">${step(1, "Open this email on your computer", "Open your project folder in a terminal or editor.")}${step(2, "Paste the prompt", "Paste it into Claude Code, Cursor or Codex.")}${step(3, "Approve the sign-in", "Your agent shows a link and a short code. Approve it in the browser. No key is ever pasted.")}</table>${codePanel("Prompt", args.prompt.split("\n"), true)}<div style="height:16px;"></div>${button("Open the setup", url)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">Stuck? Reply to this email and I'll help.</p>${signoff()}`;
+  const html = shell({ tag: "Setup", hero: "no-trace-hero.png", heroAlt: "An empty trace waterfall: one yellow bar fading out, ghost outlines where the next spans should be.", assets: args.assets ?? args.origin, greeting: hi.replace(/,$/, ""), heading: `Finish setup on your ${mark("computer.")}`, intro: "You asked for the setup steps by email. Paste the prompt below into your coding agent and it sends your first trace.", content, footer: `You're getting this once because you asked for it on the setup screen. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `${hi}\n\nYou asked for the setup steps by email.\n\n1. Open this email on your computer, in your project folder.\n2. Paste the prompt below into Claude Code, Cursor or Codex.\n3. Approve the sign-in link it shows. No key is ever pasted.\n\n--- prompt ---\n${args.prompt}\n--- end ---\n\nOpen the setup: ${url}\n\nStuck? Reply and I'll help.\n\nKristoffer\nFounder, Uncoil\nkb@uncoil.dev`;
+  return { subject: "Your Uncoil setup steps", html, text };
 }

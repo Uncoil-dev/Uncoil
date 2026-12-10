@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  imageDataUrl,
+  missingImageNote,
+  parseImageAttachments,
   argKeyDrift,
   parseTypedRange,
   errorRateHint,
@@ -217,6 +220,23 @@ test("chatMessages: image parts show an [image] marker instead of an empty messa
     { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data } }] },
   ]);
   assert.deepEqual(messages, [{ role: "user", content: "what is this?\n[image]" }, { role: "user", content: "[image]" }]);
+});
+
+test("chatMessages: image references and web addresses come back as images, not text", () => {
+  const messages = chatMessages([
+    { role: "user", content: [{ type: "text", text: "compare" }, { type: "image", source: { type: "base64", media_type: "image/png", data: "uncoil-image:0" } }, { type: "image_url", image_url: { url: "https://example.com/a.png" } }, { inlineData: { mimeType: "image/png", data: "uncoil-image:1" } }] },
+  ]);
+  assert.deepEqual(messages, [{ role: "user", content: "compare", images: [{ ref: 0 }, { url: "https://example.com/a.png" }, { ref: 1 }] }]);
+});
+
+test("imageDataUrl: only png, jpeg, gif and webp base64 become pictures; the rest gets a reason", () => {
+  assert.equal(imageDataUrl({ kind: "image", mediaType: "image/png", data: "iVBORw0KGgo=" }), "data:image/png;base64,iVBORw0KGgo=");
+  assert.equal(imageDataUrl({ kind: "image", mediaType: "image/svg+xml", data: "PHN2Zz4=" }), null);
+  assert.equal(imageDataUrl({ kind: "image", mediaType: "image/png", data: "\" onerror=\"x" }), null);
+  assert.equal(imageDataUrl({ kind: "image", omitted: "too_large", bytes: 300000 }), null);
+  assert.match(missingImageNote({ kind: "image", omitted: "too_large", bytes: 300000 }), /over the size limit.*293 KB/);
+  assert.deepEqual(parseImageAttachments("not json"), []);
+  assert.equal(parseImageAttachments('[{"kind":"image","bytes":5},{"name":"trace.zip"}]').length, 2);
 });
 
 test("previewText: last chat message, collapsed whitespace, 160 char cap", () => {

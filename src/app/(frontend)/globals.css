@@ -871,17 +871,6 @@ body:has(.uncoil-cloud-shell) [role="menu"] [class*="border-black"]{border-color
 /* Norwegian and German pages: room for accents above capitals in the pixel font. */
 .pixel-loose .font-pixel { line-height: 1.12; }
 
-/* Integration pages: packets travelling along the wire from your code to Uncoil. */
-@keyframes wire-packet {
-  0% { left: 0; opacity: 0; }
-  10% { opacity: 1; }
-  90% { opacity: 1; }
-  100% { left: calc(100% - 10px); opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .wire-packet { animation: none !important; opacity: 1 !important; left: 50% !important; }
-}
-
 /* Dashboard assistant: small, quiet motion. All of it is switched off for people who ask for less motion. */
 @keyframes asst-twinkle { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 @keyframes asst-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }

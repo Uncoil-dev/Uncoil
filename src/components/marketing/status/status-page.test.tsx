@@ -18,6 +18,10 @@ describe("page not found", () => {
     expect(html).toContain(`stopped at step 2 of ${STEPS.length}: route.`);
     expect(html.match(/<h1/g)).toHaveLength(1);
   });
+
+  it("records what came back for the missed address", () => {
+    expect(html).toContain("404 · no page at this address");
+  });
 });
 
 describe("error page", () => {
@@ -26,6 +30,7 @@ describe("error page", () => {
     expect(html).toContain("ref 3f9a21c7");
     expect(html).toContain("subject=Error%20on%20uncoil.dev%20(ref%203f9a21c7)");
     expect(html).toContain(`stopped at step 4 of ${STEPS.length}: render.`);
+    expect(html).toMatch(/500 · logged<\/span><span>ref 3f9a21c7/);
   });
 
   it("leaves the reference out when the crash has none", () => {

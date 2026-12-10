@@ -35,6 +35,6 @@ describe("quickstart progress steps", () => {
   it("names every step button, since the visible label is hidden on narrow screens", () => {
     const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
     const list = html.match(/<ol[^>]*aria-label="Guide steps"[\s\S]*?<\/ol>/)?.[0] ?? "";
-    expect(list.match(/<button[^>]*aria-label="Step \d: [^"]+"/g)).toHaveLength(4);
+    expect(list.match(/<button[^>]*aria-label="Step \d: [^"]+"/g)).toHaveLength(3);
   });
 });

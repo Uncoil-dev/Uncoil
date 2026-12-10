@@ -5,8 +5,8 @@ import { METRICS, type Metric } from "./alert-metrics.ts";
 
 const keys = Object.keys(METRICS) as Metric[];
 
-test("METRICS: exposes the six known metrics with complete config", () => {
-  assert.deepEqual(keys.sort(), ["cost_usd", "failed_runs", "failed_steps", "max_steps_per_run", "minutes_without_runs", "slow_p95_seconds"]);
+test("METRICS: exposes the known metrics with complete config", () => {
+  assert.deepEqual(keys.sort(), ["cost_change_pct", "cost_usd", "failed_runs", "failed_runs_change_pct", "failed_steps", "max_steps_per_run", "minutes_without_runs", "slow_p95_seconds"]);
   for (const key of keys) {
     const m = METRICS[key];
     assert.ok(m.title && m.hint && m.sentence && m.unit, key);

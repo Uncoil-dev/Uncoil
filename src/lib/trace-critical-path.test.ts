@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { criticalPath, slowestStep, type CriticalPathSpan } from "./trace-critical-path";
+import { criticalPath, criticalSteps, slowestStep, type CriticalPathSpan } from "./trace-critical-path";
 
 const span = (spanId: string, startMs: number, latencyMs: number, parentSpanId = ""): CriticalPathSpan => ({
   spanId, parentSpanId, spanType: "tool_call", label: spanId, startMs, latencyMs, costUsd: 0,
@@ -52,5 +52,24 @@ describe("slowestStep", () => {
   it("returns null when there is nothing to compare", () => {
     expect(slowestStep([])).toBeNull();
     expect(slowestStep([step("only", "2026-11-26 10:00:00", 400)])).toBeNull();
+  });
+});
+
+describe("criticalSteps", () => {
+  const step = (spanId: string, createdAt: string, latencyMs: number, parentSpanId = "") => ({ spanId, parentSpanId, spanType: "tool_call", createdAt, latencyMs, costUsd: 0 });
+
+  it("marks the steps that set the duration and leaves out a parallel step that finished early", () => {
+    const { ids, slowestId } = criticalSteps([
+      step("root", "2026-11-26 10:00:00", 5000),
+      step("fast", "2026-11-26 10:00:00", 500, "root"),
+      step("slow", "2026-11-26 10:00:00", 4000, "root"),
+      step("answer", "2026-11-26 10:00:04", 1000, "root"),
+    ]);
+    expect([...ids].sort()).toEqual(["answer", "slow"]);
+    expect(slowestId).toBe("slow");
+  });
+
+  it("marks nothing for a single step", () => {
+    expect(criticalSteps([step("only", "2026-11-26 10:00:00", 400)]).ids.size).toBe(0);
   });
 });

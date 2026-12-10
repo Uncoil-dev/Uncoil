@@ -26,19 +26,32 @@ export function explainFailure(kind: string, status: number | undefined, body: s
   return `The address replied ${status}.`;
 }
 
+/** HMAC-SHA256 of `<timestamp>.<body>` as hex. Receivers recompute it with the shared secret to check a message came from Uncoil. */
+export async function signWebhookBody(secret: string, timestamp: number, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${timestamp}.${body}`));
+  return Array.from(new Uint8Array(mac), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * Posts JSON once and says how it went. Never throws, so one failed destination cannot stop the others.
  * Retries one time on network errors and 5xx. Slack answers 200 with an error word in the body for some problems, so the body is checked too.
  */
-export async function postJson(kind: string, url: string, body: unknown, resolve?: Resolver): Promise<DeliveryResult> {
+export async function postJson(kind: string, url: string, body: unknown, resolve?: Resolver, signingSecret?: string): Promise<DeliveryResult> {
   if (kind === "webhook") {
     const blocked = await webhookBlockReason(url, resolve);
     if (blocked) return { ok: false, error: blocked };
   }
   let last: DeliveryResult = { ok: false, error: "Not sent" };
+  const payload = JSON.stringify(body);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "Uncoil-Alerts/1.0" }, body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(10_000) });
+      const headers: Record<string, string> = { "Content-Type": "application/json", "User-Agent": "Uncoil-Alerts/1.0" };
+      if (signingSecret) {
+        const timestamp = Math.floor(Date.now() / 1000);
+        headers["X-Uncoil-Signature"] = `t=${timestamp},v1=${await signWebhookBody(signingSecret, timestamp, payload)}`;
+      }
+      const response = await fetch(url, { method: "POST", headers, body: payload, redirect: "manual", signal: AbortSignal.timeout(10_000) });
       const text = await response.text().catch(() => "");
       const slackRejected = kind === "slack" && response.ok && text.trim() !== "" && text.trim() !== "ok";
       if (response.ok && !slackRejected) return { ok: true, status: response.status };

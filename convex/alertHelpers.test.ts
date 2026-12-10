@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { budgetSlackPayload, runAlertSlackPayload, runAlertTeamsPayload, slackEscape, slackPayload, webhookPayload } from "./alertMessages.ts";
-import { describeBreach, metricAt, metricSeries, topRunsAt } from "./alertMetrics.ts";
+import { describeBreach, meetsRunFloor, metricAt, metricSeries, runCountAt, topRunsAt } from "./alertMetrics.ts";
 
 type Run = Parameters<typeof metricAt>[0][number];
 
@@ -257,4 +257,27 @@ test("failed_steps counts error steps even in runs that recovered, and blames th
   assert.equal(metricAt(runs, "failed_steps", 60, AT), 3);
   assert.equal(topRunsAt(runs, "failed_steps", 60, AT).length, 2);
   assert.match(describeBreach({ name: "Steps", metric: "failed_steps", threshold: 0, windowMinutes: 60 }, 1), /1 failed step in the last hour/);
+});
+
+test("the run floor ignores quiet windows and counts only runs in scope", () => {
+  const runs = [run({ startedAt: minutesAgo(5) }), run({ startedAt: minutesAgo(10), environment: "staging" }), run({ startedAt: minutesAgo(90) })];
+  assert.equal(runCountAt(runs, 60, AT), 2);
+  assert.equal(runCountAt(runs, 60, AT, "production"), 1);
+  assert.equal(meetsRunFloor(runs, undefined, 60, AT), true);
+  assert.equal(meetsRunFloor(runs, 2, 60, AT), true);
+  assert.equal(meetsRunFloor(runs, 3, 60, AT), false);
+});
+
+test("change-vs-before metrics compare the window with the one just before it", () => {
+  const runs = [
+    run({ status: "failed", startedAt: minutesAgo(10) }),
+    run({ status: "failed", startedAt: minutesAgo(20) }),
+    run({ status: "failed", startedAt: minutesAgo(30) }),
+    run({ status: "failed", startedAt: minutesAgo(90), totalCostUsd: 1 }),
+    run({ status: "completed", startedAt: minutesAgo(10), totalCostUsd: 3 }),
+  ];
+  assert.equal(metricAt(runs, "failed_runs_change_pct", 60, AT), 200);
+  assert.equal(metricAt(runs, "cost_change_pct", 60, AT), 200);
+  assert.equal(metricAt([run({ status: "failed", startedAt: minutesAgo(10) })], "failed_runs_change_pct", 60, AT), 0);
+  assert.equal(describeBreach({ name: "R", threshold: 50, windowMinutes: 60, metric: "cost_change_pct" }, 200), "R: spend is up 200% on the hour before (limit 50%).");
 });

@@ -79,7 +79,7 @@ export const de: Copy = {
       team: { line: "Für Teams, die Agenten in Produktion betreiben.", features: ["Release-Gates", "Zusammenarbeit + Reviews", "Priorisierter Support"] },
     },
     unlimited: "Unbegrenzt",
-    enterprise: { name: "Enterprise", line: "Für größere Rollouts.", price: "Individuell", spans: "Unbegrenzte Spans", features: ["Individuelle Aufbewahrung", "SSO (SAML / OIDC)", "Betrieb auf eigenen Servern", "Unterstützung beim Rollout"], cta: "Sprich mit uns" },
+    enterprise: { name: "Enterprise", line: "Für größere Rollouts.", price: "Individuell", spans: "Unbegrenzte Spans", features: ["Individuelle Aufbewahrung", "Hilfe beim Self-Hosting", "Unterstützung beim Rollout"], cta: "Sprich mit uns" },
     howWeWork: "So arbeiten wir",
     spanEyebrow: "Wofür du zahlst",
     spanTitle: "Ein Schritt, eine Span.",
@@ -113,20 +113,21 @@ export const de: Copy = {
     capability: "Funktion",
     included: "Enthalten",
     unlimitedWord: "Unbegrenzt",
-    retentionCells: ["7 Tage", "30 Tage", "90 Tage"],
+    retentionCells: ["30 Tage", "90 Tage", "90 Tage"],
     compareLede: "Klare Grenzen, kein Kleingedrucktes. Mehr als Team? Enterprise ist individuell.",
     compareGroups: [
       { title: "Grenzen, auf die du dich verlassen kannst", rows: [
-        ["Spans pro Monat", "10.000", "200.000", "1.000.000", "Eine Span ist ein Schritt deines Agenten. Die Zähler starten jeden Monat (UTC) neu."],
-        ["Spans pro Tag", "2.000", "Kein Tageslimit", "Kein Tageslimit", "Bei Free kann eine Endlosschleife nicht den ganzen Monat an einem Tag verbrauchen."],
+        ["Spans pro Monat", "50.000", "200.000", "1.000.000", "Eine Span ist ein Schritt deines Agenten. Die Zähler starten jeden Monat (UTC) neu."],
+        ["Spans pro Tag", "10.000", "Kein Tageslimit", "Kein Tageslimit", "Bei Free kann eine Endlosschleife nicht den ganzen Monat an einem Tag verbrauchen."],
         ["Am Monatslimit", "Neue Daten stoppen bis zum nächsten Monat", "10 % Puffer, dann Stopp", "10 % Puffer, dann Stopp", "Es wird nie extra berechnet. Gespeicherte Daten bleiben."],
         ["Anfragen pro Minute", "300", "6.000", "6.000", "Pro Projekt."],
+        ["KI-Prüfungen pro Tag", "50", "Kein Tageslimit", "Kein Tageslimit", "KI-Bewertungen und Testset-Antworten über unseren Modellschlüssel, pro Projekt. Code-Prüfungen und Prüfungen über Ihren eigenen Modellschlüssel zählen nicht. Der Tag beginnt um Mitternacht UTC."],
         ["Span-Größe", "256 KB, längerer Text wird gekürzt", "1 MB pro Anfrage", "1 MB pro Anfrage", "Gekürzte Spans erscheinen trotzdem, nur kürzer."]
       ] },
       { title: "Menschen und Daten", rows: [
         ["Projekte", "2", "1", "1", "Free: bis zu 2 Free-Projekte pro Konto. Jeder bezahlte Plan gilt für das eine Projekt, das du wählst, und deine Free-Projekte bleiben, wie sie sind."],
-        ["Mitglieder", "1", "3", "10", ""],
-        ["Aufbewahrung", "7 Tage", "30 Tage", "90 Tage", "Wie lange Traces gespeichert bleiben."]
+        ["Mitglieder", "2", "3", "10", ""],
+        ["Aufbewahrung", "30 Tage", "90 Tage", "90 Tage", "Wie lange Traces gespeichert bleiben."]
       ] },
       { title: "Was du tun kannst", rows: [
         ["Tracing + Sitzungen", "Enthalten", "Enthalten", "Enthalten", ""],
@@ -148,15 +149,15 @@ export const de: Copy = {
     faqs: [
       ["Was ist eine Span?", "Ein erfasster Schritt in einem Lauf: ein Modellaufruf, ein Tool-Aufruf, eine Abfrage. Ein Lauf mit sechs Schritten sind sechs Spans. Die Pläne richten sich nach Spans pro Monat."],
       ["Gibt es eine Testphase für Pro und Team?", "Ja. Neue bezahlte Abos starten mit 7 Tagen gratis. Du hinterlegst an der Kasse eine Karte, sie wird erst nach der Testphase belastet. Kündigst du vorher, zahlst du nichts. Jedes Projekt bekommt eine Testphase."],
-      ["Kann ich es ohne Bezahlung testen?", "Ja. Free bietet 10.000 Spans pro Monat, bis zu 2 Projekte und 7 Tage Verlauf. Ohne Karte. Du bestätigst deine E-Mail, bevor du den ersten Schlüssel erstellst."],
-      ["Was passiert, wenn ich mein Limit erreiche?", "Free speichert ab 10.000 Spans im Monat oder 2.000 an einem Tag keine neuen Daten mehr. Pro und Team haben zuerst 10 % Puffer. Es wird nie extra berechnet, und bereits gespeicherte Daten bleiben. Die Zähler starten jeden Monat (UTC) neu, oder du upgradest jederzeit."],
+      ["Kann ich es ohne Bezahlung testen?", "Ja. Free bietet 50.000 Spans pro Monat, bis zu 2 Projekte und 30 Tage Verlauf. Ohne Karte. Du bestätigst deine E-Mail, bevor du den ersten Schlüssel erstellst."],
+      ["Was passiert, wenn ich mein Limit erreiche?", "Free speichert ab 50.000 Spans im Monat oder 10.000 an einem Tag keine neuen Daten mehr. Pro und Team haben zuerst 10 % Puffer. Es wird nie extra berechnet, und bereits gespeicherte Daten bleiben. Die Zähler starten jeden Monat (UTC) neu, oder du upgradest jederzeit."],
       ["Zahle ich pro Platz oder pro Projekt?", "Ein bezahlter Plan gilt für ein Projekt: das, das du an der Kasse wählst. Für weitere bezahlte Projekte startest du für jedes einen eigenen Plan. Deine anderen Projekte bleiben bei Free, bis du sie upgradest. Jeder Plan hat ein Mitgliederlimit, aber keinen Preis pro Platz."],
       ["Wie funktioniert die jährliche Abrechnung?", "Wähle jährlich, und Pro und Team sind pro Monat etwa 20 % günstiger. Du wirst einmal im Jahr statt monatlich abgerechnet. Der Schalter oben zeigt den genauen Preis."],
       ["Wie starte ich einen bezahlten Plan?", "Wähle Pro oder Team, dann gelangst du auf eine kurze Bezahlseite. Wähle das Projekt und gehe weiter zu Stripe. Kartendaten verarbeitet Stripe."],
       ["Kann ich später wechseln oder kündigen?", "Ja. Öffne im Dashboard den Bereich Abrechnung, um den Plan zu wechseln, die Karte zu ändern oder zu kündigen. Das öffnet das Stripe-Portal, du musst uns nicht schreiben."],
       ["Woher kann ich Traces senden?", "Mit den SDKs für TypeScript und Python, über OpenTelemetry oder per einfachem HTTP. Alle Pläne bekommen alle."],
       ["Wie viele Spans brauche ich?", "Nutze den Preisrechner oben. Stelle Läufe pro Monat und Schritte pro Lauf ein, und er zeigt den passenden Plan."],
-      ["Gibt es etwas Größeres als Team?", "Enterprise bietet individuelle Spans und Aufbewahrung, SSO, Betrieb auf eigenen Servern und Unterstützung beim Rollout. Sprich mit uns, dann dimensionieren wir es."],
+      ["Gibt es etwas Größeres als Team?", "Enterprise bietet individuelle Spans und Aufbewahrung, Unterstützung beim Rollout und Hilfe, Uncoil auf eigenen Servern zu betreiben. Single Sign-on gibt es noch nicht. Sprich mit uns, dann dimensionieren wir es."],
     ],
     closeTitle: "Kostenlos starten. Upgraden, wenn es nötig wird.",
     closeCta: "Kostenlos starten",

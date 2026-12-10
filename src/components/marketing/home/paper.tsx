@@ -218,6 +218,22 @@ const SETS = {
     { kind: "frames", top: "2%", left: "80%", w: 260 },
     { kind: "ruler", top: "94%", left: "70%", w: 240 },
   ],
+  // The About page: its own sheet per light section, none shared with the homepage.
+  aboutWhy: [
+    { kind: "crop", top: "5%", left: "3%", w: 170, strong: true },
+    { kind: "steps", top: "64%", left: "88%", w: 220, flip: true },
+    { kind: "hatch", top: "calc(100% - 28px)", left: "12%", w: 420 },
+  ],
+  aboutRules: [
+    { kind: "ruler", top: "26px", left: "54%", w: 260, strong: true },
+    { kind: "notch", top: "48%", left: "-3%", w: 200 },
+    { kind: "fan", top: "72%", left: "86%", w: 260, flip: true },
+  ],
+  aboutClose: [
+    { kind: "frames", top: "6%", left: "86%", w: 220 },
+    { kind: "arcs", top: "62%", left: "-5%", w: 260 },
+    { kind: "hatch", top: "20px", left: "24%", w: 420, strong: true },
+  ],
   stack: [
     { kind: "plug", top: "6%", left: "-5%", w: 260 },
     { kind: "ruler", top: "3%", left: "70%", w: 220 },

@@ -3,8 +3,9 @@ import Link from "next/link";
 import { OverviewChart } from "@/components/demo/overview-chart";
 import { compactNumber, formatCost, formatDuration } from "@/components/dashboard/tracing/format";
 import { DemoHeader, Page, RangeLinks } from "@/components/demo/demo-ui";
-import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
-import { demoSummary } from "@/lib/demo/demo-queries";
+import { demoDailyFailures, demoSummary } from "@/lib/demo/demo-queries";
+import { YesterdayFailuresView } from "@/components/dashboard/yesterday-failures";
+import { DEMO_BASE_PATH, DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 
 export const dynamic = "force-dynamic";
 
@@ -70,6 +71,8 @@ export default async function DemoOverviewPage({ searchParams }: { searchParams:
           <OverviewChart histogram={summary.histogram} range={summary.range} />
           <div className="h-3" />
         </section>
+
+        <YesterdayFailuresView projectId={DEMO_PROJECT_ID} digest={demoDailyFailures()} tracingPath={`${DEMO_BASE_PATH}/tracing`} />
 
         <div className="grid gap-4 xl:grid-cols-2">
           <section className={panel} aria-label="Most common errors">

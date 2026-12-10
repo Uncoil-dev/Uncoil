@@ -54,6 +54,8 @@ http.route({
 });
 
 type ExecutionBody = {
+  /** Set by "run on past runs": grade with this evaluator only, ignoring its live settings. */
+  backfillEvaluatorId?: string;
   projectId: string;
   traceId: string;
   spanId?: string;
@@ -189,9 +191,11 @@ http.route({
     try { body = await request.json() as ExecutionBody; } catch { return Response.json({ error: "Invalid JSON" }, { status: 422 }); }
     if (!body.projectId || !body.traceId || !body.spanId) return Response.json({ error: "projectId, traceId, and spanId are required" }, { status: 422 });
     const projectId = body.projectId as never;
-    const bundle = await ctx.runQuery(internal.evaluationEngine.getExecutionBundle, { projectId });
+    // A backfill grades one past run with one chosen evaluator, whether or not that evaluator is switched on for live runs.
+    const backfillId = body.backfillEvaluatorId;
+    const bundle = (await ctx.runQuery(internal.evaluationEngine.getExecutionBundle, { projectId })).filter((item) => !backfillId || item.evaluator._id === backfillId);
     // Most projects have no online evaluators; skip the job write (and the rest) for them.
-    if (!bundle.some((item) => item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [], alerts: [] });
+    if (!bundle.some((item) => backfillId || item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [], alerts: [] });
     const jobId = await ctx.runMutation(internal.evaluationEngine.createOnlineJob, { projectId, traceId: body.traceId });
     const ownAddress = body.judge?.apiKey ? checkBaseUrl(body.judge.baseUrl) : null;
     const ownJudge = body.judge && ownAddress?.ok ? { apiKey: body.judge.apiKey, url: chatUrl(ownAddress.url), model: body.judge.model, provider: body.judge.provider } : null;
@@ -199,11 +203,13 @@ http.route({
     const monitorAlerts: Array<{ projectId: string; runId: string; type: string; message: string; triggeredAt: string }> = [];
     for (const item of bundle) {
       const config = item.version.config;
-      if (!config.enabledOnline) continue;
-      if (!stepMatches(config.trigger, { spanType: body.spanType, modelId: body.modelId })) continue;
+      if (!backfillId) {
+        if (!config.enabledOnline) continue;
+        if (!stepMatches(config.trigger, { spanType: body.spanType, modelId: body.modelId })) continue;
+        if (Math.random() > config.sampleRate) continue;
+      }
       if (!templateMatches(config.template, { spanType: body.spanType })) continue;
-      if (Math.random() > config.sampleRate) continue;
-      if (config.trigger?.dailyLimit !== undefined) {
+      if (!backfillId && config.trigger?.dailyLimit !== undefined) {
         const gradedToday = await ctx.runQuery(internal.evaluators.gradesToday, { evaluatorId: item.evaluator._id, since: startOfUtcDay(Date.now()), limit: config.trigger.dailyLimit });
         if (gradedToday >= config.trigger.dailyLimit) continue;
       }

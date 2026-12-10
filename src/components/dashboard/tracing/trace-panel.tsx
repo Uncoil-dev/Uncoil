@@ -30,6 +30,7 @@ import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
 import { findRepeatedToolCalls } from "@/lib/trace-loops";
+import { isInternalCall } from "@/lib/internal-calls";
 import { findSaidDoneDidNothing } from "@/lib/said-done";
 import { stepKind, TraceGraph, TraceTimeline, TypeIcon } from "./trace-views";
 
@@ -118,6 +119,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const [stepFilter, setStepFilter] = useState<StepFilter>("all");
   const [stepSearch, setStepSearch] = useState("");
   const [matchesOnly, setMatchesOnly] = useState(true);
+  const [hideInternal, setHideInternal] = useState(false);
   const [side, setSide] = useState<"step" | "ask">(askQuestion ? "ask" : "step");
 
   useEffect(() => {
@@ -174,12 +176,14 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     return () => { stopped = true; clearTimeout(timer); };
   }, [projectId, runId]);
 
-  const bySpanId = useMemo(() => new Map((spans ?? []).map((span) => [span.spanId, span])), [spans]);
-  const tree = useMemo(() => buildSpanTree((spans ?? []).map((span) => ({
+  const internalCount = useMemo(() => (spans ?? []).filter(isInternalCall).length, [spans]);
+  const shownSpans = useMemo(() => (hideInternal ? (spans ?? []).filter((span) => !isInternalCall(span)) : (spans ?? [])), [spans, hideInternal]);
+  const bySpanId = useMemo(() => new Map(shownSpans.map((span) => [span.spanId, span])), [shownSpans]);
+  const tree = useMemo(() => buildSpanTree(shownSpans.map((span) => ({
     spanId: span.spanId, parentSpanId: span.parentSpanId && bySpanId.has(span.parentSpanId) ? span.parentSpanId : "",
     spanType: span.spanType, name: spanName(span), createdAt: toIso(span.createdAt), latencyMs: Number(span.latencyMs ?? 0),
     costUsd: Number(span.costUsd ?? 0), modelId: span.modelId, toolName: span.toolName,
-  }))), [spans, bySpanId]);
+  }))), [shownSpans, bySpanId]);
 
   const failedInside = useMemo(() => idsWithFailedDescendant(tree.roots, (id) => { const span = bySpanId.get(id); return span ? isFailed(span) : false; }), [tree, bySpanId]);
 
@@ -418,6 +422,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               <label htmlFor="step-search" className="sr-only">Search steps</label>
               <input id="step-search" value={stepSearch} onChange={(event) => setStepSearch(event.target.value)} onKeyDown={(event) => escapeSearch(event, () => setStepSearch(""))} placeholder="Search steps"
                 className="h-7 min-w-[90px] flex-1 rounded-md border border-[#262C35] bg-[#111418] px-2 text-xs outline-none placeholder:text-[#6B7380] focus:border-[#4A5260]" />
+              {internalCount > 0 && (
+                <button type="button" aria-pressed={hideInternal} onClick={() => setHideInternal((value) => !value)} title="Hides side calls such as chat title writing"
+                  className={`h-7 rounded-md border border-[#262C35] px-2 text-xs ${hideInternal ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>Hide internal calls <span className="font-mono text-[10px] text-[#6B7380]">{internalCount}</span></button>
+              )}
               {filtering && (
                 <button type="button" aria-pressed={matchesOnly} onClick={() => setMatchesOnly((value) => !value)} title="Off keeps the parents of matching steps"
                   className={`h-7 rounded-md border border-[#262C35] px-2 text-xs ${matchesOnly ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>Matches only</button>

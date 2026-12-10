@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { checkTrigger, judgeModel } from "./autoScoring";
+import { roleCanAnnotate, roleCanChange } from "./memberRoles";
 
 type Identity = { subject: string; tokenIdentifier: string };
 
@@ -112,7 +113,8 @@ export const results = query({
 export const queueTraceForReview = mutation({
   args: { projectId: v.id("projects"), traceId: v.string(), spanId: v.optional(v.string()), label: v.optional(v.string()), notes: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const { identity } = await getProject(ctx, args.projectId);
+    const { identity, project } = await getProject(ctx, args.projectId);
+    if (!roleCanAnnotate(project, identity)) throw new Error("Annotator access required");
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
     const existing = await ctx.db.query("annotations").withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", args.projectId).eq("traceId", args.traceId.trim())).first();
     if (existing) return existing._id;
@@ -140,7 +142,8 @@ export const createEvaluator = mutation({
     template: v.optional(v.union(v.literal("groundedness"), v.literal("toxicity"), v.literal("pii"), v.literal("jailbreak"), v.literal("prompt_injection"), v.literal("policy"), v.literal("looks_wrong"))),
   },
   handler: async (ctx, args) => {
-    const { identity } = await getProject(ctx, args.projectId);
+    const { identity, project } = await getProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const triggerProblem = checkTrigger(args.trigger);
     if (triggerProblem) throw new Error(triggerProblem);
     if (args.type === "llm_judge" && !judgeModel(args.model)) throw new Error("Pick one of the approved judge models");
@@ -167,7 +170,8 @@ export const createEvaluator = mutation({
 export const createSuite = mutation({
   args: { projectId: v.id("projects"), name: v.string(), description: v.optional(v.string()), datasetId: v.id("datasets"), evaluatorIds: v.array(v.id("evaluators")), minScore: v.optional(v.number()), maxRegressionRate: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    const { identity } = await getProject(ctx, args.projectId);
+    const { identity, project } = await getProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const dataset = await ctx.db.get(args.datasetId);
     if (!dataset || dataset.projectId !== args.projectId || !canAccessDataset(dataset, identity)) throw new Error("Dataset not found or access denied");
     if (!args.name.trim() || args.evaluatorIds.length === 0) throw new Error("A suite needs a name and at least one evaluator");
@@ -179,7 +183,8 @@ export const createSuite = mutation({
 export const createJob = mutation({
   args: { projectId: v.id("projects"), suiteId: v.optional(v.id("evaluationSuites")), mode: v.union(v.literal("online"), v.literal("offline"), v.literal("preview")), traceId: v.optional(v.string()), prompt: v.optional(v.string()), model: v.optional(v.string()), promptVersionId: v.optional(v.id("promptVersions")), itemCount: v.number() },
   handler: async (ctx, args) => {
-    const { identity } = await getProject(ctx, args.projectId);
+    const { identity, project } = await getProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     if (args.itemCount < 0) throw new Error("Item count cannot be negative");
     if (args.suiteId) {
       const suite = await ctx.db.get(args.suiteId);
@@ -205,7 +210,8 @@ export const suiteGate = query({
 export const promotePromptVersionIfGatePassed = mutation({
   args: { projectId: v.id("projects"), suiteId: v.id("evaluationSuites"), jobId: v.id("evaluationJobs"), promptVersionId: v.id("promptVersions"), environment: v.union(v.literal("development"), v.literal("staging"), v.literal("production")) },
   handler: async (ctx, args) => {
-    await getProject(ctx, args.projectId);
+    const { project, identity } = await getProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const gate = await readSuiteGate(ctx, args.projectId, args.suiteId, args.jobId);
     if (!gate.passed) throw new Error(`Release gate failed: ${gate.failures.join("; ") || "no completed results"}`);
     const version = await ctx.db.get(args.promptVersionId);
@@ -240,7 +246,8 @@ export const getOfflineBundle = query({
 export const setJobStatus = mutation({
   args: { projectId: v.id("projects"), jobId: v.id("evaluationJobs"), status: v.union(v.literal("queued"), v.literal("running"), v.literal("completed"), v.literal("partial"), v.literal("failed"), v.literal("cancelled")), error: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    await getProject(ctx, args.projectId);
+    const { project, identity } = await getProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const job = await ctx.db.get(args.jobId);
     if (!job || job.projectId !== args.projectId) throw new Error("Evaluation job not found");
     await ctx.db.patch(args.jobId, { status: args.status, error: args.error?.slice(0, 2000), completedAt: ["completed", "partial", "failed", "cancelled"].includes(args.status) ? Date.now() : undefined });
@@ -250,7 +257,8 @@ export const setJobStatus = mutation({
 export const recordOfflineResult = mutation({
   args: { projectId: v.id("projects"), jobId: v.id("evaluationJobs"), evaluatorId: v.id("evaluators"), evaluatorVersion: v.number(), datasetItemId: v.id("datasetItems"), value: v.union(v.number(), v.boolean(), v.string()), dataType: v.union(v.literal("boolean"), v.literal("numeric"), v.literal("categorical"), v.literal("text")), status: v.union(v.literal("passed"), v.literal("failed"), v.literal("error"), v.literal("skipped")), explanation: v.optional(v.string()), latencyMs: v.optional(v.number()), costUsd: v.optional(v.number()), error: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    await getProject(ctx, args.projectId);
+    const { project, identity } = await getProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const job = await ctx.db.get(args.jobId);
     const item = await ctx.db.get(args.datasetItemId);
     const evaluator = await ctx.db.get(args.evaluatorId);
@@ -265,7 +273,8 @@ export const recordOfflineResult = mutation({
 export const createMonitor = mutation({
   args: { projectId: v.id("projects"), name: v.string(), evaluatorId: v.optional(v.id("evaluators")), scoreName: v.string(), aggregation: v.union(v.literal("failure_rate"), v.literal("average"), v.literal("count"), v.literal("categorical_rate")), threshold: v.number(), recoveryThreshold: v.optional(v.number()), windowMinutes: v.number(), minSamples: v.number(), severity: v.union(v.literal("info"), v.literal("warning"), v.literal("critical")), groupBy: v.optional(v.union(v.literal("model"), v.literal("prompt_version"), v.literal("environment"), v.literal("tag"))) },
   handler: async (ctx, args) => {
-    const { identity } = await getProject(ctx, args.projectId);
+    const { identity, project } = await getProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     if (!args.name.trim() || !args.scoreName.trim()) throw new Error("Monitor name and score are required");
     if (args.windowMinutes <= 0 || args.minSamples < 1) throw new Error("Monitor window and sample count must be positive");
     const now = Date.now();
@@ -287,7 +296,8 @@ export const listMonitors = query({
 export const setMonitorActive = mutation({
   args: { projectId: v.id("projects"), monitorId: v.id("evaluationMonitors"), active: v.boolean() },
   handler: async (ctx, args) => {
-    await getProject(ctx, args.projectId);
+    const { project, identity } = await getProject(ctx, args.projectId);
+    if (!roleCanChange(project, identity)) throw new Error("Developer access required");
     const monitor = await ctx.db.get(args.monitorId);
     if (!monitor || monitor.projectId !== args.projectId) throw new Error("Monitor not found");
     await ctx.db.patch(args.monitorId, { active: args.active, updatedAt: Date.now() });
@@ -308,7 +318,8 @@ function assertScoreValue(dataType: "numeric" | "boolean" | "categorical" | "tex
 export const recordFeedback = mutation({
   args: { projectId: v.id("projects"), traceId: v.string(), spanId: v.optional(v.string()), kind: v.union(v.literal("thumb"), v.literal("star"), v.literal("text")), value: v.union(v.number(), v.boolean(), v.string()), scoreName: v.optional(v.string()), reason: v.optional(v.string()), comment: v.optional(v.string()), endUserId: v.optional(v.string()), dedupeKey: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    await getProject(ctx, args.projectId);
+    const { project, identity } = await getProject(ctx, args.projectId);
+    if (!roleCanAnnotate(project, identity)) throw new Error("Annotator access required");
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
     await assertRunInProject(ctx, args.projectId, args.traceId.trim());
     assertScoreValue(args.kind === "thumb" ? "boolean" : args.kind === "star" ? "numeric" : "text", args.value);

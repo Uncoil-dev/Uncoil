@@ -82,3 +82,13 @@ describe("delivery", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
+
+test("annotators and viewers cannot create automations; developers can", async () => {
+  const { t, projectId } = await setup();
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    await expect(t.withIdentity({ subject: orgRole, orgId: "org", orgRole }).mutation(api.automations.create, { projectId, ...base })).rejects.toThrow("Developer access required");
+  }
+  expect(await t.run((ctx) => ctx.db.query("automations").collect())).toHaveLength(0);
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.automations.create, { projectId, ...base });
+  expect(await t.run((ctx) => ctx.db.query("automations").collect())).toHaveLength(1);
+});

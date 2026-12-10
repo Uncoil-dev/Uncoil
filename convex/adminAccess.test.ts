@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { isAllowedAdminEmail } from "./adminAccess";
+import { ADMIN_TABS, attentionItems } from "./adminAttention";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -27,4 +28,13 @@ test("admin data rejects signed-out and non-admin accounts", async () => {
   await expect(stranger.query(api.admin.overview, {})).rejects.toThrow("Admin access required");
   const lookalike = t.withIdentity({ subject: "u2", email: "me@uncoil.dev.evil.com" });
   await expect(lookalike.query(api.admin.overview, {})).rejects.toThrow("Admin access required");
+});
+
+test("every 'Needs you now' warning opens an admin tab that exists", () => {
+  const items = attentionItems({ newLeads: 2, pastDue: 1, activeAlerts: 3, failedRuns24h: 4, unverifiedSignups7d: 5 });
+  expect(items).toHaveLength(5);
+  for (const item of items) expect(ADMIN_TABS, item.kind).toContain(item.tab);
+  expect(items.find((i) => i.kind === "billing")?.tab).toBe("Money");
+  expect(items.find((i) => i.kind === "users")?.tab).toBe("People");
+  expect(attentionItems({ newLeads: 0, pastDue: 0, activeAlerts: 0, failedRuns24h: 0, unverifiedSignups7d: 0 })).toEqual([]);
 });

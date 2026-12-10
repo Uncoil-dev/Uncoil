@@ -1,3 +1,5 @@
+import { clearSignedInHint } from "@/lib/signed-in-hint";
+
 /**
  * Sign-in cookies belong to the cloud app's own host, so on the public site the session
  * check always answers "signed out". Every page view still sent it to the backend, which
@@ -19,7 +21,15 @@ function requestPath(input: RequestInfo | URL) {
 export function sessionFetch(hostname: string | undefined, embeddedDemo = false): typeof fetch {
   const publicSite = (hostname !== undefined && PUBLIC_SITE_HOSTS.has(hostname)) || embeddedDemo;
   return (input, init) => {
-    if (publicSite && requestPath(input).endsWith("/get-session")) return Promise.resolve(SIGNED_OUT());
+    const path = requestPath(input);
+    if (publicSite && path.endsWith("/get-session")) return Promise.resolve(SIGNED_OUT());
+    // A finished sign-out also tells the public site, so its menu stops offering the dashboard.
+    if (path.endsWith("/sign-out")) {
+      return fetch(input, init).then((response) => {
+        if (response.ok) clearSignedInHint();
+        return response;
+      });
+    }
     return fetch(input, init);
   };
 }

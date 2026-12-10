@@ -72,6 +72,7 @@ describe("pricing page", () => {
     expect(close).toMatch(/href="[^"]*\/sign-up"[^>]*><span[^>]*>Start free, no card/);
     expect(close).toContain("hello@uncoil.dev");
     expect(close).toMatch(/<a[^>]+href="\/startups"[^>]*>Startups, students and open source<\/a>/);
+    expect(close).toMatch(/<form[^>]+aria-label="Write to the builder"/);
   });
 
   it("keeps the demo's sign-up buttons for visitors on the demo itself", () => {

@@ -16,6 +16,7 @@ import { retiredModelNote } from "@/lib/retired-models";
 import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
+import { spansUrl, takeSpans } from "./span-prefetch";
 import { buildFixPrompt, fixAgentLinks } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
@@ -125,10 +126,13 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
 
   useEffect(() => {
     let live = true;
-    fetch(`/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/spans${attempt ? "?refresh=manual" : ""}`, { cache: "no-store" })
-      .then(async (response) => {
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.error ?? `Request failed (${response.status})`);
+    // The first load reuses the request started while the pointer rested on the row; Try again always asks afresh.
+    const read = attempt
+      ? fetch(`${spansUrl(projectId, runId)}?refresh=manual`, { cache: "no-store" }).then(async (response) => ({ ok: response.ok, status: response.status, body: await response.json() }))
+      : takeSpans(projectId, runId);
+    read
+      .then(({ ok, status, body }) => {
+        if (!ok) throw new Error(body.error ?? `Request failed (${status})`);
         return body as { spans: Span[]; unavailable?: boolean };
       })
       .then((body) => {

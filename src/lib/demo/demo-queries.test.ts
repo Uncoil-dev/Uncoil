@@ -244,3 +244,20 @@ test("demoPaths ranks the steps runs took, and picking a path lists exactly its 
     assert.ok(filtered.every((run) => run.traceName === path.agent));
   }
 });
+
+test("demoVersions marks the support prompt change and picking a version lists exactly its runs", () => {
+  const DAY_RANGE = { fromMs: NOW - DAY, toMs: NOW };
+  const runs = queries.demoFilter(DAY_RANGE, undefined, NOW);
+  const agents = queries.demoVersions(runs, runs);
+  const support = agents.find((agent) => agent.agent === "support-agent");
+  assert.ok(support && support.totalVersions === 2, "one change in the last day: the v19 prompt, not the fallback prompt");
+  const [after, before] = support.versions;
+  assert.ok(after.prompts.some((prompt) => prompt.preview.startsWith("You are the support agent for Northwind. Answer in two sentences")));
+  assert.ok(Date.parse(after.startedAt) > NOW - DAY / 2 - 60_000 && Date.parse(after.startedAt) < NOW);
+  assert.ok(after.avgCostUsd < before.avgCostUsd && after.p50DurationMs < before.p50DurationMs, "shorter answers are cheaper and faster");
+  for (const version of support.versions) {
+    const filtered = queries.demoFilter({ ...DAY_RANGE, version: version.id }, undefined, NOW);
+    assert.equal(filtered.length, version.runs);
+    assert.ok(filtered.every((run) => run.traceName === "support-agent"));
+  }
+});

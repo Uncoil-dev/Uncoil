@@ -16,7 +16,11 @@ describe("buildAgentPrompt", () => {
     const prompt = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" });
     expect(prompt).toContain("pip install uncoil-sdk");
     expect(prompt).toContain("uncoil.init()");
-    expect(prompt).toContain("uncoil-doctor");
+    expect(prompt).toContain("Run: uncoil doctor");
+    expect(prompt).toContain("Run: uncoil login");
+    expect(prompt).not.toContain("npx");
+    expect(prompt).not.toContain("uncoil-doctor");
+    expect(buildAgentPrompt({ lang: "python", region: "us", projectId: "p1" })).toContain("uncoil login --region us");
   });
 
   it("signs in to the US region when the dashboard runs there", () => {

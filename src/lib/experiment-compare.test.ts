@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compareRows, summarise, verdictCounts, type CompareItem, type CompareResult } from "./experiment-compare.ts";
+import { compareRows, diffWords, summarise, verdictCounts, type CompareItem, type CompareResult } from "./experiment-compare.ts";
 
 const items: CompareItem[] = [{ _id: "1", input: "q1", expectedOutput: "Yes" }, { _id: "2", input: "q2", expectedOutput: "No" }, { _id: "3", input: "q3" }];
 const r = (id: string, output: string, extra: Partial<CompareResult> = {}): CompareResult => ({ datasetItemId: id, output, ...extra });
@@ -38,4 +38,17 @@ test("a new failure counts as worse and a fixed one as better", () => {
   assert.equal(compareRows([items[2]], [r("3", "", { error: "x" })], [r("3", "ok")])[0].verdict, "better");
   assert.equal(compareRows([items[2]], [r("3", "", { error: "x" })], [r("3", "", { error: "y" })])[0].verdict, "changed");
   assert.deepEqual(verdictCounts(compareRows(items, [], [])), { same: 0, better: 0, worse: 0, changed: 0, missing: 3 });
+});
+
+test("diffWords marks only the words the candidate changed", () => {
+  const parts = diffWords("Refunds take 5 days", "Refunds take 3 business days");
+  assert.deepEqual(parts.filter((p) => p.kind === "removed").map((p) => p.text.trim()), ["5"]);
+  assert.deepEqual(parts.filter((p) => p.kind === "added").map((p) => p.text.trim()), ["3", "business"]);
+  assert.equal(parts.filter((p) => p.kind !== "added").map((p) => p.text).join(""), "Refunds take 5 days");
+  assert.deepEqual(diffWords("same", "same"), [{ text: "same", kind: "same" }]);
+});
+
+test("diffWords falls back to a whole-answer replace for very long answers", () => {
+  const long = Array.from({ length: 500 }, (_, i) => `w${i}`).join(" ");
+  assert.deepEqual(diffWords(long, "short"), [{ text: long, kind: "removed" }, { text: "short", kind: "added" }]);
 });

@@ -17,6 +17,7 @@ export function explainFailure(kind: string, status: number | undefined, body: s
     if (/action_prohibited/.test(text) || status === 403) return "Slack refused the message. Ask a workspace admin to allow this webhook.";
     if (status === 429) return "Slack is rate-limiting this link. It will work again shortly.";
   }
+  if (kind === "pagerduty" && status === 400) return "PagerDuty rejected the message. Check the integration key is an Events API v2 key.";
   if (status === undefined) return "Could not reach the address. Check the link and that the service is online.";
   if (status === 401 || status === 403) return `The address refused the message (${status}). Check any password or key it needs.`;
   if (status === 404 || status === 410) return `The address was not found (${status}). The link may have been removed.`;

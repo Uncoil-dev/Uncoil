@@ -204,10 +204,11 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
                         <div className="mb-2 mt-3 flex items-baseline gap-2.5"><span className="font-mono text-3xl font-bold leading-none" style={{ color: rule.status === "paused" ? "#6B7380" : color }}>{config.format(rule.value)}</span><span className="font-mono text-[11px] text-[#6B7380]">limit {config.condition(rule.threshold, rule.windowMinutes).replace("> ", "")}</span></div>
                         <AlertChart series={rule.series} threshold={rule.threshold} color={rule.status === "paused" ? "#3A4250" : color} label={`${rule.name}, last 24 hours`} />
                         <TagEditor name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next })} />
-                        {rule.hasSlack || rule.webhookHost ? (
+                        {rule.hasSlack || rule.webhookHost || rule.hasPagerDuty ? (
                           <div className="mt-2 space-y-0.5 text-[11px]">
                             {rule.hasSlack ? <div><DeliveryLine label="Slack" delivery={rule.slackDelivery} now={data.now} /></div> : null}
                             {rule.webhookHost ? <div><DeliveryLine label={`Webhook (${rule.webhookHost})`} delivery={rule.webhookDelivery} now={data.now} /></div> : null}
+                            {rule.hasPagerDuty ? <div><DeliveryLine label="PagerDuty" delivery={rule.pagerdutyDelivery} now={data.now} /></div> : null}
                             <SendTest ruleId={rule._id} name={rule.name} />
                           </div>
                         ) : null}
@@ -288,11 +289,12 @@ function TagEditor({ name, tags, onChange }: { name: string; tags: string[]; onC
   );
 }
 
-function destinations(rule: { emailTo: string[]; hasSlack: boolean; webhookHost?: string }) {
+function destinations(rule: { emailTo: string[]; hasSlack: boolean; webhookHost?: string; hasPagerDuty?: boolean }) {
   const parts: string[] = [];
   if (rule.emailTo.length) parts.push(`✉ ${rule.emailTo.length}`);
   if (rule.hasSlack) parts.push("Slack");
   if (rule.webhookHost) parts.push("Webhook");
+  if (rule.hasPagerDuty) parts.push("PagerDuty");
   return parts.join(" · ") || "No destination";
 }
 

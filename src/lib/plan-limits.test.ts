@@ -100,7 +100,7 @@ test("every 'N spans a month' in the shipped copy names a real plan limit", () =
     "../app/(frontend)/startups/page.tsx",
     "../components/marketing/feature/feature-page.tsx",
     "../components/marketing/pricing/pricing-closing.tsx",
-    "../components/marketing/pricing/pricing-setup.tsx",
+    "../components/marketing/pricing/pricing-top.tsx",
   ];
   let found = 0;
   for (const file of files) {

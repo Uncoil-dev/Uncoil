@@ -268,3 +268,10 @@ test("demoVersions marks the support prompt change and picking a version lists e
     assert.ok(filtered.every((run) => run.traceName === "support-agent"));
   }
 });
+
+test("demoDailyFailures lists at most three of yesterday's groups, most users hit first", () => {
+  const digest = queries.demoDailyFailures(NOW);
+  assert.ok(digest.groups.length > 0 && digest.groups.length <= 3);
+  assert.ok(digest.totalGroups >= digest.groups.length);
+  for (let i = 1; i < digest.groups.length; i++) assert.ok((digest.groups[i - 1]!.users ?? 0) >= (digest.groups[i]!.users ?? 0));
+});

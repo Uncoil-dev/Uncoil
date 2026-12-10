@@ -9,6 +9,7 @@ import {
   chatMessages,
   unchangedPrefix,
   costOutlier,
+  quickFilterThresholds,
   traceTotals,
   compactNumber,
   costShareLabel,
@@ -503,6 +504,11 @@ test("runsPageTotalLabel marks a capped total only for the status being shown", 
   };
   assert.equal(runsPageTotalLabel({ counts, status: "all", pageSize: 50, filters: {} }), " of 100+");
   assert.equal(runsPageTotalLabel({ counts, status: "failed", pageSize: 10, filters: {} }), " of 2");
+});
+
+test("quickFilterThresholds uses p95 latency and a multiple of the median cost", () => {
+  assert.deepEqual(quickFilterThresholds(2400.4, [0, 0.01, 0.03, 0.02]), { slow: "2400", costly: String(0.02 * 3) });
+  assert.deepEqual(quickFilterThresholds(0, [0, 0]), { slow: null, costly: null });
 });
 
 test("a run saved by a retry reads as recovered, and the error rate hint keeps it apart from failures", () => {

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { plans } from "./pricing-plans";
-import { sections } from "./how-we-work";
+import { notDoing, sections } from "./how-we-work";
 import { UNCOIL_REGIONS, getAvailableRegions } from "./regions";
 
 const titled = (title: string) => sections.find((s) => s.title === title)?.items ?? [];
@@ -39,5 +39,11 @@ describe("how we work statements", () => {
   it("does not advertise the US cloud in the site guide while it is closed", () => {
     const guide = readFileSync("public/llms.txt", "utf8");
     if (!UNCOIL_REGIONS.us.available) expect(guide).not.toMatch(/EU or US cloud/);
+  });
+
+  it("names every limit in a few words, each one different", () => {
+    const titles = notDoing.map((l) => l.title);
+    for (const t of titles) expect(t.split(" ").length).toBeLessThanOrEqual(6);
+    expect(new Set(titles).size).toBe(titles.length);
   });
 });

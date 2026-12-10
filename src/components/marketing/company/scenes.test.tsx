@@ -6,6 +6,7 @@ vi.mock("next/image", () => ({ default: () => null }));
 import { PageHeader } from "../page-header";
 import { Eyebrow } from "./blocks";
 import { SpanPath, hops } from "./span-path";
+import { dataLocations } from "@/lib/data-locations";
 import { AboutScene, MailboxScene, SignpostScene } from "./scenes";
 
 const render = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
@@ -36,5 +37,11 @@ describe("security span path", () => {
     expect(hops.filter((h) => h.where === "US").map((h) => h.name)).toEqual(["Queue"]);
     const html = render(<SpanPath />);
     for (const h of hops) expect(html).toContain(h.name);
+  });
+
+  it("points every hop at places the data list really has, the queue at the one outside the EU", () => {
+    const places = new Map(dataLocations.map((d) => [d.what, d.eu]));
+    for (const h of hops) for (const s of h.stores) expect(places.has(s)).toBe(true);
+    expect(hops.find((h) => h.name === "Queue")!.stores.map((s) => places.get(s))).toEqual(["no"]);
   });
 });

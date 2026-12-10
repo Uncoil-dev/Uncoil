@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ShelfScene, SlotsScene, TracksScene, WorkbenchScene } from "./scenes";
-import { BestToolsBody, chooseCriteria } from "./best-tools-body";
+import { BestToolsBody, BestToolsTop, chooseCriteria } from "./best-tools-body";
 import { comparisons } from "@/lib/seo-pages";
 import { tools } from "@/lib/tools/registry";
 
@@ -38,5 +38,14 @@ describe("directory page scenes", () => {
     }
     expect(chooseCriteria.map((c) => c.title)).toEqual(expect.arrayContaining(["How traces get in", "Where data lives"]));
     expect(html).not.toMatch(/dotted|dashed/);
+  });
+
+  it("best tools picker jumps to a card for every question", () => {
+    const top = render(BestToolsTop);
+    const body = render(BestToolsBody);
+    for (const c of chooseCriteria) {
+      expect(top).toContain(`href="#q-${c.id}"`);
+      expect(body).toContain(`id="q-${c.id}"`);
+    }
   });
 });

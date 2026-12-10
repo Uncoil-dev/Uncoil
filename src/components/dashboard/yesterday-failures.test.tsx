@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { dailyFailureDigest, dailyWindows } from "@/lib/daily-failures";
+import { dailyFailureDigest, dailyWindows, summarizeDay } from "@/lib/daily-failures";
 import { YesterdayFailuresView } from "./yesterday-failures";
 
 const window = dailyWindows(Date.parse("2026-12-09T08:00:00Z"));
@@ -22,6 +22,16 @@ describe("YesterdayFailuresView", () => {
     expect(html).toContain("Likely fix");
     expect(html).toContain(`/dashboard/p1/tracing?from=${window.yesterday.fromMs}&amp;to=${window.yesterday.toMs}&amp;status=error&amp;errors=1&amp;errorGroup=aaaa`);
     expect(html).toContain("All 4 error groups from yesterday");
+  });
+
+  it("leads with runs, failure rate and cost against the day before, and calls an empty day quiet", () => {
+    const base = { day: window.day, ...window.yesterday };
+    const busy = render(dailyFailureDigest([], [], base, 3, summarizeDay({ traces: 200, errors: 20, totalCostUsd: 15 }, { traces: 100, errors: 5, totalCostUsd: 10 })));
+    expect(busy).toContain("Daily briefing");
+    expect(busy).toContain(">10%<");
+    expect(busy).toContain("Up 100%");
+    expect(busy).toContain(">$15<");
+    expect(render(dailyFailureDigest([], [], base, 3, summarizeDay({ traces: 0, errors: 0, totalCostUsd: 0 }, { traces: 9, errors: 0, totalCostUsd: 1 })))).toContain("Quiet day: no runs yesterday.");
   });
 
   it("says so on a clear day and when the data can't load", () => {

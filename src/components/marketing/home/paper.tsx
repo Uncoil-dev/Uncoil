@@ -82,6 +82,39 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // How we work: a ruled sheet for the top, a filing frame for leaving, a cut edge for the limits.
+  terms: [
+    { kind: "ruler", top: "6%", left: "3%", w: 240, strong: true },
+    { kind: "frames", top: "4%", left: "84%", w: 220 },
+    { kind: "notch", top: "56%", left: "-4%", w: 200, flip: true },
+  ],
+  leave: [
+    { kind: "crop", top: "4%", left: "4%", w: 160, strong: true },
+    { kind: "plug", top: "8%", left: "86%", w: 200, flip: true },
+    { kind: "hatch", top: "calc(100% - 40px)", left: "50%", w: 420, strong: true },
+  ],
+  limits: [
+    { kind: "fault", top: "6%", left: "80%", w: 260 },
+    { kind: "bracket", top: "30%", left: "1%", w: 56, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "64%", w: 220 },
+  ],
+  // The best tools guide: a fan and nested frames round the title, a ruled sheet's crop marks,
+  // and a bracket beside the answers.
+  pick: [
+    { kind: "fan", top: "-6%", left: "88%", w: 300, flip: true },
+    { kind: "frames", top: "58%", left: "-5%", w: 240 },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "62%", w: 220, strong: true },
+  ],
+  shelf: [
+    { kind: "crop", top: "3%", left: "86%", w: 170, strong: true },
+    { kind: "hatch", top: "calc(100% - 34px)", left: "4%", w: 420, strong: true },
+    { kind: "notch", top: "40%", left: "-4%", w: 180 },
+  ],
+  asked: [
+    { kind: "bracket", top: "12%", left: "1%", w: 56, strong: true },
+    { kind: "spans", top: "70%", left: "88%", w: 170, strong: true },
+    { kind: "band", top: "-4%", left: "56%", w: 300 },
+  ],
   // The blog: a ruled index sheet, a quiet reading sheet with marks only in the far margins, and its dark closing.
   blogShelf: [
     { kind: "ruler", top: "2%", left: "4%", w: 220, strong: true },
@@ -360,6 +393,26 @@ const SETS = {
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
+  ],
+  // The security page: each light sheet and its dark closing get their own set.
+  controls: [
+    { kind: "frames", top: "4%", left: "-3%", w: 220 },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "56%", w: 240, strong: true },
+    { kind: "notch", top: "8%", left: "88%", w: 180 },
+  ],
+  ledger: [
+    { kind: "bracket", top: "30%", left: "1%", w: 48, strong: true },
+    { kind: "crop", top: "6%", left: "84%", w: 160, strong: true },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "20%", w: 420 },
+  ],
+  yours: [
+    { kind: "spans", top: "3%", left: "4%", w: 160, strong: true },
+    { kind: "arcs", top: "62%", left: "88%", w: 240, flip: true },
+  ],
+  vaultClose: [
+    { kind: "frames", top: "6%", left: "86%", w: 220 },
+    { kind: "ruler", top: "90%", left: "6%", w: 220, strong: true },
+    { kind: "band", top: "70%", left: "60%", w: 280 },
   ],
   // Contact: a margin ruler and crop marks round the ruled sheet, then frames and a fan round the form.
   ruled: [

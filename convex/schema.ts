@@ -470,9 +470,15 @@ export default defineSchema({
     .index("by_enabled", ["enabled"]),
 
   // Owners who unsubscribed from an email kind. A row means "do not send"; the id is the Better Auth user id.
+  // Last failed-run email per project, so the owner gets at most one an hour.
+  failureEmails: defineTable({
+    projectId: v.id("projects"),
+    sentAt: v.number(),
+  }).index("by_projectId", ["projectId"]),
+
   emailOptOuts: defineTable({
     ownerId: v.string(),
-    scope: v.literal("setup"),
+    scope: v.union(v.literal("setup"), v.literal("alerts")),
     createdAt: v.number(),
   }).index("by_ownerId_scope", ["ownerId", "scope"]),
 

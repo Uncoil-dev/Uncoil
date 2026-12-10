@@ -5,6 +5,9 @@ import { PLAN_RETENTION_DAYS } from "./retention.ts";
 /** One plain statement and the page that backs it up. */
 export type Statement = { text: string; proof: { label: string; href: string } };
 
+/** A limit: a short name for it, then the plain statement and its source. */
+export type Limit = Statement & { title: string };
+
 const price = plans.map((p) => `${p.name} is $${p.monthly}${p.monthly === 0 ? "" : " a month"}.`).join(" ");
 const keep = plans.map((p) => `${PLAN_RETENTION_DAYS[p.id]} days on ${p.name}`).join(", ");
 
@@ -50,10 +53,10 @@ export const sections: readonly { title: string; items: readonly Statement[] }[]
   },
 ];
 
-export const notDoing: readonly Statement[] = [
-  { text: `Uncoil deletes traces older than your plan's retention once a day: ${keep}. Backups roll off within ${BACKUP_DAYS} days.`, proof: { label: "Security: your data", href: "/security#deletion" } },
-  { text: "Uncoil does not store your project API keys in plain text. It keeps a hash.", proof: { label: "Security", href: "/security" } },
-  { text: "Uncoil does not include API keys or billing details in a data download.", proof: { label: "Security: your data", href: "/security#deletion" } },
-  { text: "Runtime policies only watch by default. A cost ceiling blocks calls only if you turn on enforce mode. If the cost check fails, the call goes through.", proof: { label: "Security", href: "/security" } },
-  { text: "Uncoil does not claim end-to-end EU residency.", proof: { label: "Security: data locations", href: "/security#data" } },
+export const notDoing: readonly Limit[] = [
+  { title: "Keep traces past your plan", text: `Uncoil deletes traces older than your plan's retention once a day: ${keep}. Backups roll off within ${BACKUP_DAYS} days.`, proof: { label: "Security: your data", href: "/security#deletion" } },
+  { title: "Store your API keys as text", text: "Uncoil does not store your project API keys in plain text. It keeps a hash.", proof: { label: "Security", href: "/security" } },
+  { title: "Put keys or billing in exports", text: "Uncoil does not include API keys or billing details in a data download.", proof: { label: "Security: your data", href: "/security#deletion" } },
+  { title: "Block calls unless you say so", text: "Runtime policies only watch by default. A cost ceiling blocks calls only if you turn on enforce mode. If the cost check fails, the call goes through.", proof: { label: "Security", href: "/security" } },
+  { title: "Claim end-to-end EU residency", text: "Uncoil does not claim end-to-end EU residency.", proof: { label: "Security: data locations", href: "/security#data" } },
 ];

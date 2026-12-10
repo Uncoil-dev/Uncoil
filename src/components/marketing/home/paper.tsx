@@ -328,6 +328,17 @@ const SETS = {
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
   ],
+  // Contact: a margin ruler and crop marks round the ruled sheet, then frames and a fan round the form.
+  ruled: [
+    { kind: "ruler", top: "6%", left: "4%", w: 220, strong: true },
+    { kind: "crop", top: "8%", left: "84%", w: 160, strong: true },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "58%", w: 420 },
+  ],
+  post: [
+    { kind: "frames", top: "6%", left: "86%", w: 220 },
+    { kind: "fan", top: "64%", left: "-3%", w: 300, flip: true },
+    { kind: "ruler", top: "calc(100% - 40px)", left: "70%", w: 200 },
+  ],
   // The status page's history sheet: a band behind the heading, crop marks round the ledger, a ruler under it.
   uptime: [
     { kind: "band", top: "10%", left: "-5%", w: 300 },

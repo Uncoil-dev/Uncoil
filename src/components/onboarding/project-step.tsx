@@ -14,6 +14,7 @@ import { SetupPanel } from "@/components/onboarding/setup-page";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
 import { setOneTimeApiKey } from "@/lib/onboarding-client-state";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
+import { DomainJoinOffer } from "@/components/dashboard/domain-join";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { queuedSubmitAction, verificationSentMessage } from "@/components/onboarding/project-step-queue";
 
@@ -155,6 +156,7 @@ export function ProjectStep() {
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,560px)_minmax(0,1fr)]">
     <form onSubmit={onSubmit}>
+      <div className="mb-6 empty:hidden"><DomainJoinOffer /></div>
       <label
         htmlFor="project-name"
         className="mb-2 block text-[11px] uppercase tracking-wide text-[#8B93A1]"

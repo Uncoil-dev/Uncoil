@@ -150,3 +150,20 @@ test("evaluation results can be narrowed by trace or job without leaking another
   const byJob = await owner.query(api.evaluationEngine.results, { projectId, jobId: seeded.jobA });
   expect(byJob.map((r) => r.traceId)).toEqual(["t1"]);
 });
+
+test("viewers and annotators cannot change datasets or evaluation setup; annotators may queue and score", async () => {
+  const { t, projectId } = await setup();
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    const reader = t.withIdentity({ subject: orgRole, orgId: "org", orgRole });
+    await expect(reader.mutation(api.evaluation.createDataset, { projectId, name: "d" })).rejects.toThrow("Developer access required");
+    await expect(reader.mutation(api.evaluationEngine.createMonitor, { projectId, name: "m", scoreName: "s", aggregation: "count", threshold: 1, windowMinutes: 5, minSamples: 1, severity: "info" })).rejects.toThrow("Developer access required");
+  }
+  expect(await t.run((ctx) => ctx.db.query("datasets").collect())).toHaveLength(0);
+  expect(await t.run((ctx) => ctx.db.query("evaluationMonitors").collect())).toHaveLength(0);
+  const annotator = t.withIdentity({ subject: "annotator", orgId: "org", orgRole: "annotator" });
+  await annotator.mutation(api.evaluationEngine.queueTraceForReview, { projectId, traceId: "t1" });
+  await expect(t.withIdentity({ subject: "v", orgId: "org", orgRole: "org:viewer" }).mutation(api.evaluationEngine.queueTraceForReview, { projectId, traceId: "t2" })).rejects.toThrow("Annotator access required");
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.evaluation.createDataset, { projectId, name: "d" });
+  expect(await t.run((ctx) => ctx.db.query("datasets").collect())).toHaveLength(1);
+  expect(await t.run((ctx) => ctx.db.query("annotations").collect())).toHaveLength(1);
+});

@@ -1,3 +1,4 @@
+import { roleCanChange } from "./memberRoles";
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { paginationOptsValidator } from "convex/server";
@@ -420,6 +421,9 @@ export const cancelRun = mutation({
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) {
       throw new Error("Project not found or access denied");
+    }
+    if (!roleCanChange(project, identity)) {
+      throw new Error("Developer access required");
     }
 
     const run = await ctx.db

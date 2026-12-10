@@ -378,3 +378,16 @@ test("the runs list narrows by environment and session through indexes without m
   expect(await list({ sessionId: "s1" })).toEqual(["dev-a", "prod-a"]);
   expect(await list({ sessionId: "s1", environment: "prod" })).toEqual(["prod-a"]);
 });
+
+test("annotators and viewers cannot cancel a run; developers can", async () => {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  await t.run((ctx) => ctx.db.insert("agentRuns", { runId: "r1", status: "running", spanCount: 1, totalCostUsd: 0, projectId, startedAt: "2026-01-01T00:00:00Z" }));
+  const status = () => t.run(async (ctx) => (await ctx.db.query("agentRuns").first())?.status);
+  for (const orgRole of ["annotator", "org:viewer"]) {
+    await expect(t.withIdentity({ subject: orgRole, orgId: "org", orgRole }).mutation(api.agentRuns.cancelRun, { projectId, runId: "r1" })).rejects.toThrow("Developer access required");
+  }
+  expect(await status()).toBe("running");
+  await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.agentRuns.cancelRun, { projectId, runId: "r1" });
+  expect(await status()).not.toBe("running");
+});

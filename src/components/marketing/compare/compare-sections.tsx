@@ -1,43 +1,123 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { appHref } from "@/lib/app-links";
-import { comparisons, uncoilPlans, uncoilRows } from "@/lib/seo-pages";
-import { BODY, H2, H3, LABEL, SECTION, WRAP, primary, secondary } from "@/components/marketing/home/ui";
+import { formatLastChecked, comparisons, uncoilPlans, uncoilRows, type Comparison } from "@/lib/seo-pages";
+import { BODY, H2, LABEL, WRAP } from "@/components/marketing/home/ui";
+import { CostView, MoveOver } from "./compare-motion";
 
-const box = "border-2 border-[#eceae3] shadow-[5px_5px_0_0_#eceae3]";
-const inkBox = "border-2 border-[#090909] shadow-[5px_5px_0_0_#090909]";
+export { CompareTop, MoveOver, TraceRun } from "./compare-motion";
+export { INK, PAPER } from "./compare-ground";
 
-function Eyebrow({ children, on }: { children: string; on: "ink" | "cream" }) {
+const PAD = "px-5 py-12 md:px-10 md:py-16";
+
+/** Which tool are you weighing: one tile per comparison page, each opening with the case for the other tool. */
+export function Tools() {
   return (
-    <p className={`flex items-center gap-3 ${LABEL}`}>
-      <span className={`size-2 ${on === "ink" ? "bg-[#f4d44d]" : "bg-[#090909]"}`} aria-hidden="true" />
-      {children}
-    </p>
+    <nav aria-labelledby="which-tool">
+      <h2 id="which-tool" className="sr-only">Which tool are you weighing?</h2>
+      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {comparisons.map((c) => (
+          <li key={c.slug}>
+            <Link
+              href={`/compare/${c.slug}`}
+              className="group flex h-full flex-col sm:min-h-44 border-2 border-[#090909] bg-[#eceae3] p-4 transition-[transform,box-shadow,background-color,color] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:bg-[#090909] hover:text-[#eceae3] hover:shadow-[6px_6px_0_0_#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]"
+            >
+              <span className="flex items-start justify-between gap-3">
+                <span className="font-pixel text-[1.75rem] leading-[0.95] tracking-[-0.05em]">{c.name}</span>
+                <ArrowRight className="mt-1 size-4 shrink-0 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+              </span>
+              <span className={`mt-auto pt-3 opacity-60 sm:pt-5 ${LABEL}`}>Pick {c.name} when</span>
+              <span className="mt-1.5 text-[14px] leading-5">{c.pickThem[0]}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
 }
 
-/** Which tool are you weighing: one link per comparison page, with the case for the other tool first. */
-export function Tools() {
+/** The short answer on a comparison page: when to pick the other tool, then when to pick Uncoil. */
+export function PickSheet({ c }: { c: Comparison }) {
+  const list = (items: readonly string[]) => (
+    <ul className="mt-5 space-y-3">
+      {items.map((t) => (
+        <li key={t} className="grid grid-cols-[0.5rem_1fr] gap-3 text-[15px] leading-6">
+          <span aria-hidden="true" className="mt-2 size-2 bg-current" />
+          {t}
+        </li>
+      ))}
+    </ul>
+  );
   return (
-    <section aria-labelledby="which-tool" className={`bg-[#090909] text-[#eceae3] ${SECTION}`}>
+    <div>
+      <h2 className="sr-only">Which one should you pick?</h2>
+      <div className="grid gap-5 md:grid-cols-2 md:gap-6">
+        <div className="border-2 border-[#090909] bg-[#eceae3] p-6 md:p-7">
+          <h3 className="font-pixel text-[2rem] leading-none tracking-[-0.05em]">Pick {c.name} if</h3>
+          {list(c.pickThem)}
+        </div>
+        <div className="border-2 border-[#090909] bg-[#f4d44d] p-6 shadow-[6px_6px_0_0_#090909] md:p-7">
+          <h3 className="font-pixel text-[2rem] leading-none tracking-[-0.05em]">Pick Uncoil if</h3>
+          {list(c.pickUncoil)}
+        </div>
+      </div>
+      <p className="mt-6 max-w-3xl text-[14px] leading-6 text-[#090909]/60">About {c.name}: {c.theirs}</p>
+    </div>
+  );
+}
+
+/** Where the two differ: a ruled sheet, one row per area, with plain credit to the other tool beside it. */
+export function SideBySide({ c }: { c: Comparison }) {
+  const cell = "block px-0 py-1 md:table-cell md:px-5 md:py-5 md:align-top";
+  return (
+    <section aria-labelledby="differ" className={PAD}>
       <div className={WRAP}>
-        <Eyebrow on="ink">{`${comparisons.length} comparisons`}</Eyebrow>
-        <h2 id="which-tool" className={`mt-6 ${H2}`}>Which tool are you weighing?</h2>
-        <p className={`mt-6 max-w-2xl text-[#eceae3]/75 ${BODY}`}>Each page lists where the other tool is the better pick before it says where Uncoil is.</p>
-        <ul className="mt-10 grid gap-6 md:mt-12 md:grid-cols-2 md:gap-8">
-          {comparisons.map((c) => (
-            <li key={c.slug}>
-              <Link href={`/compare/${c.slug}`} className={`group flex h-full flex-col justify-between gap-6 p-6 transition-colors hover:bg-[#eceae3] hover:text-[#090909] focus-visible:bg-[#eceae3] focus-visible:text-[#090909] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d] md:p-7 ${box}`}>
-                <div>
-                  <h3 className={H3}>Uncoil vs {c.name}</h3>
-                  <p className={`mt-5 opacity-60 ${LABEL}`}>Pick {c.name} when</p>
-                  <p className="mt-2 text-[15px] leading-6">{c.pickThem[0]}</p>
-                </div>
-                <span className={`flex items-center gap-2 ${LABEL}`}>Read the comparison <ArrowRight className="size-4" aria-hidden="true" /></span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end lg:gap-14">
+          <h2 id="differ" className={H2}>Where they differ.</h2>
+          <p className={`max-w-[38ch] text-[#090909]/70 ${BODY}`}>
+            Facts last checked <time dateTime={c.lastChecked}>{formatLastChecked(c.lastChecked)}</time>. Summaries of {c.name} can go out of date, so check its own site too.
+          </p>
+        </div>
+        <div className={`mt-10 grid gap-6 md:mt-12 ${c.theirEdge ? "lg:grid-cols-[minmax(0,8fr)_minmax(0,4fr)]" : ""}`}>
+          <table className="block w-full border-2 border-[#090909] bg-[#eceae3] text-left md:table">
+            <caption className="sr-only">Uncoil and {c.name}, area by area</caption>
+            <thead className="hidden md:table-header-group">
+              <tr className="border-b-2 border-[#090909]">
+                <th scope="col" className={`w-[9rem] px-5 py-3 ${LABEL}`}>Area</th>
+                <th scope="col" className="px-5 py-3 font-pixel text-2xl font-normal tracking-[-0.05em]">{c.name}</th>
+                <th scope="col" className="bg-[#f4d44d] px-5 py-3 font-pixel text-2xl font-normal tracking-[-0.05em]">Uncoil</th>
+              </tr>
+            </thead>
+            <tbody className="block md:table-row-group">
+              {c.rows.map(([area, them, us], i) => (
+                <tr key={area} className={`block p-5 md:table-row md:p-0 ${i ? "border-t-2 border-[#090909]/15" : ""}`}>
+                  <th scope="row" className={`${cell} font-mono text-[11px] font-medium uppercase tracking-[0.14em]`}>{area}</th>
+                  <td className={`${cell} text-[15px] leading-6 text-[#090909]/70`}>
+                    <span className={`block pt-2 md:hidden ${LABEL} text-[#090909]/50`}>{c.name}</span>
+                    {them}
+                  </td>
+                  <td className={`${cell} text-[15px] leading-6 md:border-l-2 md:border-[#090909]`}>
+                    <span className={`block pt-2 md:hidden ${LABEL} text-[#090909]/50`}>Uncoil</span>
+                    {us}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {c.theirEdge && (
+            <aside aria-labelledby="their-edge" className="bg-[#090909] p-6 text-[#eceae3] shadow-[6px_6px_0_0_#f4d44d] md:p-7">
+              <h3 id="their-edge" className="font-pixel text-[2rem] leading-none tracking-[-0.05em]">Where {c.name} is ahead</h3>
+              <ul className="mt-5 space-y-4">
+                {c.theirEdge.map((t) => (
+                  <li key={t} className="grid grid-cols-[0.5rem_1fr] gap-3 text-[14px] leading-6 text-[#eceae3]/80">
+                    <span aria-hidden="true" className="mt-2 size-2 bg-[#eceae3]/60" />
+                    {t}
+                  </li>
+                ))}
+              </ul>
+              {c.news && <p className="mt-6 border-t border-[#eceae3]/20 pt-4 text-[13px] leading-6 text-[#eceae3]/60">Recent news: {c.news}</p>}
+            </aside>
+          )}
+        </div>
       </div>
     </section>
   );
@@ -50,21 +130,20 @@ const CHECKS = [
   ["Where data lives", uncoilRows.region],
 ] as const;
 
-/** What Uncoil covers on the four checks every comparison page uses. */
+/** What Uncoil covers on the four checks every comparison page uses: one ruled strip, four columns. */
 export function Checks() {
   return (
-    <section aria-labelledby="checks" className={`bg-[#eceae3] text-[#090909] ${SECTION}`}>
-      <div className={`${WRAP} grid gap-10 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-16`}>
-        <div>
-          <Eyebrow on="cream">The four checks</Eyebrow>
-          <h2 id="checks" className={`mt-6 ${H2}`}>What Uncoil covers.</h2>
-          <p className={`mt-6 max-w-md opacity-75 ${BODY}`}>Teams compare on these four. Uncoil is open source under the MIT license: use the managed cloud or host it yourself.</p>
+    <section aria-labelledby="checks" className={PAD}>
+      <div className={WRAP}>
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end lg:gap-14">
+          <h2 id="checks" className={H2}>What Uncoil covers.</h2>
+          <p className={`max-w-[40ch] text-[#090909]/70 ${BODY}`}>Teams compare on these four. Uncoil is open source under the MIT license: use the managed cloud or host it yourself.</p>
         </div>
-        <dl className={`bg-[#eceae3] ${inkBox}`}>
+        <dl className="mt-10 grid border-2 border-[#090909] bg-[#eceae3] shadow-[6px_6px_0_0_#090909] md:mt-12 md:grid-cols-2 lg:grid-cols-4">
           {CHECKS.map(([k, v], i) => (
-            <div key={k} className={`grid gap-1 p-5 sm:grid-cols-[10rem_1fr] sm:gap-6 ${i ? "border-t-2 border-[#090909]" : ""}`}>
-              <dt className={`pt-1 ${LABEL}`}>{k}</dt>
-              <dd className="text-[15px] leading-6">{v}</dd>
+            <div key={k} className={`flex flex-col p-6 ${i ? "border-t-2 border-[#090909] md:border-t-0" : ""} ${i % 2 ? "md:border-l-2 md:border-[#090909]" : ""} ${i > 1 ? "md:border-t-2 lg:border-t-0" : ""} ${i === 2 ? "lg:border-l-2" : ""}`}>
+              <dt className="font-pixel text-[1.75rem] leading-none tracking-[-0.05em]">{k}</dt>
+              <dd className="mt-4 text-[15px] leading-6 text-[#090909]/75">{v}</dd>
             </div>
           ))}
         </dl>
@@ -73,74 +152,33 @@ export function Checks() {
   );
 }
 
-/** What Uncoil costs: the three plans from the pricing source. */
-export function Cost() {
-  return (
-    <section aria-labelledby="cost" className={`bg-[#090909] text-[#eceae3] ${SECTION}`}>
-      <div className={WRAP}>
-        <Eyebrow on="ink">Uncoil price</Eyebrow>
-        <h2 id="cost" className={`mt-6 ${H2}`}>What would Uncoil cost?</h2>
-        <ul className="mt-10 grid gap-6 md:mt-12 md:grid-cols-3 md:gap-8">
-          {uncoilPlans.map((p, i) => (
-            <li key={p.name} className={`flex flex-col p-6 ${i === 1 ? "border-2 border-[#f4d44d] bg-[#f4d44d] text-[#090909] shadow-[5px_5px_0_0_#eceae3]" : box}`}>
-              <p className={LABEL}>{p.name}</p>
-              <p className={`mt-4 ${H3}`}>{p.price}</p>
-              <p className="mt-4 text-[15px] leading-6 opacity-80">{p.includes}</p>
-            </li>
-          ))}
-        </ul>
-        <p className={`mt-8 max-w-2xl text-[#eceae3]/75 ${BODY}`}>
-          Other tools count usage in other units, so put your own traffic through the bill calculator before you compare prices.{" "}
-          <Link href="/tools/ai-observability-cost-calculator" className="underline underline-offset-4 hover:text-[#f4d44d]">Compare your bill</Link>
-        </p>
-      </div>
-    </section>
-  );
+/** Kept for the hub's tests and callers: the generic run-it-alongside steps. */
+export function Alongside() {
+  return <MoveOver />;
 }
 
-function Node({ label, sub, hot }: { label: string; sub: string; hot?: boolean }) {
+/** What it costs, with Uncoil's plans from the pricing source. */
+export function Cost({ c }: { c?: Comparison }) {
+  return <CostView c={c} plans={uncoilPlans} />;
+}
+
+/** Late questions that slide open, first one open. The answers stay in the page for search and readers without script. */
+export function Questions({ items }: { items: readonly { q: string; a: string }[] }) {
   return (
-    <div className={`p-5 ${hot ? "border-2 border-[#f4d44d] bg-[#f4d44d] text-[#090909] shadow-[5px_5px_0_0_#eceae3]" : `bg-[#090909] ${box}`}`}>
-      <p className="font-pixel text-2xl tracking-[-0.05em]">{label}</p>
-      <p className={`mt-2 opacity-70 ${LABEL}`}>{sub}</p>
+    <div className="border-t-2 border-[#090909]">
+      {items.map((item, i) => (
+        <details key={item.q} open={i === 0} className="group border-b border-[#090909]/25">
+          <summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-6 py-5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909] [&::-webkit-details-marker]:hidden">
+            <h3 className="font-pixel text-[1.6rem] leading-tight tracking-[-0.05em]">{item.q}</h3>
+            <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center border-2 border-[#090909] font-mono text-sm transition-colors group-open:bg-[#090909] group-open:text-[#eceae3]">
+              <span className="group-open:hidden">+</span>
+              <span className="hidden group-open:inline">-</span>
+            </span>
+          </summary>
+          <p className="max-w-[62ch] pb-6 text-base leading-7 text-[#090909]/75">{item.a}</p>
+        </details>
+      ))}
     </div>
   );
 }
 
-const Line = () => <span className="mx-auto block h-8 w-0.5 bg-[#090909] md:h-0.5 md:w-full md:self-center" aria-hidden="true" />;
-
-/** How to try Uncoil without leaving the current tool: send traces to both. */
-export function Alongside() {
-  return (
-    <section aria-labelledby="alongside" className={`bg-[#eceae3] text-[#090909] ${SECTION}`}>
-      <div className={WRAP}>
-        <Eyebrow on="cream">Trying it</Eyebrow>
-        <h2 id="alongside" className={`mt-6 ${H2}`}>Run it next to your current tool.</h2>
-        <p className={`mt-6 max-w-2xl opacity-75 ${BODY}`}>Send traces to both for a week. Instrumentation that already exports OpenTelemetry only needs a new endpoint and key. Old traces stay in the old tool.</p>
-        <div className="mt-10 grid items-stretch gap-0 md:mt-12 md:grid-cols-[1fr_4rem_1fr_4rem_1fr]" role="img" aria-label="Your agent sends traces to your current tool and to Uncoil">
-          <div className={`bg-[#090909] p-5 text-[#eceae3] md:self-center ${inkBox}`}>
-            <p className="font-pixel text-2xl tracking-[-0.05em]">Your agent</p>
-            <p className={`mt-2 opacity-70 ${LABEL}`}>OpenTelemetry or SDK</p>
-          </div>
-          <Line />
-          <div className="grid gap-6">
-            <div className={`p-5 ${inkBox}`}>
-              <p className="font-pixel text-2xl tracking-[-0.05em]">Current tool</p>
-              <p className={`mt-2 opacity-70 ${LABEL}`}>Keeps running</p>
-            </div>
-            <Node label="Uncoil" sub="New endpoint and key" hot />
-          </div>
-          <Line />
-          <div className={`p-5 md:self-center ${inkBox}`}>
-            <p className="font-pixel text-2xl tracking-[-0.05em]">You compare</p>
-            <p className={`mt-2 opacity-70 ${LABEL}`}>Runs and tool calls, then switch one off</p>
-          </div>
-        </div>
-        <div className="mt-10 flex flex-wrap gap-4">
-          <Link href="/switch" className={primary("cream")}>How to switch <ArrowRight className="size-4" aria-hidden="true" /></Link>
-          <a href={appHref("/demo/project")} className={secondary("cream")}>See Uncoil live</a>
-        </div>
-      </div>
-    </section>
-  );
-}

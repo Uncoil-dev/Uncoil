@@ -82,6 +82,39 @@ const SHAPES: readonly Mark[] = [
  */
 const SETS = {
   page: SHAPES,
+  // The use case pages: one set per section, so the four sheets never share a backdrop.
+  caseTop: [
+    { kind: "bracket", top: "10%", left: "1%", w: 48, strong: true },
+    { kind: "ruler", top: "3%", left: "62%", w: 260, strong: true },
+    { kind: "frames", top: "calc(100% - 150px)", left: "-3%", w: 240 },
+  ],
+  caseScreens: [
+    { kind: "spans", top: "5%", left: "2%", w: 170, strong: true },
+    { kind: "notch", top: "calc(100% - 140px)", left: "-4%", w: 200, flip: true },
+  ],
+  caseRecord: [
+    { kind: "hatch", top: "20px", left: "4%", w: 380, strong: true },
+    { kind: "crop", top: "6%", left: "86%", w: 150, strong: true },
+    { kind: "steps", top: "calc(100% - 180px)", left: "88%", w: 200 },
+    { kind: "fan", top: "calc(100% - 90px)", left: "-3%", w: 240, flip: true },
+  ],
+  caseClose: [
+    { kind: "frames", top: "6%", left: "-3%", w: 260 },
+    { kind: "hatch", top: "18px", left: "56%", w: 420, strong: true },
+    { kind: "arcs", top: "60%", left: "90%", w: 220, flip: true },
+  ],
+  // Health report page: a ruler over the upload panel, a plug where the file goes in, a hatched strip under it.
+  upload: [
+    { kind: "ruler", top: "5%", left: "70%", w: 240, strong: true },
+    { kind: "plug", top: "40%", left: "-5%", w: 220 },
+    { kind: "hatch", top: "calc(100% - 44px)", left: "56%", w: 420, strong: true },
+  ],
+  // Health report questions: a cut corner behind the price card, crop marks and a fan.
+  beforeBuy: [
+    { kind: "notch", top: "8%", left: "88%", w: 200, flip: true },
+    { kind: "crop", top: "calc(100% - 120px)", left: "3%", w: 150, strong: true },
+    { kind: "fan", top: "-6%", left: "-3%", w: 280 },
+  ],
   // The error page's ways on: a stepped bracket, a notch and a ruler, like a detour sketched in.
   detour: [
     { kind: "bracket", top: "14%", left: "calc(100% - 76px)", w: 56, strong: true },
@@ -111,6 +144,19 @@ const SETS = {
     { kind: "band", top: "6%", left: "38%", w: 300, flip: true },
     { kind: "frames", top: "52%", left: "84%", w: 300 },
     { kind: "ruler", top: "92%", left: "24%", w: 220 },
+  ],
+  // The changelog's top: a stepped bracket down the right edge and spans, like entries filed in order.
+  release: [
+    { kind: "bracket", top: "10%", left: "calc(100% - 64px)", w: 52, strong: true },
+    { kind: "spans", top: "calc(100% - 96px)", left: "2%", w: 170, strong: true },
+    { kind: "crop", top: "3%", left: "4%", w: 150 },
+  ],
+  // The changelog's ledger: a ruler down each margin and hatched bars, like a ruled book.
+  logbook: [
+    { kind: "ruler", top: "2%", left: "70%", w: 260, strong: true },
+    { kind: "hatch", top: "40%", left: "-3%", w: 300 },
+    { kind: "frames", top: "72%", left: "88%", w: 220 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "52%", w: 360, flip: true },
   ],
   // Legal pages: a stepped bracket and crop marks beside the reading sheet, a ruler under it.
   clauses: [
@@ -211,6 +257,22 @@ const SETS = {
     { kind: "ruler", top: "36%", left: "72%", w: 220, strong: true },
     { kind: "hatch", top: "3%", left: "40%", w: 420, strong: true },
   ],
+  // Compare pages: a measured sheet for the side-by-side, a stepped run for switching, a quiet set for questions.
+  versus: [
+    { kind: "crop", top: "3%", left: "86%", w: 160, strong: true },
+    { kind: "spans", top: "calc(100% - 110px)", left: "2%", w: 170, strong: true },
+    { kind: "ruler", top: "4%", left: "4%", w: 220 },
+  ],
+  moves: [
+    { kind: "steps", top: "6%", left: "82%", w: 240 },
+    { kind: "plug", top: "64%", left: "-4%", w: 220 },
+    { kind: "hatch", top: "calc(100% - 30px)", left: "46%", w: 420, strong: true },
+  ],
+  asks: [
+    { kind: "bracket", top: "10%", left: "2%", w: 56, strong: true },
+    { kind: "frames", top: "70%", left: "86%", w: 220 },
+    { kind: "fan", top: "-6%", left: "70%", w: 280, flip: true },
+  ],
   // The integrations page: plugs and a ruler round the stack finder's sheet.
   plugs: [
     { kind: "plug", top: "4%", left: "88%", w: 220, strong: true },
@@ -227,6 +289,18 @@ const SETS = {
     { kind: "notch", top: "4%", left: "86%", w: 200 },
     { kind: "fan", top: "70%", left: "-2%", w: 300, flip: true },
     { kind: "band", top: "88%", left: "60%", w: 280 },
+  ],
+  // The status page's history sheet: a band behind the heading, crop marks round the ledger, a ruler under it.
+  uptime: [
+    { kind: "band", top: "10%", left: "-5%", w: 300 },
+    { kind: "crop", top: "6%", left: "86%", w: 160, strong: true },
+    { kind: "ruler", top: "calc(100% - 44px)", left: "52%", w: 220, strong: true },
+  ],
+  // On ink, round the status page's report: frames top right, a stepped bracket and a fan low left.
+  report: [
+    { kind: "frames", top: "6%", left: "86%", w: 220 },
+    { kind: "bracket", top: "20%", left: "2%", w: 56 },
+    { kind: "fan", top: "72%", left: "-2%", w: 260, flip: true },
   ],
   // The switch page: a sheet per section, none shared with the homepage.
   moveFrom: [

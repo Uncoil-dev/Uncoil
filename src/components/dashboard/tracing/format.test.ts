@@ -9,6 +9,7 @@ import {
   chatMessages,
   unchangedPrefix,
   costOutlier,
+  traceTotals,
   compactNumber,
   costShareLabel,
   contentNotRecorded,
@@ -512,6 +513,19 @@ test("a run saved by a retry reads as recovered, and the error rate hint keeps i
   assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 recovered");
   assert.equal(errorRateHint({ errors: 0 }), "0 failed");
   assert.match(traceRowLabel({ traceName: "checkout agent", runId: "run_1", errorCount: 2, recovered: 1, startedAt: new Date(0).toISOString() }), /^checkout agent, recovered, /);
+});
+
+test("traceTotals sums errors and cost and takes the median latency of the listed runs", () => {
+  const totals = traceTotals([
+    { errorCount: 2, totalCostUsd: "0.10", durationMs: 100 },
+    { errorCount: 0, totalCostUsd: 0.05, durationMs: 900 },
+    { errorCount: 1, totalCostUsd: null, durationMs: 300 },
+    { errorCount: 0, totalCostUsd: 0.01, durationMs: 500 },
+  ]);
+  assert.equal(totals.errors, 3);
+  assert.ok(Math.abs(totals.costUsd - 0.16) < 1e-9);
+  assert.equal(totals.p50Ms, 400);
+  assert.equal(traceTotals([]).p50Ms, null);
 });
 
 test("parseTypedRange reads a number and unit, caps at the maximum, and rejects anything else", () => {

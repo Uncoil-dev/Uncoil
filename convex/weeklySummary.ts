@@ -4,6 +4,7 @@ import type { QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
+import { roleCanChange } from "./memberRoles";
 import { EMAIL_PATTERN, cleanSlackUrl } from "./alertRules";
 import { MAX_RUNS_SCANNED, runsSince } from "./budgets";
 import { postJson, sendEmail } from "./notify";
@@ -23,6 +24,13 @@ async function requireProject(ctx: QueryCtx, projectId: Id<"projects">) {
   const project = await ctx.db.get(projectId);
   if (!project || !canAccessProject(project, identity)) throw new Error("Project not found");
   return { identity, project };
+}
+
+/** Like requireProject, but only for roles that may change the project. */
+async function requireChanger(ctx: QueryCtx, projectId: Id<"projects">) {
+  const found = await requireProject(ctx, projectId);
+  if (!roleCanChange(found.project, found.identity)) throw new Error("Developer access required");
+  return found;
 }
 
 async function build(ctx: QueryCtx, projectId: Id<"projects">, now: number) {
@@ -68,7 +76,7 @@ export const get = query({
 export const save = mutation({
   args: { projectId: v.id("projects"), enabled: v.boolean(), emailTo: v.array(v.string()), slackUrl: v.optional(v.string()), clearSlack: v.optional(v.boolean()), sendDay: v.optional(v.number()), sendHour: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    await requireChanger(ctx, args.projectId);
     const emailTo = [...new Set(args.emailTo.map((email) => email.trim().toLowerCase()).filter(Boolean))].slice(0, 10);
     if (emailTo.some((email) => !EMAIL_PATTERN.test(email))) throw new Error("One of the email addresses isn't valid");
     const existing = await ctx.db.query("weeklySummaries").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).unique();
@@ -88,7 +96,7 @@ export const save = mutation({
 export const sendTest = mutation({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
-    await requireProject(ctx, projectId);
+    await requireChanger(ctx, projectId);
     const settings = await ctx.db.query("weeklySummaries").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
     if (!settings || (settings.emailTo.length === 0 && !settings.slackUrl)) throw new Error("Save an email address or a Slack link first");
     const now = Date.now();

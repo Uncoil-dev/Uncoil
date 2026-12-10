@@ -4,6 +4,7 @@ import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { useCallback, useEffect, useState } from "react";
 import { Copy, Shield, Trash2, UserPlus, X } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { seatCounterLabel } from "@/lib/plan-limits";
 import { Button, card, eyebrow, field } from "./settings-kit";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -33,7 +34,7 @@ export async function runTeamCall<T>(call: () => Promise<AuthResult<T>>, failure
   }
 }
 
-export function ProjectMembers({ readOnly = false, decor = true }: { readOnly?: boolean; /** Shows the page heading and counters. */ decor?: boolean }) {
+export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { readOnly?: boolean; /** People the plan allows (null = no limit); the seat counter shows only when given. */ seatLimit?: number | null; /** Shows the page heading and counters. */ decor?: boolean }) {
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: organization, isPending: organizationPending, refetch } = authClient.useActiveOrganization();
   const [inviteEmail, setInviteEmail] = useState("");
@@ -121,7 +122,7 @@ export function ProjectMembers({ readOnly = false, decor = true }: { readOnly?: 
           </> : null}
         </MemberRow>;
       })}
-      <EmptySeat text={canManage ? "Empty seat" : readOnly ? "Read only" : "Only owners and admins can change the team"}>{canManage ? inviteForm : null}</EmptySeat>
+      <EmptySeat text={canManage ? (seatLimit === undefined ? "Empty seat" : `Empty seat · ${seatCounterLabel(seatLimit, people + invitations.length)}`) : readOnly ? "Read only" : "Only owners and admins can change the team"}>{canManage ? inviteForm : null}</EmptySeat>
     </div>
     {canManage && invitations.length > 0 ? <div className="space-y-2">
       <h4 className={eyebrow}>Waiting to join</h4>

@@ -80,6 +80,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - New sign-up question: "What do you want to fix with Uncoil?" on the first-project step. It is optional.
 - AI checks can now run on your own AI account. In project settings under LLM Connections, Sign in with OpenRouter connects your own OpenRouter account (Claude, GPT, Gemini, Grok and more on your own credit) in one step, and xAI Grok and OpenCode join the providers you can paste a key for.
 - The Tracing page has Failed, Slow and Costly quick filters above the list. Failed shows runs with errors, Slow shows runs as slow as the slowest 5% on the page, and Costly shows runs that cost 3× the typical run or more. Click a chip again to clear it.
+- New AI judge template on the Evaluators page: Green run looks wrong. It reads a share of runs that finished without an error (10% and at most 50 a day to start, both adjustable) and flags the ones whose final answer looks wrong anyway, such as an empty answer, a refusal, or a claim of work the run never did. Each grade counts as one AI check, within the same limits as other AI judges, or runs on the project's own model key.
 
 ### Fixes
 - Spend counters behind cost caps are deleted once nobody has written to them for 30 days, so they no longer pile up. Today's and in-progress caps are unaffected.

@@ -4,6 +4,8 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { compilePrompt, MAX_PLAYGROUND_MODELS } from "@/lib/prompt-utils";
 import { readJson } from "@/lib/safe-json";
 import { buildOpenAiBody, DEFAULT_OPENAI_MODEL, friendlyOpenAiError } from "@/lib/openai-chat";
+import { chatUrl, getProjectLlm, type ProjectLlm } from "@/lib/project-llm";
+import { ownKeyErrorMessage } from "@/lib/llm-providers";
 import { anthropicUsage, openAiUsage, traceOperation, tracedProviderCall, type ProviderOutcome } from "@/lib/llm-trace";
 
 type PlaygroundBody = { projectId?: string; prompt?: string; variables?: Record<string, unknown>; model?: string; models?: string[]; temperature?: number };
@@ -18,33 +20,34 @@ function providerFor(model: string) {
 }
 const PROVIDER_NAMES = { openai: "OpenAI", anthropic: "Anthropic" } as const;
 
-/** Which providers have a key on the server. The page uses this to say "not set up" before anyone writes a prompt. */
-function configured() {
+/** Which providers can run. A project's own model connection (LLM Connections) runs every model; otherwise the server's keys decide. */
+function configured(own: ProjectLlm | null) {
+  if (own) return { openai: true, anthropic: true };
   return { openai: Boolean(process.env.OPENAI_API_KEY), anthropic: Boolean(process.env.ANTHROPIC_API_KEY) };
 }
 
-async function authorise(projectId: string) {
+async function authorise(projectId: string): Promise<{ denied: Response; own?: never } | { denied?: never; own: ProjectLlm | null }> {
   let convex;
   try { convex = await getAuthedConvexClient(); } catch (error) {
     console.error("Playground auth/configuration failed:", error);
-    return Response.json({ error: "Authentication or Convex configuration is unavailable" }, { status: 503 });
+    return { denied: Response.json({ error: "Authentication or Convex configuration is unavailable" }, { status: 503 }) };
   }
   try {
     const project = await convex.query(api.projects.getProject, { projectId: projectId as never });
-    if (!project) return Response.json({ error: "Project not found or access denied" }, { status: 403 });
+    if (!project) return { denied: Response.json({ error: "Project not found or access denied" }, { status: 403 }) };
   } catch (error) {
     console.error("Playground project lookup failed:", error);
-    return Response.json({ error: "Project access could not be verified" }, { status: 403 });
+    return { denied: Response.json({ error: "Project access could not be verified" }, { status: 403 }) };
   }
-  return null;
+  return { own: await getProjectLlm(convex, projectId) };
 }
 
 export async function GET(request: NextRequest) {
   const projectId = request.nextUrl.searchParams.get("projectId");
   if (!projectId) return Response.json({ error: "projectId is required" }, { status: 422 });
-  const denied = await authorise(projectId);
-  if (denied) return denied;
-  return Response.json({ providers: configured() });
+  const access = await authorise(projectId);
+  if (access.denied) return access.denied;
+  return Response.json({ providers: configured(access.own) });
 }
 
 type RunOutcome = ProviderOutcome<Omit<PlaygroundResult, "model" | "latencyMs">>;
@@ -65,14 +68,24 @@ async function runAnthropic(model: string, text: string, temperature: number, si
   return { value: { output: (data.content ?? []).filter((part) => part.type === "text").map((part) => part.text ?? "").join(""), inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }, usage, status: response.status };
 }
 
+/** Runs on the project's own connection. Every preset speaks the OpenAI chat format. The provider's error text is not shown: it can echo parts of the key. */
+async function runOwn(own: ProjectLlm, model: string, text: string, temperature: number, signal: AbortSignal): Promise<RunOutcome> {
+  const response = await fetch(chatUrl(own.baseUrl), { method: "POST", signal, redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + own.apiKey }, body: JSON.stringify(buildOpenAiBody(model, [{ role: "user", content: text }], { temperature, maxOutputTokens: 2048 })) });
+  const data = await readJson<{ choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } }>(response);
+  const usage = openAiUsage(data);
+  if (!response.ok) return { value: { output: "", error: ownKeyErrorMessage(response.status) }, usage, status: response.status, failure: `http_${response.status}` };
+  return { value: { output: data.choices?.[0]?.message?.content ?? "", inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }, usage, status: response.status };
+}
+
 export async function POST(request: NextRequest) {
   let body: PlaygroundBody;
   try { body = await request.json() as PlaygroundBody; } catch { return Response.json({ error: "Invalid JSON body" }, { status: 422 }); }
   if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Request body must be a JSON object" }, { status: 422 });
   if (!body.projectId || !body.prompt?.trim()) return Response.json({ error: "projectId and prompt are required" }, { status: 422 });
   if (body.prompt.length > MAX_PROMPT) return Response.json({ error: "The prompt is too long for the playground." }, { status: 422 });
-  const denied = await authorise(body.projectId);
-  if (denied) return denied;
+  const access = await authorise(body.projectId);
+  if (access.denied) return access.denied;
+  const own = access.own;
 
   const values: Record<string, string> = {};
   for (const [key, value] of Object.entries(body.variables ?? {})) if (typeof value === "string") values[key] = value.slice(0, MAX_VALUE);
@@ -84,7 +97,7 @@ export async function POST(request: NextRequest) {
   if (!models.length) return Response.json({ error: "Pick at least one model." }, { status: 422 });
   const temperature = Number.isFinite(body.temperature) ? Math.min(Math.max(body.temperature as number, 0), 2) : 0.2;
 
-  const keys = configured();
+  const keys = configured(own);
   const missingProvider = models.find((model) => !keys[providerFor(model)]);
   if (missingProvider) {
     const provider = providerFor(missingProvider);
@@ -95,9 +108,9 @@ export async function POST(request: NextRequest) {
     const startedAt = Date.now();
     const signal = AbortSignal.timeout(TIMEOUT_MS);
     try {
-      const provider = providerFor(model);
-      const run = provider === "anthropic" ? runAnthropic : runOpenAi;
-      const result = await tracedProviderCall({ provider, model, operation: "Playground" }, () => run(model, compiled.text, temperature, signal));
+      const result = own
+        ? await tracedProviderCall({ provider: own.provider, model, operation: "Playground", keySource: "project" }, () => runOwn(own, model, compiled.text, temperature, signal))
+        : await tracedProviderCall({ provider: providerFor(model), model, operation: "Playground" }, () => (providerFor(model) === "anthropic" ? runAnthropic : runOpenAi)(model, compiled.text, temperature, signal));
       return { model, latencyMs: Date.now() - startedAt, ...result };
     } catch (error) {
       const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");

@@ -10,7 +10,7 @@ import { useMutation } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { stepLabel } from "./agent-map";
-import { PAGE_SIZES, listPaging } from "./format";
+import { PAGE_SIZES, listPaging, listQuery } from "./format";
 import { traceCsv, traceJson } from "@/lib/trace-csv";
 import { EXCLUDE_PREFIX, parseSearch } from "@/lib/trace-search";
 import { looksLikeSentence } from "@/lib/plain-words-filter";
@@ -166,21 +166,25 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     window.history.replaceState(null, "", `${window.location.pathname.replace(/\/tracing\/[^/]+\/?$/, "/tracing")}${params.size ? `?${params}` : ""}`);
   }, [query]);
 
+  // Opening a trace only changes panel keys in the URL; keying the list on the rest keeps the list, its filter
+  // counts and side panels from reloading (and competing with the trace's own request) on every click.
+  const listKey = JSON.stringify(listQuery(query));
+  const listInput = useMemo(() => JSON.parse(listKey) as TraceQuery, [listKey]);
   const apiParams = useMemo(() => {
     const params = new URLSearchParams();
-    const range = RANGES.find((item) => item.id === query.range);
-    const to = query.to ? Number(query.to) : now;
+    const range = RANGES.find((item) => item.id === listInput.range);
+    const to = listInput.to ? Number(listInput.to) : now;
     params.set("to", String(to));
-    params.set("from", query.from ?? String(to - (range?.ms ?? 86_400_000)));
-    for (const [key, value] of Object.entries(query)) {
+    params.set("from", listInput.from ?? String(to - (range?.ms ?? 86_400_000)));
+    for (const [key, value] of Object.entries(listInput)) {
       if (!VIEW_KEYS.includes(key)) params.set(key, value);
     }
     // Hand-edited URLs (?pageSize=abc, ?page=-3) are clamped before they reach the API.
-    const paging = listPaging(query);
-    if (query.page) params.set("page", String(paging.page));
-    if (query.pageSize) params.set("pageSize", String(paging.pageSize));
+    const paging = listPaging(listInput);
+    if (listInput.page) params.set("page", String(paging.page));
+    if (listInput.pageSize) params.set("pageSize", String(paging.pageSize));
     return params;
-  }, [query, now]);
+  }, [listInput, now]);
   // The activity grid follows the filters but ignores the time range.
   const activityParams = useMemo(() => {
     const params = new URLSearchParams(apiParams);
@@ -197,13 +201,13 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   }, [apiParams]);
   const listParams = useMemo(() => {
     const params = new URLSearchParams(apiParams);
-    if (errorsOpen && query.mode !== "map") params.set("errors", "1");
+    if (errorsOpen && listInput.mode !== "map") params.set("errors", "1");
     // Optional columns are read only for the traces on the page, and only while their column is on.
     const extras = extraIdsFor(columns), meta = metaKeysFor(columns);
     if (extras.length) params.set("extras", encodeValues(extras));
     if (meta.length) params.set("meta", encodeValues(meta));
     return params;
-  }, [apiParams, errorsOpen, query.mode, columns]);
+  }, [apiParams, errorsOpen, listInput.mode, columns]);
   const requestKey = listParams.toString();
   const loading = settledKey !== requestKey;
 

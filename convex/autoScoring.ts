@@ -10,6 +10,22 @@ export const MAX_DAILY_LIMIT = 100_000;
 /** A judge call reads about this many tokens in and writes about this many out; used only for the cost estimate. */
 export const TYPICAL_JUDGE_TOKENS = { input: 1200, output: 120 } as const;
 
+/**
+ * Built-in "looks wrong" check: a cheap AI pass over a share of runs that finished without an error,
+ * to catch answers that are green but wrong. It reads only run ends, whatever rule it was saved with,
+ * and each grade on Uncoil's key counts as one AI check.
+ */
+export const LOOKS_WRONG = {
+  label: "Green run looks wrong",
+  rubric: "This run finished without an error. Give 1 when the final answer really does what the input asked, and 0 when it looks wrong anyway: it is empty or cut off, refuses or says it could not do the task, claims work that the run shows no sign of doing, answers a different question, or contains an error message or placeholder text.",
+  rule: { when: "run_end" as const, sampleRate: 0.1, dailyLimit: 50 },
+};
+
+/** Whether a step is one a built-in template reads at all. The looks-wrong check reads only green run ends. */
+export function templateMatches(template: string | undefined, step: RuleStep) {
+  return template !== "looks_wrong" || step.spanType === "run_end";
+}
+
 export type RuleWhen = "every" | "failed" | "run_end";
 export type RuleTrigger = { when: RuleWhen; modelContains?: string; dailyLimit?: number };
 export type RuleStep = { spanType?: string; modelId?: string };

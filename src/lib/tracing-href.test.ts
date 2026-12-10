@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runsSortTracingHref, tracingHref } from "./tracing-href";
+import { bucketToRunsHref, runsSortTracingHref, tracingHref } from "./tracing-href";
 
 describe("tracingHref", () => {
   it("opens Tracing on the errors-only filter for the chosen window", () => {
@@ -24,5 +24,21 @@ describe("runsSortTracingHref", () => {
 
   it("has no link for the newest-first view, which already pages through every run", () => {
     expect(runsSortTracingHref("p1", "newest", "30")).toBeNull();
+  });
+});
+
+describe("bucketToRunsHref", () => {
+  it("opens Tracing on the UTC day of the clicked bucket", () => {
+    const from = Date.UTC(2026, 11, 3);
+    expect(bucketToRunsHref("p1", "2026-12-03")).toBe(`/dashboard/p1/tracing?from=${from}&to=${from + 86_400_000 - 1}`);
+  });
+
+  it("adds the failed-runs filter for the errors view", () => {
+    expect(bucketToRunsHref("p1", "2026-12-03", { status: "error" })).toContain("status=error&from=");
+  });
+
+  it("has no link for a bucket that is not a day", () => {
+    expect(bucketToRunsHref("p1", "not-a-day")).toBeNull();
+    expect(bucketToRunsHref("p1", undefined)).toBeNull();
   });
 });

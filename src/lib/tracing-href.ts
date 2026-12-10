@@ -21,3 +21,15 @@ export function runsSortTracingHref(projectId: string, sort: string, days: strin
   if (!tracingSort) return null;
   return tracingHref(projectId, parseDaysParam(days), { sort: tracingSort, dir: "desc" });
 }
+
+/**
+ * Links a clicked chart day to Tracing, limited to that UTC day (and to failed runs when asked).
+ * Returns null when the bucket is not a YYYY-MM-DD day.
+ */
+export function bucketToRunsHref(projectId: string, day: string | undefined, filters: Record<string, string> = {}) {
+  if (!day || !/^\d{4}-\d{2}-\d{2}/.test(day)) return null;
+  const from = Date.parse(`${day.slice(0, 10)}T00:00:00.000Z`);
+  if (Number.isNaN(from)) return null;
+  const params = new URLSearchParams({ ...filters, from: String(from), to: String(from + 86_400_000 - 1) });
+  return `/dashboard/${projectId}/tracing?${params}`;
+}

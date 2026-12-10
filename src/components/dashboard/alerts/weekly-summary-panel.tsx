@@ -63,7 +63,7 @@ export function WeeklySummaryPanel({ projectId }: { projectId: string }) {
             <label className="block text-[12px] text-[#8B93A1]">Email addresses
               <input aria-label="Email addresses" value={emailText} onChange={(event) => setEmails(event.target.value)} placeholder="you@company.com, teammate@company.com" className={`${input} mt-1`} />
             </label>
-            <label className="mt-3 block text-[12px] text-[#8B93A1]">Slack link (optional){data.hasSlack ? " · one is saved" : ""}
+            <label className="mt-3 block text-[12px] text-[#8B93A1]">Slack link (optional){data.hasSlack ? " · one is saved" : ""}{data.usesAlertSlack ? " · using your alerts channel" : ""}
               <input aria-label="Slack webhook link" type="password" autoComplete="off" value={slackUrl} onChange={(event) => setSlackUrl(event.target.value)} placeholder={data.hasSlack ? "Paste a new link to replace it" : "https://hooks.slack.com/services/…"} className={`${input} mt-1`} />
             </label>
             {data.hasSlack ? <button type="button" disabled={busy} onClick={() => void run(() => persist(data.enabled, true), "Slack link removed.")} className="mt-1.5 text-[11px] text-[#8B93A1] underline hover:text-[#E6E9EE]">Remove saved Slack link</button> : null}

@@ -40,6 +40,13 @@ export function takeSpans(projectId: string, runId: string, fetcher: typeof fetc
   return read;
 }
 
+/** The traces just above and below the open one in the list, which the arrow keys open next. */
+export function neighbourRunIds(runIds: string[], selected: string | null): string[] {
+  const index = selected ? runIds.indexOf(selected) : -1;
+  if (index < 0) return [];
+  return [runIds[index + 1], runIds[index - 1]].filter((id): id is string => Boolean(id));
+}
+
 export function clearPrefetchedSpans() {
   reads.clear();
 }

@@ -55,7 +55,7 @@ test("the unsubscribe link route opts the summary out and rejects a bad token", 
 test("an unsubscribed summary is skipped by the Monday send", async () => {
   const { t, summaryId } = await seed();
   await t.mutation((await import("./_generated/api")).internal.weeklySummary.optOut, { summaryId });
-  const ids = await t.query((await import("./_generated/api")).internal.weeklySummary.enabledIds, {});
+  const ids = await t.query((await import("./_generated/api")).internal.weeklySummary.dueIds, { day: 0, hour: 8 });
   expect(ids).toEqual([]);
 });
 

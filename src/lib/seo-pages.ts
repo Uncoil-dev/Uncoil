@@ -729,22 +729,36 @@ const { text, steps } = await generateText({
     slug: "llamaindex",
     name: "LlamaIndex",
     title: "Trace LlamaIndex agents and RAG",
-    description: "Trace LlamaIndex queries, retrieval and agent steps in Uncoil with the Python SDK, with tokens, latency and cost per run.",
-    answer: "To trace LlamaIndex with Uncoil, wrap each query or agent run in the Python SDK's trace_agent decorator and record retrieval as its own step. Call uncoil.init() once at startup and the OpenAI and Anthropic calls LlamaIndex makes join the same trace.",
-    captures: ["One trace per query or agent run", "Retrieval as a separate step", "Model calls with tokens and cost", "Errors and slow steps in order"],
+    description: "Trace LlamaIndex queries, retrieval and agent steps in Uncoil with one line of the Python SDK, with tokens, latency and cost per run.",
+    answer: "To trace LlamaIndex with Uncoil, install uncoil-sdk with the llamaindex extra and call uncoil.llamaindex_instrument() once at startup. It hooks into LlamaIndex's instrumentation, so every query, retrieval, model call and tool call becomes a step in one trace, with the model name and tokens.",
+    captures: ["One trace per query or agent run", "Retrieval and embedding as their own steps", "Model calls with tokens and cost", "Tool calls, errors and slow steps in order"],
     language: "python",
-    code: `import uncoil
+    code: `# pip install "uncoil-sdk[llamaindex]"
+import uncoil
 
-uncoil.init()  # records the OpenAI and Anthropic calls LlamaIndex makes
+uncoil.llamaindex_instrument()  # once, before you build indexes or agents
 
-@uncoil.trace_agent(name="docs-rag")
-def answer(question: str):
-    with uncoil.span("retrieve", type="retrieval", input=question):
-        nodes = retriever.retrieve(question)
-    with uncoil.span("synthesize", type="llm"):
-        return query_engine.query(question)`,
+index = VectorStoreIndex.from_documents(documents)
+response = index.as_query_engine().query("What changed in the refund policy?")`,
+    troubleshooting: [
+      {
+        error: "Max iterations of 20 reached! Either something went wrong, or you can increase the max iterations with `.run(.., max_iterations=...)` or use `early_stopping_method='generate'` to generate a final response instead.",
+        cause: "A LlamaIndex agent took 20 model turns (the default) without writing a final answer. Usually it keeps calling a tool because the tool result does not give it what it needs, or the model keeps asking for a tool that fails.",
+        fix: "Find the tool result the agent kept retrying and make it clearer, including a plain message when it finds nothing. Raise max_iterations only when the task really needs more turns, or pass early_stopping_method=\"generate\" so the agent answers with what it has instead of raising.",
+        language: "python",
+        code: `response = await agent.run(
+    "Summarise the open tickets",
+    max_iterations=10,                # fail sooner and see why
+    early_stopping_method="generate",  # answer instead of raising
+)`,
+        inUncoil: "Each model call and tool call of the agent is a step in order, so you can count the turns and read the tool result just before each retry. The run's cost shows what the extra turns spent.",
+      },
+    ],
     doc: "python",
-    faq: [{ q: "Can I see which retrieved chunks led to a bad answer?", a: "Yes. Retrieval is recorded as its own step in the run, so you can open it next to the model call that used it." }],
+    faq: [
+      { q: "Can I see which retrieved chunks led to a bad answer?", a: "Yes. Retrieval is recorded as its own step in the run, with the query and the returned nodes, so you can open it next to the model call that used it." },
+      { q: "Do I need to change my query engines or agents?", a: "No. llamaindex_instrument() registers handlers on LlamaIndex's own instrumentation dispatcher, so your indexes, engines and agents stay as they are." },
+    ],
   },
   {
     slug: "autogen",

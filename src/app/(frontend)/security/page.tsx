@@ -13,6 +13,7 @@ export const metadata = pageMetadata({ title: "Security and EU data residency fo
 
 const faqs = [
   { q: "Where is Uncoil data stored?", a: "Account data and cache are stored in Ireland, backups in an EU bucket, and traces in a database we run ourselves in Frankfurt, Germany. Queued span events pass through Inngest in the United States, so Uncoil does not claim end-to-end EU residency. The table on this page lists every place." },
+  { q: "Does Uncoil have SOC 2, SSO or HIPAA?", a: "Not yet. There is no SOC 2 or ISO 27001 report, no SAML or OIDC single sign-on and no HIPAA agreement. The checklist at the top of this page lists what ships today." },
   { q: "Are prompts and personal data redacted?", a: "Email, phone, card, SSN and API-key patterns are redacted by default before queued events leave the EU region. A project can turn redaction off." },
   { q: "How are API keys protected?", a: "Project keys are shown once at creation and only a hash is stored on our side." },
   { q: "Can one project see another project's traces?", a: "No. Telemetry is scoped to the project derived from the authenticated key, and there is no cross-project query path." },
@@ -30,6 +31,19 @@ const controls = [
 ] as const;
 
 const places = dataPlaceSummary();
+
+/** The questions a security review asks first. Only "yes" for what ships today; everything else says "not yet". */
+const answers = [
+  { q: "Data kept in the EU", yes: true, a: "Account data sits in Ireland and traces in Frankfurt. The event queue is in the US, after redaction." },
+  { q: "Audit log", yes: true, a: "Project settings has an Audit log tab with who changed what, and when." },
+  { q: "Self-hosting", yes: true, a: "The code is MIT licensed and the docs show how to run it yourself." },
+  { q: "Sign in with Google or GitHub", yes: true, a: "So your company's own two-step sign-in applies." },
+  { q: "SSO with SAML or OIDC", yes: false, a: "Not built. Members sign in with email, Google or GitHub." },
+  { q: "SOC 2 or ISO 27001 report", yes: false, a: "No audit has been done, so there is no report to send." },
+  { q: "HIPAA and a BAA", yes: false, a: "Not offered. Do not send health records." },
+  { q: "Two-step sign-in for email accounts", yes: false, a: "Not built. Use Google or GitHub sign-in to get it." },
+  { q: "US or other regions", yes: false, a: "The EU region is the only one." },
+] as const;
 
 
 /** A section: eyebrow, headline and one line of side copy, on ink or cream. */
@@ -64,6 +78,24 @@ export default function SecurityPage() {
         <HeaderAction href="mailto:security@uncoil.dev?subject=Uncoil%20Security%20inquiry">Email security</HeaderAction>
         <HeaderAction href="/status" kind="secondary">See live status</HeaderAction>
       </PageHeader>
+
+      <Band on="cream" id="checklist" label="The short answers" title="What we have. What we don't, yet." side="The questions a security review asks first, answered for today. Nothing here is a plan dressed up as a feature.">
+        <dl className="grid border-t-2 border-[#090909] md:grid-cols-2 md:gap-x-12">
+          {[true, false].map((yes) => (
+            <div key={String(yes)}>
+              {answers.filter((x) => x.yes === yes).map(({ q, a }) => (
+                <div key={q} className="grid grid-cols-[88px_1fr] gap-4 border-b-2 border-[#090909] py-4">
+                  <span className={`h-fit px-2 py-1 text-center font-mono text-[10px] uppercase tracking-[0.14em] ${yes ? "bg-[#090909] text-[#eceae3]" : "border-2 border-[#090909]"}`}>{yes ? "Yes" : "Not yet"}</span>
+                  <div>
+                    <dt className="font-medium">{q}</dt>
+                    <dd className="mt-1 text-[15px] leading-6 opacity-75">{a}</dd>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+        </dl>
+      </Band>
 
       <Band on="ink" label="Where a span goes" title="Follow one span through the system." side="Four hops, each with a named job. The US queue hop is real, so it is on the diagram.">
         <SpanPath />

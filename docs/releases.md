@@ -15,6 +15,7 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Features
 - A What's new button in the dashboard top bar lists the latest changes from the changelog and shows a yellow dot until you open it.
+- New free tool: the log scrubber. Paste a prompt, trace or log and it marks API keys, passwords, tokens, emails, phone numbers, card numbers and IP addresses, counts each kind and gives you a redacted copy to share, with labels like `[EMAIL_1]` or stars. It runs in your browser and nothing is uploaded.
 - Error groups on the Tracing page now show how many of your users hit each error, and a one-line likely fix for common causes such as rate limits, timeouts, prompts that outgrow the context window, missing keys and unparsable model output. The fix is worked out from the error itself, with no model call.
 - Ask AI on a run now checks the agent's own rules against what it did and flags each one it broke, flags answers that no tool result or earlier step supports, quotes the exact text from the step as evidence, and says where the fix belongs: the prompt, a tool, the code, the model or the settings.
 - The Costs page can group spend by session and by repo, beside model, user and agent. With the coding-agent plugins this shows which Claude Code or Codex sessions cost the most, and which repos the money went to once the plugin tags them with `repo:<name>`. Click a row to see only those traces.

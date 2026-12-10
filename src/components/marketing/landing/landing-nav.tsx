@@ -8,7 +8,7 @@ import { preload } from "react-dom";
 import { usePathname } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { AnimatePresence, motion, useMotionValueEvent, useReducedMotion, useScroll } from "framer-motion";
-import { authClient } from "@/lib/auth-client";
+import { useSiteAccount } from "@/components/marketing/use-site-account";
 import { useCell } from "@/components/marketing/home/use-grid";
 import { NAV_MENUS, NAV_PRICING } from "./nav-links";
 import { PhoneMenu } from "@/components/marketing/chrome/phone-menu";
@@ -65,7 +65,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
   const [solid, setSolid] = useState(false);
   const [hidden, setHidden] = useState(false);
   const { scrollY } = useScroll();
-  const { data: session } = authClient.useSession();
+  const account = useSiteAccount();
   const pathname = usePathname();
   const calm = useReducedMotion();
   const cell = useCell();
@@ -260,10 +260,15 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
             </ul>
             {/* The margin keeps Pricing clear of Sign in: wider than the gap between two menu items. */}
             <div className="ml-auto flex shrink-0 items-center gap-2 lg:ml-4">
-              {session ? (
-                <Link href={appHref("/dashboard")} className={`hidden h-11 items-center bg-[#f4d44d] px-4 text-[10px] text-[#090909] hover:bg-[#fff4b5] sm:inline-flex ${mono} focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[#eceae3]`}>
-                  Dashboard
-                </Link>
+              {account.signedIn ? (
+                <>
+                  <button type="button" onClick={() => void account.signOut()} className={`hidden h-11 items-center whitespace-nowrap px-3 text-[10px] text-[#eceae3]/75 hover:text-[#eceae3] sm:inline-flex ${mono} ${ring}`}>
+                    Sign out
+                  </button>
+                  <Link href={account.dashboardHref} className={`group hidden h-11 items-center gap-2 whitespace-nowrap bg-[#f4d44d] px-4 text-[10px] text-[#090909] hover:bg-[#fff4b5] min-[480px]:inline-flex ${mono} focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[#eceae3]`}>
+                    Dashboard <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
+                  </Link>
+                </>
               ) : (
                 <>
                   <Link href="/cloud?next=/sign-in" className={`hidden h-11 items-center whitespace-nowrap px-3 text-[10px] text-[#eceae3]/75 hover:text-[#eceae3] sm:inline-flex ${mono} ${ring}`}>
@@ -315,7 +320,7 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
       {/* The page dims while a menu is open, so the menu and the page are easy to tell apart. */}
       <div className={`pointer-events-none fixed inset-0 z-40 hidden bg-[#090909]/70 transition-opacity duration-300 motion-reduce:transition-none lg:block ${active ? "opacity-100" : "opacity-0"}`} aria-hidden="true" />
 
-      <AnimatePresence>{mobile && <PhoneMenu key="phone-menu" currentPath={pathname} signedIn={!!session} onClose={closeMobile} />}</AnimatePresence>
+      <AnimatePresence>{mobile && <PhoneMenu key="phone-menu" currentPath={pathname} signedIn={account.signedIn} dashboardHref={account.dashboardHref} onSignOut={() => void account.signOut()} onClose={closeMobile} />}</AnimatePresence>
     </>
   );
 }

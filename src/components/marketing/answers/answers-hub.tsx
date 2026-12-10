@@ -1,98 +1,86 @@
 import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import { answers } from "@/lib/answers";
-import { AFTER_HEADLINE, BODY, H2, H3, LABEL, SECTION, WRAP } from "@/components/marketing/home/ui";
-import { AnswerPicker } from "./answer-picker";
+import { PaperGround, GRID_RICH } from "@/components/marketing/home/paper";
+import { SeamBand } from "@/components/marketing/home/seam-band";
+import { DarkField } from "@/components/marketing/home/rounds/dark-field";
+import { PageIcon } from "@/components/marketing/chrome/page-icon";
+import { BODY, H2, WRAP, primary } from "@/components/marketing/home/ui";
+import { AnswerIndex } from "./answer-index";
 import { answerFormats } from "./answer-data";
 
-function Eyebrow({ children, ink }: { children: string; ink?: boolean }) {
-  return (
-    <p className={`flex items-center gap-3 ${LABEL}`}>
-      <span className={`size-2 ${ink ? "bg-[#090909]" : "bg-[#f4d44d]"}`} aria-hidden="true" />
-      {children}
-    </p>
-  );
+/** The yellow full stop with a hard ink shadow that ends every pixel headline on the site. */
+export function Stop({ mark = "." }: { mark?: string }) {
+  return <span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">{mark}</span>;
 }
 
-/** Which question is yours: pick one and read its short answer without leaving the page. */
-export function PickQuestion() {
+/** The hub's top: the headline and a way in on the left, every question as a searchable ruled index on the right. */
+export function AnswersTop() {
+  const items = answers.map((a) => ({ slug: a.slug, question: a.question, formats: answerFormats(a).join(" · ") }));
   return (
-    <section className={`bg-[#090909] text-[#eceae3] ${SECTION}`} aria-labelledby="pick-q">
-      <div className={WRAP}>
-        <Eyebrow>{`${answers.length} questions`}</Eyebrow>
-        <h2 id="pick-q" className={`mt-6 max-w-4xl ${H2}`}>Which one is yours?</h2>
-        <div className={AFTER_HEADLINE}>
-          <AnswerPicker items={answers} />
-        </div>
-      </div>
-    </section>
-  );
-}
-
-const PARTS = [
-  ["Question", "Worded the way people type it into a search box."],
-  ["Short answer", "One or two sentences. Enough to decide if you need more."],
-  ["Steps, code or a table", "Only when the question needs one."],
-  ["Points", "Short facts that back the answer up."],
-  ["Docs link", "The page that goes further."],
-] as const;
-
-/** What is on every answer page, drawn from the page that has the most. */
-export function AnswerAnatomy() {
-  const sample = answers.find((a) => a.slug === "trace-a-multi-agent-system") ?? answers[0];
-  return (
-    <section className={`bg-[#eceae3] text-[#090909] ${SECTION}`} aria-labelledby="anatomy">
-      <div className={WRAP}>
-        <Eyebrow ink>Inside an answer</Eyebrow>
-        <h2 id="anatomy" className={`mt-6 max-w-4xl ${H2}`}>Short first, detail after.</h2>
-        <div className={`grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-start ${AFTER_HEADLINE}`}>
-          <ol className="grid gap-3" aria-label="Parts of an answer page">
-            {PARTS.map(([name, line], i) => (
-              <li key={name} className={`flex gap-4 border-2 border-[#090909] p-4 ${i === 1 ? "bg-[#f4d44d] shadow-[6px_6px_0_0_#090909]" : ""}`}>
-                <span className={`mt-1 ${LABEL}`}>{String(i + 1).padStart(2, "0")}</span>
-                <div>
-                  <p className="font-mono text-xs font-medium uppercase tracking-[0.1em]">{name}</p>
-                  <p className="mt-1 text-[15px] leading-6 opacity-80">{line}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
-          <div className="border-2 border-[#090909] bg-[#090909] p-6 text-[#eceae3] shadow-[8px_8px_0_0_#f4d44d] md:p-8">
-            <p className={`${LABEL} opacity-60`}>Example page</p>
-            <p className={`mt-3 ${H3}`}>{sample.title}</p>
-            <p className={`mt-5 opacity-80 ${BODY}`}>{sample.question}</p>
-            <p className={`mt-6 text-[#f4d44d] ${LABEL}`}>{answerFormats(sample).join(" · ")}</p>
-            <Link href={`/answers/${sample.slug}`} className="mt-6 inline-block font-mono text-xs uppercase tracking-[0.14em] underline underline-offset-4 hover:text-[#f4d44d]">Read it</Link>
+    <PaperGround marks="askIndex" rich>
+      <section className="px-5 pb-16 pt-14 md:px-10 md:pb-20 md:pt-20" aria-labelledby="answers-title">
+        <div className={`${WRAP} grid gap-12 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-16`}>
+          <div className="lg:pt-2">
+            <h1 id="answers-title" className="max-w-[9ch] font-pixel text-[clamp(3rem,6.4vw,6.5rem)] normal-case leading-[0.88] tracking-[-0.07em]">
+              Questions, answered<Stop />
+            </h1>
+            <p className={`mt-6 max-w-[30rem] text-[#090909]/75 ${BODY}`}>
+              What teams ask when an AI agent breaks, costs too much or can&apos;t be explained. Each answer starts short and ends at the screen or doc that proves it.
+            </p>
+            <div className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
+              <Link href="/docs/quickstart" className={`w-full sm:w-auto ${primary("cream")}`}>
+                Send your first trace <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+              </Link>
+              <Link href="/blog/ai-agent-observability-complete-guide" className="inline-flex min-h-11 items-center px-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909]/75 underline decoration-[#090909]/30 underline-offset-4 hover:text-[#090909]">
+                Or read the long guide
+              </Link>
+            </div>
           </div>
+          <AnswerIndex items={items} />
         </div>
-      </div>
-    </section>
+      </section>
+    </PaperGround>
   );
 }
 
 const PATHS = [
-  ["/docs", "Docs", "Setup, SDKs and reference."],
-  ["/blog/ai-agent-observability-complete-guide", "The guide", "The whole topic in one long read."],
-  ["/product/trace-viewer", "Trace viewer", "See what a traced run looks like."],
+  { href: "/docs", name: "Docs", line: "Setup, SDKs and reference.", menu: "Developers", icon: 0 },
+  { href: "/blog/ai-agent-observability-complete-guide", name: "The guide", line: "The whole topic in one long read.", menu: "Company", icon: 0 },
+  { href: "/product/trace-viewer", name: "Trace viewer", line: "What a traced run looks like.", menu: "Product", icon: 0 },
+  { href: "/contact", name: "Ask us", line: "Send the question. We answer it, and add it here.", menu: "Company", icon: 5 },
 ] as const;
 
-/** Where to go when the question is not on the list. */
-export function GoDeeper() {
+/** Where to go when the question is not on the list: four labelled ways out, on the dark ground. */
+export function NotListed() {
   return (
-    <section className={`bg-[#090909] text-[#eceae3] ${SECTION}`} aria-labelledby="deeper">
-      <div className={WRAP}>
-        <Eyebrow>Not listed?</Eyebrow>
-        <h2 id="deeper" className={`mt-6 max-w-4xl ${H2}`}>Go deeper.</h2>
-        <ul className={`grid gap-5 md:grid-cols-3 ${AFTER_HEADLINE}`}>
-          {PATHS.map(([href, name, line]) => (
-            <li key={href}>
-              <Link href={href} className="block h-full border-2 border-[#eceae3] p-6 shadow-[6px_6px_0_0_#f4d44d] transition-colors hover:bg-[#eceae3] hover:text-[#090909] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f4d44d]">
-                <p className={H3}>{name}</p>
-                <p className="mt-4 text-[15px] leading-6 opacity-75">{line}</p>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
+    <>
+      <SeamBand from={GRID_RICH} to={{ backgroundColor: "#090909" }} kind="dissolve" seed={7} />
+      <section className="relative isolate bg-[#090909] px-5 pb-20 pt-10 text-[#eceae3] md:px-10 md:pb-28 md:pt-14" aria-labelledby="not-listed">
+        <DarkField edges="bottom" />
+        <div className={`${WRAP} relative grid gap-10 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:items-end lg:gap-16`}>
+          <div>
+            <h2 id="not-listed" className={H2}>Not on the list<Stop mark="?" /></h2>
+            <p className={`mt-6 max-w-[26rem] text-[#eceae3]/75 ${BODY}`}>Go one level deeper, or send us the question.</p>
+          </div>
+          <ul className="grid border-l-2 border-t-2 border-[#eceae3]/80 sm:grid-cols-2">
+            {PATHS.map((p) => (
+              <li key={p.href} className="border-b-2 border-r-2 border-[#eceae3]/80">
+                <Link href={p.href} className="group flex h-full min-h-36 flex-col justify-between gap-6 p-6 transition-colors duration-200 hover:bg-[#eceae3] hover:text-[#090909] focus-visible:bg-[#eceae3] focus-visible:text-[#090909] focus-visible:outline-none">
+                  <span className="flex items-center justify-between">
+                    <PageIcon menu={p.menu} index={p.icon} />
+                    <ArrowRight className="size-4 transition-transform duration-200 group-hover:translate-x-1" aria-hidden="true" />
+                  </span>
+                  <span>
+                    <span className="block font-mono text-xs font-medium uppercase tracking-[0.14em]">{p.name}</span>
+                    <span className="mt-2 block text-[15px] leading-6 opacity-75">{p.line}</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+    </>
   );
 }

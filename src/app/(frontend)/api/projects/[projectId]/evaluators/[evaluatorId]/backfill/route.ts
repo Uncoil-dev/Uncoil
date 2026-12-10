@@ -1,0 +1,70 @@
+import { NextRequest, NextResponse } from "next/server";
+import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
+import { getAuthedConvexClient } from "@/lib/convex-server";
+import { reportHandledError } from "@/lib/crash-report";
+import { aiChecksLeft, BACKFILL_MAX_DAYS, BACKFILL_SCAN_RUNS, backfillKey, planBackfill } from "@/lib/evaluator-backfill";
+import { getProjectLlm } from "@/lib/project-llm";
+import { backfillRuns } from "@/lib/tinybird";
+
+const CONCURRENCY = 4;
+type Body = { days?: number; confirm?: boolean };
+
+/**
+ * Run one evaluator on runs that already happened. Without `confirm` it only counts: how many runs match, how many
+ * the evaluator has not graded yet, and what the AI grades will use. With `confirm` it grades the newest ungraded runs
+ * through the same path as live grading, so the plan's AI check limits and a project's own key apply unchanged.
+ */
+export async function POST(request: NextRequest, { params }: { params: Promise<{ projectId: string; evaluatorId: string }> }) {
+  const { projectId, evaluatorId } = await params;
+  let body: Body = {};
+  try { body = await request.json() as Body; } catch { /* an empty body means the defaults */ }
+  const days = Math.min(BACKFILL_MAX_DAYS, Math.max(1, Math.floor(Number(body.days ?? 7)) || 7));
+  let convex;
+  try { convex = await getAuthedConvexClient(); } catch { return NextResponse.json({ error: "Sign in again to continue." }, { status: 401 }); }
+  try {
+    const evaluator = await convex.query(api.evaluators.get, { projectId: projectId as Id<"projects">, evaluatorId: evaluatorId as Id<"evaluators"> });
+    if (!evaluator) return NextResponse.json({ error: "Evaluator not found or switched off." }, { status: 404 });
+    const version = await convex.query(api.evaluators.latestVersion, { projectId: projectId as Id<"projects">, evaluatorId: evaluator._id });
+    const isJudge = evaluator.type === "llm_judge";
+    const now = Date.now();
+    const scan = await backfillRuns(projectId, now - days * 86_400_000, now, BACKFILL_SCAN_RUNS);
+    const graded = new Set(await convex.query(api.evaluators.gradedKeys, { projectId: projectId as Id<"projects">, evaluatorId: evaluator._id, version }));
+    const pending = scan.rows.filter((row) => !graded.has(backfillKey(row.runId, row.spanId, evaluator._id, version)));
+    // Runs past the scan are counted as ungraded; the batch only ever takes the newest ones anyway.
+    const alreadyGraded = scan.rows.length - pending.length;
+    const own = isJudge ? await getProjectLlm(convex, projectId) : null;
+    const summary = isJudge && !own ? await convex.query(api.aiChecks.summary, { projectId: projectId as Id<"projects"> }) : null;
+    const plan = planBackfill({ matching: scan.total, alreadyGraded, isJudge, ownKey: Boolean(own), checksLeft: summary ? aiChecksLeft(summary) : null });
+    if (body.confirm !== true) return NextResponse.json({ days, plan });
+
+    const secret = process.env.EVALUATION_INTERNAL_SECRET;
+    const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+    if (!secret || !convexUrl) return NextResponse.json({ error: "Grading is not set up on this server." }, { status: 503 });
+    const batch = pending.slice(0, plan.toGrade);
+    const withText = batch.length ? await backfillRuns(projectId, now - days * 86_400_000, now, batch.length, batch.map((row) => row.runId)) : { rows: [] };
+    let graded_ = 0;
+    let failed = 0;
+    let skipped = 0;
+    for (let i = 0; i < withText.rows.length; i += CONCURRENCY) {
+      await Promise.all(withText.rows.slice(i, i + CONCURRENCY).map(async (row) => {
+        try {
+          const response = await fetch(`${convexUrl.replace(/\/$/, "")}/evaluation/online`, {
+            method: "POST",
+            signal: AbortSignal.timeout(60_000),
+            headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": secret },
+            body: JSON.stringify({ backfillEvaluatorId: evaluator._id, projectId, traceId: row.runId, spanId: row.spanId, spanType: row.spanType, input: row.input, output: row.output, modelId: row.modelId, judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model, provider: own.provider } : undefined }),
+          });
+          const result = response.ok ? await response.json() as { evaluated?: number; results?: Array<{ status: string }> } : null;
+          if (!result || !result.evaluated) skipped += 1;
+          else if (result.results?.some((item) => item.status === "error")) failed += 1;
+          else graded_ += 1;
+        } catch { failed += 1; }
+      }));
+    }
+    return NextResponse.json({ days, plan, result: { graded: graded_, failed, skipped } });
+  } catch (error) {
+    await reportHandledError("POST /api/projects/[projectId]/evaluators/[evaluatorId]/backfill", error);
+    return NextResponse.json({ error: "Could not run the evaluator on past runs. Try again in a moment." }, { status: 503 });
+  }
+}

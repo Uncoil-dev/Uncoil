@@ -56,7 +56,9 @@ import {
   summarizeRunTrend,
 } from "./overview-metrics";
 import { FailOpenAlert } from "./fail-open-alert";
+import { AgentsTable } from "./agents-table";
 import { SetupBrokeNotice } from "./setup-broke-notice";
+import { YesterdayFailures } from "./yesterday-failures";
 import { useProjectStats } from "@/hooks/use-project-stats";
 import { AnalyticsRefreshControl } from "./analytics-refresh-control";
 import { DashboardMetric, SignalBadge } from "./dashboard-primitives";
@@ -320,6 +322,8 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
 
       {/* Investigation queue + Launch plan */}
       <div className="grid gap-6">
+        <YesterdayFailures projectId={projectId} />
+        <AgentsTable projectId={projectId} />
         <Card className="border-zinc-800 bg-[#111418] p-0 shadow-none">
           <div className="flex items-start justify-between gap-4 border-b border-black/15 p-5">
             <div>

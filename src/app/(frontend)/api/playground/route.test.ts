@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: vi.fn() }));
+vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: vi.fn(async () => ({ query: async () => ({ _id: "p1" }) })) }));
+const ownConnection = vi.hoisted(() => ({ value: null as null | { apiKey: string; baseUrl: string; model: string | null; provider: string } }));
+vi.mock("@/lib/project-llm", async (load) => ({ ...(await load<typeof import("@/lib/project-llm")>()), getProjectLlm: async () => ownConnection.value }));
 
-const { POST } = await import("./route");
+const { GET, POST } = await import("./route");
 
 function post(body: string) {
   return POST(new NextRequest("http://localhost/api/playground", { method: "POST", body, headers: { "content-type": "application/json" } }));
@@ -30,3 +32,32 @@ describe("POST /api/playground", () => {
     expect(await response.json()).toEqual({ error: "projectId and prompt are required" });
   });
 });
+
+describe("playground with a project model connection", () => {
+  it("runs on the project's own key when the server has none", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "");
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    ownConnection.value = { apiKey: "own-key", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini", provider: "openrouter" };
+    const calls: Array<{ url: string; auth: string | null }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, auth: new Headers(init.headers).get("authorization") });
+      return Response.json({ choices: [{ message: { content: "hello" } }], usage: { prompt_tokens: 3, completion_tokens: 1 } });
+    }));
+
+    const ready = await GET(new NextRequest("http://localhost/api/playground?projectId=p1"));
+    expect((await ready.json()).providers).toEqual({ openai: true, anthropic: true });
+
+    const response = await post(JSON.stringify({ projectId: "p1", prompt: "Say hi", models: ["gpt-4o-mini", "claude-sonnet-5-5"] }));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.results.map((result: { output: string }) => result.output)).toEqual(["hello", "hello"]);
+    expect(calls).toEqual([
+      { url: "https://openrouter.ai/api/v1/chat/completions", auth: "Bearer own-key" },
+      { url: "https://openrouter.ai/api/v1/chat/completions", auth: "Bearer own-key" },
+    ]);
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    ownConnection.value = null;
+  });
+});
+

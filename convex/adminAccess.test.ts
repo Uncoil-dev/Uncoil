@@ -25,7 +25,7 @@ test("admin data rejects signed-out and non-admin accounts", async () => {
   const t = convexTest(schema, modules);
   await expect(t.query(api.admin.overview, {})).rejects.toThrow("Admin access required");
   const stranger = t.withIdentity({ subject: "u1", email: "stranger@gmail.com" });
-  await expect(stranger.query(api.admin.access, {})).resolves.toEqual({ authenticated: true, allowed: false });
+  await expect(stranger.query(api.admin.access, {})).resolves.toEqual({ authenticated: true, allowed: false, passed: false });
   await expect(stranger.query(api.admin.overview, {})).rejects.toThrow("Admin access required");
   const lookalike = t.withIdentity({ subject: "u2", email: "me@uncoil.dev.evil.com" });
   await expect(lookalike.query(api.admin.overview, {})).rejects.toThrow("Admin access required");

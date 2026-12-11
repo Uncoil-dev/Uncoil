@@ -5,7 +5,8 @@ import authSchema from "./betterAuth/schema";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
-// A test backend with one signed-in account. Admin data needs the email on the admin list AND verified.
+// A test backend with one signed-in account that passed the admin code.
+// Admin data needs the email on the admin list, verified, and the code passed in this sign-in.
 async function withAccount(email: string, emailVerified = true) {
   process.env.UNCOIL_LIBRARY_ADMIN_EMAILS = "admin@example.com";
   const t = convexTest(schema, modules);
@@ -14,7 +15,8 @@ async function withAccount(email: string, emailVerified = true) {
   const user = (await t.mutation(components.betterAuth.adapter.create, {
     input: { model: "user", data: { name: email, email, emailVerified, createdAt: now, updatedAt: now } } as never,
   })) as { _id: string };
-  return { t, admin: t.withIdentity({ subject: user._id, email }) };
+  await t.run((ctx) => ctx.db.insert("adminStepUps", { email, sessionId: "session-1", expiresAt: now + 3600_000 }));
+  return { t, admin: t.withIdentity({ subject: user._id, email, sessionId: "session-1" }) };
 }
 
 const lead = { name: "Test User", email: "test@example.com", intent: "contact", message: "A useful request", marketingConsent: false, sourcePath: "/contact" };

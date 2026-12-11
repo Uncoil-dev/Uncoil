@@ -1,6 +1,6 @@
 import { query } from "./_generated/server";
 import { components } from "./_generated/api";
-import { adminEmail, requireAdmin, type AuthUser } from "./adminGuard";
+import { adminAccountEmail, passedAdminCode, requireAdmin, type AuthUser } from "./adminGuard";
 import { attentionItems } from "./adminAttention";
 import { isSetupCheckRun, minutesToFirstTrace } from "../src/lib/onboarding-runs";
 import { projectPlanTier } from "../src/lib/past-due-grace";
@@ -9,12 +9,13 @@ import { projectPlanTier } from "../src/lib/past-due-grace";
 // the lead inbox already uses (UNCOIL_LIBRARY_ADMIN_EMAILS, UNCOIL_ADMIN_USER_IDS).
 const CAP = 500;
 
-/** Lets the app decide whether to show the Admin link and page. Never throws. */
+/** Lets the app decide whether to show the Admin link, the page, and the code screen. Never throws. */
 export const access = query({
   args: {},
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
-    return { authenticated: !!identity, allowed: !!identity && !!(await adminEmail(ctx)) };
+    const email = identity ? await adminAccountEmail(ctx) : null;
+    return { authenticated: !!identity, allowed: !!email, passed: !!email && (await passedAdminCode(ctx, email)) };
   },
 });
 

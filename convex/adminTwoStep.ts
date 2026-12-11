@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { action, internalMutation, internalQuery, query } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { requireAdmin } from "./adminGuard";
+import { requireAdminAccount } from "./adminGuard";
 import { base32Decode, base32Encode, otpauthUrl, verifyTotp } from "./adminTotp";
 
 // Admin two-step check: an authenticator-app code on top of sign-in, whatever the sign-in method
@@ -14,7 +14,7 @@ const LOCK_MS = 15 * 60 * 1000;
 export const status = query({
   args: {},
   handler: async (ctx) => {
-    const { email } = await requireAdmin(ctx);
+    const { email } = await requireAdminAccount(ctx);
     const identity = await ctx.auth.getUserIdentity();
     const row = await ctx.db.query("adminTwoStep").withIndex("by_email", (q) => q.eq("email", email)).unique();
     const sessionId = typeof identity?.sessionId === "string" ? identity.sessionId : null;
@@ -26,7 +26,7 @@ export const status = query({
 export const caller = internalQuery({
   args: {},
   handler: async (ctx) => {
-    const { email } = await requireAdmin(ctx);
+    const { email } = await requireAdminAccount(ctx);
     const identity = await ctx.auth.getUserIdentity();
     const row = await ctx.db.query("adminTwoStep").withIndex("by_email", (q) => q.eq("email", email)).unique();
     return { email, sessionId: typeof identity?.sessionId === "string" ? identity.sessionId : null, row };

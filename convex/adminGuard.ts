@@ -12,7 +12,7 @@ function list(name: string) {
 }
 
 /** The caller's email when they are on the allowlist AND their account email is verified, else null. */
-export async function adminEmail(ctx: QueryCtx | MutationCtx) {
+export async function adminAccountEmail(ctx: QueryCtx | MutationCtx) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) return null;
   const email = identity.email?.toLowerCase();
@@ -26,9 +26,31 @@ export async function adminEmail(ctx: QueryCtx | MutationCtx) {
   return email;
 }
 
-export async function requireAdmin(ctx: QueryCtx | MutationCtx) {
-  const email = await adminEmail(ctx);
+/** True when this sign-in passed the admin authenticator code in the last 12 hours. */
+export async function passedAdminCode(ctx: QueryCtx | MutationCtx, email: string) {
+  const identity = await ctx.auth.getUserIdentity();
+  const sessionId = typeof identity?.sessionId === "string" ? identity.sessionId : null;
+  if (!sessionId) return false;
+  const stepUp = await ctx.db.query("adminStepUps").withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId)).unique();
+  return !!stepUp && stepUp.email === email && stepUp.expiresAt > Date.now();
+}
+
+/** Allowlisted, verified email and the admin code passed in this sign-in. Admin data needs all three. */
+export async function adminEmail(ctx: QueryCtx | MutationCtx) {
+  const email = await adminAccountEmail(ctx);
+  return email && (await passedAdminCode(ctx, email)) ? email : null;
+}
+
+/** For the code screen itself: an admin account that may not have passed the code yet. */
+export async function requireAdminAccount(ctx: QueryCtx | MutationCtx) {
+  const email = await adminAccountEmail(ctx);
   if (!email) throw new Error("Admin access required");
+  return { email };
+}
+
+export async function requireAdmin(ctx: QueryCtx | MutationCtx) {
+  const { email } = await requireAdminAccount(ctx);
+  if (!(await passedAdminCode(ctx, email))) throw new Error("Admin code required");
   return { email };
 }
 

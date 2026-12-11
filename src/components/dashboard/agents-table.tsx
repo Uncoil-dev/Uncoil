@@ -10,12 +10,12 @@ const percent = (value: number) => `${(value * 100).toFixed(value > 0 && value <
 
 /** Per-agent summary for the last 7 days; each name opens that agent's runs in Tracing. */
 export function AgentsTableView({ agents, tracingPath }: { agents: AgentRow[] | null | undefined; tracingPath: string }) {
-  const head = "px-3 py-2 text-right font-mono text-[10px] font-normal uppercase tracking-widest text-zinc-500";
+  const head = "px-3 py-2 font-mono text-[10px] font-normal uppercase tracking-widest text-zinc-500";
   return (
-    <section aria-label="Agents" className="border border-zinc-800 bg-[#111418]">
-      <div className="border-b border-zinc-800 p-5">
-        <h3 className="font-mono text-sm uppercase tracking-widest text-zinc-100">Agents</h3>
-        <p className="mt-1 font-mono text-[10px] text-zinc-400">Last 7 days · busiest first</p>
+    <section aria-label="Agents" className="border border-[#262C35] bg-[#0E1115]">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-[#1F242C] px-4 py-3">
+        <h3 className="font-pixel text-xl tracking-[-0.04em] text-zinc-100">Agents</h3>
+        <p className="font-mono text-[11px] text-[#8B93A1]">Last 7 days · busiest first</p>
       </div>
       {agents === undefined ? (
         <p className="px-5 py-4 font-mono text-xs text-zinc-400">Loading agents…</p>
@@ -29,7 +29,7 @@ export function AgentsTableView({ agents, tracingPath }: { agents: AgentRow[] | 
             <thead>
               <tr className="border-b border-zinc-800">
                 <th className={`${head} text-left`}>Agent</th>
-                <th className={head}>Runs</th><th className={head}>Cost</th><th className={head}>Error rate</th><th className={head}>p50</th><th className={head}>p99</th>
+                {["Runs", "Cost", "Error rate", "p50", "p99"].map((name) => <th key={name} className={`${head} text-right`}>{name}</th>)}
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800">

@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-/** A 90 second captioned walk through one failed run in the sample project: the broken step, what it cost, and the fix check. */
+/** A 20 second captioned walk through one failed run in the sample project: the broken step, what it cost, and the fix check. */
 export function WatchDemo() {
   return (
     <section className="relative bg-[#090909] px-5 pb-20 pt-16 text-[#eceae3] md:px-10 md:pb-24 md:pt-20" aria-labelledby="watch-demo-title">
@@ -9,7 +9,7 @@ export function WatchDemo() {
           One broken run, start to fix.
         </h2>
         <p className="mt-5 max-w-[56ch] text-lg leading-7 text-[#eceae3]/75">
-          90 seconds in the sample project: the step that failed, what it cost, and the check that the fix worked.
+          20 seconds in the sample project: the step that failed, what it cost, and the fix.
         </p>
         <div className="mt-8 border-2 border-[#eceae3] bg-[#090909] shadow-[10px_10px_0_#f4d44d]">
           <video

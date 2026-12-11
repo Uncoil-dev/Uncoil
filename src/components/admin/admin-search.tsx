@@ -40,7 +40,7 @@ function Source({ name, report }: { name: "Google" | "Bing"; report: SearchRepor
     return (
       <Panel title={`${name} · not connected`} hint="Add the keys once and the numbers appear here." dark={false}>
         <ol className="list-decimal space-y-1.5 pl-5 text-[13px]">{SETUP[name].map((s) => <li key={s}>{s}</li>)}</ol>
-        <p className="mt-3 font-mono text-[11px] text-[#090909]/55">Missing: {report.missing.join(", ")}</p>
+        <p className="mt-3 font-mono text-[11px] text-[#eceae3]/55">Missing: {report.missing.join(", ")}</p>
       </Panel>
     );
   }
@@ -62,7 +62,7 @@ function Source({ name, report }: { name: "Google" | "Bing"; report: SearchRepor
         </Panel>
         <Panel title="Indexing and crawl health" dark={false}>
           <ul className="space-y-2">
-            {report.health.length === 0 ? <li className="text-[13px] text-[#090909]/55">Nothing reported.</li> : null}
+            {report.health.length === 0 ? <li className="text-[13px] text-[#eceae3]/55">Nothing reported.</li> : null}
             {report.health.map((h) => (
               <li key={h.label} className="flex items-center justify-between gap-3 text-[13px]">
                 <span>{h.label}</span>{pill(String(h.value), h.tone === "ok" ? "ok" : h.tone)}
@@ -73,12 +73,12 @@ function Source({ name, report }: { name: "Google" | "Bing"; report: SearchRepor
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <div>
-          <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.18em] text-[#090909]/60">Top searches</h3>
+          <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/60">Top searches</h3>
           <Table head={["Search", "Clicks", "Shown", "Pos."]} empty="No searches yet."
             rows={report.queries.map((r) => [r.key, mono(r.clicks), mono(compactNumber(r.impressions)), mono(r.position?.toFixed(1) ?? "—")])} />
         </div>
         <div>
-          <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.18em] text-[#090909]/60">Top pages</h3>
+          <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/60">Top pages</h3>
           <Table head={["Page", "Clicks", "Shown", "Pos."]} empty="No pages yet."
             rows={report.pages.map((r) => [<span key="p" className="line-clamp-1 max-w-[260px]">{r.key.replace(/^https?:\/\/[^/]+/, "") || "/"}</span>, mono(r.clicks), mono(compactNumber(r.impressions)), mono(r.position?.toFixed(1) ?? "—")])} />
         </div>

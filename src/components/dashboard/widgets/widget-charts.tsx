@@ -80,7 +80,7 @@ export function Columns({ points, format, extraLabel, label }: { points: Array<{
 }
 
 /** Two thin lines on one axis with a legend and a crosshair tooltip. */
-export function Lines({ points, format, aLabel, bLabel, label }: { points: Array<{ label: string; a: number | null; b: number | null }>; format: Format; aLabel: string; bLabel: string; label: string }) {
+export function Lines({ points, format, aLabel, bLabel, label }: { points: Array<{ label: string; a: number | null; b: number | null }>; format: Format; aLabel: string; bLabel?: string; label: string }) {
   const H = useContext(ChartHeight);
   const [wrap, W] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
@@ -98,7 +98,7 @@ export function Lines({ points, format, aLabel, bLabel, label }: { points: Array
   const active = hover === null ? null : points[hover];
   return (
     <div ref={wrap} className="relative">
-      <div className="mb-1 flex gap-4 font-mono text-[10px] text-[#8B93A1]"><span className="flex items-center gap-1.5"><span className="h-0.5 w-3" style={{ background: YELLOW }} />{aLabel}</span><span className="flex items-center gap-1.5"><span className="h-0.5 w-3" style={{ background: BLUE }} />{bLabel}</span></div>
+      <div className="mb-1 flex gap-4 font-mono text-[10px] text-[#8B93A1]"><span className="flex items-center gap-1.5"><span className="h-0.5 w-3" style={{ background: YELLOW }} />{aLabel}</span>{bLabel ? <span className="flex items-center gap-1.5"><span className="h-0.5 w-3" style={{ background: BLUE }} />{bLabel}</span> : null}</div>
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="block" role="img" aria-label={label} onMouseMove={move} onMouseLeave={() => setHover(null)}>
         {[0, 0.5, 1].map((fraction) => <g key={fraction}><line x1={PAD.left} x2={W - PAD.right} y1={y(max * fraction)} y2={y(max * fraction)} stroke={GRID} /><text x={PAD.left - 5} y={y(max * fraction) + 3} textAnchor="end" fontSize="9" fill={MUTED} fontFamily={MONO}>{format(max * fraction)}</text></g>)}
         {points.map((point, index) => index % every === 0 ? <text key={index} x={x(index)} y={H - 6} textAnchor="middle" fontSize="9" fill={MUTED} fontFamily={MONO}>{point.label}</text> : null)}
@@ -107,7 +107,7 @@ export function Lines({ points, format, aLabel, bLabel, label }: { points: Array
         {hover !== null ? <line x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={H - PAD.bottom} stroke={MUTED} strokeDasharray="3 3" /> : null}
         {active && hover !== null ? <>{active.a !== null ? <circle cx={x(hover)} cy={y(active.a)} r="4" fill={YELLOW} stroke="#0B0D10" strokeWidth="2" /> : null}{active.b !== null ? <circle cx={x(hover)} cy={y(active.b)} r="4" fill={BLUE} stroke="#0B0D10" strokeWidth="2" /> : null}</> : null}
       </svg>
-      {active && hover !== null ? <Tooltip left={(x(hover) / W) * 100}><div className="text-[#8B93A1]">{active.label}</div><div>{aLabel} {active.a === null ? "–" : format(active.a)}</div><div>{bLabel} {active.b === null ? "–" : format(active.b)}</div></Tooltip> : null}
+      {active && hover !== null ? <Tooltip left={(x(hover) / W) * 100}><div className="text-[#8B93A1]">{active.label}</div><div>{aLabel} {active.a === null ? "–" : format(active.a)}</div>{bLabel ? <div>{bLabel} {active.b === null ? "–" : format(active.b)}</div> : null}</Tooltip> : null}
     </div>
   );
 }

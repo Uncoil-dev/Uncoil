@@ -14,7 +14,7 @@ export type StatsData = {
 };
 export type Remote<T> = { state: "loading" } | { state: "ready"; data: T } | { state: "error"; message: string };
 
-function useRemote<T extends object>(url: string | null, extract: (body: Record<string, unknown>) => T): Remote<T> {
+export function useRemote<T extends object>(url: string | null, extract: (body: Record<string, unknown>) => T): Remote<T> {
   const [result, setResult] = useState<{ url: string; value: Remote<T> } | null>(null);
   useEffect(() => {
     if (!url) return;
@@ -34,7 +34,7 @@ function useRemote<T extends object>(url: string | null, extract: (body: Record<
   return url && result?.url === url ? result.value : { state: "loading" };
 }
 
-const pickTraces = (body: Record<string, unknown>) => ({ histogram: body.histogram, stats: body.stats }) as TracesData;
+export const pickTraces = (body: Record<string, unknown>) => ({ histogram: body.histogram, stats: body.stats }) as TracesData;
 const pickStats = (body: Record<string, unknown>) => body as unknown as StatsData;
 
 /** One request per source, shared by every widget on a dashboard. `needs` skips sources no widget uses. */

@@ -12,6 +12,7 @@ import { NeedsAttention } from "./needs-attention";
 import { YourProjects } from "./your-projects";
 import { WhatsNew } from "./whats-new";
 import { JumpTo } from "./jump-to";
+import { QuickStart } from "./quick-start";
 
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
 
@@ -48,7 +49,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
         <YourProjects projects={projects} summaries={summaries} />
         <NeedsAttention projects={projects} />
         <WhatsNew />
-        {/* slot: quick-start */}
+        <QuickStart projects={projects} />
         <JumpTo projects={projects} />
       </div>
     </main>

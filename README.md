@@ -1,12 +1,39 @@
-# Uncoil
+<p align="center">
+  <a href="https://www.uncoil.dev"><img src="docs/images/readme-banner.png" alt="Uncoil: see where your AI agent went wrong" width="100%"></a>
+</p>
 
-[![npm](https://img.shields.io/npm/v/@uncoil.dev/sdk?label=%40uncoil.dev%2Fsdk)](https://www.npmjs.com/package/@uncoil.dev/sdk) [![PyPI](https://img.shields.io/pypi/v/uncoil-sdk?label=uncoil-sdk)](https://pypi.org/project/uncoil-sdk/) [![License: MIT](https://img.shields.io/badge/license-MIT-black)](LICENSE)
+<p align="center">
+  <a href="https://www.npmjs.com/package/@uncoil.dev/sdk"><img alt="npm" src="https://img.shields.io/npm/v/@uncoil.dev/sdk?label=%40uncoil.dev%2Fsdk"></a>
+  <a href="https://pypi.org/project/uncoil-sdk/"><img alt="PyPI" src="https://img.shields.io/pypi/v/uncoil-sdk?label=uncoil-sdk"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-black"></a>
+  <a href="https://github.com/Uncoil-dev/Uncoil/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/Uncoil-dev/Uncoil?style=flat&color=f4d44d&labelColor=090909"></a>
+</p>
 
-**See what your AI agents did, why they failed, and stop it happening again.**
+**Uncoil shows the exact step where your AI agent went wrong, what it cost, and how to fix it.**
 
-Uncoil records every agent run: each model call, tool call, cost, and error. You can open any run, find the step that broke, and add a check so it does not break again.
+[Open the live demo](https://www.uncoil.dev/demo/project) · [Start free](https://eu.cloud.uncoil.dev/sign-up) · [Docs](https://www.uncoil.dev/docs) · [Blog](https://www.uncoil.dev/blog) · [Status](https://www.uncoil.dev/status)
 
-[Live demo](https://www.uncoil.dev/demo/project) · [Website](https://www.uncoil.dev) · [Docs](https://www.uncoil.dev/docs) · [Blog](https://www.uncoil.dev/blog) · [Status](https://www.uncoil.dev/status)
+![A failed support-agent run in Uncoil: the search_kb step is marked ConnectionError, with its input, cost and a Fix with Claude Code button](docs/images/readme-failed-trace.png)
+
+_A real failed run from the [live demo](https://www.uncoil.dev/demo/project): every step, its cost, and the one that broke._
+
+## Your first trace in three lines
+
+```bash
+npm install @uncoil.dev/sdk            # or: pip install uncoil-sdk
+export UNCOIL_API_KEY=uncoil_sk_live_...   # free key, no card
+```
+
+```typescript
+import { init } from "@uncoil.dev/sdk";
+init(); // every OpenAI and Anthropic call is now a trace
+```
+
+Python is `import uncoil; uncoil.init()`. Run your agent once and the trace shows up in seconds. Other setups (OpenTelemetry, the AI gateway, a Claude Code plugin) are in the [Quickstart](#quickstart) below.
+
+## If it helps, star it
+
+Uncoil is MIT licensed and built in the open. A [star on GitHub](https://github.com/Uncoil-dev/Uncoil) helps other agent builders find it. Ideas and bugs go in [Discussions](https://github.com/Uncoil-dev/Uncoil/discussions).
 
 ```text
 capture → diagnose → assign → fix → verify → prevent

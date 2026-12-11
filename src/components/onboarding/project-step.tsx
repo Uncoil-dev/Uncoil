@@ -173,34 +173,22 @@ export function ProjectStep() {
         placeholder="research-agent-prod"
         className={`h-12 text-base ${field}`}
       />
-      <div className="mt-3 flex flex-wrap gap-2" aria-label="Name ideas">
-        {["support-agent", "research-agent", "my-first-agent"].map((idea) => (
-          <button
-            key={idea}
-            type="button"
-            onClick={() => { setName(idea); publishOnboardingDraft({ name: idea }); }}
-            className="border border-[#262C35] px-2.5 py-1.5 font-mono text-[11px] text-[#B8BEC9] transition-colors hover:border-[#f4d44d] hover:text-[#E6E9EE]"
-          >
-            {idea}
-          </button>
-        ))}
-      </div>
-      <label
-        htmlFor="project-goal"
-        className="mb-2 mt-8 flex items-baseline justify-between text-[11px] uppercase tracking-wide text-[#8B93A1]"
-      >
-        <span>What do you want to fix with Uncoil?</span>
-        <span className="normal-case tracking-normal text-[#6B7380]">Optional</span>
-      </label>
-      <textarea
-        id="project-goal"
-        value={goal}
-        onChange={(event) => setGoal(event.target.value.slice(0, 500))}
-        rows={3}
-        maxLength={500}
-        placeholder="e.g. my agent loops and burns money, and I can't see why"
-        className={`resize-none py-3 text-sm ${field}`}
-      />
+      <details className="mt-6 group">
+        <summary className="cursor-pointer list-none font-mono text-[11px] uppercase tracking-wide text-[#8B93A1] transition-colors hover:text-[#E6E9EE] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f4d44d]">
+          <span className="group-open:hidden">+ Tell us what you want to fix (optional)</span>
+          <span className="hidden group-open:inline">What do you want to fix with Uncoil? (optional)</span>
+        </summary>
+        <textarea
+          id="project-goal"
+          aria-label="What do you want to fix with Uncoil?"
+          value={goal}
+          onChange={(event) => setGoal(event.target.value.slice(0, 500))}
+          rows={3}
+          maxLength={500}
+          placeholder="e.g. my agent loops and burns money, and I can't see why"
+          className={`mt-2 resize-none py-3 text-sm ${field}`}
+        />
+      </details>
       <div role="alert">{error ? <p className="mt-3 text-sm text-[#FF8A8A]">{error}</p> : null}</div>
       {needsVerification ? (
         <button

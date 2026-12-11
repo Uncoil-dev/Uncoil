@@ -7,7 +7,7 @@ import { api } from "convex/_generated/api";
 import { BrandLogo } from "@/components/brand-logo";
 import { compactNumber, formatCost } from "@/components/dashboard/tracing/format";
 import { AdminStyles, Panel, PixelBars, Table, Tile, abs, ago, dim, mono, pill } from "./admin-ui";
-import { LeadsTable } from "./admin-leads";
+import { LeadInbox } from "./lead-inbox";
 import { SearchTab, useSearchReports, type SearchReports } from "./admin-search";
 import type { AdminTab } from "convex/adminAttention";
 
@@ -114,7 +114,7 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
             <h1 className="font-pixel text-5xl leading-none tracking-[-0.04em] lg:text-6xl">{current.label}</h1>
             <p className="mt-3 text-sm text-[#090909]/60">{current.note}</p>
           </div>
-          {canExport ? (
+          {canExport && tab !== "Leads" ? (
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Type to filter" aria-label="Filter this page"
               className="h-10 w-full border border-[#090909]/30 bg-[#f6f4ee] px-3 text-[13px] placeholder:text-[#090909]/45 focus:border-[#090909] focus:outline-none sm:w-56" />
           ) : null}
@@ -146,7 +146,7 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
 
               {tab === "Money" && <Money data={data} q={q} openUser={openUser} />}
 
-              {tab === "Leads" && <LeadsTable leads={data.leads} q={q} />}
+              {tab === "Leads" && <LeadInbox />}
 
               {tab === "Goals" && (
                 <Table head={["Person", "What they want to fix", "Answered"]} empty="No answers yet. New people see the question when they create their first project."

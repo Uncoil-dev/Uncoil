@@ -64,3 +64,11 @@ test("admin data stays shut until the code is passed in this sign-in", async () 
   expect((await admin.query(api.admin.access, {})).passed).toBe(true);
   await expect(otherSession.query(api.leads.list, {})).rejects.toThrow("Admin code required");
 });
+
+test("passing the code again in the same sign-in keeps admin open", async () => {
+  const { admin } = await setup();
+  const { secret } = await admin.action(api.adminTwoStep.startSetup, {});
+  await admin.action(api.adminTwoStep.verify, { code: await codeFor(secret) });
+  await admin.action(api.adminTwoStep.verify, { code: await codeFor(secret) });
+  await expect(admin.query(api.leads.list, {})).resolves.toEqual([]);
+});

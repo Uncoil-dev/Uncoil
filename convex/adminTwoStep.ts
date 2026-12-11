@@ -55,7 +55,9 @@ export const recordAttempt = internalMutation({
       return;
     }
     await ctx.db.patch(row._id, { failures: 0, lockedUntil: undefined, confirmedAt: row.confirmedAt ?? now });
-    await ctx.db.insert("adminStepUps", { email: args.email, sessionId: args.sessionId, expiresAt: now + STEP_UP_MS });
+    const stepUp = await ctx.db.query("adminStepUps").withIndex("by_sessionId", (q) => q.eq("sessionId", args.sessionId)).unique();
+    if (stepUp) await ctx.db.patch(stepUp._id, { email: args.email, expiresAt: now + STEP_UP_MS });
+    else await ctx.db.insert("adminStepUps", { email: args.email, sessionId: args.sessionId, expiresAt: now + STEP_UP_MS });
     await ctx.db.insert("adminAuditLog", {
       actorEmail: args.email, action: row.confirmedAt ? "admin.twoStep.pass" : "admin.twoStep.setup",
       targetType: "admin", targetId: args.email, summary: row.confirmedAt ? "Passed the admin code" : "Set up the admin code", createdAt: now,

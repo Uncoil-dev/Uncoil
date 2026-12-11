@@ -219,6 +219,11 @@ export async function getSpansForRun(runId: string, projectId: string) {
   return data.data as SpanRow[];
 }
 
+/** ClickHouse sends 64-bit counts as strings; the stats cache stores numbers, so every column except the label becomes a number. */
+function numericRows<T>(rows: Array<Record<string, unknown>>, label: string): T[] {
+  return rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, key === label ? value : Number(value)]))) as T[];
+}
+
 /**
  * Aggregate cost per day for a project.
  */
@@ -241,7 +246,7 @@ export async function getDailyCosts(projectId: string, days = 30) {
     throw new Error(`Analytics query failed: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return data.data as { day: string; totalCostUsd: number; spanCount: number }[];
+  return numericRows<{ day: string; totalCostUsd: number; spanCount: number }>(data.data, "day");
 }
 
 /**
@@ -273,7 +278,7 @@ export async function getCostByModel(projectId: string, days = 30) {
     throw new Error(`Analytics query failed: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return data.data as { modelId: string; totalCostUsd: number; spanCount: number; avgLatencyMs: number; p50LatencyMs: number; p75LatencyMs: number; p90LatencyMs: number; p95LatencyMs: number; p99LatencyMs: number }[];
+  return numericRows<{ modelId: string; totalCostUsd: number; spanCount: number; avgLatencyMs: number; p50LatencyMs: number; p75LatencyMs: number; p90LatencyMs: number; p95LatencyMs: number; p99LatencyMs: number }>(data.data, "modelId");
 }
 
 /**
@@ -301,7 +306,7 @@ export async function getCostByTool(projectId: string, days = 30) {
     throw new Error(`Analytics query failed: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return data.data as { toolName: string; totalCostUsd: number; spanCount: number; avgLatencyMs: number }[];
+  return numericRows<{ toolName: string; totalCostUsd: number; spanCount: number; avgLatencyMs: number }>(data.data, "toolName");
 }
 
 /** Get cost, token, and latency breakdown per end-user identifier. */
@@ -328,7 +333,7 @@ export async function getCostByUser(projectId: string, days = 30) {
     throw new Error(`Analytics query failed: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return data.data as { endUserId: string; totalCostUsd: number; totalTokens: number; spanCount: number; avgLatencyMs: number }[];
+  return numericRows<{ endUserId: string; totalCostUsd: number; totalTokens: number; spanCount: number; avgLatencyMs: number }>(data.data, "endUserId");
 }
 
 export type TraceSearchFilters = {

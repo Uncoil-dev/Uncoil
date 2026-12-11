@@ -7,11 +7,12 @@ import { ADMIN_TABS, attentionItems } from "./adminAttention";
 
 const modules = import.meta.glob("./**/*.ts");
 
-test("only @uncoil.dev and the owner's Gmail pass the admin rule", () => {
-  for (const ok of ["a@uncoil.dev", "Admin@Uncoil.dev", "kristoffer.bon@gmail.com", "kristofferbon@gmail.com"]) {
+test("only the exact admin list passes the admin rule", () => {
+  for (const ok of ["admin@uncoil.dev", "Admin@Uncoil.dev", " admin@uncoil.dev ", "kristoffer.bon@gmail.com", "kristofferbon@gmail.com"]) {
     expect(isAllowedAdminEmail(ok), ok).toBe(true);
   }
   for (const no of [
+    "a@uncoil.dev", "kb@uncoil.dev", "support@uncoil.dev", "admin@uncoil.dev.evil.com",
     "someone@gmail.com", "x@uncoil.dev.evil.com", "x@evil-uncoil.dev", "x@sub.uncoil.dev",
     "uncoil.dev@gmail.com", "a@b@uncoil.dev", "kristoffer.bon@gmail.com.evil.com", "kristofferbon@gmail.co",
     "", null, undefined,

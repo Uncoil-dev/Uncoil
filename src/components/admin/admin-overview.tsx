@@ -44,7 +44,7 @@ type AdminProject = AdminData["projects"][number];
 const ownerCell = (p: AdminProject, openUser: (email: string) => void) =>
   p.ownerEmail ? (
     <button type="button" onClick={() => openUser(p.ownerEmail!)} className="text-left hover:underline" title="Show this person">
-      {p.ownerEmail}{p.ownerName ? <span className="ml-2 text-[#090909]/55">{p.ownerName}</span> : null}
+      {p.ownerEmail}{p.ownerName ? <span className="ml-2 text-[#eceae3]/55">{p.ownerName}</span> : null}
     </button>
   ) : p.owner ? pill("unknown owner", "warn") : dim("—");
 
@@ -83,9 +83,9 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
   const canExport = !!data && tab !== "Today" && tab !== "Search";
 
   return (
-    <div className="min-h-screen bg-[#eceae3] font-sans text-[#090909] lg:flex">
+    <div className="min-h-screen bg-[#090909] font-sans text-[#eceae3] lg:flex">
       <AdminStyles />
-      <aside className="flex shrink-0 flex-col bg-[#090909] text-[#eceae3] lg:sticky lg:top-0 lg:h-screen lg:w-60">
+      <aside className="flex shrink-0 flex-col border-b border-[#eceae3]/10 bg-[#111111] text-[#eceae3] lg:sticky lg:border-b-0 lg:border-r lg:top-0 lg:h-screen lg:w-60">
         <div className="flex items-center justify-between gap-3 px-5 pb-3 pt-5 lg:block">
           <BrandLogo className="text-2xl" />
           <p className="mt-0 font-mono text-[10px] uppercase tracking-[0.2em] text-[#f4d44d] lg:mt-3">Admin · team only</p>
@@ -109,24 +109,24 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
       </aside>
 
       <div className="min-w-0 flex-1">
-        <header className="flex flex-wrap items-end gap-4 border-b border-[#090909]/15 px-5 pb-5 pt-8 lg:px-10">
+        <header className="flex flex-wrap items-end gap-4 border-b border-[#eceae3]/15 px-5 pb-5 pt-8 lg:px-10">
           <div className="min-w-0 flex-1">
             <h1 className="font-pixel text-5xl leading-none tracking-[-0.04em] lg:text-6xl">{current.label}</h1>
-            <p className="mt-3 text-sm text-[#090909]/60">{current.note}</p>
+            <p className="mt-3 text-sm text-[#eceae3]/60">{current.note}</p>
           </div>
           {canExport && tab !== "Leads" ? (
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Type to filter" aria-label="Filter this page"
-              className="h-10 w-full border border-[#090909]/30 bg-[#f6f4ee] px-3 text-[13px] placeholder:text-[#090909]/45 focus:border-[#090909] focus:outline-none sm:w-56" />
+              className="h-10 w-full border border-[#eceae3]/25 bg-[#111111] px-3 text-[13px] placeholder:text-[#eceae3]/45 focus:border-[#f4d44d] focus:outline-none sm:w-56" />
           ) : null}
           {canExport ? (
-            <button type="button" onClick={() => exportTab()} className="h-10 border border-[#090909] bg-[#090909] px-4 font-mono text-[11px] uppercase tracking-wider text-[#eceae3] hover:bg-[#f4d44d] hover:text-[#090909]">
+            <button type="button" onClick={() => exportTab()} className="h-10 border border-[#eceae3]/30 px-4 font-mono text-[11px] uppercase tracking-wider text-[#eceae3] hover:bg-[#f4d44d] hover:text-[#090909]">
               Download CSV
             </button>
           ) : null}
         </header>
 
         <main className="space-y-6 px-5 py-8 lg:px-10">
-          {tab === "Search" ? <SearchTab reports={reports} failed={failed} /> : data === undefined ? <p className="text-[13px] text-[#090909]/60">Loading…</p> : (
+          {tab === "Search" ? <SearchTab reports={reports} failed={failed} /> : data === undefined ? <p className="text-[13px] text-[#eceae3]/60">Loading…</p> : (
             <>
               {data.capped.users || data.capped.projects || data.capped.runs ? (
                 <p className="bg-[#f4d44d] px-3 py-2 font-mono text-[11px]">Some totals stop at 500 rows, so the real number may be higher.</p>
@@ -150,7 +150,7 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
 
               {tab === "Goals" && (
                 <Table head={["Person", "What they want to fix", "Answered"]} empty="No answers yet. New people see the question when they create their first project."
-                  rows={data.answers.filter((a) => !q || `${a.name ?? ""} ${a.email ?? ""} ${a.answer}`.toLowerCase().includes(q)).map((a) => [<span key="p">{a.email ?? "—"}{a.name ? <span className="ml-2 text-[#090909]/55">{a.name}</span> : null}</span>, <span key="a" className="block max-w-xl whitespace-pre-wrap">{a.answer}</span>, <span key="t" title={abs(a.createdAt)}>{dim(ago(a.createdAt))}</span>])} />
+                  rows={data.answers.filter((a) => !q || `${a.name ?? ""} ${a.email ?? ""} ${a.answer}`.toLowerCase().includes(q)).map((a) => [<span key="p">{a.email ?? "—"}{a.name ? <span className="ml-2 text-[#eceae3]/55">{a.name}</span> : null}</span>, <span key="a" className="block max-w-xl whitespace-pre-wrap">{a.answer}</span>, <span key="t" title={abs(a.createdAt)}>{dim(ago(a.createdAt))}</span>])} />
               )}
 
               {tab === "Audit" && (
@@ -190,7 +190,7 @@ function Today({ data, go }: { data: AdminData; go: (t: Tab) => void }) {
         {data.attention.length === 0 ? (
           <p className="mt-3 font-pixel text-3xl">Nothing. All quiet.</p>
         ) : (
-          <ul className="mt-3 divide-y divide-[#090909]/20">
+          <ul className="mt-3 divide-y divide-[#eceae3]/20">
             {data.attention.map((a) => (
               <li key={a.kind}>
                 <button type="button" onClick={() => go(a.tab)} className="flex w-full items-center justify-between gap-4 py-2.5 text-left text-[15px] hover:underline">
@@ -226,7 +226,7 @@ function Today({ data, go }: { data: AdminData; go: (t: Tab) => void }) {
                 <span className="truncate">{u.email}</span><span className="shrink-0">{dim(ago(u.signedUpAt))}</span>
               </li>
             ))}
-            {data.users.length === 0 ? <li className="text-[13px] text-[#090909]/55">No one yet.</li> : null}
+            {data.users.length === 0 ? <li className="text-[13px] text-[#eceae3]/55">No one yet.</li> : null}
           </ul>
         </Panel>
         <Panel title="Plans" dark={false}>
@@ -234,7 +234,7 @@ function Today({ data, go }: { data: AdminData; go: (t: Tab) => void }) {
             {Object.entries(data.planCounts).map(([plan, n]) => (
               <li key={plan} className="text-[13px]">
                 <div className="mb-1 flex justify-between"><span className="capitalize">{plan}</span>{mono(n)}</div>
-                <div className="h-2 bg-[#090909]/10"><div className="h-2 bg-[#090909]" style={{ width: `${t.projects ? (n / t.projects) * 100 : 0}%` }} /></div>
+                <div className="h-2 bg-[#eceae3]/10"><div className="h-2 bg-[#eceae3]" style={{ width: `${t.projects ? (n / t.projects) * 100 : 0}%` }} /></div>
               </li>
             ))}
           </ul>
@@ -247,11 +247,11 @@ function Today({ data, go }: { data: AdminData; go: (t: Tab) => void }) {
                 <span className="flex shrink-0 items-center gap-2">{pill(r.status, r.status === "failed" ? "bad" : r.status === "completed" ? "ok" : "mute")}{dim(ago(r.startedAt))}</span>
               </li>
             ))}
-            {data.recentRuns.length === 0 ? <li className="text-[13px] text-[#090909]/55">No runs yet.</li> : null}
+            {data.recentRuns.length === 0 ? <li className="text-[13px] text-[#eceae3]/55">No runs yet.</li> : null}
           </ul>
         </Panel>
       </div>
-      <p className="font-mono text-[11px] text-[#090909]/50">Cost this week {formatCost(t.cost7dUsd)} · {t.failed7d} failed runs · {t.alertRules} alert rules · updated {ago(data.generatedAt)}</p>
+      <p className="font-mono text-[11px] text-[#eceae3]/50">Cost this week {formatCost(t.cost7dUsd)} · {t.failed7d} failed runs · {t.alertRules} alert rules · updated {ago(data.generatedAt)}</p>
     </>
   );
 }

@@ -67,8 +67,9 @@ export function dayColumns(bars: HomeBucket[]) {
   return [...days.values()];
 }
 
-/** Last 24 hours against the 24 hours before, from the same buckets. Null when the window is a day or less. */
-export function lastDayChange(bars: HomeBucket[], nowMs: number) {
+/** Last 24 hours against the 24 hours before, from the same buckets. Null when the window is a day or less, or its buckets are too coarse to split days. */
+export function lastDayChange(bars: HomeBucket[], nowMs: number, bucketSeconds: number) {
+  if (bucketSeconds > 7200) return null;
   const recent = bars.filter((b) => parseTime(b.bucket) > nowMs - 86_400_000);
   const before = bars.filter((b) => { const t = parseTime(b.bucket); return t <= nowMs - 86_400_000 && t > nowMs - 2 * 86_400_000; });
   if (!before.length || !recent.length) return null;

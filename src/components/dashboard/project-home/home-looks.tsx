@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { formatCost, formatDuration, relativeTime } from "@/components/dashboard/tracing/format";
 import { bucketToRunsHref } from "@/lib/tracing-href";
 import { dayColumns, lastDayChange, todoItems, type HomeBucket, type HomeGroup, type TodoItem } from "./home-summary";
@@ -15,6 +16,9 @@ export function RunWall({ data, bars, projectId }: { data: HomeData | null; bars
   const busiest = Math.max(1, ...days.map((d) => d.traces));
   const per = Math.max(1, Math.ceil(busiest / (SQUARES_PER_COLUMN_ROW * MAX_ROWS)));
   const s = data?.stats;
+  const scroller = useRef<HTMLDivElement>(null);
+  // Narrow screens scroll the days sideways; start at the newest day once per window, not on every poll.
+  useEffect(() => { if (scroller.current) scroller.current.scrollLeft = scroller.current.scrollWidth; }, [days.length, projectId]);
   return (
     <section aria-label="Every run" className={`${panel} p-5 sm:p-6`}>
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -27,8 +31,7 @@ export function RunWall({ data, bars, projectId }: { data: HomeData | null; bars
           <span><span className="text-[#FF6B6B]">■</span> failed {s ? s.errors.toLocaleString() : ""}</span>
         </p>
       </div>
-      {/* Narrow screens scroll the days sideways; start at the newest day. */}
-      <div ref={(el) => { if (el) el.scrollLeft = el.scrollWidth; }} className="mt-5 flex items-end gap-3 overflow-x-auto pb-1 sm:gap-5">
+      <div ref={scroller} className="mt-5 flex items-end gap-3 overflow-x-auto pb-1 sm:gap-5">
         {days.map((day) => {
           const total = Math.ceil(day.traces / per);
           const bad = Math.min(total, Math.ceil(day.errors / per));
@@ -58,8 +61,8 @@ const arrow = (before: number, after: number, lowerIsBetter: boolean) => {
 };
 
 /** Last 24 hours against the day before: runs, failures, spend and the slowest runs. */
-export function SinceYesterday({ bars, now }: { bars: HomeBucket[]; now: number }) {
-  const change = lastDayChange(bars, now);
+export function SinceYesterday({ bars, now, bucketSeconds }: { bars: HomeBucket[]; now: number; bucketSeconds: number }) {
+  const change = lastDayChange(bars, now, bucketSeconds);
   const rows = change ? [
     { text: `Runs ${change.runs[0].toLocaleString()} → ${change.runs[1].toLocaleString()}`, ...arrow(change.runs[0], change.runs[1], false) },
     { text: `Failed ${change.failed[0]} → ${change.failed[1]}`, ...arrow(change.failed[0], change.failed[1], true) },
@@ -108,8 +111,8 @@ const KIND: Record<TodoItem["kind"], { name: string; tone: string; action: strin
 };
 
 /** Worst-first list of things to look at, each with the button that opens the runs behind it. */
-export function TodoList({ groups, bars, now, loaded, tracing }: { groups: HomeGroup[]; bars: HomeBucket[]; now: number; loaded: boolean; tracing: TracingLink }) {
-  const items = todoItems(groups, lastDayChange(bars, now), formatDuration);
+export function TodoList({ groups, bars, bucketSeconds, now, loaded, tracing }: { groups: HomeGroup[]; bars: HomeBucket[]; bucketSeconds: number; now: number; loaded: boolean; tracing: TracingLink }) {
+  const items = todoItems(groups, lastDayChange(bars, now, bucketSeconds), formatDuration);
   return (
     <section aria-label="Things to look at" className={panel}>
       <div className="border-b border-[#1F242C] px-5 py-4">

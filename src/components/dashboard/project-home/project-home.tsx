@@ -30,7 +30,9 @@ export function ProjectHome({ projectId }: { projectId: string }) {
   const days = (RANGES as readonly number[]).includes(requested) ? requested : 7;
   const project = useQuery(api.projects.getProject, { projectId: projectId as Id<"projects"> });
   const { stats: costStats } = useProjectStats({ projectId, range: days });
-  const [data, setData] = useState<HomeData | null>(null);
+  // Kept with the window it was fetched for, so a range switch never shows the old window's numbers under the new label.
+  const [loaded, setLoaded] = useState<{ days: number; body: HomeData } | null>(null);
+  const data = loaded?.days === days ? loaded.body : null;
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const storedLook = useSyncExternalStore(subscribeLook, () => readLook(readLocalStorage(HOME_LOOK_STORAGE_KEY)), () => null);
@@ -46,7 +48,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
         const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/traces?${params}`);
         if (!response.ok) throw new Error(String(response.status));
         const next = (await response.json()) as HomeData;
-        if (!cancelled) { setData(next); setFailed(false); setNow(Date.now()); }
+        if (!cancelled) { setLoaded({ days, body: next }); setFailed(false); setNow(Date.now()); }
       } catch {
         if (!cancelled) setFailed(true);
       }
@@ -120,7 +122,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
         <>
           <RunWall data={data} bars={bars} projectId={projectId} />
           <div className="grid gap-4 lg:grid-cols-3 [&>*]:min-w-0">
-            <SinceYesterday bars={bars} now={now} />
+            <SinceYesterday bars={bars} now={now} bucketSeconds={data?.histogram.bucketSeconds ?? 86_400} />
             <BiggestProblem group={groups[0]} more={Math.max(0, groups.length - 1)} now={now} tracing={tracing} />
             {money}
           </div>
@@ -129,7 +131,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
       ) : (
         <div className="grid items-start gap-4 lg:grid-cols-[1fr_340px] [&>*]:min-w-0">
           <div className="grid gap-4">
-            {data && data.stats.traces === 0 ? verdictPanel(true) : <TodoList groups={groups} bars={bars} now={now} loaded={Boolean(data)} tracing={tracing} />}
+            {data && data.stats.traces === 0 ? verdictPanel(true) : <TodoList groups={groups} bars={bars} bucketSeconds={data?.histogram.bucketSeconds ?? 86_400} now={now} loaded={Boolean(data)} tracing={tracing} />}
           </div>
           <div className="grid gap-4">
             <VitalsColumn data={data} />

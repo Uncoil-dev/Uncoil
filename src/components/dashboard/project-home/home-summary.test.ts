@@ -43,7 +43,7 @@ describe("todoItems", () => {
   const fmt = (ms: number) => `${ms / 1000} s`;
 
   it("lists error groups first and adds a slowdown when the last day got much slower", () => {
-    const change = lastDayChange([bar(30 * hour, 40, 4000), bar(2 * hour, 40, 9000)], now);
+    const change = lastDayChange([bar(30 * hour, 40, 4000), bar(2 * hour, 40, 9000)], now, 3600);
     const items = todoItems([group(14, 9)], change, fmt);
     expect(items.map((i) => i.kind)).toEqual(["broke", "slower"]);
     expect(items[0]).toMatchObject({ detail: "14 runs · 9 users", filters: { errorGroup: "a1" } });
@@ -51,8 +51,12 @@ describe("todoItems", () => {
   });
 
   it("flags a sharp drop in runs and stays empty when nothing changed", () => {
-    expect(todoItems([], lastDayChange([bar(30 * hour, 100, 4000), bar(2 * hour, 10, 4000)], now), fmt).map((i) => i.kind)).toEqual(["quiet"]);
-    expect(todoItems([], lastDayChange([bar(30 * hour, 100, 4000), bar(2 * hour, 90, 4000)], now), fmt)).toEqual([]);
+    expect(todoItems([], lastDayChange([bar(30 * hour, 100, 4000), bar(2 * hour, 10, 4000)], now, 3600), fmt).map((i) => i.kind)).toEqual(["quiet"]);
+    expect(todoItems([], lastDayChange([bar(30 * hour, 100, 4000), bar(2 * hour, 90, 4000)], now, 3600), fmt)).toEqual([]);
+  });
+
+  it("skips day-over-day items when buckets are whole days, since today is still partial", () => {
+    expect(lastDayChange([bar(30 * hour, 100, 4000), bar(2 * hour, 10, 4000)], now, 86_400)).toBeNull();
   });
 });
 

@@ -4,6 +4,7 @@ import { internalAction, internalMutation, internalQuery, mutation, query } from
 import { escapeHtml, sendEmail } from "./notify";
 import { adminChange, requireAdmin } from "./adminGuard";
 import { looksLikeSpam } from "./leadSpam";
+import { addNewsletterContact } from "./newsletterList";
 
 // More than this many requests from one sender (hashed IP) in the window is treated as spam.
 const SOURCE_LIMIT = 5;
@@ -110,6 +111,7 @@ export const deliver = internalAction({
       html: `<table>${rows.map(([l, x]) => `<tr><td><strong>${escapeHtml(l)}</strong></td><td>${escapeHtml(x)}</td></tr>`).join("")}</table><p>${escapeHtml(message).replaceAll("\n", "<br>")}</p>`,
       idempotencyKey: `lead-${leadId}`,
     });
+    if (lead.intent === "newsletter" && lead.marketingConsent && !looksLikeSpam(lead)) await addNewsletterContact(lead.email);
     await ctx.runMutation(internal.leads.recordDelivery, { leadId, internalEmailStatus: result.ok ? "sent" : "failed", emailError: result.error?.slice(0, 200) });
   },
 });

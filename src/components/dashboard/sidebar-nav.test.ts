@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lockedForVisitors, observeLeaves } from "./sidebar-nav";
+import { lockedForVisitors, observeLeaves, trimForFirstRun } from "./sidebar-nav";
 
 const href = (view: string) => `/dashboard/p1/${view}`;
 
@@ -35,5 +35,17 @@ describe("lockedForVisitors", () => {
   it("keeps everything usable in the demo opened on its own, and in real projects", () => {
     expect(lockedForVisitors({ demo: true, framed: false, part: "manage" })).toBe(false);
     expect(lockedForVisitors({ demo: false, framed: true, part: "manage" })).toBe(false);
+  });
+});
+
+describe("trimForFirstRun", () => {
+  const all = observeLeaves({ liveProject: true, demo: false, synthetic: false, showSessions: true, href });
+
+  it("keeps only Tracing until the project has sent its first run", () => {
+    expect(trimForFirstRun(all, false)).toEqual([{ title: "Tracing", href: "/dashboard/p1/tracing" }]);
+  });
+
+  it("leaves the full list alone once a run has arrived", () => {
+    expect(trimForFirstRun(all, true)).toEqual(all);
   });
 });

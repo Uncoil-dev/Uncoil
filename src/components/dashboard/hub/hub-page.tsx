@@ -9,6 +9,7 @@ import { formatCost } from "@/components/dashboard/tracing/format";
 import { readLocalStorage } from "@/lib/safe-storage";
 import { resumeProjectId } from "@/lib/hub-summary";
 import { YourProjects } from "./your-projects";
+import { QuickStart } from "./quick-start";
 
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
 
@@ -45,7 +46,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
         <YourProjects projects={projects} summaries={summaries} />
         {/* slot: needs-attention */}
         {/* slot: whats-new */}
-        {/* slot: quick-start */}
+        <QuickStart projects={projects} />
         {/* slot: jump-to */}
       </div>
     </main>

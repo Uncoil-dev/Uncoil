@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import ReactGridLayout, { useContainerWidth, verticalCompactor, type Layout } from "react-grid-layout";
 import "react-grid-layout/css/styles.css";
-import "react-resizable/css/styles.css";
 import { GRID_COLUMNS } from "../../../../convex/dashboardWidgetConfig";
 import { GRID_GAP, ROW_HEIGHT, sameLayout, type GridItem } from "@/lib/widget-layout";
 
@@ -57,7 +56,7 @@ export function BoardGrid({ layout, tile, onSave, onDropWidget, readOnly = false
           layout={local.map((item) => ({ ...item, minW: 2, minH: 3 }))}
           gridConfig={{ cols: GRID_COLUMNS, rowHeight: ROW_HEIGHT, margin: [GRID_GAP, GRID_GAP], containerPadding: [0, 0] }}
           dragConfig={{ enabled: !readOnly, handle: ".tile-grip", cancel: "button,a,input,select", enableUserSelectHack: false }}
-          resizeConfig={{ enabled: !readOnly, handles: ["se"], handleComponent: (axis, ref) => <span ref={ref as React.Ref<HTMLSpanElement>} aria-hidden className={`react-resizable-handle react-resizable-handle-${axis} !bg-none after:!border-[#F4D44D]`} /> }}
+          resizeConfig={{ enabled: !readOnly, handles: ["se"], handleComponent: (axis, ref) => <span ref={ref as React.Ref<HTMLSpanElement>} aria-hidden className={`react-resizable-handle react-resizable-handle-${axis} absolute bottom-0 right-0 z-10 size-5 cursor-se-resize !bg-none after:absolute after:bottom-1 after:right-1 after:size-2 after:border-b-2 after:border-r-2 after:border-[#F4D44D]`} /> }}
           dropConfig={{ enabled: Boolean(onDropWidget) && !readOnly, defaultItem: { i: DROP_ID, w: 6, h: 7 } }}
           compactor={verticalCompactor}
           onDragStop={(next) => settle(next)}

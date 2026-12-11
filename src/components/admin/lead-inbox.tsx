@@ -3,29 +3,117 @@ import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-const statuses = ["new", "contacted", "qualified", "converted", "closed"] as const;
-type LeadStatus = (typeof statuses)[number];
+import { abs, ago, pill } from "./admin-ui";
+
+type LeadStatus = "new" | "contacted" | "qualified" | "converted" | "closed" | "spam";
+const views = [
+  { id: "new", label: "New", has: (s: LeadStatus) => s === "new" },
+  { id: "waiting", label: "Waiting on them", has: (s: LeadStatus) => s === "contacted" || s === "qualified" },
+  { id: "spam", label: "Spam", has: (s: LeadStatus) => s === "spam" },
+  { id: "all", label: "All", has: (s: LeadStatus) => s !== "spam" },
+] as const;
+const actions: { status: LeadStatus; label: string }[] = [
+  { status: "contacted", label: "Mark replied" },
+  { status: "qualified", label: "Good fit" },
+  { status: "converted", label: "Became customer" },
+  { status: "closed", label: "Close" },
+  { status: "spam", label: "Spam" },
+];
+const statusTone = (s: LeadStatus) => (s === "new" ? "warn" : s === "converted" ? "ok" : "mute");
+const btn = "h-9 border border-[#090909] px-3 font-mono text-[11px] uppercase tracking-wider focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] disabled:opacity-40";
+
+/** Lead inbox: a list on the left, one person on the right. Every change goes through the admin audit log. */
 export function LeadInbox() {
-  const [filter, setFilter] = useState<"all" | LeadStatus>("all");
-  const leads = useQuery(api.leads.list, filter === "all" ? {} : { status: filter });
+  const leads = useQuery(api.leads.list, {});
   const update = useMutation(api.leads.updateStatus);
   const addNote = useMutation(api.leads.addNote);
-  const [open, setOpen] = useState<Id<"leadSubmissions"> | null>(null);
+  const [view, setView] = useState<(typeof views)[number]["id"]>("new");
+  const [openId, setOpenId] = useState<Id<"leadSubmissions"> | null>(null);
   const [note, setNote] = useState("");
-  const [actionError, setActionError] = useState("");
-  const notes = useQuery(api.leads.listNotes, open ? { leadId: open } : "skip");
-  async function saveLead(leadId: Id<"leadSubmissions">, nextStatus: LeadStatus, assignedTo?: string) {
-    setActionError("");
-    try { await update({ leadId, status: nextStatus, assignedTo }); }
-    catch { setActionError("That lead update could not be saved. Try again."); }
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const notes = useQuery(api.leads.listNotes, openId ? { leadId: openId } : "skip");
+
+  if (leads === undefined) return <p className="text-[13px] text-[#090909]/60">Loading leads…</p>;
+  const current = views.find((v) => v.id === view)!;
+  const shown = leads.filter((l) => current.has(l.status as LeadStatus));
+  const open = leads.find((l) => l._id === openId) ?? shown[0];
+
+  async function run(work: () => Promise<unknown>, failure: string) {
+    setBusy(true); setError("");
+    try { await work(); } catch { setError(failure); } finally { setBusy(false); }
   }
-  async function saveNote(leadId: Id<"leadSubmissions">) {
-    const body = note.trim();
-    if (!body) { setActionError("Notes cannot be empty."); return; }
-    setActionError("");
-    try { await addNote({ leadId, body }); setNote(""); }
-    catch { setActionError("That note could not be saved. Try again."); }
-  }
-  if (leads === undefined) return <section className="border border-black bg-white p-6 text-sm text-black/55">Loading leads…</section>;
-  return <section className="border border-black bg-white"><div className="flex flex-wrap gap-2 border-b border-black p-4">{["all", ...statuses].map(value => <button type="button" key={value} onClick={() => setFilter(value as "all" | LeadStatus)} className={`border border-black px-3 py-2 font-mono text-[9px] uppercase ${filter === value ? "bg-black text-white" : ""}`}>{value}</button>)}</div>{actionError ? <p role="alert" className="border-b border-black bg-[#f4d44d] p-4 text-xs">{actionError}</p> : null}<div>{leads.map(lead => <article key={lead._id} className="border-b border-black/15 p-5 last:border-0"><div className="grid gap-5 md:grid-cols-[1fr_190px]"><div><div className="flex flex-wrap gap-3"><h2 className="font-mono text-sm">{lead.name}</h2><a className="text-sm underline" href={`mailto:${lead.email}`}>{lead.email}</a></div><dl className="mt-4 grid gap-x-5 gap-y-2 text-[10px] text-black/60 sm:grid-cols-2"><div><dt className="font-mono uppercase">Company</dt><dd>{lead.company || "—"}</dd></div><div><dt className="font-mono uppercase">Intent</dt><dd>{lead.intent}</dd></div><div><dt className="font-mono uppercase">Stack</dt><dd>{lead.stack || "—"}</dd></div><div><dt className="font-mono uppercase">Source / campaign</dt><dd>{lead.sourcePath}{lead.campaign ? ` · ${lead.campaign}` : ""}</dd></div><div><dt className="font-mono uppercase">Created</dt><dd>{new Date(lead.createdAt).toLocaleString()}</dd></div><div><dt className="font-mono uppercase">Owner</dt><dd>{lead.assignedTo || "Unassigned"}</dd></div></dl><p className="mt-4 whitespace-pre-wrap text-sm leading-6">{lead.message || "No message provided."}</p></div><div className="flex flex-col gap-2"><select aria-label={`Status for ${lead.name}`} value={lead.status} onChange={event => void saveLead(lead._id, event.target.value as LeadStatus, lead.assignedTo)} className="h-10 border border-black px-2 font-mono text-[9px] uppercase">{statuses.map(status => <option key={status}>{status}</option>)}</select><input defaultValue={lead.assignedTo || ""} placeholder="Assign owner" aria-label={`Owner for ${lead.name}`} onBlur={event => void saveLead(lead._id, lead.status, event.target.value)} className="h-10 border border-black px-2 text-xs"/></div></div><button type="button" onClick={() => setOpen(open === lead._id ? null : lead._id)} className="mt-4 font-mono text-[9px] uppercase underline">{open === lead._id ? "Hide notes" : "Notes"}</button>{open === lead._id ? <div className="mt-3 max-w-xl">{notes?.map(item => <p key={item._id} className="mb-2 whitespace-pre-wrap text-xs"><span className="font-mono text-[9px] uppercase">{item.author}</span><br/>{item.body}</p>)}{notes && notes.length === 0 ? <p className="text-xs text-black/55">No internal notes yet.</p> : null}<div className="mt-3 flex gap-2"><input value={note} onChange={event => setNote(event.target.value)} placeholder="Internal note" className="h-10 min-w-0 flex-1 border border-black/25 px-3 text-sm"/><button type="button" onClick={() => void saveNote(lead._id)} className="h-10 bg-black px-3 font-mono text-[9px] uppercase text-white">Save</button></div></div> : null}</article>)}{leads.length === 0 ? <p className="p-6 text-sm text-black/55">No leads in this view.</p> : null}</div></section>;
+
+  return (
+    <div className="border border-[#090909]/20 bg-[#f6f4ee] text-[#090909]">
+      <div role="tablist" aria-label="Lead views" className="flex flex-wrap border-b border-[#090909]/20">
+        {views.map((v) => {
+          const count = leads.filter((l) => v.has(l.status as LeadStatus)).length;
+          return (
+            <button key={v.id} type="button" role="tab" aria-selected={view === v.id} onClick={() => { setView(v.id); setOpenId(null); }}
+              className={`px-4 py-2.5 font-mono text-[11px] uppercase tracking-wider ${view === v.id ? "bg-[#090909] text-[#eceae3]" : "hover:bg-[#fff4b5]"}`}>
+              {v.label} <span className="opacity-60">{count}</span>
+            </button>
+          );
+        })}
+      </div>
+      {error ? <p role="alert" className="border-b border-[#090909]/20 bg-[#f4d44d] px-4 py-2 text-[13px]">{error}</p> : null}
+      <div className="grid min-h-[480px] md:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
+        <ul className="max-h-[70vh] overflow-y-auto border-b border-[#090909]/20 md:border-b-0 md:border-r" aria-label={`${current.label} leads`}>
+          {shown.map((l) => (
+            <li key={l._id}>
+              <button type="button" onClick={() => setOpenId(l._id)} aria-current={open?._id === l._id ? "true" : undefined}
+                className={`block w-full border-b border-[#090909]/10 px-4 py-3 text-left ${open?._id === l._id ? "bg-[#fff4b5]" : "hover:bg-[#090909]/5"}`}>
+                <span className="flex items-baseline justify-between gap-3">
+                  <span className="truncate text-[14px] font-medium">{l.name}{l.company ? <span className="font-normal text-[#090909]/55"> · {l.company}</span> : null}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-[#090909]/55" title={abs(l.createdAt)}>{ago(l.createdAt)}</span>
+                </span>
+                <span className="mt-1 line-clamp-2 block text-[13px] text-[#090909]/70">{l.message || l.intent}</span>
+                <span className="mt-1.5 flex flex-wrap gap-1.5">{pill(l.status, statusTone(l.status as LeadStatus))}{l.spamLikely && l.status !== "spam" ? pill("looks like spam", "mute") : null}<span className="font-mono text-[11px] text-[#090909]/50">{l.sourcePath}</span></span>
+              </button>
+            </li>
+          ))}
+          {shown.length === 0 ? <li className="px-4 py-10 text-center text-[13px] text-[#090909]/55">Nothing here.</li> : null}
+        </ul>
+        {open ? (
+          <article className="min-w-0 p-5 lg:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-[20px] font-semibold">{open.name}</h2>
+                <p className="mt-1 break-all font-mono text-[13px]">{open.email}</p>
+              </div>
+              {pill(open.status, statusTone(open.status as LeadStatus))}
+            </div>
+            <dl className="mt-4 grid grid-cols-[110px_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]">
+              {([["Company", open.company], ["Wants", open.intent], ["Role", open.role], ["Use case", open.useCase], ["Stack", open.stack], ["Best time", open.preferredTime], ["From page", `${open.sourcePath}${open.campaign ? ` · ${open.campaign}` : ""}`], ["Received", abs(open.createdAt)], ["Email to us", open.internalEmailStatus ?? "not tracked"]] as const)
+                .filter(([, value]) => value).map(([label, value]) => (
+                  <div key={label} className="contents"><dt className="font-mono text-[11px] uppercase tracking-wider text-[#090909]/55">{label}</dt><dd className="break-words">{value}</dd></div>
+                ))}
+            </dl>
+            <p className="mt-4 whitespace-pre-wrap border-l-2 border-[#090909] bg-[#eceae3] px-4 py-3 text-[14px] leading-6">{open.message || "No message."}</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <a className={`${btn} inline-flex items-center bg-[#090909] text-[#eceae3] hover:bg-[#f4d44d] hover:text-[#090909]`}
+                href={`mailto:${open.email}?subject=${encodeURIComponent("Re: your note to Uncoil")}`}>Reply by email</a>
+              {actions.filter((a) => a.status !== open.status).map((a) => (
+                <button key={a.status} type="button" disabled={busy} className={`${btn} hover:bg-[#fff4b5]`}
+                  onClick={() => void run(() => update({ leadId: open._id, status: a.status, assignedTo: open.assignedTo }), "That change was not saved. Try again.")}>{a.label}</button>
+              ))}
+            </div>
+            <section className="mt-6" aria-label="Notes">
+              <h3 className="font-mono text-[11px] uppercase tracking-wider text-[#090909]/55">Notes (only admins see these)</h3>
+              <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); const body = note.trim(); if (!body) return; void run(async () => { await addNote({ leadId: open._id, body }); setNote(""); }, "That note was not saved. Try again."); }}>
+                <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What happened, what's next" aria-label="New note"
+                  className="h-9 min-w-0 flex-1 border border-[#090909]/30 bg-white px-3 text-[14px] focus:border-[#090909] focus:outline-none" />
+                <button type="submit" disabled={busy || !note.trim()} className={`${btn} hover:bg-[#fff4b5]`}>Add</button>
+              </form>
+              <ul className="mt-3 space-y-2">
+                {notes?.map((n) => <li key={n._id} className="text-[13px]"><span className="font-mono text-[11px] text-[#090909]/55">{n.author} · {ago(n.createdAt)}</span><p className="whitespace-pre-wrap">{n.body}</p></li>)}
+                {notes && notes.length === 0 ? <li className="text-[13px] text-[#090909]/55">No notes yet.</li> : null}
+              </ul>
+            </section>
+          </article>
+        ) : <p className="p-10 text-center text-[13px] text-[#090909]/55">Pick a lead on the left.</p>}
+      </div>
+    </div>
+  );
 }

@@ -954,7 +954,7 @@ export default defineSchema({
     dedupeKey: v.optional(v.string()),
     // Hashed sender IP, used only to throttle repeat submissions.
     sourceKey: v.optional(v.string()),
-    status: v.union(v.literal("new"), v.literal("contacted"), v.literal("qualified"), v.literal("converted"), v.literal("closed")),
+    status: v.union(v.literal("new"), v.literal("contacted"), v.literal("qualified"), v.literal("converted"), v.literal("closed"), v.literal("spam")),
     assignedTo: v.optional(v.string()),
     // Optional for backwards compatibility with submissions created before delivery tracking was added.
     internalEmailStatus: v.optional(v.union(v.literal("pending"), v.literal("sent"), v.literal("failed"))),

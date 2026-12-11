@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { escapeHtml, sendEmail } from "./notify";
 import { adminChange, requireAdmin } from "./adminGuard";
+import { looksLikeSpam } from "./leadSpam";
 
 // More than this many requests from one sender (hashed IP) in the window is treated as spam.
 const SOURCE_LIMIT = 5;
@@ -11,7 +12,7 @@ const SOURCE_WINDOW_MS = 60 * 60 * 1000;
 // leads an hour, new ones are still stored but no longer emailed.
 const EMAILS_PER_HOUR = 20;
 
-const status = v.union(v.literal("new"), v.literal("contacted"), v.literal("qualified"), v.literal("converted"), v.literal("closed"));
+const status = v.union(v.literal("new"), v.literal("contacted"), v.literal("qualified"), v.literal("converted"), v.literal("closed"), v.literal("spam"));
 
 export const submit = mutation({
   args: {
@@ -46,7 +47,7 @@ export const list = query({
     const rows = args.status
       ? await ctx.db.query("leadSubmissions").withIndex("by_status", (q) => q.eq("status", args.status!)).order("desc").take(100)
       : await ctx.db.query("leadSubmissions").withIndex("by_createdAt").order("desc").take(100);
-    return rows;
+    return rows.map((row) => ({ ...row, spamLikely: looksLikeSpam(row) }));
   },
 });
 

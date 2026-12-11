@@ -24,9 +24,13 @@ export function scrub(text: string) {
     .replace(/(?:uncoil_sk_live_|sk-|Bearer\s+)[A-Za-z0-9_\-.]{8,}/g, "[key]");
 }
 
+// Ids that change on every request (Convex request ids, uuids, long hex) must not make each repeat look new.
+const volatileId = /\[Request ID: [^\]]*\]|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{12,}\b/gi;
+
 export function crashFingerprint(report: CrashReport) {
+  const message = report.message.replace(volatileId, "#");
   const firstFrame = clip(report.stack, 2000).split("\n").find((line) => line.trim().startsWith("at ")) ?? "";
-  return createHash("sha256").update([report.source, report.message, firstFrame].join("|")).digest("hex").slice(0, 16);
+  return createHash("sha256").update([report.source, message, firstFrame].join("|")).digest("hex").slice(0, 16);
 }
 
 export async function reportCrash(input: CrashReport) {

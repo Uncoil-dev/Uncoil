@@ -3,13 +3,16 @@
 import { PageTitle } from "@/components/dashboard/page-title";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { compactCost, compactNumber, duration, errorShare, moveWidget, WIDGETS, widgetInfo } from "@/lib/widget-utils";
+import { compactCost, compactNumber, duration, errorShare, WIDGETS, widgetInfo } from "@/lib/widget-utils";
 import type { Board, BoardStore } from "./board-store";
 import { useWidgetData } from "./widget-data";
 import { WidgetBody } from "./widget-views";
 import { EmptyState } from "../empty/empty-state";
 import { SampleBoard } from "../empty/samples";
 import { StartScreen } from "./start-boards";
+import { BoardGrid } from "./board-grid";
+import { ChartHeight } from "./widget-charts";
+import { boardLayout, sameLayout, tileHeight, type GridItem } from "@/lib/widget-layout";
 
 const RANGES = [{ days: 7, label: "7 days" }, { days: 30, label: "30 days" }, { days: 90, label: "90 days" }];
 const STARTER = ["trace_volume", "error_rate", "cost_daily", "cost_by_model"];
@@ -51,6 +54,8 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
   const widgets = useMemo(() => [...(current?.widgets ?? [])].sort((a, b) => a.position - b.position), [current]);
   const needs = useMemo(() => ({ traces: true, stats: widgets.some((w) => widgetInfo(w.widgetType)?.source === "stats") }), [widgets]);
   const data = useWidgetData(projectId, days, needs, refresh);
+  const layout = useMemo(() => boardLayout(widgets.map((w) => ({ id: w.id, position: w.position, layout: w.layout, wide: widgetInfo(w.widgetType)?.wide }))), [widgets]);
+  const order = useMemo(() => [...layout].sort((a, b) => a.y - b.y || a.x - b.x).map((item) => item.i), [layout]);
 
   useEffect(() => {
     if (current && !demo) window.history.replaceState(null, "", `${window.location.pathname}?d=${current.id}`);
@@ -80,8 +85,21 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
       setNaming(null); setName("");
     }, "That did not save. Check your connection and try again.");
   };
-  const move = (widgetId: string, direction: -1 | 1) => current && guarded(async () => { await store.reorder(current.id, moveWidget(widgets.map((w) => w.id), widgetId, direction)); }, "Could not move that widget.");
+  const saveLayout = (items: GridItem[]) => current && guarded(async () => { await store.saveLayout(current.id, items.map(({ i, ...place }) => ({ widgetId: i, layout: place }))); }, "Could not save the new layout.");
+  // Keyboard way to move a tile: it trades places (and sizes) with its neighbour in reading order.
+  const move = (widgetId: string, direction: -1 | 1) => {
+    const other = order[order.indexOf(widgetId) + direction];
+    const a = layout.find((item) => item.i === widgetId);
+    const b = layout.find((item) => item.i === other);
+    if (!a || !b) return;
+    const next = layout.map((item) => (item.i === a.i ? { ...b, i: a.i } : item.i === b.i ? { ...a, i: b.i } : item));
+    if (!sameLayout(next, layout)) void saveLayout(next);
+  };
   const add = (type: string) => current && guarded(async () => { await store.addWidget(current.id, type); }, "Could not add that widget.");
+  const drop = (type: string, at: { x: number; y: number }, others: GridItem[]) => current && !widgets.some((w) => w.widgetType === type) && guarded(async () => {
+    await store.addWidget(current.id, type, { ...at, w: widgetInfo(type)?.wide ? 12 : 6, h: 7 });
+    await store.saveLayout(current.id, others.map(({ i, ...place }) => ({ widgetId: i, layout: place })));
+  }, "Could not add that widget.");
   const remove = (widgetId: string) => current && guarded(async () => { await store.removeWidget(current.id, widgetId); }, "Could not remove that widget.");
 
   const stats = data.traces.state === "ready" ? data.traces.data.stats : null;
@@ -160,7 +178,7 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
               <div className="p-4 sm:p-6">
                 {edit ? (
                   <div className="mb-4 flex flex-wrap items-center gap-2 border border-dashed border-[#F4D44D] bg-[#14120A] px-3 py-2 text-xs text-[#F4D44D]">
-                    <span className="mr-auto">Editing {current.name}. Move panels with the arrows, or remove them.</span>
+                    <span className="mr-auto">Editing {current.name}. Drag panels by their grip, pull a corner to resize, or use the arrows.</span>
                     <button type="button" onClick={() => setGallery(true)} className={solid}>Add widget</button>
                     {!current.isDefault ? <>
                       <button type="button" onClick={() => { setNaming("rename"); setName(current.name); }} className={button}>Rename</button>
@@ -173,22 +191,25 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
                 {!widgets.length ? (
                   <EmptyState eyebrow="Board" title="Build the view you check every morning" why="Pick the charts that matter to you: runs, errors, cost by model. This board keeps them in one place." sample={<SampleBoard />} action={{ label: "Add a widget", onClick: () => setGallery(true) }} />
                 ) : (
-                  <div className="grid gap-5 md:grid-cols-2">
-                    {widgets.map((widget, index) => {
-                      const info = widgetInfo(widget.widgetType);
-                      return (
-                        <section key={widget.id} aria-label={info?.title ?? widget.widgetType} className={`relative min-w-0 border bg-[#0B0D10] ${edit ? "border-dashed border-[#F4D44D]/60" : "border-[#1F242C]"} ${info?.wide ? "md:col-span-2" : ""}`}>
-                          <Marks />
-                          <header className="flex items-center gap-3 border-b border-[#1F242C] px-4 py-2.5">
-                            <span className="font-mono text-[11px] text-[#F4D44D]">{String(index + 1).padStart(2, "0")}</span>
-                            <div className="min-w-0 flex-1"><h2 className="truncate font-mono text-[11px] font-semibold uppercase tracking-[0.12em]">{info?.title ?? "Unknown widget"}</h2>{info ? <p className="truncate text-[11px] text-[#6B7380]">{info.description}</p> : null}</div>
-                            {edit ? <div className="flex gap-1"><button type="button" aria-label={`Move ${info?.title ?? "widget"} earlier`} disabled={busy || index === 0} onClick={() => void move(widget.id, -1)} className={`${button} px-2`}>←</button><button type="button" aria-label={`Move ${info?.title ?? "widget"} later`} disabled={busy || index === widgets.length - 1} onClick={() => void move(widget.id, 1)} className={`${button} px-2`}>→</button><button type="button" aria-label={`Remove ${info?.title ?? "widget"}`} disabled={busy} onClick={() => void remove(widget.id)} className={`${button} px-2`}>×</button></div> : null}
-                          </header>
-                          <div className="p-4"><WidgetBody id={widget.widgetType} traces={data.traces} stats={data.stats} scores={scores} /></div>
-                        </section>
-                      );
-                    })}
-                  </div>
+                  <BoardGrid layout={layout} onSave={(items) => void saveLayout(items)} onDropWidget={gallery ? drop : undefined} tile={(id, rows) => {
+                    const widget = widgets.find((w) => w.id === id);
+                    if (!widget) return null;
+                    const info = widgetInfo(widget.widgetType);
+                    const index = order.indexOf(id);
+                    const title = info?.title ?? "widget";
+                    return (
+                      <section aria-label={info?.title ?? widget.widgetType} className={`group relative flex min-w-0 flex-col border bg-[#0B0D10] ${rows ? "h-full" : ""} ${edit ? "border-dashed border-[#F4D44D]/60" : "border-[#1F242C]"}`}>
+                        <Marks />
+                        <header className="flex items-center gap-3 border-b border-[#1F242C] px-4 py-2.5">
+                          {rows ? <span className="tile-grip -ml-1.5 grid h-6 w-4 cursor-grab place-items-center text-[#4A525E] hover:text-[#F4D44D] active:cursor-grabbing" title="Drag to move" aria-hidden><svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor"><rect width="3" height="3" /><rect x="5" width="3" height="3" /><rect y="5.5" width="3" height="3" /><rect x="5" y="5.5" width="3" height="3" /><rect y="11" width="3" height="3" /><rect x="5" y="11" width="3" height="3" /></svg></span> : null}
+                          <span className="font-mono text-[11px] text-[#F4D44D]">{String(index + 1).padStart(2, "0")}</span>
+                          <div className="min-w-0 flex-1"><h2 className="truncate font-mono text-[11px] font-semibold uppercase tracking-[0.12em]">{info?.title ?? "Unknown widget"}</h2>{info ? <p className="truncate text-[11px] text-[#6B7380]">{info.description}</p> : null}</div>
+                          {edit ? <div className="flex gap-1"><button type="button" aria-label={`Move ${title} earlier`} disabled={busy || index === 0} onClick={() => move(id, -1)} className={`${button} px-2`}>←</button><button type="button" aria-label={`Move ${title} later`} disabled={busy || index === order.length - 1} onClick={() => move(id, 1)} className={`${button} px-2`}>→</button><button type="button" aria-label={`Remove ${title}`} disabled={busy} onClick={() => void remove(id)} className={`${button} px-2`}>×</button></div> : null}
+                        </header>
+                        <div className="min-h-0 flex-1 overflow-hidden p-4"><ChartHeight.Provider value={rows ? Math.max(80, tileHeight(rows) - 150) : 170}><WidgetBody id={widget.widgetType} traces={data.traces} stats={data.stats} scores={scores} /></ChartHeight.Provider></div>
+                      </section>
+                    );
+                  }} />
                 )}
               </div>
             )}
@@ -198,10 +219,11 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
       {gallery && current ? (
         <aside aria-label="Add a widget" className="fixed inset-y-0 right-0 z-30 flex w-full max-w-[420px] flex-col border-l border-[#F4D44D] bg-[#0B0D10] shadow-[-24px_0_48px_rgba(0,0,0,0.5)]">
           <div className="flex items-center gap-2 border-b border-[#1F242C] px-4 py-3"><h2 className={`${PAGE_FONT} flex-1 text-lg`}>Add a widget</h2><button type="button" onClick={() => setGallery(false)} className={button}>Done</button></div>
+          <p className="hidden border-b border-[#1F242C] px-4 py-2 text-[11px] text-[#8B93A1] md:block">Drag a card onto the board to place it, or press Add.</p>
           <ul className="grid min-h-0 flex-1 content-start gap-2 overflow-auto p-4">
             {WIDGETS.map((widget) => {
               const added = widgets.some((w) => w.widgetType === widget.id);
-              return <li key={widget.id} className="border border-[#1F242C] bg-[#0E1115] p-3"><div className="flex items-center gap-2"><h3 className="flex-1 font-mono text-[11px] font-semibold uppercase tracking-[0.1em]">{widget.title}</h3><button type="button" disabled={added || busy} onClick={() => void add(widget.id)} className={added ? button : solid}>{added ? "Added" : "Add"}</button></div><p className="mt-1.5 text-[11px] leading-4 text-[#8B93A1]">{widget.description}</p></li>;
+              return <li key={widget.id} data-widget-type={widget.id} draggable={!added} onDragStart={(event) => event.dataTransfer.setData("text/plain", widget.id)} className={`border border-[#1F242C] bg-[#0E1115] p-3 ${added ? "" : "cursor-grab hover:border-[#3A424E] active:cursor-grabbing"}`}><div className="flex items-center gap-2"><h3 className="flex-1 font-mono text-[11px] font-semibold uppercase tracking-[0.1em]">{widget.title}</h3><button type="button" disabled={added || busy} onClick={() => void add(widget.id)} className={added ? button : solid}>{added ? "Added" : "Add"}</button></div><p className="mt-1.5 text-[11px] leading-4 text-[#8B93A1]">{widget.description}</p></li>;
             })}
           </ul>
         </aside>

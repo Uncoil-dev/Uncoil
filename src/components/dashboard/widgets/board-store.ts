@@ -6,16 +6,18 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { moveWidget } from "@/lib/widget-utils";
+import type { WidgetLayout } from "../../../../convex/dashboardWidgetConfig";
 
 export type Scores = FunctionReturnType<typeof api.evaluation.scoreMetrics> | undefined;
-export type Board = { id: string; name: string; isDefault: boolean; updatedAt: number; widgets: Array<{ id: string; widgetType: string; position: number }> };
+export type Board = { id: string; name: string; isDefault: boolean; updatedAt: number; widgets: Array<{ id: string; widgetType: string; position: number; layout?: WidgetLayout }> };
 
 /** What the dashboards page needs from wherever boards are kept: Convex for a real project, local state for the demo. */
 export type BoardStore = {
   boards: Board[] | undefined;
   scores: Scores;
   create: (name: string, isDefault: boolean) => Promise<string>;
-  addWidget: (boardId: string, widgetType: string) => Promise<void>;
+  addWidget: (boardId: string, widgetType: string, layout?: WidgetLayout) => Promise<void>;
+  saveLayout: (boardId: string, items: Array<{ widgetId: string; layout: WidgetLayout }>) => Promise<void>;
   removeWidget: (boardId: string, widgetId: string) => Promise<void>;
   reorder: (boardId: string, widgetIds: string[]) => Promise<void>;
   rename: (boardId: string, name: string) => Promise<void>;
@@ -31,17 +33,19 @@ export function useConvexBoards(projectId: string): BoardStore {
   const addWidget = useMutation(api.dashboards.addWidget);
   const removeWidget = useMutation(api.dashboards.removeWidget);
   const reorder = useMutation(api.dashboards.reorderWidgets);
+  const saveLayout = useMutation(api.dashboards.saveLayout);
   const rename = useMutation(api.dashboards.rename);
   const remove = useMutation(api.dashboards.remove);
   const reset = useMutation(api.dashboards.reset);
   return {
     boards: dashboards?.map((dashboard) => ({
       id: dashboard._id, name: dashboard.name, isDefault: dashboard.isDefault, updatedAt: dashboard.updatedAt,
-      widgets: dashboard.widgets.map((widget) => ({ id: widget._id, widgetType: widget.widgetType, position: widget.position })),
+      widgets: dashboard.widgets.map((widget) => ({ id: widget._id, widgetType: widget.widgetType, position: widget.position, layout: widget.layout })),
     })),
     scores,
     create: (name, isDefault) => create({ projectId: typed, name, isDefault }),
-    addWidget: async (boardId, widgetType) => { await addWidget({ projectId: typed, dashboardId: boardId as Id<"dashboardConfigs">, widgetType }); },
+    addWidget: async (boardId, widgetType, layout) => { await addWidget({ projectId: typed, dashboardId: boardId as Id<"dashboardConfigs">, widgetType, layout }); },
+    saveLayout: async (boardId, items) => { await saveLayout({ projectId: typed, dashboardId: boardId as Id<"dashboardConfigs">, items: items.map((item) => ({ widgetId: item.widgetId as Id<"dashboardWidgets">, layout: item.layout })) }); },
     removeWidget: async (boardId, widgetId) => { await removeWidget({ projectId: typed, dashboardId: boardId as Id<"dashboardConfigs">, widgetId: widgetId as Id<"dashboardWidgets"> }); },
     reorder: async (boardId, widgetIds) => { await reorder({ projectId: typed, dashboardId: boardId as Id<"dashboardConfigs">, widgetIds: widgetIds as Id<"dashboardWidgets">[] }); },
     rename: async (boardId, name) => { await rename({ projectId: typed, dashboardId: boardId as Id<"dashboardConfigs">, name }); },
@@ -63,7 +67,8 @@ export function useDemoBoards(): BoardStore {
   return {
     boards, scores: [],
     create: async (name, isDefault) => { const id = `board-${Date.now()}`; setBoards((current) => [...current, { id, name, isDefault, updatedAt: Date.now(), widgets: [] }]); return id; },
-    addWidget: async (boardId, widgetType) => patch(boardId, (board) => ({ ...board, widgets: [...board.widgets, { id: `w-${widgetType}-${Date.now()}`, widgetType, position: board.widgets.length }] })),
+    addWidget: async (boardId, widgetType, layout) => patch(boardId, (board) => ({ ...board, widgets: [...board.widgets, { id: `w-${widgetType}-${Date.now()}`, widgetType, position: board.widgets.length, layout }] })),
+    saveLayout: async (boardId, items) => patch(boardId, (board) => ({ ...board, widgets: board.widgets.map((widget) => { const placed = items.find((item) => item.widgetId === widget.id); return placed ? { ...widget, layout: placed.layout } : widget; }) })),
     removeWidget: async (boardId, widgetId) => patch(boardId, (board) => ({ ...board, widgets: board.widgets.filter((widget) => widget.id !== widgetId).map((widget, position) => ({ ...widget, position })) })),
     reorder: async (boardId, ids) => patch(boardId, (board) => ({ ...board, widgets: ids.map((id, position) => ({ ...board.widgets.find((widget) => widget.id === id)!, position })) })),
     rename: async (boardId, name) => patch(boardId, (board) => ({ ...board, name })),

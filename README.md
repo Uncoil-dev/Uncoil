@@ -6,7 +6,7 @@
 
 Uncoil records every agent run: each model call, tool call, cost, and error. You can open any run, find the step that broke, and add a check so it does not break again.
 
-[![Watch the 20 second demo: one failed run, the step that broke, what it cost, and the fix check](public/media/uncoil-demo-poster.jpg)](https://github.com/Uncoil-dev/Uncoil/blob/main/public/media/uncoil-demo.mp4)
+[![Watch the 22 second demo: one failed run, the step that broke, what it cost, and the fix check](public/media/uncoil-demo-poster.jpg)](https://github.com/Uncoil-dev/Uncoil/blob/main/public/media/uncoil-demo.mp4)
 
 [Live demo](https://www.uncoil.dev/demo/project) · [Website](https://www.uncoil.dev) · [Docs](https://www.uncoil.dev/docs) · [Blog](https://www.uncoil.dev/blog) · [Status](https://www.uncoil.dev/status)
 

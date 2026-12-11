@@ -8,6 +8,7 @@ import { action, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { projectPlanTier } from "../src/lib/past-due-grace";
+import { startOfUtcMonth, summarizeHubRuns } from "../src/lib/hub-summary";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
 
 type DeploymentRegion = "eu" | "us";
@@ -717,6 +718,31 @@ export const getProjectsByUserOrOrg = query({
         .take(50);
 
     return projects.map(publicProject);
+  },
+});
+
+/** Per-project numbers for the projects overview: today's runs, cost and failures, plus this month's spend. */
+export const getHubSummaries = query({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+
+    const clerkOrgId = getOrgId(identity);
+    const projects = clerkOrgId
+      ? await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", clerkOrgId)).order("desc").take(50)
+      : await ctx.db.query("projects").withIndex("by_clerkUserId", (q) => q.eq("clerkUserId", identity.subject)).order("desc").take(50);
+
+    const now = Date.now();
+    const monthStart = startOfUtcMonth(now);
+    return await Promise.all(projects.map(async (project) => {
+      const runs = await ctx.db
+        .query("agentRuns")
+        .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id).gte("createdAt", monthStart))
+        .order("desc")
+        .take(500);
+      return { projectId: project._id, ...summarizeHubRuns(runs, now) };
+    }));
   },
 });
 

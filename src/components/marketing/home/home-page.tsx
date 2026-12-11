@@ -19,7 +19,6 @@ import { Security } from "./rounds/security";
 import { StackV5 } from "./rounds/stack-v5";
 import { Price } from "./price";
 import { Setup } from "./setup";
-import { WatchDemo } from "./watch-demo";
 import { SeamBand } from "./seam-band";
 import { PAPER as HERO_PAPER } from "./hero";
 import { DASHES } from "./rounds/broke-simple";
@@ -65,8 +64,6 @@ export function HomePage() {
         <Hero />
         <SeamBand from={SKIN.hero} to={SKIN.proof} seed={1} />
         <ProofStrip />
-        <WatchDemo />
-        <SeamBand from={SKIN.live} to={SKIN.paperRich} kind="dissolve" seed={3} />
         <PaperGround marks="broke" rich>
           <BrokeBento />
         </PaperGround>

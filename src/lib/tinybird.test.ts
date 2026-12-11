@@ -221,6 +221,11 @@ test("failureImpact creates the missing labels table and reads again instead of 
   assert.deepEqual(result, { types: [], series: [] });
 });
 
+test("daily costs turn the string counts ClickHouse sends into numbers", async () => {
+  reply = () => Response.json({ data: [{ day: "2026-12-11", totalCostUsd: 0.01, spanCount: "8" }] });
+  assert.deepEqual(await getDailyCosts("p", 7), [{ day: "2026-12-11", totalCostUsd: 0.01, spanCount: 8 }]);
+});
+
 test("the run_labels layout in code matches clickhouse/run_labels.sql, and creating it is idempotent", async () => {
   const { readFileSync } = await import("node:fs");
   const file = readFileSync(new URL("../../clickhouse/run_labels.sql", import.meta.url), "utf8");

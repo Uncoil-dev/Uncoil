@@ -141,6 +141,7 @@ describe("sitemap docs entries", () => {
     const endpointRoutes: Record<string, string> = {
       "/api/docs/mcp": "src/app/(frontend)/api/docs/mcp/route.ts",
       "/llms-full.txt": "src/app/(frontend)/llms-full.txt/route.ts",
+      "/connect.md": "src/app/(frontend)/connect.md/route.ts",
       "/blog/rss.xml": "src/app/(frontend)/blog/rss.xml/route.ts",
       "/changelog/rss.xml": "src/app/(frontend)/changelog/rss.xml/route.ts",
     };

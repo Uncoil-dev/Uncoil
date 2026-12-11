@@ -165,6 +165,47 @@ export const listByProject = query({
   },
 });
 
+/** Open alerts shown on the dashboard hub, newest first, across every project the caller can open. */
+export const listNeedingAttention = query({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return [];
+
+    const clerkOrgId = getOrgId(identity);
+    const projects = clerkOrgId
+      ? await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", clerkOrgId)).take(50)
+      : await ctx.db.query("projects").withIndex("by_clerkUserId", (q) => q.eq("clerkUserId", identity.subject)).take(50);
+
+    const perProject = await Promise.all(
+      projects.map(async (project) => {
+        const recent = await ctx.db
+          .query("alerts")
+          .withIndex("by_projectId", (q) => q.eq("projectId", project._id))
+          .order("desc")
+          .take(20);
+        return recent
+          .filter((alert) => (alert.state ?? "active") === "active" && alert.silencedBy === undefined)
+          .slice(0, 5)
+          .map((alert) => ({
+            _id: alert._id,
+            projectId: project._id,
+            projectName: project.name,
+            runId: alert.runId,
+            type: alert.type,
+            message: alert.message,
+            triggeredAt: alert.triggeredAt,
+          }));
+      }),
+    );
+
+    return perProject
+      .flat()
+      .sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt))
+      .slice(0, 8);
+  },
+});
+
 export const markAllRead = mutation({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {

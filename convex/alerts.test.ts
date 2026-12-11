@@ -340,3 +340,17 @@ test("annotators and viewers cannot change alert state; developers can", async (
   await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.alerts.updateState, { alertId: id, state: "muted" });
   expect(await state()).toBe("muted");
 });
+
+test("listNeedingAttention returns only active alerts from the caller's projects", async () => {
+  const { t, projectId, addAlert, owner } = await setup();
+  const otherProject = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "other-org", clerkUserId: "someone" }));
+  await t.run((ctx) => ctx.db.insert("alerts", { projectId: otherProject, runId: "foreign", type: "run_failed", message: "x", triggeredAt: "2026-01-01T00:00:00.000Z", state: "active" }));
+  const resolvedId = await addAlert("resolved-run");
+  await t.run((ctx) => ctx.db.patch(resolvedId, { state: "resolved" }));
+  await addAlert("open-run");
+
+  const items = await owner.query(api.alerts.listNeedingAttention, {});
+  expect(items.map((i) => i.runId)).toEqual(["open-run"]);
+  expect(items[0].projectId).toBe(projectId);
+  expect(await t.query(api.alerts.listNeedingAttention, {})).toEqual([]);
+});

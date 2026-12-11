@@ -8,6 +8,7 @@ import { eyebrow } from "@/components/dashboard/settings-kit";
 import { formatCost } from "@/components/dashboard/tracing/format";
 import { readLocalStorage } from "@/lib/safe-storage";
 import { resumeProjectId } from "@/lib/hub-summary";
+import { NeedsAttention } from "./needs-attention";
 import { YourProjects } from "./your-projects";
 import { WhatsNew } from "./whats-new";
 
@@ -44,7 +45,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
 
       <div className="mt-6 grid gap-6">
         <YourProjects projects={projects} summaries={summaries} />
-        {/* slot: needs-attention */}
+        <NeedsAttention projects={projects} />
         <WhatsNew />
         {/* slot: quick-start */}
         {/* slot: jump-to */}

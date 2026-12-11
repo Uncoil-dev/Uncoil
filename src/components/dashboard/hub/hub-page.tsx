@@ -8,6 +8,7 @@ import { eyebrow } from "@/components/dashboard/settings-kit";
 import { formatCost } from "@/components/dashboard/tracing/format";
 import { readLocalStorage } from "@/lib/safe-storage";
 import { resumeProjectId } from "@/lib/hub-summary";
+import { NeedsAttention } from "./needs-attention";
 import { YourProjects } from "./your-projects";
 
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
@@ -43,7 +44,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
 
       <div className="mt-6 grid gap-6">
         <YourProjects projects={projects} summaries={summaries} />
-        {/* slot: needs-attention */}
+        <NeedsAttention projects={projects} />
         {/* slot: whats-new */}
         {/* slot: quick-start */}
         {/* slot: jump-to */}

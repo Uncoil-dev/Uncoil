@@ -33,7 +33,7 @@ import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { neighbourRunIds, prefetchSpans } from "./span-prefetch";
-import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, traceRowLabel, traceTotals } from "./format";
+import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, startingQuery, traceRowLabel, traceTotals } from "./format";
 import { recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
 import { SampleDataBanner } from "./sample-data-controls";
@@ -107,7 +107,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   // Next.js syncs our history.replaceState calls into its router and can remount this page with the search
   // params it was first rendered with. The live URL is authoritative in the browser: merging stale server
   // params back in would resurrect removed filters or map mode after Show traces.
-  const [query, setQuery] = useState<TraceQuery>(() => ({ range: "90d", ...(typeof window === "undefined" ? initialQuery : withRememberedEnvironment(projectId, withPathTrace(currentUrlQuery(), initialQuery))) }));
+  const [query, setQuery] = useState<TraceQuery>(() => ({ range: "90d", ...(typeof window === "undefined" ? initialQuery : withRememberedEnvironment(projectId, withPathTrace(startingQuery(window.location.pathname, currentUrlQuery(), initialQuery), initialQuery))) }));
   const [helpOpen, setHelpOpen] = useState(false);
   const [data, setData] = useState<ListResponse | null>(null);
   const [facets, setFacets] = useState<FacetCounts>({});

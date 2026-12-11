@@ -65,7 +65,7 @@
     "clsx": "^2.1.1",
     "convex": "^1.51.1",
     "elkjs": "^0.12.2",
-    "framer-motion": "^14.14.0",
+    "framer-motion": "^15.0.1",
     "geist": "^1.9.2",
     "gpt-tokenizer": "^4.1.2",
     "graphql": "^17.1.0",

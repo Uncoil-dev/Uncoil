@@ -15,6 +15,7 @@ Every pull request description has a Changelog section: one ticked category and 
 
 ### Features
 - The projects overview has a "Needs attention" list: open failed-run, cost and slow-run alerts from all your projects, newest first, each linking to the exact run.
+- The projects overview has a "Jump to" strip with shortcuts to the docs, billing and plan, and inviting your team, pointed at the project you opened last.
 - Inviting a teammate now emails them a link to accept, with who invited them and to which workspace. The link is still shown on the Members page to copy, and works for 7 days.
 - Signed in on the cloud app? uncoil.dev now knows it: the site menu shows Dashboard and Sign out instead of Sign in and Start free, and Sign in or Start free links skip the region step and go straight to your dashboard. Only your region's name is shared with the public site; the sign-in itself stays on the cloud app.
 - Project owners now get an email when a run fails or a resolved error comes back, with the error and a link to the run. At most one an hour per project, with a one-click link to stop them.

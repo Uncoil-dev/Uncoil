@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { widgetConfigValidator, widgetLayoutValidator } from "./dashboardWidgetConfig";
 import { apiKeyScopeValidator } from "./apiKeyAccess";
 
 export default defineSchema({
@@ -323,6 +324,10 @@ export default defineSchema({
     projectId: v.id("projects"),
     widgetType: v.string(),
     position: v.number(),
+    // Settings of a "custom" chart: what it measures, how it is drawn, which runs it counts.
+    config: v.optional(widgetConfigValidator),
+    // Place on the 12-column board; missing until someone drags or resizes the tile.
+    layout: v.optional(widgetLayoutValidator),
     createdAt: v.number(),
   })
     .index("by_dashboardId", ["dashboardId"])

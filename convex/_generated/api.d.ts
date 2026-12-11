@@ -30,6 +30,7 @@ import type * as chatAlerts from "../chatAlerts.js";
 import type * as comments from "../comments.js";
 import type * as costCounters from "../costCounters.js";
 import type * as crons from "../crons.js";
+import type * as dashboardWidgetConfig from "../dashboardWidgetConfig.js";
 import type * as dashboards from "../dashboards.js";
 import type * as datasets from "../datasets.js";
 import type * as deviceLogins from "../deviceLogins.js";
@@ -109,6 +110,7 @@ declare const fullApi: ApiFromModules<{
   comments: typeof comments;
   costCounters: typeof costCounters;
   crons: typeof crons;
+  dashboardWidgetConfig: typeof dashboardWidgetConfig;
   dashboards: typeof dashboards;
   datasets: typeof datasets;
   deviceLogins: typeof deviceLogins;

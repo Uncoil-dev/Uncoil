@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 const H = 170;
+/** Chart height for the tile being drawn; a taller tile on the board gives its chart more room. */
+export const ChartHeight = createContext(H);
 const PAD = { left: 38, right: 8, top: 8, bottom: 22 };
 const INK = "#E6E9EE";
 const MUTED = "#6B7380";
@@ -42,6 +44,7 @@ function Tooltip({ left, children }: { left: number; children: React.ReactNode }
 
 /** Thin columns with a 2px gap; `extra` is drawn over the base in red (failed runs). */
 export function Columns({ points, format, extraLabel, label }: { points: Array<{ label: string; value: number; extra?: number }>; format: Format; extraLabel?: string; label: string }) {
+  const H = useContext(ChartHeight);
   const [wrap, W] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
   const max = niceMax(Math.max(0, ...points.map((point) => point.value)));
@@ -78,6 +81,7 @@ export function Columns({ points, format, extraLabel, label }: { points: Array<{
 
 /** Two thin lines on one axis with a legend and a crosshair tooltip. */
 export function Lines({ points, format, aLabel, bLabel, label }: { points: Array<{ label: string; a: number | null; b: number | null }>; format: Format; aLabel: string; bLabel: string; label: string }) {
+  const H = useContext(ChartHeight);
   const [wrap, W] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
   const max = niceMax(Math.max(0, ...points.flatMap((point) => [point.a ?? 0, point.b ?? 0])));

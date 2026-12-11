@@ -72,7 +72,7 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
 
   async function guarded(action: () => Promise<void>, fallback: string) {
     setBusy(true); setNotice(null);
-    try { await action(); } catch (reason) { setNotice({ tone: "error", text: friendly(reason, fallback) }); } finally { setBusy(false); }
+    try { await action(); return true; } catch (reason) { setNotice({ tone: "error", text: friendly(reason, fallback) }); return false; } finally { setBusy(false); }
   }
   const submitName = (event: React.FormEvent) => {
     event.preventDefault();
@@ -89,7 +89,7 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
       setNaming(null); setName("");
     }, "That did not save. Check your connection and try again.");
   };
-  const saveLayout = (items: GridItem[]) => current && guarded(async () => { await store.saveLayout(current.id, items.map(({ i, ...place }) => ({ widgetId: i, layout: place }))); }, "Could not save the new layout.");
+  const saveLayout = async (items: GridItem[]) => { const board = current; return board ? guarded(async () => { await store.saveLayout(board.id, items.map(({ i, ...place }) => ({ widgetId: i, layout: place }))); }, "Could not save the new layout.") : false; };
   // Keyboard way to move a tile: it trades places (and sizes) with its neighbour in reading order.
   const move = (widgetId: string, direction: -1 | 1) => {
     const other = order[order.indexOf(widgetId) + direction];
@@ -106,8 +106,9 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
     setBuilding(null); setGallery(false); setNotice({ tone: "ok", text: building.widgetId ? `${config.title} saved.` : `${config.title} added to the board.` });
   }, "Could not save that chart.");
   const drop = (type: string, at: { x: number; y: number }, others: GridItem[]) => current && !widgets.some((w) => w.widgetType === type) && guarded(async () => {
-    await store.addWidget(current.id, type, { ...at, w: widgetInfo(type)?.wide ? 12 : 6, h: 7 });
+    // The other tiles are saved first, already moved out of the way, so the new tile never overlaps them.
     await store.saveLayout(current.id, others.map(({ i, ...place }) => ({ widgetId: i, layout: place })));
+    await store.addWidget(current.id, type, { ...at, w: widgetInfo(type)?.wide ? 12 : 6, h: 7 });
   }, "Could not add that widget.");
   const remove = (widgetId: string) => current && guarded(async () => { await store.removeWidget(current.id, widgetId); }, "Could not remove that widget.");
 
@@ -200,7 +201,7 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
                 {!widgets.length ? (
                   <EmptyState eyebrow="Board" title="Build the view you check every morning" why="Pick the charts that matter to you: runs, errors, cost by model. This board keeps them in one place." sample={<SampleBoard />} action={{ label: "Add a widget", onClick: () => setGallery(true) }} />
                 ) : (
-                  <BoardGrid layout={layout} onSave={(items) => void saveLayout(items)} onDropWidget={gallery ? drop : undefined} tile={(id, rows) => {
+                  <BoardGrid layout={layout} onSave={saveLayout} onDropWidget={gallery ? drop : undefined} tile={(id, rows) => {
                     const widget = widgets.find((w) => w.id === id);
                     if (!widget) return null;
                     const custom = widget.widgetType === "custom" && widget.config ? widget.config : null;

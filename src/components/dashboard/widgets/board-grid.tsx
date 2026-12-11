@@ -19,7 +19,7 @@ const plain = (layout: Layout): GridItem[] => layout.filter((item) => item.i !==
 export function BoardGrid({ layout, tile, onSave, onDropWidget, readOnly = false }: {
   layout: GridItem[];
   tile: (id: string, rows: number) => React.ReactNode;
-  onSave: (layout: GridItem[]) => void;
+  onSave: (layout: GridItem[]) => Promise<boolean> | void;
   onDropWidget?: (type: string, at: { x: number; y: number }, others: GridItem[]) => void;
   readOnly?: boolean;
 }) {
@@ -42,7 +42,8 @@ export function BoardGrid({ layout, tile, onSave, onDropWidget, readOnly = false
     const items = plain(next);
     if (sameLayout(items, local)) return;
     setLocal(items);
-    onSave(items);
+    // A layout the server refused goes back to the last saved one.
+    void Promise.resolve(onSave(items)).then((saved) => { if (saved === false) setLocal(layout); });
   };
   const reading = [...local].sort((a, b) => a.y - b.y || a.x - b.x);
 
@@ -53,7 +54,7 @@ export function BoardGrid({ layout, tile, onSave, onDropWidget, readOnly = false
       ) : (
         <ReactGridLayout
           width={width}
-          layout={local}
+          layout={local.map((item) => ({ ...item, minW: 2, minH: 3 }))}
           gridConfig={{ cols: GRID_COLUMNS, rowHeight: ROW_HEIGHT, margin: [GRID_GAP, GRID_GAP], containerPadding: [0, 0] }}
           dragConfig={{ enabled: !readOnly, handle: ".tile-grip", cancel: "button,a,input,select", enableUserSelectHack: false }}
           resizeConfig={{ enabled: !readOnly, handles: ["se"], handleComponent: (axis, ref) => <span ref={ref as React.Ref<HTMLSpanElement>} aria-hidden className={`react-resizable-handle react-resizable-handle-${axis} !bg-none after:!border-[#F4D44D]`} /> }}

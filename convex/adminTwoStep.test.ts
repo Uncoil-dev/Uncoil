@@ -1,0 +1,55 @@
+import { convexTest } from "convex-test";
+import { expect, test } from "vitest";
+import { api, components } from "./_generated/api";
+import authSchema from "./betterAuth/schema";
+import schema from "./schema";
+import { base32Decode, totpAt } from "./adminTotp";
+
+const modules = import.meta.glob("./**/*.ts");
+
+async function setup() {
+  const t = convexTest(schema, modules);
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const now = Date.now();
+  const email = "admin@uncoil.dev";
+  const user = (await t.mutation(components.betterAuth.adapter.create, {
+    input: { model: "user", data: { name: "Admin", email, emailVerified: true, createdAt: now, updatedAt: now } } as never,
+  })) as { _id: string };
+  return { t, admin: t.withIdentity({ subject: user._id, email, sessionId: "session-1" }), otherSession: t.withIdentity({ subject: user._id, email, sessionId: "session-2" }) };
+}
+
+const codeFor = (secret: string) => totpAt(base32Decode(secret), Date.now() / 1000);
+
+test("an admin sets up the code once, and a right code opens admin for that sign-in only", async () => {
+  const { t, admin, otherSession } = await setup();
+  expect(await admin.query(api.adminTwoStep.status, {})).toEqual({ enrolled: false, passedUntil: null });
+  const { secret, url } = await admin.action(api.adminTwoStep.startSetup, {});
+  expect(url).toContain(`secret=${secret}`);
+  const right = await codeFor(secret);
+  expect(await admin.action(api.adminTwoStep.verify, { code: right === "000000" ? "111111" : "000000" })).toEqual({ ok: false, reason: "wrong_code" });
+  expect(await admin.action(api.adminTwoStep.verify, { code: right })).toEqual({ ok: true });
+  const status = await admin.query(api.adminTwoStep.status, {});
+  expect(status.enrolled).toBe(true);
+  expect(status.passedUntil).toBeGreaterThan(Date.now() + 11 * 3600 * 1000);
+  expect((await otherSession.query(api.adminTwoStep.status, {})).passedUntil).toBeNull();
+  await expect(admin.action(api.adminTwoStep.startSetup, {})).rejects.toThrow("already set up");
+  const log = await t.run((ctx) => ctx.db.query("adminAuditLog").collect());
+  expect(log.map((e) => e.action)).toEqual(["admin.twoStep.setup"]);
+});
+
+test("five wrong codes lock code entry, even for the right code", async () => {
+  const { admin } = await setup();
+  const { secret } = await admin.action(api.adminTwoStep.startSetup, {});
+  const right = await codeFor(secret);
+  const wrong = right === "123456" ? "654321" : "123456";
+  for (let i = 0; i < 5; i += 1) await admin.action(api.adminTwoStep.verify, { code: wrong });
+  expect(await admin.action(api.adminTwoStep.verify, { code: right })).toEqual({ ok: false, reason: "locked" });
+});
+
+test("people who are not admins cannot start setup or check codes", async () => {
+  const { t } = await setup();
+  const stranger = t.withIdentity({ subject: "x", email: "someone@gmail.com", sessionId: "s" });
+  await expect(stranger.action(api.adminTwoStep.startSetup, {})).rejects.toThrow("Admin access required");
+  await expect(stranger.action(api.adminTwoStep.verify, { code: "123456" })).rejects.toThrow("Admin access required");
+  await expect(stranger.query(api.adminTwoStep.status, {})).rejects.toThrow("Admin access required");
+});

@@ -101,6 +101,18 @@ export function renderSetupEmail(args: { name?: string; projectId: string; origi
   return { subject: "Your Uncoil setup steps", html, text };
 }
 
+/** Team invitation: who invited them, to which workspace, and one button to accept. The link lasts 7 days. */
+export function renderInviteEmail(args: { inviterName?: string; workspace: string; role: string; url: string; origin: string; assets?: string }): RenderedEmail {
+  const inviter = (args.inviterName ?? "").trim().slice(0, 80) || "A teammate";
+  const workspace = args.workspace.trim().slice(0, 80) || "their workspace";
+  const role = args.role.trim().slice(0, 40) || "member";
+  const intro = `${escapeHtml(inviter)} invited you to the Uncoil workspace <strong>${escapeHtml(workspace)}</strong> as ${escapeHtml(role)}. Uncoil shows every step, model call, tool call, cost and failure your AI agents make.`;
+  const content = `${button("Accept the invitation", args.url)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">Sign in or create an account with this email address, then accept. The link works for 7 days. If you weren't expecting this, you can ignore it.</p>${signoff()}`;
+  const html = shell({ tag: "Invite", hero: "welcome-hero.png", heroAlt: "A trace waterfall: spans cascading across the screen, the first trace arriving in yellow.", assets: args.assets ?? args.origin, greeting: "Hi there", heading: `You're invited to ${mark(workspace)}`, intro, content, footer: `You're getting this because ${escapeHtml(inviter)} invited this address. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `Hi there,\n\n${inviter} invited you to the Uncoil workspace "${workspace}" as ${role}.\n\nAccept the invitation: ${args.url}\n\nSign in or create an account with this email address, then accept. The link works for 7 days. If you weren't expecting this, you can ignore it.\n\nKristoffer\nFounder, Uncoil\nkb@uncoil.dev`;
+  return { subject: `${inviter} invited you to ${workspace} on Uncoil`, html, text };
+}
+
 /** Tells the project owner a run failed, or that an error they resolved came back. Sent at most once an hour per project. */
 export function renderFailureEmail(args: { projectName: string; projectId: string; runId: string; message: string; cameBack: boolean; unsubscribe: string; origin: string; assets?: string }): RenderedEmail {
   const project = args.projectName.trim().slice(0, 80) || "your project";

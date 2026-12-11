@@ -34,6 +34,12 @@ describe("crashFingerprint", () => {
     expect(crashFingerprint({ ...base, message: "other" })).not.toBe(fp);
     expect(crashFingerprint({ ...base, stack: "Error\n    at baz (b.js:2:2)" })).not.toBe(fp);
   });
+
+  it("ignores per-request ids so repeats share one fingerprint", () => {
+    const a = { ...base, message: "POST /api/ingest span storage: [Request ID: d74de3d675bd3476] Server Error" };
+    const b = { ...base, message: "POST /api/ingest span storage: [Request ID: be8704ed23889a09] Server Error" };
+    expect(crashFingerprint(a)).toBe(crashFingerprint(b));
+  });
 });
 
 describe("reportCrash", () => {

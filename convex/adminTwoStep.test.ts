@@ -53,3 +53,22 @@ test("people who are not admins cannot start setup or check codes", async () => 
   await expect(stranger.action(api.adminTwoStep.verify, { code: "123456" })).rejects.toThrow("Admin access required");
   await expect(stranger.query(api.adminTwoStep.status, {})).rejects.toThrow("Admin access required");
 });
+
+test("admin data stays shut until the code is passed in this sign-in", async () => {
+  const { admin, otherSession } = await setup();
+  await expect(admin.query(api.leads.list, {})).rejects.toThrow("Admin code required");
+  expect(await admin.query(api.admin.access, {})).toEqual({ authenticated: true, allowed: true, passed: false });
+  const { secret } = await admin.action(api.adminTwoStep.startSetup, {});
+  await admin.action(api.adminTwoStep.verify, { code: await codeFor(secret) });
+  await expect(admin.query(api.leads.list, {})).resolves.toEqual([]);
+  expect((await admin.query(api.admin.access, {})).passed).toBe(true);
+  await expect(otherSession.query(api.leads.list, {})).rejects.toThrow("Admin code required");
+});
+
+test("passing the code again in the same sign-in keeps admin open", async () => {
+  const { admin } = await setup();
+  const { secret } = await admin.action(api.adminTwoStep.startSetup, {});
+  await admin.action(api.adminTwoStep.verify, { code: await codeFor(secret) });
+  await admin.action(api.adminTwoStep.verify, { code: await codeFor(secret) });
+  await expect(admin.query(api.leads.list, {})).resolves.toEqual([]);
+});

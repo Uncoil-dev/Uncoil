@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { action, internalMutation, internalQuery, query } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { requireAdmin } from "./adminGuard";
+import { requireAdminAccount } from "./adminGuard";
 import { base32Decode, base32Encode, otpauthUrl, verifyTotp } from "./adminTotp";
 
 // Admin two-step check: an authenticator-app code on top of sign-in, whatever the sign-in method
@@ -14,7 +14,7 @@ const LOCK_MS = 15 * 60 * 1000;
 export const status = query({
   args: {},
   handler: async (ctx) => {
-    const { email } = await requireAdmin(ctx);
+    const { email } = await requireAdminAccount(ctx);
     const identity = await ctx.auth.getUserIdentity();
     const row = await ctx.db.query("adminTwoStep").withIndex("by_email", (q) => q.eq("email", email)).unique();
     const sessionId = typeof identity?.sessionId === "string" ? identity.sessionId : null;
@@ -26,7 +26,7 @@ export const status = query({
 export const caller = internalQuery({
   args: {},
   handler: async (ctx) => {
-    const { email } = await requireAdmin(ctx);
+    const { email } = await requireAdminAccount(ctx);
     const identity = await ctx.auth.getUserIdentity();
     const row = await ctx.db.query("adminTwoStep").withIndex("by_email", (q) => q.eq("email", email)).unique();
     return { email, sessionId: typeof identity?.sessionId === "string" ? identity.sessionId : null, row };
@@ -55,7 +55,9 @@ export const recordAttempt = internalMutation({
       return;
     }
     await ctx.db.patch(row._id, { failures: 0, lockedUntil: undefined, confirmedAt: row.confirmedAt ?? now });
-    await ctx.db.insert("adminStepUps", { email: args.email, sessionId: args.sessionId, expiresAt: now + STEP_UP_MS });
+    const stepUp = await ctx.db.query("adminStepUps").withIndex("by_sessionId", (q) => q.eq("sessionId", args.sessionId)).unique();
+    if (stepUp) await ctx.db.patch(stepUp._id, { email: args.email, expiresAt: now + STEP_UP_MS });
+    else await ctx.db.insert("adminStepUps", { email: args.email, sessionId: args.sessionId, expiresAt: now + STEP_UP_MS });
     await ctx.db.insert("adminAuditLog", {
       actorEmail: args.email, action: row.confirmedAt ? "admin.twoStep.pass" : "admin.twoStep.setup",
       targetType: "admin", targetId: args.email, summary: row.confirmedAt ? "Passed the admin code" : "Set up the admin code", createdAt: now,

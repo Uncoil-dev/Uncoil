@@ -210,6 +210,22 @@ test("failureImpact compares with the period just before and reads latest labels
   assert.match(String(calls[1].init.body), /toStartOfDay\(createdAt\) AS bucket/);
 });
 
+test("failureImpact creates the missing labels table and reads again instead of failing", async () => {
+  let missing = true;
+  reply = (call) => {
+    if (/CREATE TABLE IF NOT EXISTS run_labels/.test(String(call.init.body))) { missing = false; return new Response(""); }
+    return missing ? new Response("Code: 60. DB::Exception: Unknown table run_labels. (UNKNOWN_TABLE)", { status: 404 }) : Response.json({ data: [] });
+  };
+  calls.length = 0;
+  const result = await failureImpact("p", 0, 86_400_000);
+  assert.deepEqual(result, { types: [], series: [] });
+});
+
+test("daily costs turn the string counts ClickHouse sends into numbers", async () => {
+  reply = () => Response.json({ data: [{ day: "2026-12-11", totalCostUsd: 0.01, spanCount: "8" }] });
+  assert.deepEqual(await getDailyCosts("p", 7), [{ day: "2026-12-11", totalCostUsd: 0.01, spanCount: 8 }]);
+});
+
 test("the run_labels layout in code matches clickhouse/run_labels.sql, and creating it is idempotent", async () => {
   const { readFileSync } = await import("node:fs");
   const file = readFileSync(new URL("../../clickhouse/run_labels.sql", import.meta.url), "utf8");

@@ -1,6 +1,6 @@
 # Uncoil
 
-> Uncoil is an observability and evaluation platform for AI agents. It helps engineering teams trace agent runs, inspect tool and model calls, monitor cost and quality, evaluate changes, and investigate production failures.
+> Uncoil is an observability and evaluation platform for AI agents. It helps teams trace agent runs, inspect tool and model calls, monitor cost and quality, evaluate changes, and debug failures.
 
 Public pages use the canonical origin https://www.uncoil.dev. Every docs page is also plain Markdown at https://www.uncoil.dev/docs/<slug>.md. Do not infer that roadmap items or third-party integrations are generally available unless the linked page says so.
 
@@ -19,7 +19,7 @@ Public pages use the canonical origin https://www.uncoil.dev. Every docs page is
 - [What is in a trace](https://www.uncoil.dev/docs/trace-anatomy): The fields on every run and span.
 - [Feedback and scores](https://www.uncoil.dev/docs/feedback-and-scores): Attach end-user feedback and typed scores to traces.
 - [Troubleshoot your first trace](https://www.uncoil.dev/docs/troubleshooting): Fix missing runs, zero cost and duplicate calls.
-- [Set up Uncoil with your coding agent](https://www.uncoil.dev/docs/agent-setup): One prompt for any coding agent, or the Claude Code [plugin](https://www.uncoil.dev/docs/claude-plugin).
+- [Set up Uncoil with your coding agent](https://www.uncoil.dev/docs/agent-setup): a prompt, the [plugin](https://www.uncoil.dev/docs/claude-plugin), or [connect the agent](https://www.uncoil.dev/connect.md).
 - [API reference](https://www.uncoil.dev/docs/api): Uncoil API concepts and endpoints.
 - [Evaluation](https://www.uncoil.dev/docs/evaluation): Guidance for evaluating agent behavior and quality.
 - Observe: [Alerts](https://www.uncoil.dev/docs/alerts), [Costs](https://www.uncoil.dev/docs/costs), [Spend Guard](https://www.uncoil.dev/docs/spend-guard), [Tool calls](https://www.uncoil.dev/docs/tool-calls), [Tags and metadata](https://www.uncoil.dev/docs/tags-and-metadata), [Redaction](https://www.uncoil.dev/docs/redaction), [Export](https://www.uncoil.dev/docs/export), [AI gateway](https://www.uncoil.dev/docs/ai-gateway), [Failure types](https://www.uncoil.dev/docs/failure-types).

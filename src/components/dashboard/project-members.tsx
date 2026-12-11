@@ -73,7 +73,7 @@ export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { 
     if (result.error) return setStatus(result.error);
     setInviteEmail("");
     await loadInvitations();
-    setStatus("Invitation created. Copy its link below and send it to them. It works for 7 days.");
+    setStatus("Invitation emailed. You can also copy its link below. It works for 7 days.");
   }
 
   async function copy(text: string) {

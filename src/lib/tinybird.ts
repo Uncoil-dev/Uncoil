@@ -883,6 +883,17 @@ export type FailureImpactRow = {
  * failureType holds the runs that did not fail, so shares can be taken of all runs.
  */
 export async function failureImpact(projectId: string, fromMs: number, toMs: number) {
+  try {
+    return await readFailureImpact(projectId, fromMs, toMs);
+  } catch (error) {
+    // The labels table is created by the first labelling sweep; before that the page shows an empty list instead of an error.
+    if (!/UNKNOWN_TABLE/.test(String(error))) throw error;
+    await ensureRunLabelsTable();
+    return readFailureImpact(projectId, fromMs, toMs);
+  }
+}
+
+async function readFailureImpact(projectId: string, fromMs: number, toMs: number) {
   const span = Math.max(1, toMs - fromMs);
   const at = (ms: number) => `toDateTime(${Math.floor(ms / 1000)})`;
   const scope = `projectId = '${sqlString(projectId)}' AND createdAt >= ${at(fromMs - span)} AND createdAt < ${at(toMs)}`;

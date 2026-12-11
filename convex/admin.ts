@@ -1,6 +1,7 @@
-import { query, type QueryCtx } from "./_generated/server";
+import { query } from "./_generated/server";
 import { components } from "./_generated/api";
-import { isAllowedAdminEmail } from "./adminAccess";
+import { adminAccountEmail, passedAdminCode, requireAdmin, type AuthUser } from "./adminGuard";
+import { attentionItems } from "./adminAttention";
 import { isSetupCheckRun, minutesToFirstTrace } from "../src/lib/onboarding-runs";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 
@@ -8,42 +9,13 @@ import { projectPlanTier } from "../src/lib/past-due-grace";
 // the lead inbox already uses (UNCOIL_LIBRARY_ADMIN_EMAILS, UNCOIL_ADMIN_USER_IDS).
 const CAP = 500;
 
-type AuthUser = { id?: string; _id?: string; name: string; email: string; emailVerified: boolean; createdAt: number };
-
-function list(name: string) {
-  return ((process.env[name] ?? process.env[name.replace("UNCOIL_", "TRACIFY_")]) ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-}
-
-/**
- * Admin access is enforced here, on the backend. The caller must be on the
- * allowlist AND have a verified email address on their account.
- */
-async function adminEmail(ctx: QueryCtx) {
-  const identity = await ctx.auth.getUserIdentity();
-  if (!identity) return null;
-  const email = identity.email?.toLowerCase();
-  const allowed = list("UNCOIL_ADMIN_USER_IDS").includes(identity.subject) || isAllowedAdminEmail(email, list("UNCOIL_LIBRARY_ADMIN_EMAILS"));
-  if (!allowed || !email) return null;
-  const account = (await ctx.runQuery(components.betterAuth.adapter.findOne, {
-    model: "user",
-    where: [{ field: "email", value: email }],
-  })) as AuthUser | null;
-  if (!account || account.emailVerified !== true) return null;
-  return email;
-}
-
-async function requireAdmin(ctx: QueryCtx) {
-  const email = await adminEmail(ctx);
-  if (!email) throw new Error("Admin access required");
-  return { email };
-}
-
-/** Lets the app decide whether to show the Admin link and page. Never throws. */
+/** Lets the app decide whether to show the Admin link, the page, and the code screen. Never throws. */
 export const access = query({
   args: {},
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
-    return { authenticated: !!identity, allowed: !!identity && !!(await adminEmail(ctx)) };
+    const email = identity ? await adminAccountEmail(ctx) : null;
+    return { authenticated: !!identity, allowed: !!email, passed: !!email && (await passedAdminCode(ctx, email)) };
   },
 });
 
@@ -123,16 +95,20 @@ export const overview = query({
 
     const leadDocs = await ctx.db.query("leadSubmissions").withIndex("by_createdAt").order("desc").take(CAP);
     const leads = leadDocs.map((l) => ({
-      id: l._id, name: l.name, email: l.email, company: l.company ?? null, intent: l.intent,
-      status: l.status, source: l.sourcePath, createdAt: l.createdAt,
+      id: l._id, name: l.name, email: l.email, company: l.company ?? null, intent: l.intent, message: l.message ?? null,
+      status: l.status, source: l.sourcePath, emailStatus: l.internalEmailStatus ?? null, createdAt: l.createdAt,
     }));
     const answerDocs = await ctx.db.query("onboardingAnswers").withIndex("by_createdAt").order("desc").take(CAP);
     const answers = answerDocs.map((a) => ({ id: a._id, email: a.email ?? null, name: a.name ?? null, answer: a.answer, createdAt: a.createdAt }));
     const auditDocs = await ctx.db.query("auditLogs").order("desc").take(200);
-    const audit = auditDocs.map((a) => ({
-      id: a._id, actor: a.actorEmail ?? a.actorId, action: a.action, summary: a.summary,
-      project: nameById.get(a.projectId) ?? "Deleted project", createdAt: a.createdAt,
-    }));
+    const adminAuditDocs = await ctx.db.query("adminAuditLog").withIndex("by_createdAt").order("desc").take(100);
+    const audit = [
+      ...auditDocs.map((a) => ({
+        id: String(a._id), actor: a.actorEmail ?? a.actorId, action: a.action, summary: a.summary,
+        project: nameById.get(a.projectId) ?? "Deleted project", createdAt: a.createdAt,
+      })),
+      ...adminAuditDocs.map((a) => ({ id: String(a._id), actor: a.actorEmail, action: a.action, summary: a.summary, project: "Admin", createdAt: a.createdAt })),
+    ].sort((x, y) => y.createdAt - x.createdAt).slice(0, 200);
 
     const planCounts: Record<string, number> = { free: 0, pro: 0, team: 0, enterprise: 0 };
     for (const p of projects) planCounts[p.plan] = (planCounts[p.plan] ?? 0) + 1;
@@ -159,13 +135,13 @@ export const overview = query({
 
     // Things a person should look at first.
     const pastDue = projects.filter((p) => p.subscription === "past_due" || p.subscription === "unpaid");
-    const attention = [
-      ...(leads.filter((l) => l.status === "new").length ? [{ kind: "leads", tone: "warn", text: `${leads.filter((l) => l.status === "new").length} new lead(s) waiting for a reply`, tab: "Leads" }] : []),
-      ...(pastDue.length ? [{ kind: "billing", tone: "bad", text: `${pastDue.length} project(s) with a failed payment`, tab: "Billing" }] : []),
-      ...(alertDocs.some((a) => (a.state ?? "active") === "active") ? [{ kind: "alerts", tone: "warn", text: `${alertDocs.filter((a) => (a.state ?? "active") === "active").length} active alert(s)`, tab: "Alerts" }] : []),
-      ...(runs24h.filter((r) => r.status === "failed").length ? [{ kind: "runs", tone: "warn", text: `${runs24h.filter((r) => r.status === "failed").length} failed run(s) in the last day`, tab: "Activity" }] : []),
-      ...(users.filter((u) => !u.verified && u.signedUpAt >= now - 7 * DAY).length ? [{ kind: "users", tone: "mute", text: `${users.filter((u) => !u.verified && u.signedUpAt >= now - 7 * DAY).length} new sign-up(s) not verified yet`, tab: "Users" }] : []),
-    ];
+    const attention = attentionItems({
+      newLeads: leads.filter((l) => l.status === "new").length,
+      pastDue: pastDue.length,
+      activeAlerts: alertDocs.filter((a) => (a.state ?? "active") === "active").length,
+      failedRuns24h: runs24h.filter((r) => r.status === "failed").length,
+      unverifiedSignups7d: users.filter((u) => !u.verified && u.signedUpAt >= now - 7 * DAY).length,
+    });
 
     return {
       generatedAt: now,

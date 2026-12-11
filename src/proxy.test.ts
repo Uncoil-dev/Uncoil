@@ -102,3 +102,22 @@ describe("deployment host routing", () => {
     expect(proxy(new NextRequest("https://www.uncoil.dev/sign-in", { headers: { "x-forwarded-host": "www.uncoil.dev" } })).headers.get("x-robots-tag")).toBeNull();
   });
 });
+
+describe("signed-in hint for the public site", () => {
+  function cloudPage(cookie?: string) {
+    process.env.NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND = "cloud";
+    return proxy(new NextRequest("https://eu.cloud.uncoil.dev/dashboard", { headers: cookie ? { cookie } : {} }));
+  }
+
+  it("tells the whole uncoil.dev domain which region a signed-in visitor uses", () => {
+    const hint = cloudPage("__Secure-better-auth.session_token=abc").cookies.get("uncoil_signed_in");
+    expect(hint?.value).toBe("eu");
+    expect(hint?.domain).toBe(".uncoil.dev");
+    expect(hint?.httpOnly).toBe(false);
+  });
+
+  it("removes the hint once the session cookie is gone, and leaves visitors without one alone", () => {
+    expect(cloudPage("uncoil_signed_in=eu").cookies.get("uncoil_signed_in")?.maxAge).toBe(0);
+    expect(cloudPage().cookies.get("uncoil_signed_in")).toBeUndefined();
+  });
+});

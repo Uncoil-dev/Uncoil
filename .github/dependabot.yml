@@ -18,6 +18,13 @@ updates:
         versions: [">=4.3.4"]
       - dependency-name: "@tailwindcss/postcss"
         versions: [">=4.3.4"]
+      # The repo stays on TypeScript 5 (typescript-eslint does not support
+      # TypeScript 6 or later yet) and ESLint 9 (the Next lint config does
+      # not support ESLint 10 yet).
+      - dependency-name: "typescript"
+        versions: [">=6"]
+      - dependency-name: "eslint"
+        versions: [">=10"]
     open-pull-requests-limit: 5
 
   - package-ecosystem: "npm"

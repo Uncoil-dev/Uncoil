@@ -100,3 +100,28 @@ export function renderSetupEmail(args: { name?: string; projectId: string; origi
   const text = `${hi}\n\nYou asked for the setup steps by email.\n\n1. Open this email on your computer, in your project folder.\n2. Paste the prompt below into Claude Code, Cursor or Codex.\n3. Approve the sign-in link it shows. No key is ever pasted.\n\n--- prompt ---\n${args.prompt}\n--- end ---\n\nOpen the setup: ${url}\n\nStuck? Reply and I'll help.\n\nKristoffer\nFounder, Uncoil\nkb@uncoil.dev`;
   return { subject: "Your Uncoil setup steps", html, text };
 }
+
+/** Team invitation: who invited them, to which workspace, and one button to accept. The link lasts 7 days. */
+export function renderInviteEmail(args: { inviterName?: string; workspace: string; role: string; url: string; origin: string; assets?: string }): RenderedEmail {
+  const inviter = (args.inviterName ?? "").trim().slice(0, 80) || "A teammate";
+  const workspace = args.workspace.trim().slice(0, 80) || "their workspace";
+  const role = args.role.trim().slice(0, 40) || "member";
+  const intro = `${escapeHtml(inviter)} invited you to the Uncoil workspace <strong>${escapeHtml(workspace)}</strong> as ${escapeHtml(role)}. Uncoil shows every step, model call, tool call, cost and failure your AI agents make.`;
+  const content = `${button("Accept the invitation", args.url)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">Sign in or create an account with this email address, then accept. The link works for 7 days. If you weren't expecting this, you can ignore it.</p>${signoff()}`;
+  const html = shell({ tag: "Invite", hero: "welcome-hero.png", heroAlt: "A trace waterfall: spans cascading across the screen, the first trace arriving in yellow.", assets: args.assets ?? args.origin, greeting: "Hi there", heading: `You're invited to ${mark(workspace)}`, intro, content, footer: `You're getting this because ${escapeHtml(inviter)} invited this address. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `Hi there,\n\n${inviter} invited you to the Uncoil workspace "${workspace}" as ${role}.\n\nAccept the invitation: ${args.url}\n\nSign in or create an account with this email address, then accept. The link works for 7 days. If you weren't expecting this, you can ignore it.\n\nKristoffer\nFounder, Uncoil\nkb@uncoil.dev`;
+  return { subject: `${inviter} invited you to ${workspace} on Uncoil`, html, text };
+}
+
+/** Tells the project owner a run failed, or that an error they resolved came back. Sent at most once an hour per project. */
+export function renderFailureEmail(args: { projectName: string; projectId: string; runId: string; message: string; cameBack: boolean; unsubscribe: string; origin: string; assets?: string }): RenderedEmail {
+  const project = args.projectName.trim().slice(0, 80) || "your project";
+  const error = args.message.trim().slice(0, 300) || "No error message was sent.";
+  const base = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}`;
+  const run = `${base}/tracing/${encodeURIComponent(args.runId)}`;
+  const lead = args.cameBack ? `An error you marked resolved came back in <strong>${escapeHtml(project)}</strong>.` : `A run in <strong>${escapeHtml(project)}</strong> failed.`;
+  const content = `${codePanel("Error", [error], true)}<div style="height:16px;"></div>${button("Open the run", run)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">The run shows each step, so you can see where it broke. More failures within the hour are on the <a href="${escapeHtml(`${base}/tracing`)}" style="color:${INK};font-weight:700;">Tracing page</a>, not in more emails.</p>${signoff()}`;
+  const html = shell({ tag: args.cameBack ? "Came back" : "Failed run", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the run stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: args.cameBack ? `An error ${mark("came back.")}` : `A run ${mark("failed.")}`, intro: `${lead} Here is what it said.`, content, footer: `You get at most one of these an hour, per project you own. <a href="${escapeHtml(args.unsubscribe)}" style="color:${YELLOW};">Stop failure emails</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `${args.cameBack ? `An error you marked resolved came back in "${project}".` : `A run in "${project}" failed.`}\n\nError: ${error}\n\nOpen the run: ${run}\n\nYou get at most one of these an hour, per project you own. Stop failure emails: ${args.unsubscribe}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: args.cameBack ? `Uncoil: an error came back in ${project}` : `Uncoil: a run failed in ${project}`, html, text };
+}

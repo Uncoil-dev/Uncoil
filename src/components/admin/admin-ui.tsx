@@ -60,7 +60,7 @@ export function PixelBars({
 
 export function Panel({ title, hint, children, dark = true, className = "", right }: { title: string; hint?: string; children: ReactNode; dark?: boolean; className?: string; right?: ReactNode }) {
   return (
-    <section className={`adm-rise border ${dark ? "border-[#090909] bg-[#090909] text-[#eceae3]" : "border-[#090909]/20 bg-[#f6f4ee] text-[#090909]"} p-5 ${className}`}>
+    <section className={`adm-rise border ${dark ? "border-[#eceae3]/10 bg-[#141414] text-[#eceae3]" : "border-[#eceae3]/10 bg-[#111111] text-[#eceae3]"} p-5 ${className}`}>
       <div className="mb-4 flex items-start justify-between gap-3">
         <div>
           <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] opacity-70">{title}</h2>
@@ -75,7 +75,7 @@ export function Panel({ title, hint, children, dark = true, className = "", righ
 
 export function Tile({ label, value, sub, delay = 0 }: { label: string; value: ReactNode; sub?: string; delay?: number }) {
   return (
-    <div className="adm-rise border border-[#090909] bg-[#090909] p-4 text-[#eceae3]" style={{ animationDelay: `${delay}ms` }}>
+    <div className="adm-rise border border-[#eceae3]/10 bg-[#141414] p-4 text-[#eceae3]" style={{ animationDelay: `${delay}ms` }}>
       <div className="font-mono text-[10px] uppercase tracking-[0.18em] opacity-60">{label}</div>
       <div className="mt-2 font-pixel text-4xl leading-none text-[#f4d44d]">{value}</div>
       {sub ? <div className="mt-2 font-mono text-[11px] opacity-60">{sub}</div> : null}
@@ -84,33 +84,33 @@ export function Tile({ label, value, sub, delay = 0 }: { label: string; value: R
 }
 
 const tones = {
-  ok: "bg-[#090909] text-[#eceae3]",
+  ok: "bg-[#eceae3] text-[#090909]",
   warn: "bg-[#f4d44d] text-[#090909]",
-  bad: "bg-[#f4d44d] text-[#090909] ring-2 ring-inset ring-[#090909]",
-  mute: "border border-[#090909]/25 text-[#090909]/60",
+  bad: "bg-[#f4d44d] text-[#090909] ring-2 ring-inset ring-[#eceae3]",
+  mute: "border border-[#eceae3]/25 text-[#eceae3]/60",
 } as const;
 export const pill = (text: string, tone: keyof typeof tones) => (
   <span className={`inline-block px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${tones[tone]}`}>{tone === "bad" ? "! " : ""}{text}</span>
 );
 export const mono = (v: ReactNode) => <span className="font-mono text-[12px]">{v}</span>;
-export const dim = (v: ReactNode) => <span className="font-mono text-[12px] text-[#090909]/55">{v}</span>;
+export const dim = (v: ReactNode) => <span className="font-mono text-[12px] text-[#eceae3]/55">{v}</span>;
 
 export function Table({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; empty: string }) {
   return (
-    <div className="overflow-x-auto border border-[#090909]/20 bg-[#f6f4ee]">
-      <table className="w-full min-w-[420px] text-left text-[13px] text-[#090909]">
+    <div className="overflow-x-auto border border-[#eceae3]/10 bg-[#111111]">
+      <table className="w-full min-w-[420px] text-left text-[13px] text-[#eceae3]">
         <thead>
-          <tr className="bg-[#090909] font-mono text-[10px] uppercase tracking-[0.16em] text-[#eceae3]">
+          <tr className="bg-[#1c1c1c] font-mono text-[10px] uppercase tracking-[0.16em] text-[#eceae3]/70">
             {head.map((h) => <th key={h} className="px-3 py-2.5 font-normal">{h}</th>)}
           </tr>
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={i} className="border-b border-[#090909]/10 last:border-0 hover:bg-[#fff4b5]">
+            <tr key={i} className="border-b border-[#eceae3]/10 last:border-0 hover:bg-[#eceae3]/5">
               {r.map((c, j) => <td key={j} className="px-3 py-2.5 align-middle">{c}</td>)}
             </tr>
           ))}
-          {rows.length === 0 ? <tr><td colSpan={head.length} className="px-3 py-10 text-center text-[#090909]/55">{empty}</td></tr> : null}
+          {rows.length === 0 ? <tr><td colSpan={head.length} className="px-3 py-10 text-center text-[#eceae3]/55">{empty}</td></tr> : null}
         </tbody>
       </table>
     </div>

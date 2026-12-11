@@ -199,6 +199,11 @@ export function ProjectSwitcher({
           )
         ) : null}
         <DropdownMenuSeparator />
+        {!synthetic ? (
+          <DropdownMenuItem onClick={() => router.push("/dashboard/projects")}>
+            <span>All projects</span>
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem onClick={() => router.push("/onboarding/project")}>
           <Plus className="size-4" />
           <span>New project</span>

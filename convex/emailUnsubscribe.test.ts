@@ -75,3 +75,27 @@ test("the email carries the link and the one-click headers reach the provider", 
   expect(body.headers["List-Unsubscribe"]).toBe(`<${link}>`);
   vi.unstubAllGlobals();
 });
+
+test("failure emails: one per project an hour, a daily cap across projects, and none after opting out", async () => {
+  const { internal } = await import("./_generated/api");
+  const t = convexTest(schema, modules);
+  const [a, b] = await t.run(async (ctx) => Promise.all([
+    ctx.db.insert("projects", { name: "A", clerkUserId: "owner" }),
+    ctx.db.insert("projects", { name: "B", clerkUserId: "owner" }),
+  ]));
+  const now = 10 * 24 * 60 * 60_000;
+  expect(await t.mutation(internal.failureEmail.claim, { projectId: a, now })).toBe(true);
+  expect(await t.mutation(internal.failureEmail.claim, { projectId: a, now: now + 59 * 60_000 })).toBe(false);
+  expect(await t.mutation(internal.failureEmail.claim, { projectId: a, now: now + 60 * 60_000 })).toBe(true);
+
+  await t.run(async (ctx) => { for (let i = 0; i < 40; i += 1) await ctx.db.insert("failureEmails", { projectId: a, sentAt: now + 61 * 60_000 }); });
+  expect(await t.mutation(internal.failureEmail.claim, { projectId: b, now: now + 62 * 60_000 })).toBe(false);
+
+  expect(await t.query(internal.failureEmail.target, { projectId: b })).toEqual({ ownerId: "owner", name: "B" });
+  await t.mutation(internal.failureEmail.optOut, { ownerId: "owner" });
+  expect(await t.query(internal.failureEmail.target, { projectId: b })).toBeNull();
+});
+
+test("an alerts unsubscribe token verifies", async () => {
+  expect(await verifyUnsubscribeToken(await createUnsubscribeToken("alerts", "owner"))).toEqual({ scope: "alerts", id: "owner" });
+});

@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 
-import { UNCOIL_REGIONS } from "@/lib/regions";
+import { getDeploymentRegion, getRegionForHostname, UNCOIL_REGIONS } from "@/lib/regions";
+import { hasSessionCookie, hintCookieDomain, SIGNED_IN_HINT_COOKIE, SIGNED_IN_HINT_MAX_AGE } from "@/lib/signed-in-hint";
 
 const DEMO_PREFIX = "/demo";
 
@@ -17,6 +18,7 @@ const CLOUD_APP_PREFIXES = [
   "/onboarding",
   "/sign-in",
   "/sign-up",
+  "/sign-out",
   "/forgot-password",
   "/reset-password",
   "/accept-invitation",
@@ -59,6 +61,30 @@ function publicRequestHost(request: NextRequest) {
 
 function publicHostname(host: string) {
   return host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1).replace(/[\[\]]/g, "") : host.split(":")[0];
+}
+
+/**
+ * Keeps the public site's signed-in hint in step with the cloud session cookie on every cloud
+ * page load: written after sign-in, removed once the session cookie is gone.
+ */
+function syncSignedInHint(request: NextRequest, response: NextResponse, hostname: string) {
+  const signedIn = hasSessionCookie(request.cookies.getAll().map((cookie) => cookie.name));
+  const current = request.cookies.get(SIGNED_IN_HINT_COOKIE)?.value;
+  const region = getRegionForHostname(hostname) ?? getDeploymentRegion();
+  const domain = hintCookieDomain(hostname);
+  // Written on every signed-in page load so it lasts as long as the session keeps renewing.
+  if (signedIn) {
+    response.cookies.set(SIGNED_IN_HINT_COOKIE, region, {
+      domain,
+      httpOnly: false,
+      maxAge: SIGNED_IN_HINT_MAX_AGE,
+      sameSite: "lax",
+      secure: !isLocalHost(hostname),
+      path: "/",
+    });
+  } else if (!signedIn && current) {
+    response.cookies.set(SIGNED_IN_HINT_COOKIE, "", { domain, maxAge: 0, path: "/" });
+  }
 }
 
 export function proxy(request: NextRequest) {
@@ -117,6 +143,7 @@ export function proxy(request: NextRequest) {
   }
 
   const response = NextResponse.next();
+  if (deploymentKind === "cloud" && !pathname.startsWith("/api/")) syncSignedInHint(request, response, hostname);
   // The cloud app is private, but a marketing host must never be told noindex by a cloud-flavoured build.
   if (deploymentKind === "cloud" && !MARKETING_HOSTS.has(hostname)) response.headers.set("X-Robots-Tag", "noindex, nofollow");
   return response;

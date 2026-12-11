@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { api } from "convex/_generated/api";
 import { getConvexClient } from "@/lib/convex";
-import { sendTransactionalEmail } from "@/lib/transactional-email";
+import { ConvexError } from "convex/values";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { createHash } from "node:crypto";
 import { leadInputError } from "@/lib/lead-input";
@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
   if (clean(body.website)) return browserForm ? backToContact(request, "success") : NextResponse.json({ ok: true });
   const inputError = leadInputError(body);
   if (inputError) return browserForm ? backToContact(request, "error") : NextResponse.json({ error: inputError }, { status: 422 });
-  const name = clean(body.name) || "Newsletter subscriber", email = clean(body.email).toLowerCase(), message = clean(body.message) || (clean(body.intent) === "newsletter" ? "Newsletter subscription" : "Contact request");
+  const name = clean(body.name) || (clean(body.intent) === "newsletter" ? "Newsletter subscriber" : "Website visitor"), email = clean(body.email).toLowerCase(), message = clean(body.message) || (clean(body.intent) === "newsletter" ? "Newsletter subscription" : "Contact request");
   const sourcePath = clean(body.sourcePath) || "/contact";
   const dedupeKey = createHash("sha256").update(`${email}|${sourcePath}|${message}`).digest("hex").slice(0, 32);
   try {
@@ -36,21 +36,13 @@ export async function POST(request: NextRequest) {
     if (!rate.allowed) return NextResponse.json({ error: "Please try again later" }, { status: 429 });
     const intent = clean(body.intent) || "contact";
     const marketingConsent = body.marketingConsent === true || clean(body.marketingConsent).toLowerCase() === "true" || intent === "newsletter";
-    const leadId = await getConvexClient().mutation(api.leads.submit, { name, email, company: clean(body.company) || undefined, intent, role: clean(body.role) || undefined, useCase: clean(body.useCase) || undefined, stack: clean(body.stack) || undefined, message, preferredTime: clean(body.preferredTime) || undefined, marketingConsent, sourcePath, campaign: clean(body.campaign) || undefined, dedupeKey });
-    const escape = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-    const text = `New Uncoil lead\n\n${name} <${email}>\nSource: ${sourcePath}`;
-    let internalEmailStatus: "sent" | "failed" = "sent";
-    let acknowledgementEmailStatus: "pending" | "sent" | "failed" = "pending";
-    let emailError: string | undefined;
-    try {
-      await sendTransactionalEmail({ to: process.env.LEADS_TO_EMAIL || "hello@uncoil.dev", subject: "[Uncoil lead] New request", text, html: `<h2>New Uncoil lead</h2><p><strong>${escape(name)}</strong> &lt;${escape(email)}&gt;</p><p>${escape(message).replaceAll("\n", "<br>")}</p><p>Source: ${escape(sourcePath)}</p>`, replyTo: email, idempotencyKey: `lead-${leadId}` });
-    } catch (error) { internalEmailStatus = "failed"; emailError = error instanceof Error ? error.message.slice(0, 200) : "provider failure"; }
-    if (body.marketingConsent === true || clean(body.marketingConsent).toLowerCase() === "true") {
-      try { await sendTransactionalEmail({ to: email, subject: "We received your Uncoil request", text: "Thanks—we received your request and usually reply within one business day.", html: "<p>Thanks—we received your request and usually reply within one business day.</p>", idempotencyKey: `lead-ack-${leadId}` }); } catch (error) { acknowledgementEmailStatus = "failed"; emailError ??= error instanceof Error ? error.message.slice(0, 200) : "provider failure"; }
-    } else { acknowledgementEmailStatus = "pending"; }
-    if (internalEmailStatus === "failed" || acknowledgementEmailStatus === "failed") console.error("Lead email delivery failed", { leadId, internalEmailStatus, acknowledgementEmailStatus, error: emailError });
-    const deliverySecret = process.env.UNCOIL_LEAD_DELIVERY_SECRET ?? process.env.TRACIFY_LEAD_DELIVERY_SECRET;
-    if (deliverySecret) await getConvexClient().mutation(api.leads.recordDelivery, { deliverySecret, leadId, internalEmailStatus, acknowledgementEmailStatus, emailError });
+    // Convex stores the lead, throttles repeat senders and emails it to the team.
+    // Without a known IP every visitor would share one key, so the per-sender limit is skipped.
+    const sourceKey = ip === "unknown" ? undefined : createHash("sha256").update(`lead-source|${ip}`).digest("hex").slice(0, 32);
+    await getConvexClient().mutation(api.leads.submit, { name, email, company: clean(body.company) || undefined, intent, role: clean(body.role) || undefined, useCase: clean(body.useCase) || undefined, stack: clean(body.stack) || undefined, message, preferredTime: clean(body.preferredTime) || undefined, marketingConsent, sourcePath, campaign: clean(body.campaign) || undefined, dedupeKey, sourceKey });
     return browserForm ? backToContact(request, "success") : NextResponse.json({ ok: true });
-  } catch { return NextResponse.json({ error: "Unable to submit" }, { status: 503 }); }
+  } catch (error) {
+    if (error instanceof ConvexError) return browserForm ? backToContact(request, "error") : NextResponse.json({ error: "Please try again later" }, { status: 429 });
+    return NextResponse.json({ error: "Unable to submit" }, { status: 503 });
+  }
 }

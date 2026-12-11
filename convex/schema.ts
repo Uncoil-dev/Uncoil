@@ -469,10 +469,16 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_enabled", ["enabled"]),
 
+  // Last failed-run email per project, so the owner gets at most one an hour.
+  failureEmails: defineTable({
+    projectId: v.id("projects"),
+    sentAt: v.number(),
+  }).index("by_projectId", ["projectId"]).index("by_sentAt", ["sentAt"]),
+
   // Owners who unsubscribed from an email kind. A row means "do not send"; the id is the Better Auth user id.
   emailOptOuts: defineTable({
     ownerId: v.string(),
-    scope: v.literal("setup"),
+    scope: v.union(v.literal("setup"), v.literal("alerts")),
     createdAt: v.number(),
   }).index("by_ownerId_scope", ["ownerId", "scope"]),
 
@@ -946,7 +952,9 @@ export default defineSchema({
     sourcePath: v.string(),
     campaign: v.optional(v.string()),
     dedupeKey: v.optional(v.string()),
-    status: v.union(v.literal("new"), v.literal("contacted"), v.literal("qualified"), v.literal("converted"), v.literal("closed")),
+    // Hashed sender IP, used only to throttle repeat submissions.
+    sourceKey: v.optional(v.string()),
+    status: v.union(v.literal("new"), v.literal("contacted"), v.literal("qualified"), v.literal("converted"), v.literal("closed"), v.literal("spam")),
     assignedTo: v.optional(v.string()),
     // Optional for backwards compatibility with submissions created before delivery tracking was added.
     internalEmailStatus: v.optional(v.union(v.literal("pending"), v.literal("sent"), v.literal("failed"))),
@@ -959,7 +967,8 @@ export default defineSchema({
     .index("by_intent", ["intent"])
     .index("by_email", ["email"])
     .index("by_company", ["company"])
-    .index("by_dedupeKey", ["dedupeKey"]),
+    .index("by_dedupeKey", ["dedupeKey"])
+    .index("by_sourceKey", ["sourceKey", "createdAt"]),
 
   leadNotes: defineTable({
     leadId: v.id("leadSubmissions"),
@@ -967,6 +976,36 @@ export default defineSchema({
     body: v.string(),
     createdAt: v.number(),
   }).index("by_leadId", ["leadId"]),
+
+  // Every change made from the admin, append-only: no function updates or deletes these rows.
+  adminAuditLog: defineTable({
+    actorEmail: v.string(),
+    action: v.string(),
+    targetType: v.string(),
+    targetId: v.string(),
+    summary: v.string(),
+    before: v.optional(v.string()),
+    after: v.optional(v.string()),
+    createdAt: v.number(),
+  }).index("by_createdAt", ["createdAt"]),
+
+  // Admin authenticator-app setup, one row per admin email. The setup key never leaves the backend
+  // after it is shown once. Five wrong codes lock code entry for 15 minutes.
+  adminTwoStep: defineTable({
+    email: v.string(),
+    secret: v.string(),
+    confirmedAt: v.optional(v.number()),
+    failures: v.number(),
+    lockedUntil: v.optional(v.number()),
+    createdAt: v.number(),
+  }).index("by_email", ["email"]),
+
+  // A passed admin code, valid for one sign-in session for 12 hours.
+  adminStepUps: defineTable({
+    email: v.string(),
+    sessionId: v.string(),
+    expiresAt: v.number(),
+  }).index("by_sessionId", ["sessionId"]),
 
   leadIdempotency: defineTable({
     key: v.string(),

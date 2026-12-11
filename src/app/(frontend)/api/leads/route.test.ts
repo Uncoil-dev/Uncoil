@@ -1,12 +1,11 @@
 import { NextRequest } from "next/server";
+import { ConvexError } from "convex/values";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mutation = vi.fn();
-const sendTransactionalEmail = vi.fn();
 const consumeRateLimit = vi.fn();
 
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation }) }));
-vi.mock("@/lib/transactional-email", () => ({ sendTransactionalEmail: (...args: unknown[]) => sendTransactionalEmail(...args) }));
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: (...args: unknown[]) => consumeRateLimit(...args) }));
 
 const { POST } = await import("./route");
@@ -22,7 +21,6 @@ function post(body: Record<string, unknown>, form = false) {
 
 beforeEach(() => {
   mutation.mockReset().mockResolvedValue("lead_1");
-  sendTransactionalEmail.mockReset().mockResolvedValue(undefined);
   consumeRateLimit.mockReset().mockResolvedValue({ allowed: true });
 });
 
@@ -50,7 +48,6 @@ describe("POST /api/leads", () => {
     const res = await post({ ...valid, website: "https://spam.example" });
     expect(res.status).toBe(200);
     expect(mutation).not.toHaveBeenCalled();
-    expect(sendTransactionalEmail).not.toHaveBeenCalled();
   });
 
   it("redirects a filled honeypot on a browser form post without storing it", async () => {
@@ -85,5 +82,16 @@ describe("POST /api/leads", () => {
     expect(second.status).toBe(429);
     expect(mutation).toHaveBeenCalledTimes(1);
     expect(consumeRateLimit.mock.calls[1][0]).toBe("uncoil:lead:203.0.113.7");
+  });
+
+  it("returns 429 when the backend throttles a repeat sender", async () => {
+    mutation.mockRejectedValueOnce(new ConvexError("Too many requests"));
+    const res = await post(valid);
+    expect(res.status).toBe(429);
+  });
+
+  it("names a contact request without a name as a website visitor", async () => {
+    await post({ email: "ada@example.com", message: "Hello" });
+    expect(mutation.mock.calls[0][1]).toMatchObject({ name: "Website visitor" });
   });
 });

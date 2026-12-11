@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { useQuery } from "convex/react";
 import { useRouter } from "next/navigation";
 
+import { HubPage } from "@/components/dashboard/hub/hub-page";
 import { NoProjectStart } from "@/components/dashboard/no-project-start";
 import { api } from "convex/_generated/api";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
@@ -15,7 +16,8 @@ import { readLocalStorage, removeLocalStorage, writeLocalStorage } from "@/lib/s
 
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
 
-export function DashboardHomeRouter() {
+/** `showHub` keeps the overview open even for an account with one project (the "All projects" link). */
+export function DashboardHomeRouter({ showHub = false }: { showHub?: boolean }) {
   const router = useRouter();
   const auth = useConvexAuthReadiness();
   const isAuthenticated = auth.isAuthenticated;
@@ -29,7 +31,7 @@ export function DashboardHomeRouter() {
       router.replace(`/sign-in?redirect_url=${encodeURIComponent("/dashboard")}`);
       return;
     }
-    if (!projects) return;
+    if (!projects || showHub || projects.length > 1) return;
 
     const { projectId, forgetStored } = resolveHomeProject(
       projects.map((project) => project._id),
@@ -40,7 +42,7 @@ export function DashboardHomeRouter() {
 
     writeLocalStorage(LAST_PROJECT_STORAGE_KEY, projectId);
     router.replace(`/dashboard/${projectId}/tracing`);
-  }, [auth.status, projects, router]);
+  }, [auth.status, projects, router, showHub]);
 
   if (auth.status === "error") {
     return <ConvexAuthState mode="error" redirectPath="/dashboard" />;
@@ -52,6 +54,10 @@ export function DashboardHomeRouter() {
 
   if (auth.status === "unauthenticated") {
     return <ConvexAuthState mode="loading" />;
+  }
+
+  if (projects && (showHub ? projects.length > 0 : projects.length > 1)) {
+    return <HubPage projects={projects} />;
   }
 
   if (projects?.length) {

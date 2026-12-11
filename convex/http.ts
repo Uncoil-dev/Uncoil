@@ -33,7 +33,7 @@ http.route({
     const token = new URL(request.url).searchParams.get("t") ?? "";
     const parsed = await verifyUnsubscribeToken(token);
     if (!parsed) return page("This unsubscribe link is not valid.");
-    return page(parsed?.scope === "setup" ? "Stop setup reminder emails from Uncoil?" : "Stop the weekly Uncoil summary email?", `<form method="post" action="/email/unsubscribe?t=${encodeURIComponent(token)}"><button type="submit" style="padding:8px 16px">Unsubscribe</button></form>`);
+    return page(parsed.scope === "setup" ? "Stop setup reminder emails from Uncoil?" : parsed.scope === "alerts" ? "Stop failed-run emails from Uncoil?" : "Stop the weekly Uncoil summary email?", `<form method="post" action="/email/unsubscribe?t=${encodeURIComponent(token)}"><button type="submit" style="padding:8px 16px">Unsubscribe</button></form>`);
   }),
 });
 
@@ -47,6 +47,10 @@ http.route({
     if (parsed.scope === "setup") {
       await ctx.runMutation(internal.setupNudge.optOut, { ownerId: parsed.id });
       return page("Done. You will not get setup reminder emails from Uncoil anymore.");
+    }
+    if (parsed.scope === "alerts") {
+      await ctx.runMutation(internal.failureEmail.optOut, { ownerId: parsed.id });
+      return page("Done. You will not get failed-run emails from Uncoil anymore. Slack, Discord and alert rules keep working.");
     }
     await ctx.runMutation(internal.weeklySummary.optOut, { summaryId: parsed.id as Id<"weeklySummaries"> });
     return page("Done. You will not get the weekly summary email anymore. You can turn it back on from Alerts in your dashboard.");

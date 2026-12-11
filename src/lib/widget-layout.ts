@@ -14,7 +14,7 @@ export const tileHeight = (rows: number) => rows * ROW_HEIGHT + (rows - 1) * GRI
 
 /**
  * Where every tile sits. Saved places are kept; tiles never moved yet flow in `position` order below them,
- * wide ones across the board, the rest two to a row, single numbers four to a row.
+ * wide ones across the board, the rest two to a row, single numbers three to a row.
  */
 export function boardLayout(widgets: PlacedWidget[]): GridItem[] {
   const ordered = [...widgets].sort((a, b) => a.position - b.position);
@@ -23,7 +23,7 @@ export function boardLayout(widgets: PlacedWidget[]): GridItem[] {
   let x = 0;
   let rowHeight = 0;
   for (const widget of ordered.filter((w) => !w.layout)) {
-    const w = widget.wide ? GRID_COLUMNS : widget.small ? 3 : 6;
+    const w = widget.wide ? GRID_COLUMNS : widget.small ? 4 : 6;
     const h = widget.small ? SHORT : TALL;
     if (x + w > GRID_COLUMNS) { y += rowHeight; x = 0; rowHeight = 0; }
     placed.push({ i: widget.id, x, y, w, h });

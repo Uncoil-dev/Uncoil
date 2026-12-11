@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { boardLayout, sameLayout, tileHeight } from "./widget-layout";
 
-test("tiles never moved flow below saved ones: wide across, half two to a row, numbers four to a row", () => {
+test("tiles never moved flow below saved ones: wide across, half two to a row, numbers three to a row", () => {
   const layout = boardLayout([
     { id: "saved", position: 3, layout: { x: 6, y: 0, w: 6, h: 5 } },
     { id: "wide", position: 0, wide: true },
@@ -15,8 +15,8 @@ test("tiles never moved flow below saved ones: wide across, half two to a row, n
     { i: "wide", x: 0, y: 5, w: 12, h: 7 },
     { i: "half-a", x: 0, y: 12, w: 6, h: 7 },
     { i: "half-b", x: 6, y: 12, w: 6, h: 7 },
-    { i: "num-a", x: 0, y: 19, w: 3, h: 4 },
-    { i: "num-b", x: 3, y: 19, w: 3, h: 4 },
+    { i: "num-a", x: 0, y: 19, w: 4, h: 4 },
+    { i: "num-b", x: 4, y: 19, w: 4, h: 4 },
   ]);
 });
 

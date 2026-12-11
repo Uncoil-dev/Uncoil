@@ -13,9 +13,9 @@
 
 [Open the live demo](https://www.uncoil.dev/demo/project) · [Start free](https://eu.cloud.uncoil.dev/sign-up) · [Docs](https://www.uncoil.dev/docs) · [Blog](https://www.uncoil.dev/blog) · [Status](https://www.uncoil.dev/status)
 
-![A failed support-agent run in Uncoil: the search_kb step is marked ConnectionError, with its input, cost and a Fix with Claude Code button](docs/images/readme-failed-trace.png)
+[![A failed refund-agent run in Uncoil: every step drawn in order with its time and cost, the send_email step marked as timed out, the fix prompt for a coding agent, and the error rate dropping after the fix](public/media/uncoil-demo.gif)](https://www.uncoil.dev/demo/project)
 
-_A real failed run from the [live demo](https://www.uncoil.dev/demo/project): every step, its cost, and the one that broke._
+_30 seconds, one failed run from the [live demo](https://www.uncoil.dev/demo/project): every step, its cost, the one that broke, and the fix._
 
 ## Your first trace in three lines
 

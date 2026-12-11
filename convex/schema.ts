@@ -989,6 +989,24 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_createdAt", ["createdAt"]),
 
+  // Admin authenticator-app setup, one row per admin email. The setup key never leaves the backend
+  // after it is shown once. Five wrong codes lock code entry for 15 minutes.
+  adminTwoStep: defineTable({
+    email: v.string(),
+    secret: v.string(),
+    confirmedAt: v.optional(v.number()),
+    failures: v.number(),
+    lockedUntil: v.optional(v.number()),
+    createdAt: v.number(),
+  }).index("by_email", ["email"]),
+
+  // A passed admin code, valid for one sign-in session for 12 hours.
+  adminStepUps: defineTable({
+    email: v.string(),
+    sessionId: v.string(),
+    expiresAt: v.number(),
+  }).index("by_sessionId", ["sessionId"]),
+
   leadIdempotency: defineTable({
     key: v.string(),
     leadId: v.id("leadSubmissions"),

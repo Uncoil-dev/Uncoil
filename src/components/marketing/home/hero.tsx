@@ -285,7 +285,7 @@ export function Hero() {
           See the step that broke<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
         </motion.h1>
         <motion.p {...fade(0.18)} className="mt-6 max-w-[34rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
-          Uncoil records every step your AI agent takes, then points at the one that caused the failure, what it cost, and how to fix it.
+          Uncoil names the step that made your AI agent fail, what that failure cost, and the fix to try. Then it checks whether the fix worked.
         </motion.p>
         <motion.div {...fade(0.28)} className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
           <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("cream")}`}>

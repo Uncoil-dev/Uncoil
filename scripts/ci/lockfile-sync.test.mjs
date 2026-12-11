@@ -59,10 +59,6 @@ const KNOWN_DRIFT = new Set([
   "@radix-ui/react-slot",
   "@xyflow/react",
   "inngest",
-  "lucide-react",
-  "posthog-js",
-  "recharts",
-  "vite",
   "vitest",
 ]);
 

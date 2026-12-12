@@ -62,6 +62,7 @@ import type * as quietHours from "../quietHours.js";
 import type * as resilience from "../resilience.js";
 import type * as retention from "../retention.js";
 import type * as sandbox from "../sandbox.js";
+import type * as samlSso from "../samlSso.js";
 import type * as savedViews from "../savedViews.js";
 import type * as topics from "../topics.js";
 import type * as sharedTraces from "../sharedTraces.js";
@@ -142,6 +143,7 @@ declare const fullApi: ApiFromModules<{
   quietHours: typeof quietHours;
   resilience: typeof resilience;
   retention: typeof retention;
+  samlSso: typeof samlSso;
   sandbox: typeof sandbox;
   savedViews: typeof savedViews;
   topics: typeof topics;

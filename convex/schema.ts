@@ -1157,4 +1157,29 @@ export default defineSchema({
   })
     .index("by_organizationId", ["organizationId"])
     .index("by_domain", ["domain"]),
+
+  // Company sign-in (SAML) for a workspace: the company's sign-in page and the certificate that signs its answers.
+  // One row per workspace; the domain is the confirmed company email domain of the admin who set it up.
+  samlConnections: defineTable({
+    organizationId: v.string(),
+    domain: v.string(),
+    entryPoint: v.string(),
+    idpIssuer: v.string(),
+    certificate: v.string(),
+    enabled: v.boolean(),
+    updatedBy: v.string(),
+    updatedAt: v.number(),
+  })
+    .index("by_organizationId", ["organizationId"])
+    .index("by_domain", ["domain"]),
+
+  // One-time codes that hand a checked SAML sign-in from the web server to the sign-in service. Stored hashed, used once, live 2 minutes.
+  samlLoginCodes: defineTable({
+    codeHash: v.string(),
+    connectionId: v.id("samlConnections"),
+    nameId: v.string(),
+    email: v.string(),
+    name: v.string(),
+    expiresAt: v.number(),
+  }).index("by_codeHash", ["codeHash"]),
 });

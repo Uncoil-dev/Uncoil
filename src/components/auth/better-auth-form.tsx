@@ -7,6 +7,16 @@ import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import { authClient, preloadBotCheck } from "@/lib/auth-client";
 import { parseEntryIntent, safeRelativePath } from "@/lib/navigation-context";
 
+/** What went wrong on the way back from a company sign-in (SAML), by the reason the server sends. */
+const SSO_PROBLEMS: Record<string, string> = {
+  not_set_up: "Company sign-in is not set up for that email domain. Sign in another way, or ask your workspace admin.",
+  link_needed: "You already have an Uncoil account with this email. Sign in the usual way once, then use company sign-in again to link it.",
+  workspace_full: "Your company's workspace has no free seats. Ask one of its admins to make room.",
+  no_email: "Your identity provider did not send an email address. Ask your admin to add an email attribute.",
+  expired: "That sign-in link expired. Try company sign-in again.",
+  failed: "Company sign-in failed. Try again, or ask your admin to check the setup.",
+};
+
 /** `titled={false}` leaves the heading to the page around the form. */
 export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sign-up"; titled?: boolean }) {
   const searchParams = useSearchParams();
@@ -14,7 +24,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() => SSO_PROBLEMS[searchParams.get("sso") ?? ""] ?? "");
   const [pending, setPending] = useState(false);
   const requestedPath = searchParams.get("redirect") || searchParams.get("redirect_url");
   const callbackPath = safeRelativePath(requestedPath, mode === "sign-up" ? "/onboarding" : "/dashboard");
@@ -113,6 +123,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
         <button className="flex h-12 w-full items-center justify-between border-2 border-[#090909] bg-[#f4d44d] px-4 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-black shadow-[5px_5px_0_0_#090909] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] enabled:hover:-translate-x-0.5 enabled:hover:-translate-y-0.5 enabled:hover:shadow-[7px_7px_0_0_#090909] enabled:active:translate-x-0 enabled:active:translate-y-0 enabled:active:shadow-[3px_3px_0_0_#090909] disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none" disabled={pending || !email.trim() || password.length < 8 || (mode === "sign-up" && !name.trim())}>
           <span>{pending ? "Connecting…" : mode === "sign-up" ? "Create account" : "Sign in"}</span><ArrowRight className="size-4" />
         </button>
+        {mode === "sign-in" ? <button type="button" disabled={pending} onClick={() => email.trim() ? window.location.assign(`/api/sso/saml/start?email=${encodeURIComponent(email.trim())}`) : setError("Type your work email first, then use company sign-in.")} className="active-press flex h-11 w-full items-center justify-center border-2 border-[#090909] bg-white font-mono text-[10px] uppercase tracking-[0.12em] transition-colors enabled:hover:bg-[#090909] enabled:hover:text-[#eceae3] disabled:opacity-50">Use company sign-in (SSO)</button> : null}
       </form>
 
       <p className="mt-6 text-center text-sm text-black/65">

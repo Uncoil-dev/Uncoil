@@ -1,0 +1,5 @@
+/** SHA-256 of a one-time sign-in code, hex. Only the hash is stored; the code itself travels once, in the browser's redirect. */
+export async function hashLoginCode(code: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}

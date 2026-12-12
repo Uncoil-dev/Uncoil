@@ -15,7 +15,7 @@ export const metadata = pageMetadata({ title: "Security and EU data residency fo
 
 const faqs = [
   { q: "Where is Uncoil data stored?", a: "Account data and cache are stored in Ireland, backups in an EU bucket, and traces in a database we run ourselves in Frankfurt, Germany. Queued span events pass through Inngest in the United States, so Uncoil does not claim end-to-end EU residency. The list on this page names every place." },
-  { q: "Does Uncoil have SOC 2, SSO or HIPAA?", a: "Not yet. There is no SOC 2 or ISO 27001 report, no SAML or OIDC single sign-on and no HIPAA agreement. The have and not yet list on this page shows what ships today." },
+  { q: "Does Uncoil have SOC 2, SSO or HIPAA?", a: "SAML single sign-on ships on the Team plan. There is no SOC 2 or ISO 27001 report and no HIPAA agreement yet. The have and not yet list on this page shows what ships today." },
   { q: "Are prompts and personal data redacted?", a: "Email, phone, card, SSN and API-key patterns are redacted by default before queued events leave the EU region. A project can turn redaction off." },
   { q: "How are API keys protected?", a: "Project keys are shown once at creation and only a hash is stored on our side." },
   { q: "Can one project see another project's traces?", a: "No. Telemetry is scoped to the project derived from the authenticated key, and there is no cross-project query path." },
@@ -30,7 +30,7 @@ const answers = [
   { q: "Self-hosting", yes: true, a: "The code is MIT licensed and the docs show how to run it yourself." },
   { q: "Roles checked where the data lives", yes: true, a: "Sessions are protected and organization roles are enforced at the data layer, not only in the page." },
   { q: "Sign in with Google or GitHub", yes: true, a: "So your company's own two-step sign-in applies." },
-  { q: "SSO with SAML or OIDC", yes: false, a: "Not built. Members sign in with email, Google or GitHub." },
+  { q: "SSO with SAML", yes: true, a: "On the Team plan: Okta, Microsoft Entra, Google Workspace or any SAML 2.0 provider, for your company email domain. OIDC is not built." },
   { q: "SOC 2 or ISO 27001 report", yes: false, a: "No audit has been done, so there is no report to send." },
   { q: "HIPAA and a BAA", yes: false, a: "Not offered. Do not send health records." },
   { q: "Two-step sign-in for email accounts", yes: false, a: "Not built. Use Google or GitHub sign-in to get it." },

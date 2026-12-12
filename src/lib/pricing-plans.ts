@@ -19,7 +19,7 @@ export type Plan = {
 export const plans: readonly Plan[] = [
   { id: "free", name: "Free", monthly: 0, spanLimit: 50_000, spans: "50k", retention: "30 days", members: "2", projects: "2", line: "Try it on a real agent.", features: ["Trace viewer", "Cost visibility", "Ready-made Ask AI questions", "50 AI checks a day", "Community support"] },
   { id: "pro", name: "Pro", monthly: 19, spanLimit: 200_000, spans: "200k", retention: "90 days", members: "3", projects: "1", line: "For a builder shipping agents.", features: ["Alerts (email + Slack)", "Ask AI, any question", "Evaluations + datasets", "2,000 AI checks a month, more prepaid", "Prompt versions"] },
-  { id: "team", name: "Team", monthly: 39, spanLimit: 1_000_000, spans: "1m", retention: "90 days", members: "10", projects: "1", line: "For teams running agents in prod.", features: ["Release gates", "Collaboration + reviews", "5,000 AI checks a month, more prepaid", "Priority support"] },
+  { id: "team", name: "Team", monthly: 39, spanLimit: 1_000_000, spans: "1m", retention: "90 days", members: "10", projects: "1", line: "For teams running agents in prod.", features: ["Release gates", "Collaboration + reviews", "Company sign-in (SAML SSO)", "5,000 AI checks a month, more prepaid", "Priority support"] },
 ];
 
 /** "2 projects" or "1 project": a paid plan covers the one project picked at checkout. */

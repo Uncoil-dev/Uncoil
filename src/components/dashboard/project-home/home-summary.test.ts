@@ -13,6 +13,12 @@ describe("homeVerdict", () => {
     expect(homeVerdict(stats(1284, 0), [], 1)).toMatchObject({ tone: "ok", headline: "All 1,284 runs finished in the last 24 hours." });
   });
 
+  it("mentions runs that hit an error but recovered, so the verdict agrees with What broke", () => {
+    const verdict = homeVerdict({ ...stats(40, 0), recovered: 1 }, [group(1)], 7);
+    expect(verdict).toMatchObject({ tone: "ok", headline: "All 40 runs finished in the last 7 days." });
+    expect(verdict.detail).toBe("1 run hit an error on the way and recovered. What broke below shows where.");
+  });
+
   it("names the shared cause when one error explains every failure", () => {
     const verdict = homeVerdict(stats(300, 14), [group(14, 9)], 7);
     expect(verdict.headline).toBe("14 runs failed in the last 7 days. They share one cause.");

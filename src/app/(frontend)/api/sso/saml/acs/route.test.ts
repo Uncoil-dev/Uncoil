@@ -81,7 +81,8 @@ describe("POST SAML answer", () => {
     expect(location.pathname).toBe("/api/auth/saml/finish");
     const code = location.searchParams.get("code")!;
     expect(issued()).toHaveLength(1);
-    expect(issued()[0][1]).toEqual({ serverSecret: "secret", connectionId: "conn1", codeHash: await hashLoginCode(code), nameId: "00u1", email: "dev@acme.com", name: "Dev Lee" });
+    const browser = /uncoil_saml_browser=([^;]+); Path=\/api\/auth\/saml;.*HttpOnly/i.exec(response.headers.get("set-cookie") ?? "")![1];
+    expect(issued()[0][1]).toEqual({ serverSecret: "secret", connectionId: "conn1", codeHash: await hashLoginCode(code), browserHash: await hashLoginCode(browser), nameId: "00u1", email: "dev@acme.com", name: "Dev Lee" });
   });
 
   it("refuses an answer signed with another key, from another issuer, or sent a second time", async () => {

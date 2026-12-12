@@ -1182,6 +1182,8 @@ export default defineSchema({
     nameId: v.string(),
     email: v.string(),
     name: v.string(),
+    // Hash of a random value the web server also left in this browser's cookie, so the code only works in the browser that signed in.
+    browserHash: v.optional(v.string()),
     expiresAt: v.number(),
   }).index("by_codeHash", ["codeHash"]),
 

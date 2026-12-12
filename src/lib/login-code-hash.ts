@@ -6,3 +6,6 @@ export async function hashLoginCode(code: string) {
 
 /** httpOnly cookie that carries a "link my account" token from the start of company sign-in to its last step. */
 export const SAML_LINK_COOKIE = "uncoil_saml_link";
+
+/** httpOnly cookie, set where the identity provider's answer is checked, that ties a one-time code to that browser. */
+export const SAML_BROWSER_COOKIE = "uncoil_saml_browser";

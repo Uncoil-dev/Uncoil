@@ -39,8 +39,8 @@ async function setup(planTier: "free" | "pro" | "team" = "team") {
   let n = 0;
   const signIn = async (email: string, opts: { sessionUserId?: string; linkTokenHash?: string; nameId?: string } = {}) => {
     const codeHash = `hash-${n++}`;
-    await t.mutation(api.samlSso.issueLoginCode, { serverSecret: SECRET, connectionId: (await turnOn()) as never, codeHash, nameId: opts.nameId ?? email, email, name: "Dev" });
-    return t.mutation(internal.samlSso.completeLogin, { codeHash, sessionUserId: opts.sessionUserId, linkTokenHash: opts.linkTokenHash });
+    await t.mutation(api.samlSso.issueLoginCode, { serverSecret: SECRET, connectionId: (await turnOn()) as never, codeHash, browserHash: "browser", nameId: opts.nameId ?? email, email, name: "Dev" });
+    return t.mutation(internal.samlSso.completeLogin, { codeHash, browserHash: "browser", sessionUserId: opts.sessionUserId, linkTokenHash: opts.linkTokenHash });
   };
   const memberRole = async (userId: string) =>
     ((await t.query(components.betterAuth.adapter.findOne, { model: "member", where: [{ field: "userId", value: userId }, { field: "organizationId", value: orgId }] } as never)) as { role: string } | null)?.role;
@@ -83,16 +83,22 @@ test("the DNS check marks the domain verified and takes it from any other worksp
 test("a code works once, and an address outside the workspace domain is refused", async () => {
   const { t, signIn, turnOn } = await setup();
   await signIn("dev@acme.com");
-  expect(await t.mutation(internal.samlSso.completeLogin, { codeHash: "hash-0" })).toEqual({ error: "expired" });
+  expect(await t.mutation(internal.samlSso.completeLogin, { codeHash: "hash-0", browserHash: "browser" })).toEqual({ error: "expired" });
+  // A code carried to another browser does not work there.
+  await t.mutation(api.samlSso.issueLoginCode, { serverSecret: SECRET, connectionId: (await turnOn()) as never, codeHash: "moved", browserHash: "browser", nameId: "x", email: "dev@acme.com", name: "" });
+  expect(await t.mutation(internal.samlSso.completeLogin, { codeHash: "moved", browserHash: "other-browser" })).toEqual({ error: "expired" });
   const connectionId = (await turnOn()) as never;
-  await expect(t.mutation(api.samlSso.issueLoginCode, { serverSecret: SECRET, connectionId, codeHash: "x", nameId: "a", email: "ceo@other.com", name: "" })).rejects.toThrow(/not covered/);
-  await expect(t.mutation(api.samlSso.issueLoginCode, { serverSecret: "wrong", connectionId, codeHash: "x", nameId: "a", email: "dev@acme.com", name: "" })).rejects.toThrow();
+  await expect(t.mutation(api.samlSso.issueLoginCode, { serverSecret: SECRET, connectionId, codeHash: "x", browserHash: "b", nameId: "a", email: "ceo@other.com", name: "" })).rejects.toThrow(/not covered/);
+  await expect(t.mutation(api.samlSso.issueLoginCode, { serverSecret: SECRET, connectionId, codeHash: "x", browserHash: "b", nameId: "a", email: "a@gmail.com@acme.com", name: "" })).rejects.toThrow(/not covered/);
+  await expect(t.mutation(api.samlSso.issueLoginCode, { serverSecret: "wrong", connectionId, codeHash: "x", browserHash: "b", nameId: "a", email: "dev@acme.com", name: "" })).rejects.toThrow();
 });
 
 test("an account someone made on their own is linked only when they asked for it from that browser while signed in", async () => {
-  const { orgId, user, signIn, memberRole } = await setup();
+  const { orgId, user, signIn, memberRole, create, now } = await setup();
   const own = await user("cto@acme.com");
   const other = await user("intern@acme.com");
+  await create("member", { organizationId: orgId, userId: other.id, role: "member", createdAt: now });
+  await create("member", { organizationId: orgId, userId: own.id, role: "member", createdAt: now });
   expect(await signIn("cto@acme.com")).toEqual({ error: "link_needed" });
   // Being signed in is not enough: a link has to be asked for.
   expect(await signIn("cto@acme.com", { sessionUserId: own.id })).toEqual({ error: "link_needed" });
@@ -150,9 +156,9 @@ test("the last step opens a session in the workspace once per code, and a link t
   await user("cto@acme.com");
   const connectionId = (await turnOn()) as never;
   const issue = async (code: string, email: string) =>
-    t.mutation(api.samlSso.issueLoginCode, { serverSecret: SECRET, connectionId, codeHash: await hashLoginCode(code), nameId: email, email, name: "Dev" });
+    t.mutation(api.samlSso.issueLoginCode, { serverSecret: SECRET, connectionId, codeHash: await hashLoginCode(code), browserHash: await hashLoginCode("b".repeat(43)), nameId: email, email, name: "Dev" });
   const finish = (code: string, cookie = "") =>
-    t.fetch(`/api/auth/saml/finish?code=${code}`, { headers: { host: "eu.cloud.uncoil.dev", cookie } });
+    t.fetch(`/api/auth/saml/finish?code=${code}`, { headers: { host: "eu.cloud.uncoil.dev", cookie: `uncoil_saml_browser=${"b".repeat(43)}; ${cookie}` } });
 
   const code = "c".repeat(43);
   await issue(code, "dev@acme.com");

@@ -166,12 +166,12 @@ export const connectionForCheck = query({
 
 /** Stores a one-time code for a sign-in the web server has already checked. Only addresses on the workspace's domain are accepted. */
 export const issueLoginCode = mutation({
-  args: { serverSecret: v.string(), connectionId: v.id("samlConnections"), codeHash: v.string(), nameId: v.string(), email: v.string(), name: v.string() },
+  args: { serverSecret: v.string(), connectionId: v.id("samlConnections"), codeHash: v.string(), browserHash: v.string(), nameId: v.string(), email: v.string(), name: v.string() },
   handler: async (ctx, { serverSecret, ...args }) => {
     requireServer(serverSecret);
     const row = await live(ctx, await ctx.db.get(args.connectionId));
     const email = args.email.trim().toLowerCase();
-    if (!row || emailDomain(email) !== row.domain) throw new ConvexError({ code: "not_allowed", message: "This email is not covered by the workspace's company sign-in." });
+    if (!row || email.split("@").length !== 2 || emailDomain(email) !== row.domain) throw new ConvexError({ code: "not_allowed", message: "This email is not covered by the workspace's company sign-in." });
     const now = Date.now();
     await ctx.db.insert("samlLoginCodes", { ...args, email, name: args.name.trim() || email, expiresAt: now + CODE_LIFETIME_MS });
     // Codes nobody came back for are cleared here, a few at a time.
@@ -185,8 +185,10 @@ export const createLinkIntent = mutation({
   args: { organizationId: v.string(), tokenHash: v.string() },
   handler: async (ctx, { organizationId, tokenHash }) => {
     const user = await currentUser(ctx);
-    if (!user || tokenHash.length !== 64) throw new ConvexError({ code: "forbidden", message: "Sign in first." });
-    await ctx.db.insert("samlLinkIntents", { tokenHash, userId: user.userId, organizationId, expiresAt: Date.now() + LINK_LIFETIME_MS });
+    if (!user || tokenHash.length !== 64 || !(await membership(ctx, organizationId, user.userId))) throw new ConvexError({ code: "forbidden", message: "Sign in first." });
+    const now = Date.now();
+    await ctx.db.insert("samlLinkIntents", { tokenHash, userId: user.userId, organizationId, expiresAt: now + LINK_LIFETIME_MS });
+    for (const stale of await ctx.db.query("samlLinkIntents").order("asc").take(20)) if (stale.expiresAt < now) await ctx.db.delete(stale._id);
     return null;
   },
 });
@@ -220,13 +222,14 @@ type LoginResult = { userId: string; organizationId: string } | { error: "expire
  * a workspace's identity provider from taking over accounts that people made on their own.
  */
 export const completeLogin = internalMutation({
-  args: { codeHash: v.string(), sessionUserId: v.optional(v.string()), linkTokenHash: v.optional(v.string()) },
-  handler: async (ctx, { codeHash, sessionUserId, linkTokenHash }): Promise<LoginResult> => {
+  args: { codeHash: v.string(), browserHash: v.optional(v.string()), sessionUserId: v.optional(v.string()), linkTokenHash: v.optional(v.string()) },
+  handler: async (ctx, { codeHash, browserHash, sessionUserId, linkTokenHash }): Promise<LoginResult> => {
     const code = await ctx.db.query("samlLoginCodes").withIndex("by_codeHash", (q) => q.eq("codeHash", codeHash)).unique();
     if (code) await ctx.db.delete(code._id);
     const intent = await takeLinkIntent(ctx, linkTokenHash);
     const connection = code && code.expiresAt > Date.now() ? await live(ctx, await ctx.db.get(code.connectionId)) : null;
-    if (!code || !connection) return { error: "expired" };
+    // A code sent on to another browser does nothing there: it must come back to the browser that signed in.
+    if (!code || !connection || !browserHash || code.browserHash !== browserHash) return { error: "expired" };
     const { organizationId } = connection;
     const providerId = `saml:${connection._id}`;
     const adapter = components.betterAuth.adapter;

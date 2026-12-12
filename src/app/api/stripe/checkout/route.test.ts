@@ -90,8 +90,8 @@ describe("POST /api/stripe/checkout", () => {
     query.mockResolvedValue(account({ stripeCustomerId: "cus_1" }));
     await POST(post({ plan: "pro", interval: "monthly" }));
     const args = sessionsCreate.mock.calls[0][0];
-    expect(args.success_url).toBe("https://uncoil.dev/dashboard?checkout=success");
-    expect(args.cancel_url).toBe("https://uncoil.dev/dashboard?checkout=cancelled");
+    expect(args.success_url).toBe("https://uncoil.dev/dashboard/projects?checkout=success");
+    expect(args.cancel_url).toBe("https://uncoil.dev/pricing/checkout?plan=pro&interval=monthly&cancelled=1");
   });
 
   it("creates a customer for the account and attaches it when there is none", async () => {

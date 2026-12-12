@@ -8,6 +8,7 @@ import { trialDaysFor } from "../src/lib/checkout-trial";
 import { nextPastDueSince, projectPlanTier } from "../src/lib/past-due-grace";
 import { AI_CHECK_LEVELS, AI_CHECK_TOPUP_DAYS, memberLimit, memberLimitMessage } from "../src/lib/plan-limits";
 import { aiCheckPack } from "../src/lib/ai-check-packs";
+import { maxProjects } from "../src/lib/free-plan-limits";
 import { bucketDailyUsage } from "../src/lib/usage-days";
 
 function requireSyncSecret(value: string) {
@@ -114,14 +115,14 @@ export const syncSubscription = mutation({
         ...(args.stripeSubscriptionId ? { stripeSubscriptionId: args.stripeSubscriptionId } : {}),
         updatedAt: Date.now(),
       });
-      return { synced: true as const };
+      return { synced: true as const, cancelAiCheckLevels: [] as string[] };
     }
 
     const subId = args.stripeSubscriptionId;
     const markers = account.lastStripeEventBySubscription ?? {};
     const lastApplied = subId ? (markers[subId] ?? (account.stripeSubscriptionId === subId ? account.lastStripeEventAt : undefined)) : account.lastStripeEventAt;
     if (args.eventCreated !== undefined && lastApplied !== undefined && args.eventCreated < lastApplied) {
-      return { synced: true as const };
+      return { synced: true as const, cancelAiCheckLevels: [] as string[] };
     }
 
     const active = args.status && ["active", "trialing", "past_due"].includes(args.status);
@@ -130,7 +131,7 @@ export const syncSubscription = mutation({
     const isOtherSubscription = subId && account.stripeSubscriptionId && account.stripeSubscriptionId !== subId;
     if (isOtherSubscription && !active) {
       await ctx.db.patch(account._id, { lastStripeEventBySubscription: nextMarkers });
-      return { synced: true as const };
+      return { synced: true as const, cancelAiCheckLevels: [] as string[] };
     }
     await ctx.db.patch(account._id, {
       stripeCustomerId: args.stripeCustomerId,
@@ -216,6 +217,23 @@ export const setAiCheckLevel = mutation({
 
 const USAGE_RUN_SCAN_LIMIT = 20_000;
 
+/** Spans saved this calendar month (UTC) by each of the given projects. Test traces are free. */
+async function monthSpans(ctx: QueryCtx, projects: Doc<"projects">[]) {
+  const now = new Date();
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  let truncated = false;
+  const perProject = new Map<string, number>();
+  for (const project of projects) {
+    const runs = await ctx.db
+      .query("agentRuns")
+      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id).gte("createdAt", monthStart))
+      .take(USAGE_RUN_SCAN_LIMIT + 1);
+    truncated ||= runs.length > USAGE_RUN_SCAN_LIMIT;
+    perProject.set(project._id, runs.slice(0, USAGE_RUN_SCAN_LIMIT).reduce((total, run) => total + (run.testTrace ? 0 : run.spanCount), 0));
+  }
+  return { spans: [...perProject.values()].reduce((a, b) => a + b, 0), perProject, truncated };
+}
+
 /** Spans saved this calendar month (UTC) across all projects of the project's owner, since one plan covers them all. */
 export const getMonthlyUsage = query({
   args: { projectId: v.id("projects") },
@@ -224,26 +242,25 @@ export const getMonthlyUsage = query({
     if (!identity) return null;
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) return null;
-
-    const now = new Date();
-    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
     const ownerId = projectOwner(project);
     const projects = ownerId ? await ownedProjects(ctx, ownerId) : [project];
-    let spans = 0;
-    let truncated = false;
-    let projectSpans = 0;
-    for (const each of projects) {
-      const runs = await ctx.db
-        .query("agentRuns")
-        .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", each._id).gte("createdAt", monthStart))
-        .take(USAGE_RUN_SCAN_LIMIT + 1);
-      truncated ||= runs.length > USAGE_RUN_SCAN_LIMIT;
-      const sum = runs.slice(0, USAGE_RUN_SCAN_LIMIT).reduce((total, run) => total + (run.testTrace ? 0 : run.spanCount), 0);
-      spans += sum;
-      if (each._id === projectId) projectSpans = sum;
-    }
+    const usage = await monthSpans(ctx, projects);
     const account = ownerId ? await billingAccountFor(ctx, ownerId) : null;
-    return { spans, projectSpans, projects: projects.length, truncated, planTier: projectPlanTier(project, Date.now()), trialAvailable: trialDaysFor(account ?? project) > 0 };
+    return { spans: usage.spans, projectSpans: usage.perProject.get(projectId) ?? 0, projects: projects.length, truncated: usage.truncated, planTier: projectPlanTier(project, Date.now()), trialAvailable: trialDaysFor(account ?? project) > 0 };
+  },
+});
+
+/** The signed-in person's plan and this month's shared spans, for the Projects page. */
+export const getMyUsage = query({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return null;
+    const projects = await ownedProjects(ctx, identity.subject);
+    const account = await billingAccountFor(ctx, identity.subject);
+    const usage = await monthSpans(ctx, projects);
+    const planTier = projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now());
+    return { planTier, spans: usage.spans, truncated: usage.truncated, projects: projects.length, maxProjects: maxProjects(planTier), status: account?.stripeSubscriptionStatus ?? null, billingProjectId: projects[0]?._id ?? null };
   },
 });
 

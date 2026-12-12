@@ -117,7 +117,7 @@ export async function POST(request: Request) {
     });
     if (result && !result.synced) return skippedMissingProject(event);
     // The plan has ended, so the monthly AI check level must stop billing too. Any failure but "already gone" is retried.
-    for (const id of (result && "cancelAiCheckLevels" in result ? result.cancelAiCheckLevels : undefined) ?? []) await cancelIgnoringGone(stripe, id);
+    for (const id of result?.synced ? result.cancelAiCheckLevels : []) await cancelIgnoringGone(stripe, id);
   }
   // A disputed top-up payment is treated like a full refund.
   if (event.type === "charge.dispute.created") {

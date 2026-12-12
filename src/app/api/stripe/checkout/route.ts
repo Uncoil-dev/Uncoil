@@ -35,7 +35,10 @@ export async function POST(request: Request) {
   const plan = body.plan;
   const trialDays = trialDaysFor(account);
   const owner: Record<string, string> = account ? { ownerId: account.ownerId } : { guest: "1" };
-  const back = projectId ? `${origin}/dashboard/${encodeURIComponent(projectId)}/billing` : `${origin}/dashboard`;
+  // Paid from the app: back to that project's billing. Paid from pricing: on to the Projects page, or back to the checkout page on a cancel.
+  const inApp = projectId ? `${origin}/dashboard/${encodeURIComponent(projectId)}/billing` : null;
+  const success = inApp ? `${inApp}?checkout=success` : `${origin}/dashboard/projects?checkout=success`;
+  const cancel = inApp ? `${inApp}?checkout=cancelled` : `${origin}/pricing/checkout?plan=${plan}&interval=${body.interval}&cancelled=1`;
   // Stripe shows its own promotion code box, so customers type codes (for example FOUNDING40) there.
   const session = await stripe.checkout.sessions.create(
     {
@@ -47,8 +50,8 @@ export async function POST(request: Request) {
       ...(account ? { client_reference_id: account.ownerId } : {}),
       metadata: { ...owner, plan, uncoilRegion: region },
       subscription_data: { ...(trialDays ? { trial_period_days: trialDays, trial_settings: { end_behavior: { missing_payment_method: "cancel" as const } } } : {}), metadata: { ...owner, plan, uncoilRegion: region }, billing_mode: { type: "flexible" } },
-      success_url: guest ? `${origin}/pricing/checkout/welcome?session_id={CHECKOUT_SESSION_ID}` : `${back}?checkout=success`,
-      cancel_url: guest ? `${origin}/pricing` : `${back}?checkout=cancelled`,
+      success_url: guest ? `${origin}/pricing/checkout/welcome?session_id={CHECKOUT_SESSION_ID}` : success,
+      cancel_url: guest ? `${origin}/pricing` : cancel,
       integration_identifier: "uncoil_checkout_qplmzvka",
     },
     { apiVersion: "2026-02-25.preview" },

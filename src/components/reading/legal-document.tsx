@@ -6,7 +6,6 @@ import { GRID, INK_GRID, InkMarks, PaperGround } from "@/components/marketing/ho
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { H3, LABEL, primary } from "@/components/marketing/home/ui";
 import { InShort, LegalFlow, LegalHero, LegalIndex, type LegalDoc, type LegalPoint } from "./legal-parts";
-import { ReadPlayhead } from "./read-playhead";
 
 export type LegalSection = { id: string; title: string; body: string; bullets?: readonly string[] };
 export type { LegalPoint };
@@ -58,7 +57,6 @@ export function LegalDocument({
   const more = [...DOCUMENTS.filter((doc) => doc.href !== current), SECURITY];
   return (
     <div className="overflow-x-clip bg-[#eceae3] text-[#090909]">
-      <ReadPlayhead sections={sections} />
       <LegalHero
         title={title}
         description={description}

@@ -56,15 +56,6 @@ export function DashboardShell({
   });
 
   const [isMobileOpen, setIsMobileOpen] = useState(false);
-  const [isMobileViewport, setIsMobileViewport] = useState(false);
-
-  useEffect(() => {
-    const media = window.matchMedia("(max-width: 700px)");
-    const update = () => setIsMobileViewport(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
 
   function updateCollapsed(next: boolean) {
     setIsCollapsed(next);
@@ -121,14 +112,15 @@ export function DashboardShell({
         />
       ) : null}
       <div
-        className={`flex min-h-svh min-w-0 flex-1 flex-col transition-[padding] duration-150 motion-reduce:transition-none ${isDashboardRoute ? "bg-[#101010]" : "bg-[#eceae3]"}`}
-        style={{ paddingLeft: isMobileViewport ? 0 : layoutSidebarWidth }}
+        className={`flex min-h-svh min-w-0 flex-1 flex-col transition-[padding] duration-150 motion-reduce:transition-none max-[700px]:pl-0! ${isDashboardRoute ? "bg-[#101010]" : "bg-[#eceae3]"}`}
+        // Phones drop the sidebar's room in CSS, so the first paint is already right and the page never slides sideways.
+        style={{ paddingLeft: layoutSidebarWidth }}
       >
         <main
           className={`h-svh pb-0 overflow-y-auto scrollbar-hide ${isDashboardRoute ? "bg-[#101010] p-0" : "bg-[#eceae3] p-4 lg:p-6"}`}
         >
-          {isDashboardRoute && !synthetic && isMobileViewport ? (
-            <div className="uncoil-collapse-anchor relative h-11">
+          {isDashboardRoute && !synthetic ? (
+            <div className="uncoil-collapse-anchor relative h-11 min-[701px]:hidden">
               <button
                 type="button"
                 aria-label="Open menu"

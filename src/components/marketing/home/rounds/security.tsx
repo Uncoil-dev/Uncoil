@@ -7,6 +7,7 @@ import { ArrowRight } from "lucide-react";
 import { redactString } from "@/lib/redaction";
 import { useCalm } from "../use-calm";
 import { Corners, EASE } from "./broke-simple";
+import { HoldRoom } from "../hold-room";
 
 const LOCK = ["............", "....####....", "...#....#...", "...#....#...", "..########..", "..#......#..", "..#..yy..#..", "..#..yy..#..", "..#...y..#..", "..#......#..", "..########..", "............"];
 const KEY = ["............", "..####......", ".#....#.....", ".#.yy.#.....", ".#.yy.#.....", ".#....######", "..####...#.#", ".........#.#", "............", "............", "............", "............"];
@@ -137,9 +138,7 @@ export function Security() {
             </p>
             <pre className="mt-4 whitespace-pre-wrap font-mono text-[13px] leading-7 text-[#eceae3]/85">
               {SENT.map((l, i) => (
-                <span key={i} className="block">
-                  {i < done ? <Stored line={stored[i]} /> : l}
-                </span>
+                <HoldRoom key={i} as="span" on={i < done ? 1 : 0} items={[l, <Stored key="s" line={stored[i]} />]} />
               ))}
             </pre>
           </div>

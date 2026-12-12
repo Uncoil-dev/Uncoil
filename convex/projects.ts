@@ -1,7 +1,7 @@
 import { effectiveRetentionDays, planRetentionDays } from "../src/lib/retention";
 import { DEFAULT_REDACTION_RULES } from "../src/lib/redaction";
 import { maxProjects, projectLimitMessage } from "../src/lib/free-plan-limits";
-import { billingAccountFor, ownedProjects, planFields, projectOwner } from "./billingAccounts";
+import { adoptProjectSubscription, billingAccountFor, ownedProjects, planFields, projectOwner } from "./billingAccounts";
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
@@ -367,6 +367,8 @@ function publicProject(project: Doc<"projects">) {
     name: project.name,
     slug: project.slug,
     clerkUserId: project.clerkUserId,
+    // The person whose account plan covers this project.
+    ownerId: projectOwner(project) ?? null,
     clerkOrgId: project.clerkOrgId ?? null,
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
@@ -646,6 +648,8 @@ export const getProjectByApiKey = query({
     if (!project || !keyAllows(project, "runtime", Date.now())) {
       return null;
     }
+    const owner = projectOwner(project);
+    const account = owner ? await billingAccountFor(ctx, owner) : null;
 
     return {
       hasOnlineEvaluators: await hasOnlineEvaluators(ctx, project._id),
@@ -658,9 +662,9 @@ export const getProjectByApiKey = query({
       redactionEnabled: project.redactionEnabled ?? true,
       redactionRules: project.redactionRules ?? [],
       retentionDays: project.retentionDays ?? 365,
-      planTier: projectPlanTier(project, Date.now()),
-      // The account whose shared monthly spans this project draws from.
-      ownerId: projectOwner(project),
+      planTier: account ? projectPlanTier({ planTier: account.planTier, pastDueSince: account.pastDueSince }, Date.now()) : projectPlanTier(project, Date.now()),
+      // The account whose shared monthly spans this project draws from. Owners not yet moved to an account keep per-project counts.
+      ownerId: account ? account.ownerId : undefined,
       apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
       modelPrices: project.modelPrices ?? [],
     };
@@ -1130,10 +1134,16 @@ export const deleteProject = mutation({
       throw new Error("Project deletion confirmation did not match");
     }
 
+    // A plan still linked to this project (bought before plans moved to the account) moves to the owner's account
+    // instead of ending with the project. Only a second, extra plan that cannot move is returned for cancelling.
+    const linked = project.stripeSubscriptionId;
+    const kept = linked ? await adoptProjectSubscription(ctx, project) : null;
+
     // Removing the project first stops ingestion at once (its API key no longer resolves).
     // The rest of its data is cleared in batches so large projects never hit a transaction limit.
     await ctx.db.delete(projectId);
     await ctx.scheduler.runAfter(0, internal.projectData.purgeBatch, { projectId });
+    return { cancelSubscriptionId: linked && kept?.stripeSubscriptionId !== linked ? linked : null };
   },
 });
 

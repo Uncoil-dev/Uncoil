@@ -1,8 +1,10 @@
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { api, components, internal } from "./_generated/api";
 import authSchema from "./betterAuth/schema";
 import schema from "./schema";
+import type { Doc } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import { AI_CHECK_TOPUP_DAYS } from "../src/lib/plan-limits";
 const modules = import.meta.glob("./**/*.ts");
 
@@ -150,6 +152,7 @@ test("syncSubscription keeps ordering markers per subscription", async () => {
   const base = { syncSecret: "sync-secret-for-tests", ownerId: "owner", projectId, stripeCustomerId: "cus_3" };
   const get = () => t.run((ctx) => ctx.db.query("billingAccounts").withIndex("by_ownerId", (q) => q.eq("ownerId", "owner")).unique());
   await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_old", status: "active", planTier: "pro", eventCreated: 1_000 });
+  await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_old", status: "canceled", planTier: "pro", eventCreated: 1_500 });
   // The replacement subscription starts, then the old one's cancel arrives late with a newer timestamp.
   await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_new", status: "active", planTier: "team", eventCreated: 2_000 });
   await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_old", status: "canceled", planTier: "pro", eventCreated: 3_000 });
@@ -277,4 +280,60 @@ test("getDailyUsage groups this month's runs by day and hides other projects", a
   expect(usage?.days.at(-1)).toMatchObject({ day: today.slice(0, 10), spans: 7, runs: 2 });
   const stranger = t.withIdentity({ subject: "other", orgId: "other-org" });
   expect(await stranger.query(api.billing.getDailyUsage, { projectId })).toBeNull();
+});
+
+const SYNC = "sync-secret-for-tests";
+const accountOf = (t: { run: (fn: (ctx: MutationCtx) => Promise<Doc<"billingAccounts"> | null>) => Promise<Doc<"billingAccounts"> | null> }, ownerId: string) =>
+  t.run((ctx) => ctx.db.query("billingAccounts").withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId)).unique());
+
+test("a second live subscription never replaces the account's current one", async () => {
+  process.env.STRIPE_SYNC_SECRET = SYNC;
+  const t = convexTest(schema, modules);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const p1 = await t.run((ctx) => ctx.db.insert("projects", { name: "One", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active" }));
+  const p2 = await t.run((ctx) => ctx.db.insert("projects", { name: "Two", clerkOrgId: "org", clerkUserId: "owner", planTier: "team", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_2", stripeSubscriptionStatus: "active" }));
+  const event = (projectId: typeof p1, sub: string, planTier: "pro" | "team") =>
+    t.mutation(api.billing.syncSubscription, { syncSecret: SYNC, projectId, ignoreMissing: true, stripeCustomerId: "cus_1", stripeSubscriptionId: sub, status: "active", planTier, eventCreated: 1_000 });
+  await event(p1, "sub_1", "pro");
+  await event(p2, "sub_2", "team");
+  const account = await accountOf(t, "owner");
+  expect(account?.stripeSubscriptionId).toBe("sub_1");
+  expect(account?.planTier).toBe("pro");
+  expect((await t.run((ctx) => ctx.db.get(p2)))?.stripeSubscriptionId).toBe("sub_2");
+  expect((await t.run((ctx) => ctx.db.get(p1)))?.stripeSubscriptionId).toBeUndefined();
+  error.mockRestore();
+});
+
+test("attachCustomer rejects a wrong sync secret and links the customer with the right one", async () => {
+  process.env.STRIPE_SYNC_SECRET = SYNC;
+  const t = convexTest(schema, modules);
+  await expect(t.mutation(api.billing.attachCustomer, { syncSecret: "wrong", ownerId: "owner", stripeCustomerId: "cus_x" })).rejects.toThrow("Invalid billing sync secret");
+  expect(await accountOf(t, "owner")).toBeNull();
+  await t.mutation(api.billing.attachCustomer, { syncSecret: SYNC, ownerId: "owner", stripeCustomerId: "cus_x" });
+  expect((await accountOf(t, "owner"))?.stripeCustomerId).toBe("cus_x");
+});
+
+test("an event carrying an owner lands on that owner's account even when another account holds the customer id", async () => {
+  process.env.STRIPE_SYNC_SECRET = SYNC;
+  const t = convexTest(schema, modules);
+  await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: "victim", planTier: "free", stripeCustomerId: "cus_shared", updatedAt: 0 }));
+  await t.mutation(api.billing.syncSubscription, { syncSecret: SYNC, ownerId: "payer", stripeCustomerId: "cus_shared", stripeSubscriptionId: "sub_p", status: "active", planTier: "pro" });
+  expect((await accountOf(t, "payer"))?.planTier).toBe("pro");
+  expect((await accountOf(t, "victim"))?.planTier).toBe("free");
+});
+
+test("deleteProject hands a legacy plan to the account, and returns the subscription to cancel only when it cannot move", async () => {
+  const t = convexTest(schema, modules);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  const legacy = (name: string, sub: string) =>
+    t.run((ctx) => ctx.db.insert("projects", { name, clerkOrgId: "org", clerkUserId: "owner", planTier: "pro", stripeCustomerId: "cus_1", stripeSubscriptionId: sub, stripeSubscriptionStatus: "active" }));
+  const remove = (projectId: Awaited<ReturnType<typeof legacy>>, name: string) => owner.mutation(api.projects.deleteProject, { projectId, confirmationName: name, confirmationWord: "DELETE" });
+  const first = await legacy("First", "sub_1");
+  expect(await remove(first, "First")).toEqual({ cancelSubscriptionId: null });
+  expect((await accountOf(t, "owner"))?.stripeSubscriptionId).toBe("sub_1");
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const extra = await legacy("Extra", "sub_2");
+  expect(await remove(extra, "Extra")).toEqual({ cancelSubscriptionId: "sub_2" });
+  expect((await accountOf(t, "owner"))?.stripeSubscriptionId).toBe("sub_1");
+  error.mockRestore();
 });

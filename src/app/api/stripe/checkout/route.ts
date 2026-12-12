@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getStripe, stripePriceIds } from "@/lib/stripe";
 import { getDeploymentRegion } from "@/lib/regions";
@@ -19,6 +20,12 @@ export async function POST(request: Request) {
   const account = client ? await client.query(api.billing.getMyBillingAccount, {}) : null;
   const guest = !account;
   const projectId = body.projectId;
+  // The plan lands on the payer's own account, so only a project's owner can pay for the plan that covers it.
+  if (client && account && projectId) {
+    const project = await client.query(api.projects.getProjectForAdmin, { projectId: projectId as Id<"projects"> });
+    if (!project) return NextResponse.json({ error: "Project not found or admin access required" }, { status: 403 });
+    if (project.ownerId && project.ownerId !== account.ownerId) return NextResponse.json({ error: "Only the person who created this project can pay for its plan. A plan covers that person's projects." }, { status: 403 });
+  }
   if (account?.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled") {
     return NextResponse.json({ error: "Manage the existing subscription in the billing portal" }, { status: 409 });
   }
@@ -29,7 +36,7 @@ export async function POST(request: Request) {
   if (client && account && !customer) {
     const created = await stripe.customers.create({ metadata: { ownerId: account.ownerId, uncoilRegion: region } });
     customer = created.id;
-    await client.mutation(api.billing.attachCustomer, { stripeCustomerId: customer });
+    await client.mutation(api.billing.attachCustomer, { syncSecret: process.env.STRIPE_SYNC_SECRET ?? "", ownerId: account.ownerId, stripeCustomerId: customer });
   }
   const origin = getPublicOrigin(request);
   const plan = body.plan;

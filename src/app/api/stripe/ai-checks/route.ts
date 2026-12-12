@@ -58,7 +58,7 @@ export async function POST(request: Request) {
     let customer = account?.stripeCustomerId ?? project.stripeCustomerId ?? undefined;
     if (!customer && account) {
       customer = (await stripe.customers.create({ metadata: { ownerId: account.ownerId, uncoilRegion: region } })).id;
-      await client.mutation(api.billing.attachCustomer, { stripeCustomerId: customer });
+      await client.mutation(api.billing.attachCustomer, { syncSecret: process.env.STRIPE_SYNC_SECRET ?? "", ownerId: account.ownerId, stripeCustomerId: customer });
     }
     const origin = getPublicOrigin(request);
     const returnTo = `${origin}/dashboard/${projectId}/billing`;

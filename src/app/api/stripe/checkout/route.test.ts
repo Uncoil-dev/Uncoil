@@ -86,6 +86,13 @@ describe("POST /api/stripe/checkout", () => {
     expect(customersCreate).not.toHaveBeenCalled();
   });
 
+  it("refuses a signed-in admin paying from a project someone else created", async () => {
+    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "someone_else" });
+    const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
+    expect(res.status).toBe(403);
+    expect(sessionsCreate).not.toHaveBeenCalled();
+  });
+
   it("needs no project: it returns to the dashboard", async () => {
     query.mockResolvedValue(account({ stripeCustomerId: "cus_1" }));
     await POST(post({ plan: "pro", interval: "monthly" }));
@@ -98,7 +105,7 @@ describe("POST /api/stripe/checkout", () => {
     query.mockResolvedValue(account());
     await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
     expect(customersCreate).toHaveBeenCalledOnce();
-    expect(mutation).toHaveBeenCalledWith(expect.anything(), { stripeCustomerId: "cus_new" });
+    expect(mutation).toHaveBeenCalledWith(expect.anything(), { syncSecret: expect.any(String), ownerId: "user_1", stripeCustomerId: "cus_new" });
     expect(sessionsCreate.mock.calls[0][0].customer).toBe("cus_new");
   });
 

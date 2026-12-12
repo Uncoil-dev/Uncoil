@@ -16,13 +16,12 @@ function requireSyncSecret(value: string) {
   if (!expected || value !== expected) throw new Error("Invalid billing sync secret");
 }
 
-/** Links a Stripe customer to the signed-in person's account, so every later checkout and the portal use it. */
+/** Links a Stripe customer the server just created to a person's account. Server routes only: the customer decides where Stripe events land. */
 export const attachCustomer = mutation({
-  args: { stripeCustomerId: v.string() },
+  args: { syncSecret: v.string(), ownerId: v.string(), stripeCustomerId: v.string() },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("Not authenticated");
-    const account = await ensureBillingAccount(ctx, identity.subject);
+    requireSyncSecret(args.syncSecret);
+    const account = await ensureBillingAccount(ctx, args.ownerId);
     if (account.stripeCustomerId) return;
     await ctx.db.patch(account._id, { stripeCustomerId: args.stripeCustomerId, updatedAt: Date.now() });
   },
@@ -37,7 +36,7 @@ export const getMyBillingAccount = query({
     let account = await billingAccountFor(ctx, identity.subject);
     // A plan bought for one project before plans moved to the account still counts until its next Stripe event moves it.
     const legacy = account?.stripeSubscriptionId ? null : (await ownedProjects(ctx, identity.subject)).find((project) => project.stripeSubscriptionId);
-    if (legacy) account = { ...(account ?? { _id: undefined as never, _creationTime: 0, ownerId: identity.subject, updatedAt: 0 }), ...planFields(null), ...legacyFields(legacy) };
+    if (legacy) account = { ...(account ?? { _id: undefined as never, _creationTime: 0, ownerId: identity.subject, updatedAt: 0 }), ...planFields(null), ...legacyFields(legacy), stripeCustomerId: account?.stripeCustomerId ?? legacy.stripeCustomerId };
     return {
       ownerId: identity.subject,
       planTier: projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now()),
@@ -70,15 +69,14 @@ async function accountForEvent(ctx: MutationCtx, args: { ownerId?: string; proje
     ? await ctx.db.query("billingAccounts").withIndex("by_stripeSubscriptionId", (q) => q.eq("stripeSubscriptionId", args.stripeSubscriptionId)).first()
     : null;
   if (bySubscription) return bySubscription;
-  const byCustomer = await ctx.db.query("billingAccounts").withIndex("by_stripeCustomerId", (q) => q.eq("stripeCustomerId", args.stripeCustomerId)).first();
-  if (byCustomer) return byCustomer;
   if (args.ownerId) return ensureBillingAccount(ctx, args.ownerId);
+  // A plan bought for one project before plans moved to the account.
   let project = args.projectId ? await ctx.db.get(args.projectId) : null;
   if (!project && args.stripeSubscriptionId) {
     project = await ctx.db.query("projects").withIndex("by_stripeSubscriptionId", (q) => q.eq("stripeSubscriptionId", args.stripeSubscriptionId)).first();
   }
-  if (!project) project = await ctx.db.query("projects").withIndex("by_stripeCustomerId", (q) => q.eq("stripeCustomerId", args.stripeCustomerId)).first();
-  return project ? adoptProjectSubscription(ctx, project) : null;
+  if (project) return adoptProjectSubscription(ctx, project);
+  return ctx.db.query("billingAccounts").withIndex("by_stripeCustomerId", (q) => q.eq("stripeCustomerId", args.stripeCustomerId)).first();
 }
 
 export const syncSubscription = mutation({
@@ -129,7 +127,10 @@ export const syncSubscription = mutation({
     const nextMarkers = subId && args.eventCreated !== undefined ? { ...markers, [subId]: args.eventCreated } : markers;
     // A finished subscription that is not the current one (an old plan replaced by a new one) only records its marker.
     const isOtherSubscription = subId && account.stripeSubscriptionId && account.stripeSubscriptionId !== subId;
-    if (isOtherSubscription && !active) {
+    // A second live subscription never replaces the one the account is on; it is logged for a person to sort out.
+    const accountLive = account.stripeSubscriptionStatus && ["active", "trialing", "past_due"].includes(account.stripeSubscriptionStatus);
+    if (isOtherSubscription && active && accountLive) console.error(JSON.stringify({ event: "billing.second_subscription", ownerId: account.ownerId, subscription: subId }));
+    if (isOtherSubscription && (!active || accountLive)) {
       await ctx.db.patch(account._id, { lastStripeEventBySubscription: nextMarkers });
       return { synced: true as const, cancelAiCheckLevels: [] as string[] };
     }

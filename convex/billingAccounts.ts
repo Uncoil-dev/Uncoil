@@ -48,13 +48,20 @@ export async function ensureBillingAccount(ctx: MutationCtx, ownerId: string) {
 
 /**
  * Moves a subscription that was bought for one project (before plans moved to the account) onto its owner's account.
- * The project loses its own Stripe ids, so deleting that project no longer ends the plan.
+ * Only when the account has no plan of its own: a second old paid project keeps its subscription where it is, so
+ * nothing is lost or switched, and it is logged for a person to sort out. The project loses its Stripe ids only
+ * when they moved, so deleting that project no longer ends the plan.
  */
 export async function adoptProjectSubscription(ctx: MutationCtx, project: Doc<"projects">) {
   const ownerId = projectOwner(project);
   if (!ownerId) return null;
   const account = await ensureBillingAccount(ctx, ownerId);
-  if (!account.stripeSubscriptionId && project.stripeSubscriptionId) {
+  const accountPaid = account.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled";
+  if (project.stripeSubscriptionId && accountPaid && account.stripeSubscriptionId !== project.stripeSubscriptionId) {
+    console.error(JSON.stringify({ event: "billing.second_project_subscription", ownerId, projectId: project._id, subscription: project.stripeSubscriptionId }));
+    return null;
+  }
+  if (project.stripeSubscriptionId) {
     await ctx.db.patch(account._id, {
       planTier: project.planTier,
       stripeCustomerId: project.stripeCustomerId,
@@ -72,5 +79,7 @@ export async function adoptProjectSubscription(ctx: MutationCtx, project: Doc<"p
     await ctx.db.patch(account._id, { stripeCustomerId: project.stripeCustomerId, updatedAt: Date.now() });
   }
   await ctx.db.patch(project._id, { stripeCustomerId: undefined, stripeSubscriptionId: undefined });
-  return (await ctx.db.get(account._id))!;
+  const adopted = (await ctx.db.get(account._id))!;
+  await copyPlanToProjects(ctx, adopted);
+  return adopted;
 }

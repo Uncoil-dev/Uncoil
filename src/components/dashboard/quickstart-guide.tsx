@@ -11,16 +11,18 @@ import { Id } from "../../../convex/_generated/dataModel";
 import { copyText } from "@/lib/clipboard";
 import { agentLinks, buildAgentPrompt } from "@/lib/quickstart-agent-prompt";
 import { keyEnvLines } from "@/lib/quickstart-env";
+import { GATEWAY_PROVIDERS, GATEWAY_PROVIDER_LABELS, gatewaySnippet, type GatewayProviderId } from "@/lib/gateway-setup";
 import { scoreSnippet } from "@/lib/score-snippets";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
 import { latestAgentRun } from "@/lib/onboarding-runs";
 
 type Lang = "python" | "typescript";
 
-type StepId = "method" | "prompt" | "install" | "instrument" | "key" | "verify";
+type StepId = "method" | "gateway" | "prompt" | "install" | "instrument" | "key" | "verify";
 
 const STEP_INFO: Record<StepId, { label: string; title: string; hint: string }> = {
   method: { label: "Start", title: "How do you want to connect?", hint: "Both take about two minutes. Pick what suits you." },
+  gateway: { label: "Change one line", title: "Point your AI client at Uncoil", hint: "Change the base URL and add one header. Every call it makes is recorded with its model, tokens and cost." },
   prompt: { label: "Paste", title: "Paste this into your coding agent", hint: "Claude Code, Cursor or Codex will install, wire up and send the first trace." },
   install: { label: "Install", title: "Install the library", hint: "One package, no config files." },
   instrument: { label: "Instrument", title: "Instrument your agent", hint: "Put this at the top of your agent's main file. Every model call it makes is then recorded." },
@@ -68,7 +70,8 @@ main(); // run it once to send your first trace
 const NO_KEY_HINT = "Your full key was shown only once, when it was made. Create a new key, then put it in your agent's environment.";
 
 /** Agent setup has no key step: the agent's `login` makes the project a new key, so a key copied here would stop working. */
-export function quickstartSteps(mode: "agent" | "manual"): StepId[] {
+export function quickstartSteps(mode: "gateway" | "agent" | "manual"): StepId[] {
+  if (mode === "gateway") return ["method", "gateway", "verify"];
   return mode === "agent" ? ["method", "prompt", "verify"] : ["method", "install", "instrument", "key", "verify"];
 }
 
@@ -109,7 +112,8 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
   const updateProgress = useMutation(api.projects.updateOnboardingProgress);
   const [pickedLang, setPickedLang] = useState<Lang | null>(null);
   const lang: Lang = pickedLang ?? project?.onboardingSdk ?? "python";
-  const [mode, setMode] = useState<"agent" | "manual">("agent");
+  const [mode, setMode] = useState<"gateway" | "agent" | "manual">("gateway");
+  const [provider, setProvider] = useState<GatewayProviderId>("openai");
   const [step, setStep] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const { done, failed, copy } = useCopy();
@@ -128,6 +132,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
 
   const shownEnv = keyEnvLines(`${project?.apiKeyPrefix || `uncoil_sk_live_${region.id}_`}••••••••${project?.apiKeyLast4 || "••••"}`, region.id);
   const copyEnv = keyEnvLines(apiKey || "YOUR_API_KEY", region.id);
+  const gatewayCode = (key: string) => gatewaySnippet(provider, lang === "python" ? "py" : "ts", region.origin, key);
   const agentPrompt = buildAgentPrompt({ lang, region: region.id, projectId });
   function pickLang(value: Lang) {
     setPickedLang(value);
@@ -161,8 +166,8 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
           <div className="mt-6">
             {current === "method" ? (
               <div className="space-y-5">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {([["agent", "Use my coding agent", "One paste. Fastest."], ["manual", "Do it step by step", "Install, add code, add key."]] as const).map(([value, label, sub]) => (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {([["gateway", "Change one line", "Point your OpenAI or Anthropic client at Uncoil. No install."], ["agent", "Use my coding agent", "One paste. Fastest for new projects."], ["manual", "Do it step by step", "Install, add code, add key."]] as const).map(([value, label, sub]) => (
                     <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={`border p-4 text-left transition-colors ${mode === value ? "border-[#f4d44d] bg-[#14120a]" : "border-[#262C35] bg-[#0E1115] hover:border-[#6B7380]"}`}>
                       <span className="block font-mono text-[12px] uppercase tracking-[0.14em] text-[#E6E9EE]">{label}</span>
                       <span className="mt-1 block font-sans text-[13px] text-[#8B93A1]">{sub}</span>
@@ -174,6 +179,20 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
                     <button key={value} type="button" role="tab" aria-selected={lang === value} onClick={() => pickLang(value)} className={`h-8 px-5 font-mono text-[11px] uppercase tracking-widest transition-colors ${lang === value ? "bg-[#E6E9EE] !text-[#090909]" : "text-[#8B93A1] hover:text-[#E6E9EE]"}`}>{value}</button>
                   ))}
                 </div>
+              </div>
+            ) : null}
+            {current === "gateway" ? (
+              <div className="space-y-4">
+                <div role="tablist" aria-label="Provider" className="inline-flex gap-1 border border-[#262C35] bg-[#0E1115] p-1">
+                  {GATEWAY_PROVIDERS.map((value) => (
+                    <button key={value} type="button" role="tab" aria-selected={provider === value} onClick={() => setProvider(value)} className={`h-8 px-5 font-mono text-[11px] uppercase tracking-widest transition-colors ${provider === value ? "bg-[#E6E9EE] !text-[#090909]" : "text-[#8B93A1] hover:text-[#E6E9EE]"}`}>{GATEWAY_PROVIDER_LABELS[value]}</button>
+                  ))}
+                </div>
+                <Code code={gatewayCode("YOUR_UNCOIL_KEY")} id="gateway" file={lang === "python" ? "client.py" : "client.ts"} copied={done === "gateway"} failed={failed === "gateway"} onCopy={() => copy("gateway", gatewayCode(apiKey || "YOUR_UNCOIL_KEY"))} />
+                <p className="font-sans text-[12px] leading-5 text-[#8B93A1]">
+                  {apiKey ? "Copy puts your new key in the snippet. " : "Put your Uncoil key where it says YOUR_UNCOIL_KEY (create one on the API keys page). "}
+                  Your {GATEWAY_PROVIDER_LABELS[provider]} key stays in its usual place and is never stored. Claude Code and Codex can use the gateway too, see the <a href="https://www.uncoil.dev/docs/ai-gateway" className="underline hover:text-[#f4d44d]">gateway guide</a>.
+                </p>
               </div>
             ) : null}
             {current === "prompt" ? (

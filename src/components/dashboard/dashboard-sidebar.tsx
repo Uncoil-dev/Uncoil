@@ -1,5 +1,6 @@
 "use client";
 
+import { AppVersionLink } from "@/components/dashboard/app-version-link";
 import {
   Activity,
   BookOpen,
@@ -475,7 +476,8 @@ export function DashboardSidebar({
         <div inert={locked("account")} className={cn(locked("account") && LOCKED)}>
           <SidebarAccountMenu isCollapsed={!showPanel} synthetic={isSynthetic || demo} />
         </div>
-        <div className={cn("flex h-11 items-center", showPanel ? "px-3" : "justify-center")}>
+        <div className={cn("flex h-11 items-center", showPanel ? "justify-between px-3" : "justify-center")}>
+          {showPanel ? <AppVersionLink /> : null}
           <button
             type="button"
             aria-label={showPanel ? "Collapse sidebar (Ctrl+\\)" : "Open sidebar (Ctrl+\\)"}

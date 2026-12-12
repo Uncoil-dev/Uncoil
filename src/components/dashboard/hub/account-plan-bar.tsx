@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "convex/react";
 import { useSearchParams } from "next/navigation";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "convex/_generated/api";
 import { planById, plans, type PlanId } from "@/lib/pricing-plans";
 
@@ -13,7 +14,10 @@ import { planById, plans, type PlanId } from "@/lib/pricing-plans";
 export function AccountPlanBar() {
   const usage = useQuery(api.billing.getMyUsage, {});
   const justPaid = useSearchParams().get("checkout") === "success";
-  if (!usage) return null;
+  return usage ? <AccountPlanBarView usage={usage} justPaid={justPaid} /> : null;
+}
+
+export function AccountPlanBarView({ usage, justPaid }: { usage: NonNullable<FunctionReturnType<typeof api.billing.getMyUsage>>; justPaid: boolean }) {
   const tier = (plans.some((p) => p.id === usage.planTier) ? usage.planTier : "team") as PlanId;
   const plan = planById(tier);
   const limit = tier === "free" ? plans[0].spanLimit : plan.spanLimit;

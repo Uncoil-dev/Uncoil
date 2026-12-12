@@ -1,17 +1,14 @@
 "use client";
 
-import Link from "next/link";
 import { Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useQuery } from "convex/react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight } from "lucide-react";
 import { api } from "convex/_generated/api";
 import { checkoutPageHref, type BillingInterval, type PaidPlan } from "@/lib/billing-links";
-import { CheckoutShell } from "@/components/checkout/checkout-shell";
+import { PlanCheckoutView } from "@/components/checkout/plan-checkout-view";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { formatPrice, monthlyPrice, planById } from "@/lib/pricing-plans";
 import { checkoutButtonLabel, TRIAL_DAYS } from "@/lib/checkout-trial";
-import { H3, LABEL, primary, secondary } from "@/components/marketing/home/ui";
 
 function isPaidPlan(value: string | null): value is PaidPlan {
   return value === "pro" || value === "team";
@@ -86,55 +83,26 @@ function PricingCheckout() {
   const heading = alreadyPaid ? "You already have a plan." : cancelled ? "No charge made." : error ? "Stripe didn't open." : "Opening Stripe…";
 
   return (
-    <CheckoutShell>
-      <p className={`${LABEL} text-black/60`}>Uncoil {planInfo.name} · {interval}</p>
-      <h1 className={`${H3} mt-5`} aria-live="polite">{heading}</h1>
-
-      <dl className="mt-8 grid grid-cols-3 border-2 border-black bg-[#eceae3] shadow-[5px_5px_0_0_#090909] [&>div]:p-4 [&>div:not(:last-child)]:border-r-2 [&>div]:border-black">
-        <Fact label="Price" value={total} sub={per} />
-        <Fact label="Spans" value={planInfo.spans} sub="a month, shared" />
-        <Fact label="Covers" value={planInfo.projects} sub="projects" />
-      </dl>
-
-      <p className="mt-6 text-sm leading-6 text-black/70">
-        {alreadyPaid
-          ? "Your account is already on a paid plan. Change or cancel it from Billing."
-          : cancelled
-            ? "Nothing was charged. Open Stripe again when you're ready."
-            : error
-              ? error
-              : `${trialDays ? `${trialDays} days free, then ${total} ${per}. ` : ""}The plan goes on your account and covers all your projects. You land on your Projects page when you're done.`}
-      </p>
-
-      {busy ? (
-        <div className="mt-8 h-1.5 w-full overflow-hidden bg-black/10" role="progressbar" aria-label="Opening Stripe">
-          <div className="h-full w-1/3 bg-black motion-safe:animate-pulse" />
-        </div>
-      ) : (
-        <div className="mt-8 flex flex-wrap gap-4">
-          {alreadyPaid ? (
-            <Link href={projectId ? `/dashboard/${encodeURIComponent(projectId)}/billing` : "/dashboard/projects"} className={primary("cream")}>Open billing <ArrowRight className="size-4" aria-hidden="true" /></Link>
-          ) : (
-            <button type="button" onClick={retry} disabled={pending} className={primary("cream")}>
-              {pending ? "Opening Stripe…" : checkoutButtonLabel(total, per, trialDays)} <ArrowRight className="size-4" aria-hidden="true" />
-            </button>
-          )}
-          <Link href="/pricing" className={secondary("cream")}>Back to pricing</Link>
-        </div>
-      )}
-
-      <p className="mt-10 font-mono text-[10px] uppercase tracking-[0.12em] text-black/50">Card details go to Stripe, never to Uncoil · Cancel any time</p>
-    </CheckoutShell>
-  );
-}
-
-function Fact({ label, value, sub }: { label: string; value: string; sub: string }) {
-  return (
-    <div>
-      <dt className={`${LABEL} text-black/55`}>{label}</dt>
-      <dd className="mt-2 font-pixel text-2xl leading-none tracking-[-0.05em]">{value}</dd>
-      <dd className="mt-1 font-mono text-[11px] text-black/60">{sub}</dd>
-    </div>
+    <PlanCheckoutView
+      planName={planInfo.name}
+      interval={interval}
+      heading={heading}
+      total={total}
+      per={per}
+      spans={planInfo.spans}
+      projects={planInfo.projects}
+      message={alreadyPaid
+        ? "Your account is already on a paid plan. Change or cancel it from Billing."
+        : cancelled
+          ? "Nothing was charged. Open Stripe again when you're ready."
+          : error
+            ? error
+            : `${trialDays ? `${trialDays} days free, then ${total} ${per}. ` : ""}The plan goes on your account and covers all your projects. You land on your Projects page when you're done.`}
+      busy={busy}
+      action={alreadyPaid
+        ? { kind: "link", href: projectId ? `/dashboard/${encodeURIComponent(projectId)}/billing` : "/dashboard/projects", label: "Open billing" }
+        : { kind: "button", onClick: retry, disabled: pending, label: pending ? "Opening Stripe…" : checkoutButtonLabel(total, per, trialDays) }}
+    />
   );
 }
 

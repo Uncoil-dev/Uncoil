@@ -1,6 +1,6 @@
 import { parseTime } from "@/components/dashboard/tracing/format";
 
-export type HomeStats = { traces: number; errors: number; totalCostUsd: number; p95DurationMs: number; runningTraces: number };
+export type HomeStats = { traces: number; errors: number; recovered?: number; totalCostUsd: number; p95DurationMs: number; runningTraces: number };
 export type HomeBucket = { bucket: string; traces: number; errors: number; costUsd: number; p95DurationMs: number | null };
 export type HomeGroup = { id: string; tool: string; errorType: string; message: string; traces: number; users: number; lastSeen: string; resolved?: boolean };
 
@@ -19,7 +19,12 @@ export function homeVerdict(stats: HomeStats, groups: HomeGroup[], days: number)
     return { tone: "empty", headline: `No runs ${when}.`, detail: "Send a run from your agent and this page shows what broke, what it cost and how slow it was." };
   }
   if (stats.errors === 0) {
-    return { tone: "ok", headline: `All ${plural(stats.traces, "run")} finished ${when}.`, detail: "Nothing failed. The numbers below show cost and speed." };
+    // Runs that hit an error and still finished are not failures, but their errors still show under What broke.
+    const recovered = stats.recovered ?? 0;
+    const detail = recovered > 0
+      ? `${plural(recovered, "run")} hit an error on the way and recovered. What broke below shows where.`
+      : groups.length ? "Some steps hit errors, but every run finished. What broke below shows where." : "Nothing failed. The numbers below show cost and speed.";
+    return { tone: "ok", headline: `All ${plural(stats.traces, "run")} finished ${when}.`, detail };
   }
   const top = groups[0];
   const failed = `${plural(stats.errors, "run")} failed ${when}.`;

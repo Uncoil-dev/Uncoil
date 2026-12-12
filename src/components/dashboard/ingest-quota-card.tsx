@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Panel } from "@/components/dashboard/project-admin-shell";
 import { Skeleton } from "@/components/ui/skeleton";
+import { pollWhileVisible } from "@/lib/poll-while-visible";
 
 interface IngestQuota {
   used: number;
@@ -12,8 +13,6 @@ interface IngestQuota {
   windowSeconds: number;
   available: boolean;
 }
-
-const POLL_INTERVAL_MS = 15_000;
 
 export function IngestQuotaCard({ projectId }: { projectId: string }) {
   const [quota, setQuota] = useState<IngestQuota | null>(null);
@@ -37,10 +36,10 @@ export function IngestQuotaCard({ projectId }: { projectId: string }) {
     }
 
     load();
-    const interval = setInterval(load, POLL_INTERVAL_MS);
+    const stop = pollWhileVisible(() => void load());
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      stop();
     };
   }, [projectId]);
 

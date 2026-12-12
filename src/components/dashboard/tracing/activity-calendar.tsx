@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { compactNumber, formatCost } from "./format";
+import { pollWhileVisible } from "@/lib/poll-while-visible";
 
 type Day = { day: string; traces: number; errors: number; costUsd: number };
 type Metric = "traces" | "errors" | "cost";
@@ -64,8 +65,8 @@ export function ActivityCalendar({ projectId, params, onZoom }: { projectId: str
       }
     };
     void load();
-    const timer = setInterval(load, 60_000);
-    return () => { active = false; clearInterval(timer); controller?.abort(); };
+    const stop = pollWhileVisible(() => void load());
+    return () => { active = false; stop(); controller?.abort(); };
   }, [projectId, filterKey]);
 
   const byDay = useMemo(() => new Map((days ?? []).map((day) => [day.day, day])), [days]);

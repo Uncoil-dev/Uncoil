@@ -8,6 +8,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { readLocalStorage, writeLocalStorage } from "@/lib/safe-storage";
 import { hubWindowStart } from "@/lib/hub-summary";
 import { tracingHref } from "@/lib/tracing-href";
+import { pollWhileVisible } from "@/lib/poll-while-visible";
 import type { AgentVersions } from "@/lib/tinybird";
 import { formatCost, formatDuration, relativeTime } from "@/components/dashboard/tracing/format";
 import { HourStrip } from "../hub/your-projects";
@@ -57,7 +58,6 @@ export function ProjectHome({ projectId }: { projectId: string }) {
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      if (document.visibilityState === "hidden") return;
       const to = Date.now();
       const week = new URLSearchParams({ from: String(to - FEED_DAYS * 86_400_000), to: String(to) });
       const windowStart = hubWindowStart(to);
@@ -78,8 +78,8 @@ export function ProjectHome({ projectId }: { projectId: string }) {
       }
     };
     void load();
-    const timer = window.setInterval(load, 30_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    const stop = pollWhileVisible(() => void load());
+    return () => { cancelled = true; stop(); };
   }, [projectId, attempt]);
 
   const items = useMemo(() => (data && since !== null

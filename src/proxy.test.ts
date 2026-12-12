@@ -22,6 +22,12 @@ describe("deployment host routing", () => {
     expect(response.headers.get("x-middleware-next")).toBe("1");
   });
 
+  it("opens the admin host straight on the admin pages", () => {
+    process.env.NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND = "cloud";
+    expect(proxy(new NextRequest("https://admin.uncoil.dev/")).headers.get("location")).toBe("https://admin.uncoil.dev/admin");
+    expect(proxy(new NextRequest("https://admin.uncoil.dev/admin/leads")).headers.get("location")).toBeNull();
+  });
+
   it("sends the old demo page and marketing-host demo links to the cloud sandbox", () => {
     process.env.NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND = "marketing";
     expect(proxy(new NextRequest("https://www.uncoil.dev/demo")).headers.get("location")).toBe("https://eu.cloud.uncoil.dev/demo/project");

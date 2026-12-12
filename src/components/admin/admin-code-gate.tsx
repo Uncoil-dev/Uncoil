@@ -4,6 +4,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { useAction, useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import { BrandLogo } from "@/components/brand-logo";
+import { qrPath } from "./setup-qr";
 
 type Reason = "locked" | "not_set_up" | "wrong_code";
 const reasons: Record<Reason, string> = {
@@ -41,7 +42,12 @@ function Shell({ children }: { children: ReactNode }) {
           <BrandLogo className="h-[22px] w-[118px]" />
           <span className="whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.2em] text-[#eceae3]/55">Admin</span>
         </div>
-        <div className="px-5 py-5">{children}</div>
+        <div className="px-5 py-5">
+          {children}
+          <a href="https://www.uncoil.dev" className="mt-5 inline-block font-mono text-[10px] uppercase tracking-[0.18em] text-[#eceae3]/60 hover:text-[#eceae3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f4d44d]">
+            ← Back
+          </a>
+        </div>
       </div>
     </main>
   );
@@ -109,10 +115,12 @@ export function AdminCodeView({ enrolled, setupKey, onShowKey, onSubmit, initial
         <li className="flex gap-3">
           <span className="font-mono text-[11px] text-[#eceae3]/50">2</span>
           <div className="min-w-0 flex-1">
-            <span>Add an account with this setup key.</span>
+            <span>Scan this code with the app, or add the setup key by hand.</span>
             {setupKey ? (
               <div className="mt-2 border border-[#eceae3]/15 bg-[#090909] p-3">
-                <code className="block break-words font-mono text-[15px] tracking-wider">{grouped}</code>
+                <SetupQr url={setupKey.url} />
+                <p className="mt-3 text-[12px] text-[#eceae3]/60">Can&apos;t scan? Type this key into the app:</p>
+                <code className="mt-1 block break-words font-mono text-[12px] tracking-wider text-[#eceae3]/80">{grouped}</code>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button type="button" onClick={() => navigator.clipboard.writeText(setupKey.secret).then(() => setCopied(true))}
                     className="border border-[#eceae3]/30 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider hover:bg-[#eceae3]/10 focus-visible:outline-2 focus-visible:outline-[#f4d44d]">
@@ -141,5 +149,15 @@ export function AdminCodeView({ enrolled, setupKey, onShowKey, onSubmit, initial
         </li>
       </ol>
     </Shell>
+  );
+}
+
+function SetupQr({ url }: { url: string }) {
+  const { path, size } = qrPath(url);
+  return (
+    <svg viewBox={`-2 -2 ${size + 4} ${size + 4}`} role="img" aria-label="QR code for your authenticator app"
+      shapeRendering="crispEdges" className="mx-auto block h-44 w-44 max-w-full bg-[#eceae3]">
+      <path d={path} fill="#090909" />
+    </svg>
   );
 }

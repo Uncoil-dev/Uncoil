@@ -31,7 +31,8 @@ export function projectFacts(project: ProjectFactsInput): ProjectFact[] {
 const panel = "border border-[#262C35] bg-[#0E1115]";
 const eyebrow = "font-mono text-[10px] uppercase tracking-[0.16em] text-[#6B7380]";
 const input = "w-full border border-[#262C35] bg-[#0B0D10] px-3 py-2.5 font-mono text-[12px] text-[#E6E9EE] outline-none focus:border-[#F4D44D]";
-const yellowButton = "border border-[#F4D44D] bg-[#F4D44D] px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.16em] text-[#0B0D10] shadow-[3px_3px_0_#eceae3] hover:-translate-y-px disabled:opacity-50";
+// `!` because the settings stylesheet gives every bare button a white fill.
+const yellowButton = "!m-0 h-8 rounded-md !border-[#F4D44D] !bg-[#F4D44D] !px-3 !py-0 text-xs font-medium !text-[#0B0D10] hover:!bg-[#FFF4B5] disabled:opacity-50";
 
 export function ProjectGeneralPanel({ projectId, name, onName, onSave, saving, notice, facts, createdAt, onOpenTab }: {
   projectId: string;
@@ -71,7 +72,7 @@ export function ProjectGeneralPanel({ projectId, name, onName, onSave, saving, n
               <div key={fact.label} className="bg-[#0E1115] p-4">
                 <dt className={eyebrow}>{fact.label}</dt>
                 <dd className="m-0 mt-2 break-words font-mono text-[14px] text-[#E6E9EE]">{fact.value}</dd>
-                <button type="button" onClick={() => onOpenTab(fact.tab)} className="mt-3 border-0 bg-transparent p-0 font-mono text-[10px] uppercase tracking-[0.16em] text-[#F4D44D] hover:underline">Open {fact.tab} →</button>
+                <button type="button" onClick={() => onOpenTab(fact.tab)} className="!mt-3 !border-0 !bg-transparent !p-0 text-xs !text-[#F4D44D] hover:underline">Open {fact.tab} →</button>
               </div>
             ))}
           </dl>
@@ -89,7 +90,7 @@ export function ProjectGeneralPanel({ projectId, name, onName, onSave, saving, n
           <span className={eyebrow}>Project ID · for the SDK and API</span>
           <div className="mt-2 flex gap-2">
             <input aria-label="Project ID" value={projectId} readOnly className={`${input} min-w-0 text-[#8B93A1]`} />
-            <button type="button" onClick={() => void copy()} className="shrink-0 border border-[#E6E9EE] bg-transparent px-3 font-mono text-[10px] uppercase tracking-[0.16em] text-[#E6E9EE] hover:border-[#F4D44D]">{copied ? "Copied" : "Copy"}</button>
+            <button type="button" onClick={() => void copy()} className="!m-0 shrink-0 rounded-md !border-[#262C35] !bg-transparent !px-3 !py-0 text-xs !text-[#C9CED6] hover:!border-[#4A5260] hover:!bg-transparent">{copied ? "Copied" : "Copy"}</button>
           </div>
           {createdAt ? <p className="m-0 mt-3 font-mono text-[11px] text-[#6B7380]">Created {createdAt}</p> : null}
         </section>

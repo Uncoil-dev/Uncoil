@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import { ProjectGeneralPanel, type ProjectFact } from "@/components/dashboard/project-general-panel";
+import { PageTitle } from "@/components/dashboard/page-title";
 import type {
   DashboardWorkspace,
   WorkspaceRecord,
@@ -162,9 +163,12 @@ export function CapturedWorkspace({
     setReadOnlyAction(action);
   }
 
+  const plain = surface === "settings";
+
   return (
     <div className="captured-workspace" data-workspace-mode={workspace.mode} data-hydrated={hydrated ? "true" : "false"}>
-      <header className="captured-workspace-header">
+      {/* Settings is a plain page: no time range, environment, filters or "Create new", which do nothing there. */}
+      {plain ? null : <header className="captured-workspace-header">
         <div className="captured-workspace-breadcrumbs">
           <button
             type="button"
@@ -197,9 +201,9 @@ export function CapturedWorkspace({
             <Bot /> Assistant <kbd>Ctrl I</kbd>
           </button>
         </div>
-      </header>
+      </header>}
 
-      <div className="captured-workspace-toolbar">
+      {plain ? <header className="flex items-center border-b border-[#1F242C] px-4 py-2"><PageTitle>{SURFACE_LABELS[surface]}</PageTitle></header> : <div className="captured-workspace-toolbar">
         <h1>{SURFACE_LABELS[surface]}</h1>
         {surface === "playground" ? <div className="captured-playground-header-actions"><button type="button">⌕ Find</button><span>1 window</span><button type="button">▷ Run all <kbd>Ctrl ↵</kbd></button><button type="button">☷ Reset playground</button></div> : surface !== "tracing" && surface !== "sessions" && surface !== "users" ? <><label className="captured-control">
           <span>Env</span>
@@ -223,7 +227,7 @@ export function CapturedWorkspace({
             Create new
           </button>
         )}
-      </div>
+      </div>}
 
       {surface === "tracing" ? (
         <div className="captured-tracing-query">

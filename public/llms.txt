@@ -2,11 +2,11 @@
 
 > Uncoil is an observability and evaluation platform for AI agents. It helps teams trace agent runs, inspect tool and model calls, monitor cost and quality, evaluate changes, and debug failures.
 
-Public pages use the canonical origin https://www.uncoil.dev. Every docs page is also plain Markdown at https://www.uncoil.dev/docs/<slug>.md. Do not infer that roadmap items or third-party integrations are generally available unless the linked page says so.
+Public pages use the canonical origin https://www.uncoil.dev. Every docs page is also plain Markdown at https://www.uncoil.dev/docs/<slug>.md. Only treat roadmap items and integrations as available where a page says so.
 
 ## Documentation
 
-- [Documentation overview](https://www.uncoil.dev/docs): Start here to install Uncoil and send an agent trace.
+- [Documentation overview](https://www.uncoil.dev/docs): Install Uncoil and send an agent trace.
 - [Start with your first trace](https://www.uncoil.dev/docs/quickstart): Install Uncoil, send one real agent run, and verify it in the trace viewer.
 - [EU data region for LLM and agent observability](https://www.uncoil.dev/docs/data-regions): Keep traces in the EU (US not offered yet), where data is stored, and the SDK endpoint.
 - [CLI workflows](https://www.uncoil.dev/docs/cli): Sign in from a terminal and check your Uncoil setup with the login and doctor commands.

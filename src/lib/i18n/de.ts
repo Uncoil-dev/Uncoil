@@ -125,7 +125,7 @@ export const de: Copy = {
         ["Span-Größe", "256 KB, längerer Text wird gekürzt", "1 MB pro Anfrage", "1 MB pro Anfrage", "Gekürzte Spans erscheinen trotzdem, nur kürzer."]
       ] },
       { title: "Menschen und Daten", rows: [
-        ["Projekte", "2", "1", "1", "Free: bis zu 2 Free-Projekte pro Konto. Jeder bezahlte Plan gilt für das eine Projekt, das du wählst, und deine Free-Projekte bleiben, wie sie sind."],
+        ["Projekte", "2", "3", "10", "Der Plan gehört zu deinem Konto, nicht zu einem Projekt. Alle deine Projekte teilen sich seine monatlichen Spans."],
         ["Mitglieder", "2", "3", "10", ""],
         ["Aufbewahrung", "30 Tage", "90 Tage", "90 Tage", "Wie lange Traces gespeichert bleiben."]
       ] },
@@ -148,10 +148,10 @@ export const de: Copy = {
     faqTitle: "Kurze Antworten.",
     faqs: [
       ["Was ist eine Span?", "Ein erfasster Schritt in einem Lauf: ein Modellaufruf, ein Tool-Aufruf, eine Abfrage. Ein Lauf mit sechs Schritten sind sechs Spans. Die Pläne richten sich nach Spans pro Monat."],
-      ["Gibt es eine Testphase für Pro und Team?", "Ja. Neue bezahlte Abos starten mit 7 Tagen gratis. Du hinterlegst an der Kasse eine Karte, sie wird erst nach der Testphase belastet. Kündigst du vorher, zahlst du nichts. Jedes Projekt bekommt eine Testphase."],
+      ["Gibt es eine Testphase für Pro und Team?", "Ja. Neue bezahlte Abos starten mit 7 Tagen gratis. Du hinterlegst an der Kasse eine Karte, sie wird erst nach der Testphase belastet. Kündigst du vorher, zahlst du nichts. Jedes Konto bekommt eine Testphase."],
       ["Kann ich es ohne Bezahlung testen?", "Ja. Free bietet 50.000 Spans pro Monat, bis zu 2 Projekte und 30 Tage Verlauf. Ohne Karte. Du bestätigst deine E-Mail, bevor du den ersten Schlüssel erstellst."],
       ["Was passiert, wenn ich mein Limit erreiche?", "Free speichert ab 50.000 Spans im Monat oder 10.000 an einem Tag keine neuen Daten mehr. Pro und Team haben zuerst 10 % Puffer. Es wird nie extra berechnet, und bereits gespeicherte Daten bleiben. Die Zähler starten jeden Monat (UTC) neu, oder du upgradest jederzeit."],
-      ["Zahle ich pro Platz oder pro Projekt?", "Ein bezahlter Plan gilt für ein Projekt: das, das du an der Kasse wählst. Für weitere bezahlte Projekte startest du für jedes einen eigenen Plan. Deine anderen Projekte bleiben bei Free, bis du sie upgradest. Jeder Plan hat ein Mitgliederlimit, aber keinen Preis pro Platz."],
+      ["Zahle ich pro Platz oder pro Projekt?", "Weder noch. Du zahlst pro Konto: ein Plan gilt für alle deine Projekte (Free 2, Pro 3, Team 10), und sie teilen sich seine monatlichen Spans. Jeder Plan hat ein Mitgliederlimit, aber keinen Preis pro Platz."],
       ["Wie funktioniert die jährliche Abrechnung?", "Wähle jährlich, und Pro und Team sind pro Monat etwa 20 % günstiger. Du wirst einmal im Jahr statt monatlich abgerechnet. Der Schalter oben zeigt den genauen Preis."],
       ["Wie starte ich einen bezahlten Plan?", "Wähle Pro oder Team, dann gelangst du auf eine kurze Bezahlseite. Wähle das Projekt und gehe weiter zu Stripe. Kartendaten verarbeitet Stripe."],
       ["Kann ich später wechseln oder kündigen?", "Ja. Öffne im Dashboard den Bereich Abrechnung, um den Plan zu wechseln, die Karte zu ändern oder zu kündigen. Das öffnet das Stripe-Portal, du musst uns nicht schreiben."],

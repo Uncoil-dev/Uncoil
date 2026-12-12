@@ -12,8 +12,12 @@ export async function POST(request: Request) {
   if (!projectId) return NextResponse.json({ error: "Project is required" }, { status: 400 });
   const client = await getAuthedConvexClient();
   const project = await client.query(api.projects.getProjectForAdmin, { projectId: projectId as Id<"projects"> });
-  if (!project?.stripeCustomerId) return NextResponse.json({ error: "No Stripe customer exists for this project" }, { status: 404 });
+  if (!project) return NextResponse.json({ error: "Project not found or admin access required" }, { status: 403 });
+  // The plan belongs to the signed-in person's account, so the portal opens their own Stripe customer.
+  const account = await client.query(api.billing.getMyBillingAccount, {});
+  const customer = account?.stripeCustomerId ?? project.stripeCustomerId;
+  if (!customer) return NextResponse.json({ error: "No Stripe customer exists for this account" }, { status: 404 });
   const origin = getPublicOrigin(request);
-  const session = await stripe.billingPortal.sessions.create({ customer: project.stripeCustomerId, return_url: `${origin}/dashboard/${projectId}/billing` });
+  const session = await stripe.billingPortal.sessions.create({ customer, return_url: `${origin}/dashboard/${projectId}/billing` });
   return NextResponse.json({ url: session.url });
 }

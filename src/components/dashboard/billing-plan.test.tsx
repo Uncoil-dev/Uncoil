@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CheckoutButton, buildPlanCards, requestCheckoutUrl } from "./billing-plan";
+import { CheckoutButton, buildPlanCards, requestCheckoutUrl, subscriptionLine } from "./billing-plan";
 
 describe("CheckoutButton", () => {
   it("labels the button with the plan name", () => {
@@ -54,5 +54,15 @@ describe("buildPlanCards", () => {
   it("does not offer single sign-on on Enterprise, which is not built", () => {
     const enterprise = buildPlanCards("monthly").find((c) => c.id === "enterprise");
     expect(`${enterprise?.audience} ${enterprise?.features.join(" ")}`).not.toMatch(/SSO|SAML/);
+  });
+});
+
+describe("subscriptionLine", () => {
+  const end = Date.UTC(2026, 11, 19);
+  it("shows when a trial ends and when a cancelled plan stops, and nothing for a plain active plan", () => {
+    expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "trialing", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: end })).toBe("Trial ends Dec 19");
+    expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "trialing", cancelAtPeriodEnd: true, subscriptionCurrentPeriodEnd: end })).toBe("Cancelled, Pro until Dec 19");
+    expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "active", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: end })).toBeNull();
+    expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "canceled", cancelAtPeriodEnd: true, subscriptionCurrentPeriodEnd: end })).toBeNull();
   });
 });

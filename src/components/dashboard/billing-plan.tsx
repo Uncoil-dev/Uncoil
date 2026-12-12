@@ -59,6 +59,15 @@ export function buildPlanCards(interval: BillingInterval): PlanCardData[] {
   return [...shared, ENTERPRISE_CARD];
 }
 
+/** "Trial ends Dec 19" or "Cancelled, Pro until Dec 19", so a trial or a cancel is visible at a glance. */
+export function subscriptionLine(planName: string, account: { stripeSubscriptionStatus: string | null; cancelAtPeriodEnd: boolean; subscriptionCurrentPeriodEnd: number | null } | null | undefined) {
+  if (!account?.subscriptionCurrentPeriodEnd || account.stripeSubscriptionStatus === "canceled") return null;
+  const day = new Date(account.subscriptionCurrentPeriodEnd).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  if (account.cancelAtPeriodEnd) return `Cancelled, ${planName} until ${day}`;
+  if (account.stripeSubscriptionStatus === "trialing") return `Trial ends ${day}`;
+  return null;
+}
+
 export function BillingPlan({ projectId }: { projectId: string }) {
   const [annual, setAnnual] = useState(false);
   const summary = useQuery(api.projects.getProjectManagementSummary, projectId ? {
@@ -92,6 +101,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   }
 
   const currentPlan = summary.project.planTier ?? "free";
+  const status = subscriptionLine(currentPlan === "enterprise" ? "Enterprise" : planById(currentPlan).name, account);
 
   return (
     <div className="space-y-6">
@@ -99,7 +109,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
         <StatTile
           label="Current plan"
           value={currentPlan.toUpperCase()}
-          detail={usage && currentPlan !== "enterprise" ? `${usage.spans.toLocaleString()} of ${planById(currentPlan).spans} spans this month, shared by ${usage.projects} project${usage.projects === 1 ? "" : "s"}` : "From project metadata"}
+          detail={(status ? `${status}. ` : "") + (usage && currentPlan !== "enterprise" ? `${usage.spans.toLocaleString()} of ${planById(currentPlan).spans} spans this month, shared by ${usage.projects} project${usage.projects === 1 ? "" : "s"}` : "From project metadata")}
         />
         <StatTile label="Saved spend" value={formatCurrency(summary.totals.totalCostUsd)} detail={`${summary.totals.totalRuns.toLocaleString()} saved runs`} />
         <StatTile label="Saved spans" value={summary.totals.totalSpans.toLocaleString()} detail={`${summary.totals.failedRuns.toLocaleString()} failed runs`} />

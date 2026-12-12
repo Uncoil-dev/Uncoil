@@ -78,7 +78,7 @@ test("limit messages and responses point to the pricing page", () => {
 });
 
 test("the plans-and-limits docs table quotes the numbers the code enforces", () => {
-  const [free, pro, team] = plans;
+  const [free] = plans;
   const fmt = (n: number) => n.toLocaleString("en-US");
   const doc = readFileSync(new URL("../../content/docs/plans-and-limits.mdoc", import.meta.url), "utf8");
   const row = (label: string) => doc.split("\n").find((line) => line.startsWith(`| ${label} |`))?.split("|").slice(2, 5).map((cell) => cell.trim());

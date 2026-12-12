@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, Sparkles, Wrench } from "lucide-react";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 
-import { CloudShell } from "@/components/cloud/cloud-shell";
+import { CloudFrame } from "@/components/cloud/region-pages";
 import { getUncoilRegion } from "@/lib/regions";
 
 export const metadata: Metadata = {
@@ -11,35 +11,30 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
+const CARD = "group relative flex min-h-72 flex-col border-2 p-7 transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d] sm:p-9";
+const LINE = "mt-auto flex items-center gap-2 pt-8 font-mono text-[11px] uppercase tracking-[0.16em]";
+
 export default function CloudModePage() {
   const region = getUncoilRegion();
   return (
-    <CloudShell
-      step="step 02 of 02"
-      eyebrow={`${region.flag} ${region.name} cloud`}
-      title="Choose your path."
-      body={`Explore a populated read-only Uncoil workspace, or build a live project in ${region.location}.`}
-      image="/images/company/demo-play.png"
-      footer={
-        <Link href="/cloud" className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-white/60 hover:text-white">
-          <ArrowLeft className="size-4" aria-hidden="true" /> Change region
+    <CloudFrame step="Step 2 of 2" title="Choose your path" body={`Look around a filled-in demo first, or build a live project in ${region.location}.`}>
+      <div className="grid gap-6 md:grid-cols-2 md:gap-8">
+        <Link href="/demo/project" className={`${CARD} border-[#090909] bg-[#f4d44d] text-[#090909] shadow-[8px_8px_0_0_#eceae3] hover:shadow-[11px_11px_0_0_#eceae3]`}>
+          <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#090909]/70">No account needed</span>
+          <span className="mt-8 block font-pixel text-[clamp(3rem,6vw,4.5rem)] leading-[0.85] tracking-[-0.07em]">Sandbox</span>
+          <span className="mt-4 block max-w-sm text-[15px] leading-7 text-[#090909]/75">Open the demo project, full of real-looking runs, costs and failures. Nothing to set up.</span>
+          <span className={LINE}>Open the demo <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" /></span>
         </Link>
-      }
-    >
-      <div className="grid gap-4">
-        <Link href="/demo/project" className="group border border-[#f4d44d] bg-[#f4d44d] p-7 text-black transition-colors hover:bg-white">
-          <Sparkles className="size-7" aria-hidden="true" />
-          <span className="mt-10 block font-pixel text-5xl leading-none tracking-[-0.06em]">Sandbox</span>
-          <span className="mt-3 block text-sm leading-6 text-black/70">Open the populated Uncoil demo. No account or live telemetry required.</span>
-          <span className="mt-6 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em]">Open playground <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" /></span>
-        </Link>
-        <Link href="/sign-up?intent=build&redirect_url=%2Fonboarding" className="group border border-white/20 bg-[#111] p-7 transition-colors hover:border-[#f4d44d]">
-          <Wrench className="size-7 text-[#f4d44d]" aria-hidden="true" />
-          <span className="mt-10 block font-pixel text-5xl leading-none tracking-[-0.06em]">Build</span>
-          <span className="mt-3 block text-sm leading-6 text-white/60">Create a real project, API key and regional telemetry boundary.</span>
-          <span className="mt-6 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[#f4d44d]">Start building <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" /></span>
+        <Link href="/sign-up?intent=build&redirect_url=%2Fonboarding" className={`${CARD} border-[#eceae3] bg-[#090909] text-[#eceae3] shadow-[8px_8px_0_0_#f4d44d] hover:shadow-[11px_11px_0_0_#f4d44d]`}>
+          <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#eceae3]/60">{region.name} · {region.location}</span>
+          <span className="mt-8 block font-pixel text-[clamp(3rem,6vw,4.5rem)] leading-[0.85] tracking-[-0.07em]">Build</span>
+          <span className="mt-4 block max-w-sm text-[15px] leading-7 text-[#eceae3]/70">Make a real project and an API key, and send your first trace in a couple of minutes.</span>
+          <span className={`${LINE} text-[#f4d44d]`}>Start building <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" /></span>
         </Link>
       </div>
-    </CloudShell>
+      <Link href="/cloud" className="mt-10 inline-flex min-h-11 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.16em] text-[#eceae3]/60 hover:text-[#eceae3]">
+        <ArrowLeft className="size-4" aria-hidden="true" /> Change region
+      </Link>
+    </CloudFrame>
   );
 }

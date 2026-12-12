@@ -15,7 +15,7 @@ test.describe("account access contract", () => {
     await expect(page.getByRole("heading", { name: "Choose your path." })).toBeVisible();
     await expect(page.getByText("Sandbox", { exact: true })).toBeVisible();
     await expect(page.getByText("Build", { exact: true })).toBeVisible();
-    await page.getByRole("link", { name: /Open playground/i }).click();
+    await page.getByRole("link", { name: /Open the demo/i }).click();
     await expect(page).toHaveURL(/\/demo\/project$/);
   });
 

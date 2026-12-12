@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   checkoutPageHref,
+  claimableProjects,
   initialCheckoutProjectId,
   pricingCheckoutHref,
   type BillingInterval,
@@ -72,4 +73,14 @@ test("checkout page links keep the requested project across interval and sign-in
     "/pricing/checkout?plan=pro&interval=annual&project=p%201",
   );
   assert.equal(checkoutPageHref("pro", "annual", null), "/pricing/checkout?plan=pro&interval=annual");
+});
+
+test("a paid guest checkout can attach to any project that has no live subscription", () => {
+  const projects = [
+    { _id: "free", stripeSubscriptionId: null, stripeSubscriptionStatus: null },
+    { _id: "ended", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "canceled" },
+    { _id: "paid", stripeSubscriptionId: "sub_2", stripeSubscriptionStatus: "trialing" },
+  ];
+  assert.deepEqual(claimableProjects(projects).map((project) => project._id), ["free", "ended"]);
+  assert.deepEqual(claimableProjects(undefined), []);
 });

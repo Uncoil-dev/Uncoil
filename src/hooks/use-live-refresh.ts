@@ -3,7 +3,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
-import type { Id } from "convex/_generated/dataModel";
+import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { LIVE_FALLBACK_MS, nextLiveRefresh, pollWhileVisible, type LiveRefreshState } from "@/lib/poll-while-visible";
 
 function subscribeVisibility(onChange: () => void) {
@@ -17,7 +17,7 @@ function subscribeVisibility(onChange: () => void) {
  * A quiet project with an open tab costs no backend calls between fallbacks.
  */
 export function useLiveRefresh(projectId: string | null | undefined, refresh: () => void) {
-  const mark = useQuery(api.projectActivity.lastActivity, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
+  const mark = useQuery(api.projectActivity.lastActivity, projectId && projectId !== DEMO_PROJECT_ID ? { projectId } : "skip");
   const refreshRef = useRef(refresh);
   const state = useRef<LiveRefreshState>({ seen: undefined, pending: false });
   const hidden = useSyncExternalStore(subscribeVisibility, () => document.visibilityState === "hidden", () => false);

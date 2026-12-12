@@ -22,10 +22,13 @@ export async function touchProjectActivity(ctx: MutationCtx, projectId: Id<"proj
 
 /** When new data last reached the project, to the minute, or null if none has yet. */
 export const lastActivity = query({
-  args: { projectId: v.id("projects") },
-  handler: async (ctx, { projectId }) => {
+  // A plain string, so sample projects with made-up ids (the public demo) get null instead of an error.
+  args: { projectId: v.string() },
+  handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
+    const projectId = ctx.db.normalizeId("projects", args.projectId);
+    if (!projectId) return null;
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) return null;
     const mark = await ctx.db.query("projectActivity").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();

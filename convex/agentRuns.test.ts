@@ -435,3 +435,8 @@ test("new spans move the project's activity mark at most once a minute, and only
     vi.useRealTimers();
   }
 });
+
+test("the activity mark is null for an id that is not a project, such as the public demo", async () => {
+  const t = convexTest(schema, modules);
+  expect(await t.withIdentity({ subject: "owner" }).query(api.projectActivity.lastActivity, { projectId: "demo" })).toBeNull();
+});

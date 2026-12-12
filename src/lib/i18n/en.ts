@@ -125,7 +125,7 @@ export const en: Copy = {
         ["Span size", "256 KB, longer text is trimmed", "1 MB per request", "1 MB per request", "Trimmed spans still show up, just shortened."]
       ] },
       { title: "People and data", rows: [
-        ["Projects", "2", "1", "1", "Free: up to 2 Free projects per account. Each paid plan covers the one project you pick, and your Free projects stay as they are."],
+        ["Projects", "2", "3", "10", "The plan is on your account, not on a project. Every project you own shares its monthly spans."],
         ["Members", "2", "3", "10", ""],
         ["Retention", "30 days", "90 days", "90 days", "How long traces are kept."]
       ] },
@@ -148,10 +148,10 @@ export const en: Copy = {
     faqTitle: "Quick answers.",
     faqs: [
       ["What is a span?", "One recorded step in a run: a model call, a tool call, a retrieval. A run with six steps is six spans. Plans are sized by spans per month."],
-      ["Is there a trial for Pro and Team?", "Yes. New paid subscriptions start with 7 days free. You add a card at checkout, and it is not charged until the trial ends. Cancel before then and you pay nothing. Each project gets one trial."],
+      ["Is there a trial for Pro and Team?", "Yes. New paid subscriptions start with 7 days free. You add a card at checkout, and it is not charged until the trial ends. Cancel before then and you pay nothing. Each account gets one trial."],
       ["Can I try it without paying?", "Yes. Free gives you 50,000 spans a month, up to 2 projects and 30 days of history. No card. You confirm your email before you create your first key."],
       ["What happens when I reach my limit?", "Free stops saving new data at 50,000 spans a month, or 10,000 in one day. Pro and Team get a 10% buffer first. You are never billed extra, and what is already saved stays. Counts reset at the start of each UTC month, or you can upgrade at any time."],
-      ["Do I pay per seat or per project?", "A paid plan covers one project: the one you pick at checkout. For more paid projects, start a plan for each. Your other projects stay on Free until you upgrade them. Each plan has a member limit, and open invitations count toward it, but there is no per-seat price."],
+      ["Do I pay per seat or per project?", "Neither. You pay per account: one plan covers all your projects (Free 2, Pro 3, Team 10), and they share its monthly spans. Each plan has a member limit, and open invitations count toward it, but there is no per-seat price."],
       ["How does annual billing work?", "Pick annual and Pro and Team are about 20% cheaper per month. You are billed once a year instead of monthly. The toggle at the top shows the exact price."],
       ["How do I start a paid plan?", "Choose Pro or Team and you go to a short checkout page. Pick the project it should cover and continue to Stripe. Card details are handled by Stripe."],
       ["Can I change or cancel later?", "Yes. Open Billing in your dashboard to switch plan, update your card or cancel. It opens the Stripe portal, so you do not need to email us."],

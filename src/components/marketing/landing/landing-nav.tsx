@@ -14,6 +14,7 @@ import { NAV_MENUS, NAV_PRICING } from "./nav-links";
 import { PhoneMenu } from "@/components/marketing/chrome/phone-menu";
 import { buildTrace, findHere } from "./phone-menu/trace";
 import { MenuPanel } from "@/components/marketing/chrome/menu-panel";
+import { NAV_SLIDE, navOffset } from "@/components/marketing/chrome/nav-slide";
 import s from "./landing-nav.module.css";
 
 const menus = NAV_MENUS;
@@ -83,6 +84,8 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
     setSolid(y > 40);
     setHidden(y > 400 && y > prev && !active);
   });
+  const tucked = hidden && !mobile;
+  useEffect(() => () => navOffset.set(0), []);
 
   // The phone menu closes on any navigation (a tap inside it, Back, a link elsewhere) and when
   // the window grows to the desktop layout, where the navbar shows the menus itself.
@@ -197,8 +200,9 @@ export function LandingNav({ solidAlways = false }: { solidAlways?: boolean }) {
       <motion.header
         ref={header}
         className="fixed inset-x-0 top-0 z-50"
-        animate={{ y: hidden && !mobile ? -90 : 0 }}
-        transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+        animate={{ y: tucked ? -90 : 0 }}
+        transition={NAV_SLIDE}
+        onUpdate={(latest) => navOffset.set(Number(latest.y) || 0)}
         style={{ "--c": `${cell}px` } as CSSProperties}
         onMouseEnter={() => window.clearTimeout(leaveTimer.current)}
         onMouseLeave={() => {

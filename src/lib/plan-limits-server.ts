@@ -6,28 +6,30 @@ import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, UPGRADE_URL, dailySpan
 import { consumeRateLimit } from "@/lib/redis-cache";
 
 /**
- * Counts incoming spans against the project's monthly plan limit.
- * Returns a 429 response when the project is over its limit, or null when the data may be saved.
+ * Counts incoming spans against the owner's monthly plan limit. One plan covers all of a person's projects,
+ * so every project of the same owner draws from one shared count.
+ * Returns a 429 response when the account is over its limit, or null when the data may be saved.
  * A batch that crosses the limit is refused whole.
  */
-export async function planLimitResponse(project: { _id: unknown; planTier?: string; name?: string }, spans = 1): Promise<Response | null> {
+export async function planLimitResponse(project: { _id: unknown; planTier?: string; name?: string; ownerId?: string; clerkUserId?: string }, spans = 1): Promise<Response | null> {
   const spanLimit = enforcedSpanLimit(project.planTier);
   if (spanLimit === null || spans < 1) return null;
   const month = new Date();
+  const counter = usageCounterKey(project);
   try {
     const dayLimit = dailySpanLimit(project.planTier);
     if (dayLimit !== null) {
-      const daily = await consumeRateLimit(`ingest-day:${String(project._id)}:${month.toISOString().slice(0, 10)}`, spans, dayLimit, 2 * 24 * 3600);
+      const daily = await consumeRateLimit(`ingest-day:${counter}:${month.toISOString().slice(0, 10)}`, spans, dayLimit, 2 * 24 * 3600);
       if (!daily.allowed) {
-        void alertUncoilOnce(project, `daily-cap:${month.toISOString().slice(0, 10)}`, `Free project hit its daily cap of ${dayLimit.toLocaleString("en-US")} spans`);
+        void alertUncoilOnce(project, `daily-cap:${month.toISOString().slice(0, 10)}`, `Free account hit its daily cap of ${dayLimit.toLocaleString("en-US")} spans`);
         const retryAfterSeconds = secondsUntilNextDay(month);
         return Response.json(
-          { error: `This Free project reached its daily limit of ${dayLimit.toLocaleString("en-US")} spans. New data is saved again after midnight UTC, or upgrade now: ${UPGRADE_URL}`, code: "daily_limit_reached", limit: dayLimit, retryAfterSeconds, upgradeUrl: UPGRADE_URL },
+          { error: `This Free account reached its daily limit of ${dayLimit.toLocaleString("en-US")} spans. New data is saved again after midnight UTC, or upgrade now: ${UPGRADE_URL}`, code: "daily_limit_reached", limit: dayLimit, retryAfterSeconds, upgradeUrl: UPGRADE_URL },
           { status: 429, headers: { "Retry-After": String(retryAfterSeconds), "X-Uncoil-Daily-Limit": String(dayLimit) } },
         );
       }
     }
-    const monthly = await consumeRateLimit(`ingest-month:${String(project._id)}:${monthKey(month)}`, spans, spanLimit, 40 * 24 * 3600);
+    const monthly = await consumeRateLimit(`ingest-month:${counter}:${monthKey(month)}`, spans, spanLimit, 40 * 24 * 3600);
     if (monthly.allowed) return null;
     const retryAfterSeconds = secondsUntilNextMonth(month);
     return Response.json(
@@ -39,6 +41,12 @@ export async function planLimitResponse(project: { _id: unknown; planTier?: stri
     console.warn("Monthly plan counter unavailable; accepting data:", error);
     return null;
   }
+}
+
+/** The shared usage counter for a project: its owner's account, or the project itself when it has no owner. */
+export function usageCounterKey(project: { _id: unknown; ownerId?: string; clerkUserId?: string }) {
+  const owner = project.ownerId ?? project.clerkUserId;
+  return owner ? `acct:${owner}` : String(project._id);
 }
 
 /**

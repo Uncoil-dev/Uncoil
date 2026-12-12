@@ -92,9 +92,9 @@ export const UPGRADE_URL = "https://www.uncoil.dev/pricing";
 export function planLimitMessage(limit: number, tier: string | undefined = "free") {
   const formatted = limit.toLocaleString("en-US");
   if (tier === "free") {
-    return `This project has used its ${formatted} free spans for the month. New data is not saved until the month resets or the project is upgraded: ${UPGRADE_URL}`;
+    return `Your account has used its ${formatted} free spans for the month, shared by all your projects. New data is not saved until the month resets or you upgrade: ${UPGRADE_URL}`;
   }
-  return `This project has used all ${formatted} spans allowed on its plan this month. New data is not saved until the month resets or the plan is upgraded: ${UPGRADE_URL}`;
+  return `Your account has used all ${formatted} spans its plan allows this month, shared by all your projects. New data is not saved until the month resets or the plan is upgraded: ${UPGRADE_URL}`;
 }
 
 /** Free projects get one email when they pass 80% of the month's spans. */
@@ -103,7 +103,7 @@ export function shouldWarnAboutUsage(spans: number, tier: string | undefined, wa
   return usageLevel(spans, tier) !== "ok";
 }
 
-/** Free accounts may own this many Free projects; each one gets its own monthly spans, so unlimited projects would mean unlimited free data. */
+/** Free accounts may own this many projects; all of them share the account's monthly spans. */
 export { FREE_MAX_PROJECTS } from "./free-plan-limits.ts";
 
 /** Requests (or OTLP spans) per minute per project. Free is held lower than paid so a leaked or looping key cannot flood storage. */

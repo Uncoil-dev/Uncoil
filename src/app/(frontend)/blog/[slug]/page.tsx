@@ -31,6 +31,8 @@ const comparePageFor = (slug: string) => comparisons.find((c) => c.post === slug
 const canonicalPath = (slug: string) => { const compare = comparePageFor(slug); return compare ? `/compare/${compare}` : `/blog/${slug}`; };
 export const dynamicParams = false;
 
+/** Only articles at least this long (in reading minutes) get the thin reading line. */
+const LONG_READ_MINUTES = 5;
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 
 export async function generateStaticParams() {
@@ -141,6 +143,7 @@ export default async function BlogPostPage({
   const tags = post.tags;
   const all = (await getPublishedPosts()).filter((p) => !isInternalPost(p.slug));
   const related = selectRelatedPosts({ posts: all, preferredSlugs: post.relatedPosts, currentSlug: post.slug, categories });
+  const minutes = getReadingTime(post.plainText);
   const tocItems = post.headings.filter((h) => h.level === 2).map((h) => ({ id: h.id, title: h.text }));
   const heroUrl = post.heroImage?.hero || post.heroImage?.src;
   const isMonitoringPost = post.slug === "ai-agent-monitoring";
@@ -148,7 +151,7 @@ export default async function BlogPostPage({
 
   return (
     <div className="min-h-screen overflow-x-clip bg-[#eceae3] text-[#090909]">
-      <ReadPlayhead sections={tocItems} />
+      {minutes >= LONG_READ_MINUTES ? <ReadPlayhead /> : null}
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd(post)).replace(/</g, "\\u003c") }}
@@ -160,7 +163,7 @@ export default async function BlogPostPage({
           date={getPostDate(post)}
           dateLabel={formatDate(getPostDate(post))}
           author={post.author}
-          minutes={getReadingTime(post.plainText)}
+          minutes={minutes}
           topic={categories[0]?.replace(/-/g, " ")}
           image={heroUrl}
           alt={post.heroImage?.alt || post.title}

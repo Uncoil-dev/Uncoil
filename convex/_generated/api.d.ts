@@ -53,6 +53,7 @@ import type * as keptRuns from "../keptRuns.js";
 import type * as leads from "../leads.js";
 import type * as notificationPreferences from "../notificationPreferences.js";
 import type * as ownerMigration from "../ownerMigration.js";
+import type * as projectActivity from "../projectActivity.js";
 import type * as projectData from "../projectData.js";
 import type * as notify from "../notify.js";
 import type * as onboardingAnswers from "../onboardingAnswers.js";
@@ -135,6 +136,7 @@ declare const fullApi: ApiFromModules<{
   leads: typeof leads;
   notificationPreferences: typeof notificationPreferences;
   ownerMigration: typeof ownerMigration;
+  projectActivity: typeof projectActivity;
   projectData: typeof projectData;
   notify: typeof notify;
   onboardingAnswers: typeof onboardingAnswers;

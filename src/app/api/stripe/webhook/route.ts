@@ -67,12 +67,15 @@ export async function POST(request: Request) {
     const session = event.data.object;
     // A monthly AI check level is its own subscription; its subscription events set the level.
     if (session.metadata?.kind === "ai_checks_level") return NextResponse.json({ received: true });
-    // Pay-first checkout: no project exists yet. The welcome page claims it after sign-up.
-    if (!session.client_reference_id) return NextResponse.json({ received: true, deferred: "guest" });
+    // Pay-first checkout: no account exists yet. The welcome page claims it after sign-up.
+    const ownerId = session.metadata?.ownerId || undefined;
+    if (!ownerId && !session.client_reference_id) return NextResponse.json({ received: true, deferred: "guest" });
     const result = await client.mutation(api.billing.syncSubscription, {
       syncSecret,
       ignoreMissing: true,
-      projectId: session.client_reference_id as Id<"projects">,
+      ownerId,
+      // Plans bought before they moved to the account name the project instead.
+      projectId: ownerId ? undefined : session.client_reference_id as Id<"projects">,
       stripeCustomerId: String(session.customer),
       stripeSubscriptionId: session.subscription ? String(session.subscription) : undefined,
     });
@@ -97,10 +100,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ received: true });
     }
     const item = subscription.items.data[0];
-    if (subscription.metadata.guest === "1" && !subscription.metadata.projectId) return NextResponse.json({ received: true, deferred: "guest" });
+    if (subscription.metadata.guest === "1" && !subscription.metadata.projectId && !subscription.metadata.ownerId) return NextResponse.json({ received: true, deferred: "guest" });
     const result = await client.mutation(api.billing.syncSubscription, {
       syncSecret,
       ignoreMissing: true,
+      ownerId: subscription.metadata.ownerId || undefined,
       projectId: subscription.metadata.projectId as Id<"projects"> | undefined,
       stripeCustomerId: String(subscription.customer),
       stripeSubscriptionId: subscription.id,
@@ -113,7 +117,7 @@ export async function POST(request: Request) {
     });
     if (result && !result.synced) return skippedMissingProject(event);
     // The plan has ended, so the monthly AI check level must stop billing too. Any failure but "already gone" is retried.
-    if (result?.cancelAiCheckLevel) await cancelIgnoringGone(stripe, result.cancelAiCheckLevel);
+    for (const id of result?.synced ? result.cancelAiCheckLevels : []) await cancelIgnoringGone(stripe, id);
   }
   // A disputed top-up payment is treated like a full refund.
   if (event.type === "charge.dispute.created") {

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { PageTitle } from "@/components/dashboard/page-title";
+import { DaysPicker } from "@/components/dashboard/days-picker";
 import { EmptyNotice } from "../empty/empty-notice";
 import { CostsError } from "../costs/costs-error";
 import { compactNumber } from "../tracing/format";
@@ -56,12 +57,7 @@ export function CodingAgentsHome({ projectId }: { projectId: string }) {
       <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2">
         <PageTitle>Coding agents</PageTitle>
         <p className="hidden text-xs text-[#6B7380] md:block">What Claude Code, Codex and OpenCode cost, and where the tokens go.</p>
-        <div role="tablist" aria-label="Time range" className="ml-auto flex gap-1">
-          {RANGES.map((value) => (
-            <button key={value} type="button" role="tab" aria-selected={days === value} onClick={() => setDays(value)}
-              className={`h-8 border px-2.5 font-mono text-xs ${days === value ? "border-[#F4D44D] bg-[#F4D44D] text-[#0B0D10]" : "border-[#262C35] text-[#C9CED6] hover:border-[#4A5260]"}`}>{value} days</button>
-          ))}
-        </div>
+        <div className="ml-auto"><DaysPicker value={days} options={RANGES} onChange={setDays} /></div>
       </header>
 
       {error ? <CostsError message={error} onRetry={() => setTick((n) => n + 1)} /> : null}

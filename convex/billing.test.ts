@@ -1,8 +1,10 @@
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { api, components, internal } from "./_generated/api";
 import authSchema from "./betterAuth/schema";
 import schema from "./schema";
+import type { Doc } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import { AI_CHECK_TOPUP_DAYS } from "../src/lib/plan-limits";
 const modules = import.meta.glob("./**/*.ts");
 
@@ -74,9 +76,9 @@ test("syncSubscription starts the past-due clock once and clears it after paymen
 
 test("memberLimitForOrg uses the best plan among the workspace's projects", async () => {
   const t = convexTest(schema, modules);
-  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "empty" })).toBe(1);
+  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "empty" })).toBe(2);
   await t.run((ctx) => ctx.db.insert("projects", { name: "Free", clerkOrgId: "org", planTier: "free" }));
-  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "org" })).toBe(1);
+  expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "org" })).toBe(2);
   await t.run((ctx) => ctx.db.insert("projects", { name: "Pro", clerkOrgId: "org", planTier: "pro" }));
   expect(await t.query(internal.billing.memberLimitForOrg, { organizationId: "org" })).toBe(3);
   await t.run((ctx) => ctx.db.insert("projects", { name: "Big", clerkOrgId: "big", planTier: "enterprise" }));
@@ -128,16 +130,18 @@ test("syncSubscription ignores a stale subscription event delivered after a newe
   process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
   const t = convexTest(schema, modules);
   const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Ordered", clerkOrgId: "org", clerkUserId: "owner" }));
-  const base = { syncSecret: "sync-secret-for-tests", projectId, stripeCustomerId: "cus_2", stripeSubscriptionId: "sub_2" };
+  const accountOf = (ownerId: string) => t.run((ctx) => ctx.db.query("billingAccounts").withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId)).unique());
+  const base = { syncSecret: "sync-secret-for-tests", ownerId: "owner", projectId, stripeCustomerId: "cus_2", stripeSubscriptionId: "sub_2" };
   await t.mutation(api.billing.syncSubscription, { ...base, status: "canceled", planTier: "pro", eventCreated: 2_000 });
   // The earlier "active" update arrives late and must not re-activate the plan.
   await t.mutation(api.billing.syncSubscription, { ...base, status: "active", planTier: "pro", eventCreated: 1_000 });
-  const project = await t.run((ctx) => ctx.db.get(projectId));
-  expect(project?.planTier).toBe("free");
-  expect(project?.stripeSubscriptionStatus).toBe("canceled");
-  expect(project?.lastStripeEventAt).toBe(2_000);
-  // A newer event is still applied.
+  const account = await accountOf("owner");
+  expect(account?.planTier).toBe("free");
+  expect(account?.stripeSubscriptionStatus).toBe("canceled");
+  expect(account?.lastStripeEventAt).toBe(2_000);
+  // A newer event is still applied, and reaches the project too.
   await t.mutation(api.billing.syncSubscription, { ...base, status: "active", planTier: "pro", eventCreated: 3_000 });
+  expect((await accountOf("owner"))?.planTier).toBe("pro");
   expect((await t.run((ctx) => ctx.db.get(projectId)))?.planTier).toBe("pro");
 });
 
@@ -145,9 +149,10 @@ test("syncSubscription keeps ordering markers per subscription", async () => {
   process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
   const t = convexTest(schema, modules);
   const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Replaced", clerkOrgId: "org", clerkUserId: "owner" }));
-  const base = { syncSecret: "sync-secret-for-tests", projectId, stripeCustomerId: "cus_3" };
-  const get = () => t.run((ctx) => ctx.db.get(projectId));
+  const base = { syncSecret: "sync-secret-for-tests", ownerId: "owner", projectId, stripeCustomerId: "cus_3" };
+  const get = () => t.run((ctx) => ctx.db.query("billingAccounts").withIndex("by_ownerId", (q) => q.eq("ownerId", "owner")).unique());
   await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_old", status: "active", planTier: "pro", eventCreated: 1_000 });
+  await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_old", status: "canceled", planTier: "pro", eventCreated: 1_500 });
   // The replacement subscription starts, then the old one's cancel arrives late with a newer timestamp.
   await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_new", status: "active", planTier: "team", eventCreated: 2_000 });
   await t.mutation(api.billing.syncSubscription, { ...base, stripeSubscriptionId: "sub_old", status: "canceled", planTier: "pro", eventCreated: 3_000 });
@@ -209,12 +214,37 @@ test("a monthly AI check level applies while its subscription is paid, and drops
   await expect(sync("active", 12_345)).rejects.toThrow("Unknown AI check level");
 });
 
-test("ending the plan asks to cancel the project's monthly AI check level too", async () => {
+test("ending the plan asks to cancel the monthly AI check level of every project on the account", async () => {
   process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
   const t = convexTest(schema, modules);
-  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Ending", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro" as const, stripeSubscriptionId: "sub_plan", aiCheckLevel: 5_000, aiCheckLevelSubscriptionId: "sub_level" }));
-  const result = await t.mutation(api.billing.syncSubscription, { syncSecret: "sync-secret-for-tests", projectId, stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_plan", status: "canceled" });
-  expect(result).toEqual({ synced: true, cancelAiCheckLevel: "sub_level" });
+  await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: "owner", planTier: "pro", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_plan", updatedAt: Date.now() }));
+  const owned = (name: string, level: string) => t.run((ctx) => ctx.db.insert("projects", { name, clerkOrgId: "org", clerkUserId: "owner", ownerId: "owner", planTier: "pro" as const, aiCheckLevel: 5_000, aiCheckLevelSubscriptionId: level }));
+  await owned("One", "sub_level_1");
+  await owned("Two", "sub_level_2");
+  const result = await t.mutation(api.billing.syncSubscription, { syncSecret: "sync-secret-for-tests", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_plan", status: "canceled" });
+  expect(result.synced && [...result.cancelAiCheckLevels].sort()).toEqual(["sub_level_1", "sub_level_2"]);
+});
+
+test("a paid plan covers every project the person owns, including later ones, and sets how many they may create", async () => {
+  process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
+  process.env.UNCOIL_API_KEY_HASH_SECRET = "api-key-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  const first = (await owner.mutation(api.projects.createProject, { name: "First" })).projectId;
+  const legacy = await t.run((ctx) => ctx.db.insert("projects", { name: "Legacy", clerkOrgId: "org", clerkUserId: "owner" }));
+  const someoneElses = await t.run((ctx) => ctx.db.insert("projects", { name: "Theirs", clerkOrgId: "org2", clerkUserId: "other", ownerId: "other" }));
+  // Free: two projects, the third is refused.
+  await expect(owner.mutation(api.projects.createProject, { name: "Third" })).rejects.toMatchObject({ data: { code: "project_limit" } });
+
+  await t.mutation(api.billing.syncSubscription, { syncSecret: "sync-secret-for-tests", ownerId: "owner", stripeCustomerId: "cus_a", stripeSubscriptionId: "sub_a", status: "active", planTier: "pro" });
+  const tiers = async (ids: typeof first[]) => Promise.all(ids.map(async (id) => (await t.run((ctx) => ctx.db.get(id)))?.planTier));
+  expect(await tiers([first, legacy])).toEqual(["pro", "pro"]);
+  expect(await tiers([someoneElses])).toEqual([undefined]);
+
+  // Pro: up to three projects, and a new one starts on the plan.
+  const third = (await owner.mutation(api.projects.createProject, { name: "Third" })).projectId;
+  expect(await tiers([third])).toEqual(["pro"]);
+  await expect(owner.mutation(api.projects.createProject, { name: "Fourth" })).rejects.toMatchObject({ data: { code: "project_limit" } });
 });
 
 test("level events arriving late or from a replaced subscription never change the current level, and a second paid level is flagged for cancelling", async () => {
@@ -250,4 +280,60 @@ test("getDailyUsage groups this month's runs by day and hides other projects", a
   expect(usage?.days.at(-1)).toMatchObject({ day: today.slice(0, 10), spans: 7, runs: 2 });
   const stranger = t.withIdentity({ subject: "other", orgId: "other-org" });
   expect(await stranger.query(api.billing.getDailyUsage, { projectId })).toBeNull();
+});
+
+const SYNC = "sync-secret-for-tests";
+const accountOf = (t: { run: (fn: (ctx: MutationCtx) => Promise<Doc<"billingAccounts"> | null>) => Promise<Doc<"billingAccounts"> | null> }, ownerId: string) =>
+  t.run((ctx) => ctx.db.query("billingAccounts").withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId)).unique());
+
+test("a second live subscription never replaces the account's current one", async () => {
+  process.env.STRIPE_SYNC_SECRET = SYNC;
+  const t = convexTest(schema, modules);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const p1 = await t.run((ctx) => ctx.db.insert("projects", { name: "One", clerkOrgId: "org", clerkUserId: "owner", planTier: "pro", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active" }));
+  const p2 = await t.run((ctx) => ctx.db.insert("projects", { name: "Two", clerkOrgId: "org", clerkUserId: "owner", planTier: "team", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_2", stripeSubscriptionStatus: "active" }));
+  const event = (projectId: typeof p1, sub: string, planTier: "pro" | "team") =>
+    t.mutation(api.billing.syncSubscription, { syncSecret: SYNC, projectId, ignoreMissing: true, stripeCustomerId: "cus_1", stripeSubscriptionId: sub, status: "active", planTier, eventCreated: 1_000 });
+  await event(p1, "sub_1", "pro");
+  await event(p2, "sub_2", "team");
+  const account = await accountOf(t, "owner");
+  expect(account?.stripeSubscriptionId).toBe("sub_1");
+  expect(account?.planTier).toBe("pro");
+  expect((await t.run((ctx) => ctx.db.get(p2)))?.stripeSubscriptionId).toBe("sub_2");
+  expect((await t.run((ctx) => ctx.db.get(p1)))?.stripeSubscriptionId).toBeUndefined();
+  error.mockRestore();
+});
+
+test("attachCustomer rejects a wrong sync secret and links the customer with the right one", async () => {
+  process.env.STRIPE_SYNC_SECRET = SYNC;
+  const t = convexTest(schema, modules);
+  await expect(t.mutation(api.billing.attachCustomer, { syncSecret: "wrong", ownerId: "owner", stripeCustomerId: "cus_x" })).rejects.toThrow("Invalid billing sync secret");
+  expect(await accountOf(t, "owner")).toBeNull();
+  await t.mutation(api.billing.attachCustomer, { syncSecret: SYNC, ownerId: "owner", stripeCustomerId: "cus_x" });
+  expect((await accountOf(t, "owner"))?.stripeCustomerId).toBe("cus_x");
+});
+
+test("an event carrying an owner lands on that owner's account even when another account holds the customer id", async () => {
+  process.env.STRIPE_SYNC_SECRET = SYNC;
+  const t = convexTest(schema, modules);
+  await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: "victim", planTier: "free", stripeCustomerId: "cus_shared", updatedAt: 0 }));
+  await t.mutation(api.billing.syncSubscription, { syncSecret: SYNC, ownerId: "payer", stripeCustomerId: "cus_shared", stripeSubscriptionId: "sub_p", status: "active", planTier: "pro" });
+  expect((await accountOf(t, "payer"))?.planTier).toBe("pro");
+  expect((await accountOf(t, "victim"))?.planTier).toBe("free");
+});
+
+test("deleteProject hands a legacy plan to the account, and returns the subscription to cancel only when it cannot move", async () => {
+  const t = convexTest(schema, modules);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  const legacy = (name: string, sub: string) =>
+    t.run((ctx) => ctx.db.insert("projects", { name, clerkOrgId: "org", clerkUserId: "owner", planTier: "pro", stripeCustomerId: "cus_1", stripeSubscriptionId: sub, stripeSubscriptionStatus: "active" }));
+  const remove = (projectId: Awaited<ReturnType<typeof legacy>>, name: string) => owner.mutation(api.projects.deleteProject, { projectId, confirmationName: name, confirmationWord: "DELETE" });
+  const first = await legacy("First", "sub_1");
+  expect(await remove(first, "First")).toEqual({ cancelSubscriptionId: null });
+  expect((await accountOf(t, "owner"))?.stripeSubscriptionId).toBe("sub_1");
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const extra = await legacy("Extra", "sub_2");
+  expect(await remove(extra, "Extra")).toEqual({ cancelSubscriptionId: "sub_2" });
+  expect((await accountOf(t, "owner"))?.stripeSubscriptionId).toBe("sub_1");
+  error.mockRestore();
 });

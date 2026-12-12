@@ -5,7 +5,6 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { DocsActions } from "@/components/docs/docs-actions";
 import { DocsSidebar } from "@/components/docs/docs-sidebar";
-import { ReadPlayhead } from "@/components/reading/read-playhead";
 import { LegalToc } from "@/components/reading/legal-toc";
 import { BODY, LABEL } from "@/components/marketing/home/ui";
 import { MarkdocDoc } from "@/components/docs/markdoc-doc";
@@ -46,7 +45,6 @@ export default async function DocsArticlePage({ params }: { params: Promise<{ sl
   return (
     <div className="bg-[#eceae3] text-[#090909]">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(structuredData) }} />
-      <ReadPlayhead sections={toc} />
       <PaperGround marks="docsRead" rich className="border-b-2 border-[#090909]">
         <header className="relative mx-auto w-full max-w-[1440px] px-5 pb-10 pt-14 md:px-10 md:pb-14 md:pt-20">
           <p className={`flex flex-wrap items-center gap-3 text-[#090909]/60 ${LABEL}`}>

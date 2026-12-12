@@ -38,7 +38,7 @@ export type Comparison = {
 const [free, pro, team] = plans;
 
 export const uncoilPlans = [
-  { name: free.name, price: "$0", includes: `${free.spans} spans a month, ${free.retention} of history, ${free.members} member, ${free.projects} projects` },
+  { name: free.name, price: "$0", includes: `${free.spans} spans a month, ${free.retention} of history, ${free.members} ${free.members === "1" ? "member" : "members"}, ${free.projects} projects` },
   { name: pro.name, price: `$${pro.monthly} a month`, includes: `${pro.spans} spans a month, ${pro.retention} of history, ${pro.members} members, evaluations, Slack alerts` },
   { name: team.name, price: `$${team.monthly} a month`, includes: `${team.spans} spans a month, ${team.retention} of history, ${team.members} members, release gates` },
 ] as const;
@@ -297,7 +297,7 @@ export const comparisons: readonly Comparison[] = [
   },
   {
     slug: "opik",
-    lastChecked: "2026-11-19",
+    lastChecked: "2026-12-12",
     name: "Opik",
     oneLine: "Opik is Comet's Apache-2.0 open-source platform for LLM tracing, evaluation and prompt management, free to self-host. Uncoil is a managed platform built around agent runs, with alerts and an EU region.",
     theirs: "Opik is built by Comet. Its README describes it as open-source LLM observability and evaluation for agent tracing, LLM evaluation, prompt management and production monitoring, Apache-2.0 licensed and free to self-host.",
@@ -316,8 +316,15 @@ export const comparisons: readonly Comparison[] = [
       { q: "Can I send OpenTelemetry traces to Uncoil?", a: "Yes. Uncoil accepts spans over OTLP HTTP, so OpenTelemetry-instrumented code can send traces without a proprietary SDK." },
       { q: "Can I move from Opik to Uncoil?", a: "Yes. Create a project, add the Uncoil SDK or OTLP exporter, and run both on the same traffic for a week. History does not move across, so export what you need first." },
     ],
-    asOf: "19 November 2026",
-    sources: [{ label: "Opik on GitHub", href: "https://github.com/comet-ml/opik" }],
+        plans: [
+      { name: "Open source", price: "$0, you host it", includes: "No span limit; your own server and storage" },
+      { name: "Free cloud", price: "$0", includes: "25k spans a month, 60 days of history, up to 10 people" },
+      { name: "Pro cloud", price: "$19 a month", includes: "100k spans a month, then $5 per extra 100k, 60 days of history, up to 50 people" },
+      { name: "Enterprise", price: "Custom", includes: "Custom volume and retention" },
+    ],
+    unitNote: "Opik and Uncoil both count spans. Opik Pro bills $5 for each extra 100k spans; Uncoil plans stop a little past their limit instead.",
+    asOf: "12 December 2026",
+    sources: [{ label: "Opik pricing", href: "https://www.comet.com/site/pricing/" }, { label: "Opik on GitHub", href: "https://github.com/comet-ml/opik" }],
   },
   {
     slug: "agentops",
@@ -357,7 +364,7 @@ export const comparisons: readonly Comparison[] = [
   },
   {
     slug: "logfire",
-    lastChecked: "2026-11-19",
+    lastChecked: "2026-12-12",
     name: "Pydantic Logfire",
     oneLine: "Logfire is Pydantic's general observability platform built on OpenTelemetry, with a Python-first SDK and SQL queries. Uncoil is purpose-built for AI agent runs, cost and evaluation.",
     theirs: "Pydantic Logfire is an observability platform from the team behind Pydantic. Its README says it is an opinionated wrapper around OpenTelemetry, lets you query data with standard SQL, and gives Python-centric insights. The SDK is MIT licensed; the server application is closed source.",
@@ -375,8 +382,15 @@ export const comparisons: readonly Comparison[] = [
       { q: "Is Uncoil an alternative to Logfire?", a: "For AI agents, yes. Logfire watches a whole application. Uncoil focuses on agent runs, model and tool calls, cost and evaluation." },
       { q: "Can I use Uncoil and Logfire together?", a: "Yes. Both speak OpenTelemetry, so many teams keep a general tool for the app and use Uncoil for agent behavior and cost." },
     ],
-    asOf: "19 November 2026",
-    sources: [{ label: "Logfire on GitHub", href: "https://github.com/pydantic/logfire" }],
+        plans: [
+      { name: "Personal", price: "Free", includes: "10M records a month, 30 days of history, 1 seat" },
+      { name: "Team", price: "$49 a month", includes: "10M records a month, then $2 per extra million, 30 days of history, 5 seats" },
+      { name: "Growth", price: "$249 a month", includes: "10M records a month, then $2 per extra million, up to 90 days of history, unlimited seats" },
+      { name: "Enterprise", price: "Custom", includes: "Custom volume and retention" },
+    ],
+    unitNote: "Logfire counts records, which include logs and metrics as well as spans, so its numbers are not spans. Compare using your own traffic.",
+    asOf: "12 December 2026",
+    sources: [{ label: "Logfire pricing", href: "https://pydantic.dev/logfire/pricing" }, { label: "Logfire on GitHub", href: "https://github.com/pydantic/logfire" }],
   },
   {
     slug: "weave",

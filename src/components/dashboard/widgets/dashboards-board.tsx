@@ -1,6 +1,7 @@
 "use client";
 
 import { PageTitle } from "@/components/dashboard/page-title";
+import { DaysPicker } from "@/components/dashboard/days-picker";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { compactCost, compactNumber, duration, errorShare, WIDGETS, widgetInfo } from "@/lib/widget-utils";
@@ -16,7 +17,7 @@ import type { WidgetConfig } from "../../../../convex/dashboardWidgetConfig";
 import { ChartHeight } from "./widget-charts";
 import { boardLayout, sameLayout, tileHeight, type GridItem } from "@/lib/widget-layout";
 
-const RANGES = [{ days: 7, label: "7 days" }, { days: 30, label: "30 days" }, { days: 90, label: "90 days" }];
+const RANGES = [7, 30, 90];
 const STARTER = ["trace_volume", "error_rate", "cost_daily", "cost_by_model"];
 const PAGE_FONT = "font-[family-name:var(--font-geist-pixel-square)]";
 const button = "h-8 border border-[#2C333D] bg-[#0B0D10] px-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[#C9CED6] hover:border-[#F4D44D] hover:text-[#F4D44D] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D] disabled:opacity-40 disabled:hover:border-[#2C333D] disabled:hover:text-[#C9CED6]";
@@ -160,9 +161,7 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
               </div>
               {current ? (
                 <div className="flex flex-wrap items-center gap-2">
-                  <div role="radiogroup" aria-label="Time range" className="flex border border-[#2C333D]">
-                    {RANGES.map((range) => <button key={range.days} type="button" role="radio" aria-checked={days === range.days} onClick={() => setDays(range.days)} className={`h-8 px-3 font-mono text-[11px] uppercase tracking-[0.08em] ${days === range.days ? "bg-[#F4D44D] font-medium text-[#090909]" : "bg-[#0B0D10] text-[#C9CED6] hover:text-[#F4D44D]"}`}>{range.label}</button>)}
-                  </div>
+                  <DaysPicker value={days} options={RANGES} onChange={setDays} />
                   <button type="button" onClick={() => setRefresh((n) => n + 1)} className={button}>Refresh</button>
                   <button type="button" aria-pressed={edit} onClick={() => setEdit(!edit)} className={edit ? solid : button}>{edit ? "Done editing" : "Edit board"}</button>
                 </div>

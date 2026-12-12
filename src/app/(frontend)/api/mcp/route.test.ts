@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getFunctionName } from "convex/server";
 
 const query = vi.fn();
+const mutation = vi.fn();
 const listTraces = vi.fn();
 const getRunSummary = vi.fn();
 const getSpansForRun = vi.fn();
 const consumeRateLimit = vi.fn();
 const fixCheckFor = vi.fn();
 
-vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query }) }));
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query, mutation }) }));
 vi.mock("@/lib/tinybird", () => ({
   listTraces: (...args: unknown[]) => listTraces(...args),
   getRunSummary: (...args: unknown[]) => getRunSummary(...args),
@@ -34,6 +36,7 @@ const row = {
 
 beforeEach(() => {
   query.mockReset();
+  mutation.mockReset();
   listTraces.mockReset();
   getRunSummary.mockReset();
   getSpansForRun.mockReset();
@@ -57,11 +60,11 @@ describe("POST /api/mcp", () => {
     expect(listTraces).not.toHaveBeenCalled();
   });
 
-  it("initializes and lists the read-only tools", async () => {
+  it("initializes and lists the tools", async () => {
     const init = await (await call({ jsonrpc: "2.0", id: 1, method: "initialize" })).json();
     expect(init.result.serverInfo.name).toBe("uncoil-traces");
     const list = await (await call({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
-    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_runs", "get_run", "find_failed_runs", "get_span", "check_fix"]);
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_runs", "get_run", "find_failed_runs", "get_span", "check_fix", "list_ai_checks", "save_ai_check_grade"]);
   });
 
   it("list_runs scopes to the key's project, clamps the limit and redacts errors", async () => {
@@ -202,5 +205,30 @@ describe("POST /api/mcp", () => {
     expect((await (await tool("check_fix", {})).json()).result.isError).toBe(true);
     expect((await (await tool("check_fix", { runId: "r", since: 7 })).json()).error.code).toBe(-32602);
     expect(fixCheckFor).toHaveBeenCalledTimes(1);
+  });
+
+  it("save_ai_check_grade saves the agent's grade under the key's hash and explains refusals", async () => {
+    mutation.mockResolvedValueOnce({ saved: true, passed: false });
+    const body = await (await tool("save_ai_check_grade", { checkId: "c1", runId: "run_1", score: 0.2, explanation: "Answered a different question." })).json();
+    expect(body.result.content[0].text).toContain("Saved: failed.");
+    const [, args] = mutation.mock.calls[0];
+    expect(args).toMatchObject({ checkId: "c1", runId: "run_1", score: 0.2, spanId: undefined });
+    expect(args.apiKeyHash).toMatch(/^[a-f0-9]{64}$/);
+
+    mutation.mockRejectedValueOnce(new Error("[CONVEX M(agentGrades:saveGrade)] Uncaught Error: Run not found in this project.\n  at handler"));
+    const refused = await (await tool("save_ai_check_grade", { checkId: "c1", runId: "nope", score: 1, explanation: "ok" })).json();
+    expect(refused.result).toMatchObject({ isError: true, content: [{ text: "Run not found in this project." }] });
+
+    mutation.mockResolvedValueOnce(null);
+    expect((await (await tool("save_ai_check_grade", { checkId: "c1", runId: "run_1", score: 1, explanation: "ok" })).json()).result.content[0].text).toContain("can only read");
+    expect((await (await tool("save_ai_check_grade", { checkId: "c1", runId: "run_1", score: "high", explanation: "ok" })).json()).error.code).toBe(-32602);
+  });
+
+  it("list_ai_checks returns the project's rubrics or says there are none", async () => {
+    let checks: unknown[] = [{ checkId: "c1", name: "Answers the question", rubric: "Give 1 when..." }];
+    query.mockImplementation(async (fn: Parameters<typeof getFunctionName>[0], args: { apiKeyHash?: string }) => getFunctionName(fn) === "agentGrades:listChecks" ? checks : args.apiKeyHash ? { _id: "proj_A" } : null);
+    expect((await (await tool("list_ai_checks")).json()).result.content[0].text).toContain("Answers the question");
+    checks = [];
+    expect((await (await tool("list_ai_checks")).json()).result.content[0].text).toContain("no AI checks yet");
   });
 });

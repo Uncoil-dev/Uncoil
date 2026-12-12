@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { pollWhileVisible } from "./poll-while-visible";
+import { nextLiveRefresh, pollWhileVisible } from "./poll-while-visible";
 
 function fakeDocument() {
   const listeners = new Set<() => void>();
@@ -47,5 +47,31 @@ describe("pollWhileVisible", () => {
     doc.hide();
     doc.show();
     expect(load).not.toHaveBeenCalled();
+  });
+});
+
+describe("nextLiveRefresh", () => {
+  const start = { seen: undefined, pending: false };
+
+  it("reloads when new data arrives, not on the first mark or an unchanged one", () => {
+    let step = nextLiveRefresh(start, undefined, false);
+    expect(step.refresh).toBe(false);
+    step = nextLiveRefresh(step.state, 1_000, false);
+    expect(step.refresh).toBe(false);
+    step = nextLiveRefresh(step.state, 1_000, false);
+    expect(step.refresh).toBe(false);
+    step = nextLiveRefresh(step.state, 61_000, false);
+    expect(step.refresh).toBe(true);
+  });
+
+  it("holds a change seen in a hidden tab until the tab is shown", () => {
+    let step = nextLiveRefresh(start, null, false);
+    step = nextLiveRefresh(step.state, 5_000, true);
+    expect(step.refresh).toBe(false);
+    step = nextLiveRefresh(step.state, 5_000, true);
+    expect(step.refresh).toBe(false);
+    step = nextLiveRefresh(step.state, 5_000, false);
+    expect(step.refresh).toBe(true);
+    expect(nextLiveRefresh(step.state, 5_000, false).refresh).toBe(false);
   });
 });

@@ -149,6 +149,12 @@ export default defineSchema({
   }).index("by_projectId_and_signature", ["projectId", "signature"])
     .index("by_cameBackAlertedAt", ["cameBackAlertedAt"]),
 
+  // When new data last reached a project, moved at most once a minute (see projectActivity.ts).
+  projectActivity: defineTable({
+    projectId: v.id("projects"),
+    at: v.number(),
+  }).index("by_projectId", ["projectId"]),
+
   agentRuns: defineTable({
     runId: v.string(),
     status: v.union(

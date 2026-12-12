@@ -8,7 +8,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { readLocalStorage, writeLocalStorage } from "@/lib/safe-storage";
 import { hubWindowStart } from "@/lib/hub-summary";
 import { tracingHref } from "@/lib/tracing-href";
-import { pollWhileVisible } from "@/lib/poll-while-visible";
+import { useLiveRefresh } from "@/hooks/use-live-refresh";
 import type { AgentVersions } from "@/lib/tinybird";
 import { formatCost, formatDuration, relativeTime } from "@/components/dashboard/tracing/format";
 import { HourStrip } from "../hub/your-projects";
@@ -45,6 +45,8 @@ export function ProjectHome({ projectId }: { projectId: string }) {
   const [data, setData] = useState<Loaded | null>(null);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [liveTick, setLiveTick] = useState(0);
+  useLiveRefresh(projectId, () => setLiveTick((n) => n + 1));
 
   // Leaving the page records this visit, so the next one starts from here. A stay under a second is not a visit
   // (it also keeps a development double mount from wiping the feed).
@@ -78,9 +80,8 @@ export function ProjectHome({ projectId }: { projectId: string }) {
       }
     };
     void load();
-    const stop = pollWhileVisible(() => void load());
-    return () => { cancelled = true; stop(); };
-  }, [projectId, attempt]);
+    return () => { cancelled = true; };
+  }, [projectId, attempt, liveTick]);
 
   const items = useMemo(() => (data && since !== null
     ? buildFeed({ projectId, since, groups: data.groups, versions: data.versions, alerts: alerts ?? [] })

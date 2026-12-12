@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Panel } from "@/components/dashboard/project-admin-shell";
 import { Skeleton } from "@/components/ui/skeleton";
-import { pollWhileVisible } from "@/lib/poll-while-visible";
+import { useLiveRefresh } from "@/hooks/use-live-refresh";
 
 interface IngestQuota {
   used: number;
@@ -17,6 +17,8 @@ interface IngestQuota {
 export function IngestQuotaCard({ projectId }: { projectId: string }) {
   const [quota, setQuota] = useState<IngestQuota | null>(null);
   const [error, setError] = useState(false);
+  const [liveTick, setLiveTick] = useState(0);
+  useLiveRefresh(projectId, () => setLiveTick((n) => n + 1));
 
   useEffect(() => {
     let cancelled = false;
@@ -36,12 +38,10 @@ export function IngestQuotaCard({ projectId }: { projectId: string }) {
     }
 
     load();
-    const stop = pollWhileVisible(() => void load());
     return () => {
       cancelled = true;
-      stop();
     };
-  }, [projectId]);
+  }, [projectId, liveTick]);
 
   if (!quota && !error) {
     return <Skeleton className="h-28 w-full rounded-none bg-[#111418]" />;

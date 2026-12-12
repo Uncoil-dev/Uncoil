@@ -4,8 +4,8 @@ import { BestToolsBody, BestToolsTop, bestToolsFaq } from "@/components/marketin
 import { Closing } from "@/components/marketing/home/closing";
 
 export const metadata = pageMetadata({
-  title: "Best LLM observability tools for AI agents",
-  description: "How to choose an LLM and AI agent observability tool, with a plain comparison of Uncoil, Langfuse, LangSmith, Helicone, Arize Phoenix, Braintrust and Datadog.",
+  title: "Best LLM observability tools (2026): free plans and prices",
+  description: "Compare LLM observability and monitoring tools: free plans, first paid prices and self-hosting for Langfuse, LangSmith, Helicone, Arize Phoenix, Opik and more.",
   path: "/best-llm-observability-tools",
 });
 

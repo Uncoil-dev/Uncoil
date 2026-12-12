@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ShelfScene, SlotsScene, TracksScene, WorkbenchScene } from "./scenes";
-import { BestToolsBody, BestToolsTop, chooseCriteria } from "./best-tools-body";
+import { BestToolsBody, BestToolsTop, chooseCriteria, entryPlans } from "./best-tools-body";
 import { comparisons } from "@/lib/seo-pages";
 import { tools } from "@/lib/tools/registry";
 
@@ -30,14 +30,26 @@ describe("directory page scenes", () => {
     expect(names).toHaveLength(3);
   });
 
-  it("best tools body lists every compared tool once, with a link to its comparison", () => {
+  it("best tools body lists every compared tool in both tables, each row linking to its comparison", () => {
     const html = render(BestToolsBody);
     for (const c of comparisons) {
-      expect(html.split(`href="/compare/${c.slug}"`)).toHaveLength(2);
+      expect(html.split(`href="/compare/${c.slug}"`)).toHaveLength(3);
       expect(html).toContain(c.pickThem[0].replace(/&/g, "&amp;").replace(/'/g, "&#x27;"));
     }
     expect(chooseCriteria.map((c) => c.title)).toEqual(expect.arrayContaining(["How traces get in", "Where data lives"]));
     expect(html).not.toMatch(/dotted|dashed/);
+  });
+
+  it("the price table shows each vendor's free plan and first paid plan from its checked facts", () => {
+    expect(entryPlans({ plans: [{ name: "Hobby", price: "Free", includes: "a" }, { name: "Core", price: "$29 a month", includes: "b" }, { name: "Pro", price: "$199 a month", includes: "c" }] })).toEqual({
+      free: { name: "Hobby", price: "Free", includes: "a" },
+      paid: { name: "Core", price: "$29 a month", includes: "b" },
+    });
+    expect(entryPlans({ plans: [{ name: "Developer", price: "$0 per seat", includes: "a" }, { name: "Plus", price: "$39 per seat a month", includes: "b" }] }).paid?.name).toBe("Plus");
+    expect(entryPlans({ plans: [{ name: "Open source", price: "$0, you host it", includes: "a" }, { name: "Free cloud", price: "$0", includes: "b" }] }).free?.name).toBe("Free cloud");
+    expect(entryPlans({})).toEqual({ free: undefined, paid: undefined });
+    const html = render(BestToolsBody);
+    for (const c of comparisons.filter((item) => item.plans)) expect(html).toContain(entryPlans(c).paid?.price.replace(/&/g, "&amp;"));
   });
 
   it("best tools picker jumps to a card for every question", () => {

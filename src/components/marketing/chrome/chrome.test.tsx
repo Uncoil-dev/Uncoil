@@ -10,6 +10,7 @@ import { ICON_SIZE, MENU_ICONS, iconFor } from "./page-icons";
 import { PhoneMenu } from "./phone-menu";
 import { SiteFooter } from "./site-footer";
 import { MainLandmark, SkipLink } from "./main-landmark";
+import { underNav } from "./nav-slide";
 
 describe("site footer", () => {
   const html = renderToStaticMarkup(createElement(SiteFooter));
@@ -140,5 +141,14 @@ describe("main landmark and skip link", () => {
     expect(link).toContain('href="#main-content"');
     expect(main).toMatch(/^<main id="main-content" tabindex="-1"/);
     expect(main.match(/<main/g)).toHaveLength(1);
+  });
+});
+
+describe("bar pinned under the navbar", () => {
+  it("rides the navbar's bottom edge while it slides, then stops at the top of the window", () => {
+    expect(underNav(0)).toBe(64);
+    expect(underNav(-30)).toBe(34);
+    expect(underNav(-64)).toBe(0);
+    expect(underNav(-90)).toBe(0);
   });
 });

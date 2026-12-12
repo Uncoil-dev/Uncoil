@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import ApiKeysProjectlessPage from "@/app/(frontend)/dashboard/api-keys/page";
+import BillingProjectlessPage from "@/app/(frontend)/dashboard/billing/page";
 import { projectlessHref } from "./projectless-redirect";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: () => undefined }) }));
@@ -25,6 +26,13 @@ describe("projectlessHref", () => {
 describe("/dashboard/api-keys without a project", () => {
   it("redirects to a project instead of waiting on a key lookup that never runs", () => {
     const html = renderToStaticMarkup(ApiKeysProjectlessPage());
+    expect(html).toContain("Opening your project");
+  });
+});
+
+describe("/dashboard/billing without a project", () => {
+  it("redirects to a project instead of rendering a blank plan card", () => {
+    const html = renderToStaticMarkup(BillingProjectlessPage());
     expect(html).toContain("Opening your project");
   });
 });

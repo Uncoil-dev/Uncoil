@@ -10,7 +10,7 @@ import { memberLimit } from "@/lib/plan-limits";
 import { card, eyebrow } from "./settings-kit";
 import { ProjectMembers } from "@/components/dashboard/project-members";
 import { DomainJoinSetting } from "./domain-join";
-import { SamlSetting } from "./saml-sso";
+import { SamlLink, SamlSetting } from "./saml-sso";
 
 export function OrganizationSettings() {
   const { data: organization, isPending } = authClient.useActiveOrganization();
@@ -31,5 +31,6 @@ export function OrganizationSettings() {
     <section className={`${card} p-6`}><p className={`mb-5 ${eyebrow}`}>Organization members</p><ProjectMembers decor={false} seatLimit={projects ? memberLimit(projects.map((project) => project.planTier)) : undefined} /></section>
     <DomainJoinSetting organizationId={organization.id} />
     <SamlSetting organizationId={organization.id} />
+    <SamlLink organizationId={organization.id} />
   </div>;
 }

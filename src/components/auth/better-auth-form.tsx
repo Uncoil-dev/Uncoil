@@ -10,7 +10,7 @@ import { parseEntryIntent, safeRelativePath } from "@/lib/navigation-context";
 /** What went wrong on the way back from a company sign-in (SAML), by the reason the server sends. */
 const SSO_PROBLEMS: Record<string, string> = {
   not_set_up: "Company sign-in is not set up for that email domain. Sign in another way, or ask your workspace admin.",
-  link_needed: "You already have an Uncoil account with this email. Sign in the usual way once, then use company sign-in again to link it.",
+  link_needed: "You already have an Uncoil account with this email. Sign in the usual way, open Organization settings and press Link company sign-in.",
   workspace_full: "Your company's workspace has no free seats. Ask one of its admins to make room.",
   no_email: "Your identity provider did not send an email address. Ask your admin to add an email attribute.",
   expired: "That sign-in link expired. Try company sign-in again.",

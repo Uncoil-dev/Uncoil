@@ -4,7 +4,7 @@ import { setSessionCookie } from "better-auth/cookies";
 import type { GenericCtx } from "@convex-dev/better-auth/utils";
 import { internal } from "../_generated/api";
 import type { DataModel } from "../_generated/dataModel";
-import { hashLoginCode } from "../../src/lib/login-code-hash";
+import { SAML_LINK_COOKIE, hashLoginCode } from "../../src/lib/login-code-hash";
 
 /**
  * Last step of company sign-in (SAML). The web server checks the identity provider's signed answer and stores a
@@ -20,9 +20,13 @@ export const samlFinish = (convexCtx: GenericCtx<DataModel>) => ({
       const code = typeof ctx.query?.code === "string" ? ctx.query.code : "";
       if (code.length < 20 || code.length > 200 || !("runMutation" in convexCtx)) return fail("expired");
       const current = await getSessionFromCtx(ctx).catch(() => null);
+      // Set by the start step when a signed-in person pressed "Link company sign-in" in this browser.
+      const linkToken = ctx.getCookie(SAML_LINK_COOKIE);
+      if (linkToken) ctx.setCookie(SAML_LINK_COOKIE, "", { path: "/api/auth/saml", maxAge: 0 });
       const result = await convexCtx.runMutation(internal.samlSso.completeLogin, {
         codeHash: await hashLoginCode(code),
         sessionUserId: current?.user.id,
+        linkTokenHash: linkToken ? await hashLoginCode(linkToken) : undefined,
       });
       if ("error" in result) return fail(result.error);
       const user = await ctx.context.internalAdapter.findUserById(result.userId);

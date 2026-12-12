@@ -3,3 +3,6 @@ export async function hashLoginCode(code: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+
+/** httpOnly cookie that carries a "link my account" token from the start of company sign-in to its last step. */
+export const SAML_LINK_COOKIE = "uncoil_saml_link";

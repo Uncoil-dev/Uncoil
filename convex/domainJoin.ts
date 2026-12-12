@@ -43,7 +43,7 @@ async function stillOpen(ctx: QueryCtx, row: { organizationId: string; enabledBy
 }
 
 /** The caller's own open invitations to a workspace. A domain join uses up their seat, so they are accepted along with it. */
-async function ownInvitations(ctx: QueryCtx, organizationId: string, email: string) {
+export async function ownInvitations(ctx: QueryCtx, organizationId: string, email: string) {
   const page = ((await ctx.runQuery(components.betterAuth.adapter.findMany, {
     model: "invitation",
     where: [{ field: "organizationId", value: organizationId }, { field: "email", value: email }],

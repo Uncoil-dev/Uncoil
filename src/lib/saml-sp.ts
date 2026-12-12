@@ -1,16 +1,42 @@
-import { InMemoryCacheProvider, SAML, ValidateInResponseTo, type Profile } from "@node-saml/node-saml";
+import { SAML, ValidateInResponseTo, type CacheProvider, type Profile } from "@node-saml/node-saml";
+import { api } from "convex/_generated/api";
+import { getConvexClient } from "@/lib/convex";
 
 export type SamlConnection = { entryPoint: string; idpIssuer: string; certificate: string };
 
-// One cache for the whole server, so a request ID or an assertion ID seen by one call is known to the next.
-const cache = new InMemoryCacheProvider({ keyExpirationPeriodMs: 10 * 60 * 1000 });
+const CACHE_MS = 10 * 60 * 1000;
 
-/** The public origin of a request. Behind the proxy the app sees itself as localhost, so the forwarded host wins. */
+/**
+ * Request IDs we sent and assertion IDs we have seen, kept in Convex so every web server and every restart shares
+ * them: a sign-in started on one server finishes on another, and a captured answer cannot be replayed anywhere.
+ */
+export function convexSamlCache(): CacheProvider {
+  const serverSecret = process.env.EVALUATION_INTERNAL_SECRET ?? "";
+  const convex = getConvexClient();
+  const take = (key: string | null, remove: boolean) => (key ? convex.mutation(api.samlSso.cacheTake, { serverSecret, key, remove }) : Promise.resolve(null));
+  return {
+    async saveAsync(key, value) {
+      await convex.mutation(api.samlSso.cacheSave, { serverSecret, key, value, expiresAt: Date.now() + CACHE_MS, onlyIfAbsent: false });
+      return { value, createdAt: Date.now() };
+    },
+    getAsync: (key) => take(key, false),
+    removeAsync: (key) => take(key, true),
+    consumeAsync: (key) => take(key, true),
+    saveIfAbsentAsync: (key, value, expiresAtMs) => convex.mutation(api.samlSso.cacheSave, { serverSecret, key, value, expiresAt: expiresAtMs, onlyIfAbsent: true }),
+  };
+}
+
+/** Hosts this app answers on. Anything else in a forwarded header is ignored, so a request cannot pick the audience we check. */
+function trustedHost(host: string) {
+  const own = process.env.SITE_URL ? new URL(process.env.SITE_URL).host : null;
+  return host === own || host === "uncoil.dev" || host.endsWith(".uncoil.dev");
+}
+
+/** The public origin of a request. Behind the proxy the app sees itself as localhost, so a trusted forwarded host wins. */
 export function publicOrigin(request: Request) {
   const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
-  const url = new URL(request.url);
-  if (host && !/^(localhost|127\.0\.0\.1)(:|$)/.test(host)) return `https://${host}`;
-  return url.origin;
+  if (host && trustedHost(host)) return `https://${host}`;
+  return new URL(request.url).origin;
 }
 
 /** The addresses a company's identity provider needs: our entity ID and where it posts the signed answer. */
@@ -37,7 +63,7 @@ export function samlFor(origin: string, connection: SamlConnection) {
     // Sign-ins started from the company's app dashboard carry no request ID, so it is checked only when present.
     validateInResponseTo: ValidateInResponseTo.ifPresent,
     rejectReplayedAssertions: true,
-    cacheProvider: cache,
+    cacheProvider: convexSamlCache(),
     acceptedClockSkewMs: 60 * 1000,
   });
 }

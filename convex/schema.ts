@@ -1167,6 +1167,8 @@ export default defineSchema({
     idpIssuer: v.string(),
     certificate: v.string(),
     enabled: v.boolean(),
+    // Set once the domain's DNS holds our verification record; company sign-in cannot be turned on before that.
+    domainVerified: v.optional(v.boolean()),
     updatedBy: v.string(),
     updatedAt: v.number(),
   })
@@ -1182,4 +1184,21 @@ export default defineSchema({
     name: v.string(),
     expiresAt: v.number(),
   }).index("by_codeHash", ["codeHash"]),
+
+  // A signed-in person asking to link their existing account to company sign-in. The token is in an httpOnly cookie
+  // in their browser; only its hash is here. Used once, lives 10 minutes.
+  samlLinkIntents: defineTable({
+    tokenHash: v.string(),
+    userId: v.string(),
+    organizationId: v.string(),
+    expiresAt: v.number(),
+  }).index("by_tokenHash", ["tokenHash"]),
+
+  // Shared memory for the SAML library across web servers: request IDs it sent and assertion IDs it has seen.
+  samlCache: defineTable({
+    key: v.string(),
+    value: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  }).index("by_key", ["key"]),
 });

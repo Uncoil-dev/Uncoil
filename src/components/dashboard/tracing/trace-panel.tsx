@@ -17,7 +17,7 @@ import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
 import { spansUrl, takeSpans } from "./span-prefetch";
-import { buildFixPrompt, fixAgentLinks } from "@/lib/fix-prompt";
+import { buildFixPrompt, fixAgentLinks, fixPromptText } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { withAncestors } from "@/lib/trace-flow";
@@ -255,14 +255,17 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const firstError = problemId ? bySpanId.get(problemId) : undefined;
   const firstReason = problem?.reason ?? "error";
   // Opens a coding agent on the failure; the prompt is redacted and the person still presses Enter there.
-  const fixLinks = useMemo(() => {
-    if (!firstError) return [];
+  const { fixLinks, fixText } = useMemo(() => {
+    if (!firstError) return { fixLinks: [], fixText: "" };
     const prompt = buildFixPrompt((spans ?? []).map((span) => ({
       ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
       toolName: span.toolName ?? "", errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
     })));
-    return prompt && typeof window !== "undefined" ? fixAgentLinks(prompt, { runId, url: traceLinkUrl(window.location.href, runId, problemId) }) : [];
+    if (!prompt || typeof window === "undefined") return { fixLinks: [], fixText: "" };
+    const run = { runId, url: traceLinkUrl(window.location.href, runId, problemId) };
+    return { fixLinks: fixAgentLinks(prompt, run), fixText: fixPromptText(prompt, run) };
   }, [spans, firstError, runId, problemId]);
+  const [fixCopied, setFixCopied] = useState(false);
 
   // When a trace opens on its failing step, bring that step into view once (not on every live update).
   const scrolledToFailure = useRef(false);
@@ -404,6 +407,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             <a key={link.id} href={link.href} title="Opens the app with a prompt about this failure typed in. Secrets stay redacted; nothing runs until you press Enter."
               className="flex h-6 items-center rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719]">{link.label}</a>
           ))}
+          {fixText ? (
+            <button type="button" title="Copies the same prompt, for any coding agent or when the app link does nothing." onClick={() => void copyWithFlag(fixText, setFixCopied)}
+              className="h-6 rounded-md border border-[#5A2A2A] px-2 text-[#FFB4B4] hover:bg-[#2A1719]">{fixCopied ? "Copied" : "Copy fix prompt"}</button>
+          ) : null}
         </div>
       ) : null}
 

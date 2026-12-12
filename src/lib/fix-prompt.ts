@@ -71,6 +71,11 @@ const CURSOR_MAX_URL = 10_000;
  * The run's address and id always stay at the end, so an agent with the Uncoil MCP server can read
  * every step; when the prompt is too long for an app, its details are cut instead.
  */
+/** The prompt plus the run's address, as plain text to paste into any coding agent. */
+export function fixPromptText(prompt: string, run: { runId: string; url: string }) {
+  return `${prompt}\n\n## The run in Uncoil\n${run.url}\nRun id: ${run.runId}`;
+}
+
 export function fixAgentLinks(prompt: string, run: { runId: string; url: string }): FixAgentLink[] {
   const tail = `\n\n## The run in Uncoil\n${run.url}\nRun id: ${run.runId}. If the Uncoil MCP tools are connected, call get_run with this id to read every step.`;
   const fit = (max: number) => (prompt.length + tail.length <= max ? prompt + tail : `${prompt.slice(0, Math.max(0, max - tail.length - 10))}… [cut]${tail}`);

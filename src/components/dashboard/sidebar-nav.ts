@@ -28,6 +28,14 @@ export function observeLeaves({
   ];
 }
 
+/**
+ * Until a project's key has sent its first run, every page past Tracing would be empty, so the menu
+ * keeps only Tracing. The rest returns on its own once data arrives.
+ */
+export function trimForFirstRun(leaves: SidebarLeaf[], hasFirstRun: boolean): SidebarLeaf[] {
+  return hasFirstRun ? leaves : leaves.filter((leaf) => leaf.title === "Tracing");
+}
+
 const VISITOR_LOCKED = new Set(["account", "project", "manage", "help"]);
 
 /** In the demo shown inside a marketing page, sidebar parts that lead away from the sample project stay visible but can't be clicked. */

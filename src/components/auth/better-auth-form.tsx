@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
-import { ArrowRight, Eye, EyeOff } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-react";
 import { authClient, preloadBotCheck } from "@/lib/auth-client";
 import { parseEntryIntent, safeRelativePath } from "@/lib/navigation-context";
 
@@ -26,6 +26,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState(() => SSO_PROBLEMS[searchParams.get("sso") ?? ""] ?? "");
   const [pending, setPending] = useState(false);
+  const [ssoOpen, setSsoOpen] = useState(false);
   const requestedPath = searchParams.get("redirect") || searchParams.get("redirect_url");
   const callbackPath = safeRelativePath(requestedPath, mode === "sign-up" ? "/onboarding" : "/dashboard");
   const intent = parseEntryIntent(searchParams.get("intent"));
@@ -67,6 +68,11 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
     }
   }
 
+  /** Company sign-in: the work email's domain picks the workspace's identity provider. */
+  function startSso() {
+    if (email.trim()) window.location.assign(`/api/sso/saml/start?email=${encodeURIComponent(email.trim())}`);
+  }
+
   async function continueWith(provider: "google" | "github") {
     setPending(true);
     setError("");
@@ -96,10 +102,15 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
         </>
       ) : null}
 
-      <div className={`${titled ? "mt-7" : ""} grid gap-2 sm:grid-cols-2`}>
+      <div className={`${titled ? "mt-7" : ""} grid gap-2 sm:grid-cols-3`}>
         <SocialButton label="GitHub" disabled={pending} onClick={() => void continueWith("github")} icon={<GitHubMark />} />
         <SocialButton label="Google" disabled={pending} onClick={() => void continueWith("google")} icon={<GoogleMark />} />
+        <SocialButton label="SSO / SAML" disabled={pending} onClick={() => email.trim() ? startSso() : setSsoOpen(true)} icon={<KeyRound className="size-4" />} />
       </div>
+      {ssoOpen ? <form onSubmit={(event) => { event.preventDefault(); startSso(); }} className="mt-3 flex gap-2" aria-label="Company sign-in">
+        <input autoFocus required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@yourcompany.com" aria-label="Work email" className="h-12 min-w-0 flex-1 border-2 border-[#090909] bg-white px-3 text-sm text-black outline-none" />
+        <button className="active-press h-12 shrink-0 border-2 border-[#090909] bg-[#090909] px-4 font-mono text-[10px] uppercase tracking-[0.12em] text-[#eceae3]">Continue</button>
+      </form> : null}
 
       <div className="my-6 flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.16em] text-black/60"><span className="h-0.5 flex-1 bg-[#090909]/20" />or with email<span className="h-0.5 flex-1 bg-[#090909]/20" /></div>
 
@@ -123,7 +134,6 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
         <button className="flex h-12 w-full items-center justify-between border-2 border-[#090909] bg-[#f4d44d] px-4 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-black shadow-[5px_5px_0_0_#090909] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] enabled:hover:-translate-x-0.5 enabled:hover:-translate-y-0.5 enabled:hover:shadow-[7px_7px_0_0_#090909] enabled:active:translate-x-0 enabled:active:translate-y-0 enabled:active:shadow-[3px_3px_0_0_#090909] disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none" disabled={pending || !email.trim() || password.length < 8 || (mode === "sign-up" && !name.trim())}>
           <span>{pending ? "Connecting…" : mode === "sign-up" ? "Create account" : "Sign in"}</span><ArrowRight className="size-4" />
         </button>
-        {mode === "sign-in" ? <button type="button" disabled={pending} onClick={() => email.trim() ? window.location.assign(`/api/sso/saml/start?email=${encodeURIComponent(email.trim())}`) : setError("Type your work email first, then use company sign-in.")} className="active-press flex h-11 w-full items-center justify-center border-2 border-[#090909] bg-white font-mono text-[10px] uppercase tracking-[0.12em] transition-colors enabled:hover:bg-[#090909] enabled:hover:text-[#eceae3] disabled:opacity-50">Use company sign-in (SSO)</button> : null}
       </form>
 
       <p className="mt-6 text-center text-sm text-black/65">

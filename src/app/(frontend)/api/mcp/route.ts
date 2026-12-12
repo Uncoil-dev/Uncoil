@@ -59,7 +59,7 @@ const TOOLS = [
   },
   {
     name: "save_ai_check_grade",
-    description: "Save your grade for one AI check on one run (or one step of it). score is 0 to 1 by the check's rubric; explanation is one or two plain sentences on why. A step already graded at this check version keeps its first grade.",
+    description: "Save your grade for one AI check on one run (or one step of it). Leave spanId out to grade the whole run. score is 0 to 1 by the check's rubric; explanation is one or two plain sentences on why. A step already graded at this check version keeps its first grade.",
     inputSchema: { type: "object", properties: { checkId: { type: "string" }, runId: { type: "string" }, spanId: { type: "string" }, score: { type: "number", minimum: 0, maximum: 1 }, explanation: { type: "string", maxLength: 2000 } }, required: ["checkId", "runId", "score", "explanation"] },
   },
 ];

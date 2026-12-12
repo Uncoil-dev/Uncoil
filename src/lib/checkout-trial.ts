@@ -14,6 +14,11 @@ export function trialDaysFor(project: { stripeSubscriptionId?: string | null } |
   return project?.stripeSubscriptionId ? 0 : TRIAL_DAYS;
 }
 
+/** Checkout button text. With a trial Stripe charges $0 today, so the button says so instead of "Pay". */
+export function checkoutButtonLabel(price: string, per: "a month" | "a year", trialDays: number): string {
+  return trialDays > 0 ? `Start ${trialDays} days free, then ${price} ${per}` : `Pay ${price} ${per}`;
+}
+
 export type CheckoutPanelInput = {
   status?: string | null;
   planTier?: string | null;

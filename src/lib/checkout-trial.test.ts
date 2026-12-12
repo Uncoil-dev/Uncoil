@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TRIAL_DAYS, checkoutPanelCopy, trialDaysFor, trialLine } from "./checkout-trial";
+import { TRIAL_DAYS, checkoutButtonLabel, checkoutPanelCopy, trialDaysFor, trialLine } from "./checkout-trial";
 
 describe("trialDaysFor", () => {
   it("gives the trial to guest checkouts and projects that never subscribed", () => {
@@ -51,5 +51,15 @@ describe("checkoutPanelCopy", () => {
       const copy = checkoutPanelCopy({ status, planTier: "pro", periodEnd: null }, base);
       expect(copy.steps.map((s) => s.href)).toEqual([`${base}/alerts`, `${base}/runs`, `${base}/evaluation`]);
     }
+  });
+});
+
+describe("checkoutButtonLabel", () => {
+  it("leads with the free days when Stripe will start a trial, so $0 today matches the button", () => {
+    expect(checkoutButtonLabel("$19", "a month", TRIAL_DAYS)).toBe(`Start ${TRIAL_DAYS} days free, then $19 a month`);
+  });
+
+  it("asks for payment when the project already used its trial", () => {
+    expect(checkoutButtonLabel("$182", "a year", 0)).toBe("Pay $182 a year");
   });
 });

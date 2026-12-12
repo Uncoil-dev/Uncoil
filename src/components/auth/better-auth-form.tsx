@@ -70,7 +70,10 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
 
   /** Company sign-in: the work email's domain picks the workspace's identity provider. */
   function startSso() {
-    if (email.trim()) window.location.assign(`/api/sso/saml/start?email=${encodeURIComponent(email.trim())}`);
+    if (!email.trim()) return;
+    const start = new URL("/api/sso/saml/start", window.location.origin);
+    start.searchParams.set("email", email.trim());
+    window.location.assign(start);
   }
 
   async function continueWith(provider: "google" | "github") {

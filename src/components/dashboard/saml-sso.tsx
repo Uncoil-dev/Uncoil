@@ -79,7 +79,10 @@ export function SamlLink({ organizationId }: { organizationId: string }) {
     const bytes = crypto.getRandomValues(new Uint8Array(32));
     const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     await ask({ organizationId, tokenHash: await hashLoginCode(token) });
-    window.location.assign(`/api/sso/saml/start?email=${encodeURIComponent(mine.email)}&link=${token}`);
+    const start = new URL("/api/sso/saml/start", window.location.origin);
+    start.searchParams.set("email", mine.email);
+    start.searchParams.set("link", token);
+    window.location.assign(start);
   }
 
   return <section className={`${card} flex flex-wrap items-center justify-between gap-4 p-5`} aria-label="Your company sign-in">

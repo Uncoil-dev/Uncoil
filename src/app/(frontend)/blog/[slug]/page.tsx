@@ -1,12 +1,10 @@
 import { BlogClose } from "@/components/blog/blog-close";
-import { ArticleTop } from "@/components/blog/article-top";
 import { GRAIN, INK_GRID } from "@/components/marketing/home/paper";
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { LABEL } from "@/components/marketing/home/ui";
-import { ReaderToc } from "@/components/blog/reader-toc";
+import { ChaptersTop, Desk, SheetContents, SheetTop, TraceTop, articleParts } from "@/components/blog/article-looks";
 import { AuthorBio } from "@/components/blog/author-bio";
 import { MarkdocRichText } from "@/components/blog/markdoc-rich-text";
-import { BlogTableOfContents } from "@/components/blog/blog-table-of-contents";
 import { ReadPlayhead } from "@/components/reading/read-playhead";
 import { ShareButtons } from "@/components/blog/share-buttons";
 import { getReadingTime } from "@/components/blog/reading-time";
@@ -34,6 +32,7 @@ export const dynamicParams = false;
 /** Only articles at least this long (in reading minutes) get the thin reading line. */
 const LONG_READ_MINUTES = 5;
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
+const LOOK = process.env.BLOG_LOOK ?? "trace";
 
 export async function generateStaticParams() {
   const posts = await getPublishedPosts();
@@ -157,42 +156,57 @@ export default async function BlogPostPage({
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd(post)).replace(/</g, "\\u003c") }}
       />
       <article className={articleClassName}>
-        <ArticleTop
-          title={post.title}
-          excerpt={post.excerpt}
-          date={getPostDate(post)}
-          dateLabel={formatDate(getPostDate(post))}
-          author={post.author}
-          minutes={minutes}
-          topic={categories[0]?.replace(/-/g, " ")}
-          image={heroUrl}
-          alt={post.heroImage?.alt || post.title}
-        />
-
-        <div className="blog-read relative isolate bg-[#eceae3]">
-          <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />
-          <div className={`${WRAP} blog-post__body grid gap-10 pb-16 pt-10 md:pb-24 md:pt-14 lg:grid-cols-[250px_minmax(0,700px)] lg:justify-center lg:gap-16`}>
-            <aside className="hidden lg:block">
-              {tocItems.length > 2 ? <div className="sticky top-24 max-h-[calc(100vh-8rem)] overflow-y-auto bg-[#090909] p-6"><ReaderToc items={tocItems} /></div> : null}
-            </aside>
-            <div className="min-w-0">
-              <div className="lg:hidden"><BlogTableOfContents headings={post.headings} /></div>
-              <MarkdocRichText content={post.content} />
+        {(() => {
+          const top = { title: post.title, excerpt: post.excerpt, date: getPostDate(post), dateLabel: formatDate(getPostDate(post)), author: post.author, minutes, topic: categories[0]?.replace(/-/g, " "), image: heroUrl, alt: post.heroImage?.alt || post.title, parts: articleParts(post.content) };
+          const end = (
+            <>
               {tags.length ? (
                 <ul className={`mt-14 flex flex-wrap gap-x-5 gap-y-2 border-t-2 border-[#090909] pt-6 text-[#090909]/60 ${LABEL}`} aria-label="Tags">
                   {tags.map((tag) => (<li key={tag}>#{tag}</li>))}
                 </ul>
               ) : null}
-              <div className="mt-10 flex flex-col gap-6">
-                <AuthorBio author={post.author} />
-                <ShareButtons title={post.title} />
+              <div className="mt-10 flex flex-col gap-6"><AuthorBio author={post.author} /><ShareButtons title={post.title} /></div>
+            </>
+          );
+          if (LOOK === "sheet") return (
+            <Desk>
+              <SheetTop {...top} />
+              <div className="blog-read look-sheet px-5 pb-14 pt-10 md:px-14 md:pb-20 md:pt-12">
+                <div className="lg:pr-[300px]">
+                  <SheetContents parts={top.parts} />
+                  <div className="mt-10"><MarkdocRichText content={post.content} /></div>
+                  {end}
+                </div>
               </div>
-            </div>
-          </div>
-        </div>
+            </Desk>
+          );
+          if (LOOK === "chapters") return (
+            <>
+              <ChaptersTop {...top} />
+              <div className="blog-read look-chapters relative isolate bg-[#eceae3]">
+                <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />
+                <div className={`${WRAP} pb-16 pt-12 md:pb-24 md:pt-16`}>
+                  <div className="mx-auto max-w-[720px]"><MarkdocRichText content={post.content} />{end}</div>
+                </div>
+              </div>
+            </>
+          );
+          return (
+            <>
+              <TraceTop {...top} />
+              <div className="blog-read look-trace relative isolate bg-[#eceae3]">
+                <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />
+                <div className={`${WRAP} grid pb-16 pt-12 md:pb-24 md:pt-16 lg:grid-cols-[220px_minmax(0,700px)] lg:justify-center lg:gap-14`}>
+                  <div aria-hidden="true" className="hidden lg:block" />
+                  <div className="min-w-0"><MarkdocRichText content={post.content} />{end}</div>
+                </div>
+              </div>
+            </>
+          );
+        })()}
       </article>
 
-      <SeamBand from={{ backgroundColor: "#eceae3" }} to={INK_GRID} kind="dissolve" seed={9} />
+      {LOOK === "sheet" ? null : <SeamBand from={{ backgroundColor: "#eceae3" }} to={INK_GRID} kind="dissolve" seed={9} />}
       <BlogClose
         heading={isMonitoringPost ? "Recommended posts" : "Read next"}
         label="Where to go next"

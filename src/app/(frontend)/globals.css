@@ -963,3 +963,24 @@ body:has(.uncoil-cloud-shell) [role="menu"] [class*="border-black"]{border-color
   .blog-read .blog-table-of-contents__subitem a { color: rgb(236 234 227 / 55%); }
   @media (min-width: 768px) { .blog-read .markdoc-blog-richtext { font-size: 1.125rem; line-height: 1.72; } }
 }
+
+@layer components {
+  /* A: parts drawn as steps of a run on a spine left of the text. */
+  .look-trace .markdoc-blog-richtext { position: relative; counter-reset: step; }
+  .look-trace .markdoc-blog-richtext h2 { position: relative; counter-increment: step; }
+  @media (min-width: 1024px) {
+    .look-trace .markdoc-blog-richtext::before { content: ""; position: absolute; top: 0; bottom: 0; left: -3.5rem; width: 2px; background: rgb(9 9 9 / 12%); }
+    .look-trace .markdoc-blog-richtext h2::after { content: ""; position: absolute; top: 0.3em; left: calc(-3.5rem - 6px); width: 14px; height: 14px; border: 2px solid #090909; background: #f4d44d; }
+    .look-trace .markdoc-blog-richtext h2::before { content: "Step " counter(step); position: absolute; top: 0.3em; left: calc(-3.5rem - 200px); width: 170px; border-top: 2px solid #090909; padding-top: 0.5rem; color: rgb(9 9 9 / 55%); font-family: var(--font-geist-mono), monospace; font-size: 10px; letter-spacing: 0.16em; line-height: 1; text-transform: uppercase; text-align: right; }
+  }
+  @media (max-width: 1023px) {
+    .look-trace .markdoc-blog-richtext h2::before { content: "Step " counter(step); position: static; display: block; margin-bottom: 0.6rem; color: rgb(9 9 9 / 50%); font-family: var(--font-geist-mono), monospace; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; }
+  }
+  /* B: decision notes move into the sheet's right margin. */
+  @media (min-width: 1024px) {
+    .look-sheet .markdoc-blog-richtext blockquote { float: right; clear: right; width: 250px; margin: 0.3rem -300px 1.5rem 0; border-left: 0; border-top: 4px solid #f4d44d; padding: 1rem 1.1rem; font-size: 0.86rem; line-height: 1.55; }
+    .look-sheet .markdoc-blog-richtext h2 { clear: none; }
+  }
+  /* C: each part opens with a dark band carrying its name. */
+  .look-chapters .markdoc-blog-richtext h2 { margin-top: 4.5rem; background: #090909; color: #eceae3; padding: 0.75rem 1rem 0.8rem; box-shadow: 6px 6px 0 #f4d44d; }
+}

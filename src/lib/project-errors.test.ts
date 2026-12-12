@@ -30,6 +30,11 @@ test("plain errors use their own message", () => {
   assert.deepEqual(projectCreateError(new Error("boom")), { code: "", message: "boom" });
 });
 
+test("a raw Convex server trace is replaced by the fallback", () => {
+  const raw = "[CONVEX M(projects:createProject)] [Request ID: 4da18f2] Server Error Called by client";
+  assert.deepEqual(projectCreateError(new Error(raw)), { code: "", message: "Project creation failed." });
+});
+
 test("unknown values use the fallback", () => {
   assert.deepEqual(projectCreateError("oops"), { code: "", message: "Project creation failed." });
   assert.deepEqual(projectCreateError(null, "Nope"), { code: "", message: "Nope" });

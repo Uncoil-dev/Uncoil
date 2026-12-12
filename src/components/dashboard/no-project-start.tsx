@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
 import { api } from "convex/_generated/api";
@@ -10,6 +10,9 @@ import { PageScene } from "@/components/dashboard/page-scenes";
 import { SampleProjectCard } from "@/components/dashboard/sample-project-card";
 import { AccountPlanBar } from "@/components/dashboard/hub/account-plan-bar";
 import { setOneTimeApiKey } from "@/lib/onboarding-client-state";
+import { authClient } from "@/lib/auth-client";
+import { projectCreateError } from "@/lib/project-errors";
+import { CHECK_EMAIL_PATH } from "@/components/auth/confirm-email";
 
 const API_KEY_COPIED_STORAGE_KEY = "uncoil.onboarding.apiKeyCopied";
 const PROJECT_ID_STORAGE_KEY = "uncoil.onboarding.projectId";
@@ -28,6 +31,13 @@ export function NoProjectStart() {
   const createProject = useMutation(api.projects.createProject);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const { data: session } = authClient.useSession();
+  const unconfirmed = session?.user.emailVerified === false;
+
+  // A project needs a confirmed email, so an unconfirmed account goes to the confirm screen first.
+  useEffect(() => {
+    if (unconfirmed) router.replace(CHECK_EMAIL_PATH);
+  }, [router, unconfirmed]);
 
   async function create() {
     if (busy) return;
@@ -42,7 +52,9 @@ export function NoProjectStart() {
       window.localStorage.setItem(LAST_PROJECT_STORAGE_KEY, result.projectId);
       router.push("/onboarding/api-key");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create the project. Try again.");
+      const failure = projectCreateError(err, "Could not create the project. Try again.");
+      if (failure.code === "email_not_verified") return router.replace(CHECK_EMAIL_PATH);
+      setError(failure.message);
       setBusy(false);
     }
   }

@@ -10,6 +10,7 @@
 
 import type * as admin from "../admin.js";
 import type * as adminTwoStep from "../adminTwoStep.js";
+import type * as agentGrades from "../agentGrades.js";
 import type * as agentRuns from "../agentRuns.js";
 import type * as aiChecks from "../aiChecks.js";
 import type * as alertMessages from "../alertMessages.js";
@@ -90,6 +91,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   admin: typeof admin;
   adminTwoStep: typeof adminTwoStep;
+  agentGrades: typeof agentGrades;
   agentRuns: typeof agentRuns;
   aiChecks: typeof aiChecks;
   alertMessages: typeof alertMessages;

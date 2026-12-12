@@ -52,6 +52,16 @@ const TOOLS = [
     description: "Check whether a fix worked: compares how many runs failed the same way before and after the fix. Give a failed runId (the check starts at its newest saved fix note) or an error group id with since. Returns fixed, better, still_failing, too_early or no_baseline.",
     inputSchema: { type: "object", properties: { runId: { type: "string" }, group: { type: "string" }, since: { type: "string", description: "2h, 7d, a date, or a release name" } } },
   },
+  {
+    name: "list_ai_checks",
+    description: "List this project's AI checks with the rubric for each. Grade runs yourself with these rubrics (read them with get_run and get_span), then save each grade with save_ai_check_grade. Grades you save run on your own model plan and never use the project's AI check limit.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "save_ai_check_grade",
+    description: "Save your grade for one AI check on one run (or one step of it). Leave spanId out to grade the whole run. score is 0 to 1 by the check's rubric; explanation is one or two plain sentences on why. A step already graded at this check version keeps its first grade.",
+    inputSchema: { type: "object", properties: { checkId: { type: "string" }, runId: { type: "string" }, spanId: { type: "string" }, score: { type: "number", minimum: 0, maximum: 1 }, explanation: { type: "string", maxLength: 2000 } }, required: ["checkId", "runId", "score", "explanation"] },
+  },
 ];
 
 const clip = (value: unknown, rules: Rules) => redactString(String(value ?? ""), rules?.length ? rules : undefined).replace(/\s+/g, " ").slice(0, MAX_TEXT);
@@ -104,7 +114,26 @@ async function fixSavedAt(request: Request, projectId: string, runId: string, ru
   return notes?.[0]?.createdAt ?? null;
 }
 
+const keyHash = (request: Request) => hashApiKey(request.headers.get("authorization")!.slice(7).trim());
+
 async function callTool(request: Request, projectId: string, rules: Rules, name: string, args: Record<string, unknown>) {
+  if (name === "list_ai_checks") {
+    const checks = await getConvexClient().query(api.agentGrades.listChecks, { apiKeyHash: keyHash(request) });
+    if (!checks?.length) return "This project has no AI checks yet. Add one under Evaluation in the Uncoil dashboard.";
+    return JSON.stringify(checks, null, 2);
+  }
+  if (name === "save_ai_check_grade") {
+    try {
+      const saved = await getConvexClient().mutation(api.agentGrades.saveGrade, { apiKeyHash: keyHash(request), checkId: String(args.checkId), runId: String(args.runId), spanId: typeof args.spanId === "string" ? args.spanId : undefined, score: Number(args.score), explanation: String(args.explanation) });
+      if (!saved) return { error: "This API key can only read. Use a full-access key to save grades." };
+      return saved.saved ? `Saved: ${saved.passed ? "passed" : "failed"}.` : "Already graded at this check version; kept the first grade.";
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      const known = ["Unknown AI check", "Run not found", "score must be", "explanation is required", "must be 1-200"].find((hint) => message.includes(hint));
+      if (known) return { error: message.slice(message.indexOf(known)).split("\n")[0] };
+      throw error;
+    }
+  }
   if (name === "list_runs") {
     const status = args.status === "failed" ? "error" : args.status === "succeeded" ? "healthy" : "all";
     return recentRuns(projectId, rules, status, limitArg(args.limit));
@@ -173,7 +202,7 @@ export async function GET() {
   return Response.json({ name: "Uncoil Trace MCP", transport: "streamable-http", endpoint: "/api/mcp", authentication: "Send the project API key as a Bearer token." });
 }
 
-/** Read-only MCP server over the key's own project runs, so a coding agent can look at its failed runs. */
+/** MCP server over the key's own project runs, so a coding agent can look at its failed runs and grade AI checks on its own plan. */
 export async function POST(request: Request) {
   const auth = await projectForApiKeyRequest(request);
   if ("error" in auth) return auth.error;
@@ -192,13 +221,17 @@ export async function POST(request: Request) {
     case "tools/list": return rpc(id, { tools: TOOLS });
     case "tools/call": {
       const name = String(message.params?.name ?? "");
-      if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32601, "Unknown tool. Available tools: list_runs, get_run, find_failed_runs, get_span, check_fix");
+      if (!TOOLS.some((tool) => tool.name === name)) return rpcError(id, -32601, `Unknown tool. Available tools: ${TOOLS.map((tool) => tool.name).join(", ")}`);
       try {
         const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
         if (args.limit !== undefined && !Number.isFinite(Number(args.limit))) return rpcError(id, -32602, `limit must be a number between 1 and ${MAX_LIMIT}`);
         if ((name === "get_run" || name === "get_span") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
         if (name === "get_span" && typeof args.spanId !== "string") return rpcError(id, -32602, "spanId must be a string");
         for (const key of ["runId", "group", "since"]) if (name === "check_fix" && args[key] !== undefined && typeof args[key] !== "string") return rpcError(id, -32602, `${key} must be a string`);
+        if (name === "save_ai_check_grade") {
+          if (["checkId", "runId", "explanation"].some((key) => typeof args[key] !== "string") || (args.spanId !== undefined && typeof args.spanId !== "string")) return rpcError(id, -32602, "checkId, runId and explanation must be strings");
+          if (typeof args.score !== "number") return rpcError(id, -32602, "score must be a number from 0 to 1");
+        }
         const output = await callTool(request, auth.projectId, auth.redactionRules, name, args);
         if (output && typeof output === "object") return text(id, output.error, true);
         return output === null ? text(id, name === "get_span" ? "Step not found." : "Run not found.", true) : text(id, frameUntrusted(capOutput(String(output))));

@@ -1,7 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { GroupRow } from "@/lib/tinybird-groups";
-import { FailureMeter, NoUserHint, failureSummary, userRunsHref } from "./users-view";
+import { FailureMeter, NoUserHint, UsersView, failureSummary, userRunsHref } from "./users-view";
+import type { GroupView } from "./group-view";
+
+// The time picker asks Convex for the plan; the page look does not depend on it.
+vi.mock("convex/react", () => ({ useQuery: () => undefined }));
 
 const row = (runs: number, failedRuns: number) => ({ id: "user-1", runs, failedRuns }) as GroupRow;
 
@@ -34,5 +38,21 @@ describe("Users without a user id", () => {
 describe("Users row link", () => {
   it("opens Tracing filtered to the user, with the id encoded twice", () => {
     expect(userRunsHref("/dashboard/p1", "a b/c")).toBe("/dashboard/p1/tracing?endUserId=a%2520b%252Fc&range=90d");
+  });
+});
+
+describe("Users page look", () => {
+  it("uses the dark dashboard palette like every other dashboard page, not cream paper", () => {
+    const users = [{ ...row(12, 3), totalCostUsd: 1.2, others: 2, inputTokens: 10, outputTokens: 5, lastSeenAt: "2026-12-12 10:00:00", topModel: "gpt-4o-mini" }] as GroupRow[];
+    const view = {
+      kind: "user", projectId: "p1", basePath: "/dashboard/p1", query: {}, update: () => {}, data: { rows: users }, rows: users,
+      stats: { groups: 1, runs: 12, failedRuns: 3, groupsWithErrors: 1, totalCostUsd: 1.2, tokens: 15 }, total: 1, page: 0, pageSize: 50, pageCount: 1,
+      sort: "totalCostUsd", direction: "desc", loading: false, error: null, load: () => {}, isLive: true, fixedWindow: false, refresh: () => {},
+      exportCsv: () => {}, now: 0, clock: 0, setNow: () => {}, draft: "", setDraft: () => {}, searchRef: { current: null }, filters: [],
+      clearFilters: () => {}, selected: null, selectedRow: null, fresh: new Set(), selectIndex: () => {}, open: () => {},
+    } as unknown as GroupView;
+    const html = renderToStaticMarkup(<UsersView view={view} />);
+    expect(html).toContain("bg-[#0B0D10]");
+    expect(html).not.toMatch(/bg-\[#ECEAE3\]|#55534a|#d3d0c1/i);
   });
 });

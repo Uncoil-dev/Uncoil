@@ -2,10 +2,11 @@
 
 import { useMutation, useQuery } from "convex/react";
 import { useEffect, useState } from "react";
-import { KeyRound, LogIn, Plus, ShieldCheck, Star, Trash2, Zap } from "lucide-react";
+import { Copy, KeyRound, LogIn, Plus, ShieldCheck, Star, Terminal, Trash2, Zap } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { PROVIDER_PRESETS, presetFor } from "@/lib/llm-providers";
+import { CONNECT_PROMPT, NO_PLAN_SIGN_IN, claudeCodeLink, gradePrompt } from "@/lib/own-plan-grading";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, label } from "./settings-kit";
 
 const OPENROUTER_RESULTS: Record<string, { text: string; bad?: boolean }> = {
@@ -118,6 +119,8 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
         <div className="mt-4"><Notice text={notice.text} bad={notice.bad} /></div>
       </section>
 
+      <OwnPlanGrading />
+
       <section className={`${card} p-6`}>
         <p className={eyebrow}>Use your own AI account</p>
         <p className="mt-3 max-w-2xl text-[13px] leading-6 text-[#8B93A1]">Sign in on OpenRouter and approve. You get a key on your own OpenRouter account, with your own credit and spend limit, and it works with Claude, GPT, Gemini, Grok and hundreds of other models. You can delete it on OpenRouter at any time.</p>
@@ -143,5 +146,36 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
         <div className="mt-4"><Button tone="primary" disabled={!form.apiKey.trim() || ready === false || busy === "add"} onClick={() => void add()}><Plus className="size-3.5" />{busy === "add" ? "Saving…" : "Save connection"}</Button></div>
       </section>
     </div>
+  );
+}
+
+/** Grading AI checks with the person's own coding agent, on the Claude, ChatGPT, Grok or OpenCode plan they pay for. */
+function OwnPlanGrading() {
+  const [copied, setCopied] = useState("");
+  const prompt = gradePrompt();
+  const copy = async (text: string, which: string) => {
+    try { await navigator.clipboard.writeText(text); setCopied(which); window.setTimeout(() => setCopied(""), 1600); } catch { /* the text stays visible to select by hand */ }
+  };
+  return (
+    <section className={`${card} p-6`}>
+      <p className={eyebrow}>Use your Claude, ChatGPT, Grok or OpenCode plan</p>
+      <p className="mt-3 max-w-2xl text-[13px] leading-6 text-[#8B93A1]">Let your coding agent (Claude Code, Codex, OpenCode or any agent with MCP) grade your AI checks on the plan you already pay for. Nothing is billed here, and it does not use your daily AI checks.</p>
+      <ol className="mt-4 grid gap-3 text-[13px] leading-6 text-[#E6E9EE]">
+        <li className="grid gap-2 border border-[#262C35] bg-[#0B0D10] p-4">
+          <span className="font-mono text-[10px] uppercase tracking-widest text-[#8B93A1]">1 · Connect your agent once</span>
+          <code className="font-mono text-[12px]">{CONNECT_PROMPT}</code>
+          <div><Button onClick={() => void copy(CONNECT_PROMPT, "connect")}><Copy className="size-3.5" />{copied === "connect" ? "Copied" : "Copy"}</Button></div>
+        </li>
+        <li className="grid gap-2 border border-[#262C35] bg-[#0B0D10] p-4">
+          <span className="font-mono text-[10px] uppercase tracking-widest text-[#8B93A1]">2 · Ask it to grade</span>
+          <p className="font-mono text-[12px] leading-5 text-[#E6E9EE]">{prompt}</p>
+          <div className="flex flex-wrap gap-2">
+            <a href={claudeCodeLink(prompt)} className="inline-flex items-center gap-2 border border-[#F4D44D] bg-[#F4D44D] px-3 py-2 font-mono text-[10px] uppercase tracking-widest text-[#0B0D10] transition-colors hover:bg-[#fff4b5]"><Terminal className="size-3.5" />Open in Claude Code</a>
+            <Button onClick={() => void copy(prompt, "grade")}><Copy className="size-3.5" />{copied === "grade" ? "Copied" : "Copy for Codex, OpenCode or others"}</Button>
+          </div>
+        </li>
+      </ol>
+      <p className="mt-4 max-w-2xl text-[12px] leading-5 text-[#566070]">{NO_PLAN_SIGN_IN}</p>
+    </section>
   );
 }

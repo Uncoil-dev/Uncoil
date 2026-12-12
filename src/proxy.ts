@@ -122,6 +122,11 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(`${pathname}${search}`, UNCOIL_REGIONS.eu.origin));
   }
 
+  // The admin host opens straight on the admin pages.
+  if (deploymentKind === "cloud" && hostname === "admin.uncoil.dev" && pathname === "/" && !local) {
+    return NextResponse.redirect(new URL(`/admin${search}`, publicOrigin));
+  }
+
   // Someone opening the cloud site cold lands on sign-in, not sign-up.
   if (deploymentKind === "cloud" && pathname === "/" && !local) {
     return NextResponse.redirect(new URL(`/sign-in${search}`, publicOrigin));

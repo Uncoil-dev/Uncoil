@@ -20,8 +20,8 @@ import { boardLayout, sameLayout, tileHeight, type GridItem } from "@/lib/widget
 const RANGES = [7, 30, 90];
 const STARTER = ["trace_volume", "error_rate", "cost_daily", "cost_by_model"];
 const PAGE_FONT = "font-[family-name:var(--font-geist-pixel-square)]";
-const button = "h-8 border border-[#2C333D] bg-[#0B0D10] px-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[#C9CED6] hover:border-[#F4D44D] hover:text-[#F4D44D] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D] disabled:opacity-40 disabled:hover:border-[#2C333D] disabled:hover:text-[#C9CED6]";
-const solid = "h-8 bg-[#F4D44D] px-3 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-[#090909] hover:bg-[#FFF4B5] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4D44D] disabled:opacity-40";
+const button = "h-8 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D] disabled:opacity-40 disabled:hover:border-[#262C35]";
+const solid = "h-8 rounded-md bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] hover:bg-[#FFF4B5] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F4D44D] disabled:opacity-40";
 const field = "border border-[#2C333D] bg-[#0B0D10] px-2.5 font-mono text-xs text-[#E6E9EE] placeholder:text-[#6B7380] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D]";
 const friendly = (reason: unknown, fallback: string) => ((reason instanceof Error ? reason.message : "").match(/Uncaught Error: ([^\n]+)/)?.[1] ?? fallback);
 
@@ -34,11 +34,6 @@ function Plan({ board, active }: { board: Board; active: boolean }) {
         : <span className="col-span-2 self-center text-center font-mono text-[9px] uppercase tracking-widest text-[#4A525E]">empty</span>}
     </span>
   );
-}
-
-/** Four small corner marks that frame a panel like a printed instrument plate. */
-function Marks() {
-  return <>{["-left-px -top-px border-l-2 border-t-2", "-right-px -top-px border-r-2 border-t-2", "-bottom-px -left-px border-b-2 border-l-2", "-bottom-px -right-px border-b-2 border-r-2"].map((place) => <span key={place} aria-hidden className={`pointer-events-none absolute size-2.5 border-[#F4D44D] ${place}`} />)}</>;
 }
 
 /** Dashboards: a control room. Boards on the left as floor plans, the open board on a dotted canvas with a readout strip and framed instrument panels. */
@@ -209,7 +204,6 @@ export function DashboardsBoard({ projectId, store, initialDashboard, demo = fal
                     const title = info?.title ?? "widget";
                     return (
                       <section aria-label={info?.title ?? widget.widgetType} className={`group relative flex min-w-0 flex-col border bg-[#0B0D10] ${rows ? "h-full" : ""} ${edit ? "border-dashed border-[#F4D44D]/60" : "border-[#1F242C]"}`}>
-                        <Marks />
                         <header className="flex items-center gap-3 border-b border-[#1F242C] px-4 py-2.5">
                           {rows ? <span className="tile-grip -ml-1.5 grid h-6 w-4 cursor-grab place-items-center text-[#4A525E] hover:text-[#F4D44D] active:cursor-grabbing" title="Drag to move" aria-hidden><svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor"><rect width="3" height="3" /><rect x="5" width="3" height="3" /><rect y="5.5" width="3" height="3" /><rect x="5" y="5.5" width="3" height="3" /><rect y="11" width="3" height="3" /><rect x="5" y="11" width="3" height="3" /></svg></span> : null}
                           <span className="font-mono text-[11px] text-[#F4D44D]">{String(index + 1).padStart(2, "0")}</span>

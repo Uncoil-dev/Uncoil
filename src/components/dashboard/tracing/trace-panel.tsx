@@ -17,7 +17,7 @@ import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
 import { spansUrl, takeSpans } from "./span-prefetch";
-import { buildFixPrompt, fixAgentLinks } from "@/lib/fix-prompt";
+import { buildFixPrompt, fixAgentLinks, fixPromptText } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { withAncestors } from "@/lib/trace-flow";
@@ -263,7 +263,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     })));
     if (!prompt || typeof window === "undefined") return { fixLinks: [], fixText: "" };
     const run = { runId, url: traceLinkUrl(window.location.href, runId, problemId) };
-    return { fixLinks: fixAgentLinks(prompt, run), fixText: `${prompt}\n\n## The run in Uncoil\n${run.url}\nRun id: ${run.runId}` };
+    return { fixLinks: fixAgentLinks(prompt, run), fixText: fixPromptText(prompt, run) };
   }, [spans, firstError, runId, problemId]);
   const [fixCopied, setFixCopied] = useState(false);
 

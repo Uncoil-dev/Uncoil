@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFixPrompt, fixAgentLinks, fixPromptForRun, FIX_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
+import { buildFixPrompt, fixAgentLinks, fixPromptText, fixPromptForRun, FIX_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
 
 const FAKE_KEY = ["sk", "live", "abcdef123456"].join("_");
 
@@ -87,5 +87,13 @@ describe("fixAgentLinks", () => {
     expect(decode(claude.href).endsWith("read every step.")).toBe(true);
     expect(cursor.href.length).toBeLessThanOrEqual(10_000);
     expect(decode(cursor.href)).toContain(target.url);
+  });
+});
+
+describe("fixPromptText", () => {
+  it("ends the pasted prompt with the run address and id", () => {
+    const text = fixPromptText("Fix the timeout.", { runId: "run_1", url: "https://example.test/run_1" });
+    expect(text.startsWith("Fix the timeout.")).toBe(true);
+    expect(text.endsWith("https://example.test/run_1\nRun id: run_1")).toBe(true);
   });
 });

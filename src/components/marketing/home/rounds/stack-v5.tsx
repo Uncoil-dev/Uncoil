@@ -11,6 +11,7 @@ import { primary } from "../ui";
 import { useCalm } from "../use-calm";
 import { Corners, EASE } from "./broke-simple";
 import { Sprite, type ArtName } from "./stack-art";
+import { HoldRoom } from "../hold-room";
 
 // Take 5 · One run, read by where it came from. A big night panel holds the heading; the real step
 // tree of a run hangs out of its bottom edge on a yellow shadow. Callouts written onto the empty
@@ -247,7 +248,7 @@ export function StackV5() {
               </li>
             ))}
           </ul>
-          {!calm && <Tools c={active} className="mt-4 sm:hidden" />}
+          {!calm && <HoldRoom className="mt-4 sm:hidden" on={on} items={CALLOUTS.map((c) => <Tools key={c.title} c={c} />)} />}
         </div>
 
         <motion.figure

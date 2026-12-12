@@ -7,6 +7,7 @@ import { ArrowRight, ArrowUp, Check } from "lucide-react";
 import { useCase } from "../case-state";
 import { useCalm } from "../use-calm";
 import { Corners, DASHES } from "./broke-simple";
+import { HoldRoom } from "../hold-room";
 
 // "Where it broke" as a grid of cards on the dark panel, each with a small live piece of the
 // product for the example run: the marked failure, Ask AI, the run in numbers, what comes back,
@@ -96,9 +97,22 @@ function Ask({ play, calm }: { play: boolean; calm: boolean }) {
   return (
     <div className="w-full space-y-3 font-mono text-[11px] leading-5">
       <div className="min-h-[64px] border border-[#eceae3]/15 bg-[#eceae3]/[0.03] p-3 text-[#eceae3]/80">
-        <span className="mr-2 bg-[#f4d44d] px-1 text-[#090909]">Ask AI</span>
-        {typedA}
-        {typedA && typedA !== a && <span className="ml-0.5 inline-block h-3 w-1.5 translate-y-0.5 bg-[#eceae3]/70" />}
+        {/* The full answer holds its room while it types, so the card never grows. */}
+        <HoldRoom
+          as="span"
+          on={1}
+          items={[
+            <>
+              <span className="mr-2 px-1">Ask AI</span>
+              {a}
+            </>,
+            <>
+              <span className="mr-2 bg-[#f4d44d] px-1 text-[#090909]">Ask AI</span>
+              {typedA}
+              {typedA && typedA !== a && <span className="ml-0.5 inline-block h-3 w-1.5 translate-y-0.5 bg-[#eceae3]/70" />}
+            </>,
+          ]}
+        />
       </div>
       <div className="flex items-center gap-3 border border-[#eceae3]/20 bg-[#090909] py-2 pl-3 pr-2">
         <span className="flex-1 truncate text-[#eceae3]/85">

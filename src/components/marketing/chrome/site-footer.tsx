@@ -50,7 +50,7 @@ export function SiteFooter() {
               <ul className="mt-4">
                 {links.map(([label, href]) => (
                   <li key={href}>
-                    <Link href={href} className="text-[15px] leading-8 text-[#eceae3]/75 underline-offset-4 hover:text-[#f4d44d] hover:underline">{label}</Link>
+                    <Link href={href} className="inline-block text-[15px] leading-8 text-[#eceae3]/75 underline-offset-4 hover:text-[#f4d44d] hover:underline">{label}</Link>
                   </li>
                 ))}
               </ul>
@@ -70,13 +70,13 @@ export function SiteFooter() {
               formerly Tracify – not affiliated with Tracify GmbH (
               <a href="https://tracify.ai/" target="_blank" rel="noopener noreferrer" className="underline decoration-[#f4d44d]/60 underline-offset-2 hover:text-[#eceae3]">tracify.ai</a>)
             </span>
-            <a href={GOOGLE_FAVORITES_URL} target="_blank" rel="noopener noreferrer" className="inline-flex w-fit items-center gap-1.5 normal-case tracking-normal underline decoration-[#f4d44d]/60 underline-offset-2 hover:text-[#f4d44d]">
+            <a href={GOOGLE_FAVORITES_URL} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 w-fit items-center gap-1.5 normal-case tracking-normal underline decoration-[#f4d44d]/60 underline-offset-2 hover:text-[#f4d44d]">
               Add Uncoil to your Google favorites <ArrowUpRight className="size-3.5" aria-hidden="true" />
             </a>
           </div>
-          <div className="flex flex-wrap gap-5">
+          <div className="flex flex-wrap gap-x-5 gap-y-0">
             {FINE_PRINT.map(([label, href]) => (
-              <Link key={href} href={href} className="hover:text-[#eceae3]">{label}</Link>
+              <Link key={href} href={href} className="inline-flex min-h-8 items-center hover:text-[#eceae3]">{label}</Link>
             ))}
           </div>
           <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })} className="inline-flex w-fit items-center gap-2 border border-[#eceae3]/25 px-3 py-2 uppercase hover:bg-[#f4d44d] hover:text-[#090909]">

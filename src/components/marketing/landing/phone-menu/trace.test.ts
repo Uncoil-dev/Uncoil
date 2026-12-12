@@ -18,6 +18,7 @@ describe("phone menu: the site as a trace", () => {
   it("sends the Developers quickstart card to a docs page marked as a quickstart", () => {
     const dir = new URL("../../../../../content/docs/", import.meta.url);
     const quickstarts = readdirSync(dir)
+      .filter((f) => f.endsWith(".mdoc"))
       .map((f) => readFileSync(new URL(f, dir), "utf8"))
       .filter((doc) => /^contentType: quickstart$/m.test(doc))
       .map((doc) => `/docs/${doc.match(/^slug: (.+)$/m)?.[1]}`);

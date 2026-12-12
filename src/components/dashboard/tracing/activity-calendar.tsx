@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { compactNumber, formatCost } from "./format";
-import { pollWhileVisible } from "@/lib/poll-while-visible";
+import { useLiveRefresh } from "@/hooks/use-live-refresh";
 
 type Day = { day: string; traces: number; errors: number; costUsd: number };
 type Metric = "traces" | "errors" | "cost";
@@ -43,6 +43,8 @@ export function ActivityCalendar({ projectId, params, onZoom }: { projectId: str
   const [metric, setMetric] = useState<Metric>("traces");
   const [hover, setHover] = useState<{ date: Date; x: number; y: number } | null>(null);
   const [table, setTable] = useState(false);
+  const [liveTick, setLiveTick] = useState(0);
+  useLiveRefresh(projectId, () => setLiveTick((n) => n + 1));
   const scroller = useRef<HTMLDivElement>(null);
   const filterKey = params.toString();
 
@@ -65,9 +67,8 @@ export function ActivityCalendar({ projectId, params, onZoom }: { projectId: str
       }
     };
     void load();
-    const stop = pollWhileVisible(() => void load());
-    return () => { active = false; stop(); controller?.abort(); };
-  }, [projectId, filterKey]);
+    return () => { active = false; controller?.abort(); };
+  }, [projectId, filterKey, liveTick]);
 
   const byDay = useMemo(() => new Map((days ?? []).map((day) => [day.day, day])), [days]);
   const grid = useMemo(() => {

@@ -407,3 +407,36 @@ test("annotators and viewers cannot cancel a run; developers can", async () => {
   await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.agentRuns.cancelRun, { projectId, runId: "r1" });
   expect(await status()).not.toBe("running");
 });
+
+test("new spans move the project's activity mark at most once a minute, and only members can read it", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(Date.parse("2026-12-12T12:00:00.000Z"));
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+    const owner = t.withIdentity({ subject: "owner" });
+    const span = (runId: string) => ({ serverSecret, runId, projectId, costUsd: 0, spanType: "llm", createdAt: new Date().toISOString() });
+
+    expect(await owner.query(api.projectActivity.lastActivity, { projectId })).toBeNull();
+    await t.mutation(api.agentRuns.upsertRunFromSpan, span("r1"));
+    const first = await owner.query(api.projectActivity.lastActivity, { projectId });
+    expect(first).toBe(Date.parse("2026-12-12T12:00:00.000Z"));
+
+    vi.setSystemTime(Date.parse("2026-12-12T12:00:30.000Z"));
+    await t.mutation(api.agentRuns.upsertRunFromSpan, span("r2"));
+    expect(await owner.query(api.projectActivity.lastActivity, { projectId })).toBe(first);
+
+    vi.setSystemTime(Date.parse("2026-12-12T12:01:05.000Z"));
+    await t.mutation(api.agentRuns.upsertRunFromSpan, span("r3"));
+    expect(await owner.query(api.projectActivity.lastActivity, { projectId })).toBe(Date.parse("2026-12-12T12:01:05.000Z"));
+
+    expect(await t.withIdentity({ subject: "stranger" }).query(api.projectActivity.lastActivity, { projectId })).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the activity mark is null for an id that is not a project, such as the public demo", async () => {
+  const t = convexTest(schema, modules);
+  expect(await t.withIdentity({ subject: "owner" }).query(api.projectActivity.lastActivity, { projectId: "demo" })).toBeNull();
+});

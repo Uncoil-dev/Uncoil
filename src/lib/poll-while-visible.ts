@@ -24,3 +24,22 @@ export function pollWhileVisible(load: () => void, intervalMs: number = DASHBOAR
     doc.removeEventListener("visibilitychange", onVisibility);
   };
 }
+
+/** How often a panel that follows live activity still refreshes on its own, for time windows that roll over. */
+export const LIVE_FALLBACK_MS = 10 * 60_000;
+
+export type LiveRefreshState = { seen: number | null | undefined; pending: boolean };
+
+/**
+ * Decides whether a panel should reload after the project's activity mark (or the page's visibility)
+ * changed. The first mark only records where the panel started, since the panel loads on mount anyway.
+ * A change seen while the page is hidden waits until the page is shown.
+ */
+export function nextLiveRefresh(state: LiveRefreshState, mark: number | null | undefined, hidden: boolean): { state: LiveRefreshState; refresh: boolean } {
+  if (mark === undefined) return { state, refresh: false };
+  if (state.seen === undefined) return { state: { seen: mark, pending: false }, refresh: false };
+  const pending = state.pending || mark !== state.seen;
+  if (!pending) return { state, refresh: false };
+  if (hidden) return { state: { seen: mark, pending: true }, refresh: false };
+  return { state: { seen: mark, pending: false }, refresh: true };
+}

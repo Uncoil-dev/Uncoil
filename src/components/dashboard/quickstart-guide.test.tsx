@@ -24,6 +24,13 @@ describe("quickstart key step", () => {
     expect(quickstartSteps("manual")).toContain("key");
   });
 
+  it("leads with the one-line gateway setup, which needs no install and no key step", () => {
+    expect(quickstartSteps("gateway")).toEqual(["method", "gateway", "verify"]);
+    runIds.current = [];
+    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
+    expect(html.indexOf("Change one line")).toBeLessThan(html.indexOf("Use my coding agent"));
+  });
+
   it("offers to copy the key while the one-time key is still available", () => {
     const html = renderToStaticMarkup(createElement(KeyStep, { projectId: "p1", shown: env, copyEnv: env, hasKey: true, done: null, onCopy: () => {} }));
     expect(html).toContain("Copy");

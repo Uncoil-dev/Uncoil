@@ -5,6 +5,7 @@ import { Check, Copy } from "lucide-react";
 import { ManualCopy, useCopy } from "./copy-prompt";
 import { Eyebrow } from "./eyebrow";
 import { SECTION_LINKS } from "./links";
+import { GatewayTab } from "./gateway-tab";
 import { MoreLinks } from "./more-links";
 import { promptLines } from "./story";
 import { AGENTS, BY_HAND, promptFor, type Agent } from "./prompt";
@@ -79,13 +80,15 @@ function CopyBar() {
   );
 }
 
-const TABS = [...AGENTS, "By hand"] as const;
-type Tab = (typeof TABS)[number];
+const ALL_TABS = ["One line", ...AGENTS, "By hand"] as const;
+type Tab = (typeof ALL_TABS)[number];
 
 /** The homepage's setup section unless told otherwise: `n` is the eyebrow number, `title` and `lede` its words, `code` what By hand shows. */
-export function Setup({ n = "06", title = "One prompt sets it up.", lede = "Paste it into your coding agent. It installs Uncoil, signs you in in the browser and sends a first trace. About five minutes, start to finish.", code }: { n?: string; title?: string; lede?: string; code?: SetupCode } = {}) {
-  const [tab, setTab] = useState<Tab>("Claude Code");
-  const agent: Agent = tab === "By hand" ? "Claude Code" : tab;
+export function Setup({ n = "06", title = "One prompt sets it up.", lede = "Paste it into your coding agent. It installs Uncoil, signs you in in the browser and sends a first trace. About five minutes, start to finish.", code, gateway = false }: { n?: string; title?: string; lede?: string; code?: SetupCode; gateway?: boolean } = {}) {
+  // The one-line gateway tab leads wherever it is offered; pages without it keep the prompt first.
+  const TABS: readonly Tab[] = gateway ? ALL_TABS : ALL_TABS.filter((t) => t !== "One line");
+  const [tab, setTab] = useState<Tab>(TABS[0]);
+  const agent: Agent = tab === "By hand" || tab === "One line" ? "Claude Code" : tab;
   const { done, manual, copy, closeManual } = useCopy();
   const prompt = promptFor(agent);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -112,7 +115,7 @@ export function Setup({ n = "06", title = "One prompt sets it up.", lede = "Past
 
         <div className="min-w-0">
           <div className="border-2 border-black bg-[#090909] text-[#eceae3]">
-            <div role="tablist" aria-label="How to set it up" className="grid grid-cols-2 border-b-2 border-black font-mono text-[10px] uppercase tracking-[0.12em] sm:grid-cols-4 sm:text-[11px]">
+            <div role="tablist" aria-label="How to set it up" className={`grid border-b-2 border-black font-mono text-[10px] uppercase tracking-[0.12em] sm:text-[11px] ${gateway ? "grid-cols-3 sm:grid-cols-5" : "grid-cols-2 sm:grid-cols-4"}`}>
               {TABS.map((a, i) => (
                 <button
                   key={a}
@@ -138,7 +141,11 @@ export function Setup({ n = "06", title = "One prompt sets it up.", lede = "Past
               {/* Every other tab is laid out unseen in the same cell, so the panel always has the
                   height of the tallest tab and the page never jumps when you switch. */}
               {TABS.filter((t) => t !== tab || t === "By hand").map((t) =>
-                t === "By hand" ? (
+                t === "One line" ? (
+                  <div key={t} aria-hidden="true" inert className="invisible min-w-0">
+                    <GatewayTab hidden />
+                  </div>
+                ) : t === "By hand" ? (
                   BY_HAND.map((b) => (
                     <div key={`${t}-${b.id}`} aria-hidden="true" inert className="invisible min-w-0">
                       <ByHand start={b.id} code={code} />
@@ -151,7 +158,9 @@ export function Setup({ n = "06", title = "One prompt sets it up.", lede = "Past
                   </div>
                 ),
               )}
-              {tab === "By hand" ? (
+              {tab === "One line" ? (
+                <GatewayTab />
+              ) : tab === "By hand" ? (
                 <ByHand code={code} />
               ) : (
                 <>

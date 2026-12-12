@@ -79,7 +79,7 @@ export function HomePage() {
           <StackV5 />
         </PaperGround>
         <PaperGround marks="setup">
-          <Setup />
+          <Setup gateway title="Change one line. See every AI call." lede="Point your OpenAI or Anthropic client at Uncoil and each call shows up as a trace with its cost. Or paste one prompt into your coding agent and it sets everything up." />
         </PaperGround>
         <PaperGround marks="secure">
           <Security />

@@ -11,6 +11,7 @@ import { CheckoutShell, ReceiptScene, TrustRow } from "@/components/checkout/che
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { projectCreateError } from "@/lib/project-errors";
 import { formatPrice, monthlyPrice, planById, projectsLabel } from "@/lib/pricing-plans";
+import { checkoutButtonLabel, trialDaysFor } from "@/lib/checkout-trial";
 
 function isPaidPlan(value: string | null): value is PaidPlan {
   return value === "pro" || value === "team";
@@ -92,6 +93,8 @@ function PricingCheckout() {
 
   const planInfo = planById(plan);
   const price = monthlyPrice(planInfo, interval);
+  // Guests and projects that never subscribed get the trial (same rule as the checkout route).
+  const trialDays = trialDaysFor(projects?.find((project) => project._id === selectedProjectId) ?? null);
   const intervalHref = (next: BillingInterval) => checkoutPageHref(plan, next, searchParams.get("project"));
   const steps = isAuthenticated ? (["Plan", "Pay", "Send a trace"] as const) : (["Pay", "Create login", "Send a trace"] as const);
   // If sign-in cannot be checked (status "error"), treat them as a new customer so paying is never blocked.
@@ -149,7 +152,7 @@ function PricingCheckout() {
           ) : null}
           {error ? <p role="alert" className="mt-4 border-2 border-black bg-[#fff4b5] p-3 text-sm">{error}</p> : null}
           <button type="button" onClick={() => void pay()} disabled={pending || waiting} className={buttonClass}>
-            <span>{pending ? "Opening Stripe…" : waiting ? "One moment…" : `Pay ${formatPrice(interval === "annual" ? price * 12 : price)} ${interval === "annual" ? "a year" : "a month"}`}</span>
+            <span>{pending ? "Opening Stripe…" : waiting ? "One moment…" : checkoutButtonLabel(formatPrice(interval === "annual" ? price * 12 : price), interval === "annual" ? "a year" : "a month", trialDays)}</span>
             <ArrowRight className="size-5 transition-transform group-hover:translate-x-1" aria-hidden="true" />
           </button>
           <TrustRow />

@@ -29,7 +29,10 @@ ARG NEXT_PUBLIC_SITE_URL
 ARG NEXT_PUBLIC_UNCOIL_DASHBOARD_V
 ARG NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND
 ARG NEXT_PUBLIC_UNCOIL_REGION
+ARG SOURCE_COMMIT
 ENV NEXT_OUTPUT=standalone NEXT_TELEMETRY_DISABLED=1 NODE_ENV=production
+# Shows the deployed GitHub release (e.g. v0.21.0) in the sidebar; blank if GitHub is unreachable.
+RUN node scripts/ci/resolve-app-version.mjs >> .env.production.local
 RUN npm run build
 
 FROM node:22-alpine AS run

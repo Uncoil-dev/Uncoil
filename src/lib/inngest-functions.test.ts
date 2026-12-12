@@ -165,3 +165,8 @@ test("the online evaluation call goes to the Convex HTTP actions host, not the c
   }
   assert.deepEqual(urls, ["https://example-123.eu-west-1.convex.site/evaluation/online"]);
 });
+
+test("an explicit site URL wins over the client URL, without its trailing slash", async () => {
+  const { convexSiteUrl } = await import("./convex-site-url.ts");
+  assert.equal(convexSiteUrl({ NEXT_PUBLIC_CONVEX_URL: "http://127.0.0.1:3210", NEXT_PUBLIC_CONVEX_SITE_URL: "http://127.0.0.1:3211/" }), "http://127.0.0.1:3211");
+});

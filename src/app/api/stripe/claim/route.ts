@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { getStripe, planForPrice } from "@/lib/stripe";
+import { getStripe, isCancelling, planForPrice } from "@/lib/stripe";
 import { getDeploymentRegion } from "@/lib/regions";
 
 /** Pay-first checkout: link a paid, unclaimed Stripe session to the account of the person who just signed in. */
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
       stripePriceId: item?.price.id,
       planTier: planForPrice(item?.price.id),
       currentPeriodEnd: item?.current_period_end ? item.current_period_end * 1000 : undefined,
-      cancelAtPeriodEnd: subscription.cancel_at_period_end,
+      cancelAtPeriodEnd: isCancelling(subscription),
     });
     return NextResponse.json({ ok: true });
   } catch (error) {

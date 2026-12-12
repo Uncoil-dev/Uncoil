@@ -1,2 +1,14 @@
 /** Kept in its own file so Convex can import it without pulling in the pricing page modules. */
 export const FREE_MAX_PROJECTS = 2;
+
+/** Projects one account may own on each plan. The plan's spans are shared by all of them. */
+export const MAX_PROJECTS: Record<string, number | null> = { free: FREE_MAX_PROJECTS, pro: 3, team: 10, enterprise: null };
+
+export function maxProjects(tier: string | undefined): number | null {
+  return MAX_PROJECTS[tier ?? "free"] ?? FREE_MAX_PROJECTS;
+}
+
+export function projectLimitMessage(tier: string | undefined, limit: number): string {
+  const plan = (tier ?? "free") === "free" ? "The Free plan" : `Your ${tier![0].toUpperCase()}${tier!.slice(1)} plan`;
+  return `${plan} includes up to ${limit} projects. Upgrade your plan or delete a project you no longer use.`;
+}

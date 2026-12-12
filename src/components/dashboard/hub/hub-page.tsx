@@ -8,6 +8,7 @@ import { api } from "convex/_generated/api";
 import { formatCost } from "@/components/dashboard/tracing/format";
 import { HUB_SORTS, sortHubProjects, type HubProjectSummary, type HubSort } from "@/lib/hub-summary";
 import { YourProjects } from "./your-projects";
+import { AccountPlanBar } from "./account-plan-bar";
 
 type HubProject = { _id: string; name: string };
 
@@ -68,6 +69,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
       </header>
 
       <div className="grid gap-3 p-4">
+        <AccountPlanBar />
         <dl className="grid grid-cols-2 border border-[#1F242C] bg-[#0E1115] sm:grid-cols-3 lg:grid-cols-5 [&>div]:border-[#1F242C] [&>div]:px-3 [&>div]:py-2.5 lg:[&>div:not(:last-child)]:border-r" aria-label="Workspace totals">
           <Cell label="Projects" value={String(projects.length)} sub={sending === undefined ? " " : `${sending} active in 24h`} />
           <Cell label="Runs, last 24h" value={fmt(total("runs24h"), String)} />

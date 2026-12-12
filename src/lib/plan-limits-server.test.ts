@@ -44,7 +44,7 @@ const g = globalThis as unknown as {
   __mutations: unknown[][];
   __emails: { subject: string; to: string }[];
 };
-const { planLimitResponse, recordRateLimitStrike } = await import("./plan-limits-server.ts");
+const { planLimitResponse, recordRateLimitStrike, usageCounterKey } = await import("./plan-limits-server.ts");
 const { FREE_DAILY_SPAN_LIMIT, ABUSE_STRIKE_LIMIT } = await import("./plan-limits.ts");
 
 const free = { _id: "p1", planTier: "free", name: "Demo" };
@@ -132,4 +132,10 @@ test("recordRateLimitStrike swallows counter failures", async () => {
     console.warn = warn;
   }
   assert.equal(g.__mutations.length, 0);
+});
+
+test("usageCounterKey shares one counter per account and falls back to the project", () => {
+  assert.equal(usageCounterKey({ _id: "p1", ownerId: "user_1" }), "acct:user_1");
+  assert.equal(usageCounterKey({ _id: "p2", ownerId: "user_1" }), "acct:user_1");
+  assert.equal(usageCounterKey({ _id: "p1" }), "p1");
 });

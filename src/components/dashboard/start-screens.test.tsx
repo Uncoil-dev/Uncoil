@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("convex/react", () => ({ useMutation: () => vi.fn(), useQuery: () => undefined }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 
 import { DashboardStartState } from "./dashboard-start-state";
 import { NoProjectStart } from "./no-project-start";

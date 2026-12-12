@@ -78,13 +78,13 @@ test("limit messages and responses point to the pricing page", () => {
 });
 
 test("the plans-and-limits docs table quotes the numbers the code enforces", () => {
-  const [free, pro, team] = plans;
+  const [free] = plans;
   const fmt = (n: number) => n.toLocaleString("en-US");
   const doc = readFileSync(new URL("../../content/docs/plans-and-limits.mdoc", import.meta.url), "utf8");
   const row = (label: string) => doc.split("\n").find((line) => line.startsWith(`| ${label} |`))?.split("|").slice(2, 5).map((cell) => cell.trim());
   assert.deepEqual(row("Spans per month"), plans.map((plan) => fmt(plan.spanLimit)));
   assert.deepEqual(row("Spans per day"), [fmt(FREE_DAILY_SPAN_LIMIT), "No daily cap", "No daily cap"]);
-  assert.deepEqual(row("Projects"), [`${FREE_MAX_PROJECTS} per account`, pro.projects, team.projects]);
+  assert.deepEqual(row("Projects"), plans.map((plan) => plan.projects));
   assert.deepEqual(row("Members"), plans.map((plan) => plan.members));
   assert.deepEqual(row("History"), plans.map((plan) => plan.retention));
 

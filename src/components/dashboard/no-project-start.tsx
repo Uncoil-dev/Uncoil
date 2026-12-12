@@ -8,6 +8,7 @@ import { api } from "convex/_generated/api";
 import { Button, card, eyebrow } from "@/components/dashboard/settings-kit";
 import { PageScene } from "@/components/dashboard/page-scenes";
 import { SampleProjectCard } from "@/components/dashboard/sample-project-card";
+import { AccountPlanBar } from "@/components/dashboard/hub/account-plan-bar";
 import { setOneTimeApiKey } from "@/lib/onboarding-client-state";
 
 const API_KEY_COPIED_STORAGE_KEY = "uncoil.onboarding.apiKeyCopied";
@@ -48,6 +49,7 @@ export function NoProjectStart() {
 
   return (
     <main className="mx-auto flex min-h-[70svh] w-full max-w-3xl flex-col justify-center px-4 py-10" data-testid="no-project-start">
+      <div className="mb-4"><AccountPlanBar /></div>
       <div className={`${card} relative p-6 md:p-10`}>
         <PageScene kind="start" className="absolute bottom-6 right-10 hidden xl:block" />
         <p className={`${eyebrow} !text-[#F4D44D]`}>Welcome to Uncoil</p>

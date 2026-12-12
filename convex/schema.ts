@@ -96,6 +96,25 @@ export default defineSchema({
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"])
     .index("by_apiKeyHash", ["apiKeyHash"]),
 
+  // One plan per person: the paid plan and its Stripe subscription belong to the account, and every project the person owns uses it.
+  billingAccounts: defineTable({
+    ownerId: v.string(),
+    planTier: v.optional(v.union(v.literal("free"), v.literal("pro"), v.literal("team"), v.literal("enterprise"))),
+    stripeCustomerId: v.optional(v.string()),
+    stripeSubscriptionId: v.optional(v.string()),
+    stripeSubscriptionStatus: v.optional(v.string()),
+    pastDueSince: v.optional(v.number()),
+    stripePriceId: v.optional(v.string()),
+    subscriptionCurrentPeriodEnd: v.optional(v.number()),
+    cancelAtPeriodEnd: v.optional(v.boolean()),
+    lastStripeEventAt: v.optional(v.number()),
+    lastStripeEventBySubscription: v.optional(v.record(v.string(), v.number())),
+    updatedAt: v.number(),
+  })
+    .index("by_ownerId", ["ownerId"])
+    .index("by_stripeCustomerId", ["stripeCustomerId"])
+    .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
+
   // Terminal sign-in (`npx @uncoil.dev/sdk login`). The key is encrypted to the CLI's own public key, so the server never keeps a usable key.
   deviceLogins: defineTable({
     deviceCodeHash: v.string(),

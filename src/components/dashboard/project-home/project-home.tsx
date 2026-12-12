@@ -120,7 +120,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
 
 function Feed({ items, failed, retry, now, day, tracing }: { items: FeedItem[] | null; failed: boolean; retry: () => void; now: number; day?: Day; tracing: string }) {
   if (failed) {
-    return <p className="px-4 py-8 text-[13px] text-[#8B93A1]">Couldn&apos;t load what changed. <button type="button" onClick={retry} className="text-[#8AB4FF] hover:underline">Try again</button></p>;
+    return <p className="px-4 py-8 text-[13px] text-[#8B93A1]">Could not load what changed. <button type="button" onClick={retry} className="text-[#8AB4FF] hover:underline">Try again</button></p>;
   }
   if (!items) return <div className="grid gap-2 p-4" aria-busy>{[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse bg-[#111418]" />)}</div>;
   if (!items.length) {

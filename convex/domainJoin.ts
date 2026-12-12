@@ -9,7 +9,7 @@ type Invitation = { _id: string; email: string; status: string; expiresAt?: numb
 type Member = { role?: string };
 
 /** The signed-in user, with the company domain of their email when it is confirmed and not a free mail provider. */
-async function currentUser(ctx: QueryCtx) {
+export async function currentUser(ctx: QueryCtx) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) return null;
   // Read the caller's own account row, so the email and its confirmation come from the account, never from token claims.
@@ -23,14 +23,14 @@ async function currentUser(ctx: QueryCtx) {
   return { userId: identity.subject, email: account.email.toLowerCase(), domain, companyDomain };
 }
 
-async function membership(ctx: QueryCtx, organizationId: string, userId: string) {
+export async function membership(ctx: QueryCtx, organizationId: string, userId: string) {
   return (await ctx.runQuery(components.betterAuth.adapter.findOne, {
     model: "member",
     where: [{ field: "userId", value: userId }, { field: "organizationId", value: organizationId }],
   })) as Member | null;
 }
 
-const isOrgAdmin = (member: Member | null) =>
+export const isOrgAdmin = (member: Member | null) =>
   (member?.role ?? "").split(",").some((role) => ["owner", "admin"].includes(role.trim()));
 
 async function setting(ctx: QueryCtx, organizationId: string) {
@@ -43,7 +43,7 @@ async function stillOpen(ctx: QueryCtx, row: { organizationId: string; enabledBy
 }
 
 /** The caller's own open invitations to a workspace. A domain join uses up their seat, so they are accepted along with it. */
-async function ownInvitations(ctx: QueryCtx, organizationId: string, email: string) {
+export async function ownInvitations(ctx: QueryCtx, organizationId: string, email: string) {
   const page = ((await ctx.runQuery(components.betterAuth.adapter.findMany, {
     model: "invitation",
     where: [{ field: "organizationId", value: organizationId }, { field: "email", value: email }],

@@ -157,7 +157,7 @@ export const en: Copy = {
       ["Can I change or cancel later?", "Yes. Open Billing in your dashboard to switch plan, update your card or cancel. It opens the Stripe portal, so you do not need to email us."],
       ["What can I send traces from?", "The TypeScript and Python SDKs, OpenTelemetry, or plain HTTP. All plans get all of them."],
       ["How many spans will I use?", "Use the price calculator above. Slide your runs per month and steps per run, and it shows the plan that fits."],
-      ["Do you offer anything bigger than Team?", "Enterprise adds custom spans and retention, rollout support, and hands-on help running Uncoil on your own servers. Single sign-on is not built yet. Talk to us and we will size it."],
+      ["Do you offer anything bigger than Team?", "Enterprise adds custom spans and retention, rollout support, and hands-on help running Uncoil on your own servers. SAML single sign-on comes with Team and Enterprise. Talk to us and we will size it."],
     ],
     closeTitle: "Start free. Upgrade when it hurts.",
     closeCta: "Start tracing free",

@@ -3,9 +3,19 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
-import { ArrowRight, Eye, EyeOff } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-react";
 import { authClient, preloadBotCheck } from "@/lib/auth-client";
 import { parseEntryIntent, safeRelativePath } from "@/lib/navigation-context";
+
+/** What went wrong on the way back from a company sign-in (SAML), by the reason the server sends. */
+const SSO_PROBLEMS: Record<string, string> = {
+  not_set_up: "Company sign-in is not set up for that email domain. Sign in another way, or ask your workspace admin.",
+  link_needed: "You already have an Uncoil account with this email. Sign in the usual way, open Organization settings and press Link company sign-in.",
+  workspace_full: "Your company's workspace has no free seats. Ask one of its admins to make room.",
+  no_email: "Your identity provider did not send an email address. Ask your admin to add an email attribute.",
+  expired: "That sign-in link expired. Try company sign-in again.",
+  failed: "Company sign-in failed. Try again, or ask your admin to check the setup.",
+};
 
 /** `titled={false}` leaves the heading to the page around the form. */
 export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sign-up"; titled?: boolean }) {
@@ -14,8 +24,9 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() => SSO_PROBLEMS[searchParams.get("sso") ?? ""] ?? "");
   const [pending, setPending] = useState(false);
+  const [ssoOpen, setSsoOpen] = useState(false);
   const requestedPath = searchParams.get("redirect") || searchParams.get("redirect_url");
   const callbackPath = safeRelativePath(requestedPath, mode === "sign-up" ? "/onboarding" : "/dashboard");
   const intent = parseEntryIntent(searchParams.get("intent"));
@@ -57,6 +68,14 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
     }
   }
 
+  /** Company sign-in: the work email's domain picks the workspace's identity provider. */
+  function startSso() {
+    if (!email.trim()) return;
+    const start = new URL("/api/sso/saml/start", window.location.origin);
+    start.searchParams.set("email", email.trim());
+    window.location.assign(start);
+  }
+
   async function continueWith(provider: "google" | "github") {
     setPending(true);
     setError("");
@@ -86,10 +105,15 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
         </>
       ) : null}
 
-      <div className={`${titled ? "mt-7" : ""} grid gap-2 sm:grid-cols-2`}>
+      <div className={`${titled ? "mt-7" : ""} grid gap-2 sm:grid-cols-3`}>
         <SocialButton label="GitHub" disabled={pending} onClick={() => void continueWith("github")} icon={<GitHubMark />} />
         <SocialButton label="Google" disabled={pending} onClick={() => void continueWith("google")} icon={<GoogleMark />} />
+        <SocialButton label="SSO / SAML" disabled={pending} onClick={() => email.trim() ? startSso() : setSsoOpen(true)} icon={<KeyRound className="size-4" />} />
       </div>
+      {ssoOpen ? <form onSubmit={(event) => { event.preventDefault(); startSso(); }} className="mt-3 flex gap-2" aria-label="Company sign-in">
+        <input autoFocus required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@yourcompany.com" aria-label="Work email" className="h-12 min-w-0 flex-1 border-2 border-[#090909] bg-white px-3 text-sm text-black outline-none" />
+        <button className="active-press h-12 shrink-0 border-2 border-[#090909] bg-[#090909] px-4 font-mono text-[10px] uppercase tracking-[0.12em] text-[#eceae3]">Continue</button>
+      </form> : null}
 
       <div className="my-6 flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.16em] text-black/60"><span className="h-0.5 flex-1 bg-[#090909]/20" />or with email<span className="h-0.5 flex-1 bg-[#090909]/20" /></div>
 

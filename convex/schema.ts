@@ -1157,4 +1157,50 @@ export default defineSchema({
   })
     .index("by_organizationId", ["organizationId"])
     .index("by_domain", ["domain"]),
+
+  // Company sign-in (SAML) for a workspace: the company's sign-in page and the certificate that signs its answers.
+  // One row per workspace; the domain is the confirmed company email domain of the admin who set it up.
+  samlConnections: defineTable({
+    organizationId: v.string(),
+    domain: v.string(),
+    entryPoint: v.string(),
+    idpIssuer: v.string(),
+    certificate: v.string(),
+    enabled: v.boolean(),
+    // Set once the domain's DNS holds our verification record; company sign-in cannot be turned on before that.
+    domainVerified: v.optional(v.boolean()),
+    updatedBy: v.string(),
+    updatedAt: v.number(),
+  })
+    .index("by_organizationId", ["organizationId"])
+    .index("by_domain", ["domain"]),
+
+  // One-time codes that hand a checked SAML sign-in from the web server to the sign-in service. Stored hashed, used once, live 2 minutes.
+  samlLoginCodes: defineTable({
+    codeHash: v.string(),
+    connectionId: v.id("samlConnections"),
+    nameId: v.string(),
+    email: v.string(),
+    name: v.string(),
+    // Hash of a random value the web server also left in this browser's cookie, so the code only works in the browser that signed in.
+    browserHash: v.optional(v.string()),
+    expiresAt: v.number(),
+  }).index("by_codeHash", ["codeHash"]),
+
+  // A signed-in person asking to link their existing account to company sign-in. The token is in an httpOnly cookie
+  // in their browser; only its hash is here. Used once, lives 10 minutes.
+  samlLinkIntents: defineTable({
+    tokenHash: v.string(),
+    userId: v.string(),
+    organizationId: v.string(),
+    expiresAt: v.number(),
+  }).index("by_tokenHash", ["tokenHash"]),
+
+  // Shared memory for the SAML library across web servers: request IDs it sent and assertion IDs it has seen.
+  samlCache: defineTable({
+    key: v.string(),
+    value: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  }).index("by_key", ["key"]),
 });

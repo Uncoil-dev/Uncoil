@@ -24,6 +24,11 @@ export function memberLimit(tiers: readonly (string | undefined)[]): number | nu
   return Number(planById(best).members);
 }
 
+/** Company sign-in (SAML) is a Team and Enterprise feature: true when any project of the workspace is on one of those. */
+export function allowsCompanySignIn(tiers: readonly (string | undefined)[]): boolean {
+  return tiers.includes("team") || tiers.includes("enterprise");
+}
+
 /** The refusal shown when an invitation would go past the plan's member limit, or null when there is room. */
 export function memberLimitMessage(limit: number | null, seatsUsed: number): string | null {
   if (limit === null || seatsUsed < limit) return null;

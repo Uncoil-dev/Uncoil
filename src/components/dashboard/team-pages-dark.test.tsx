@@ -25,6 +25,7 @@ vi.mock("@/lib/auth-client", () => ({
 vi.mock("convex/react", () => ({ useQuery: () => [{ _id: "p1", name: "Support agent", planTier: "free" }] }));
 // The join-by-domain cards have their own Convex queries; these tests cover the page shell.
 vi.mock("./domain-join", () => ({ DomainJoinSetting: () => null, DomainJoinOffer: () => null }));
+vi.mock("./saml-sso", () => ({ SamlSetting: () => null, SamlLink: () => null }));
 
 import { ProjectMembers, RoleStrip, TeamHeader, runTeamCall } from "./project-members";
 import { OrganizationSettings } from "./organization-settings";

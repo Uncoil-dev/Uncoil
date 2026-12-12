@@ -27,6 +27,12 @@ describe("ProjectStep", () => {
     expect(submit).not.toMatch(/\sdisabled(=|\s|>)/);
   });
 
+  it("keeps the optional goal question folded away and offers no name chips, so the page asks for one thing", () => {
+    const html = renderToStaticMarkup(createElement(ProjectStep));
+    expect(html).toMatch(/<details(?![^>]*\sopen)[^>]*>[\s\S]*id="project-goal"/);
+    expect(html).not.toContain("Name ideas");
+  });
+
   it("holds a submit made while the workspace loads and runs it once ready", () => {
     expect(queuedSubmitAction(false, "loading")).toBe("none");
     expect(queuedSubmitAction(true, "loading")).toBe("wait");

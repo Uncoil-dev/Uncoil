@@ -62,7 +62,7 @@ test("retrying a span after the Convex write failed does not store the ClickHous
 
 test("processSpan limits concurrent runs per project and keeps its id", () => {
   assert.equal(processSpan.config.id, "process-span");
-  assert.deepEqual(processSpan.config.concurrency, { limit: 10, key: "event.data.projectDocId" });
+  assert.deepEqual(processSpan.config.concurrency, { limit: 5, key: "event.data.projectDocId" });
 });
 
 test("a failed alert send is retried without calling the evaluation endpoint again", async () => {

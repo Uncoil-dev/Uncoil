@@ -24,8 +24,8 @@ export const processSpan = inngest.createFunction(
     id: "process-span",
     name: "Process ingested span",
     retries: 3,
-    // At most 10 spans per project run at once, so one noisy project cannot use up the shared run slots.
-    concurrency: { limit: 10, key: "event.data.projectDocId" },
+    // At most 5 spans per project run at once: one noisy project cannot use up the shared run slots, and 5 is the plan limit Inngest accepts when syncing.
+    concurrency: { limit: 5, key: "event.data.projectDocId" },
     triggers: [{ event: "uncoil/span.received" }],
   },
   async ({ event, step }) => {

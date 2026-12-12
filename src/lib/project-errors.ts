@@ -1,4 +1,5 @@
 import { ConvexError } from "convex/values";
+import { isRawServerMessage } from "./auth-errors.ts";
 
 export type ProjectCreateFailure = { code: string; message: string; hint?: { href: string; label: string } };
 
@@ -13,7 +14,8 @@ export function projectCreateError(err: unknown, fallback = "Project creation fa
     const result = { code, message: data.message ?? fallback };
     return code === "project_limit" ? { ...result, hint: PLANS_HINT } : result;
   }
-  return { code: "", message: err instanceof Error ? err.message : fallback };
+  const message = err instanceof Error ? err.message : "";
+  return { code: "", message: message && !isRawServerMessage(message) ? message : fallback };
 }
 
 /** Matches the limit the project settings enforce when renaming. */

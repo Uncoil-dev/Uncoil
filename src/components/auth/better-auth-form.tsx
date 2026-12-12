@@ -5,6 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-react";
 import { authClient, preloadBotCheck } from "@/lib/auth-client";
+import { friendlyAuthError } from "@/lib/auth-errors";
+import { CHECK_EMAIL_PATH } from "@/components/auth/confirm-email";
 import { parseEntryIntent, safeRelativePath } from "@/lib/navigation-context";
 
 /** What went wrong on the way back from a company sign-in (SAML), by the reason the server sends. */
@@ -50,19 +52,24 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
     event.preventDefault();
     setPending(true);
     setError("");
+    // The page the person asked for, reached through the sign-in handoff so the app starts with the new session.
+    const callback = new URL(callbackPath, window.location.origin);
+    if (intent) callback.searchParams.set("intent", intent);
+    const handoff = new URL("/auth/callback", window.location.origin);
+    handoff.searchParams.set("redirect_url", `${callback.pathname}${callback.search}${callback.hash}`);
     try {
-      const result = mode === "sign-up"
-        ? await authClient.signUp.email({ name: name.trim(), email: email.trim(), password, callbackURL: absolute(callbackPath) })
-        : await authClient.signIn.email({ email: email.trim(), password, callbackURL: absolute(callbackPath) });
-      if (result.error) return setError(result.error.message || "Authentication failed.");
-      const callback = new URL(callbackPath, window.location.origin);
-      if (intent) callback.searchParams.set("intent", intent);
-      // A full page load, so the app starts over with the new session cookie.
-      const handoff = new URL("/auth/callback", window.location.origin);
-      handoff.searchParams.set("redirect_url", `${callback.pathname}${callback.search}${callback.hash}`);
+      if (mode === "sign-up") {
+        // The link in the confirmation email goes through the same handoff.
+        const result = await authClient.signUp.email({ name: name.trim(), email: email.trim(), password, callbackURL: handoff.href });
+        if (result.error) return setError(friendlyAuthError(result.error));
+        if (!result.data?.user.emailVerified) return window.location.assign(new URL(CHECK_EMAIL_PATH, window.location.origin));
+      } else {
+        const result = await authClient.signIn.email({ email: email.trim(), password, callbackURL: absolute(callbackPath) });
+        if (result.error) return setError(friendlyAuthError(result.error));
+      }
       window.location.assign(handoff.href);
     } catch (submissionError) {
-      setError(submissionError instanceof Error ? submissionError.message : "Authentication failed.");
+      setError(friendlyAuthError(submissionError));
     } finally {
       setPending(false);
     }
@@ -90,7 +97,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
     });
     if (result.error) {
       setPending(false);
-      setError(result.error.message || `${provider === "github" ? "GitHub" : "Google"} sign-in failed.`);
+      setError(friendlyAuthError(result.error, `${provider === "github" ? "GitHub" : "Google"} sign-in failed. Try again.`));
     }
   }
 

@@ -59,7 +59,7 @@ export function RateLimitsHero() {
             src={USAGE}
             w={1840}
             h={598}
-            crop={{ x: 0, y: 30, w: 1000, h: 440 }}
+            crop={{ x: 0, y: 30, w: 1000, h: 260 }}
             alt="The usage meter on the billing page: 214,380 of 200,000 included spans on Pro."
           />
         </div>

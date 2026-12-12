@@ -46,3 +46,19 @@ test("footer links are big enough to tap on a phone", async ({ page }) => {
   );
   expect(small).toEqual([]);
 });
+
+// The dashboard's side menu is hidden on phones from the first paint, so the page never starts
+// pushed right by the menu's width and then slides over once scripts run.
+test("dashboard pages do not slide sideways while loading on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    (window as unknown as { shifts: number }).shifts = 0;
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries() as unknown as { value: number }[]) (window as unknown as { shifts: number }).shifts += e.value;
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+  await page.goto("/demo/project/costs");
+  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => (window as unknown as { shifts: number }).shifts)).toBeLessThan(0.1);
+});

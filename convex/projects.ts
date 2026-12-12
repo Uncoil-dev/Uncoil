@@ -8,7 +8,7 @@ import { action, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { projectPlanTier } from "../src/lib/past-due-grace";
-import { startOfUtcMonth, summarizeHubRuns } from "../src/lib/hub-summary";
+import { hubWindowStart, startOfUtcMonth, summarizeHubRuns } from "../src/lib/hub-summary";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
 
 type DeploymentRegion = "eu" | "us";
@@ -734,14 +734,23 @@ export const getHubSummaries = query({
       : await ctx.db.query("projects").withIndex("by_clerkUserId", (q) => q.eq("clerkUserId", identity.subject)).order("desc").take(50);
 
     const now = Date.now();
+    // From the start of the month or of the 24-hour strip, whichever is earlier (they differ on the 1st).
+    const windowStart = new Date(hubWindowStart(now)).toISOString();
     const monthStart = startOfUtcMonth(now);
+    const since = windowStart < monthStart ? windowStart : monthStart;
     return await Promise.all(projects.map(async (project) => {
       const runs = await ctx.db
         .query("agentRuns")
-        .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id).gte("createdAt", monthStart))
+        .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id).gte("createdAt", since))
         .order("desc")
         .take(500);
-      return { projectId: project._id, ...summarizeHubRuns(runs, now) };
+      // A quiet month still shows when the project last ran, so it is not mistaken for one that never did.
+      const latest = runs.length ? [] : await ctx.db
+        .query("agentRuns")
+        .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id))
+        .order("desc")
+        .take(1);
+      return { projectId: project._id, ...summarizeHubRuns([...runs, ...latest], now) };
     }));
   },
 });

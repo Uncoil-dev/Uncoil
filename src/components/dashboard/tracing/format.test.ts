@@ -10,6 +10,7 @@ import {
   errorRateHint,
   runRecovered,
   chatMessages,
+  startingQuery,
   unchangedPrefix,
   tokenSplit,
   runTokenSplit,
@@ -596,4 +597,10 @@ test("parseTypedRange reads a number and unit, caps at the maximum, and rejects 
   for (const bad of ["", "h", "0m", "1.5h", "-2h", "2 hours", "2y", "abc"]) {
     assert.equal(parseTypedRange(bad, 90 * day), null, bad);
   }
+});
+
+test("startingQuery uses the server filters after a link from another page and the address on a tracing page", () => {
+  const server = { release: "v1.14.0", status: "error" };
+  assert.deepEqual(startingQuery("/demo/project", {}, server), server);
+  assert.deepEqual(startingQuery("/demo/project/tracing", { range: "7d" }, server), { range: "7d" });
 });

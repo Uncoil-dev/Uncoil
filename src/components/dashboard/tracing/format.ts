@@ -635,3 +635,12 @@ export function parseTypedRange(input: string, maxMs: number): number | null {
   const ms = Number(match[1]) * TYPED_RANGE_UNITS[match[2]];
   return ms > 0 ? Math.min(ms, maxMs) : null;
 }
+
+/**
+ * Filters the tracing page starts with. After a client-side link from another page the browser address still
+ * shows that page while this page first renders, so the filters the server received are used; once the
+ * address is a tracing address it is authoritative.
+ */
+export function startingQuery(pathname: string, urlQuery: Record<string, string>, initialQuery: Record<string, string>) {
+  return /\/tracing(\/|$)/.test(pathname) ? urlQuery : initialQuery;
+}

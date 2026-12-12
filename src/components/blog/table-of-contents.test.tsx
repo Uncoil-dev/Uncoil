@@ -14,3 +14,13 @@ describe("TableOfContents", () => {
     expect(html).toMatch(/^<nav aria-label="On this page">/);
   });
 });
+
+describe("ReaderToc", () => {
+  it("marks the first part as the one being read before any scrolling", async () => {
+    const { ReaderToc } = await import("./reader-toc");
+    const html = renderToStaticMarkup(createElement(ReaderToc, { items: [{ id: "setup", title: "Setup" }, { id: "install", title: "Install" }] }));
+    expect(html).toMatch(/^<nav aria-label="On this page"/);
+    expect(html).toContain('href="#setup" aria-current="true"');
+    expect(html).not.toContain('href="#install" aria-current');
+  });
+});

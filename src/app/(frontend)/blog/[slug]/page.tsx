@@ -1,9 +1,9 @@
 import { BlogClose } from "@/components/blog/blog-close";
 import { ArticleTop } from "@/components/blog/article-top";
-import { GRID, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
+import { GRAIN, INK_GRID } from "@/components/marketing/home/paper";
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { LABEL } from "@/components/marketing/home/ui";
-import { LegalToc } from "@/components/reading/legal-toc";
+import { ReaderToc } from "@/components/blog/reader-toc";
 import { AuthorBio } from "@/components/blog/author-bio";
 import { MarkdocRichText } from "@/components/blog/markdoc-rich-text";
 import { BlogTableOfContents } from "@/components/blog/blog-table-of-contents";
@@ -169,39 +169,30 @@ export default async function BlogPostPage({
           alt={post.heroImage?.alt || post.title}
         />
 
-        <PaperGround marks="blogRead">
-
-        <div className={`${WRAP} blog-post__body grid gap-10 py-12 md:py-16 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-16 xl:grid-cols-[220px_minmax(0,820px)]`}>
-          <aside className="hidden lg:block">
-            <div className="sticky top-28">
-              {tocItems.length > 2 ? <LegalToc items={tocItems} /> : null}
-              <div className="mt-8 border-t-2 border-[#090909] pt-6">
+        <div className="blog-read relative isolate bg-[#eceae3]">
+          <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />
+          <div className={`${WRAP} blog-post__body grid gap-10 pb-16 pt-10 md:pb-24 md:pt-14 lg:grid-cols-[250px_minmax(0,700px)] lg:justify-center lg:gap-16`}>
+            <aside className="hidden lg:block">
+              {tocItems.length > 2 ? <div className="sticky top-24 max-h-[calc(100vh-8rem)] overflow-y-auto bg-[#090909] p-6"><ReaderToc items={tocItems} /></div> : null}
+            </aside>
+            <div className="min-w-0">
+              <div className="lg:hidden"><BlogTableOfContents headings={post.headings} /></div>
+              <MarkdocRichText content={post.content} />
+              {tags.length ? (
+                <ul className={`mt-14 flex flex-wrap gap-x-5 gap-y-2 border-t-2 border-[#090909] pt-6 text-[#090909]/60 ${LABEL}`} aria-label="Tags">
+                  {tags.map((tag) => (<li key={tag}>#{tag}</li>))}
+                </ul>
+              ) : null}
+              <div className="mt-10 flex flex-col gap-6">
+                <AuthorBio author={post.author} />
                 <ShareButtons title={post.title} />
               </div>
             </div>
-          </aside>
-          <div className="min-w-0">
-            <div className="lg:hidden"><BlogTableOfContents headings={post.headings} /></div>
-            <MarkdocRichText content={post.content} />
-
-            {tags.length ? (
-              <ul className={`mt-14 flex flex-wrap gap-x-5 gap-y-2 border-t-2 border-[#090909] pt-6 text-[#090909]/60 ${LABEL}`} aria-label="Tags">
-                {tags.map((tag) => (
-                  <li key={tag}>#{tag}</li>
-                ))}
-              </ul>
-            ) : null}
-
-            <div className="mt-10 flex flex-col gap-6">
-              <AuthorBio author={post.author} />
-              <div className="lg:hidden"><ShareButtons title={post.title} /></div>
-            </div>
           </div>
         </div>
-        </PaperGround>
       </article>
 
-      <SeamBand from={GRID} to={INK_GRID} kind="dissolve" seed={9} />
+      <SeamBand from={{ backgroundColor: "#eceae3" }} to={INK_GRID} kind="dissolve" seed={9} />
       <BlogClose
         heading={isMonitoringPost ? "Recommended posts" : "Read next"}
         label="Where to go next"

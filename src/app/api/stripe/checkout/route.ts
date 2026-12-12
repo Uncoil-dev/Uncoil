@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { api } from "convex/_generated/api";
-import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getStripe, stripePriceIds } from "@/lib/stripe";
 import { getDeploymentRegion } from "@/lib/regions";
@@ -14,27 +13,29 @@ export async function POST(request: Request) {
   const region = getDeploymentRegion();
   const body = await request.json() as { projectId?: string; plan?: "pro" | "team"; interval?: "monthly" | "annual" };
   if (!body.plan || !body.interval || !["pro", "team"].includes(body.plan) || !["monthly", "annual"].includes(body.interval)) return NextResponse.json({ error: "Invalid checkout request" }, { status: 400 });
-  // Pay-first: no project yet. The customer pays, then signs up and names the project on the welcome page.
-  const guest = !body.projectId;
-  const client = guest ? null : await getAuthedConvexClient();
-  const projectId = body.projectId as Id<"projects"> | undefined;
-  const project = client && projectId ? await client.query(api.projects.getProjectForAdmin, { projectId }) : null;
-  if (!guest && !project) return NextResponse.json({ error: "Project not found or admin access required" }, { status: 403 });
-  if (project?.stripeSubscriptionId && project.stripeSubscriptionStatus !== "canceled") {
+  // Pay-first: not signed in yet. The customer pays, then signs up and the plan lands on their new account.
+  // Signed in: the plan goes on the person's account and covers all their projects. projectId only picks the page to return to.
+  const client = await getAuthedConvexClient().catch(() => null);
+  const account = client ? await client.query(api.billing.getMyBillingAccount, {}) : null;
+  const guest = !account;
+  const projectId = body.projectId;
+  if (account?.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled") {
     return NextResponse.json({ error: "Manage the existing subscription in the billing portal" }, { status: 409 });
   }
   const price = stripePriceIds[body.plan][body.interval];
   if (!price) return NextResponse.json({ error: "Stripe price is not configured" }, { status: 503 });
 
-  let customer = project?.stripeCustomerId ?? undefined;
-  if (client && project && projectId && !customer) {
-    const created = await stripe.customers.create({ name: project.name, metadata: { projectId, uncoilRegion: region } });
+  let customer = account?.stripeCustomerId ?? undefined;
+  if (client && account && !customer) {
+    const created = await stripe.customers.create({ metadata: { ownerId: account.ownerId, uncoilRegion: region } });
     customer = created.id;
-    await client.mutation(api.billing.attachCustomer, { projectId, stripeCustomerId: customer });
+    await client.mutation(api.billing.attachCustomer, { stripeCustomerId: customer });
   }
   const origin = getPublicOrigin(request);
   const plan = body.plan;
-  const trialDays = trialDaysFor(project);
+  const trialDays = trialDaysFor(account);
+  const owner: Record<string, string> = account ? { ownerId: account.ownerId } : { guest: "1" };
+  const back = projectId ? `${origin}/dashboard/${encodeURIComponent(projectId)}/billing` : `${origin}/dashboard`;
   // Stripe shows its own promotion code box, so customers type codes (for example FOUNDING40) there.
   const session = await stripe.checkout.sessions.create(
     {
@@ -43,11 +44,11 @@ export async function POST(request: Request) {
       ...(customer ? { customer } : {}),
       line_items: [{ price, quantity: 1 }],
       allow_promotion_codes: true,
-      ...(projectId ? { client_reference_id: projectId } : {}),
-      metadata: { ...(projectId ? { projectId } : { guest: "1" }), plan, uncoilRegion: region },
-      subscription_data: { ...(trialDays ? { trial_period_days: trialDays, trial_settings: { end_behavior: { missing_payment_method: "cancel" as const } } } : {}), metadata: { ...(projectId ? { projectId } : { guest: "1" }), plan, uncoilRegion: region }, billing_mode: { type: "flexible" } },
-      success_url: projectId ? `${origin}/dashboard/${projectId}/billing?checkout=success` : `${origin}/pricing/checkout/welcome?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: projectId ? `${origin}/dashboard/${projectId}/billing?checkout=cancelled` : `${origin}/pricing`,
+      ...(account ? { client_reference_id: account.ownerId } : {}),
+      metadata: { ...owner, plan, uncoilRegion: region },
+      subscription_data: { ...(trialDays ? { trial_period_days: trialDays, trial_settings: { end_behavior: { missing_payment_method: "cancel" as const } } } : {}), metadata: { ...owner, plan, uncoilRegion: region }, billing_mode: { type: "flexible" } },
+      success_url: guest ? `${origin}/pricing/checkout/welcome?session_id={CHECKOUT_SESSION_ID}` : `${back}?checkout=success`,
+      cancel_url: guest ? `${origin}/pricing` : `${back}?checkout=cancelled`,
       integration_identifier: "uncoil_checkout_qplmzvka",
     },
     { apiVersion: "2026-02-25.preview" },

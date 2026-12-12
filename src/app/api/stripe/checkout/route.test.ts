@@ -59,22 +59,17 @@ describe("POST /api/stripe/checkout", () => {
     expect(sessionsCreate).not.toHaveBeenCalled();
   });
 
-  it("rejects a project the caller does not administer", async () => {
-    query.mockResolvedValue(null);
-    const res = await POST(post({ projectId: "p_other", plan: "pro", interval: "monthly" }));
-    expect(res.status).toBe(403);
-    expect(sessionsCreate).not.toHaveBeenCalled();
-  });
+  const account = (over: Record<string, unknown> = {}) => ({ ownerId: "user_1", stripeCustomerId: null, stripeSubscriptionId: null, stripeSubscriptionStatus: null, trialAvailable: true, ...over });
 
-  it("refuses a second subscription on a project that already has an active one", async () => {
-    query.mockResolvedValue({ name: "A", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active", stripeCustomerId: "cus_1" });
+  it("refuses a second subscription on an account that already has an active one", async () => {
+    query.mockResolvedValue(account({ stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active", stripeCustomerId: "cus_1" }));
     const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
     expect(res.status).toBe(409);
     expect(sessionsCreate).not.toHaveBeenCalled();
   });
 
-  it("builds a project checkout with the allow-listed price, fixed return URLs and promotion codes", async () => {
-    query.mockResolvedValue({ name: "A", stripeCustomerId: "cus_1" });
+  it("builds an account checkout with the allow-listed price, the owner in metadata and the billing page of the project it started from", async () => {
+    query.mockResolvedValue(account({ stripeCustomerId: "cus_1" }));
     const res = await POST(post({ projectId: "p1", plan: "pro", interval: "annual" }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ url: "https://checkout.stripe.test/s" });
@@ -82,33 +77,46 @@ describe("POST /api/stripe/checkout", () => {
     expect(args.line_items).toEqual([{ price: "price_pro_a", quantity: 1 }]);
     expect(args.allow_promotion_codes).toBe(true);
     expect(args.customer).toBe("cus_1");
-    expect(args.client_reference_id).toBe("p1");
+    expect(args.client_reference_id).toBe("user_1");
+    expect(args.metadata).toMatchObject({ ownerId: "user_1", plan: "pro" });
+    expect(args.subscription_data.metadata.ownerId).toBe("user_1");
     expect(args.success_url).toBe("https://uncoil.dev/dashboard/p1/billing?checkout=success");
     expect(args.cancel_url).toBe("https://uncoil.dev/dashboard/p1/billing?checkout=cancelled");
     expect(args.subscription_data.trial_period_days).toBe(7);
     expect(customersCreate).not.toHaveBeenCalled();
   });
 
-  it("creates and attaches a customer when the project has none", async () => {
-    query.mockResolvedValue({ name: "A" });
+  it("needs no project: it returns to the dashboard", async () => {
+    query.mockResolvedValue(account({ stripeCustomerId: "cus_1" }));
+    await POST(post({ plan: "pro", interval: "monthly" }));
+    const args = sessionsCreate.mock.calls[0][0];
+    expect(args.success_url).toBe("https://uncoil.dev/dashboard?checkout=success");
+    expect(args.cancel_url).toBe("https://uncoil.dev/dashboard?checkout=cancelled");
+  });
+
+  it("creates a customer for the account and attaches it when there is none", async () => {
+    query.mockResolvedValue(account());
     await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
     expect(customersCreate).toHaveBeenCalledOnce();
-    expect(mutation).toHaveBeenCalledWith(expect.anything(), { projectId: "p1", stripeCustomerId: "cus_new" });
+    expect(mutation).toHaveBeenCalledWith(expect.anything(), { stripeCustomerId: "cus_new" });
     expect(sessionsCreate.mock.calls[0][0].customer).toBe("cus_new");
   });
 
-  it("skips the trial for a project that had a subscription before", async () => {
-    query.mockResolvedValue({ name: "A", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_old", stripeSubscriptionStatus: "canceled" });
+  it("skips the trial for an account that had a subscription before", async () => {
+    query.mockResolvedValue(account({ stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_old", stripeSubscriptionStatus: "canceled", trialAvailable: false }));
     await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
     expect(sessionsCreate.mock.calls[0][0].subscription_data.trial_period_days).toBeUndefined();
   });
 
-  it("lets a guest pay first without touching project data", async () => {
+  it("lets a guest pay first without creating a customer or linking an account", async () => {
+    query.mockResolvedValue(null);
     const res = await POST(post({ plan: "team", interval: "monthly" }));
     expect(res.status).toBe(200);
-    expect(query).not.toHaveBeenCalled();
+    expect(mutation).not.toHaveBeenCalled();
+    expect(customersCreate).not.toHaveBeenCalled();
     const args = sessionsCreate.mock.calls[0][0];
     expect(args.metadata.guest).toBe("1");
+    expect(args.client_reference_id).toBeUndefined();
     expect(args.success_url).toBe("https://uncoil.dev/pricing/checkout/welcome?session_id={CHECKOUT_SESSION_ID}");
     expect(args.cancel_url).toBe("https://uncoil.dev/pricing");
   });

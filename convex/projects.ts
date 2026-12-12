@@ -1,6 +1,7 @@
 import { effectiveRetentionDays, planRetentionDays } from "../src/lib/retention";
 import { DEFAULT_REDACTION_RULES } from "../src/lib/redaction";
-import { FREE_MAX_PROJECTS } from "../src/lib/free-plan-limits";
+import { maxProjects, projectLimitMessage } from "../src/lib/free-plan-limits";
+import { billingAccountFor, ownedProjects, planFields, projectOwner } from "./billingAccounts";
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
@@ -426,10 +427,12 @@ export async function insertProjectWithKey(
     }
   }
 
-  // Each Free project has its own monthly spans, so the number of Free projects per account is capped.
-  const owned = await ctx.db.query("projects").withIndex("by_ownerId", (q) => q.eq("ownerId", identity.subject)).collect();
-  if (owned.filter((p) => (p.planTier ?? "free") === "free").length >= FREE_MAX_PROJECTS) {
-    throw new ConvexError({ code: "project_limit", message: `Free accounts can have up to ${FREE_MAX_PROJECTS} projects. Upgrade a project or delete one you no longer use.` });
+  // The plan belongs to the account and its spans are shared by its projects, so each plan caps how many projects it covers.
+  const account = await billingAccountFor(ctx, identity.subject);
+  const tier = projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now());
+  const limit = maxProjects(tier);
+  if (limit !== null && (await ownedProjects(ctx, identity.subject)).length >= limit) {
+    throw new ConvexError({ code: "project_limit", message: projectLimitMessage(tier, limit) });
   }
 
   const clerkOrgId = getOrgId(identity);
@@ -447,7 +450,7 @@ export async function insertProjectWithKey(
     clerkOrgId,
     createdAt: now,
     updatedAt: now,
-    planTier: "free",
+    ...planFields(account),
     apiKeyPrefix: prefix,
     apiKeyLast4: plaintextApiKey.slice(-4),
     apiKeyHash,
@@ -644,6 +647,8 @@ export const getProjectByApiKey = query({
       redactionRules: project.redactionRules ?? [],
       retentionDays: project.retentionDays ?? 365,
       planTier: projectPlanTier(project, Date.now()),
+      // The account whose shared monthly spans this project draws from.
+      ownerId: projectOwner(project),
       apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
       modelPrices: project.modelPrices ?? [],
     };

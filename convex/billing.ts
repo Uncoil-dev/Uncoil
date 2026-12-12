@@ -1,5 +1,7 @@
 import { v } from "convex/values";
-import { internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
+import { internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { adoptProjectSubscription, billingAccountFor, copyPlanToProjects, ensureBillingAccount, ownedProjects, planFields, projectOwner } from "./billingAccounts";
 import { components } from "./_generated/api";
 import { canAccessProject } from "./projects";
 import { trialDaysFor } from "../src/lib/checkout-trial";
@@ -13,23 +15,76 @@ function requireSyncSecret(value: string) {
   if (!expected || value !== expected) throw new Error("Invalid billing sync secret");
 }
 
+/** Links a Stripe customer to the signed-in person's account, so every later checkout and the portal use it. */
 export const attachCustomer = mutation({
-  args: { projectId: v.id("projects"), stripeCustomerId: v.string() },
+  args: { stripeCustomerId: v.string() },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
-    const project = await ctx.db.get(args.projectId);
-    const orgId = (identity as { orgId?: string; org_id?: string }).orgId ?? (identity as { org_id?: string }).org_id;
-    if (!project || (project.clerkUserId !== identity.subject && project.clerkOrgId !== orgId)) {
-      throw new Error("Project not found or access denied");
-    }
-    await ctx.db.patch(args.projectId, { stripeCustomerId: args.stripeCustomerId, updatedAt: Date.now() });
+    const account = await ensureBillingAccount(ctx, identity.subject);
+    if (account.stripeCustomerId) return;
+    await ctx.db.patch(account._id, { stripeCustomerId: args.stripeCustomerId, updatedAt: Date.now() });
   },
 });
+
+/** The signed-in person's plan and Stripe ids, for checkout, the portal and the billing page. */
+export const getMyBillingAccount = query({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return null;
+    let account = await billingAccountFor(ctx, identity.subject);
+    // A plan bought for one project before plans moved to the account still counts until its next Stripe event moves it.
+    const legacy = account?.stripeSubscriptionId ? null : (await ownedProjects(ctx, identity.subject)).find((project) => project.stripeSubscriptionId);
+    if (legacy) account = { ...(account ?? { _id: undefined as never, _creationTime: 0, ownerId: identity.subject, updatedAt: 0 }), ...planFields(null), ...legacyFields(legacy) };
+    return {
+      ownerId: identity.subject,
+      planTier: projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now()),
+      stripeCustomerId: account?.stripeCustomerId ?? null,
+      stripeSubscriptionId: account?.stripeSubscriptionId ?? null,
+      stripeSubscriptionStatus: account?.stripeSubscriptionStatus ?? null,
+      cancelAtPeriodEnd: account?.cancelAtPeriodEnd ?? false,
+      subscriptionCurrentPeriodEnd: account?.subscriptionCurrentPeriodEnd ?? null,
+      trialAvailable: trialDaysFor(account) > 0,
+    };
+  },
+});
+
+function legacyFields(project: Doc<"projects">) {
+  return {
+    planTier: project.planTier,
+    pastDueSince: project.pastDueSince,
+    stripeCustomerId: project.stripeCustomerId,
+    stripeSubscriptionId: project.stripeSubscriptionId,
+    stripeSubscriptionStatus: project.stripeSubscriptionStatus,
+    stripePriceId: project.stripePriceId,
+    subscriptionCurrentPeriodEnd: project.subscriptionCurrentPeriodEnd,
+    cancelAtPeriodEnd: project.cancelAtPeriodEnd,
+  };
+}
+
+/** Finds the account a Stripe event belongs to: by subscription, then customer, then the person named at checkout, then an older project-linked plan. */
+async function accountForEvent(ctx: MutationCtx, args: { ownerId?: string; projectId?: Id<"projects">; stripeCustomerId: string; stripeSubscriptionId?: string }) {
+  const bySubscription = args.stripeSubscriptionId
+    ? await ctx.db.query("billingAccounts").withIndex("by_stripeSubscriptionId", (q) => q.eq("stripeSubscriptionId", args.stripeSubscriptionId)).first()
+    : null;
+  if (bySubscription) return bySubscription;
+  const byCustomer = await ctx.db.query("billingAccounts").withIndex("by_stripeCustomerId", (q) => q.eq("stripeCustomerId", args.stripeCustomerId)).first();
+  if (byCustomer) return byCustomer;
+  if (args.ownerId) return ensureBillingAccount(ctx, args.ownerId);
+  let project = args.projectId ? await ctx.db.get(args.projectId) : null;
+  if (!project && args.stripeSubscriptionId) {
+    project = await ctx.db.query("projects").withIndex("by_stripeSubscriptionId", (q) => q.eq("stripeSubscriptionId", args.stripeSubscriptionId)).first();
+  }
+  if (!project) project = await ctx.db.query("projects").withIndex("by_stripeCustomerId", (q) => q.eq("stripeCustomerId", args.stripeCustomerId)).first();
+  return project ? adoptProjectSubscription(ctx, project) : null;
+}
 
 export const syncSubscription = mutation({
   args: {
     syncSecret: v.string(),
+    // The person who bought the plan (new checkouts). Older plans carry the project they were bought for instead.
+    ownerId: v.optional(v.string()),
     projectId: v.optional(v.id("projects")),
     stripeCustomerId: v.string(),
     stripeSubscriptionId: v.optional(v.string()),
@@ -38,21 +93,15 @@ export const syncSubscription = mutation({
     planTier: v.optional(v.union(v.literal("free"), v.literal("pro"), v.literal("team"))),
     currentPeriodEnd: v.optional(v.number()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
-    // Webhook deliveries set this so an event for a deleted project is dropped instead of retried.
+    // Webhook deliveries set this so an event for a deleted account is dropped instead of retried.
     ignoreMissing: v.optional(v.boolean()),
     // Stripe event.created (seconds). Subscription updates older than the last applied one are ignored.
     eventCreated: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     requireSyncSecret(args.syncSecret);
-    let project = args.projectId ? await ctx.db.get(args.projectId) : null;
-    if (!project && args.stripeSubscriptionId) {
-      project = await ctx.db.query("projects").withIndex("by_stripeSubscriptionId", q => q.eq("stripeSubscriptionId", args.stripeSubscriptionId)).unique();
-    }
-    if (!project) {
-      project = await ctx.db.query("projects").withIndex("by_stripeCustomerId", q => q.eq("stripeCustomerId", args.stripeCustomerId)).unique();
-    }
-    if (!project) {
+    const account = await accountForEvent(ctx, args);
+    if (!account) {
       if (args.ignoreMissing) return { synced: false as const };
       throw new Error("Billing project not found");
     }
@@ -60,45 +109,46 @@ export const syncSubscription = mutation({
     // A checkout-completed sync carries no subscription status. It only links the
     // Stripe ids, so it must not overwrite a plan a subscription event already set.
     if (args.status === undefined) {
-      await ctx.db.patch(project._id, {
+      await ctx.db.patch(account._id, {
         stripeCustomerId: args.stripeCustomerId,
         ...(args.stripeSubscriptionId ? { stripeSubscriptionId: args.stripeSubscriptionId } : {}),
         updatedAt: Date.now(),
       });
-      return;
+      return { synced: true as const };
     }
 
     const subId = args.stripeSubscriptionId;
-    const markers = project.lastStripeEventBySubscription ?? {};
-    // Markers are per subscription; projects synced before they existed fall back to the single timestamp.
-    const lastApplied = subId ? (markers[subId] ?? (project.stripeSubscriptionId === subId ? project.lastStripeEventAt : undefined)) : project.lastStripeEventAt;
+    const markers = account.lastStripeEventBySubscription ?? {};
+    const lastApplied = subId ? (markers[subId] ?? (account.stripeSubscriptionId === subId ? account.lastStripeEventAt : undefined)) : account.lastStripeEventAt;
     if (args.eventCreated !== undefined && lastApplied !== undefined && args.eventCreated < lastApplied) {
-      return;
+      return { synced: true as const };
     }
 
     const active = args.status && ["active", "trialing", "past_due"].includes(args.status);
     const nextMarkers = subId && args.eventCreated !== undefined ? { ...markers, [subId]: args.eventCreated } : markers;
     // A finished subscription that is not the current one (an old plan replaced by a new one) only records its marker.
-    const isOtherSubscription = subId && project.stripeSubscriptionId && project.stripeSubscriptionId !== subId;
+    const isOtherSubscription = subId && account.stripeSubscriptionId && account.stripeSubscriptionId !== subId;
     if (isOtherSubscription && !active) {
-      await ctx.db.patch(project._id, { lastStripeEventBySubscription: nextMarkers });
-      return;
+      await ctx.db.patch(account._id, { lastStripeEventBySubscription: nextMarkers });
+      return { synced: true as const };
     }
-    await ctx.db.patch(project._id, {
+    await ctx.db.patch(account._id, {
       stripeCustomerId: args.stripeCustomerId,
       stripeSubscriptionId: args.stripeSubscriptionId,
       lastStripeEventBySubscription: nextMarkers,
       stripeSubscriptionStatus: args.status,
-      pastDueSince: nextPastDueSince(args.status, project.pastDueSince, Date.now()),
+      pastDueSince: nextPastDueSince(args.status, account.pastDueSince, Date.now()),
       stripePriceId: args.stripePriceId,
-      planTier: active ? (args.planTier ?? project.planTier ?? "free") : "free",
+      planTier: active ? (args.planTier ?? account.planTier ?? "free") : "free",
       subscriptionCurrentPeriodEnd: args.currentPeriodEnd,
       cancelAtPeriodEnd: args.cancelAtPeriodEnd,
       ...(args.eventCreated !== undefined ? { lastStripeEventAt: args.eventCreated } : {}),
       updatedAt: Date.now(),
     });
+    const projects = await copyPlanToProjects(ctx, (await ctx.db.get(account._id))!);
     // A monthly AI check level only works on a paid plan, so it must stop billing once the plan has ended.
-    if (args.status === "canceled" && project.aiCheckLevelSubscriptionId) return { synced: true as const, cancelAiCheckLevel: project.aiCheckLevelSubscriptionId };
+    const cancelAiCheckLevels = args.status === "canceled" ? projects.flatMap((project) => project.aiCheckLevelSubscriptionId ? [project.aiCheckLevelSubscriptionId] : []) : [];
+    return { synced: true as const, cancelAiCheckLevels };
   },
 });
 
@@ -166,7 +216,7 @@ export const setAiCheckLevel = mutation({
 
 const USAGE_RUN_SCAN_LIMIT = 20_000;
 
-/** Spans saved this calendar month (UTC), used for plan-limit meters and upgrade prompts. */
+/** Spans saved this calendar month (UTC) across all projects of the project's owner, since one plan covers them all. */
 export const getMonthlyUsage = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
@@ -177,13 +227,23 @@ export const getMonthlyUsage = query({
 
     const now = new Date();
     const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-    const runs = await ctx.db
-      .query("agentRuns")
-      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gte("createdAt", monthStart))
-      .take(USAGE_RUN_SCAN_LIMIT + 1);
-    const truncated = runs.length > USAGE_RUN_SCAN_LIMIT;
-    const spans = runs.slice(0, USAGE_RUN_SCAN_LIMIT).reduce((sum, run) => sum + (run.testTrace ? 0 : run.spanCount), 0);
-    return { spans, truncated, planTier: projectPlanTier(project, Date.now()), trialAvailable: trialDaysFor(project) > 0 };
+    const ownerId = projectOwner(project);
+    const projects = ownerId ? await ownedProjects(ctx, ownerId) : [project];
+    let spans = 0;
+    let truncated = false;
+    let projectSpans = 0;
+    for (const each of projects) {
+      const runs = await ctx.db
+        .query("agentRuns")
+        .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", each._id).gte("createdAt", monthStart))
+        .take(USAGE_RUN_SCAN_LIMIT + 1);
+      truncated ||= runs.length > USAGE_RUN_SCAN_LIMIT;
+      const sum = runs.slice(0, USAGE_RUN_SCAN_LIMIT).reduce((total, run) => total + (run.testTrace ? 0 : run.spanCount), 0);
+      spans += sum;
+      if (each._id === projectId) projectSpans = sum;
+    }
+    const account = ownerId ? await billingAccountFor(ctx, ownerId) : null;
+    return { spans, projectSpans, projects: projects.length, truncated, planTier: projectPlanTier(project, Date.now()), trialAvailable: trialDaysFor(account ?? project) > 0 };
   },
 });
 

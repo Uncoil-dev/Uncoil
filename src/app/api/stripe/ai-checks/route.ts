@@ -53,10 +53,12 @@ export async function POST(request: Request) {
     if (level === 0) return NextResponse.json({ ok: true });
 
     const region = getDeploymentRegion();
-    let customer = project.stripeCustomerId ?? undefined;
-    if (!customer) {
-      customer = (await stripe.customers.create({ name: project.name, metadata: { projectId, uncoilRegion: region } })).id;
-      await client.mutation(api.billing.attachCustomer, { projectId, stripeCustomerId: customer });
+    // Payments go to the buyer's own Stripe customer, the same one their plan uses.
+    const account = await client.query(api.billing.getMyBillingAccount, {});
+    let customer = account?.stripeCustomerId ?? project.stripeCustomerId ?? undefined;
+    if (!customer && account) {
+      customer = (await stripe.customers.create({ metadata: { ownerId: account.ownerId, uncoilRegion: region } })).id;
+      await client.mutation(api.billing.attachCustomer, { stripeCustomerId: customer });
     }
     const origin = getPublicOrigin(request);
     const returnTo = `${origin}/dashboard/${projectId}/billing`;

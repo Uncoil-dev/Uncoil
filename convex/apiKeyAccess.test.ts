@@ -68,3 +68,24 @@ test("a read-only key cannot write the run span cache that ingest fills", async 
   const write = () => t.mutation(api.analyticsCache.upsertRunSpanCache, { projectId, runId: "r1", runStatus: "completed", spans: [], refresh: "normal", apiKeyHash: "h" });
   await expect(write()).rejects.toThrow("Invalid API key");
 });
+
+test("the key lookup says whether the newest version of an active evaluator grades live traces", async () => {
+  const { t, projectId } = await setup();
+  const lookup = async () => (await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "h" }))?.hasOnlineEvaluators;
+  expect(await lookup()).toBe(false);
+  const config = { target: "span" as const, scoreType: "boolean" as const, rule: "json_valid", sampleRate: 1 };
+  const evaluatorId = await t.run(async (ctx) => {
+    const now = Date.now();
+    const id = await ctx.db.insert("evaluators", { projectId, name: "Valid JSON", type: "code", criteria: "json_valid", active: true, createdBy: "owner", createdAt: now, updatedAt: now });
+    await ctx.db.insert("evaluatorVersions", { projectId, evaluatorId: id, version: 1, config: { ...config, enabledOnline: true }, createdBy: "owner", createdAt: now });
+    return id;
+  });
+  expect(await lookup()).toBe(true);
+  await t.run((ctx) => ctx.db.insert("evaluatorVersions", { projectId, evaluatorId, version: 2, config: { ...config, enabledOnline: false }, createdBy: "owner", createdAt: Date.now() }));
+  expect(await lookup()).toBe(false);
+  await t.run(async (ctx) => {
+    await ctx.db.insert("evaluatorVersions", { projectId, evaluatorId, version: 3, config: { ...config, enabledOnline: true }, createdBy: "owner", createdAt: Date.now() });
+    await ctx.db.patch(evaluatorId, { active: false });
+  });
+  expect(await lookup()).toBe(false);
+});

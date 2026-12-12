@@ -300,7 +300,7 @@ async function handlePost(request: NextRequest) {
   // gets its answer now instead of waiting on the queue's round trip.
   // The job only has work when the project has online evaluators or the span is an error (failed-run alert).
   // Each job is billed as several queue executions, so projects known to have no evaluators skip it.
-  const needsFollowUp = payload.spanType === "error" || !noEvaluatorsCache.get(String(projectDocId));
+  const needsFollowUp = payload.spanType === "error" || (project.hasOnlineEvaluators !== false && !noEvaluatorsCache.get(String(projectDocId)));
   if (needsFollowUp) after(async () => {
     try {
       await inngest.send({ name: "uncoil/span.received", data: { ...spanEvent, persisted: true } });

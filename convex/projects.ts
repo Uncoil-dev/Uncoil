@@ -620,6 +620,17 @@ export const createProjectForUser = mutation({
   },
 });
 
+/** True when an active evaluator's newest version grades live traces, so ingest only queues the per-span background job when it has work. */
+async function hasOnlineEvaluators(ctx: QueryCtx, projectId: Id<"projects">) {
+  const evaluators = await ctx.db.query("evaluators").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(100);
+  for (const evaluator of evaluators) {
+    if (!evaluator.active) continue;
+    const version = await ctx.db.query("evaluatorVersions").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", evaluator._id)).order("desc").first();
+    if (version?.config.enabledOnline) return true;
+  }
+  return false;
+}
+
 export const getProjectByApiKey = query({
   args: { apiKeyHash: v.string() },
   handler: async (ctx, { apiKeyHash }) => {
@@ -634,6 +645,7 @@ export const getProjectByApiKey = query({
     }
 
     return {
+      hasOnlineEvaluators: await hasOnlineEvaluators(ctx, project._id),
       _id: project._id,
       name: project.name,
       apiKeyScope: project.apiKeyScope ?? "full",

@@ -12,6 +12,7 @@ import { getUncoilRegion } from "@/lib/regions";
 import { runRetention } from "@/lib/retention-job";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
 import { renderNoTraceEmail, renderNoTraceFollowUpEmail } from "@/lib/email-templates";
+import { convexSiteUrl } from "./convex-site-url.ts";
 
 type EvaluationAlert = { projectId: string; runId: string; type: string; message: string; triggeredAt: string };
 
@@ -44,9 +45,9 @@ export const processSpan = inngest.createFunction(
     }
 
     const evaluation = await step.run("online-evaluation", async () => {
-      const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+      const convexSite = convexSiteUrl();
       const evaluationSecret = process.env.EVALUATION_INTERNAL_SECRET;
-      if (!convexUrl || !evaluationSecret || !span.spanId) return { skipped: true };
+      if (!convexSite || !evaluationSecret || !span.spanId) return { skipped: true };
       // Projects with no online evaluators are remembered for a minute, so most spans never call Convex here.
       if (noEvaluatorsCache.get(span.projectDocId)) return { skipped: true, reason: "no-evaluators" };
       let alerts: EvaluationAlert[] = [];
@@ -56,7 +57,7 @@ export const processSpan = inngest.createFunction(
         const noConnectionUntil = noConnectionCache.get(span.projectDocId) ?? 0;
         const own = noConnectionUntil > Date.now() ? null : await getProjectLlm(getConvexClient(), span.projectDocId, true);
         if (!own) noConnectionCache.set(span.projectDocId, Math.max(noConnectionUntil, Date.now() + 60_000));
-        const response = await fetch(`${convexUrl.replace(/\/$/, "")}/evaluation/online`, {
+        const response = await fetch(`${convexSite}/evaluation/online`, {
           method: "POST",
           // A stalled evaluation call must not hold the span's background run open until the platform kills it.
           signal: AbortSignal.timeout(10_000),

@@ -6,6 +6,7 @@ import { reportHandledError } from "@/lib/crash-report";
 import { aiChecksLeft, BACKFILL_MAX_DAYS, BACKFILL_SCAN_RUNS, backfillKey, planBackfill } from "@/lib/evaluator-backfill";
 import { getProjectLlm } from "@/lib/project-llm";
 import { backfillRuns } from "@/lib/tinybird";
+import { convexSiteUrl } from "@/lib/convex-site-url";
 
 const CONCURRENCY = 4;
 type Body = { days?: number; confirm?: boolean };
@@ -39,8 +40,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (body.confirm !== true) return NextResponse.json({ days, plan });
 
     const secret = process.env.EVALUATION_INTERNAL_SECRET;
-    const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
-    if (!secret || !convexUrl) return NextResponse.json({ error: "Grading is not set up on this server." }, { status: 503 });
+    const convexSite = convexSiteUrl();
+    if (!secret || !convexSite) return NextResponse.json({ error: "Grading is not set up on this server." }, { status: 503 });
     const batch = pending.slice(0, plan.toGrade);
     const withText = batch.length ? await backfillRuns(projectId, now - days * 86_400_000, now, batch.length, batch.map((row) => row.runId)) : { rows: [] };
     let graded_ = 0;
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     for (let i = 0; i < withText.rows.length; i += CONCURRENCY) {
       await Promise.all(withText.rows.slice(i, i + CONCURRENCY).map(async (row) => {
         try {
-          const response = await fetch(`${convexUrl.replace(/\/$/, "")}/evaluation/online`, {
+          const response = await fetch(`${convexSite}/evaluation/online`, {
             method: "POST",
             signal: AbortSignal.timeout(60_000),
             headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": secret },

@@ -226,6 +226,17 @@ describe("POST /api/ingest rejections", () => {
     expect(inngest.send).toHaveBeenCalledTimes(1);
   });
 
+  it("skips the background job when the key lookup says the project has no online evaluators", async () => {
+    state.project = { ...(state.project as object), hasOnlineEvaluators: false };
+    await call(JSON.stringify(span));
+    await Promise.all(state.afterResponse.map((task) => task()));
+    expect(inngest.send).not.toHaveBeenCalled();
+
+    await call(JSON.stringify({ ...span, spanId: "s2", spanType: "error" }));
+    await Promise.all(state.afterResponse.map((task) => task()));
+    expect(inngest.send).toHaveBeenCalledTimes(1);
+  });
+
   it("queues the background job while it is not yet known whether the project has evaluators", async () => {
     await call(JSON.stringify(span));
     await Promise.all(state.afterResponse.map((task) => task()));

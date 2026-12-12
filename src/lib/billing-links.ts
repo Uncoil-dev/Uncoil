@@ -17,3 +17,8 @@ export function initialCheckoutProjectId(requested: string | null, projects: Rea
 export function checkoutPageHref(plan: PaidPlan, interval: BillingInterval, requestedProjectId: string | null) {
   return pricingCheckoutHref(plan, interval, requestedProjectId ?? undefined);
 }
+
+// Projects a paid pay-first checkout may attach to: the same rule the claim route enforces (no live subscription).
+export function claimableProjects<T extends { stripeSubscriptionId?: string | null; stripeSubscriptionStatus?: string | null }>(projects: ReadonlyArray<T> | undefined): T[] {
+  return (projects ?? []).filter((project) => !project.stripeSubscriptionId || project.stripeSubscriptionStatus === "canceled");
+}

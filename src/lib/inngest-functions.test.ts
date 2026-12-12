@@ -150,3 +150,23 @@ test("a project's own model connection is sent with the online evaluation call, 
   }
   assert.deepEqual(judges, [{ apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" }, undefined]);
 });
+
+test("the online evaluation call goes to the Convex HTTP actions host, not the client host", async () => {
+  const env = process.env;
+  const realFetch = globalThis.fetch;
+  const urls: string[] = [];
+  process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example-123.eu-west-1.convex.cloud", NEXT_PUBLIC_CONVEX_SITE_URL: "", EVALUATION_INTERNAL_SECRET: "test-secret" };
+  globalThis.fetch = (async (url: string) => { urls.push(String(url)); return Response.json({ alerts: [], results: [] }); }) as typeof fetch;
+  try {
+    await processSpan.handler({ event: { data: { spanId: "s6", runId: "run-site", projectDocId: "p-site", spanType: "llm_call", persisted: true } }, step });
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+  assert.deepEqual(urls, ["https://example-123.eu-west-1.convex.site/evaluation/online"]);
+});
+
+test("an explicit site URL wins over the client URL, without its trailing slash", async () => {
+  const { convexSiteUrl } = await import("./convex-site-url.ts");
+  assert.equal(convexSiteUrl({ NEXT_PUBLIC_CONVEX_URL: "http://127.0.0.1:3210", NEXT_PUBLIC_CONVEX_SITE_URL: "http://127.0.0.1:3211/" }), "http://127.0.0.1:3211");
+});

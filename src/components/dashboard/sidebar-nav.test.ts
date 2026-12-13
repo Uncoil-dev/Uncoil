@@ -1,27 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { lockedForVisitors, observeLeaves, trimForFirstRun } from "./sidebar-nav";
+import { lockedForVisitors, observeLeaves } from "./sidebar-nav";
 
 const href = (view: string) => `/dashboard/p1/${view}`;
 
 describe("observeLeaves", () => {
   it("lists Costs for a live project, pointing at its costs page", () => {
-    const leaves = observeLeaves({ liveProject: true, demo: false, synthetic: false, showSessions: true, href });
+    const leaves = observeLeaves({ liveProject: true, demo: false, synthetic: false, href });
     expect(leaves).toContainEqual({ title: "Costs", href: "/dashboard/p1/costs" });
   });
 
   it("lists Coding agents only for a live project, since the demo has no coding sessions", () => {
-    expect(observeLeaves({ liveProject: true, demo: false, synthetic: false, showSessions: true, href })).toContainEqual({ title: "Coding agents", href: "/dashboard/p1/coding-agents" });
-    expect(observeLeaves({ liveProject: false, demo: true, synthetic: false, showSessions: true, href }).map((leaf) => leaf.title)).not.toContain("Coding agents");
+    expect(observeLeaves({ liveProject: true, demo: false, synthetic: false, href })).toContainEqual({ title: "Coding agents", href: "/dashboard/p1/coding-agents" });
+    expect(observeLeaves({ liveProject: false, demo: true, synthetic: false, href }).map((leaf) => leaf.title)).not.toContain("Coding agents");
   });
 
   it("lists Failures right after Topics for a live project only, since it needs stored run labels", () => {
-    const titles = observeLeaves({ liveProject: true, demo: false, synthetic: false, showSessions: true, href }).map((leaf) => leaf.title);
+    const titles = observeLeaves({ liveProject: true, demo: false, synthetic: false, href }).map((leaf) => leaf.title);
     expect(titles.slice(1, 3)).toEqual(["Topics", "Failures"]);
-    expect(observeLeaves({ liveProject: false, demo: true, synthetic: false, showSessions: true, href }).map((leaf) => leaf.title)).not.toContain("Failures");
+    expect(observeLeaves({ liveProject: false, demo: true, synthetic: false, href }).map((leaf) => leaf.title)).not.toContain("Failures");
   });
 
   it("leaves Costs out of the playground, which has no costs page", () => {
-    const leaves = observeLeaves({ liveProject: false, demo: false, synthetic: true, showSessions: true, href });
+    const leaves = observeLeaves({ liveProject: false, demo: false, synthetic: true, href });
     expect(leaves.map((leaf) => leaf.title)).not.toContain("Costs");
   });
 });
@@ -38,14 +38,9 @@ describe("lockedForVisitors", () => {
   });
 });
 
-describe("trimForFirstRun", () => {
-  const all = observeLeaves({ liveProject: true, demo: false, synthetic: false, showSessions: true, href });
-
-  it("keeps only Tracing until the project has sent its first run", () => {
-    expect(trimForFirstRun(all, false)).toEqual([{ title: "Tracing", href: "/dashboard/p1/tracing" }]);
-  });
-
-  it("leaves the full list alone once a run has arrived", () => {
-    expect(trimForFirstRun(all, true)).toEqual(all);
+describe("observeLeaves before the first run", () => {
+  it("lists every page, so a new project's menu matches a busy one", () => {
+    const titles = observeLeaves({ liveProject: true, demo: false, synthetic: false, href }).map((leaf) => leaf.title);
+    expect(titles).toEqual(["Tracing", "Topics", "Failures", "Steps", "Costs", "Coding agents", "Sessions", "Users", "Alerts"]);
   });
 });

@@ -919,3 +919,78 @@ html:has(.uncoil-cloud-shell) ::-webkit-scrollbar-corner{background:transparent}
 }
 
 @keyframes cursor-blink { 50% { opacity: 0; } }
+
+/* Article reading column: one centered measure. Each part opens with a pixel strip that breaks
+   up like the Dissolve logo, a hollow pixel number in the margin and a pixel headline. */
+@layer components {
+  .blog-read { --dissolve: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='288' height='12' shape-rendering='crispEdges'><rect x='0' y='0' width='6' height='6' fill='%23090909'/><rect x='0' y='6' width='6' height='6' fill='%23090909'/><rect x='6' y='0' width='6' height='6' fill='%23090909'/><rect x='6' y='6' width='6' height='6' fill='%23090909'/><rect x='12' y='0' width='6' height='6' fill='%23090909'/><rect x='12' y='6' width='6' height='6' fill='%23090909'/><rect x='18' y='0' width='6' height='6' fill='%23090909'/><rect x='18' y='6' width='6' height='6' fill='%23090909'/><rect x='24' y='0' width='6' height='6' fill='%23090909'/><rect x='24' y='6' width='6' height='6' fill='%23090909'/><rect x='30' y='0' width='6' height='6' fill='%23090909'/><rect x='30' y='6' width='6' height='6' fill='%23090909'/><rect x='36' y='0' width='6' height='6' fill='%23090909'/><rect x='42' y='0' width='6' height='6' fill='%23090909'/><rect x='42' y='6' width='6' height='6' fill='%23090909'/><rect x='48' y='0' width='6' height='6' fill='%23090909'/><rect x='54' y='0' width='6' height='6' fill='%23090909'/><rect x='54' y='6' width='6' height='6' fill='%23090909'/><rect x='60' y='6' width='6' height='6' fill='%23090909'/><rect x='66' y='6' width='6' height='6' fill='%23090909'/><rect x='72' y='0' width='6' height='6' fill='%23090909'/><rect x='72' y='6' width='6' height='6' fill='%23090909'/><rect x='78' y='0' width='6' height='6' fill='%23090909'/><rect x='84' y='0' width='6' height='6' fill='%23090909'/><rect x='84' y='6' width='6' height='6' fill='%23090909'/><rect x='90' y='6' width='6' height='6' fill='%23090909'/><rect x='96' y='0' width='6' height='6' fill='%23090909'/><rect x='96' y='6' width='6' height='6' fill='%23090909'/><rect x='102' y='0' width='6' height='6' fill='%23090909'/><rect x='108' y='0' width='6' height='6' fill='%23090909'/><rect x='114' y='0' width='6' height='6' fill='%23090909'/><rect x='120' y='6' width='6' height='6' fill='%23090909'/><rect x='132' y='6' width='6' height='6' fill='%23090909'/><rect x='138' y='0' width='6' height='6' fill='%23090909'/><rect x='144' y='0' width='6' height='6' fill='%23090909'/><rect x='144' y='6' width='6' height='6' fill='%23090909'/><rect x='156' y='6' width='6' height='6' fill='%23090909'/><rect x='180' y='6' width='6' height='6' fill='%23090909'/><rect x='204' y='0' width='6' height='6' fill='%23090909'/><rect x='204' y='6' width='6' height='6' fill='%23f4d44d'/><rect x='210' y='0' width='6' height='6' fill='%23090909'/><rect x='210' y='6' width='6' height='6' fill='%23090909'/><rect x='222' y='0' width='6' height='6' fill='%23090909'/><rect x='270' y='6' width='6' height='6' fill='%23090909'/></svg>"); }
+  .blog-read .markdoc-blog-richtext { counter-reset: part; max-width: none; color: rgb(9 9 9 / 84%); font-size: 1.0625rem; line-height: 1.75; }
+  .blog-read :where(.markdoc-blog-richtext, .markdoc-blog-richtext > article) > :first-child { margin-top: 0; }
+  .blog-read .markdoc-blog-richtext > article > :not(.blog-wide) { max-width: 720px; }
+  .blog-read .markdoc-blog-richtext p, .blog-read .markdoc-blog-richtext ul, .blog-read .markdoc-blog-richtext ol { margin-block: 0 1.4em; }
+  .blog-read :where(.markdoc-blog-richtext, .markdoc-blog-richtext > article) > p:first-child { margin-bottom: 2.5rem; border-bottom: 2px solid #090909; padding-bottom: 2.25rem; color: #090909; font-size: clamp(1.25rem, 2.2vw, 1.5rem); line-height: 1.5; text-wrap: pretty; }
+  .blog-read :where(.markdoc-blog-richtext, .markdoc-blog-richtext > article) > p:first-child::first-line { font-weight: inherit; }
+
+  .blog-read .markdoc-blog-richtext h2 { counter-increment: part; position: relative; margin: 6.5rem 0 1.5rem; border: 0; padding: 2.25rem 0 0; color: #090909; background: var(--dissolve) left top / 288px 12px no-repeat; font-family: var(--font-geist-pixel-square), monospace; font-size: clamp(2rem, 4vw, 3.1rem); font-weight: 400; line-height: 0.95; letter-spacing: -0.06em; text-wrap: balance; scroll-margin-top: 6rem; }
+  .blog-read .markdoc-blog-richtext h2::before { content: counter(part, decimal-leading-zero); position: static; display: block; margin-bottom: 0.5rem; color: transparent; -webkit-text-stroke: 1.5px #090909; font-family: var(--font-geist-pixel-square), monospace; font-size: 1.1em; letter-spacing: -0.04em; }
+  .blog-read .markdoc-blog-richtext h3 { display: flex; align-items: baseline; gap: 0.7rem; margin: 3rem 0 0.8rem; border: 0; padding: 0; color: #090909; font-family: var(--font-geist-pixel-square), monospace; font-size: clamp(1.35rem, 2.4vw, 1.65rem); font-weight: 400; line-height: 1.05; letter-spacing: -0.045em; scroll-margin-top: 6rem; }
+  .blog-read .markdoc-blog-richtext h3::before { content: ""; flex: none; width: 0.55rem; height: 0.55rem; border: 2px solid #090909; background: #f4d44d; transform: translateY(-0.05em); }
+  .blog-read .markdoc-blog-richtext h4 { font-family: var(--font-geist-sans), sans-serif; font-weight: 650; }
+
+  .blog-read :where(.markdoc-blog-richtext, .markdoc-blog-richtext > article) > ul, .blog-read :where(.markdoc-blog-richtext, .markdoc-blog-richtext > article) > ol { list-style: none; padding-left: 0; }
+  .blog-read :where(.markdoc-blog-richtext, .markdoc-blog-richtext > article) > ul > li, .blog-read :where(.markdoc-blog-richtext, .markdoc-blog-richtext > article) > ol > li { position: relative; margin-block: 0.6em; padding-left: 2.1rem; }
+  .blog-read :where(.markdoc-blog-richtext, .markdoc-blog-richtext > article) > ul > li::before { content: ""; position: absolute; left: 0.35rem; top: 0.68em; width: 0.5rem; height: 0.5rem; background: #090909; }
+  .blog-read :where(.markdoc-blog-richtext, .markdoc-blog-richtext > article) > ol > li::before { content: counter(list-item); position: absolute; left: 0; top: 0.2em; display: grid; place-items: center; width: 1.45rem; height: 1.45rem; background: #090909; color: #eceae3; font-family: var(--font-geist-mono), monospace; font-size: 0.72rem; line-height: 1; }
+
+  .blog-read .markdoc-blog-richtext strong { background: none; color: #090909; font-weight: 650; padding: 0; }
+  .blog-read .blog-highlight { background: linear-gradient(transparent 58%, #f4d44d 58%); color: #090909; font-weight: 600; text-decoration: none; padding: 0 0.1em; }
+  .blog-read .markdoc-blog-richtext a { color: #090909; text-decoration-color: #090909; text-decoration-thickness: 2px; text-underline-offset: 4px; transition: background-color .25s cubic-bezier(0.23, 1, 0.32, 1); }
+  .blog-read .markdoc-blog-richtext a:hover { background: #f4d44d; }
+  .blog-read .markdoc-blog-richtext :not(pre) > code { border: 1px solid rgb(9 9 9 / 22%); background: rgb(9 9 9 / 4%); color: #090909; font-size: 0.86em; padding: 0.08em 0.35em; overflow-wrap: anywhere; }
+
+  .blog-read .markdoc-blog-richtext blockquote { position: relative; margin: 3rem 0; border: 0; background: #090909; padding: 2rem 2rem 2rem 4.25rem; color: #eceae3; box-shadow: 8px 8px 0 #f4d44d; font-size: 1.2em; line-height: 1.55; }
+  .blog-read .markdoc-blog-richtext blockquote::before { content: "\201C"; position: absolute; left: 1.4rem; top: 1.35rem; color: #f4d44d; font-family: var(--font-geist-pixel-square), monospace; font-size: 3rem; line-height: 1; }
+  .blog-read .markdoc-blog-richtext blockquote p { margin: 0; color: inherit; }
+  .blog-read .markdoc-blog-richtext blockquote strong, .blog-read .markdoc-blog-richtext blockquote a { color: #f4d44d; }
+
+  .blog-read .markdoc-blog-richtext img { border: 2px solid #090909; box-shadow: 10px 10px 0 #090909; }
+  .blog-read .markdoc-blog-richtext hr { margin: 4rem 0; border: 0; height: 12px; background: var(--dissolve) center / 288px 12px no-repeat; }
+
+  .blog-read .markdoc-blog-richtext .blog-faq-item { margin: 0; border: 0; border-bottom: 2px solid #090909; background: none; }
+  .blog-read .markdoc-blog-richtext .blog-faq-item:first-of-type { border-top: 2px solid #090909; }
+  .blog-read .markdoc-blog-richtext .blog-faq-item summary { padding: 1.1rem 0; font-family: var(--font-geist-pixel-square), monospace; font-size: 1.3rem; font-weight: 400; line-height: 1.15; letter-spacing: -0.04em; }
+  .blog-read .markdoc-blog-richtext .blog-faq-item__icon { border: 0; width: auto; height: auto; font-size: 1.25rem; }
+  .blog-read .markdoc-blog-richtext .blog-faq-item[open] .blog-faq-item__icon { background: none; transform: rotate(45deg); }
+  .blog-read .markdoc-blog-richtext .blog-faq-item__answer { border: 0; padding: 0 0 1.2rem; font-size: 1rem; }
+
+  .blog-read .markdoc-blog-richtext .blog-code-block { margin-block: 2.5em; border: 2px solid #090909; background: #090909; box-shadow: 8px 8px 0 #f4d44d; }
+  .blog-read .markdoc-blog-richtext .blog-code-block__toolbar { border-bottom: 1px solid rgb(236 234 227 / 12%); padding: 0.55rem 0.55rem 0.55rem 1.1rem; color: rgb(236 234 227 / 55%); font-size: 0.65rem; }
+  .blog-read .markdoc-blog-richtext .blog-code-block__toolbar button { border: 0; padding: 0.35rem 0.55rem; color: rgb(236 234 227 / 70%); }
+  .blog-read .markdoc-blog-richtext .blog-code-block pre { padding: 1.1rem 1.25rem 1.25rem; color: #eceae3; font-size: 0.84rem; line-height: 1.65; }
+
+  .blog-read .blog-table-scroll { margin-block: 2.5em; border: 2px solid #090909; background: #eceae3; box-shadow: 6px 6px 0 #090909; }
+  .blog-read .blog-table-scroll th { background: #090909; color: #eceae3; border-right: 0; border-bottom: 0; font-size: 0.66rem; letter-spacing: 0.14em; }
+  .blog-read .blog-table-scroll td { border-right: 0; border-bottom: 1px solid rgb(9 9 9 / 14%); }
+  .blog-read .blog-table-scroll tbody tr:nth-child(even) { background: none; }
+
+  .blog-read .blog-editorial-panel { margin-block: 3em; border: 2px solid #090909; padding: 1.75rem; box-shadow: 8px 8px 0 #090909; }
+  .blog-read .blog-editorial-panel__title { margin-top: 1rem !important; font-size: clamp(1.5rem, 3vw, 2.1rem); font-weight: 400; line-height: 1; }
+  .blog-read .blog-editorial-panel__body { font-size: 1rem; }
+  .blog-read .blog-editorial-panel--dark { border-color: #090909; background: #090909; box-shadow: 8px 8px 0 #f4d44d; color: rgb(236 234 227 / 75%); }
+  .blog-read .blog-editorial-panel--paper { background: rgb(9 9 9 / 4%); }
+  .post-trace-scroll { scrollbar-width: thin; scrollbar-color: #090909 transparent; }
+  .post-trace-scroll::-webkit-scrollbar { width: 4px; }
+  .post-trace-scroll::-webkit-scrollbar-track { background: transparent; }
+  .post-trace-scroll::-webkit-scrollbar-thumb { background: #090909; }
+  /* Every scrolling area inside an article gets the thin scrollbar: ink on paper, grey on the dark panels. */
+  .blog-read :where(.markdoc-blog-richtext) :where(*) { scrollbar-width: thin; scrollbar-color: rgb(9 9 9 / 35%) transparent; }
+  .blog-read :where(.markdoc-blog-richtext) :where(*)::-webkit-scrollbar { width: 8px; height: 8px; }
+  .blog-read :where(.markdoc-blog-richtext) :where(*)::-webkit-scrollbar-track { background: transparent; }
+  .blog-read :where(.markdoc-blog-richtext) :where(*)::-webkit-scrollbar-button { display: none; }
+  .blog-read :where(.markdoc-blog-richtext) :where(*)::-webkit-scrollbar-thumb { background: rgb(9 9 9 / 35%); }
+  .blog-read :where(.markdoc-blog-richtext) :is(.scroll-dark, pre, .bg-black, .blog-code-block *) { scrollbar-color: #3a3a3a transparent; }
+  .blog-read :where(.markdoc-blog-richtext) :is(.scroll-dark, pre, .bg-black, .blog-code-block *)::-webkit-scrollbar-thumb { background: #3a3a3a; }
+  @media (min-width: 768px) { .blog-read .markdoc-blog-richtext { font-size: 1.125rem; } }
+}
+
+

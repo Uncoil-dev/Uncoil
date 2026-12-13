@@ -82,7 +82,7 @@ export function LayerScenarioQuiz({
       {picked ? (
         <div className="mt-4 border-t border-black/20 pt-4" role="status">
           <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-black/60">
-            {isCorrect ? "Correct" : "Not quite"} — the answer is {LAYER_LABELS[current.answer]}
+            {isCorrect ? "Correct" : "Not quite"}: the answer is {LAYER_LABELS[current.answer]}
           </p>
           <p className="mt-1 text-sm leading-6">{current.reason}</p>
           <button

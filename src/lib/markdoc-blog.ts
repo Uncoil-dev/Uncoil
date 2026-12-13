@@ -101,6 +101,49 @@ export const blogMarkdocConfig = {
         category: { type: String, required: false },
       },
     },
+    "mini-trace": {
+      render: "mini-trace",
+      selfClosing: true,
+      attributes: {
+        title: { type: String, required: true },
+        caption: { type: String, required: false },
+        note: { type: String, required: false },
+        spans: { type: Array, required: true },
+      },
+    },
+    "trace-questions": {
+      render: "trace-questions",
+      selfClosing: true,
+      attributes: {
+        title: { type: String, required: true },
+        intro: { type: String, required: false },
+        fields: { type: Array, required: true },
+        start: { type: Array, required: false },
+        questions: { type: Array, required: true },
+      },
+    },
+    "trace-replay": {
+      render: "trace-replay",
+      selfClosing: true,
+      attributes: {
+        title: { type: String, required: true },
+        caption: { type: String, required: false },
+        note: { type: String, required: false },
+        spans: { type: Array, required: true },
+      },
+    },
+    "stacked-chart": {
+      render: "stacked-chart",
+      selfClosing: true,
+      attributes: {
+        title: { type: String, required: true },
+        caption: { type: String, required: false },
+        note: { type: String, required: false },
+        series: { type: Array, required: true },
+        groups: { type: Array, required: true },
+        views: { type: Array, required: true },
+      },
+    },
     "trace-field-explorer": {
       render: "trace-field-explorer",
       selfClosing: true,

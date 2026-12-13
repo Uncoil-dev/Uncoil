@@ -115,7 +115,7 @@ export function TraceFieldExplorer({ title, intro }: { title: string; intro?: st
 
       <p className="mt-3 text-xs text-black/60">
         This is one static illustrative trace document. Switching the toggle only changes which fields are highlighted
-        locally in your browser — it does not call a model, fetch live telemetry, or alter the document. If scripting is
+        locally in your browser. It does not call a model, fetch live telemetry, or alter the document. If scripting is
         unavailable, the same mapping is explained in the required-vs-optional field tables above.
       </p>
     </section>

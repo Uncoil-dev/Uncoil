@@ -10,24 +10,24 @@ const RISKS: { key: RiskKey; label: string; description: string }[] = [
   {
     key: "read-only",
     label: "Read-only",
-    description: "Looks up data with no side effect — e.g. checking an order status or a refund's eligibility.",
+    description: "Looks up data with no side effect, e.g. checking an order status or a refund's eligibility.",
   },
   {
     key: "reversible-write",
     label: "Reversible write",
-    description: "Changes state that can be undone — e.g. updating a support ticket's priority or a shipping address.",
+    description: "Changes state that can be undone, e.g. updating a support ticket's priority or a shipping address.",
   },
   {
     key: "irreversible-write",
     label: "Irreversible write",
-    description: "Changes state that cannot be cleanly undone — e.g. issuing a refund or deleting a record.",
+    description: "Changes state that cannot be cleanly undone, e.g. issuing a refund or deleting a record.",
   },
 ];
 
 const ROLES: { key: RoleKey; label: string; description: string }[] = [
   { key: "end-user", label: "End user", description: "The customer the agent is acting on behalf of." },
   { key: "support-agent", label: "Support agent", description: "A staff operator supervising the agent's session." },
-  { key: "admin", label: "Admin", description: "A staff operator with elevated, account-wide permissions." },
+  { key: "admin", label: "Admin", description: "A staff operator with higher, account-wide permissions." },
 ];
 
 const DECISIONS: Record<RiskKey, Record<RoleKey, Decision>> = {
@@ -77,7 +77,7 @@ export function ToolPermissionMatrix() {
       <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/60">Tool-permission matrix builder</p>
       <p className="mt-2 text-sm leading-6 text-black/70">
         Pick a tool&apos;s risk level and the role attempting to call it. The result is a fixed decision table, not a live
-        policy engine — use it to check whether your own agent&apos;s tool authorization follows risk and role, or whether
+        policy engine. Use it to check whether your own agent&apos;s tool authorization follows risk and role, or whether
         every tool gets the same treatment regardless of what it can do.
       </p>
 

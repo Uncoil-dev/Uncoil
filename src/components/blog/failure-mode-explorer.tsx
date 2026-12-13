@@ -29,7 +29,6 @@ export function FailureModeExplorer({
     .filter((props): props is FailureModeOptionData => typeof props?.label === "string");
 
   const [activeIndex, setActiveIndex] = useState(0);
-  const active = options[activeIndex];
 
   if (options.length === 0) return null;
 
@@ -57,19 +56,22 @@ export function FailureModeExplorer({
         ))}
       </div>
 
-      {active ? (
-        <div role="tabpanel" className="mt-5 border-t border-black/20 pt-4">
-          <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-black/60">Symptom</p>
-          <p className="mt-1 text-sm leading-6">{active.symptom}</p>
-          <p className="mt-4 font-mono text-[11px] uppercase tracking-[0.08em] text-black/60">Recommended handling</p>
-          <p className="mt-1 text-sm leading-6">{active.strategy}</p>
-          {active.code ? (
-            <pre className="mt-3 overflow-x-auto border border-black bg-black p-3 font-mono text-xs leading-6 text-[#f5f5f2]">
-              <code>{active.code}</code>
-            </pre>
-          ) : null}
-        </div>
-      ) : null}
+      {/* Every option's panel sits in one grid cell, so the box keeps the height of the longest. */}
+      <div className="mt-5 grid border-t border-black/20 pt-4">
+        {options.map((active, index) => (
+          <div key={active.label} role="tabpanel" aria-hidden={index !== activeIndex} className={`col-start-1 row-start-1 ${index === activeIndex ? "visible" : "invisible"}`}>
+              <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-black/60">Symptom</p>
+              <p className="mt-1 text-sm leading-6">{active.symptom}</p>
+              <p className="mt-4 font-mono text-[11px] uppercase tracking-[0.08em] text-black/60">Recommended handling</p>
+              <p className="mt-1 text-sm leading-6">{active.strategy}</p>
+              {active.code ? (
+                <pre className="mt-3 overflow-x-auto border border-black bg-black p-3 font-mono text-xs leading-6 text-[#f5f5f2]">
+                  <code>{active.code}</code>
+                </pre>
+              ) : null}
+          </div>
+        ))}
+      </div>
 
       <p className="mt-4 text-xs text-black/60">
         This is a static reference: selecting a failure mode swaps locally rendered text and a code snippet. It does not

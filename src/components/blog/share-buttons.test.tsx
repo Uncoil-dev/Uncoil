@@ -10,5 +10,6 @@ describe("ShareLinks", () => {
     expect(html).toContain('aria-label="Share on LinkedIn (opens in a new tab)"');
     expect(html).toMatch(/>X<\/a>/);
     expect(html).toMatch(/>LinkedIn<\/a>/);
+    expect(html).toMatch(/<button type="button"[^>]*><span aria-live="polite">Copy link<\/span><\/button>/);
   });
 });

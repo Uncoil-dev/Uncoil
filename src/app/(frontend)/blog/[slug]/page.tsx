@@ -1,12 +1,10 @@
-import { BlogClose } from "@/components/blog/blog-close";
-import { ArticleTop } from "@/components/blog/article-top";
-import { GRID, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
+import { BlogEnd, WriterNote } from "@/components/blog/blog-end";
+import { PostTop } from "@/components/blog/post-top";
+import { PostTrace } from "@/components/blog/post-trace";
+import { GRAIN, INK_GRID } from "@/components/marketing/home/paper";
+import { HeroMarks, PAPER } from "@/components/marketing/home/hero";
 import { SeamBand } from "@/components/marketing/home/seam-band";
-import { LABEL } from "@/components/marketing/home/ui";
-import { LegalToc } from "@/components/reading/legal-toc";
-import { AuthorBio } from "@/components/blog/author-bio";
 import { MarkdocRichText } from "@/components/blog/markdoc-rich-text";
-import { BlogTableOfContents } from "@/components/blog/blog-table-of-contents";
 import { ReadPlayhead } from "@/components/reading/read-playhead";
 import { ShareButtons } from "@/components/blog/share-buttons";
 import { getReadingTime } from "@/components/blog/reading-time";
@@ -33,7 +31,6 @@ export const dynamicParams = false;
 
 /** Only articles at least this long (in reading minutes) get the thin reading line. */
 const LONG_READ_MINUTES = 5;
-const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 
 export async function generateStaticParams() {
   const posts = await getPublishedPosts();
@@ -65,7 +62,8 @@ export async function generateMetadata({
       siteName: "Uncoil",
       locale: "en_US",
       type: "article",
-      publishedTime: getPostDate(post),
+      publishedTime: post.publishedAt,
+      modifiedTime: getPostDate(post),
       authors: post.author ? [post.author] : undefined,
       images: [{ url: image, width: 1200, height: 630, alt: post.title }],
     },
@@ -101,7 +99,7 @@ function jsonLd(post: BlogPost) {
       description: post.excerpt,
       path: canonical,
       image,
-      datePublished: getPostDate(post),
+      datePublished: post.publishedAt,
       dateModified: post.updatedAt || getPostDate(post),
       author: post.author,
     }),
@@ -144,10 +142,11 @@ export default async function BlogPostPage({
   const all = (await getPublishedPosts()).filter((p) => !isInternalPost(p.slug));
   const related = selectRelatedPosts({ posts: all, preferredSlugs: post.relatedPosts, currentSlug: post.slug, categories });
   const minutes = getReadingTime(post.plainText);
-  const tocItems = post.headings.filter((h) => h.level === 2).map((h) => ({ id: h.id, title: h.text }));
-  const heroUrl = post.heroImage?.hero || post.heroImage?.src;
   const isMonitoringPost = post.slug === "ai-agent-monitoring";
   const articleClassName = isMonitoringPost ? "blog-post--monitoring" : undefined;
+
+  const parts = post.headings.filter((h) => h.level === 2);
+  const next = related.slice(0, 3).map((r) => all.find((p) => p.slug === r.slug)).filter((p): p is BlogPost => !!p).map((p) => ({ slug: p.slug!, title: p.title, excerpt: p.excerpt, label: shortDate(getPostDate(p)), minutes: getReadingTime(p.plainText), categories: p.categories }));
 
   return (
     <div className="min-h-screen overflow-x-clip bg-[#eceae3] text-[#090909]">
@@ -156,60 +155,44 @@ export default async function BlogPostPage({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd(post)).replace(/</g, "\\u003c") }}
       />
-      <article className={articleClassName}>
-        <ArticleTop
+      {/* The top and the text share one sheet: a single paper ground and grain, so the grid runs on without a seam. */}
+      <article className={`relative isolate ${articleClassName ?? ""}`} style={PAPER}>
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />
+        {/* The drafting marks run the whole sheet, so the column guides don't stop under the title. */}
+        <HeroMarks />
+        <PostTop
           title={post.title}
           excerpt={post.excerpt}
-          date={getPostDate(post)}
-          dateLabel={formatDate(getPostDate(post))}
+          date={post.publishedAt}
+          dateLabel={formatDate(post.publishedAt)}
+          updated={post.updatedAt}
+          updatedLabel={post.updatedAt ? formatDate(post.updatedAt) : undefined}
           author={post.author}
           minutes={minutes}
-          topic={categories[0]?.replace(/-/g, " ")}
-          image={heroUrl}
-          alt={post.heroImage?.alt || post.title}
         />
-
-        <PaperGround marks="blogRead">
-
-        <div className={`${WRAP} blog-post__body grid gap-10 py-12 md:py-16 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-16 xl:grid-cols-[220px_minmax(0,820px)]`}>
-          <aside className="hidden lg:block">
-            <div className="sticky top-28">
-              {tocItems.length > 2 ? <LegalToc items={tocItems} /> : null}
-              <div className="mt-8 border-t-2 border-[#090909] pt-6">
-                <ShareButtons title={post.title} />
+        <div className="blog-read relative">
+          <div className="mx-auto grid w-full max-w-[1440px] px-5 pb-16 pt-6 md:px-10 md:pb-24 md:pt-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-14 xl:gap-20">
+            <PostTrace parts={parts.map(({ id, text }) => ({ id, text }))} minutes={minutes} below={<ShareButtons title={post.title} />} />
+            <div className="min-w-0">
+              <MarkdocRichText content={post.content} />
+              <div className="mt-16 max-w-[720px]">
+                <WriterNote tags={tags}>
+                  <p>I build Uncoil by myself, and these articles come out of that work: what I needed to know to trace, test and pay for agents.</p>
+                  <p>If something here is wrong or out of date, write to me and I&apos;ll fix it.</p>
+                </WriterNote>
+                <div className="mt-8 lg:hidden"><ShareButtons title={post.title} /></div>
               </div>
-            </div>
-          </aside>
-          <div className="min-w-0">
-            <div className="lg:hidden"><BlogTableOfContents headings={post.headings} /></div>
-            <MarkdocRichText content={post.content} />
-
-            {tags.length ? (
-              <ul className={`mt-14 flex flex-wrap gap-x-5 gap-y-2 border-t-2 border-[#090909] pt-6 text-[#090909]/60 ${LABEL}`} aria-label="Tags">
-                {tags.map((tag) => (
-                  <li key={tag}>#{tag}</li>
-                ))}
-              </ul>
-            ) : null}
-
-            <div className="mt-10 flex flex-col gap-6">
-              <AuthorBio author={post.author} />
-              <div className="lg:hidden"><ShareButtons title={post.title} /></div>
             </div>
           </div>
         </div>
-        </PaperGround>
       </article>
 
-      <SeamBand from={GRID} to={INK_GRID} kind="dissolve" seed={9} />
-      <BlogClose
-        heading={isMonitoringPost ? "Recommended posts" : "Read next"}
-        label="Where to go next"
-        items={[
-          ...related.map((p) => ({ href: `/blog/${p.slug}`, title: p.title, image: p.heroImage?.card || p.heroImage?.src })),
-          { href: "/blog", title: "All articles", sub: "Back to the whole blog." },
-        ]}
-      />
+      <SeamBand from={PAPER} to={INK_GRID} kind="dissolve" seed={9} />
+      <BlogEnd next={next} />
     </div>
   );
+}
+
+function shortDate(date: string) {
+  return new Date(date).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }

@@ -2,15 +2,10 @@ import { describe, expect, it } from "vitest";
 import { answers } from "@/lib/answers";
 import { answerFormats, moreAnswers } from "./answer-data";
 import { answerScreens } from "./answer-screens";
-import { matches } from "./answer-index";
 
 describe("answer page data", () => {
   it("lists what each answer page carries, ending with its points", () => {
-    const multi = answers.find((a) => a.slug === "trace-a-multi-agent-system")!;
-    const formats = answerFormats(multi);
-    expect(formats[0]).toMatch(/steps$/);
-    expect(formats).toContain("code");
-    expect(formats.at(-1)).toMatch(/point/);
+    for (const a of answers) expect(answerFormats(a).at(-1), a.slug).toMatch(/point/);
   });
 
   it("links onward to other answers, wrapping at the end, never to itself", () => {
@@ -19,8 +14,8 @@ describe("answer page data", () => {
       expect(more).toHaveLength(Math.min(3, answers.length - 1));
       expect(more.map((m) => m.slug)).not.toContain(a.slug);
     }
-    const last = answers.at(-1)!;
-    expect(moreAnswers(answers, last.slug)[0]).toBe(answers[0]);
+    const list = ["a", "b", "c", "d"].map((slug) => ({ ...answers[0], slug }));
+    expect(moreAnswers(list, "d").map((m) => m.slug)).toEqual(["a", "b", "c"]);
   });
 
   it("gives each screen to a real answer, cut inside the picture, with its frame inside the cut", () => {
@@ -37,12 +32,5 @@ describe("answer page data", () => {
         expect(mark.y + mark.h).toBeLessThanOrEqual(crop.y + crop.h);
       }
     }
-  });
-
-  it("finds questions by every word typed, in any case", () => {
-    const eu = { slug: "keep-ai-agent-traces-in-the-eu", question: "Can I keep my AI agent traces in the EU?", formats: "" };
-    expect(matches(eu, "")).toBe(true);
-    expect(matches(eu, "eu traces")).toBe(true);
-    expect(matches(eu, "EU proxy")).toBe(false);
   });
 });

@@ -225,7 +225,7 @@ test("pageMetadata always returns og:image and twitter image values", async () =
 // Google already ranks the complete guide for "AI agent observability". Other pages own their own
 // intent instead of repeating that phrase, so they do not compete with the guide or each other.
 test("only the home page and the complete guide target the AI agent observability head term", () => {
-  for (const file of ["blog/page.tsx", "about/page.tsx", "answers/page.tsx", "compare/[slug]/page.tsx"]) {
+  for (const file of ["blog/page.tsx", "about/page.tsx", "compare/[slug]/page.tsx"]) {
     const titles = [...read(`${app}/${file}`).matchAll(/\btitle:\s*[`"]([^`"]*)[`"]/g)].map((m) => m[1]);
     assert.ok(titles.length > 0, file);
     for (const title of titles) assert.doesNotMatch(title, /ai agent observability/i, `${file}: ${title}`);

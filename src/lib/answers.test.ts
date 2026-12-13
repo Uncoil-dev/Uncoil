@@ -84,21 +84,7 @@ describe("answer links resolve", () => {
   });
 });
 
-describe("free-open-source-ai-agent-monitoring", () => {
-  it("is listed with steps or points", () => {
-    const a = answers.find((x) => x.slug === "free-open-source-ai-agent-monitoring");
-    expect(a?.question.endsWith("?")).toBe(true);
-    expect(a?.points.length).toBeGreaterThan(0);
-  });
-});
-
-describe("alert-when-ai-agent-spends-too-much", () => {
-  it("is listed with steps or points", () => {
-    const a = answers.find((x) => x.slug === "alert-when-ai-agent-spends-too-much");
-    expect(a?.question.endsWith("?")).toBe(true);
-    expect(a?.points.length).toBeGreaterThan(0);
-  });
-
+describe("answer structured data", () => {
   it("emits valid FAQPage structured data for every answer", () => {
     for (const a of answers) {
       const ld = answerFaqJsonLd(a);
@@ -112,23 +98,5 @@ describe("alert-when-ai-agent-spends-too-much", () => {
         expect(q.acceptedAnswer.text.trim(), a.slug).not.toBe("");
       }
     }
-  });
-});
-
-describe("trace-a-multi-agent-system", () => {
-  const a = answers.find((x) => x.slug === "trace-a-multi-agent-system");
-
-  it("links the trace anatomy docs and the LangGraph tracing post", () => {
-    expect(a?.link.href).toBe("/docs/trace-anatomy");
-    expect(a?.related.map((l) => l.href)).toContain("/blog/trace-langgraph-agents");
-  });
-
-  it("uses only SDK names that the package exports", async () => {
-    const sdk = await import("../../packages/ts-sdk/src/index");
-    const code = a?.code?.[0]?.text ?? "";
-    const imported = /import \{([^}]+)\} from "@uncoil\.dev\/sdk"/.exec(code)?.[1] ?? "";
-    const names = imported.split(",").map((n) => n.trim()).filter(Boolean);
-    expect(names.length).toBeGreaterThan(0);
-    for (const n of names) expect(sdk, n).toHaveProperty(n);
   });
 });

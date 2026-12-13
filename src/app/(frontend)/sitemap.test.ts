@@ -211,10 +211,10 @@ describe("sitemap docs entries", () => {
     const entries = await sitemap();
     const dated = entries.find((e) => e.url.endsWith("/answers/dated"));
     const undated = entries.find((e) => e.url.endsWith("/answers/undated"));
-    const guide = entries.find((e) => e.url.endsWith("/answers"));
+    const baseline = entries.find((e) => e.url.endsWith("/integrations"));
 
     vi.doUnmock("@/lib/answers");
     expect(dated?.lastModified).toEqual(new Date("2026-11-27T00:00:00.000Z"));
-    expect(undated?.lastModified).toEqual(guide?.lastModified);
+    expect(undated?.lastModified).toEqual(baseline?.lastModified);
   });
 });

@@ -2,6 +2,9 @@ import { v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
 import { projectPlanTier } from "../src/lib/past-due-grace";
+import type { Id } from "./_generated/dataModel";
+import { canAccessProject } from "./alerts";
+import { roleCanChange } from "./memberRoles";
 
 /**
  * Kill switch flags for the SDK's Spend Guard. A halt stops matching runs and stays until it is cleared:
@@ -96,6 +99,72 @@ export const setCap = mutation({
     if (!(Number.isFinite(maxCostUsd) && maxCostUsd > 0)) throw new Error("The cap must be a number above 0.");
     if ((project.planTier ?? "free") === "free") return { upgradeRequired: true as const };
     await ctx.db.patch(project._id, { guardMaxCostUsd: maxCostUsd });
+    return { maxCostUsd };
+  },
+});
+
+/** The signed-in member's project; `change` also needs a role that may change it. */
+async function memberProject(ctx: QueryCtx, projectId: Id<"projects">, change: boolean) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) throw new Error("Authentication required");
+  const project = await ctx.db.get(projectId);
+  if (!project || !canAccessProject(project, identity)) throw new Error("Project not found");
+  if (change && !roleCanChange(project, identity)) throw new Error("Developer access required");
+  return project;
+}
+
+/** Settings > Spend guard: the project's cost cap, whether the plan allows turning things on, and every halt in force. */
+export const forProject = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const project = await memberProject(ctx, projectId, false);
+    const halts = await ctx.db.query("guardHalts").withIndex("by_projectId_and_scope_and_target", (q) => q.eq("projectId", projectId)).take(100);
+    return {
+      maxCostUsd: project.guardMaxCostUsd ?? null,
+      paid: projectPlanTier(project, Date.now()) !== "free",
+      halts: halts.map(({ scope, target, reason, createdAt }) => ({ scope, target, reason, createdAt })),
+    };
+  },
+});
+
+/** Stop every guarded run in the project from the dashboard, the same flag as the SDK's project kill switch. */
+export const stopProject = mutation({
+  args: { projectId: v.id("projects"), reason: v.optional(v.string()) },
+  handler: async (ctx, { projectId, reason }) => {
+    const project = await memberProject(ctx, projectId, true);
+    if (projectPlanTier(project, Date.now()) === "free") return { upgradeRequired: true as const };
+    const text = (reason ?? "").trim().slice(0, MAX_REASON) || "Stopped from Settings.";
+    const existing = await ctx.db.query("guardHalts").withIndex("by_projectId_and_scope_and_target", (q) => q.eq("projectId", projectId).eq("scope", "project").eq("target", "")).first();
+    if (existing) await ctx.db.patch(existing._id, { reason: text });
+    else await ctx.db.insert("guardHalts", { projectId, scope: "project", target: "", reason: text, createdAt: Date.now() });
+    return { stopped: true as const };
+  },
+});
+
+/** Lift one halt from the dashboard; open to every plan. */
+export const clearHalt = mutation({
+  args: { projectId: v.id("projects"), scope, target: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    await memberProject(ctx, args.projectId, true);
+    const target = targetFor(args.scope, args.target);
+    const halts = await ctx.db.query("guardHalts").withIndex("by_projectId_and_scope_and_target", (q) => q.eq("projectId", args.projectId).eq("scope", args.scope).eq("target", target)).take(10);
+    for (const halt of halts) await ctx.db.delete(halt._id);
+    return { cleared: halts.length };
+  },
+});
+
+/** Set or remove the project-wide cost cap per run from the dashboard; same rules as `setCap`. */
+export const setProjectCap = mutation({
+  args: { projectId: v.id("projects"), maxCostUsd: v.union(v.number(), v.null()) },
+  handler: async (ctx, { projectId, maxCostUsd }) => {
+    const project = await memberProject(ctx, projectId, true);
+    if (maxCostUsd === null) {
+      await ctx.db.patch(projectId, { guardMaxCostUsd: undefined });
+      return { maxCostUsd: null };
+    }
+    if (!(Number.isFinite(maxCostUsd) && maxCostUsd > 0)) throw new Error("The cap must be a number above 0.");
+    if (projectPlanTier(project, Date.now()) === "free") return { upgradeRequired: true as const };
+    await ctx.db.patch(projectId, { guardMaxCostUsd: maxCostUsd });
     return { maxCostUsd };
   },
 });

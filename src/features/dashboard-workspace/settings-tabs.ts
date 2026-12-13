@@ -11,6 +11,7 @@ export const SETTINGS_TAB_GROUPS: { label: string; items: string[] }[] = [
   { label: "Access", items: ["API Keys", "LLM Connections", "Model Definitions", "MCP & CLI"] },
   { label: "Quality", items: ["Scores", "Batch Actions"] },
   { label: "Connect", items: ["Integrations", "Notifications", "Audit log"] },
+  { label: "Safety", items: ["Spend guard"] },
 ];
 
 /**

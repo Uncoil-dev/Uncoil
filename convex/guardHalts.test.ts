@@ -67,3 +67,21 @@ test("a Free project cannot set a cost cap but can always remove one", async () 
   expect(await t.mutation(api.guardHalts.setCap, { apiKeyHash: "other", maxCostUsd: 1 })).toEqual({ upgradeRequired: true });
   expect(await t.mutation(api.guardHalts.setCap, { apiKeyHash: "other", maxCostUsd: null })).toEqual({ maxCostUsd: null });
 });
+
+test("from the dashboard, a member stops every agent, sets a cap, and starts them again; viewers and strangers cannot", async () => {
+  const t = await setup();
+  const projectId = await t.run(async (ctx) => (await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", "mine")).unique())!._id);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+
+  await owner.mutation(api.guardHalts.stopProject, { projectId, reason: "bill spike" });
+  await owner.mutation(api.guardHalts.setProjectCap, { projectId, maxCostUsd: 1.5 });
+  expect(await t.query(api.guardHalts.check, { apiKeyHash: "mine", runId: "r9" })).toMatchObject({ halt: { scope: "project", reason: "bill spike" }, maxCostUsd: 1.5 });
+  expect(await owner.query(api.guardHalts.forProject, { projectId })).toMatchObject({ maxCostUsd: 1.5, paid: true, halts: [{ scope: "project", reason: "bill spike" }] });
+
+  await expect(t.withIdentity({ subject: "stranger", orgId: "elsewhere" }).query(api.guardHalts.forProject, { projectId })).rejects.toThrow();
+  await expect(t.withIdentity({ subject: "viewer", orgId: "org", orgRole: "org:viewer" }).mutation(api.guardHalts.clearHalt, { projectId, scope: "project" })).rejects.toThrow();
+
+  await owner.mutation(api.guardHalts.clearHalt, { projectId, scope: "project" });
+  await owner.mutation(api.guardHalts.setProjectCap, { projectId, maxCostUsd: null });
+  expect(await t.query(api.guardHalts.check, { apiKeyHash: "mine", runId: "r9" })).toEqual({ halt: null, maxCostUsd: null });
+});

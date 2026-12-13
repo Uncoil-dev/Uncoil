@@ -109,6 +109,8 @@ export const sendAll = internalAction({
       try {
         const email = await ownerEmail(ctx, item.ownerId);
         if (!email) continue;
+        // The "Setup help" switch in account settings turns these off.
+        if (!(await ctx.runQuery(internal.notificationPreferences.forUser, { userId: item.ownerId })).operational) continue;
         if (!(await ctx.runMutation(internal.setupNudge.claim, { projectId: item.projectId, now }))) continue;
         const link = unsubscribeUrl(process.env.CONVEX_SITE_URL, await createUnsubscribeToken("setup", item.ownerId));
         await sendEmail({

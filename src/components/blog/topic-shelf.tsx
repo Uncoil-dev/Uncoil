@@ -1,13 +1,12 @@
 "use client";
 
-import { topicId } from "./topic-id";
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { INK_GRID, InkMarks } from "@/components/marketing/home/paper";
 import { LABEL } from "@/components/marketing/home/ui";
-import { topicName, type ListPost } from "./post-rows";
+import { topicId, topicName, type ListPost } from "./post-rows";
 
 export type Topic = { name: string; posts: ListPost[] };
 
@@ -69,8 +68,8 @@ function Card({ p, ink }: { p: ListPost; ink: boolean }) {
 }
 
 /**
- * One topic: its name, a page count with arrows, then three articles at a time. The arrows step
- * through the topic's articles; the row keeps the height of a full page so nothing below jumps.
+ * One topic: its name, three articles at a time, and numbered pages under them. The row keeps the
+ * height of a full page so nothing below jumps.
  */
 export function TopicShelf({ topic, on = "cream" }: { topic: Topic; on?: "ink" | "cream" }) {
   const ink = on === "ink";

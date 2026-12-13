@@ -1,8 +1,7 @@
 import { withBlogFeed } from "@/lib/blog-feed";
 import { breadcrumbJsonLd, itemListJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
 import { ArticleIndex } from "@/components/blog/front";
-import { BlogTop } from "@/components/blog/blog-shelves";
-import { NewsBand, StartHere, TopicTiles, TryBand } from "@/components/blog/blog-sections";
+import { BlogTop, TopicShelf } from "@/components/blog/blog-shelves";
 import { PAPER } from "@/components/marketing/home/hero";
 import { BlogEnd, WriterNote } from "@/components/blog/blog-end";
 import type { ListPost } from "@/components/blog/post-rows";
@@ -48,27 +47,19 @@ export default async function BlogPage() {
       />
       <div className="relative isolate" style={PAPER}>
         <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
-        <BlogTop total={list.length} lead={list[0]} latest={list.slice(1)} topics={topics} />
-      </div>
-      <SeamBand from={PAPER} to={INK_GRID} kind="dissolve" seed={3} />
-      <TryBand />
-      <SeamBand from={INK_GRID} to={PAPER} kind="stairs" seed={5} />
-      <div className="relative isolate" style={PAPER}>
-        <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
-        <StartHere posts={list} />
-        {shelves[0] ? <TopicTiles topic={shelves[0]} /> : null}
+        <BlogTop total={list.length} lead={list[0]} latest={list.slice(1, 6)} topics={topics} />
+        {shelves.slice(0, 1).map((t) => <TopicShelf key={t.name} topic={t} />)}
       </div>
       {shelves[1] ? (
         <>
-          <SeamBand from={PAPER} to={INK_GRID} kind="dissolve" seed={9} />
-          <TopicTiles topic={shelves[1]} on="ink" />
-          <SeamBand from={INK_GRID} to={PAPER} kind="stairs" seed={11} />
+          <SeamBand from={PAPER} to={INK_GRID} kind="dissolve" seed={3} />
+          <TopicShelf topic={shelves[1]} on="ink" />
+          <SeamBand from={INK_GRID} to={PAPER} kind="stairs" seed={5} />
         </>
       ) : null}
       <div className="relative isolate" style={PAPER}>
         <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
-        {shelves.slice(2).map((t) => <TopicTiles key={t.name} topic={t} />)}
-        <NewsBand />
+        {shelves.slice(2).map((t) => <TopicShelf key={t.name} topic={t} />)}
         <ArticleIndex posts={list} topics={topics.map((t) => t.name)} />
         <div className="px-5 pb-16 md:px-10 md:pb-24">
           <div className="mx-auto max-w-[50rem]">

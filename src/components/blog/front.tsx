@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import { H2 } from "@/components/marketing/home/ui";
 import { PostRows, topicName, type ListPost } from "./post-rows";
@@ -9,21 +9,6 @@ import { PostRows, topicName, type ListPost } from "./post-rows";
 export function ArticleIndex({ posts, topics }: { posts: readonly ListPost[]; topics: readonly string[] }) {
   const [query, setQuery] = useState("");
   const [topic, setTopic] = useState<string | null>(null);
-  // A topic's "All articles" link lands here as #all-<topic> and opens the index on that topic.
-  const topicKey = topics.join("|");
-  useEffect(() => {
-    const known = topicKey.split("|");
-    const pick = () => {
-      const m = /^#all-(.+)$/.exec(window.location.hash);
-      if (m && known.includes(m[1])) {
-        setTopic(m[1]);
-        document.getElementById("all")?.scrollIntoView();
-      }
-    };
-    pick();
-    window.addEventListener("hashchange", pick);
-    return () => window.removeEventListener("hashchange", pick);
-  }, [topicKey]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return posts.filter((p) => (!topic || p.categories.includes(topic)) && (!q || `${p.title} ${p.excerpt}`.toLowerCase().includes(q)));

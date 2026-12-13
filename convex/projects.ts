@@ -410,6 +410,18 @@ function publicProject(project: Doc<"projects">) {
 
 type KeyIdentity = { subject: string; tokenIdentifier: string; email?: string };
 
+/** Refuses a name another project in the same workspace already uses (case and outer spaces ignored), so the project menu never shows two alike. */
+async function assertProjectNameFree(ctx: MutationCtx, scope: { clerkOrgId?: string; clerkUserId?: string }, name: string, except?: Id<"projects">) {
+  if (!scope.clerkOrgId && !scope.clerkUserId) return;
+  const wanted = name.trim().toLowerCase();
+  const siblings = scope.clerkOrgId
+    ? await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", scope.clerkOrgId)).collect()
+    : await ctx.db.query("projects").withIndex("by_clerkUserId", (q) => q.eq("clerkUserId", scope.clerkUserId)).collect();
+  if (siblings.some((project) => project._id !== except && project.name.trim().toLowerCase() === wanted)) {
+    throw new ConvexError({ code: "project_name_taken", message: `A project called "${name.trim()}" already exists here. Pick another name.` });
+  }
+}
+
 /** Creates a project owned by the signed-in user with a fresh API key. Shared by the dashboard and terminal login. */
 export async function insertProjectWithKey(
   ctx: MutationCtx,
@@ -438,6 +450,7 @@ export async function insertProjectWithKey(
   }
 
   const clerkOrgId = getOrgId(identity);
+  await assertProjectNameFree(ctx, { clerkOrgId, clerkUserId: identity.subject }, name);
   const slug = `${projectSlugBase(name)}-${randomHex(3)}`;
   const prefix = apiKeyPrefix();
   const plaintextApiKey = presetApiKey ?? `${prefix}${randomHex(16)}`;
@@ -1081,6 +1094,9 @@ export const updateProject = mutation({
     const updates = Object.fromEntries(
       Object.entries(validateProjectSettings(rawUpdates)).filter(([key]) => key in rawUpdates),
     ) as Partial<ReturnType<typeof validateProjectSettings>>;
+    if (updates.name !== undefined) {
+      await assertProjectNameFree(ctx, { clerkOrgId: project.clerkOrgId, clerkUserId: project.clerkUserId }, updates.name, projectId);
+    }
     const tier = projectPlanTier(project, Date.now());
     const planDays = planRetentionDays(tier);
     if (updates.retentionDays !== undefined && planDays !== null && updates.retentionDays > planDays) {

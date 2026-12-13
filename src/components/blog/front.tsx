@@ -1,84 +1,9 @@
 "use client";
 
-import Image from "next/image";
-import Link from "next/link";
 import { useMemo, useState } from "react";
-import { ArrowRight, Search } from "lucide-react";
-import { UncoilMark } from "@/components/brand/uncoil-mark";
-import { HeroMarks, PAPER } from "@/components/marketing/home/hero";
-import { GRAIN } from "@/components/marketing/home/paper";
-import { BODY, H2, LABEL, primary } from "@/components/marketing/home/ui";
+import { Search } from "lucide-react";
+import { H2 } from "@/components/marketing/home/ui";
 import { PostRows, topicName, type ListPost } from "./post-rows";
-
-// The blog's front page, drawn like the homepage hero: a plain pixel headline on the drafting
-// sheet, then one wide dark frame on a yellow hard shadow. Where the homepage frame holds the live
-// demo, this one holds an article; its tabs switch between the newest article and the newest in
-// each of the biggest topics.
-
-const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
-const Arrow = () => <ArrowRight className="size-4 shrink-0 transition-transform group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden="true" />;
-
-export type Shelf = { name: string; post: ListPost };
-
-export function BlogFront({ total, shelves }: { total: number; shelves: readonly Shelf[] }) {
-  const [tab, setTab] = useState(0);
-  const shelf = shelves[tab] ?? shelves[0];
-  return (
-    <section className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="blog-title">
-      <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
-      <HeroMarks />
-      <div className={`${WRAP} pt-16 md:pt-24`}>
-        <h1 id="blog-title" className="max-w-[14ch] font-pixel text-[clamp(3rem,7vw,7rem)] normal-case leading-[0.88] tracking-[-0.07em]">
-          Notes on agents that break<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
-        </h1>
-        <p className={`mt-6 max-w-[34rem] text-[#090909]/75 ${BODY}`}>
-          {total} articles on tracing, testing and paying for AI agents, written while building Uncoil.
-        </p>
-        <div className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
-          <a href="#all" className={`w-full sm:w-auto ${primary("cream")}`}>
-            See all {total} <Arrow />
-          </a>
-          <a href="/blog/rss.xml" className="inline-flex min-h-11 items-center gap-2 px-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909]/75 underline decoration-[#090909]/30 underline-offset-4 hover:text-[#090909] focus-visible:outline-2 focus-visible:outline-[#090909]">
-            Or follow the RSS feed
-          </a>
-        </div>
-      </div>
-
-      {shelf ? (
-        <div className="mx-auto mt-14 w-full max-w-[1360px] px-5 pb-16 md:px-6 md:pb-24">
-          <div className="border-2 border-[#090909] bg-[#0c0c0b] text-[#eceae3] shadow-[10px_10px_0_0_#f4d44d] md:shadow-[14px_14px_0_0_#f4d44d]">
-            <div className="flex items-center border-b-2 border-[#eceae3]/15">
-              <span className="flex min-h-11 items-center self-stretch border-r-2 border-[#eceae3]/15 px-4" aria-hidden="true"><UncoilMark className="h-3" /></span>
-              <div role="tablist" aria-label="Show the newest article in" className="flex min-w-0 overflow-x-auto">
-                {shelves.map((s, i) => (
-                  <button key={s.name} type="button" role="tab" aria-selected={i === tab} onClick={() => setTab(i)} className={`relative min-h-11 shrink-0 px-3 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#f4d44d] sm:px-4 ${i === tab ? "text-[#eceae3]" : "text-[#eceae3]/50 hover:text-[#eceae3]"}`}>
-                    {s.name}
-                    {i === tab && <span className="absolute inset-x-3 -bottom-[2px] h-[2px] bg-[#f4d44d]" />}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <Link href={`/blog/${shelf.post.slug}`} className="group grid focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#f4d44d] lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-              <div className="relative aspect-[16/9] overflow-hidden border-b-2 border-[#eceae3]/15 bg-[#151513] lg:border-b-0 lg:border-r-2">
-                {shelf.post.image ? (
-                  <Image key={shelf.post.slug} src={shelf.post.image} alt={shelf.post.alt || ""} fill priority sizes="(min-width: 1024px) 760px, 100vw" className="object-cover transition-transform duration-500 group-hover:scale-[1.02] motion-reduce:transition-none" />
-                ) : null}
-              </div>
-              <div className="flex min-w-0 flex-col justify-between gap-8 p-6 md:p-10">
-                <div>
-                  <p className={`text-[#eceae3]/55 ${LABEL}`}>{shelf.post.label} · {shelf.post.minutes} min read</p>
-                  <h2 className="mt-5 font-pixel text-[clamp(1.9rem,3vw,3rem)] leading-[0.95] tracking-[-0.06em] text-balance">{shelf.post.title}</h2>
-                  <p className="mt-5 line-clamp-4 text-[15px] leading-7 text-[#eceae3]/70">{shelf.post.excerpt}</p>
-                </div>
-                <span className={`w-fit ${primary("ink")}`}>Read it <Arrow /></span>
-              </div>
-            </Link>
-          </div>
-        </div>
-      ) : null}
-    </section>
-  );
-}
 
 /** Every article in a two-column ruled index, with a search box and one tab per topic. */
 export function ArticleIndex({ posts, topics }: { posts: readonly ListPost[]; topics: readonly string[] }) {

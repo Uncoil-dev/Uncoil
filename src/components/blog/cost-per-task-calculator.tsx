@@ -11,7 +11,7 @@ type CostPerTaskCalculatorProps = {
 };
 
 function formatUsd(value: number): string {
-  if (!Number.isFinite(value)) return "—";
+  if (!Number.isFinite(value)) return "n/a";
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",

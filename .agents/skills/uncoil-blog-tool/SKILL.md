@@ -59,6 +59,7 @@ This framework is mandatory even when the user does not mention it. The content 
 - Keep one canonical source for each fact; link instead of duplicating volatile procedures across files.
 - Put internal links in natural prose. Never use `click here`, `read more`, `Related guide`, a bare URL, a self-link, or a draft/missing target.
 - Preserve Uncoil terminology and lowercase product name where the surrounding copy uses it.
+- Write like a person, not a model. Never use em dashes. Avoid the signs listed in Wikipedia's "Signs of AI writing": AI words (delve, leverage, robust, pivotal, testament, showcase, unlock), puffery ("plays a key role", "evolving landscape"), "-ing" tails that add claimed significance, "not just X, but Y" contrasts, vague authorities ("experts say"), rule-of-three padding, and summary openers ("In conclusion,"). `npm run check:writing` finds the word and phrase signs, and `validate:blog` fails on them; sentence shape still needs a read.
 
 ## Verification
 

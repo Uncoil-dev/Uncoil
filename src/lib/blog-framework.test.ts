@@ -41,3 +41,9 @@ test("a focused post of 1,500 words is long enough; length follows the topic, no
   const issues = validateBlogFramework([{ slug: "focused", draft: false, heroImage: undefined, body, headings: [] }]);
   assert.ok(!issues.some((issue) => issue.code === "too-short"));
 });
+
+test("a shared interactive piece such as the trace viewer counts as the post's interaction", () => {
+  const body = '{% mini-trace title="run" spans=[] /%}';
+  const issues = validateBlogFramework([{ slug: "viewer", draft: false, heroImage: undefined, body, headings: [] }]);
+  assert.ok(!issues.some((issue) => issue.code === "missing-interaction"));
+});

@@ -52,7 +52,7 @@ const CHECKLISTS: Record<ChangeType, ChecklistItem[]> = {
     {
       check: "Eval suite",
       level: "required",
-      detail: "Run the full representative dataset, not a targeted subset — a model swap can shift behavior anywhere in the distribution.",
+      detail: "Run the full representative dataset, not a targeted subset, since a model swap can shift behavior anywhere in the distribution.",
     },
     {
       check: "Staged exposure",
@@ -62,9 +62,9 @@ const CHECKLISTS: Record<ChangeType, ChecklistItem[]> = {
     {
       check: "Rollback trigger",
       level: "required",
-      detail: "Set thresholds for quality, error rate, and cost per run — a model change can regress any of the three independently.",
+      detail: "Set thresholds for quality, error rate, and cost per run, since a model change can regress any of the three independently.",
     },
-    { check: "Owner", level: "required", detail: "Name an owner who can compare cost and quality dashboards during the window, not just uptime." },
+    { check: "Owner", level: "required", detail: "Name an owner who can compare cost and quality dashboards during the window, plus uptime." },
   ],
   tool: [
     {
@@ -87,7 +87,7 @@ const CHECKLISTS: Record<ChangeType, ChecklistItem[]> = {
       level: "required",
       detail: "Define a tool-error-rate and unauthorized-call threshold; a broken tool integration should stop routing immediately.",
     },
-    { check: "Owner", level: "required", detail: "Name the owner of the tool integration, not only the agent — the fix may live in either system." },
+    { check: "Owner", level: "required", detail: "Name the owner of the tool integration and the agent, because the fix may live in either system." },
   ],
   retrieval: [
     {
@@ -126,12 +126,12 @@ const CHECKLISTS: Record<ChangeType, ChecklistItem[]> = {
     {
       check: "Staged exposure",
       level: "required",
-      detail: "Orchestration changes tend to have the widest blast radius — start narrow and watch every downstream step.",
+      detail: "Orchestration changes tend to have the widest blast radius, so start narrow and watch every downstream step.",
     },
     {
       check: "Rollback trigger",
       level: "required",
-      detail: "Define thresholds per affected step, not only the final outcome, so a mid-workflow regression is caught early.",
+      detail: "Define thresholds per affected step and for the final outcome, so a mid-workflow regression is caught early.",
     },
     { check: "Owner", level: "required", detail: "Name the owner of the overall workflow, since the failure may span several individually-owned components." },
   ],

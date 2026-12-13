@@ -2,10 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import YAML from "yaml";
+import { findSigns } from "../../../../scripts/ai-writing-signs.mjs";
 
 const SCRIPT_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPOSITORY_ROOT = path.resolve(SCRIPT_DIRECTORY, "../../../..");
-const APPROVED_INTERACTIONS = ["trace-scenario"];
+const APPROVED_INTERACTIONS = ["trace-scenario", "mini-trace", "trace-replay", "trace-questions", "stacked-chart"];
 const NOTE_LABELS = [
   "Field note",
   "Decision rule",
@@ -251,6 +252,12 @@ export function validateBlogPost(input, options = {}) {
   }, 0);
   if (interactionCount !== 1) {
     addIssue(issues, "interaction", `Found ${interactionCount} approved interaction(s); use exactly one purposeful deterministic interaction.`);
+  }
+
+  const signs = findSigns(body);
+  if (signs.length > 0) {
+    const sample = signs.slice(0, 5).map((sign) => `${sign.kind} "${sign.match}"`).join("; ");
+    addIssue(issues, "ai-writing", `Found ${signs.length} sign(s) of machine-written prose (${sample}). Rewrite them in plain words; run node scripts/ai-writing-signs.mjs for the full list.`);
   }
 
   const internalLinks = [...body.matchAll(/\[[^\]]+\]\(\/blog\/([^)#?\s]+)(?:#[^)\s]+)?\)/g)]

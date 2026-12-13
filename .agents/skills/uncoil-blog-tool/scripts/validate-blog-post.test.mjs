@@ -92,3 +92,22 @@ Fixture.
     fs.rmSync(fixtureRoot, { recursive: true, force: true });
   }
 });
+
+test("the gate flags machine-sounding prose and ignores the same words inside code", () => {
+  const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "uncoil-blog-signs-"));
+  try {
+    const blogDirectory = path.join(fixtureRoot, "content", "blog");
+    fs.mkdirSync(blogDirectory, { recursive: true });
+    const post = (body) => `---\ntitle: T\nslug: t\nexcerpt: E\npublishedAt: 2026-08-26T12:00:00.000Z\nauthor: Uncoil Team\ndraft: true\n---\n\n${body}\n`;
+    const file = path.join(blogDirectory, "t.mdoc");
+
+    fs.writeFileSync(file, post("Record the mechanism, not just the transcript. This is a testament to tracing \u2014 truly."));
+    const flagged = validateBlogPost(file, { repositoryRoot: fixtureRoot }).issues.find((issue) => issue.code === "ai-writing");
+    assert.match(flagged?.message ?? "", /Found 4 sign/);
+
+    fs.writeFileSync(file, post("Record the mechanism along with the transcript.\n\n```js\nconst note = \"not just a testament\";\n```"));
+    assert.ok(!validateBlogPost(file, { repositoryRoot: fixtureRoot }).issues.some((issue) => issue.code === "ai-writing"));
+  } finally {
+    fs.rmSync(fixtureRoot, { recursive: true, force: true });
+  }
+});

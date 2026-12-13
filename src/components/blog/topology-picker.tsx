@@ -51,7 +51,7 @@ export function TopologyPicker() {
       <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/60">Topology trade-off explorer</p>
       <p className="mt-2 text-sm leading-6 text-black/70">
         Pick a topology to see how it scores on latency, blast radius, cost, and debugging difficulty. The comparison is
-        qualitative and directional — use it to frame a design conversation, not to size a specific system.
+        qualitative and directional. Use it to frame a design conversation and leave system sizing to real measurements.
       </p>
 
       <div className="mt-4 flex flex-wrap gap-2" role="radiogroup" aria-label="Choose a multi-agent topology">

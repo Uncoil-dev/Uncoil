@@ -42,6 +42,7 @@ This project uses Convex as its backend. **Always read `convex/_generated/ai/gui
 - Keep internal ticket ids and tracker links out of code, comments, commits and PR text; this repository is public.
 - Write PR descriptions as a plain summary of what changed and why, with nothing about who asked or how the work was scheduled.
 - Never add a lint-disable comment without owner approval. Fix the cause, or ask the owner.
+- Everything we write (site copy, blog posts, docs, emails, PR text, messages to the owner) must read as written by a person. Never use em dashes. Avoid the signs in Wikipedia's "Signs of AI writing": AI words (delve, leverage, robust, pivotal, testament, showcase, unlock, seamless), puffery ("plays a key role", "evolving landscape", "serves as"), "-ing" tails that add claimed significance, "not just X, but Y" contrasts, vague authorities ("experts say"), rule-of-three padding, and summary openers ("In conclusion,"). Run `npm run check:writing -- <files>` on changed text; it finds the word and phrase signs, and sentence shape still needs a read.
 
 ## Internal notes
 

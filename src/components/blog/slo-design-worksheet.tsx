@@ -30,7 +30,7 @@ const TEMPLATES: Record<IndicatorType, WorksheetTemplate> = {
     thresholdRange:
       "A team might start around 99.5% for an internal tool and revise upward once real traffic patterns are known.",
     watchOut:
-      "A green availability number says nothing about whether the response was correct — pair it with a reliability and quality SLI, never publish it alone.",
+      "A green availability number says nothing about whether the response was correct. Pair it with a reliability and quality SLI, never publish it alone.",
   },
   reliability: {
     label: "Reliability",
@@ -41,7 +41,7 @@ const TEMPLATES: Record<IndicatorType, WorksheetTemplate> = {
     thresholdRange:
       "A team might start around 97% completion-without-error for a multi-step workflow and tighten it as instrumentation matures.",
     watchOut:
-      "A run that retries three times and eventually succeeds still cost money and time — track retry rate as a companion signal, not just the pass/fail outcome.",
+      "A run that retries three times and eventually succeeds still cost money and time. Track retry rate as a companion signal next to the pass/fail outcome.",
   },
   quality: {
     label: "Quality",
@@ -52,7 +52,7 @@ const TEMPLATES: Record<IndicatorType, WorksheetTemplate> = {
     thresholdRange:
       "A team might start around 90% pass rate on a rubric-scored sample and treat that number as provisional until a full release cycle of data exists.",
     watchOut:
-      "Quality is rarely one number — a single composite score can hide a schema-format regression behind an unchanged accuracy figure. Track format compliance and correctness as separate SLIs.",
+      "Quality is rarely one number, and a single composite score can hide a schema-format regression behind an unchanged accuracy figure. Track format compliance and correctness as separate SLIs.",
   },
   efficiency: {
     label: "Efficiency",
@@ -63,7 +63,7 @@ const TEMPLATES: Record<IndicatorType, WorksheetTemplate> = {
     thresholdRange:
       "A team might start with a hypothetical ceiling like $0.15 per successful task and a p95 latency ceiling of 12 seconds, both specific to their own workflow.",
     watchOut:
-      "Cost per run and cost per successful task diverge fast under a high retry rate — a cheaper-looking model can be more expensive once failed attempts are counted.",
+      "Cost per run and cost per successful task diverge fast under a high retry rate, and a cheaper-looking model can be more expensive once failed attempts are counted.",
   },
 };
 

@@ -1,5 +1,8 @@
 import type { BlogPost } from "./markdoc-blog";
 
+/** Any of the shared interactive blog pieces counts as the post's interaction. */
+const INTERACTION_TAG = /\{%\s*(?:trace-scenario|mini-trace|trace-replay|trace-questions|stacked-chart|eval-source-explorer|failure-mode-explorer|rollout-strategy-picker|trace-field-explorer)\b/;
+
 export type BlogFrameworkIssue = {
   slug: string;
   code: "missing-hero" | "missing-interaction" | "too-few-sections" | "missing-action" | "too-short" | "too-long" | "missing-visual" | "missing-code" | "missing-note" | "missing-emphasis" | "missing-faq" | "faq-too-early" | "multiple-faq-sections";
@@ -52,7 +55,7 @@ export function validateBlogFramework(posts: Pick<BlogPost, "slug" | "draft" | "
         issues.push({ slug: post.slug, code: "faq-too-early", message: "The FAQ belongs after the main teaching content, not in the opening third." });
       }
     }
-    if (!/\{%\s*trace-scenario\b/.test(post.body)) {
+    if (!INTERACTION_TAG.test(post.body)) {
       issues.push({ slug: post.slug, code: "missing-interaction", message: "Published posts need one purposeful interactive scenario." });
     }
     if (post.headings.filter((heading) => heading.level === 2).length < 6) {

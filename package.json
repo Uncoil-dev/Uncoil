@@ -11,6 +11,7 @@
     "start": "next start",
     "lint": "eslint src convex scripts",
     "typecheck": "tsc --noEmit",
+    "check:writing": "node scripts/ai-writing-signs.mjs",
     "validate:blog": "node .agents/skills/uncoil-blog-tool/scripts/validate-blog-post.mjs",
     "test:ci-scripts": "node --test scripts/ci/pr-description.test.mjs scripts/ci/known-flaky.test.mjs scripts/ci/release-version.test.mjs scripts/ci/lockfile-sync.test.mjs scripts/ci/eval-comment.test.mjs scripts/ci/price-refresh.test.mjs scripts/ci/strip-ai-footer.test.mjs scripts/ci/resolve-app-version.test.mjs",
     "test:blog-quality": "node --test .agents/skills/uncoil-blog-tool/scripts/validate-blog-post.test.mjs",

@@ -1,12 +1,4 @@
 import { coreAnswers } from "./core";
-import { noPerSeatPricing } from "./entries/ai-agent-observability-without-per-seat-pricing";
-import { traceRetention } from "./entries/how-long-are-ai-agent-traces-kept";
-import { traceWithoutProxy } from "./entries/trace-llm-calls-without-a-proxy";
-import { codingAgentTraces } from "./entries/see-what-your-coding-agent-did";
-import { freeOpenSourceMonitoring } from "./entries/free-open-source-ai-agent-monitoring";
-import { alertOnAgentSpend } from "./entries/alert-when-ai-agent-spends-too-much";
-import { keepTracesInEu } from "./entries/keep-ai-agent-traces-in-the-eu";
-import { traceMultiAgentSystem } from "./entries/trace-a-multi-agent-system";
 import { faqJsonLd, pageMetadata } from "@/lib/seo";
 import type { Answer } from "./types";
 
@@ -18,14 +10,6 @@ export type { Answer };
  */
 export const answers: readonly Answer[] = [
   ...coreAnswers,
-  noPerSeatPricing,
-  traceRetention,
-  traceWithoutProxy,
-  codingAgentTraces,
-  freeOpenSourceMonitoring,
-  alertOnAgentSpend,
-  keepTracesInEu,
-  traceMultiAgentSystem,
 ];
 
 /** FAQPage structured data for an answer page: its question and answer. */

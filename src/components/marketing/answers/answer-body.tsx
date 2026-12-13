@@ -9,7 +9,7 @@ import { BODY, H2, LABEL, WRAP, primary } from "@/components/marketing/home/ui";
 import { answerFormats, moreAnswers } from "./answer-data";
 import { answerScreen } from "./answer-screens";
 import { AnswerPicture } from "./answer-picture";
-import { Stop } from "./answers-hub";
+import { Stop } from "./stop";
 
 const QUESTION = "font-pixel normal-case text-[clamp(2.3rem,4.6vw,4.6rem)] leading-[0.92] tracking-[-0.06em] text-balance";
 const ANSWER = "text-lg leading-8 md:text-[1.375rem] md:leading-9";
@@ -45,8 +45,8 @@ export function AnswerTop({ a }: { a: Answer }) {
     <PaperGround marks="askTop" rich>
       <section className="px-5 pb-16 pt-10 md:px-10 md:pb-20 md:pt-14" aria-label="Short answer">
         <div className={WRAP}>
-          <Link href="/answers" className={`inline-flex min-h-11 items-center gap-2 ${LABEL} text-[#090909]/70 hover:text-[#090909]`}>
-            <ArrowLeft className="size-3.5" aria-hidden="true" /> All answers
+          <Link href="/docs" className={`inline-flex min-h-11 items-center gap-2 ${LABEL} text-[#090909]/70 hover:text-[#090909]`}>
+            <ArrowLeft className="size-3.5" aria-hidden="true" /> All docs
           </Link>
           {screen ? (
             <div className="mt-6 grid gap-12 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:items-center lg:gap-14">
@@ -211,9 +211,6 @@ export function MoreAnswers({ a }: { a: Answer }) {
               </Link>
             </li>
           </ul>
-          <Link href="/answers" className={`mt-10 inline-flex min-h-11 items-center gap-2 ${LABEL} text-[#eceae3]/70 hover:text-[#eceae3]`}>
-            <ArrowLeft className="size-3.5" aria-hidden="true" /> All {answers.length} questions
-          </Link>
         </div>
       </section>
     </>

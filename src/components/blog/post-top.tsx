@@ -1,12 +1,11 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { HeroMarks, PAPER } from "@/components/marketing/home/hero";
-import { GRAIN } from "@/components/marketing/home/paper";
+import { HeroMarks } from "@/components/marketing/home/hero";
 import { BODY, LABEL } from "@/components/marketing/home/ui";
 
 /**
  * An article's top, drawn like the homepage hero: back link, the title as a big pixel headline,
- * the summary and the date line; the text starts right below.
+ * the summary and the date line; the text starts right below, on the same sheet of paper.
  */
 export function PostTop({
   title,
@@ -25,8 +24,7 @@ export function PostTop({
 }) {
   const ends = /[.?!:]$/.test(title.trim());
   return (
-    <header className="relative isolate overflow-hidden text-[#090909]" style={PAPER}>
-      <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
+    <header className="relative isolate overflow-hidden text-[#090909]">
       <HeroMarks />
       <div className="mx-auto w-full max-w-[1360px] px-5 pt-10 md:px-10 md:pt-16">
         <Link href="/blog" className={`inline-flex min-h-11 items-center gap-2 text-black/60 hover:text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`}>

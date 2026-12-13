@@ -14,7 +14,10 @@ import { RubricSelector, RubricSelectorOption } from "@/components/blog/rubric-s
 import { SloDesignWorksheet } from "@/components/blog/slo-design-worksheet";
 import { TopologyPicker } from "@/components/blog/topology-picker";
 import { ToolPermissionMatrix } from "@/components/blog/tool-permission-matrix";
+import { CompareBars } from "@/components/blog/compare-bars";
+import { FlowSteps } from "@/components/blog/flow-steps";
 import { MiniTrace } from "@/components/blog/mini-trace";
+import { StepThrough } from "@/components/blog/step-through";
 import { StackedChart } from "@/components/blog/stacked-chart";
 import { TraceFieldExplorer } from "@/components/blog/trace-field-explorer";
 import { slugifyBlogHeading, type BlogPost } from "@/lib/markdoc-blog";
@@ -113,6 +116,9 @@ export function MarkdocRichText({ content }: Pick<BlogPost, "content">) {
           "eval-source-explorer": EvalSourceExplorer,
           "eval-source-option": EvalSourceOption,
           "mini-trace": MiniTrace,
+          "step-through": StepThrough,
+          "compare-bars": CompareBars,
+          "flow-steps": FlowSteps,
           "stacked-chart": StackedChart,
           "trace-field-explorer": TraceFieldExplorer,
           "rubric-selector": RubricSelector,

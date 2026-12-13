@@ -1,7 +1,8 @@
 import { BlogEnd, WriterNote } from "@/components/blog/blog-end";
 import { PostTop } from "@/components/blog/post-top";
 import { PostTrace } from "@/components/blog/post-trace";
-import { GRID, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
+import { GRAIN, INK_GRID } from "@/components/marketing/home/paper";
+import { PAPER } from "@/components/marketing/home/hero";
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { MarkdocRichText } from "@/components/blog/markdoc-rich-text";
 import { ReadPlayhead } from "@/components/reading/read-playhead";
@@ -153,7 +154,9 @@ export default async function BlogPostPage({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd(post)).replace(/</g, "\\u003c") }}
       />
-      <article className={articleClassName}>
+      {/* The top and the text share one sheet: a single paper ground and grain, so the grid runs on without a seam. */}
+      <article className={`relative isolate ${articleClassName ?? ""}`} style={PAPER}>
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />
         <PostTop
           title={post.title}
           excerpt={post.excerpt}
@@ -162,8 +165,8 @@ export default async function BlogPostPage({
           author={post.author}
           minutes={minutes}
         />
-        <PaperGround marks="blogRead" className="blog-read">
-          <div className="mx-auto grid w-full max-w-[1440px] px-5 pb-16 pt-12 md:px-10 md:pb-24 md:pt-20 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-14 xl:gap-20">
+        <div className="blog-read relative">
+          <div className="mx-auto grid w-full max-w-[1440px] px-5 pb-16 pt-6 md:px-10 md:pb-24 md:pt-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-14 xl:gap-20">
             <PostTrace parts={parts.map(({ id, text }) => ({ id, text }))} minutes={minutes} below={<ShareButtons title={post.title} />} />
             <div className="min-w-0">
               <MarkdocRichText content={post.content} />
@@ -176,10 +179,10 @@ export default async function BlogPostPage({
               </div>
             </div>
           </div>
-        </PaperGround>
+        </div>
       </article>
 
-      <SeamBand from={GRID} to={INK_GRID} kind="dissolve" seed={9} />
+      <SeamBand from={PAPER} to={INK_GRID} kind="dissolve" seed={9} />
       <BlogEnd next={next} />
     </div>
   );

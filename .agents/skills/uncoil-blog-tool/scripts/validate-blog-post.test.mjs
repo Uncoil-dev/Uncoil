@@ -92,3 +92,20 @@ Fixture.
     fs.rmSync(fixtureRoot, { recursive: true, force: true });
   }
 });
+
+test("the writing check flags machine-written patterns and ignores code", async () => {
+  const { findAiTells } = await import("./ai-writing-tells.mjs");
+  const kinds = findAiTells([
+    "## Why Tracing Matters For Every Team",
+    "Traces matter — a lot.",
+    "Tracing is not only faster but also cheaper, highlighting the gap.",
+    "- **Datasets.** Stored per project.",
+    "This is a testament to the design.",
+    "```",
+    "const x = a — b; // delve",
+    "```",
+    "Use `--flag` here.",
+  ].join("\n")).map((tell) => tell.kind);
+  assert.deepEqual(kinds.sort(), ["ai-word", "bold-label", "dash", "ing-tail", "not-only-but", "title-case-heading"]);
+  assert.deepEqual(findAiTells("Ranges like 800–1,200 words are fine. Plain sentences pass."), []);
+});

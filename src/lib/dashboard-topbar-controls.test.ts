@@ -17,4 +17,10 @@ describe("topbarControlsFor", () => {
       expect(topbarControlsFor(`/dashboard/abc/${page}`)).toEqual({ range: false, environment: false, filters: false });
     }
   });
+
+  it("hides all controls on account-wide pages that sit beside project ids", () => {
+    for (const page of ["organizations", "organization-settings", "projects", "account", "members"]) {
+      expect(topbarControlsFor(`/dashboard/${page}`)).toEqual({ range: false, environment: false, filters: false });
+    }
+  });
 });

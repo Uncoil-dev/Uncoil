@@ -11,7 +11,7 @@ Create useful, accurate content and place it where Uncoil actually consumes it. 
 
 ### Hard length gate
 
-Length follows the topic: write only what the reader needs, most posts land between 1,200 and 2,500 body words (excluding frontmatter), and the content contract rejects anything under 800 or over 10,000. Never pad to reach a length. A post earns its place with first-hand material: real Uncoil traces or screenshots, numbers we measured, code we ran. Generic explanation that any model could write is the main risk to rankings, not a low word count. Verify the count with the repository content contract before PR review.
+Length follows the topic: write only what the reader needs, most posts land between 1,200 and 2,500 body words (excluding frontmatter), and there is no minimum (the content contract only rejects anything over 10,000). Never pad to reach a length. A post earns its place with first-hand material: real Uncoil traces or screenshots, numbers we measured, code we ran. Generic explanation that any model could write is the main risk to rankings, not a low word count. Verify the count with the repository content contract before PR review.
 
 1. Read `references/content-map.md`, `references/quality-bar.md`, `references/interactive-content.md`, and `references/blog-quality-blueprint.md`. Select the destination before drafting and never create an orphan Markdown file for a public route.
 2. Inspect the product source, SDK, API, or nearby content that proves technical claims. Mark uncertain claims instead of inventing details.

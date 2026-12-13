@@ -106,5 +106,19 @@
     "vite": "^8.4.2",
     "vitest": "^5.1.1",
     "xml-crypto": "^6.4.0"
+  },
+  "overrides": {
+    "@opentelemetry/auto-instrumentations-node": "~0.81.2",
+    "gaxios": "^7.3.1",
+    "inngest": {
+      "zod": "^4.6.7"
+    }
+  },
+  "pnpm": {
+    "overrides": {
+      "@opentelemetry/auto-instrumentations-node": "~0.81.2",
+      "gaxios": "^7.3.1",
+      "inngest>zod": "^4.6.7"
+    }
   }
 }

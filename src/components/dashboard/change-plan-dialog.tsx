@@ -150,7 +150,7 @@ export function ChangePlanDialog({ open, onOpenChange, current, initial, initial
                       <dd className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 font-mono text-[13px]">
                         <span className="text-[#6B7380]">{tile.from}</span>
                         <ArrowRight aria-label={up ? "up to" : "down to"} className={cn("size-3 self-center", up ? "-rotate-45" : "rotate-45", tone)} />
-                        <span className={cn("font-semibold", tone)}>{tile.to}</span>
+                        <span className="font-semibold text-[#E6E9EE]">{tile.to}</span>
                       </dd>
                       {tile.label === "Spans a month" && usedSpans !== undefined ? <SpanBar used={usedSpans} from={planById(from).spanLimit} to={target.spanLimit} /> : null}
                     </div>

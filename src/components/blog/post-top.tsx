@@ -11,6 +11,8 @@ export function PostTop({
   excerpt,
   date,
   dateLabel,
+  updated,
+  updatedLabel,
   author,
   minutes,
 }: {
@@ -18,6 +20,9 @@ export function PostTop({
   excerpt: string;
   date: string;
   dateLabel: string;
+  /** Last edit, shown only when it falls on a later day than the publish date. */
+  updated?: string;
+  updatedLabel?: string;
   author?: string;
   minutes: number;
 }) {
@@ -34,7 +39,10 @@ export function PostTop({
         </h1>
         <p className={`mt-6 max-w-[42rem] text-[#090909]/75 ${BODY}`}>{excerpt}</p>
         <p className={`mt-6 flex flex-wrap gap-x-5 gap-y-1 text-black/55 ${LABEL}`}>
-          <time dateTime={date}>{dateLabel}</time>
+          <span>Published <time dateTime={date}>{dateLabel}</time></span>
+          {updated && updatedLabel && updatedLabel !== dateLabel ? (
+            <span className="text-black/80">Updated <time dateTime={updated}>{updatedLabel}</time></span>
+          ) : null}
           <span>{minutes} min read</span>
           {author ? <span>By {author}</span> : null}
         </p>

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { ArticleIndex } from "./front";
 import { BlogTop } from "./blog-shelves";
 import { topicName } from "./post-rows";
+import { PostTop } from "./post-top";
 
 const post = { slug: "first", title: "First post", excerpt: "e", label: "Jan 1, 2026", minutes: 4, categories: ["cost-management"] };
 
@@ -43,5 +44,17 @@ describe("TopicShelf", () => {
     const html = renderToStaticMarkup(createElement(TopicShelf, { topic: { name: "engineering", posts } }));
     expect(html.match(/href="\/blog\/p-\d"/g)).toHaveLength(7);
     expect(html).toContain("Page 1 of 3");
+  });
+});
+
+describe("PostTop", () => {
+  const base = { title: "T", excerpt: "E", date: "2026-09-03", dateLabel: "Sep 3, 2026", minutes: 9 };
+  it("shows when an article was last edited, next to when it was published", () => {
+    const html = renderToStaticMarkup(createElement(PostTop, { ...base, updated: "2026-12-13", updatedLabel: "Dec 13, 2026" }));
+    expect(html).toMatch(/Published <time dateTime="2026-09-03">Sep 3, 2026<\/time>.*Updated <time dateTime="2026-12-13">Dec 13, 2026<\/time>/);
+  });
+  it("leaves out the updated date when the article was edited the day it was published", () => {
+    const html = renderToStaticMarkup(createElement(PostTop, { ...base, updated: "2026-09-03T15:00", updatedLabel: "Sep 3, 2026" }));
+    expect(html).not.toContain("Updated");
   });
 });

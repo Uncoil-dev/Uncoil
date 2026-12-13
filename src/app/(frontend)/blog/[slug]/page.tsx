@@ -62,7 +62,8 @@ export async function generateMetadata({
       siteName: "Uncoil",
       locale: "en_US",
       type: "article",
-      publishedTime: getPostDate(post),
+      publishedTime: post.publishedAt,
+      modifiedTime: getPostDate(post),
       authors: post.author ? [post.author] : undefined,
       images: [{ url: image, width: 1200, height: 630, alt: post.title }],
     },
@@ -98,7 +99,7 @@ function jsonLd(post: BlogPost) {
       description: post.excerpt,
       path: canonical,
       image,
-      datePublished: getPostDate(post),
+      datePublished: post.publishedAt,
       dateModified: post.updatedAt || getPostDate(post),
       author: post.author,
     }),
@@ -162,8 +163,10 @@ export default async function BlogPostPage({
         <PostTop
           title={post.title}
           excerpt={post.excerpt}
-          date={getPostDate(post)}
-          dateLabel={formatDate(getPostDate(post))}
+          date={post.publishedAt}
+          dateLabel={formatDate(post.publishedAt)}
+          updated={post.updatedAt}
+          updatedLabel={post.updatedAt ? formatDate(post.updatedAt) : undefined}
           author={post.author}
           minutes={minutes}
         />

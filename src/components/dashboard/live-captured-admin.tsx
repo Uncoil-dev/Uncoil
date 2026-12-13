@@ -2,6 +2,7 @@
 
 import { projectFacts } from "@/components/dashboard/project-general-panel";
 import Link from "next/link";
+import { projectCreateError } from "@/lib/project-errors";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -31,7 +32,8 @@ export function LiveCapturedAdmin({ projectId, section }: { projectId: string; s
     await createAlert({ projectId: projectId as Id<"projects">, runId: `manual:${input.name.trim()}`, type: input.metric, message: `${input.name.trim()} threshold: ${input.threshold}`, triggeredAt: new Date().toISOString(), state: "active" });
   }
   async function saveSettings(input: { name: string }) {
-    await updateProject({ projectId: projectId as Id<"projects">, name: input.name });
+    // Show the plain reason (such as a name already in use) instead of the raw server error.
+    try { await updateProject({ projectId: projectId as Id<"projects">, name: input.name }); } catch (error) { throw new Error(projectCreateError(error, "Unable to save settings").message); }
   }
   async function changeAlertState(input: { alertId: string; state: "active" | "resolved" | "muted" }) {
     await updateAlertState({ alertId: input.alertId as Id<"alerts">, state: input.state });

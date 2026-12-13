@@ -166,3 +166,15 @@ test("erasing a run with more rows than one call may read stops early and finish
   expect(await owner.mutation(api.projectData.eraseRuns, args)).toMatchObject({ hasMore: false });
   expect(await t.run(async (ctx) => (await ctx.db.query("comments").collect()).filter((c) => c.runId === "big").length)).toBe(0);
 });
+
+test("a project name is taken once per workspace, whatever the case, and renames are checked too", async () => {
+  process.env.UNCOIL_API_KEY_HASH_SECRET = "api-key-secret-for-tests";
+  const { t, projectId, owner } = await setup();
+  await expect(owner.mutation(api.projects.createProject, { name: " acme " })).rejects.toMatchObject({ data: { code: "project_name_taken" } });
+  // Another workspace may use the same name.
+  await t.withIdentity({ subject: "x", orgId: "other" }).mutation(api.projects.createProject, { name: "Acme" });
+  const second = (await owner.mutation(api.projects.createProject, { name: "Beta" })).projectId;
+  await expect(owner.mutation(api.projects.updateProject, { projectId: second, name: "ACME" })).rejects.toMatchObject({ data: { code: "project_name_taken" } });
+  // Saving a project under its own name is fine.
+  await owner.mutation(api.projects.updateProject, { projectId, name: "Acme" });
+});

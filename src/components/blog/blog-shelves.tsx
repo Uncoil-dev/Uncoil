@@ -27,7 +27,7 @@ export function BlogTop({ total, lead, latest, topics }: { total: number; lead?:
           </h1>
           <p className={`max-w-[28rem] text-[#090909]/70 ${BODY}`}>{total} articles on tracing, testing and paying for AI agents, written while building Uncoil.</p>
         </div>
-        <nav aria-label="Topics" className="mt-8 flex gap-x-6 overflow-x-auto border-y-2 border-[#090909] md:mt-10">
+        <nav aria-label="Topics" className="mt-8 flex gap-x-6 overflow-x-auto [scrollbar-width:none] border-y-2 border-[#090909] md:mt-10">
           <a href="#all" className={`relative flex min-h-12 shrink-0 items-center text-[#090909] ${LABEL} ${ring}`}>
             All {total}
             <span className="absolute inset-x-0 bottom-2 h-[2px] bg-[#f4d44d]" />

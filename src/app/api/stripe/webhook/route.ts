@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-import { getStripe, planForPrice } from "@/lib/stripe";
+import { getStripe, isCancelling, planForPrice } from "@/lib/stripe";
 import { getDeploymentRegion } from "@/lib/regions";
 import { aiCheckLevelForCents } from "@/lib/ai-check-packs";
 import { AI_CHECK_LEVELS } from "@/lib/plan-limits";
@@ -112,7 +112,7 @@ export async function POST(request: Request) {
       stripePriceId: item?.price.id,
       planTier: planForPrice(item?.price.id),
       currentPeriodEnd: item?.current_period_end ? item.current_period_end * 1000 : undefined,
-      cancelAtPeriodEnd: subscription.cancel_at_period_end,
+      cancelAtPeriodEnd: isCancelling(subscription),
       eventCreated: event.created,
     });
     if (result && !result.synced) return skippedMissingProject(event);

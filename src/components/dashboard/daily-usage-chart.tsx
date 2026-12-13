@@ -33,7 +33,7 @@ export function DailyUsageChartView({ days, truncated }: { days: DayUsage[]; tru
   return (
     <Panel
       title="Spans per day"
-      hint="Spans saved each day this month (UTC). The same numbers download as a spreadsheet."
+      hint="Spans saved each day this month (UTC), across every project on your plan. The same numbers download as a spreadsheet."
       action={
         <button
           type="button"

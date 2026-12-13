@@ -23,3 +23,11 @@ export function planForPrice(priceId: string | null | undefined) {
   if ([stripePriceIds.team.monthly, stripePriceIds.team.annual].includes(priceId)) return "team" as const;
   return undefined;
 }
+
+/**
+ * Whether a subscription is set to end. The customer portal cancels by setting `cancel_at` (a date) and leaves
+ * `cancel_at_period_end` false, so both count.
+ */
+export function isCancelling(subscription: { cancel_at_period_end: boolean; cancel_at?: number | null }): boolean {
+  return subscription.cancel_at_period_end || subscription.cancel_at != null;
+}

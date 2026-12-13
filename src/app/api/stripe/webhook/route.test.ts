@@ -56,6 +56,14 @@ describe("stripe webhook", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("evt_test_1"));
   });
 
+  test("treats a portal cancel (cancel_at set, cancel_at_period_end false) as cancelling", async () => {
+    mutation.mockResolvedValue({ synced: true, cancelAiCheckLevels: [] });
+    const { POST } = await import("./route");
+    const event = { ...subscriptionEvent, data: { object: { ...subscriptionEvent.data.object, status: "trialing", cancel_at: 1_797_658_616 } } };
+    expect((await POST(signedRequest(event))).status).toBe(200);
+    expect(mutation).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ cancelAtPeriodEnd: true }));
+  });
+
   test("lets transient failures surface so Stripe retries", async () => {
     mutation.mockRejectedValue(new Error("Convex unavailable"));
     const { POST } = await import("./route");

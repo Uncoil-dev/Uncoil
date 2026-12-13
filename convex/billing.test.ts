@@ -282,6 +282,22 @@ test("getDailyUsage groups this month's runs by day and hides other projects", a
   expect(await stranger.query(api.billing.getDailyUsage, { projectId })).toBeNull();
 });
 
+test("getDailyUsage counts every project of the owner, like the monthly total the plan meter shows", async () => {
+  const t = convexTest(schema, modules);
+  const first = await t.run((ctx) => ctx.db.insert("projects", { name: "A", clerkUserId: "owner", ownerId: "owner" }));
+  const second = await t.run((ctx) => ctx.db.insert("projects", { name: "B", clerkUserId: "owner", ownerId: "owner" }));
+  const today = new Date().toISOString();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("agentRuns", { projectId: second, runId: "b1", status: "completed", startedAt: today, createdAt: today, spanCount: 5, totalCostUsd: 0 });
+    await ctx.db.insert("agentRuns", { projectId: second, runId: "b2", status: "completed", startedAt: today, createdAt: today, spanCount: 9, totalCostUsd: 0, testTrace: true });
+  });
+  const owner = t.withIdentity({ subject: "owner" });
+  const daily = await owner.query(api.billing.getDailyUsage, { projectId: first });
+  const monthly = await owner.query(api.billing.getMonthlyUsage, { projectId: first });
+  expect(daily?.days.at(-1)).toMatchObject({ spans: 5, runs: 1 });
+  expect(daily?.days.reduce((sum, day) => sum + day.spans, 0)).toBe(monthly?.spans);
+});
+
 const SYNC = "sync-secret-for-tests";
 const accountOf = (t: { run: (fn: (ctx: MutationCtx) => Promise<Doc<"billingAccounts"> | null>) => Promise<Doc<"billingAccounts"> | null> }, ownerId: string) =>
   t.run((ctx) => ctx.db.query("billingAccounts").withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId)).unique());

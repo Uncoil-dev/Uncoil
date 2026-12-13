@@ -265,7 +265,10 @@ export const getMyUsage = query({
   },
 });
 
-/** Spans and runs saved per UTC day this month, for the usage chart and its CSV download. */
+/**
+ * Spans and runs saved per UTC day this month, for the usage chart and its CSV download. Counts every project of
+ * the owner and skips test traces, the same runs the plan meter (getMonthlyUsage) adds up, so the two always agree.
+ */
 export const getDailyUsage = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
@@ -276,14 +279,19 @@ export const getDailyUsage = query({
 
     const now = new Date();
     const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-    const runs = await ctx.db
-      .query("agentRuns")
-      .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gte("createdAt", monthStart))
-      .take(USAGE_RUN_SCAN_LIMIT + 1);
-    return {
-      days: bucketDailyUsage(runs.slice(0, USAGE_RUN_SCAN_LIMIT), now),
-      truncated: runs.length > USAGE_RUN_SCAN_LIMIT,
-    };
+    const ownerId = projectOwner(project);
+    const projects = ownerId ? await ownedProjects(ctx, ownerId) : [project];
+    const counted: Doc<"agentRuns">[] = [];
+    let truncated = false;
+    for (const owned of projects) {
+      const runs = await ctx.db
+        .query("agentRuns")
+        .withIndex("by_projectId_createdAt", (q) => q.eq("projectId", owned._id).gte("createdAt", monthStart))
+        .take(USAGE_RUN_SCAN_LIMIT + 1);
+      truncated ||= runs.length > USAGE_RUN_SCAN_LIMIT;
+      counted.push(...runs.slice(0, USAGE_RUN_SCAN_LIMIT).filter((run) => !run.testTrace));
+    }
+    return { days: bucketDailyUsage(counted, now), truncated };
   },
 });
 

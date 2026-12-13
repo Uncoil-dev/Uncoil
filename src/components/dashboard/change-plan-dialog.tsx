@@ -83,7 +83,9 @@ export function ChangePlanDialog({ open, onOpenChange, current, initial, initial
   const paid = picked === "pro" || picked === "team";
   const due = paid && action === "checkout" ? dueLines(picked, interval, trialDays) : null;
   const tiles = picked === "enterprise" ? [] : planTiles(from, picked);
-  const extras = picked !== "enterprise" && plans.findIndex((p) => p.id === picked) > plans.findIndex((p) => p.id === from) ? addedFeatures(from, picked) : [];
+  const up = picked !== "enterprise" && plans.findIndex((p) => p.id === picked) > plans.findIndex((p) => p.id === from);
+  const tone = up ? "text-[#5BE3A0]" : "text-[#FF4D3D]";
+  const extras = up ? addedFeatures(from, picked) : [];
   const target = planById(picked === "enterprise" ? "team" : picked);
 
   const go = async () => {
@@ -147,8 +149,8 @@ export function ChangePlanDialog({ open, onOpenChange, current, initial, initial
                       <dt className="font-mono text-[10px] uppercase tracking-wider text-[#8B93A1]">{tile.label}</dt>
                       <dd className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 font-mono text-[13px]">
                         <span className="text-[#6B7380]">{tile.from}</span>
-                        <ArrowRight aria-label="to" className="size-3 self-center text-[#F4D44D]" />
-                        <span className="font-semibold text-[#E6E9EE]">{tile.to}</span>
+                        <ArrowRight aria-label={up ? "up to" : "down to"} className={cn("size-3 self-center", up ? "-rotate-45" : "rotate-45", tone)} />
+                        <span className={cn("font-semibold", tone)}>{tile.to}</span>
                       </dd>
                       {tile.label === "Spans a month" && usedSpans !== undefined ? <SpanBar used={usedSpans} from={planById(from).spanLimit} to={target.spanLimit} /> : null}
                     </div>

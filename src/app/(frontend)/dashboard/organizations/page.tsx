@@ -1,6 +1,6 @@
-import { DashboardTopbar } from "@/components/dashboard/dashboard-topbar";
-import { OrganizationWorkspace } from "@/components/dashboard/organization-workspace";
+import { redirect } from "next/navigation";
 
+/** Workspaces are picked from the sidebar menu now; the old page sends people to the project list of the active workspace. */
 export default function OrganizationsPage() {
-  return <div className="flex flex-col gap-6"><DashboardTopbar title="Organizations" description="Manage workspaces and projects." /><div className="px-6 pb-10"><OrganizationWorkspace /></div></div>;
+  redirect("/dashboard/projects");
 }

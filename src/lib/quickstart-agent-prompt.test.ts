@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { agentLinks, buildAgentPrompt } from "./quickstart-agent-prompt";
+import { agentLinks, agentPromptMarkdown, buildAgentPrompt } from "./quickstart-agent-prompt";
 
 describe("buildAgentPrompt", () => {
   it("walks the agent through login, init and the setup check for TypeScript", () => {
@@ -73,5 +73,16 @@ describe("agentLinks", () => {
     for (const link of agentLinks(`${prompt}\nUNCOIL_API_KEY=uncoil_sk_live_eu_secret`)) {
       expect(link.href).not.toContain("uncoil_sk_");
     }
+  });
+});
+
+describe("agentPromptMarkdown", () => {
+  it("adds a title and puts commands and code in code formatting, keeping every step", () => {
+    const prompt = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
+    const md = agentPromptMarkdown(prompt);
+    expect(md.startsWith("# Set up Uncoil tracing\n")).toBe(true);
+    expect(md).toContain("Run: `npx @uncoil.dev/sdk login`");
+    expect(md).toMatch(/```\n {3}import \{ init \} from "@uncoil.dev\/sdk";\n {3}await init\(\).ready;\n {3}```/);
+    for (let step = 1; step <= 7; step += 1) expect(md).toContain(`\n${step}. `);
   });
 });

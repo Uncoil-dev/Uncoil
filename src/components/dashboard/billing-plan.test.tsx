@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CheckoutButton, buildPlanCards, requestCheckoutUrl, subscriptionLine } from "./billing-plan";
+import { addedFeatures, dueLines, planAction, planTiles } from "./change-plan-dialog";
 
 describe("CheckoutButton", () => {
   it("labels the button with the plan name", () => {
@@ -64,5 +65,43 @@ describe("subscriptionLine", () => {
     expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "trialing", cancelAtPeriodEnd: true, subscriptionCurrentPeriodEnd: end })).toBe("Cancelled, Pro until Dec 19");
     expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "active", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: end })).toBeNull();
     expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "canceled", cancelAtPeriodEnd: true, subscriptionCurrentPeriodEnd: end })).toBeNull();
+  });
+});
+
+describe("change plan popup", () => {
+  it("shows every limit that grows from Free to Pro, including the ingest rate limit", () => {
+    expect(planTiles("free", "pro")).toEqual([
+      { label: "Spans a month", from: "50k", to: "200k" },
+      { label: "History", from: "30 days", to: "90 days" },
+      { label: "Projects", from: "2", to: "3" },
+      { label: "People", from: "2", to: "3" },
+      { label: "AI checks", from: "50 a day", to: "2,000 a month" },
+      { label: "Trace API calls a minute", from: "300", to: "6,000" },
+      { label: "Meaning searches a day", from: "20", to: "200" },
+    ]);
+  });
+
+  it("leaves out limits that stay the same between Pro and Team", () => {
+    expect(planTiles("pro", "team").map((tile) => tile.label)).toEqual(["Spans a month", "Projects", "People", "AI checks"]);
+  });
+
+  it("lists Pro and Team extras when jumping from Free to Team, without repeating AI checks", () => {
+    const extras = addedFeatures("free", "team");
+    expect(extras).toContain("Alerts (email + Slack)");
+    expect(extras).toContain("Release gates");
+    expect(extras.some((feature) => feature.includes("AI checks"))).toBe(false);
+  });
+
+  it("charges nothing today during a trial and the full price without one", () => {
+    expect(dueLines("pro", "monthly", 7)).toEqual({ today: "$0, 7 days free", then: "$19 a month" });
+    expect(dueLines("team", "annual", 0)).toEqual({ today: "$372 at checkout", then: "$372 a year" });
+  });
+
+  it("sends people with a subscription to the billing portal instead of a second checkout", () => {
+    expect(planAction("free", "pro", false)).toBe("checkout");
+    expect(planAction("pro", "team", true)).toBe("portal");
+    expect(planAction("pro", "free", true)).toBe("portal");
+    expect(planAction("pro", "pro", true)).toBe("current");
+    expect(planAction("free", "enterprise", false)).toBe("contact");
   });
 });

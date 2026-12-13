@@ -1,4 +1,5 @@
-import { components, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
+import { ownerEmail } from "./ownerEmail";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
@@ -106,12 +107,14 @@ export const sendAll = internalAction({
     const items: Due[] = await ctx.runQuery(internal.setupNudge.due, { now });
     for (const item of items) {
       try {
-        const owner = (await ctx.runQuery(components.betterAuth.adapter.findOne, { model: "user", where: [{ field: "id", value: item.ownerId }] })) as { email?: string } | null;
-        if (!owner?.email) continue;
+        const email = await ownerEmail(ctx, item.ownerId);
+        if (!email) continue;
+        // The "Setup help" switch in account settings turns these off.
+        if (!(await ctx.runQuery(internal.notificationPreferences.forUser, { userId: item.ownerId })).operational) continue;
         if (!(await ctx.runMutation(internal.setupNudge.claim, { projectId: item.projectId, now }))) continue;
         const link = unsubscribeUrl(process.env.CONVEX_SITE_URL, await createUnsubscribeToken("setup", item.ownerId));
         await sendEmail({
-          to: [owner.email],
+          to: [email],
           ...setupNudgeEmail(item, link),
           idempotencyKey: `setup-nudge-${item.projectId}`,
           headers: { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },

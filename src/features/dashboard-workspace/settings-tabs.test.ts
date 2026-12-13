@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { resolveSettingsTab, SETTINGS_TAB_GROUPS, validatePrivacySettings } from "./settings-tabs";
+import { resolveSettingsTab, settingsTabHref, SETTINGS_TAB_GROUPS, validatePrivacySettings } from "./settings-tabs";
 
 const tabs = ["General", "Members", "Data", "API Keys", "Audit log"];
 
@@ -23,6 +23,18 @@ describe("project settings tabs", () => {
     const project = SETTINGS_TAB_GROUPS.find((group) => group.label === "Project");
     expect(project?.items).toContain("Privacy");
     expect(resolveSettingsTab("privacy", SETTINGS_TAB_GROUPS.flatMap((group) => group.items))).toBe("Privacy");
+  });
+});
+
+describe("settingsTabHref", () => {
+  it("sends the old billing page to the Billing tab and keeps the Stripe return flags", () => {
+    expect(settingsTabHref("p1", "Billing", { checkout: "success", topup: ["success"] })).toBe("/dashboard/p1/settings?checkout=success&topup=success&tab=Billing");
+  });
+
+  it("opens a tab that lives in the settings menu", () => {
+    const all = SETTINGS_TAB_GROUPS.flatMap((group) => group.items);
+    for (const tab of ["Billing", "Usage", "API Keys"]) expect(resolveSettingsTab(tab, all)).toBe(tab);
+    expect(settingsTabHref("p1", "API Keys", {})).toBe("/dashboard/p1/settings?tab=API+Keys");
   });
 });
 

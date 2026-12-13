@@ -40,7 +40,8 @@ export function SetupPage({
   eyebrow: string;
   title: string;
   purpose: string;
-  progress: ReactNode;
+  /** Step progress for the sign-up flow; left out inside the dashboard, where the sidebar already shows the way. */
+  progress?: ReactNode;
   actions?: ReactNode;
   /** A small labelled pixel scene at the header's right edge; hidden on narrow screens. */
   scene?: ReactNode;
@@ -55,7 +56,7 @@ export function SetupPage({
         </div>
         <h1 className="mt-2 font-pixel text-[clamp(1.75rem,3.5vw,2.5rem)] leading-none tracking-[-0.05em]">{title}</h1>
         <p className="mt-3 max-w-2xl font-sans text-[13px] leading-5 text-[#8B93A1]">{purpose}</p>
-        <div className="mt-5">{progress}</div>
+        {progress ? <div className="mt-5">{progress}</div> : null}
         {scene ? <div className="absolute bottom-5 right-0 hidden xl:block">{scene}</div> : null}
       </header>
       <div className="mt-6">{children}</div>

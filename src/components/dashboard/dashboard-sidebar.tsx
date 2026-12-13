@@ -17,11 +17,9 @@ import {
   Terminal,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useQuery } from "convex/react";
-import { api } from "convex/_generated/api";
-import type { Id } from "convex/_generated/dataModel";
 import Link from "next/link";
 import { ProjectSwitcher } from "@/components/dashboard/project-switcher";
+import { WorkspaceSwitcher } from "./workspace-switcher";
 import { SidebarAccountMenu } from "@/components/dashboard/sidebar-account-menu";
 import { useFramed } from "@/components/dashboard/demo-cta";
 import { DashboardCommandMenu } from "@/components/dashboard/dashboard-command-menu";
@@ -29,7 +27,7 @@ import { usePathname, useParams, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { HelpMenu } from "@/components/dashboard/help-menu";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
-import { lockedForVisitors, observeLeaves, trimForFirstRun, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
+import { lockedForVisitors, observeLeaves, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
 import { FinishSetupCard, PinButton, PinnedSection, recordRecent, useRecents, usePins, useSavedViews } from "@/components/dashboard/sidebar-extras";
 
 type Icon = React.ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -119,20 +117,6 @@ export function DashboardSidebar({
   const framed = useFramed();
   const locked = (part: string) => lockedForVisitors({ demo: Boolean(demo), framed, part });
   const projectDashboardHref = isSynthetic ? "/dashboard" : demo ? DEMO_BASE_PATH : projectId ? `/dashboard/${projectId}` : "/dashboard";
-  // Sessions only appear in the menu once the project has recorded one (or while you are already on that page).
-  const [hasSessions, setHasSessions] = useState<boolean | null>(null);
-  const hasLiveProject = !isSynthetic && !demo && Boolean(projectId);
-  useEffect(() => {
-    if (!hasLiveProject) return;
-    const controller = new AbortController();
-    const to = Date.now();
-    fetch(`/api/projects/${encodeURIComponent(projectId)}/groups/session?from=${to - 90 * 86_400_000}&to=${to}`, { cache: "no-store", signal: controller.signal })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((body: { total?: number } | null) => { if (body && typeof body.total === "number") setHasSessions(body.total > 0); })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [hasLiveProject, projectId]);
-  const showSessions = !hasLiveProject || hasSessions !== false || pathname.includes("/sessions");
   const workspaceHref = useCallback(
     (view: string, liveView = view) =>
       isSynthetic
@@ -160,9 +144,6 @@ export function DashboardSidebar({
     return () => window.clearInterval(timer);
   }, [peeking, pointerInside]);
   const liveProject = !isSynthetic && !demo && !projectIdOverride && Boolean(projectId);
-  // While the project record loads, show the full menu so it does not jump.
-  const liveRecord = useQuery(api.projects.getProjectById, liveProject ? { projectId: projectId as Id<"projects"> } : "skip");
-  const hasFirstRun = !liveProject || !liveRecord || Boolean(liveRecord.apiKeyLastUsedAt);
   const { pins, toggle: togglePin, isPinned } = usePins(projectId);
   const savedViews = useSavedViews(projectId, liveProject && showPanel);
   const recentsKey = projectId || (isSynthetic ? "playground" : demo ? "demo" : "");
@@ -201,13 +182,13 @@ export function DashboardSidebar({
             title: "Observe",
             icon: Activity,
             children: [
-              ...trimForFirstRun(observeLeaves({ liveProject, demo, synthetic: isSynthetic, showSessions, href: workspaceHref }), hasFirstRun),
+              ...observeLeaves({ liveProject, demo, synthetic: isSynthetic, href: workspaceHref }),
               ...savedViewLeaves,
             ],
           },
         ],
       },
-      ...(!hasFirstRun ? [] : [{
+      {
         id: "improve",
         label: "",
         rows: [
@@ -230,7 +211,7 @@ export function DashboardSidebar({
             ],
           },
         ],
-      }]),
+      },
       {
         id: "manage",
         label: "",
@@ -243,8 +224,8 @@ export function DashboardSidebar({
                 children: [
                   { title: "General", href: workspaceHref("settings") },
                   { title: "Members", href: `${workspaceHref("settings")}?tab=Members` },
-                  { title: "API keys", href: workspaceHref("api-keys") },
-                  { title: "Billing", href: workspaceHref("billing") },
+                  { title: "API keys", href: `${workspaceHref("settings")}?tab=API+Keys` },
+                  { title: "Billing", href: `${workspaceHref("settings")}?tab=Billing` },
                 ],
               }
             : { id: "settings", title: "Settings", icon: Settings2, href: workspaceHref("settings") },
@@ -252,7 +233,7 @@ export function DashboardSidebar({
       },
       help,
     ];
-  }, [demo, hasFirstRun, hasProject, isSynthetic, liveProject, projectId, savedViews, showSessions, workspaceHref]);
+  }, [demo, hasProject, isSynthetic, liveProject, projectId, savedViews, workspaceHref]);
 
   const currentSearch = searchParams.toString();
   // With no project yet, `/dashboard/<page>` would be read as a project id and the page would
@@ -385,6 +366,7 @@ export function DashboardSidebar({
       ) : null}
 
       <div className={cn("shrink-0 space-y-2 pb-2", showPanel ? "px-3" : "flex flex-col items-center")}>
+        {showPanel && !isSynthetic && !demo ? <WorkspaceSwitcher /> : null}
         <div inert={locked("project")} className={cn(isSynthetic && "captured-sidebar-project", locked("project") && LOCKED)}>
           <ProjectSwitcher isCollapsed={!showPanel} previewProjectName={previewProjectName} synthetic={isSynthetic || demo} />
         </div>

@@ -19,8 +19,8 @@ export function OrganizationSettings() {
 
   if (isPending) return <div className={`${card} p-6 ${eyebrow}`}>Loading organization…</div>;
   if (!organization) return <div className="space-y-4">
-    <p className="text-[13px] text-[#8B93A1]">{organizations?.length ? "Pick a workspace to manage its identity, projects and members." : "No workspace is selected. Create or choose one on the workspaces page."}</p>
-    {organizations?.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{organizations.map((item) => <WorkspaceTile key={item.id} name={item.name} onSelect={() => void authClient.organization.setActive({ organizationId: item.id })} />)}</div> : <Link href="/dashboard/organizations" className="inline-flex bg-[#F4D44D] px-4 py-3 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#0B0D10] shadow-[3px_3px_0_#8a7620]">Go to workspaces</Link>}
+    <p className="text-[13px] text-[#8B93A1]">{organizations?.length ? "Pick a workspace to manage its identity, projects and members." : "No workspace is selected. Create or choose one from the workspace menu at the top of the sidebar."}</p>
+    {organizations?.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{organizations.map((item) => <WorkspaceTile key={item.id} name={item.name} onSelect={() => void authClient.organization.setActive({ organizationId: item.id })} />)}</div> : <Link href="/dashboard/projects" className="inline-flex bg-[#F4D44D] px-4 py-3 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#0B0D10] shadow-[3px_3px_0_#8a7620]">Go to projects</Link>}
   </div>;
 
   return <div className="space-y-6">

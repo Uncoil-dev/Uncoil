@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { ArrowRight } from "lucide-react";
 
@@ -16,13 +16,14 @@ import { planById, type PlanId } from "@/lib/pricing-plans";
 /** Shows a calm heads-up near the plan's monthly span limit, and a clear upgrade prompt once it is passed. */
 export function UpgradeBanner({ projectId }: { projectId: string }) {
   const pathname = usePathname();
+  const tab = useSearchParams().get("tab");
   const { isAuthenticated } = useConvexAuthReadiness();
   const usage = useQuery(
     api.billing.getMonthlyUsage,
     isAuthenticated ? { projectId: projectId as Id<"projects"> } : "skip",
   );
 
-  if (!usage || usage.planTier === "enterprise" || pathname.endsWith("/billing")) return null;
+  if (!usage || usage.planTier === "enterprise" || pathname.endsWith("/billing") || (pathname.endsWith("/settings") && (tab === "Billing" || tab === "Usage"))) return null;
   const plan = planById(usage.planTier as PlanId);
   const level = usageLevel(usage.spans, usage.planTier);
   if (level === "ok") return null;

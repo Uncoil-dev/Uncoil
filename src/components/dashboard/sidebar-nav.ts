@@ -5,13 +5,11 @@ export function observeLeaves({
   liveProject,
   demo,
   synthetic,
-  showSessions,
   href,
 }: {
   liveProject: boolean;
   demo: boolean;
   synthetic: boolean;
-  showSessions: boolean;
   href: (view: string) => string;
 }): SidebarLeaf[] {
   return [
@@ -22,18 +20,10 @@ export function observeLeaves({
     ...(liveProject || demo ? [{ title: "Costs", href: href("costs") }] : []),
     ...(liveProject ? [{ title: "Coding agents", href: href("coding-agents") }] : []),
     ...(synthetic || demo ? [{ title: "Explore", href: href("explore") }] : []),
-    ...(showSessions ? [{ title: "Sessions", href: href("sessions") }] : []),
+    { title: "Sessions", href: href("sessions") },
     { title: "Users", href: href("users") },
     { title: "Alerts", href: href("alerts"), badge: "New" as const },
   ];
-}
-
-/**
- * Until a project's key has sent its first run, every page past Tracing would be empty, so the menu
- * keeps only Tracing. The rest returns on its own once data arrives.
- */
-export function trimForFirstRun(leaves: SidebarLeaf[], hasFirstRun: boolean): SidebarLeaf[] {
-  return hasFirstRun ? leaves : leaves.filter((leaf) => leaf.title === "Tracing");
 }
 
 const VISITOR_LOCKED = new Set(["account", "project", "manage", "help"]);

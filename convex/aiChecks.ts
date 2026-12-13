@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internalAction, internalQuery, mutation, query } from "./_generated/server";
-import { components, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
+import { ownerEmail } from "./ownerEmail";
 import { canAccessProject, canAdminProject } from "./projects";
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
@@ -85,8 +86,8 @@ export const sendNotice = internalAction({
   handler: async (ctx, { projectId, kind }) => {
     const target = await ctx.runQuery(internal.aiChecks.noticeTarget, { projectId });
     if (!target) return;
-    const owner = (await ctx.runQuery(components.betterAuth.adapter.findOne, { model: "user", where: [{ field: "id", value: target.ownerId }] })) as { email?: string } | null;
-    if (!owner?.email) return;
-    await sendEmail({ to: [owner.email], ...aiCheckNoticeEmail({ name: target.name, projectId, kind }), idempotencyKey: `ai-checks-${kind}-${projectId}-${monthKey(new Date())}` });
+    const email = await ownerEmail(ctx, target.ownerId);
+    if (!email) return;
+    await sendEmail({ to: [email], ...aiCheckNoticeEmail({ name: target.name, projectId, kind }), idempotencyKey: `ai-checks-${kind}-${projectId}-${monthKey(new Date())}` });
   },
 });

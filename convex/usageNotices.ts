@@ -1,5 +1,6 @@
 import { v } from "convex/values";
-import { components, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
+import { ownerEmail } from "./ownerEmail";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { escapeHtml, sendEmail } from "./notify";
@@ -142,19 +143,19 @@ export const checkAll = internalAction({
       const result: Page = await ctx.runQuery(internal.usageNotices.pageToCheck, { cursor });
       for (const item of result.due) {
         try {
-          const owner = (await ctx.runQuery(components.betterAuth.adapter.findOne, { model: "user", where: [{ field: "id", value: item.ownerId }] })) as { email?: string } | null;
-          if (!owner?.email) continue;
+          const email = await ownerEmail(ctx, item.ownerId);
+          if (!email) continue;
           const marker = item.kind === "paused" ? internal.usageNotices.markPaused : item.kind === "reached" ? internal.usageNotices.markReached : internal.usageNotices.markWarned;
           if (!(await ctx.runMutation(marker, { projectId: item.projectId, month: result.month }))) continue;
           if (item.kind === "paused") {
-            await sendEmail({ to: [owner.email], ...usagePausedEmail(item), idempotencyKey: `usage-paused-${item.projectId}-${result.month}` });
+            await sendEmail({ to: [email], ...usagePausedEmail(item), idempotencyKey: `usage-paused-${item.projectId}-${result.month}` });
             continue;
           }
           if (item.kind === "reached" && (item.tier === "pro" || item.tier === "team")) {
-            await sendEmail({ to: [owner.email], ...paidUsageEmail({ ...item, tier: item.tier }, "reached"), idempotencyKey: `usage-reached-${item.projectId}-${result.month}` });
+            await sendEmail({ to: [email], ...paidUsageEmail({ ...item, tier: item.tier }, "reached"), idempotencyKey: `usage-reached-${item.projectId}-${result.month}` });
             continue;
           }
-          await sendEmail({ to: [owner.email], ...usageWarningEmail(item), idempotencyKey: `usage-warn-${item.projectId}-${result.month}` });
+          await sendEmail({ to: [email], ...usageWarningEmail(item), idempotencyKey: `usage-warn-${item.projectId}-${result.month}` });
         } catch (error) {
           console.error("[usage-notices] failed", item.projectId, error);
         }

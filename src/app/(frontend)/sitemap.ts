@@ -6,7 +6,7 @@ import { productFeatureSlugs } from "@/lib/product-features";
 import { tools } from "@/lib/tools/registry";
 import { LEGAL_UPDATED } from "@/lib/legal-dates";
 import type { MetadataRoute } from "next";
-import { isInternalPost } from "@/lib/internal-posts";
+import { listedPosts } from "@/lib/blog-listing";
 
 // Baseline review date for static pages. Add route-specific dates below for pages changed later.
 const SITE_REVIEWED = new Date("2026-10-25T00:00:00.000Z");
@@ -32,8 +32,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = "https://www.uncoil.dev";
 
   const posts = await getPublishedPosts();
-  const comparedPosts = new Set(comparisons.map((c) => c.post).filter(Boolean));
-  const blogPosts = posts.filter((post) => post.slug && !isInternalPost(post.slug) && !comparedPosts.has(post.slug)).map((post) => ({
+  const blogPosts = listedPosts(posts).map((post) => ({
     url: `${baseUrl}/blog/${post.slug}`,
     lastModified: new Date(getPostDate(post)),
     changeFrequency: "weekly" as const,

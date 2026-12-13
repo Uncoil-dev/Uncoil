@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import { productFeatureSlugs } from "@/lib/product-features";
 import robots from "./robots";
 import sitemap from "./(frontend)/sitemap";
+import { listedPosts } from "@/lib/blog-listing";
+import { getPublishedPosts } from "@/lib/markdoc-blog";
 import nextConfig from "../../next.config";
 import { useCases } from "@/lib/use-cases";
 import { metadata as cliLoginMetadata } from "./(frontend)/cli/login/layout";
@@ -86,6 +88,14 @@ describe("sitemap crawlability", () => {
     expect(paths.filter((p) => redirected.has(p))).toEqual([]);
 
     expect(entries.every((e) => e.url.startsWith(`${BASE}/`) || e.url === BASE)).toBe(true);
+  });
+
+  it("lists no blog post whose own address redirects to another page", async () => {
+    const listed = listedPosts(await getPublishedPosts()).map((post) => `/blog/${post.slug}`);
+    expect(listed.length).toBeGreaterThan(0);
+    const redirects = (await nextConfig.redirects?.()) ?? [];
+    const redirected = new Set(redirects.filter((r) => !/[:(*]/.test(r.source)).map((r) => r.source));
+    expect(listed.filter((p) => redirected.has(p))).toEqual([]);
   });
 
   it("leaves the template use-case pages out and marks them noindex, follow", async () => {

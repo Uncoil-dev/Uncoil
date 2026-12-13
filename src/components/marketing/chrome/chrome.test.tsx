@@ -11,6 +11,7 @@ import { PhoneMenu } from "./phone-menu";
 import { SiteFooter } from "./site-footer";
 import { MainLandmark, SkipLink } from "./main-landmark";
 import { underNav } from "./nav-slide";
+import { integrationPages, isIndexedIntegration } from "@/lib/seo-pages";
 
 describe("site footer", () => {
   const html = renderToStaticMarkup(createElement(SiteFooter));
@@ -26,6 +27,16 @@ describe("site footer", () => {
     const nav = html.match(/<nav aria-label="Footer"[\s\S]*?<\/nav>/)?.[0] ?? "";
     expect(nav).toContain('href="/startups"');
     expect(nav).toContain('href="/best-llm-observability-tools"');
+  });
+
+  it("links only integration pages that search engines may index", () => {
+    const footerIntegrations = FOOTER_GROUPS.flatMap(([, links]) => links.map(([, href]) => href)).filter((href) => href.startsWith("/integrations/"));
+    expect(footerIntegrations.length).toBeGreaterThan(0);
+    for (const href of footerIntegrations) {
+      const page = integrationPages.find((p) => `/integrations/${p.slug}` === href);
+      expect(page, href).toBeDefined();
+      expect(isIndexedIntegration(page!), href).toBe(true);
+    }
   });
 
   it("keeps the legal pages and the former-name notice", () => {

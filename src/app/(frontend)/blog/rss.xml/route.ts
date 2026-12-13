@@ -1,10 +1,11 @@
 import { buildBlogRss } from "@/lib/blog-feed";
+import { listedPosts } from "@/lib/blog-listing";
 import { getPublishedPosts } from "@/lib/markdoc-blog";
 
 export const dynamic = "force-static";
 
 export async function GET() {
-  const rss = buildBlogRss(getPublishedPosts());
+  const rss = buildBlogRss(listedPosts(getPublishedPosts()));
 
   return new Response(rss, {
     headers: {

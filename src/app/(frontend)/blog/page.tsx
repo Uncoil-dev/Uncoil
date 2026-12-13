@@ -8,7 +8,7 @@ import type { ListPost } from "@/components/blog/post-rows";
 import { getReadingTime } from "@/components/blog/reading-time";
 import { GRAIN, INK_GRID } from "@/components/marketing/home/paper";
 import { SeamBand } from "@/components/marketing/home/seam-band";
-import { isInternalPost } from "@/lib/internal-posts";
+import { listedPosts } from "@/lib/blog-listing";
 import { getCategoryOptions, getPostDate, getPublishedPosts } from "@/lib/markdoc-blog";
 
 export const revalidate = 60;
@@ -20,7 +20,7 @@ function formatDate(date: string) {
 
 export default async function BlogPage() {
   const [allPosts, categoryOptions] = await Promise.all([getPublishedPosts(), getCategoryOptions()]);
-  const posts = allPosts.filter((post) => !isInternalPost(post.slug));
+  const posts = listedPosts(allPosts);
   const categories = categoryOptions.map((option) => option.value);
   const list: ListPost[] = posts.map((post) => ({
     slug: post.slug!,

@@ -1,3 +1,4 @@
+import { findAiTells } from "./ai-writing-tells.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -144,7 +145,7 @@ export function validateBlogPost(input, options = {}) {
   }
 
   if (words < 800 || words > 10000) {
-    addIssue(issues, "word-count", `Body contains ${words.toLocaleString()} words; required range is 800–10,000.`);
+    addIssue(issues, "word-count", `Body contains ${words.toLocaleString()} words; required range is 800 to 10,000.`);
   }
 
   const hero = typeof frontmatter.heroImage === "string"
@@ -279,6 +280,13 @@ export function validateBlogPost(input, options = {}) {
   ));
   if (!actionHeading) {
     addIssue(issues, "action-ending", "Add a practical checklist, next move, action, or release decision in the final 30% before the FAQ.");
+  }
+
+  const headerTells = findAiTells([frontmatter.title, frontmatter.excerpt].filter(Boolean).join("\n"))
+    .map((tell) => ({ ...tell, where: "Title or excerpt" }));
+  const bodyTells = findAiTells(body).map((tell) => ({ ...tell, where: `Body line ${tell.line}` }));
+  for (const tell of [...headerTells, ...bodyTells]) {
+    addIssue(issues, `ai-writing-${tell.kind}`, `${tell.where}: "${tell.match}" reads as machine-written; rewrite the sentence in plain words.`);
   }
 
   if (/^##\s+Recommended next reads\s*$/gmi.test(body)) {

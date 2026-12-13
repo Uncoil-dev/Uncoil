@@ -29,7 +29,6 @@ export function FailureModeExplorer({
     .filter((props): props is FailureModeOptionData => typeof props?.label === "string");
 
   const [activeIndex, setActiveIndex] = useState(0);
-  const active = options[activeIndex];
 
   if (options.length === 0) return null;
 

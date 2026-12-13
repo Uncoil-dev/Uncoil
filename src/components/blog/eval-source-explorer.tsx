@@ -29,7 +29,6 @@ export function EvalSourceExplorer({
     .filter((props): props is EvalSourceOptionData => typeof props?.label === "string");
 
   const [activeIndex, setActiveIndex] = useState(0);
-  const active = options[activeIndex];
 
   if (options.length === 0) return null;
 

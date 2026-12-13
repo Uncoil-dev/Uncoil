@@ -28,6 +28,26 @@ export function ShareLinks({ title, url }: { title: string; url: string }) {
       <a href={linkedinUrl} target="_blank" aria-label="Share on LinkedIn (opens in a new tab)" rel="noopener noreferrer" className={link}>
         LinkedIn
       </a>
+      <CopyLink url={url} className={link} />
     </div>
+  );
+}
+
+/** Copies the article's address; the label says so for a moment, and a live region tells screen readers. */
+function CopyLink({ url, className }: { url: string; className: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(t);
+  }, [copied]);
+  return (
+    <button
+      type="button"
+      className={className}
+      onClick={() => navigator.clipboard?.writeText(url).then(() => setCopied(true), () => {})}
+    >
+      <span aria-live="polite">{copied ? "Copied" : "Copy link"}</span>
+    </button>
   );
 }

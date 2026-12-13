@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { LABEL } from "@/components/marketing/home/ui";
 
 type Part = { id: string; text: string };
@@ -57,7 +57,7 @@ function useReading(parts: readonly Part[]) {
 }
 
 /** The article's parts drawn as a trace: one row per part, its bar placed where the part sits in the article. */
-export function PostTrace({ parts, minutes }: { parts: readonly Part[]; minutes: number }) {
+export function PostTrace({ parts, minutes, below }: { parts: readonly Part[]; minutes: number; below?: ReactNode }) {
   const { spans, current } = useReading(parts);
   if (parts.length < 2) return null;
   const rows = (
@@ -99,12 +99,15 @@ export function PostTrace({ parts, minutes }: { parts: readonly Part[]; minutes:
   );
   return (
     <>
-      <nav aria-label="On this page" className="hidden min-w-0 lg:block">
-        <div className="sticky top-24 max-h-[calc(100svh-8rem)] post-trace-scroll overflow-y-auto border-2 border-[#090909] bg-[#eceae3] py-4 text-[#090909] shadow-[6px_6px_0_0_#090909]">
-          <p className={`mb-3 flex border-b-2 border-[#090909] px-3 pb-3 ${LABEL}`}>{head}</p>
-          {rows}
+      <div className="hidden min-w-0 lg:block">
+        <div className="sticky top-24">
+          <nav aria-label="On this page" className="post-trace-scroll max-h-[calc(100svh-13rem)] overflow-y-auto border-2 border-[#090909] bg-[#eceae3] py-4 text-[#090909] shadow-[6px_6px_0_0_#090909]">
+            <p className={`mb-3 flex border-b-2 border-[#090909] px-3 pb-3 ${LABEL}`}>{head}</p>
+            {rows}
+          </nav>
+          {below ? <div className="mt-6">{below}</div> : null}
         </div>
-      </nav>
+      </div>
       <details className="group/toc mb-12 min-w-0 border-2 border-[#090909] bg-[#eceae3] text-[#090909] shadow-[5px_5px_0_0_#090909] lg:hidden">
         <summary className={`flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 ${LABEL} [&::-webkit-details-marker]:hidden`}>
           {head}

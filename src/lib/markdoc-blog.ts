@@ -101,6 +101,18 @@ export const blogMarkdocConfig = {
         category: { type: String, required: false },
       },
     },
+    "stacked-chart": {
+      render: "stacked-chart",
+      selfClosing: true,
+      attributes: {
+        title: { type: String, required: true },
+        caption: { type: String, required: false },
+        note: { type: String, required: false },
+        series: { type: Array, required: true },
+        groups: { type: Array, required: true },
+        views: { type: Array, required: true },
+      },
+    },
     "trace-field-explorer": {
       render: "trace-field-explorer",
       selfClosing: true,

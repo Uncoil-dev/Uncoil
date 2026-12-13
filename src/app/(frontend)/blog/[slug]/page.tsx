@@ -168,16 +168,16 @@ export default async function BlogPostPage({
           alt={post.heroImage?.alt || post.title}
         />
         <PaperGround marks="blogRead" className="blog-read">
-          <div className="mx-auto grid w-full max-w-[1280px] px-5 pb-16 pt-12 md:px-10 md:pb-24 md:pt-20 lg:grid-cols-[260px_minmax(0,720px)] lg:justify-center lg:gap-16">
-            <PostTrace parts={parts.map(({ id, text }) => ({ id, text }))} minutes={minutes} />
+          <div className="mx-auto grid w-full max-w-[1440px] px-5 pb-16 pt-12 md:px-10 md:pb-24 md:pt-20 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-14 xl:gap-20">
+            <PostTrace parts={parts.map(({ id, text }) => ({ id, text }))} minutes={minutes} below={<ShareButtons title={post.title} />} />
             <div className="min-w-0">
               <MarkdocRichText content={post.content} />
-              <div className="mt-16">
+              <div className="mt-16 max-w-[720px]">
                 <WriterNote tags={tags}>
                   <p>I build Uncoil by myself, and these articles come out of that work: what I needed to know to trace, test and pay for agents.</p>
                   <p>If something here is wrong or out of date, write to me and I&apos;ll fix it.</p>
                 </WriterNote>
-                <div className="mt-8"><ShareButtons title={post.title} /></div>
+                <div className="mt-8 lg:hidden"><ShareButtons title={post.title} /></div>
               </div>
             </div>
           </div>

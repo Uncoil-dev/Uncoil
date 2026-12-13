@@ -2,7 +2,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ArticleIndex, BlogFront } from "./front";
+import { ArticleIndex } from "./front";
+import { BlogTop } from "./blog-shelves";
 import { topicName } from "./post-rows";
 
 const post = { slug: "first", title: "First post", excerpt: "e", label: "Jan 1, 2026", minutes: 4, categories: ["cost-management"] };
@@ -21,11 +22,12 @@ describe("ArticleIndex", () => {
   });
 });
 
-describe("BlogFront", () => {
-  it("opens on the newest article with its own picture", () => {
-    const html = renderToStaticMarkup(createElement(BlogFront, { total: 1, shelves: [{ name: "Newest", post: { ...post, image: "/media/first-hero.png", alt: "A first trace" } }] }));
-    expect(html).toMatch(/aria-selected="true"[^>]*>Newest/);
+describe("BlogTop", () => {
+  it("leads with the newest article and its own picture", () => {
+    const html = renderToStaticMarkup(createElement(BlogTop, { total: 2, lead: { ...post, image: "/media/first-hero.png", alt: "A first trace" }, latest: [{ ...post, slug: "second", title: "Second post" }], topics: [{ name: "cost-management", posts: [post] }] }));
     expect(html).toMatch(/<a[^>]*href="\/blog\/first"[^>]*>.*alt="A first trace".*First post/);
+    expect(html).toContain('href="/blog/second"');
+    expect(html).toContain('href="#topic-cost-management"');
   });
 
   it("writes a topic slug the way a reader says it", () => {

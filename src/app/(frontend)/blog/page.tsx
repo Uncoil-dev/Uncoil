@@ -1,10 +1,12 @@
 import { withBlogFeed } from "@/lib/blog-feed";
 import { breadcrumbJsonLd, itemListJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
-import { ArticleIndex, BlogFront } from "@/components/blog/front";
+import { ArticleIndex } from "@/components/blog/front";
+import { BlogTop, TopicShelf } from "@/components/blog/blog-shelves";
+import { PAPER } from "@/components/marketing/home/hero";
 import { BlogEnd, WriterNote } from "@/components/blog/blog-end";
-import { topicName, type ListPost } from "@/components/blog/post-rows";
+import type { ListPost } from "@/components/blog/post-rows";
 import { getReadingTime } from "@/components/blog/reading-time";
-import { GRID, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
+import { GRAIN, INK_GRID } from "@/components/marketing/home/paper";
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { isInternalPost } from "@/lib/internal-posts";
 import { getCategoryOptions, getPostDate, getPublishedPosts } from "@/lib/markdoc-blog";
@@ -30,14 +32,12 @@ export default async function BlogPage() {
     image: post.heroImage?.card || post.heroImage?.src,
     alt: post.heroImage?.alt,
   }));
-  // Topics with the most articles first; the frame up top shows the newest article and the newest in each of the three biggest.
+  // Topics with the most articles first, each with its articles newest first.
   const topics = categories
     .map((name) => ({ name, posts: list.filter((p) => p.categories.includes(name)) }))
     .filter((t) => t.posts.length)
     .sort((a, b) => b.posts.length - a.posts.length);
-  const shelves = list.length
-    ? [{ name: "Newest", post: list[0] }, ...topics.slice(0, 3).map((t) => ({ name: topicName(t.name), post: t.posts[0] }))]
-    : [];
+  const shelves = topics.slice(0, 4);
 
   return (
     <div className="overflow-x-clip bg-[#eceae3] text-[#090909]">
@@ -45,8 +45,21 @@ export default async function BlogPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdString([breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Blog", path: "/blog" }]), itemListJsonLd("Uncoil blog", list.map((p) => ({ name: p.title, path: `/blog/${p.slug}` })))]) }}
       />
-      <BlogFront total={list.length} shelves={shelves} />
-      <PaperGround marks="blogShelf">
+      <div className="relative isolate" style={PAPER}>
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
+        <BlogTop total={list.length} lead={list[0]} latest={list.slice(1, 6)} topics={topics} />
+        {shelves.slice(0, 1).map((t) => <TopicShelf key={t.name} topic={t} />)}
+      </div>
+      {shelves[1] ? (
+        <>
+          <SeamBand from={PAPER} to={INK_GRID} kind="dissolve" seed={3} />
+          <TopicShelf topic={shelves[1]} on="ink" />
+          <SeamBand from={INK_GRID} to={PAPER} kind="stairs" seed={5} />
+        </>
+      ) : null}
+      <div className="relative isolate" style={PAPER}>
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
+        {shelves.slice(2).map((t) => <TopicShelf key={t.name} topic={t} />)}
         <ArticleIndex posts={list} topics={topics.map((t) => t.name)} />
         <div className="px-5 pb-16 md:px-10 md:pb-24">
           <div className="mx-auto max-w-[50rem]">
@@ -56,8 +69,8 @@ export default async function BlogPage() {
             </WriterNote>
           </div>
         </div>
-      </PaperGround>
-      <SeamBand from={GRID} to={INK_GRID} kind="dissolve" seed={7} />
+      </div>
+      <SeamBand from={PAPER} to={INK_GRID} kind="dissolve" seed={7} />
       <BlogEnd />
     </div>
   );

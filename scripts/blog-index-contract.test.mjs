@@ -4,8 +4,9 @@ import test from "node:test";
 
 const source = readFileSync("src/app/(frontend)/blog/page.tsx", "utf8");
 
-test("blog index composes the front frame, the article index and the close", () => {
-  assert.match(source, /BlogFront/);
+test("blog index composes the top, the topic shelves, the article index and the close", () => {
+  assert.match(source, /BlogTop/);
+  assert.match(source, /TopicShelf/);
   assert.match(source, /ArticleIndex/);
   assert.match(source, /BlogEnd/);
 });

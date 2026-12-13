@@ -1094,7 +1094,8 @@ export const updateProject = mutation({
     const updates = Object.fromEntries(
       Object.entries(validateProjectSettings(rawUpdates)).filter(([key]) => key in rawUpdates),
     ) as Partial<ReturnType<typeof validateProjectSettings>>;
-    if (updates.name !== undefined) {
+    // Forms resend the current name with every save, so only a real rename is checked; older look-alike names stay saveable.
+    if (updates.name !== undefined && updates.name.trim().toLowerCase() !== project.name.trim().toLowerCase()) {
       await assertProjectNameFree(ctx, { clerkOrgId: project.clerkOrgId, clerkUserId: project.clerkUserId }, updates.name, projectId);
     }
     const tier = projectPlanTier(project, Date.now());

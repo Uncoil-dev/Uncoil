@@ -76,7 +76,7 @@ async function withAccount(emailVerified = true) {
   const { _id: userId } = (await t.mutation(components.betterAuth.adapter.create, {
     input: { model: "user", data: { name: "Ada", email: "ada@example.com", emailVerified, createdAt: now, updatedAt: now } },
   } as never)) as { _id: string };
-  const resendCalls = () => fetchMock.mock.calls.map(([url, init]) => `${init?.method} ${String(url)}`).filter((call) => call.includes("https://api.resend.com/"));
+  const resendCalls = () => fetchMock.mock.calls.map(([url, init]) => `${init?.method} ${String(url)}`).filter((call) => call.split(" ")[1]?.startsWith("https://api.resend.com/"));
   return { t, userId, now, as: t.withIdentity({ subject: userId, issuer }), resendCalls };
 }
 

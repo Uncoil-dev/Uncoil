@@ -1,5 +1,6 @@
 "use client";
 
+import { topicId } from "./topic-id";
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
@@ -9,7 +10,6 @@ import { LABEL } from "@/components/marketing/home/ui";
 import { topicName, type ListPost } from "./post-rows";
 
 export type Topic = { name: string; posts: ListPost[] };
-export const topicId = (slug: string) => `topic-${slug}`;
 
 /** Articles a shelf shows at once. */
 export const PER_PAGE = 3;

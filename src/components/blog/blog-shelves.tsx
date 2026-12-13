@@ -13,8 +13,8 @@ export { TopicShelf } from "./topic-shelf";
 const WRAP = "mx-auto w-full max-w-[1280px]";
 const Arrow = () => <ArrowRight className="size-4 shrink-0 transition-transform group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden="true" />;
 const ring = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]";
-export { topicId } from "./topic-shelf";
-import { topicId } from "./topic-shelf";
+export { topicId } from "./topic-id";
+import { topicId } from "./topic-id";
 
 export type { Topic } from "./topic-shelf";
 import type { Topic } from "./topic-shelf";

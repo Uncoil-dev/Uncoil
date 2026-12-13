@@ -101,6 +101,20 @@ export const blogMarkdocConfig = {
         category: { type: String, required: false },
       },
     },
+    "tick-list": {
+      render: "tick-list",
+      attributes: {
+        title: { type: String, required: true },
+      },
+    },
+    "redaction-demo": {
+      render: "redaction-demo",
+      selfClosing: true,
+      attributes: {
+        title: { type: String, required: true },
+        fields: { type: Array, required: true },
+      },
+    },
     "step-through": {
       render: "step-through",
       selfClosing: true,

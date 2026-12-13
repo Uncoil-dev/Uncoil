@@ -18,6 +18,8 @@ import { CompareBars } from "@/components/blog/compare-bars";
 import { FlowSteps } from "@/components/blog/flow-steps";
 import { MiniTrace } from "@/components/blog/mini-trace";
 import { StepThrough } from "@/components/blog/step-through";
+import { RedactionDemo } from "@/components/blog/redaction-demo";
+import { TickList } from "@/components/blog/tick-list";
 import { StackedChart } from "@/components/blog/stacked-chart";
 import { TraceFieldExplorer } from "@/components/blog/trace-field-explorer";
 import { slugifyBlogHeading, type BlogPost } from "@/lib/markdoc-blog";
@@ -117,6 +119,8 @@ export function MarkdocRichText({ content }: Pick<BlogPost, "content">) {
           "eval-source-option": EvalSourceOption,
           "mini-trace": MiniTrace,
           "step-through": StepThrough,
+          "tick-list": TickList,
+          "redaction-demo": RedactionDemo,
           "compare-bars": CompareBars,
           "flow-steps": FlowSteps,
           "stacked-chart": StackedChart,

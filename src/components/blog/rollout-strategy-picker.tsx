@@ -84,6 +84,16 @@ function recommend(traffic: TrafficVolume, blast: BlastRadius, evals: EvalMaturi
   };
 }
 
+/** Every answer the picker can give, one per distinct recommendation. */
+const ALL_RECOMMENDATIONS: Recommendation[] = (() => {
+  const seen = new Map<string, Recommendation>();
+  for (const t of TRAFFIC_OPTIONS) for (const b of BLAST_RADIUS_OPTIONS) for (const e of EVAL_OPTIONS) {
+    const r = recommend(t.value, b.value, e.value);
+    seen.set(`${r.strategy}|${r.reason}`, r);
+  }
+  return [...seen.values()];
+})();
+
 function OptionGroup<T extends string>({
   legend,
   options,
@@ -154,14 +164,22 @@ export function RolloutStrategyPicker({ title }: { title: string }) {
         <OptionGroup legend="Evaluation maturity" options={EVAL_OPTIONS} value={evals} onChange={setEvals} groupId={`${groupBase}-evals`} />
       </div>
 
-      <div role="status" className="mt-5 border border-black bg-[#f4d44d] p-4 text-black">
-        <p className="font-mono text-[10px] uppercase tracking-[0.14em]">Recommended strategy</p>
-        <p className="mt-2 text-lg font-medium">{recommendation.strategy}</p>
-        <p className="mt-2 text-sm leading-6">{recommendation.reason}</p>
-        <p className="mt-3 border-t border-black/30 pt-2 text-xs leading-5">
-          <span className="font-mono uppercase tracking-[0.08em]">Before you start: </span>
-          {recommendation.prerequisite}
-        </p>
+      {/* Every possible answer sits in one grid cell, so the box keeps the height of the longest one. */}
+      <div className="mt-5 grid border border-black bg-[#f4d44d] p-4 text-black">
+        {ALL_RECOMMENDATIONS.map((r) => {
+          const on = r.strategy === recommendation.strategy && r.reason === recommendation.reason;
+          return (
+            <div key={`${r.strategy}|${r.reason}`} role={on ? "status" : undefined} aria-hidden={!on} className={`col-start-1 row-start-1 ${on ? "visible" : "invisible"}`}>
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em]">Recommended strategy</p>
+              <p className="mt-2 text-lg font-medium">{r.strategy}</p>
+              <p className="mt-2 text-sm leading-6">{r.reason}</p>
+              <p className="mt-3 border-t border-black/30 pt-2 text-xs leading-5">
+                <span className="font-mono uppercase tracking-[0.08em]">Before you start: </span>
+                {r.prerequisite}
+              </p>
+            </div>
+          );
+        })}
       </div>
 
       <p className="mt-3 text-xs text-black/60">

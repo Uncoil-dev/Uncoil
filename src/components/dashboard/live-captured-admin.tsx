@@ -2,7 +2,6 @@
 
 import { projectFacts } from "@/components/dashboard/project-general-panel";
 import Link from "next/link";
-import { projectCreateError } from "@/lib/project-errors";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -20,6 +19,7 @@ import { ProjectNotifications } from "@/components/dashboard/project-notificatio
 import { ApiKeysManager } from "@/components/dashboard/api-keys-manager";
 import { BudgetsPanel } from "@/components/dashboard/alerts/budgets-panel";
 import { BillingSettings, UsageSettings } from "@/components/dashboard/settings-plan-panels";
+import { SpendGuardSettings } from "@/components/dashboard/spend-guard-settings";
 import { sandboxWorkspace } from "@/features/dashboard-workspace/sandbox-data";
 
 export function LiveCapturedAdmin({ projectId, section, showFounding = false }: { projectId: string; section: "alerts" | "settings"; showFounding?: boolean }) {
@@ -35,13 +35,12 @@ export function LiveCapturedAdmin({ projectId, section, showFounding = false }: 
     await createAlert({ projectId: projectId as Id<"projects">, runId: `manual:${input.name.trim()}`, type: input.metric, message: `${input.name.trim()} threshold: ${input.threshold}`, triggeredAt: new Date().toISOString(), state: "active" });
   }
   async function saveSettings(input: { name: string }) {
-    // Show the plain reason (such as a name already in use) instead of the raw server error.
-    try { await updateProject({ projectId: projectId as Id<"projects">, name: input.name }); } catch (error) { throw new Error(projectCreateError(error, "Unable to save settings").message); }
+    await updateProject({ projectId: projectId as Id<"projects">, name: input.name });
   }
   async function changeAlertState(input: { alertId: string; state: "active" | "resolved" | "muted" }) {
     await updateAlertState({ alertId: input.alertId as Id<"alerts">, state: input.state });
   }
-  return <CapturedWorkspace workspace={workspace} segments={[section]} onAlertCreate={section === "alerts" ? saveAlert : undefined} onAlertStateChange={section === "alerts" ? changeAlertState : undefined} onProjectSettingsSave={section === "settings" ? saveSettings : undefined} generalFacts={section === "settings" ? projectFacts(project) : undefined} projectCreatedAt={section === "settings" && project.createdAt ? new Date(project.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : undefined} dataPanel={section === "settings" ? <ProjectDataControls projectId={projectId} projectName={project.name} /> : undefined} tabPanels={section === "settings" ? { Privacy: <ProjectPrivacyControls projectId={projectId} />, Members: <SettingsLinkPanel text="Invite people and manage roles in organization settings." href="/dashboard/organization-settings" label="Open organization settings" />, "API Keys": <div className="settings-embed"><ApiKeysManager projectId={projectId} /></div>, "LLM Connections": <UncoilLlmConnections projectId={projectId} />, "Model Definitions": <UncoilModelDefinitions projectId={projectId} />, "MCP & CLI": <UncoilMcpCli projectId={projectId} />, Scores: <UncoilScoreConfigs projectId={projectId} />, "Batch Actions": <UncoilBatchActions projectId={projectId} />, Integrations: <UncoilIntegrations projectId={projectId} />, Notifications: <ProjectNotifications projectId={projectId} />, "Audit log": <UncoilAuditLogs projectId={projectId} />, Billing: <BillingSettings projectId={projectId} showFounding={showFounding} />, Usage: <UsageSettings projectId={projectId} />, "Spend alerts": <div className="settings-embed"><BudgetsPanel projectId={projectId} /></div> } : undefined} />;
+  return <CapturedWorkspace workspace={workspace} segments={[section]} onAlertCreate={section === "alerts" ? saveAlert : undefined} onAlertStateChange={section === "alerts" ? changeAlertState : undefined} onProjectSettingsSave={section === "settings" ? saveSettings : undefined} generalFacts={section === "settings" ? projectFacts(project) : undefined} projectCreatedAt={section === "settings" && project.createdAt ? new Date(project.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : undefined} dataPanel={section === "settings" ? <ProjectDataControls projectId={projectId} projectName={project.name} /> : undefined} tabPanels={section === "settings" ? { Privacy: <ProjectPrivacyControls projectId={projectId} />, Members: <SettingsLinkPanel text="Invite people and manage roles in organization settings." href="/dashboard/organization-settings" label="Open organization settings" />, "API Keys": <div className="settings-embed"><ApiKeysManager projectId={projectId} /></div>, "LLM Connections": <UncoilLlmConnections projectId={projectId} />, "Model Definitions": <UncoilModelDefinitions projectId={projectId} />, "MCP & CLI": <UncoilMcpCli projectId={projectId} />, Scores: <UncoilScoreConfigs projectId={projectId} />, "Batch Actions": <UncoilBatchActions projectId={projectId} />, Integrations: <UncoilIntegrations projectId={projectId} />, Notifications: <ProjectNotifications projectId={projectId} />, "Audit log": <UncoilAuditLogs projectId={projectId} />, Billing: <BillingSettings projectId={projectId} showFounding={showFounding} />, Usage: <UsageSettings projectId={projectId} />, "Spend alerts": <div className="settings-embed"><BudgetsPanel projectId={projectId} /></div>, "Spend guard": <SpendGuardSettings projectId={projectId} /> } : undefined} />;
 }
 
 function SettingsLinkPanel({ text, href, label }: { text: string; href: string; label: string }) {

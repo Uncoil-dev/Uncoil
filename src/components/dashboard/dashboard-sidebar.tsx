@@ -243,8 +243,8 @@ export function DashboardSidebar({
                 children: [
                   { title: "General", href: workspaceHref("settings") },
                   { title: "Members", href: `${workspaceHref("settings")}?tab=Members` },
-                  { title: "API keys", href: workspaceHref("api-keys") },
-                  { title: "Billing", href: workspaceHref("billing") },
+                  { title: "API keys", href: `${workspaceHref("settings")}?tab=API+Keys` },
+                  { title: "Billing", href: `${workspaceHref("settings")}?tab=Billing` },
                 ],
               }
             : { id: "settings", title: "Settings", icon: Settings2, href: workspaceHref("settings") },

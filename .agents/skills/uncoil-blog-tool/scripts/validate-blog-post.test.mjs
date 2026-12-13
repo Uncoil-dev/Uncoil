@@ -12,7 +12,6 @@ const REPOSITORY_ROOT = path.resolve(SCRIPT_DIRECTORY, "../../../..");
 test("the approved AI evaluation metrics article passes the strict quality blueprint", () => {
   const result = validateBlogPost("ai-evaluation-metrics", { repositoryRoot: REPOSITORY_ROOT });
   assert.deepEqual(result.issues, []);
-  assert.ok(result.metrics.words >= 800);
   assert.equal(result.metrics.faqItems, 5);
   assert.ok(result.metrics.lowerHalfImages >= 1);
   assert.ok(result.metrics.lowerHalfHighlights >= 2);
@@ -80,7 +79,7 @@ Fixture.
     const result = validateBlogPost(badPostPath, { repositoryRoot: fixtureRoot });
     const issueCodes = new Set(result.issues.map((issue) => issue.code));
 
-    assert.ok(issueCodes.has("word-count"));
+    assert.ok(!issueCodes.has("word-count"), "a short post is not rejected for its length");
     assert.ok(issueCodes.has("hero-not-unique"));
     assert.ok(issueCodes.has("body-images"));
     assert.ok(issueCodes.has("body-image-not-unique"));

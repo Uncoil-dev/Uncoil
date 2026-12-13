@@ -5,12 +5,11 @@ const INTERACTION_TAG = /\{%\s*(?:trace-scenario|mini-trace|trace-replay|trace-q
 
 export type BlogFrameworkIssue = {
   slug: string;
-  code: "missing-hero" | "missing-interaction" | "too-few-sections" | "missing-action" | "too-short" | "too-long" | "missing-visual" | "missing-code" | "missing-note" | "missing-emphasis" | "missing-faq" | "faq-too-early" | "multiple-faq-sections";
+  code: "missing-hero" | "missing-interaction" | "too-few-sections" | "missing-action" | "too-long" | "missing-visual" | "missing-code" | "missing-note" | "missing-emphasis" | "missing-faq" | "faq-too-early" | "multiple-faq-sections";
   message: string;
 };
 
 const actionHeading = /^(?:.*\b(checklist|questions|takeaway|next step|final|closing|review)\b)/i;
-const MIN_BODY_WORDS = 800;
 const MAX_BODY_WORDS = 10000;
 
 export function countBlogBodyWords(body: string) {
@@ -22,9 +21,7 @@ export function validateBlogFramework(posts: Pick<BlogPost, "slug" | "draft" | "
 
   for (const post of posts.filter((candidate) => !candidate.draft)) {
     const wordCount = countBlogBodyWords(post.body);
-    if (wordCount < MIN_BODY_WORDS) {
-      issues.push({ slug: post.slug, code: "too-short", message: `Published posts need at least ${MIN_BODY_WORDS} body words; found ${wordCount}.` });
-    } else if (wordCount > MAX_BODY_WORDS) {
+    if (wordCount > MAX_BODY_WORDS) {
       issues.push({ slug: post.slug, code: "too-long", message: `Published posts may not exceed ${MAX_BODY_WORDS} body words; found ${wordCount}.` });
     }
     if (!post.heroImage) {

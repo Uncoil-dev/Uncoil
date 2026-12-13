@@ -4,7 +4,7 @@ This playbook is mandatory whenever an agent creates, edits, reviews, stores, or
 
 ## Length
 
-Length follows the topic: write only what the reader needs, most posts land between 1,200 and 2,500 body words (excluding frontmatter), and the content contract rejects anything under 800 or over 10,000. Never pad to reach a length. A post earns its place with first-hand material: real Uncoil traces or screenshots, numbers we measured, code we ran. Generic explanation that any model could write is the main risk to rankings, not a low word count.
+Length follows the topic: write only what the reader needs, most posts land between 1,200 and 2,500 body words (excluding frontmatter), and there is no minimum (the content contract only rejects anything over 10,000). Never pad to reach a length. A post earns its place with first-hand material: real Uncoil traces or screenshots, numbers we measured, code we ran. Generic explanation that any model could write is the main risk to rankings, not a low word count.
 
 The canonical visual and editorial reference is the AI Agent Monitoring article:
 
@@ -16,7 +16,7 @@ Use this prompt when refining any of the other 26 published posts:
 
 > Refine this Uncoil blog post to the quality and usefulness of `/blog/ai-agent-monitoring` without changing its slug, publication state, author, published date, or making unsupported product claims.
 >
-> Length: as long as the topic needs and no longer (800–10,000 body words, most posts 1,200–2,500). Do not pad. Verify the count with the repository content test.
+> Length: as long as the topic needs and no longer (no minimum, at most 10,000 body words, most posts 1,200 to 2,500). Do not pad. Verify the count with the repository content test.
 >
 > Before editing, read `AGENTS.md`, `.agents/skills/uncoil-blog-tool/SKILL.md`, its required references, `docs/blog-canonical-format-playbook.md`, the complete target article, the complete AI Agent Monitoring reference article, the shared Markdoc renderer and blog styles, the published-slug list, and the relevant Uncoil product source. State the reader, job, promised outcome, article boundary, archetype, evidence, and one interaction before you write.
 >

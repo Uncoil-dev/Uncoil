@@ -6,7 +6,7 @@ import YAML from "yaml";
 
 const SCRIPT_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPOSITORY_ROOT = path.resolve(SCRIPT_DIRECTORY, "../../../..");
-const APPROVED_INTERACTIONS = ["trace-scenario"];
+const APPROVED_INTERACTIONS = ["trace-scenario", "mini-trace", "trace-replay", "trace-questions", "stacked-chart"];
 const NOTE_LABELS = [
   "Field note",
   "Decision rule",
@@ -144,8 +144,8 @@ export function validateBlogPost(input, options = {}) {
     }
   }
 
-  if (words < 800 || words > 10000) {
-    addIssue(issues, "word-count", `Body contains ${words.toLocaleString()} words; required range is 800 to 10,000.`);
+  if (words > 10000) {
+    addIssue(issues, "word-count", `Body contains ${words.toLocaleString()} words; the most allowed is 10,000.`);
   }
 
   const hero = typeof frontmatter.heroImage === "string"

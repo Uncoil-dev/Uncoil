@@ -1,43 +1,4 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
-import { CreditCard, KeyRound, Settings2, SlidersHorizontal } from "lucide-react";
-
-export type AdminSection = "billing" | "api-keys" | "manage";
-
-const NAV = [
-  { id: "billing", label: "Billing", hint: "Plan and usage", href: "billing", icon: CreditCard },
-  { id: "api-keys", label: "API keys", hint: "Ingest access", href: "api-keys", icon: KeyRound },
-  { id: "manage", label: "Manage", hint: "Project and limits", href: "manage", icon: SlidersHorizontal },
-  { id: "settings", label: "Settings", hint: "Name, members, data", href: "settings", icon: Settings2 },
-] as const;
-
-/** Page frame for the project admin pages: a small section menu on the left, the page content on the right. */
-export function AdminShell({ projectId, active, children }: { projectId: string; active: AdminSection; children: ReactNode }) {
-  return (
-    <div className="grid max-w-6xl gap-6 px-6 pb-20 lg:grid-cols-[190px_minmax(0,1fr)] lg:gap-10">
-      <nav aria-label="Project admin" className="flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
-        {NAV.map(({ id, label, hint, href, icon: Icon }) => {
-          const on = id === active;
-          return (
-            <Link
-              key={id}
-              href={`/dashboard/${projectId}/${href}`}
-              aria-current={on ? "page" : undefined}
-              className={`flex shrink-0 items-center gap-3 border-l-2 px-3 py-2 transition-colors ${on ? "border-[#F4D44D] bg-[#111418]" : "border-transparent hover:bg-[#111418]"}`}
-            >
-              <Icon className={`size-4 shrink-0 ${on ? "text-[#F4D44D]" : "text-[#6B7380]"}`} aria-hidden />
-              <span className="grid">
-                <span className={`font-mono text-[11px] uppercase tracking-[0.12em] ${on ? "text-[#E6E9EE]" : "text-[#8B93A1]"}`}>{label}</span>
-                <span className="text-[11px] text-[#6B7380] max-lg:hidden">{hint}</span>
-              </span>
-            </Link>
-          );
-        })}
-      </nav>
-      <div className="min-w-0 space-y-6">{children}</div>
-    </div>
-  );
-}
 
 /** A titled panel with an optional action in the header. */
 export function Panel({ title, hint, action, tone = "plain", children }: { title: string; hint?: string; action?: ReactNode; tone?: "plain" | "danger"; children: ReactNode }) {

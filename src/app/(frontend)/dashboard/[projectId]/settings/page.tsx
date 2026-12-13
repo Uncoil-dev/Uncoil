@@ -7,7 +7,7 @@ export default async function SettingsPage({
 }) {
   const { projectId } = await params;
 
-  return <LiveCapturedAdmin projectId={projectId} section="settings" />;
+  return <LiveCapturedAdmin projectId={projectId} section="settings" showFounding={Boolean(process.env.STRIPE_FOUNDING_COUPON_ID)} />;
   /*
     <div className="flex flex-col gap-6">
       <DashboardTopbar

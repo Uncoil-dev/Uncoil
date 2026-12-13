@@ -1,24 +1,8 @@
-import { ApiKeysManager } from "@/components/dashboard/api-keys-manager";
-import { AdminShell } from "@/components/dashboard/project-admin-shell";
-import { DashboardTopbar } from "@/components/dashboard/dashboard-topbar";
+import { redirect } from "next/navigation";
+import { settingsTabHref } from "@/features/dashboard-workspace/settings-tabs";
 
-export default async function ApiKeysPage({
-  params,
-}: {
-  params: Promise<{ projectId: string }>;
-}) {
+/** This page now lives inside Settings. */
+export default async function ApiKeysPage({ params, searchParams }: { params: Promise<{ projectId: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { projectId } = await params;
-
-  return (
-    <div className="flex flex-col gap-6">
-      <DashboardTopbar
-        title="API Keys"
-        description="Manage security tokens for authenticating your agent runs."
-      />
-
-      <AdminShell projectId={projectId} active="api-keys">
-        <ApiKeysManager projectId={projectId} />
-      </AdminShell>
-    </div>
-  );
+  redirect(settingsTabHref(projectId, "API Keys", await searchParams));
 }

@@ -63,7 +63,7 @@ test("preferences are per person and saving requires sign-in", async () => {
   ).rejects.toThrow("Authentication required");
 });
 
-async function withAccount() {
+async function withAccount(emailVerified = true) {
   vi.useFakeTimers();
   vi.stubEnv("CONVEX_SITE_URL", issuer);
   vi.stubEnv("RESEND_API_KEY", "re_test");
@@ -74,7 +74,7 @@ async function withAccount() {
   t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
   const now = Date.now();
   const { _id: userId } = (await t.mutation(components.betterAuth.adapter.create, {
-    input: { model: "user", data: { name: "Ada", email: "ada@example.com", emailVerified: true, createdAt: now, updatedAt: now } },
+    input: { model: "user", data: { name: "Ada", email: "ada@example.com", emailVerified, createdAt: now, updatedAt: now } },
   } as never)) as { _id: string };
   const resendCalls = () => fetchMock.mock.calls.map(([url, init]) => `${init?.method} ${String(url)}`).filter((call) => call.includes("https://api.resend.com/"));
   return { t, userId, now, as: t.withIdentity({ subject: userId, issuer }), resendCalls };
@@ -104,4 +104,11 @@ test("the Setup help switch decides whether the setup reminder is sent", async (
   await as.mutation(api.notificationPreferences.set, { operational: true, product: false });
   await t.action(internal.setupNudge.sendAll, {});
   expect(resendCalls()).toEqual(["POST https://api.resend.com/emails"]);
+});
+
+test("an unconfirmed address is never added to the newsletter", async () => {
+  const { t, as, resendCalls } = await withAccount(false);
+  await as.mutation(api.notificationPreferences.set, { operational: true, product: true });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(resendCalls()).toEqual([]);
 });

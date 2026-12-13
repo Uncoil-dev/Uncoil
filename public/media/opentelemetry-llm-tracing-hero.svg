@@ -1,0 +1,56 @@
+<svg viewBox="0 0 1600 900" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="otelHeroTitle otelHeroDesc">
+  <title id="otelHeroTitle">An OpenTelemetry exporter sends a span batch to /v1/traces, where three gen_ai attributes become a model step with prompt, answer and cost</title>
+  <desc id="otelHeroDesc">On the left an app with an OpenTelemetry exporter posts a protobuf batch with an Authorization header. On the right the batch lands as a trace: a request span, a model span and a tool span, with the gen_ai.input.messages, gen_ai.output.messages and gen_ai.cost.total_cost attributes mapped to prompt, answer and cost.</desc>
+  <rect width="1600" height="900" fill="#0a0a0a"/>
+  <g font-family="monospace">
+    <text x="100" y="90" fill="#f4d44d" font-size="20" letter-spacing="2">OPENTELEMETRY FOR LLM TRACING</text>
+    <text x="100" y="122" fill="#f6f1e6" font-size="14" opacity="0.6">what the exporter sends, and what each attribute becomes</text>
+
+    <!-- exporter side -->
+    <rect x="100" y="250" width="360" height="400" fill="#161616" stroke="#f6f1e6" stroke-width="2" stroke-opacity="0.6"/>
+    <text x="130" y="296" fill="#f6f1e6" font-size="18">YOUR APP</text>
+    <text x="130" y="326" fill="#f6f1e6" font-size="14" opacity="0.6">otel exporter</text>
+    <line x1="130" y1="350" x2="430" y2="350" stroke="#f6f1e6" stroke-opacity="0.2"/>
+    <text x="130" y="390" fill="#f6f1e6" font-size="14" opacity="0.8">POST /v1/traces</text>
+    <text x="130" y="420" fill="#f6f1e6" font-size="14" opacity="0.8">content-type:</text>
+    <text x="130" y="444" fill="#f6f1e6" font-size="14" opacity="0.6">application/x-protobuf</text>
+    <text x="130" y="484" fill="#f6f1e6" font-size="14" opacity="0.8">header:</text>
+    <text x="130" y="508" fill="#f6f1e6" font-size="14" opacity="0.6">Authorization=Bearer</text>
+    <rect x="302" y="494" width="10" height="20" fill="#f4d44d"/>
+    <text x="318" y="508" fill="#f6f1e6" font-size="14" opacity="0.6">&lt;key&gt;</text>
+    <text x="130" y="538" fill="#f4d44d" font-size="12">the space matters</text>
+    <text x="130" y="600" fill="#f6f1e6" font-size="14" opacity="0.8">batch: 3 spans</text>
+
+    <!-- arrow -->
+    <line x1="460" y1="450" x2="620" y2="450" stroke="#f4d44d" stroke-width="3"/>
+    <polygon points="620,440 640,450 620,460" fill="#f4d44d"/>
+
+    <!-- trace side -->
+    <text x="680" y="230" fill="#f6f1e6" font-size="14" opacity="0.6">TRACE</text>
+    <rect x="680" y="250" width="820" height="56" fill="#161616" stroke="#f6f1e6" stroke-width="2" stroke-opacity="0.6"/>
+    <text x="704" y="285" fill="#f6f1e6" font-size="16">request</text>
+
+    <rect x="740" y="330" width="560" height="56" fill="#f4d44d"/>
+    <text x="764" y="365" fill="#0a0a0a" font-size="16">model span  chat</text>
+
+    <rect x="1300" y="410" width="200" height="56" fill="#161616" stroke="#f4d44d" stroke-width="2"/>
+    <text x="1324" y="445" fill="#f6f1e6" font-size="16">tool span</text>
+
+    <!-- attribute mapping -->
+    <line x1="680" y1="520" x2="1500" y2="520" stroke="#f6f1e6" stroke-opacity="0.2"/>
+    <text x="680" y="560" fill="#f6f1e6" font-size="14" opacity="0.6">ATTRIBUTE</text>
+    <text x="1180" y="560" fill="#f6f1e6" font-size="14" opacity="0.6">SHOWN AS</text>
+
+    <text x="680" y="610" fill="#f6f1e6" font-size="16">gen_ai.input.messages</text>
+    <line x1="1000" y1="605" x2="1160" y2="605" stroke="#f4d44d" stroke-width="2"/>
+    <text x="1180" y="610" fill="#f4d44d" font-size="16">prompt</text>
+
+    <text x="680" y="660" fill="#f6f1e6" font-size="16">gen_ai.output.messages</text>
+    <line x1="1000" y1="655" x2="1160" y2="655" stroke="#f4d44d" stroke-width="2"/>
+    <text x="1180" y="660" fill="#f4d44d" font-size="16">answer</text>
+
+    <text x="680" y="710" fill="#f6f1e6" font-size="16">gen_ai.cost.total_cost</text>
+    <line x1="1000" y1="705" x2="1160" y2="705" stroke="#f4d44d" stroke-width="2"/>
+    <text x="1180" y="710" fill="#f4d44d" font-size="16">cost</text>
+  </g>
+</svg>

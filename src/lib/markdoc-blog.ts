@@ -101,6 +101,19 @@ export const blogMarkdocConfig = {
         category: { type: String, required: false },
       },
     },
+    "field-toggle": {
+      render: "field-toggle",
+      selfClosing: true,
+      attributes: {
+        title: { type: String, required: true },
+        field: { type: String, required: true },
+        mode: { type: String, required: false, matches: ["tree", "group"] },
+        spans: { type: Array, required: true },
+        groups: { type: Array, required: false },
+        without: { type: String, required: true },
+        withField: { type: String, required: true },
+      },
+    },
     "tick-list": {
       render: "tick-list",
       attributes: {

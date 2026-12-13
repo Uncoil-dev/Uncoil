@@ -20,6 +20,7 @@ import { MiniTrace } from "@/components/blog/mini-trace";
 import { StepThrough } from "@/components/blog/step-through";
 import { RedactionDemo } from "@/components/blog/redaction-demo";
 import { TickList } from "@/components/blog/tick-list";
+import { FieldToggle } from "@/components/blog/field-toggle";
 import { StackedChart } from "@/components/blog/stacked-chart";
 import { TraceFieldExplorer } from "@/components/blog/trace-field-explorer";
 import { slugifyBlogHeading, type BlogPost } from "@/lib/markdoc-blog";
@@ -120,6 +121,7 @@ export function MarkdocRichText({ content }: Pick<BlogPost, "content">) {
           "mini-trace": MiniTrace,
           "step-through": StepThrough,
           "tick-list": TickList,
+          "field-toggle": FieldToggle,
           "redaction-demo": RedactionDemo,
           "compare-bars": CompareBars,
           "flow-steps": FlowSteps,

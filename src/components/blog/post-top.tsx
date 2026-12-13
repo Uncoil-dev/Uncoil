@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { HeroMarks } from "@/components/marketing/home/hero";
 import { BODY, LABEL } from "@/components/marketing/home/ui";
 
 /**
@@ -25,7 +24,6 @@ export function PostTop({
   const ends = /[.?!:]$/.test(title.trim());
   return (
     <header className="relative isolate overflow-hidden text-[#090909]">
-      <HeroMarks />
       <div className="mx-auto w-full max-w-[1360px] px-5 pt-10 md:px-10 md:pt-16">
         <Link href="/blog" className={`inline-flex min-h-11 items-center gap-2 text-black/60 hover:text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909] ${LABEL}`}>
           <ArrowLeft className="size-3.5" aria-hidden="true" /> All articles

@@ -2,7 +2,7 @@ import { BlogEnd, WriterNote } from "@/components/blog/blog-end";
 import { PostTop } from "@/components/blog/post-top";
 import { PostTrace } from "@/components/blog/post-trace";
 import { GRAIN, INK_GRID } from "@/components/marketing/home/paper";
-import { PAPER } from "@/components/marketing/home/hero";
+import { HeroMarks, PAPER } from "@/components/marketing/home/hero";
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { MarkdocRichText } from "@/components/blog/markdoc-rich-text";
 import { ReadPlayhead } from "@/components/reading/read-playhead";
@@ -157,6 +157,8 @@ export default async function BlogPostPage({
       {/* The top and the text share one sheet: a single paper ground and grain, so the grid runs on without a seam. */}
       <article className={`relative isolate ${articleClassName ?? ""}`} style={PAPER}>
         <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />
+        {/* The drafting marks run the whole sheet, so the column guides don't stop under the title. */}
+        <HeroMarks />
         <PostTop
           title={post.title}
           excerpt={post.excerpt}

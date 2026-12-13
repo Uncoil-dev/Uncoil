@@ -25,7 +25,7 @@ describe("ArticleIndex", () => {
 describe("BlogTop", () => {
   it("leads with the newest article and its own picture", () => {
     const html = renderToStaticMarkup(createElement(BlogTop, { total: 2, lead: { ...post, image: "/media/first-hero.png", alt: "A first trace" }, latest: [{ ...post, slug: "second", title: "Second post" }], topics: [{ name: "cost-management", posts: [post] }] }));
-    expect(html).toMatch(/<a[^>]*href="\/blog\/first"[^>]*>.*alt="A first trace".*First post/);
+    expect(html).toMatch(/<a[^>]*href="\/blog\/first"[^>]*>.*First post.*alt="A first trace"/);
     expect(html).toContain('href="/blog/second"');
     expect(html).toContain('href="#topic-cost-management"');
   });
@@ -43,5 +43,23 @@ describe("TopicShelf", () => {
     const html = renderToStaticMarkup(createElement(TopicShelf, { topic: { name: "engineering", posts } }));
     expect(html.match(/href="\/blog\/p-\d"/g)).toHaveLength(7);
     expect(html).toContain("1 / 3");
+  });
+});
+
+describe("LatestTiles", () => {
+  it("keeps every article link in the markup and shows six until more are loaded", async () => {
+    const { LatestTiles } = await import("./blog-tiles");
+    const many = Array.from({ length: 10 }, (_, i) => ({ ...post, slug: `post-${i}`, title: `Post ${i}` }));
+    const html = renderToStaticMarkup(createElement(LatestTiles, { posts: many }));
+    expect(html.match(/href="\/blog\/post-\d+"/g)).toHaveLength(10);
+    expect(html.match(/<li hidden="">/g)).toHaveLength(4);
+    expect(html).toContain("Showing 6 of 10");
+  });
+
+  it("draws the same pixel strip for an article on every load", async () => {
+    const { stripBars } = await import("./blog-tiles");
+    expect(stripBars("first", 26)).toEqual(stripBars("first", 26));
+    expect(stripBars("first", 26)).not.toEqual(stripBars("second", 26));
+    expect(stripBars("first", 26).every((h) => h >= 1 && h <= 4)).toBe(true);
   });
 });

@@ -18,6 +18,9 @@ export const topicName = (slug: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
+/** The anchor of a topic's shelf on the blog's front page. */
+export const topicId = (slug: string) => `topic-${slug}`;
+
 /**
  * Articles as ruled rows in two columns, set like the homepage's questions: date, title in the
  * pixel face, minutes. The title gets the same yellow underline as an open question on hover.

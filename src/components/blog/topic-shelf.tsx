@@ -6,10 +6,9 @@ import { useState } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { INK_GRID, InkMarks } from "@/components/marketing/home/paper";
 import { LABEL } from "@/components/marketing/home/ui";
-import { topicName, type ListPost } from "./post-rows";
+import { topicId, topicName, type ListPost } from "./post-rows";
 
 export type Topic = { name: string; posts: ListPost[] };
-export const topicId = (slug: string) => `topic-${slug}`;
 
 /** Articles a shelf shows at once. */
 export const PER_PAGE = 3;

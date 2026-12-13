@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { HeroMarks } from "@/components/marketing/home/hero";
 import { BODY, LABEL, primary } from "@/components/marketing/home/ui";
-import { topicName, type ListPost } from "./post-rows";
+import { topicId, topicName, type ListPost } from "./post-rows";
 export { TopicShelf } from "./topic-shelf";
 
 // The blog's front page as a newsroom, drawn with the homepage's parts: a short pixel headline
@@ -13,8 +13,6 @@ export { TopicShelf } from "./topic-shelf";
 const WRAP = "mx-auto w-full max-w-[1280px]";
 const Arrow = () => <ArrowRight className="size-4 shrink-0 transition-transform group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden="true" />;
 const ring = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]";
-export { topicId } from "./topic-shelf";
-import { topicId } from "./topic-shelf";
 
 export type { Topic } from "./topic-shelf";
 import type { Topic } from "./topic-shelf";

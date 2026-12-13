@@ -52,6 +52,26 @@ describe("summarizeHubRuns hours", () => {
   });
 });
 
+describe("summarizeHubRuns details", () => {
+  it("adds the day before, typical run time, this month's spans, top models and environments", () => {
+    const s = summarizeHubRuns([
+      run("2026-12-11T10:00:00Z", "completed", 0.1, { finishedAt: "2026-12-11T10:00:02Z", spanCount: 5, primaryModel: "gpt-4o-mini", environment: "production" }),
+      run("2026-12-11T11:00:00Z", "failed", 0.1, { finishedAt: "2026-12-11T11:00:08Z", spanCount: 3, primaryModel: "gpt-4o-mini", environment: "production" }),
+      run("2026-12-11T12:00:00Z", "completed", 0.1, { finishedAt: "2026-12-11T12:00:04Z", spanCount: 2, primaryModel: "claude-sonnet-4-5", environment: "dev" }),
+      run("2026-12-11T13:00:00Z", "running", 0.1, { spanCount: 1 }),
+      run("2026-12-10T09:00:00Z", "completed", 0.1, { spanCount: 4, primaryModel: "gpt-4o-mini" }),
+      run("2026-12-10T08:00:00Z", "completed", 0.1, { spanCount: 9, testTrace: true }),
+    ], now);
+    expect(s).toMatchObject({ runs24h: 4, prevRuns24h: 1, medianMs24h: 4000, monthSpans: 15 });
+    expect(s.models).toEqual([{ name: "gpt-4o-mini", runs: 3 }, { name: "claude-sonnet-4-5", runs: 1 }]);
+    expect(s.environments).toEqual(["production", "dev"]);
+  });
+
+  it("has no typical run time when no run in the last day finished", () => {
+    expect(summarizeHubRuns([run("2026-12-11T10:00:00Z", "running", 0)], now).medianMs24h).toBeNull();
+  });
+});
+
 describe("resumeProjectId", () => {
   it("returns the stored project only while the account still has it", () => {
     expect(resumeProjectId(["a", "b"], "b")).toBe("b");
@@ -63,7 +83,7 @@ describe("resumeProjectId", () => {
 describe("sortHubProjects", () => {
   const projects = [{ _id: "a", name: "research-bot" }, { _id: "b", name: "support-agent" }, { _id: "c", name: "staging" }];
   const summary = (failed24h: number, lastActivityAt: string | null): HubProjectSummary =>
-    ({ runs24h: 0, cost24h: 0, failed24h, monthCost: 0, lastActivityAt, hours: [] });
+    ({ runs24h: 0, cost24h: 0, failed24h, monthCost: 0, lastActivityAt, hours: [], prevRuns24h: 0, medianMs24h: null, monthSpans: 0, models: [], environments: [] });
   const summaries = new Map([["a", summary(0, "2026-12-11T10:00:00Z")], ["b", summary(6, "2026-12-11T14:00:00Z")], ["c", summary(1, null)]]);
   const names = (sort: "active" | "name" | "failed", query = "") => sortHubProjects(projects, query, sort, summaries).map((p) => p.name);
 

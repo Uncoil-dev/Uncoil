@@ -755,8 +755,8 @@ export const getHubSummaries = query({
       : await ctx.db.query("projects").withIndex("by_clerkUserId", (q) => q.eq("clerkUserId", identity.subject)).order("desc").take(50);
 
     const now = Date.now();
-    // From the start of the month or of the 24-hour strip, whichever is earlier (they differ on the 1st).
-    const windowStart = new Date(hubWindowStart(now)).toISOString();
+    // From the start of the month or of the day before the 24-hour strip, whichever is earlier.
+    const windowStart = new Date(hubWindowStart(now) - 24 * 3_600_000).toISOString();
     const monthStart = startOfUtcMonth(now);
     const since = windowStart < monthStart ? windowStart : monthStart;
     return await Promise.all(projects.map(async (project) => {

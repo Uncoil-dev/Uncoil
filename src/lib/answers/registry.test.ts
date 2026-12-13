@@ -86,4 +86,3 @@ test("answer meta descriptions end on a word boundary, not mid-word", () => {
     assert.equal(meta.openGraph?.url, `/answers/${a.slug}`);
   }
 });
-

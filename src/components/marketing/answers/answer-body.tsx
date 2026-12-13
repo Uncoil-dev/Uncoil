@@ -182,6 +182,8 @@ export function AnswerDetail({ a }: { a: Answer }) {
 /** Where next: three more questions as tiles on the dark ground, and the answer's docs page as the one yellow tile. */
 export function MoreAnswers({ a }: { a: Answer }) {
   const more = moreAnswers(answers, a.slug);
+  // The top of the page already links the full story, so with no other answers there is nothing to add.
+  if (more.length === 0) return null;
   return (
     <>
       <SeamBand from={GRID} to={{ backgroundColor: "#090909" }} kind="stairs" seed={4} />

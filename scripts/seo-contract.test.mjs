@@ -163,6 +163,23 @@ test("blog redirects land on published posts", () => {
   }
 });
 
+// A redirect into a noindexed or missing page throws away what the old URL had earned.
+test("redirects into docs, tools and integrations land on live, indexed pages", () => {
+  const config = read("next.config.ts");
+  const integrations = read("src/lib/seo-pages.ts");
+  for (const [, section, slug] of config.matchAll(/destination: "\/(docs|tools|integrations)\/([a-z0-9-]+)"/g)) {
+    if (section === "docs") assert.ok(existsSync(`content/docs/${slug}.mdoc`), `/docs/${slug} redirect target is missing`);
+    if (section === "tools") assert.ok(existsSync(`${app}/tools/${slug}`), `/tools/${slug} redirect target is missing`);
+    if (section === "integrations") {
+      // Integration pages are indexed only when they carry a troubleshooting section.
+      const start = integrations.indexOf(`slug: "${slug}",`);
+      assert.ok(start >= 0, `/integrations/${slug} redirect target is missing`);
+      const next = integrations.indexOf("\n  {\n    slug:", start);
+      assert.match(integrations.slice(start, next < 0 ? undefined : next), /troubleshooting:/, `/integrations/${slug} is noindex`);
+    }
+  }
+});
+
 test("answer redirects point away from removed answers", () => {
   const index = read("src/lib/answers/index.ts");
   const entrySlugs = [...index.matchAll(/from "\.\/entries\/([a-z0-9-]+)"/g)].map((m) => m[1]);

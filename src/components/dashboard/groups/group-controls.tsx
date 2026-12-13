@@ -13,7 +13,7 @@ export const SORT_CHOICES = [
   { value: "spanSeconds:desc", label: "Longest" }, { value: "id:asc", label: "Name A to Z" },
 ];
 
-export const chip = "h-8 border border-[#3A3A34] bg-[#090909] px-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[#eceae3] hover:border-[#f4d44d] hover:text-[#f4d44d] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f4d44d] disabled:opacity-40";
+export const chip = "h-8 rounded-md border border-[#262C35] bg-[#111418] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D] disabled:opacity-40 disabled:hover:border-[#262C35]";
 
 /** Search, range, filters, live and export, drawn the same way on both pages so only the layout around them differs. */
 export function GroupControls({ view, search = true }: { view: GroupView; search?: boolean }) {
@@ -28,7 +28,7 @@ export function GroupControls({ view, search = true }: { view: GroupView; search
           <input
             id={`${kind}-search`} ref={searchRef} value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={200}
             placeholder={`${text.search}  ( / )`}
-            className="h-8 w-full border border-[#3A3A34] bg-[#090909] px-3 font-mono text-xs text-[#eceae3] placeholder:text-[#7a7869] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f4d44d]"
+            className="h-8 w-full rounded-md border border-[#262C35] bg-[#0E1115] px-3 text-xs text-[#E6E9EE] placeholder:text-[#6B7380] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D]"
           />
         </form>
       ) : null}
@@ -73,7 +73,7 @@ export function GroupFooter({ view, className = "" }: { view: GroupView; classNa
   const { kind, page, pageSize, pageCount, total, update } = view;
   const text = KIND_TEXT[kind];
   return (
-    <footer className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.08em] ${className}`}>
+    <footer className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 font-mono text-[11px] ${className}`}>
       <span role="status">{view.loading && view.data ? "Updating…" : `${total.toLocaleString("en")} ${total === 1 ? text.one : text.many}`}</span>
       <span className="flex items-center gap-2">
         <label htmlFor={`${kind}-size`}>Rows</label>
@@ -98,7 +98,7 @@ export function FilterChips({ view }: { view: GroupView }) {
           {filter.label} <span aria-hidden>×</span>
         </button>
       ))}
-      <button type="button" onClick={view.clearFilters} className="px-1 font-mono text-[11px] text-[#a9a693] underline hover:text-[#eceae3]">Clear all</button>
+      <button type="button" onClick={view.clearFilters} className="px-1 text-xs text-[#8B93A1] underline hover:text-[#E6E9EE]">Clear all</button>
     </div>
   );
 }

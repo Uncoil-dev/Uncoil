@@ -213,6 +213,34 @@ test("provider-reported cost attributes set the span cost and cache token attrib
   assert.equal((g.__sent[0].data.metadata as Record<string, unknown>)["gen_ai.usage.cache_read_input_tokens"], "800");
 });
 
+test("a LiteLLM proxy span is kept, with its messages, tokens and LiteLLM's own cost", async () => {
+  // Attribute names and values as LiteLLM's "otel" callback exports them for one chat completion.
+  const attr = (key: string, value: Record<string, unknown>) => ({ key, value });
+  await exportSpans([
+    span({
+      spanId: "litellm",
+      name: "litellm_request",
+      attributes: [
+        attr("gen_ai.request.model", { stringValue: "gpt-4o-mini" }),
+        attr("gen_ai.system", { stringValue: "openai" }),
+        attr("gen_ai.usage.input_tokens", { intValue: 10 }),
+        attr("gen_ai.usage.output_tokens", { intValue: 20 }),
+        attr("gen_ai.cost.total_cost", { doubleValue: 0.0000135 }),
+        attr("gen_ai.input.messages", { stringValue: '[{"role": "system", "parts": [{"type": "text", "content": "Be brief."}]}, {"role": "user", "parts": [{"type": "text", "content": "Say hi"}]}]' }),
+        attr("gen_ai.output.messages", { stringValue: '[{"role": "assistant", "parts": [{"type": "text", "content": "Hello there"}], "finish_reason": "stop"}]' }),
+      ],
+    }),
+  ]);
+
+  const [sent] = g.__sent.map((event) => event.data);
+  assert.equal(sent.modelId, "gpt-4o-mini");
+  assert.equal(sent.inputTokens, 10);
+  assert.equal(sent.outputTokens, 20);
+  assert.equal(sent.costUsd, 0.0000135);
+  assert.equal(sent.input, JSON.stringify([{ role: "system", content: "Be brief." }, { role: "user", content: "Say hi" }]));
+  assert.equal(sent.output, "Hello there");
+});
+
 test("a JSON body that is not an object gets a 422 instead of a server error", async () => {
   for (const rawBody of ["null", "[]", "42"]) {
     const request = new Request("https://uncoil.test/api/otel", {

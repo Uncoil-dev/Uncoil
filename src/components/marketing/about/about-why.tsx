@@ -5,6 +5,7 @@ import { useInView } from "framer-motion";
 import { Shot } from "@/components/marketing/home/rounds/shot";
 import { BODY, H2, LABEL, SECTION, WRAP } from "@/components/marketing/home/ui";
 import { useCalm } from "@/components/marketing/home/use-calm";
+import { HoldRoom } from "@/components/marketing/home/hold-room";
 import { LOG } from "./about-data";
 
 const COLS = 24;
@@ -117,7 +118,9 @@ export function AboutWhy() {
               ))}
             </div>
           </div>
-          <figcaption className={`mt-5 text-black/55 ${LABEL}`}>{shown === "log" ? "What the log said · example data" : "What Uncoil shows · the same run in the demo project"}</figcaption>
+          <figcaption className={`mt-5 text-black/55 ${LABEL}`}>
+            <HoldRoom as="span" on={shown === "log" ? 0 : 1} items={["What the log said · example data", "What Uncoil shows · the same run in the demo project"]} />
+          </figcaption>
         </figure>
       </div>
     </section>

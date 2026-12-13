@@ -32,17 +32,22 @@ describe("POST /api/stripe/portal", () => {
     expect(portalCreate).not.toHaveBeenCalled();
   });
 
-  it("answers 404 and opens no portal when the caller has no admin access or the project has no customer", async () => {
-    query.mockResolvedValueOnce(null).mockResolvedValueOnce({ name: "A" });
-    expect((await POST(post({ projectId: "p1" }))).status).toBe(404);
+  it("answers 403 and opens no portal when the caller has no admin access to the project", async () => {
+    query.mockResolvedValueOnce(null);
+    expect((await POST(post({ projectId: "p1" }))).status).toBe(403);
+    expect(portalCreate).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 and opens no portal when the account has no customer", async () => {
+    query.mockResolvedValueOnce({ name: "A" }).mockResolvedValueOnce({ ownerId: "user_1", stripeCustomerId: null });
     expect((await POST(post({ projectId: "p1" }))).status).toBe(404);
     expect(portalCreate).not.toHaveBeenCalled();
   });
 
-  it("opens the portal for the project's own customer and returns to our billing page", async () => {
-    query.mockResolvedValue({ stripeCustomerId: "cus_1" });
+  it("opens the portal for the account's customer, not the project's, and returns to our billing page", async () => {
+    query.mockResolvedValueOnce({ name: "A", stripeCustomerId: "cus_project" }).mockResolvedValueOnce({ ownerId: "user_1", stripeCustomerId: "cus_account" });
     const res = await POST(post({ projectId: "p1" }));
     expect(await res.json()).toEqual({ url: "https://billing.stripe.test/p" });
-    expect(portalCreate).toHaveBeenCalledWith({ customer: "cus_1", return_url: "https://uncoil.dev/dashboard/p1/billing" });
+    expect(portalCreate).toHaveBeenCalledWith({ customer: "cus_account", return_url: "https://uncoil.dev/dashboard/p1/billing" });
   });
 });

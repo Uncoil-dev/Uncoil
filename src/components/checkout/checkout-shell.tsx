@@ -1,8 +1,25 @@
 import Link from "next/link";
 import { BrandLogo } from "@/components/brand-logo";
+import { GRID } from "@/components/marketing/home/paper";
 
-/** Shared frame for the checkout pages: slim header (logo + one way back) and a cream order column beside a dark receipt scene. No site navbar, no footer. */
-export function CheckoutShell({ aside, children, backHref = "/pricing", backLabel = "← Back to pricing" }: { aside: React.ReactNode; children: React.ReactNode; backHref?: string; backLabel?: string }) {
+/**
+ * Shared frame for the checkout pages: slim header (logo + one way back), no site navbar, no footer.
+ * With an aside: a cream column beside a dark scene. Without one: one calm column on the landing page's drafting-paper ground.
+ */
+export function CheckoutShell({ aside, children, backHref = "/pricing", backLabel = "← Back to pricing" }: { aside?: React.ReactNode; children: React.ReactNode; backHref?: string; backLabel?: string }) {
+  if (!aside) {
+    return (
+      <main className="flex min-h-svh flex-col text-black" style={GRID}>
+        <header className="flex h-14 shrink-0 items-center justify-between gap-4 bg-[#090909] px-5 text-[#eceae3] md:px-10">
+          <BrandLogo className="text-lg" />
+          <Link href={backHref} className="font-mono text-[10px] uppercase tracking-[0.12em] text-white/70 underline underline-offset-4 hover:text-[#f4d44d]">{backLabel}</Link>
+        </header>
+        <section className="flex flex-1 items-center justify-center px-5 py-14 md:px-10">
+          <div className="w-full max-w-xl">{children}</div>
+        </section>
+      </main>
+    );
+  }
   return (
     <main className="flex min-h-svh flex-col bg-[#090909] text-black">
       <header className="flex h-14 shrink-0 items-center justify-between gap-4 px-5 text-[#eceae3] md:px-10">

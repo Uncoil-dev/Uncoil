@@ -1,22 +1,19 @@
 import { NextResponse } from "next/server";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
-import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getStripe, planForPrice } from "@/lib/stripe";
 import { getDeploymentRegion } from "@/lib/regions";
 
-/** Pay-first checkout: link a paid, unclaimed Stripe session to the project the customer just created. */
+/** Pay-first checkout: link a paid, unclaimed Stripe session to the account of the person who just signed in. */
 export async function POST(request: Request) {
   try {
     if (!process.env.STRIPE_SECRET_KEY) return NextResponse.json({ error: "Stripe is not configured" }, { status: 503 });
-    const body = await request.json() as { sessionId?: string; projectId?: string };
-    if (!body.sessionId?.startsWith("cs_") || !body.projectId) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+    const body = await request.json() as { sessionId?: string };
+    if (!body.sessionId?.startsWith("cs_")) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
     const client = await getAuthedConvexClient();
-    const projectId = body.projectId as Id<"projects">;
-    const project = await client.query(api.projects.getProjectForAdmin, { projectId });
-    if (!project) return NextResponse.json({ error: "Project not found or admin access required" }, { status: 403 });
-    if (project.stripeSubscriptionId && project.stripeSubscriptionStatus !== "canceled") return NextResponse.json({ error: "This project already has a subscription" }, { status: 409 });
+    const account = await client.query(api.billing.getMyBillingAccount, {});
+    if (!account) return NextResponse.json({ error: "Sign in first" }, { status: 401 });
 
     const stripe = getStripe();
     const session = await stripe.checkout.sessions.retrieve(body.sessionId, { expand: ["subscription"] });
@@ -25,19 +22,22 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Payment is not finished yet. Try again in a moment." }, { status: 409 });
     }
     const subscription = session.subscription;
-    if (subscription.metadata.projectId) return NextResponse.json({ error: "This payment is already linked to a project" }, { status: 409 });
+    // Opening the link again after it worked is fine; anyone else gets refused.
+    if (subscription.metadata.ownerId === account.ownerId) return NextResponse.json({ ok: true });
+    if (subscription.metadata.ownerId || subscription.metadata.projectId) return NextResponse.json({ error: "This payment is already linked to an account" }, { status: 409 });
+    if (account.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled") return NextResponse.json({ error: "Your account already has a plan" }, { status: 409 });
     const customerId = String(session.customer);
     const syncSecret = process.env.STRIPE_SYNC_SECRET;
     const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
     if (!syncSecret || !convexUrl) return NextResponse.json({ error: "Billing sync not configured" }, { status: 503 });
 
     // Mark it claimed first so a second request cannot reuse the same payment.
-    await stripe.subscriptions.update(subscription.id, { metadata: { projectId, guest: "" } });
-    await stripe.customers.update(customerId, { name: project.name, metadata: { projectId, uncoilRegion: getDeploymentRegion() } });
+    await stripe.subscriptions.update(subscription.id, { metadata: { ownerId: account.ownerId, guest: "" } });
+    await stripe.customers.update(customerId, { metadata: { ownerId: account.ownerId, uncoilRegion: getDeploymentRegion() } });
     const item = subscription.items.data[0];
     await new ConvexHttpClient(convexUrl).mutation(api.billing.syncSubscription, {
       syncSecret,
-      projectId,
+      ownerId: account.ownerId,
       stripeCustomerId: customerId,
       stripeSubscriptionId: subscription.id,
       status: subscription.status,

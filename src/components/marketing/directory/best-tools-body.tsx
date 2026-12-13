@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { appHref } from "@/lib/app-links";
-import { comparisons, formatLastChecked, type Faq } from "@/lib/seo-pages";
+import { comparisons, formatLastChecked, uncoilPlans, type Comparison, type Faq } from "@/lib/seo-pages";
 import { GRID, GRID_RICH, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { BODY, H2, LABEL, WRAP, primary, secondary } from "@/components/marketing/home/ui";
@@ -14,6 +14,8 @@ export const bestToolsFaq: readonly Faq[] = [
   { q: "What is the difference between LLM observability and AI agent observability?", a: "Agent observability follows whole multi-step runs, including tool calls, retries and handoffs, instead of single model requests." },
   { q: "Do I need a dedicated tool or can I use general APM?", a: "General monitoring tools can show that a request was slow. A dedicated tool also shows prompts, tool calls, token cost and quality scores for each step." },
   { q: "Can I switch tools later?", a: "It is easier if you send traces over OpenTelemetry, because the instrumentation stays the same when the backend changes." },
+  { q: "What is the best free LLM observability tool?", a: "For a hosted free plan, compare how much each one includes: Uncoil Free has 50k spans and 30 days of history, Langfuse Hobby 50k units and 30 days, Opik Free 25k spans and 60 days, Arize AX Free 25k spans and 15 days, Helicone Hobby 10k requests and 7 days. If you would rather run it yourself, Langfuse, Helicone, Opik and Arize Phoenix can be self-hosted for free." },
+  { q: "Which LLM observability tools can I self-host?", a: "Langfuse (MIT), Helicone (Apache 2.0), Opik (Apache 2.0) and Arize Phoenix (Elastic License 2.0) can be run on your own servers. LangSmith offers self-hosting as an Enterprise add-on, Braintrust can run its data plane in your cloud on Enterprise, and W&B Weave has a self-managed option." },
   { q: "Is Uncoil the best choice?", a: "It depends on your needs. Uncoil fits teams that want managed tracing, cost, alerts and evaluation for agents, with an EU region. Other tools fit other needs, and each comparison page says when." },
 ];
 
@@ -103,6 +105,81 @@ function Fits() {
   );
 }
 
+/** From a vendor's plan list: its free plan, if any, and the first plan you pay for. */
+export function entryPlans(c: Pick<Comparison, "plans">) {
+  const isFree = (price: string) => /^(\$0\b|free\b)/i.test(price);
+  const plans = c.plans ?? [];
+  // A hosted free plan is the fair comparison; a free self-hosted edition is shown only when there is no hosted one.
+  const free = plans.find((p) => isFree(p.price) && !/host/i.test(p.price)) ?? plans.find((p) => isFree(p.price));
+  return { free, paid: plans.find((p) => !isFree(p.price)) };
+}
+
+/** Where each product can run, as its own comparison page states it. */
+export function hostingLine(c: Pick<Comparison, "rows">) {
+  const hosting = c.rows.find(([area]) => area === "Hosting")?.[1];
+  if (hosting) return hosting;
+  const open = c.rows.find(([area]) => area === "Open source")?.[1];
+  return open && `Open source: ${open}`;
+}
+
+/** Free plans and entry prices for every tool, read from the same checked facts as each comparison page. */
+function Prices() {
+  const cell = "block md:table-cell md:px-5 md:py-4 md:align-top";
+  const plan = (p?: { name: string; price: string; includes: string }) =>
+    p ? (
+      <>
+        <span className="font-mono text-[13px] font-semibold">{p.name} · {p.price}</span>
+        <span className="mt-1 block text-[14px] leading-6 text-[#090909]/75">{p.includes}</span>
+      </>
+    ) : (
+      <span className="text-[14px] text-[#090909]/55">Not listed; check their site</span>
+    );
+  const [free, pro] = uncoilPlans;
+  return (
+    <section aria-labelledby="bt-prices" className="px-5 py-14 md:px-10 md:py-20">
+      <div className={WRAP}>
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end lg:gap-14">
+          <h2 id="bt-prices" className={H2}>Free plans and first prices.</h2>
+          <p className={`max-w-[42ch] text-[#090909]/70 ${BODY}`}>Read from each vendor&apos;s own pricing page on the date shown. We used Langfuse and LangSmith on their free plans and ran Phoenix ourselves. Units differ: spans, traces, requests or gigabytes, so price your own traffic.</p>
+        </div>
+        <table className="mt-10 block w-full border-2 border-[#090909] bg-[#eceae3] text-left shadow-[6px_6px_0_0_#090909] md:mt-12 md:table">
+          <caption className="sr-only">Free plan, first paid plan and hosting for each LLM observability tool</caption>
+          <thead className="hidden md:table-header-group">
+            <tr className="border-b-2 border-[#090909]">
+              <th scope="col" className={`w-[13rem] px-5 py-3 ${LABEL}`}>Tool</th>
+              <th scope="col" className={`px-5 py-3 ${LABEL}`}>Free plan</th>
+              <th scope="col" className={`px-5 py-3 ${LABEL}`}>First paid plan</th>
+              <th scope="col" className={`w-[15rem] px-5 py-3 ${LABEL}`}>Where it runs</th>
+            </tr>
+          </thead>
+          <tbody className="block md:table-row-group">
+            <tr className="block bg-[#f4d44d] p-5 md:table-row md:p-0">
+              <th scope="row" className={`${cell} font-pixel text-[1.45rem] font-normal leading-none tracking-[-0.05em]`}>Uncoil</th>
+              <td className={`${cell} pt-3`}>{plan(free)}</td>
+              <td className={`${cell} pt-3`}>{plan(pro)}</td>
+              <td className={`${cell} pt-3 text-[14px] leading-6`}>Managed cloud, EU region</td>
+            </tr>
+            {comparisons.map((c) => {
+              const { free: f, paid } = entryPlans(c);
+              return (
+                <tr key={c.slug} className="block border-t-2 border-[#090909]/15 p-5 md:table-row md:p-0">
+                  <th scope="row" className={`${cell} font-normal`}>
+                    <Link href={`/compare/${c.slug}`} className="font-pixel text-[1.45rem] leading-none tracking-[-0.05em] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]">{c.name}</Link>
+                    <span className="mt-2 block font-mono text-[12px] text-[#090909]/55">Checked <time dateTime={c.lastChecked}>{formatLastChecked(c.lastChecked)}</time></span>
+                  </th>
+                  <td className={`${cell} pt-3`}>{plan(f)}</td>
+                  <td className={`${cell} pt-3`}>{plan(paid)}</td>
+                  <td className={`${cell} pt-3 text-[14px] leading-6 text-[#090909]/75`}>{hostingLine(c) ?? "See their site"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 /** Late questions: the heading and next reads on the left, answers that slide open on the right. */
 function Answers() {
   return (
@@ -156,6 +233,7 @@ export function BestToolsBody() {
       <SeamBand from={INK} to={GRID} kind="stairs" seed={3} />
       <PaperGround marks="shelf">
         <Fits />
+        <Prices />
       </PaperGround>
       <SeamBand from={GRID} to={INK} kind="scan" seed={4} />
       <TestTwo />

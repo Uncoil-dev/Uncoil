@@ -13,6 +13,7 @@ import { isSetupCheckRun } from "../src/lib/onboarding-runs";
 import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention";
 import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
 import { projectPlanTier } from "../src/lib/past-due-grace";
+import { touchProjectActivity } from "./projectActivity";
 
 const MAX_COUNTABLE_RUNS = 1000;
 /** How many recent span ids a run remembers to recognise a span that is delivered again. */
@@ -100,6 +101,7 @@ async function upsertRunSummary(
   if (existing && args.spanId && existing.recentSpanIds?.includes(args.spanId)) {
     return { id: existing._id, created: false };
   }
+  await touchProjectActivity(ctx, args.projectId);
   const recentSpanIds = args.spanId
     ? [...(existing?.recentSpanIds ?? []), args.spanId].slice(-RECENT_SPAN_ID_LIMIT)
     : existing?.recentSpanIds;

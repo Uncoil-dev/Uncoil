@@ -3,6 +3,18 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 const mutation = vi.fn();
+const subscriptionsCancel = vi.fn();
+vi.mock("@/lib/stripe", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/stripe")>();
+  return {
+    ...actual,
+    getStripe: () => {
+      const stripe = actual.getStripe();
+      stripe.subscriptions.cancel = subscriptionsCancel as never;
+      return stripe;
+    },
+  };
+});
 vi.mock("convex/browser", () => ({ ConvexHttpClient: class { mutation = mutation; } }));
 
 const SECRET = "whsec_test_xxxxxxxxxxxx";
@@ -27,6 +39,7 @@ function signedRequest(event: object = subscriptionEvent) {
 describe("stripe webhook", () => {
   beforeEach(() => {
     mutation.mockReset();
+    subscriptionsCancel.mockReset();
     vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_xxxxxxxxxxxx");
     vi.stubEnv("STRIPE_WEBHOOK_SECRET", SECRET);
     vi.stubEnv("STRIPE_SYNC_SECRET", "sync_xxxxxxxxxxxx");
@@ -83,5 +96,15 @@ describe("stripe webhook", () => {
     const { POST } = await import("./route");
     await POST(signedRequest({ id: "evt_dispute", object: "event", type: "charge.dispute.created", data: { object: { id: "dp_1", payment_intent: "pi_topup", metadata: {} } } }));
     expect(mutation.mock.calls[0][1]).toEqual({ syncSecret: "sync_xxxxxxxxxxxx", stripePaymentIntentId: "pi_topup", refundedShare: 1 });
+  });
+
+  test("a subscription event passes the buyer's ownerId on and cancels the AI check levels the sync ends", async () => {
+    mutation.mockResolvedValue({ synced: true, cancelAiCheckLevels: ["sub_level_a", "sub_level_b"] });
+    subscriptionsCancel.mockResolvedValue({});
+    const { POST } = await import("./route");
+    const event = { ...subscriptionEvent, id: "evt_owner", data: { object: { ...subscriptionEvent.data.object, status: "canceled", metadata: { ownerId: "user_1" } } } };
+    expect((await POST(signedRequest(event))).status).toBe(200);
+    expect(mutation.mock.calls[0][1]).toMatchObject({ ownerId: "user_1", projectId: undefined, stripeSubscriptionId: "sub_1", status: "canceled" });
+    expect(subscriptionsCancel.mock.calls.map((call) => call[0])).toEqual(["sub_level_a", "sub_level_b"]);
   });
 });

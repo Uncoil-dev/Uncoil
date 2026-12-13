@@ -12,8 +12,8 @@ describe("trialDaysFor", () => {
 });
 
 describe("trialLine", () => {
-  it("states the trial length from TRIAL_DAYS and that it is once per project", () => {
-    expect(trialLine()).toBe(`${TRIAL_DAYS} days free, once per project`);
+  it("states the trial length from TRIAL_DAYS and that it is once per account", () => {
+    expect(trialLine()).toBe(`${TRIAL_DAYS} days free, once per account`);
   });
 });
 

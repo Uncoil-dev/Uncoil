@@ -498,27 +498,30 @@ const reply = await ollama.chat.completions.create({
   {
     slug: "litellm",
     name: "LiteLLM",
-    title: "Trace LiteLLM calls and proxy traffic",
-    description: "Trace LiteLLM in Uncoil: wrap the OpenAI client you point at a LiteLLM proxy, or record litellm.completion calls as steps.",
-    answer: "To trace LiteLLM with Uncoil, point an OpenAI client at your LiteLLM proxy and wrap it with the Uncoil SDK. If you call litellm.completion directly in Python, record the call as a step with its token usage.",
-    captures: ["The model name you send through LiteLLM", "Token usage from the response", "Latency including provider fallbacks", "Calls grouped into the agent run"],
-    language: "python",
-    code: `import uncoil
-from openai import OpenAI
+    title: "Trace every provider behind your LiteLLM proxy",
+    description: "Trace LiteLLM in Uncoil: turn on the proxy's OpenTelemetry callback to record every provider it routes to, with no app changes, or wrap your client to see calls inside each agent run.",
+    answer: "To trace every provider behind a LiteLLM proxy, add the otel callback to the proxy config and point it at Uncoil's OpenTelemetry endpoint with your project key. Each request, whichever provider answered, arrives with its model, tokens, LiteLLM's own cost, the prompt and the reply. No app code changes.",
+    captures: ["The model and provider that answered", "Input and output tokens", "LiteLLM's own cost for the call", "The prompt and the reply"],
+    language: "bash",
+    code: `# litellm config.yaml
+litellm_settings:
+  callbacks: ["otel"]
 
-llm = uncoil.wrap_openai(OpenAI(
-    base_url="http://localhost:4000",
-    api_key="your-litellm-key",
-))
-
-reply = llm.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello"}],
-)`,
+# environment of the proxy
+OTEL_EXPORTER="otlp_http"
+OTEL_ENDPOINT="https://eu.cloud.uncoil.dev/api/otel"
+OTEL_HEADERS="Authorization=Bearer uncoil_sk_live_..."`,
     steps: [
-      { title: "Install", body: "For the proxy route you only need the OpenAI library.", language: "bash", code: `pip install uncoil-sdk openai` },
       KEY_STEP,
-      { title: "Option A: through the LiteLLM proxy", body: "The LiteLLM proxy speaks the OpenAI format. Point your client at it and wrap that client. Every provider behind the proxy is traced the same way.", language: "python", code: `import uncoil
+      { title: "Option A: the whole proxy, no app changes", body: "Add the otel callback to the proxy config and give it Uncoil's endpoint and your key. LiteLLM adds /v1/traces to the address itself, and Uncoil accepts that path and LiteLLM's protobuf format. Restart the proxy. Every request it handles is now traced, for every provider and every app that calls it.", language: "bash", code: `# config.yaml
+litellm_settings:
+  callbacks: ["otel"]
+
+# environment of the proxy
+OTEL_EXPORTER="otlp_http"
+OTEL_ENDPOINT="https://eu.cloud.uncoil.dev/api/otel"
+OTEL_HEADERS="Authorization=Bearer uncoil_sk_live_..."` },
+      { title: "Option B: inside your agent runs", body: "The proxy only sees single requests. To see each call inside the agent run that made it, next to your tool calls, point an OpenAI client at the proxy and wrap it in your app instead.", language: "python", code: `import uncoil
 from openai import OpenAI
 
 llm = uncoil.wrap_openai(OpenAI(
@@ -530,33 +533,27 @@ reply = llm.chat.completions.create(
     model="gpt-4o",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
-      { title: "Option B: litellm.completion in your code", body: "The litellm function is not wrapped by the SDK, so record it as a step. LiteLLM returns usage in the OpenAI shape.", language: "python", code: `import litellm
-import uncoil
+      { title: "Option C: litellm.completion in your code", body: "If you call the LiteLLM library directly, the same callback works there. Install the OpenTelemetry exporter (pip install litellm opentelemetry-exporter-otlp), set the same three environment variables and turn the callback on in code.", language: "python", code: `import litellm
 
-def ask(model: str, prompt: str) -> str:
-    messages = [{"role": "user", "content": prompt}]
-    with uncoil.span("litellm", type="llm", input=messages) as step:
-        response = litellm.completion(model=model, messages=messages)
-        text = response.choices[0].message.content
-        step.set(
-            model=model,
-            input_tokens=response.usage.prompt_tokens,
-            output_tokens=response.usage.completion_tokens,
-        )
-        step.set_output(text)
-        return text` },
-      verify("Your LiteLLM call"),
+litellm.callbacks = ["otel"]
+
+reply = litellm.completion(
+    model="anthropic/claude-sonnet-4-5",
+    messages=[{"role": "user", "content": "Hello"}],
+)` },
+      verify("A request through LiteLLM"),
     ],
     notes: [
-      LABEL_NOTE,
-      { title: "Fallbacks and the model name", body: "Uncoil records the model name you asked for. If LiteLLM falls back to another provider, the extra time shows up in the latency of that one call." },
-      COST_NOTE,
+      { title: "Pick one route per service", body: "Option A traces at the proxy and Option B in your app. Running both for the same calls records each call twice. Use the proxy route for apps you cannot change, and the wrapper where you want calls grouped into agent runs." },
+      { title: "What each proxy request becomes", body: "With Option A each request is its own short run, named litellm_request, with the model, provider, tokens, cost, prompt and reply on it. LiteLLM also sends a raw response span with no content, which Uncoil skips." },
+      { title: "About cost", body: "LiteLLM sends its own price for each call, and Uncoil uses it. Calls without one are priced from public list prices, or from your own prices in the project settings." },
     ],
     doc: "provider-integrations",
     faq: [
-      openAiCompatibleFaq("LiteLLM"),
-      { q: "LiteLLM already logs calls. Why add Uncoil?", a: "LiteLLM sees single model calls. Uncoil puts those calls inside the agent run that made them, next to your tool calls and decisions." },
-      { q: "Does it work with the proxy in a team setup?", a: "Yes. Each service wraps its own client, so each one sends its own traces under its own project key." },
+      { q: "Can Uncoil trace requests across every provider we proxy through LiteLLM?", a: "Yes. The otel callback runs inside the proxy, so every request is traced whichever provider answers: OpenAI, Anthropic, Bedrock, Vertex, Azure or a local model. You change the proxy config once instead of every app." },
+      { q: "Does the callback slow down the proxy?", a: "LiteLLM sends spans in the background after the response, in batches. Uncoil is never in the request path, so if it is slow or down your calls still go through." },
+      { q: "LiteLLM already logs spend. Why add Uncoil?", a: "LiteLLM's logs answer what each key spent. Uncoil adds the prompt and reply, failure groups, alerts and, with the wrapper, the agent run around each call." },
+      { q: "Does it work with the proxy in a team setup?", a: "Yes. One proxy can send everything to one Uncoil project. If teams need separate projects, give each team's apps the wrapper with their own project key." },
     ],
   },
   {

@@ -1,0 +1,104 @@
+import { formatCost, formatDuration, parseTime } from "@/components/dashboard/tracing/format";
+import { attentionHref } from "@/components/dashboard/hub/attention-items";
+import { tracingHref } from "@/lib/tracing-href";
+import type { AgentVersions } from "@/lib/tinybird";
+
+export type FeedGroup = {
+  id: string; tool: string; errorType: string; message: string; traces: number; users: number; firstSeen: string; lastSeen: string;
+  resolved?: boolean; cameBack?: boolean;
+  fixCheck?: { status: string; since: string; runsAfter: number; failedAfter: number };
+};
+export type FeedAlert = { _id: string; runId: string; type: string; message: string; triggeredAt: string };
+export type FeedTone = "bad" | "warn" | "good" | "info";
+export type FeedItem = { id: string; at: number; tone: FeedTone; title: string; detail: string; actions: { label: string; href: string }[] };
+
+/** The feed and its links cover the last 7 days, the longest absence the page looks back over. */
+export const FEED_DAYS = 7;
+const TONE_RANK: Record<FeedTone, number> = { bad: 0, warn: 1, good: 2, info: 3 };
+const ALERT_TITLE: Record<string, string> = { cost_exceeded: "Cost spike", duration_exceeded: "Slow run" };
+
+const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+const pct = (rate: number) => `${Math.round(rate * 100)}%`;
+const name = (g: FeedGroup) => `${g.tool} · ${g.errorType}`;
+
+/** What changed in a project since `since`: new, returning and fixed errors, prompt changes and cost or speed alerts. */
+export function buildFeed({ projectId, since, groups, versions, alerts }: {
+  projectId: string; since: number; groups: FeedGroup[]; versions: AgentVersions[]; alerts: FeedAlert[];
+}): FeedItem[] {
+  const items: FeedItem[] = [];
+  const runs = (filters: Record<string, string>) => tracingHref(projectId, FEED_DAYS, filters);
+  const older: FeedGroup[] = [];
+
+  for (const g of groups) {
+    const first = parseTime(g.firstSeen), last = parseTime(g.lastSeen);
+    if (g.cameBack && last >= since) {
+      items.push({ id: `back:${g.id}`, at: last, tone: "bad", title: `Came back: ${name(g)}`,
+        detail: `You marked it fixed, but it showed up again. ${plural(g.traces, "run")} hit it in the last ${FEED_DAYS} days.`,
+        actions: [{ label: "Open the runs", href: runs({ errorGroup: g.id }) }] });
+    } else if (g.resolved) {
+      const fixedAt = g.fixCheck ? parseTime(g.fixCheck.since) : NaN;
+      if (g.fixCheck?.status === "fixed" && fixedAt >= since) {
+        items.push({ id: `fixed:${g.id}`, at: fixedAt, tone: "good", title: `Your fix worked: ${name(g)}`,
+          detail: `${plural(g.fixCheck.runsAfter, "run")} since you marked it fixed, none failed this way.`, actions: [] });
+      }
+    } else if (first >= since) {
+      items.push({ id: `new:${g.id}`, at: first, tone: "bad", title: `New problem: ${name(g)}`,
+        detail: `${g.message.charAt(0).toUpperCase()}${g.message.slice(1)}. ${plural(g.traces, "run")} failed this way${g.users ? `, ${plural(g.users, "user")} hit` : ""}.`,
+        actions: [{ label: g.traces === 1 ? "Open the run" : `Open the ${plural(g.traces, "run")}`, href: runs({ errorGroup: g.id }) }] });
+    } else if (last >= since) {
+      older.push(g);
+    }
+  }
+  if (older.length) {
+    items.push({ id: "older", at: Math.max(...older.map((g) => parseTime(g.lastSeen))), tone: "warn",
+      title: `${plural(older.length, "older problem")} still happening`,
+      detail: older.slice(0, 3).map((g) => `${g.tool} (${plural(g.traces, "run")})`).join(", "),
+      actions: [{ label: "Open failed runs", href: runs({ status: "error" }) }] });
+  }
+
+  for (const agent of versions) {
+    for (const v of agent.versions) {
+      const at = Date.parse(v.startedAt);
+      const before = agent.versions.find((p) => p.number === v.number - 1);
+      if (v.number < 2 || !(at >= since)) continue;
+      const worse = before && (v.successRate < before.successRate - 0.02 || v.p50DurationMs > before.p50DurationMs * 1.2 || v.avgCostUsd > before.avgCostUsd * 1.2);
+      const was = (current: string, then: string | undefined) => (before ? `${current} (was ${then})` : current);
+      items.push({ id: `prompt:${agent.agent}:${v.id}`, at, tone: worse ? "warn" : "info", title: `Prompt v${v.number} of ${agent.agent} went out`,
+        detail: `${plural(v.runs, "run")} since. ${was(`${pct(v.successRate)} succeeded`, before && pct(before.successRate))}, `
+          + `${was(`half took under ${formatDuration(v.p50DurationMs)}`, before && formatDuration(before.p50DurationMs))}, `
+          + `${was(`${formatCost(v.avgCostUsd)} per run`, before && formatCost(before.avgCostUsd))}.`,
+        actions: [{ label: "Open its runs", href: runs({ traceName: agent.agent, version: v.id }) }] });
+    }
+  }
+
+  for (const type of Object.keys(ALERT_TITLE)) {
+    const hits = alerts.filter((a) => a.type === type && Date.parse(a.triggeredAt) >= since)
+      .sort((a, b) => Date.parse(b.triggeredAt) - Date.parse(a.triggeredAt));
+    if (!hits.length) continue;
+    items.push({ id: `alert:${type}`, at: Date.parse(hits[0].triggeredAt), tone: "warn", title: ALERT_TITLE[type],
+      detail: `${hits[0].message}${hits.length > 1 ? `. ${hits.length - 1} more like it.` : ""}`,
+      actions: [{ label: "Open the run", href: attentionHref(projectId, hits[0].runId) }] });
+  }
+
+  return items.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || b.at - a.at);
+}
+
+/** Where "since your last visit" starts: the stored visit, at most 7 days back; a day back on a first visit. */
+export function feedSince(stored: string | null, now: number) {
+  const value = Number(stored);
+  const day = 86_400_000;
+  if (!stored || !Number.isFinite(value) || value <= 0) return now - day;
+  return Math.min(now, Math.max(now - FEED_DAYS * day, value));
+}
+
+/** Sums histogram buckets into the 24 hourly squares of the strip that starts at `windowStart`. */
+export function hoursFromBuckets(buckets: { bucket: string; traces: number; errors: number }[], windowStart: number) {
+  const hours = Array.from({ length: 24 }, (_, i) => ({ start: windowStart + i * 3_600_000, runs: 0, failed: 0 }));
+  for (const b of buckets) {
+    const slot = Math.floor((parseTime(b.bucket) - windowStart) / 3_600_000);
+    if (slot < 0 || slot > 23) continue;
+    hours[slot].runs += Number(b.traces);
+    hours[slot].failed += Number(b.errors);
+  }
+  return hours;
+}

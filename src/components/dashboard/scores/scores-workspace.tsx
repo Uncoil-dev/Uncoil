@@ -1,5 +1,6 @@
 "use client";
 
+import { DaysPicker } from "@/components/dashboard/days-picker";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
@@ -130,9 +131,7 @@ export function ScoresWorkspace({ projectId, initialQuery }: { projectId: string
     <div className="flex min-h-svh min-w-0 flex-col bg-[#0B0D10] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
       <header className="flex flex-wrap items-center gap-3 border-b border-[#1F242C] px-6 py-3">
         <div className="mr-auto"><PageTitle>Scores</PageTitle><p className="text-[11px] text-[#6B7380]">How your agent is graded, over time</p></div>
-        <div role="group" aria-label="Time range" className="flex overflow-hidden rounded border border-[#262C35]">
-          {DAYS.map((item) => <button key={item.id} type="button" aria-pressed={String(days) === item.id} onClick={() => update({ days: item.id })} className={`h-7 px-3 text-xs ${String(days) === item.id ? "bg-[#F4D44D] font-medium text-[#090909]" : "bg-[#0E1115] text-[#C9CED6] hover:text-white"}`}>{item.label}</button>)}
-        </div>
+        <DaysPicker value={days} options={DAYS.map((item) => Number(item.id))} onChange={(value) => update({ days: String(value) })} />
         <label className="sr-only" htmlFor="score-source">Source</label>
         <select id="score-source" className={control} value={query.source ?? ""} onChange={(event) => update({ source: event.target.value, name: "" })}><option value="">All sources</option>{Object.entries(SOURCE_TEXT).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
         <span className="flex items-center gap-1.5 font-mono text-[11px] text-[#8B93A1]"><span className="size-1.5 animate-pulse rounded-full bg-[#5BE3A0]" />Live</span>

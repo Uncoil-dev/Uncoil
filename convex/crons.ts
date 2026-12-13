@@ -21,8 +21,8 @@ crons.daily("setup nudges", { hourUTC: 10, minuteUTC: 0 }, internal.setupNudge.s
 // Opens and closes "your setup broke" notices, and emails the project's alert addresses once per new one.
 crons.interval("check setup health", { hours: 1 }, internal.setupHealth.checkAll, {});
 
-// Removes finished or expired terminal sign-in requests.
-crons.interval("clean device logins", { minutes: 10 }, internal.deviceLogins.cleanup, {});
+// Removes finished or expired terminal sign-in requests. Reads already treat expired rows as gone, so this is housekeeping.
+crons.interval("clean device logins", { hours: 1 }, internal.deviceLogins.cleanup, {});
 
 // Deletes cost counters nobody has written to for 30 days. Daily 03:30 UTC.
 crons.daily("prune cost counters", { hourUTC: 3, minuteUTC: 30 }, internal.costCounters.pruneOld, {});

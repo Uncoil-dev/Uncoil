@@ -179,6 +179,27 @@ function mapGenAiEvents(events: OtlpSpan["events"]): { input?: string; output?: 
   };
 }
 
+// `gen_ai.input.messages` / `gen_ai.output.messages` hold a JSON list of { role, parts: [{ type, content }] }.
+// Text parts become the same shape as GenAI events: one input message is its text, several a JSON list
+// of { role, content }; outputs are joined. Anything that does not parse is kept as sent.
+function semconvMessages(value: string, isInput: boolean): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return value;
+  }
+  if (!Array.isArray(parsed)) return value;
+  const messages = parsed.flatMap((message: { role?: unknown; parts?: unknown }) => {
+    const parts = Array.isArray(message?.parts) ? message.parts : [];
+    const content = parts.map((part: { content?: unknown }) => (typeof part?.content === "string" ? part.content : "")).filter(Boolean).join("\n");
+    return content ? [{ role: typeof message.role === "string" ? message.role : "user", content }] : [];
+  });
+  if (messages.length === 0) return value;
+  if (!isInput) return messages.map((message) => message.content).join("\n");
+  return messages.length === 1 ? messages[0].content : JSON.stringify(messages);
+}
+
 // Indexed message attributes: OpenInference (`llm.input_messages.0.message.content`) and
 // OpenLLMetry (`gen_ai.prompt.0.content`, `gen_ai.completion.0.content`).
 const INDEXED_MESSAGE_KEY = /^(?:llm\.(input|output)_messages\.(\d+)\.message\.(role|content)|gen_ai\.(prompt|completion)\.(\d+)\.(role|content))$/;
@@ -330,6 +351,7 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
       case "llm.cost.total":
       case "llm.usage.total_cost":
       case "ai.cost.usd":
+      case "gen_ai.cost.total_cost": // LiteLLM
         costUsd = Number(val);
         break;
       case "gen_ai.prompt":
@@ -338,11 +360,17 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
       case "traceloop.entity.input": // OpenLLMetry
         input = val;
         break;
+      case "gen_ai.input.messages": // GenAI semantic conventions 1.37+ (LiteLLM, newer OpenTelemetry instrumentations)
+        input = semconvMessages(val, true);
+        break;
       case "gen_ai.completion":
       case "ai.output":
       case "output.value":
       case "traceloop.entity.output":
         output = val;
+        break;
+      case "gen_ai.output.messages":
+        output = semconvMessages(val, false);
         break;
       case "ai.tool.name":
       case "gen_ai.tool.name":

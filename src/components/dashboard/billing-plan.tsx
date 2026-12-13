@@ -59,6 +59,15 @@ export function buildPlanCards(interval: BillingInterval): PlanCardData[] {
   return [...shared, ENTERPRISE_CARD];
 }
 
+/** "Trial ends Dec 19" or "Cancelled, Pro until Dec 19", so a trial or a cancel is visible at a glance. */
+export function subscriptionLine(planName: string, account: { stripeSubscriptionStatus: string | null; cancelAtPeriodEnd: boolean; subscriptionCurrentPeriodEnd: number | null } | null | undefined) {
+  if (!account?.subscriptionCurrentPeriodEnd || account.stripeSubscriptionStatus === "canceled") return null;
+  const day = new Date(account.subscriptionCurrentPeriodEnd).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  if (account.cancelAtPeriodEnd) return `Cancelled, ${planName} until ${day}`;
+  if (account.stripeSubscriptionStatus === "trialing") return `Trial ends ${day}`;
+  return null;
+}
+
 export function BillingPlan({ projectId }: { projectId: string }) {
   const [annual, setAnnual] = useState(false);
   const summary = useQuery(api.projects.getProjectManagementSummary, projectId ? {
@@ -68,6 +77,9 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   const usage = useQuery(api.billing.getMonthlyUsage, projectId ? {
     projectId: projectId as Id<"projects">,
   } : "skip");
+
+  // The plan and its Stripe customer belong to the signed-in person's account, not to this project.
+  const account = useQuery(api.billing.getMyBillingAccount, {});
 
   const kept = useQuery(api.keptRuns.keptRunUsage, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
 
@@ -89,6 +101,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   }
 
   const currentPlan = summary.project.planTier ?? "free";
+  const status = subscriptionLine(currentPlan === "enterprise" ? "Enterprise" : planById(currentPlan).name, account);
 
   return (
     <div className="space-y-6">
@@ -96,7 +109,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
         <StatTile
           label="Current plan"
           value={currentPlan.toUpperCase()}
-          detail={usage && currentPlan !== "enterprise" ? `${usage.spans.toLocaleString()} of ${planById(currentPlan).spans} spans this month` : "From project metadata"}
+          detail={(status ? `${status}. ` : "") + (usage && currentPlan !== "enterprise" ? `${usage.spans.toLocaleString()} of ${planById(currentPlan).spans} spans this month, shared by ${usage.projects} project${usage.projects === 1 ? "" : "s"}` : "From project metadata")}
         />
         <StatTile label="Saved spend" value={formatCurrency(summary.totals.totalCostUsd)} detail={`${summary.totals.totalRuns.toLocaleString()} saved runs`} />
         <StatTile label="Saved spans" value={summary.totals.totalSpans.toLocaleString()} detail={`${summary.totals.failedRuns.toLocaleString()} failed runs`} />
@@ -109,10 +122,10 @@ export function BillingPlan({ projectId }: { projectId: string }) {
 
       <Panel
         title="Plans"
-        hint="Paid plans use secure Stripe Checkout. Subscribers change plan, card and invoices in the billing portal."
+        hint="One plan covers every project on your account, and they share its spans. Paid plans use Stripe Checkout; change plan, card and invoices in the billing portal."
         action={
           <div className="flex items-center gap-2">
-            {summary.project.stripeCustomerId ? <PortalButton projectId={projectId} /> : null}
+            {account?.stripeCustomerId ? <PortalButton projectId={projectId} /> : null}
             <div className="flex border border-[#262C35] p-0.5" aria-label="Billing interval">
               <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", !annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Monthly</button>
               <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Annual −20%</button>
@@ -128,7 +141,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
               current={plan.id === currentPlan}
               projectId={projectId}
               interval={annual ? "annual" : "monthly"}
-              hasSubscription={Boolean(summary.project.stripeSubscriptionId)}
+              hasSubscription={Boolean(account?.stripeSubscriptionId)}
             />
           ))}
         </div>

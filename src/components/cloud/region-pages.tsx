@@ -7,21 +7,40 @@ import { BrandLogo } from "@/components/brand-logo";
 import { comingSoon, useChoose, type RegionOption } from "./region-options";
 import styles from "./region-pages.module.css";
 import { ServerRoom } from "./server-room";
+import { GRID_RICH } from "@/components/marketing/home/paper";
+import { SeamBand } from "@/components/marketing/home/seam-band";
 
 type Props = { regions: RegionOption[]; next: string; intent: "explore" | "build" };
 
 const HOME = process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev";
 
-/** The cream page with the server room behind it, shared by the region step and the connecting screen. */
-export function CloudFrame({ step, children }: { step?: string; children: ReactNode }) {
+const INK = { backgroundColor: "#090909" };
+
+/**
+ * The page shared by the region step, the connecting screen and the Sandbox or Build step: the
+ * pixel headline on the drafting sheet, a dissolve into the dark server room, and the step's
+ * content standing across that edge with the room behind it.
+ */
+export function CloudFrame({ step, title, body, children }: { step?: string; title: string; body?: string; children: ReactNode }) {
   return (
     <main className="relative isolate flex min-h-svh flex-col bg-[#090909] text-[#eceae3] selection:bg-[#f4d44d] selection:text-[#090909]">
-      <ServerRoom />
-      <header className="flex h-16 items-center justify-between border-b border-[#eceae3]/15 px-5 md:px-8">
-        <Link href={HOME} aria-label="Uncoil home" className="inline-flex min-h-11 items-center"><BrandLogo /></Link>
-        {step ? <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#eceae3]/60">{step}</span> : null}
-      </header>
-      <div className="mx-auto w-full max-w-6xl flex-1 px-5 pb-14 pt-10 sm:px-8 md:px-12 lg:pt-16">{children}</div>
+      <div className="relative text-[#090909]" style={GRID_RICH}>
+        <header className="flex h-16 items-center justify-between border-b border-[#090909]/15 px-5 md:px-8">
+          <Link href={HOME} aria-label="Uncoil home" className="inline-flex min-h-11 items-center"><BrandLogo tone="light" /></Link>
+          {step ? <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#090909]/60">{step}</span> : null}
+        </header>
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-end justify-between gap-x-12 gap-y-5 px-5 pb-36 pt-12 sm:px-8 md:px-12 lg:pb-44 lg:pt-20">
+          <h1 className="max-w-[14ch] font-pixel text-[clamp(2.8rem,6vw,5.6rem)] normal-case leading-[0.88] tracking-[-0.07em]">
+            {title}<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
+          </h1>
+          {body ? <p className="max-w-sm text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">{body}</p> : null}
+        </div>
+      </div>
+      <SeamBand from={GRID_RICH} to={INK} kind="dissolve" seed={7} />
+      <div className="relative isolate flex-1">
+        <ServerRoom />
+        <div className="relative mx-auto -mt-40 w-full max-w-6xl px-5 pb-14 sm:px-8 md:px-12 lg:-mt-52">{children}</div>
+      </div>
     </main>
   );
 }
@@ -101,13 +120,8 @@ export function RegionPage({ regions, next, intent }: Props) {
   const { pending, choose } = useChoose(next, intent);
   const soon = comingSoon(regions);
   return (
-    <CloudFrame step="Step 1 of 2">
-      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/60">Regional cloud</p>
-      <div className="mt-4 flex flex-wrap items-end justify-between gap-x-12 gap-y-4">
-        <h1 className="font-pixel text-[clamp(2.6rem,5.4vw,4.8rem)] leading-[0.9] tracking-[-0.07em]">Pick where your traces live.</h1>
-        <p className="max-w-sm text-base leading-7 text-[#eceae3]/75">Your account and its traces live in the region you pick. Next you choose Sandbox or Build.</p>
-      </div>
-      <div className="mt-10 lg:mt-14">
+    <CloudFrame step="Step 1 of 2" title="Pick where your traces live" body="Your account and its traces live in the region you pick. Next you choose Sandbox or Build.">
+      <div>
         <Cabinet label="Uncoil cloud · cabinet 01" status={`${regions.length} of ${regions.length + soon.length} bays online`}>
           {regions.map((region) => (
             <button

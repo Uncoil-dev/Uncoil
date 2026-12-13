@@ -1,9 +1,8 @@
 import { faqJsonLd, jsonLdString, pageMetadata } from "@/lib/seo";
-import { PageHeader } from "@/components/marketing/page-header";
-import { GateScene } from "@/components/marketing/reference/scenes";
-import { HeaderAction } from "@/components/marketing/company/blocks";
+import { RateLimitsHero } from "@/components/marketing/rate-limits/hero";
+import { SeamBand } from "@/components/marketing/home/seam-band";
 import { RateLimitTable } from "@/components/marketing/company/rate-limit-table";
-import { PaperGround } from "@/components/marketing/home/paper";
+import { GRID, GRID_RICH, PaperGround, type Mark } from "@/components/marketing/home/paper";
 import { DarkField } from "@/components/marketing/home/rounds/dark-field";
 import { AFTER_HEADLINE, BODY, H2, H3, SECTION, WRAP, primary } from "@/components/marketing/home/ui";
 import { RATE_LIMIT_GROUPS, PAID_INGEST_PER_MINUTE } from "@/lib/rate-limits";
@@ -13,6 +12,20 @@ import { appHref } from "@/lib/app-links";
 import { plans } from "@/lib/pricing-plans";
 
 export const metadata = pageMetadata({ title: "Uncoil rate limits and plan limits, by plan", description: "Every Uncoil rate limit by plan: spans a month and a day, ingest calls a minute, request sizes, API calls and AI features, and what a refused call returns.", path: "/rate-limits" });
+
+const INK = { backgroundColor: "#090909" };
+
+/** This page's own drafting marks: the top and the limits table share one sheet. */
+const TOP_MARKS: readonly Mark[] = [
+  { kind: "ruler", top: "3%", left: "78%", w: 280, strong: true },
+  { kind: "frames", top: "38%", left: "-4%", w: 220 },
+  { kind: "notch", top: "62%", left: "90%", w: 220, flip: true },
+  { kind: "hatch", top: "calc(100% - 28px)", left: "18%", w: 420 },
+];
+const ASK_MARKS: readonly Mark[] = [
+  { kind: "crop", top: "6%", left: "2%", w: 160, strong: true },
+  { kind: "fan", top: "70%", left: "88%", w: 240 },
+];
 
 const freePerMinute = ingestLimitPerMinute("free", PAID_INGEST_PER_MINUTE);
 
@@ -33,18 +46,8 @@ const faqs = [
 export default function RateLimitsPage() {
   return (
     <div className="overflow-x-clip bg-[#090909]">
-      <PageHeader
-        eyebrow="Rate limits"
-        title="Every limit, read from the code."
-        lede="What each plan lets a project send and ask for, and exactly what your agent gets back at the line. A test keeps this page in step with the code that enforces it."
-        image="/images/company/status-pulse.png"
-        scene={<GateScene />}
-      >
-        <HeaderAction href="#limits">See the limits</HeaderAction>
-        <HeaderAction href="/pricing" kind="secondary">Compare plans</HeaderAction>
-      </PageHeader>
-
-      <PaperGround marks="guard">
+      <PaperGround marks={TOP_MARKS} rich>
+        <RateLimitsHero />
         <section id="limits" aria-labelledby="limits-h" className={SECTION}>
           <div className={WRAP}>
             <h2 id="limits-h" className={`max-w-3xl ${H2}`}>Pick your plan. See its limits.</h2>
@@ -53,6 +56,7 @@ export default function RateLimitsPage() {
           </div>
         </section>
       </PaperGround>
+      <SeamBand from={GRID_RICH} to={INK} kind="dissolve" seed={5} />
 
       <section aria-labelledby="line-h" className={`relative isolate ${SECTION} text-[#eceae3]`}>
         <span aria-hidden="true" className="absolute inset-0 -z-10"><DarkField /></span>
@@ -90,7 +94,8 @@ export default function RateLimitsPage() {
         </div>
       </section>
 
-      <PaperGround marks="facts">
+      <SeamBand from={INK} to={GRID} kind="stairs" seed={8} />
+      <PaperGround marks={ASK_MARKS}>
         <section aria-labelledby="faq-h" className={SECTION}>
           <div className={`${WRAP} grid gap-12 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]`}>
             <div>

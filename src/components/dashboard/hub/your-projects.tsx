@@ -68,7 +68,7 @@ function ProjectCard({ project, summary: s, alerts, now }: { project: { _id: str
 }
 
 /** 24 squares, oldest first: brighter means busier, red means a run failed that hour. Each opens that hour in Tracing. */
-function HourStrip({ hours, base }: { hours: HubHour[]; base: string }) {
+export function HourStrip({ hours, base }: { hours: HubHour[]; base: string }) {
   const busiest = Math.max(1, ...hours.map((h) => h.runs));
   return (
     <ol className="relative z-10 grid grid-cols-[repeat(24,minmax(0,1fr))] gap-[3px]" aria-label="Runs per hour, last 24 hours">

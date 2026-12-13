@@ -37,7 +37,7 @@ describe("POST /api/stripe/claim", () => {
     vi.stubEnv("STRIPE_SYNC_SECRET", "sync");
     vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "https://convex.test");
     vi.stubEnv("NEXT_PUBLIC_UNCOIL_REGION", "eu");
-    query.mockResolvedValue({ name: "A" });
+    query.mockResolvedValue({ ownerId: "user_1", stripeSubscriptionId: null, stripeSubscriptionStatus: null });
     retrieve.mockResolvedValue(paidGuestSession());
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
@@ -50,27 +50,28 @@ describe("POST /api/stripe/claim", () => {
   });
 
   it("rejects malformed requests without calling Stripe", async () => {
-    for (const body of [{}, { sessionId: "pi_1", projectId: "p1" }, { sessionId: "cs_1" }]) {
+    for (const body of [{}, { sessionId: "pi_1" }]) {
       expect((await POST(post(body))).status).toBe(400);
     }
     expect(retrieve).not.toHaveBeenCalled();
   });
 
-  it("rejects a project the caller does not administer", async () => {
+  it("needs a signed-in account", async () => {
     query.mockResolvedValue(null);
-    expect((await POST(post({ sessionId: "cs_1", projectId: "p1" }))).status).toBe(403);
+    expect((await POST(post({ sessionId: "cs_1" }))).status).toBe(401);
     expect(retrieve).not.toHaveBeenCalled();
   });
 
-  it("refuses a project that already has an active subscription", async () => {
-    query.mockResolvedValue({ name: "A", stripeSubscriptionId: "sub_x", stripeSubscriptionStatus: "active" });
-    expect((await POST(post({ sessionId: "cs_1", projectId: "p1" }))).status).toBe(409);
+  it("refuses an account that already has an active subscription", async () => {
+    query.mockResolvedValue({ ownerId: "user_1", stripeSubscriptionId: "sub_x", stripeSubscriptionStatus: "active" });
+    expect((await POST(post({ sessionId: "cs_1" }))).status).toBe(409);
+    expect(subsUpdate).not.toHaveBeenCalled();
   });
 
   it("refuses sessions that are not guest sessions of this region", async () => {
-    for (const metadata of [{ projectId: "p9", uncoilRegion: "eu" }, { guest: "1", uncoilRegion: "us" }]) {
+    for (const metadata of [{ ownerId: "user_9", uncoilRegion: "eu" }, { guest: "1", uncoilRegion: "us" }]) {
       retrieve.mockResolvedValue(paidGuestSession({ metadata }));
-      expect((await POST(post({ sessionId: "cs_1", projectId: "p1" }))).status).toBe(400);
+      expect((await POST(post({ sessionId: "cs_1" }))).status).toBe(400);
     }
     expect(subsUpdate).not.toHaveBeenCalled();
   });
@@ -78,30 +79,40 @@ describe("POST /api/stripe/claim", () => {
   it("waits for unfinished or unpaid sessions", async () => {
     for (const over of [{ status: "open" }, { payment_status: "unpaid" }, { subscription: "sub_1" }]) {
       retrieve.mockResolvedValue(paidGuestSession(over));
-      expect((await POST(post({ sessionId: "cs_1", projectId: "p1" }))).status).toBe(409);
+      expect((await POST(post({ sessionId: "cs_1" }))).status).toBe(409);
     }
     expect(subsUpdate).not.toHaveBeenCalled();
   });
 
-  it("refuses a payment that is already linked to a project", async () => {
+  it("refuses a payment that is already linked to another account", async () => {
     const s = paidGuestSession();
-    (s.subscription as { metadata: Record<string, string> }).metadata = { projectId: "p2" };
+    (s.subscription as { metadata: Record<string, string> }).metadata = { ownerId: "user_2" };
     retrieve.mockResolvedValue(s);
-    expect((await POST(post({ sessionId: "cs_1", projectId: "p1" }))).status).toBe(409);
+    expect((await POST(post({ sessionId: "cs_1" }))).status).toBe(409);
     expect(subsUpdate).not.toHaveBeenCalled();
   });
 
-  it("marks the payment claimed before syncing the subscription to the project", async () => {
-    const res = await POST(post({ sessionId: "cs_1", projectId: "p1" }));
+  it("opens an already linked payment again for the same account without syncing twice", async () => {
+    const s = paidGuestSession();
+    (s.subscription as { metadata: Record<string, string> }).metadata = { ownerId: "user_1" };
+    retrieve.mockResolvedValue(s);
+    const res = await POST(post({ sessionId: "cs_1" }));
+    expect(res.status).toBe(200);
+    expect(subsUpdate).not.toHaveBeenCalled();
+    expect(syncMutation).not.toHaveBeenCalled();
+  });
+
+  it("marks the payment claimed before syncing the subscription to the account", async () => {
+    const res = await POST(post({ sessionId: "cs_1" }));
     expect(await res.json()).toEqual({ ok: true });
-    expect(subsUpdate).toHaveBeenCalledWith("sub_1", { metadata: { projectId: "p1", guest: "" } });
+    expect(subsUpdate).toHaveBeenCalledWith("sub_1", { metadata: { ownerId: "user_1", guest: "" } });
     expect(subsUpdate.mock.invocationCallOrder[0]).toBeLessThan(syncMutation.mock.invocationCallOrder[0]);
-    expect(syncMutation.mock.calls[0][1]).toMatchObject({ syncSecret: "sync", projectId: "p1", stripeSubscriptionId: "sub_1", planTier: "pro", currentPeriodEnd: 1_900_000_000_000 });
+    expect(syncMutation.mock.calls[0][1]).toMatchObject({ syncSecret: "sync", ownerId: "user_1", stripeSubscriptionId: "sub_1", planTier: "pro", currentPeriodEnd: 1_900_000_000_000 });
   });
 
   it("answers 503 when the billing sync secret is missing", async () => {
     vi.stubEnv("STRIPE_SYNC_SECRET", "");
-    expect((await POST(post({ sessionId: "cs_1", projectId: "p1" }))).status).toBe(503);
+    expect((await POST(post({ sessionId: "cs_1" }))).status).toBe(503);
     expect(subsUpdate).not.toHaveBeenCalled();
   });
 });

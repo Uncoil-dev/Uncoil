@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Panel } from "@/components/dashboard/project-admin-shell";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useLiveRefresh } from "@/hooks/use-live-refresh";
 
 interface IngestQuota {
   used: number;
@@ -13,11 +14,11 @@ interface IngestQuota {
   available: boolean;
 }
 
-const POLL_INTERVAL_MS = 15_000;
-
 export function IngestQuotaCard({ projectId }: { projectId: string }) {
   const [quota, setQuota] = useState<IngestQuota | null>(null);
   const [error, setError] = useState(false);
+  const [liveTick, setLiveTick] = useState(0);
+  useLiveRefresh(projectId, () => setLiveTick((n) => n + 1));
 
   useEffect(() => {
     let cancelled = false;
@@ -37,12 +38,10 @@ export function IngestQuotaCard({ projectId }: { projectId: string }) {
     }
 
     load();
-    const interval = setInterval(load, POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
-      clearInterval(interval);
     };
-  }, [projectId]);
+  }, [projectId, liveTick]);
 
   if (!quota && !error) {
     return <Skeleton className="h-28 w-full rounded-none bg-[#111418]" />;

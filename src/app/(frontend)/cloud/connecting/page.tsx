@@ -28,12 +28,8 @@ export default function CloudConnectingPage() {
   const steps = [`Picked ${region.name}`, "Opening the region", "Taking you in"];
 
   return (
-    <CloudFrame>
-      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#eceae3]/60">Regional cloud</p>
-      <h1 className="mt-4 font-pixel text-[clamp(2.6rem,5.4vw,4.8rem)] leading-[0.9] tracking-[-0.07em]">
-        Connecting to {region.name}
-      </h1>
-      <div className="mt-10 lg:mt-14">
+    <CloudFrame title={`Connecting to ${region.name}`}>
+      <div>
         <Cabinet label="Uncoil cloud · cabinet 01" status={region.hostname}>
           <div className="relative grid min-h-40 gap-6 bg-[#eceae3] p-5 pl-7 text-[#090909] sm:grid-cols-[minmax(0,1fr)_auto] sm:p-6 sm:pl-9">
             <LiveUnitFace region={region} status={`Online · ${region.location}`} accent="bg-[#090909]" />

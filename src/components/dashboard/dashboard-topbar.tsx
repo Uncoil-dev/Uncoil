@@ -119,9 +119,15 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
 
   return (
     <>
-    <header className="uncoil-dashboard-topbar flex h-14 shrink-0 items-center justify-between border-b border-black/15 bg-[#f3f2ed] px-4 font-mono lg:px-6">
-            <div className="flex min-w-0 flex-1 items-center gap-4">
-        <DashboardBreadcrumb segments={segments} dashboardHref={dashboardHref} sectionHref={sectionHref} />
+    <header className="uncoil-dashboard-topbar flex h-12 shrink-0 items-center justify-between border-b border-black/15 bg-[#f3f2ed] px-4 font-mono">
+      {/* One header row like Tracing: the page title and its line on the left, account controls on the right. */}
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        {title ? (
+          <>
+            <PageTitle className="shrink-0">{title}</PageTitle>
+            {description ? <p className="hidden min-w-0 truncate font-sans text-xs text-[#6B7380] md:block">{description}</p> : null}
+          </>
+        ) : <DashboardBreadcrumb segments={segments} dashboardHref={dashboardHref} sectionHref={sectionHref} />}
       </div>
 
       <div className="flex shrink-0 items-center gap-2 text-[12px] text-black/60">
@@ -307,13 +313,9 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
         </a>
       </div>
     </header>
-    {title ? (
+    {controls.range || controls.environment || controls.filters ? (
       <div className="uncoil-page-hero">
-        <div className="min-w-0">
-          <PageTitle>{title}</PageTitle>
-          {description ? <p className="uncoil-page-hero-desc">{description}</p> : null}
-        </div>
-        <div className="uncoil-topbar-controls hidden items-center gap-1 lg:flex">
+        <div className="uncoil-topbar-controls ml-auto hidden items-center gap-1 lg:flex">
           {controls.range ? <label className="uncoil-topbar-select">
             <span className="sr-only">Dashboard time range</span>
             <select

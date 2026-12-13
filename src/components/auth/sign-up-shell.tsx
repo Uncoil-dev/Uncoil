@@ -145,13 +145,13 @@ const LINE = "Paste one prompt into your coding agent, run your agent once, and 
  * what the free plan holds and the first five minutes walked on a real trace.
  * Presentation only; the form passed in does all of the signing up.
  */
-export function SignUpShell({ children, founding = false }: { children: ReactNode; founding?: boolean }) {
+export function SignUpShell({ children, founding = false, title = "Start free", line = "No card needed. GitHub, Google or email." }: { children: ReactNode; founding?: boolean; title?: string; line?: string }) {
   return (
     <AuthFrame
       next="sign-up"
       marks="signup"
-      title="Start free"
-      line="No card needed. GitHub, Google or email."
+      title={title}
+      line={line}
       form={children}
       asideLabel="What you get when you sign up"
       aside={

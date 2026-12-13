@@ -39,10 +39,10 @@ describe("pricing FAQ structured data", () => {
     expect(answer).toContain("do not pay per person");
   });
 
-  it("says a paid plan covers one project, matching the plans and the compare table", () => {
+  it("says one plan covers all of an account's projects, with each plan's project count", () => {
     const answer = pricingFaqEntries(copy, false).find(([q]) => q.includes("per seat or per project"))?.[1] ?? "";
-    expect(answer).toContain("covers one project");
-    for (const plan of plans.slice(1)) expect(plan.projects).toBe("1");
+    expect(answer).toContain("one plan covers all your projects");
+    for (const plan of plans) expect(answer).toContain(`${plan.name} ${plan.projects}`);
   });
 
   it("states the plan history days from PLAN_RETENTION_DAYS", () => {

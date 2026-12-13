@@ -125,7 +125,7 @@ export const no: Copy = {
         ["Span-størrelse", "256 KB, lengre tekst kortes ned", "1 MB per forespørsel", "1 MB per forespørsel", "Forkortede spans vises fortsatt, bare kortere."]
       ] },
       { title: "Folk og data", rows: [
-        ["Prosjekter", "2", "1", "1", "Gratis: opptil 2 gratisprosjekter per konto. Hver betalte plan dekker det ene prosjektet du velger, og gratisprosjektene dine blir som de er."],
+        ["Prosjekter", "2", "3", "10", "Planen ligger på kontoen din, ikke på et prosjekt. Alle prosjektene dine deler de månedlige spennene."],
         ["Medlemmer", "2", "3", "10", ""],
         ["Lagring", "30 dager", "90 dager", "90 dager", "Hvor lenge spor lagres."]
       ] },
@@ -148,10 +148,10 @@ export const no: Copy = {
     faqTitle: "Raske svar.",
     faqs: [
       ["Hva er en span?", "Ett registrert steg i en kjøring: et modellkall, et verktøykall eller et oppslag. En kjøring med seks steg er seks spans. Planene er satt etter spans per måned."],
-      ["Finnes det en prøveperiode for Pro og Team?", "Ja. Nye betalte abonnementer starter med 7 dager gratis. Du legger inn et kort i kassen, og det belastes ikke før prøveperioden er over. Sier du opp før det, betaler du ingenting. Hvert prosjekt får én prøveperiode."],
+      ["Finnes det en prøveperiode for Pro og Team?", "Ja. Nye betalte abonnementer starter med 7 dager gratis. Du legger inn et kort i kassen, og det belastes ikke før prøveperioden er over. Sier du opp før det, betaler du ingenting. Hver konto får én prøveperiode."],
       ["Kan jeg prøve uten å betale?", "Ja. Gratis gir 50 000 spans i måneden, opptil 2 prosjekter og 30 dagers historikk. Uten kort. Du bekrefter e-posten før du lager den første nøkkelen."],
       ["Hva skjer når jeg når grensen?", "Gratis slutter å lagre nye data ved 50 000 spans i måneden, eller 10 000 på én dag. Pro og Team får først 10 % buffer. Du får aldri ekstra regning, og det som er lagret blir liggende. Tellerne nullstilles hver måned (UTC), eller du oppgraderer når som helst."],
-      ["Betaler jeg per plass eller per prosjekt?", "En betalt plan dekker ett prosjekt: det du velger i kassen. Vil du ha flere betalte prosjekter, starter du en plan for hvert. De andre prosjektene dine blir på Gratis til du oppgraderer dem. Hver plan har en medlemsgrense, men ingen pris per plass."],
+      ["Betaler jeg per plass eller per prosjekt?", "Ingen av delene. Du betaler per konto: én plan dekker alle prosjektene dine (Free 2, Pro 3, Team 10), og de deler planens månedlige spenn. Hver plan har en medlemsgrense, men ingen pris per plass."],
       ["Hvordan fungerer årlig fakturering?", "Velg årlig, så er Pro og Team omtrent 20 % billigere per måned. Du faktureres én gang i året i stedet for hver måned. Bryteren øverst viser den nøyaktige prisen."],
       ["Hvordan starter jeg en betalt plan?", "Velg Pro eller Team, så kommer du til en kort betalingsside. Velg prosjektet planen skal gjelde for og gå videre til Stripe. Kortopplysninger håndteres av Stripe."],
       ["Kan jeg bytte eller si opp senere?", "Ja. Åpne Fakturering i dashbordet for å bytte plan, endre kort eller si opp. Det åpner Stripe-portalen, så du slipper å sende e-post."],

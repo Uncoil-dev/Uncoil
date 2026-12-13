@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { buildFeed, feedSince, hoursFromBuckets, type FeedGroup } from "./home-feed";
+
+const now = Date.parse("2026-12-12T12:00:00Z");
+const since = Date.parse("2026-12-12T03:00:00Z");
+const group = (extra: Partial<FeedGroup>): FeedGroup => ({
+  id: "g1", tool: "search_orders", errorType: "TimeoutError", message: "tool took longer than 30s",
+  traces: 14, users: 9, firstSeen: "2026-12-12 11:00:00", lastSeen: "2026-12-12 11:48:00", ...extra,
+});
+const feed = (input: Partial<Parameters<typeof buildFeed>[0]>) => buildFeed({ projectId: "p1", since, groups: [], versions: [], alerts: [], ...input });
+
+describe("buildFeed", () => {
+  it("turns an error group first seen since the last visit into a new problem that opens its runs", () => {
+    const [item] = feed({ groups: [group({})] });
+    expect(item).toMatchObject({ tone: "bad", title: "New problem: search_orders · TimeoutError", at: Date.parse("2026-12-12T11:00:00Z") });
+    expect(item.detail).toBe("Tool took longer than 30s. 14 runs failed this way, 9 users hit.");
+    expect(item.actions[0]).toEqual({ label: "Open the 14 runs", href: "/dashboard/p1/tracing?errorGroup=g1&range=7d" });
+  });
+
+  it("leaves out what happened before the last visit and folds older open problems into one line", () => {
+    const items = feed({ groups: [
+      group({ id: "old", firstSeen: "2026-12-10 09:00:00", lastSeen: "2026-12-10 10:00:00" }),
+      group({ id: "a", tool: "lookup", firstSeen: "2026-12-09 09:00:00", lastSeen: "2026-12-12 09:00:00", traces: 4 }),
+      group({ id: "b", tool: "refund", firstSeen: "2026-12-09 09:00:00", lastSeen: "2026-12-12 10:00:00", traces: 2 }),
+    ] });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ tone: "warn", title: "2 older problems still happening", detail: "lookup (4 runs), refund (2 runs)" });
+  });
+
+  it("says when a fixed error came back and when a fix held", () => {
+    const items = feed({ groups: [
+      group({ id: "back", cameBack: true, firstSeen: "2026-12-08 09:00:00" }),
+      group({ id: "done", resolved: true, firstSeen: "2026-12-08 09:00:00", lastSeen: "2026-12-09 09:00:00", fixCheck: { status: "fixed", since: "2026-12-12T05:00:00Z", runsAfter: 212, failedAfter: 0 } }),
+    ] });
+    expect(items.map((i) => [i.tone, i.title])).toEqual([
+      ["bad", "Came back: search_orders · TimeoutError"],
+      ["good", "Your fix worked: search_orders · TimeoutError"],
+    ]);
+    expect(items[1].detail).toBe("212 runs since you marked it fixed, none failed this way.");
+  });
+
+  it("compares a new prompt version with the one before it", () => {
+    const v = (number: number, startedAt: string, successRate: number, p50DurationMs: number, avgCostUsd: number) =>
+      ({ id: `v${number}`, number, startedAt, prompts: [], runs: 100, successRate, p50DurationMs, avgCostUsd, sampleRunId: "r" });
+    const [item] = feed({ versions: [{ agent: "support-agent", totalVersions: 7, versions: [v(7, "2026-12-12T11:04:00Z", 0.9, 8400, 0.033), v(6, "2026-12-10T08:00:00Z", 0.99, 6400, 0.03)] }] });
+    expect(item).toMatchObject({ tone: "warn", title: "Prompt v7 of support-agent went out" });
+    expect(item.detail).toBe("100 runs since. 90% succeeded (was 99%), half took under 8.40 s (was 6.40 s), $0.0330 per run (was $0.0300).");
+  });
+
+  it("shows cost and slow alerts once per kind with a count, and leaves failed-run alerts to the error groups", () => {
+    const alert = (type: string, triggeredAt: string, message: string) => ({ _id: triggeredAt, runId: "r1", type, triggeredAt, message });
+    const items = feed({ alerts: [
+      alert("cost_exceeded", "2026-12-12T09:00:00Z", "Run cost $2.10, over your $1.00 limit"),
+      alert("cost_exceeded", "2026-12-12T07:00:00Z", "Run cost $1.40, over your $1.00 limit"),
+      alert("run_failed", "2026-12-12T08:00:00Z", "Run failed"),
+    ] });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ title: "Cost spike", detail: "Run cost $2.10, over your $1.00 limit. 1 more like it." });
+    expect(items[0].actions[0].href).toBe("/dashboard/p1/runs/r1");
+  });
+
+  it("puts problems above good news, newest first within each", () => {
+    const items = feed({ groups: [
+      group({ id: "done", resolved: true, firstSeen: "2026-12-08 09:00:00", fixCheck: { status: "fixed", since: "2026-12-12T11:59:00Z", runsAfter: 30, failedAfter: 0 } }),
+      group({ id: "n1", firstSeen: "2026-12-12 04:00:00" }),
+      group({ id: "n2", firstSeen: "2026-12-12 06:00:00" }),
+    ] });
+    expect(items.map((i) => i.id)).toEqual(["new:n2", "new:n1", "fixed:done"]);
+  });
+});
+
+describe("feedSince", () => {
+  it("starts a day back on a first visit and keeps a stored visit within the last week", () => {
+    expect(feedSince(null, now)).toBe(now - 86_400_000);
+    expect(feedSince(String(now - 9 * 3_600_000), now)).toBe(now - 9 * 3_600_000);
+    expect(feedSince(String(now + 60_000), now)).toBe(now);
+    expect(feedSince(String(now - 30 * 86_400_000), now)).toBe(now - 7 * 86_400_000);
+  });
+});
+
+describe("hoursFromBuckets", () => {
+  it("adds smaller buckets into their hour and drops buckets outside the strip", () => {
+    const start = Date.parse("2026-12-11T13:00:00Z");
+    const hours = hoursFromBuckets([
+      { bucket: "2026-12-11 13:00:00", traces: 3, errors: 1 },
+      { bucket: "2026-12-11 13:30:00", traces: 2, errors: 0 },
+      { bucket: "2026-12-12 12:10:00", traces: 4, errors: 0 },
+      { bucket: "2026-12-11 12:00:00", traces: 9, errors: 9 },
+    ], start);
+    expect(hours[0]).toEqual({ start, runs: 5, failed: 1 });
+    expect(hours[23].runs).toBe(4);
+    expect(hours.reduce((s, h) => s + h.runs, 0)).toBe(9);
+  });
+});

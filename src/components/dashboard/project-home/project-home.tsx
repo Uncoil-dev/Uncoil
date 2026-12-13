@@ -1,147 +1,191 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { readLocalStorage, writeLocalStorage } from "@/lib/safe-storage";
+import { hubWindowStart } from "@/lib/hub-summary";
 import { tracingHref } from "@/lib/tracing-href";
-import { useProjectStats } from "@/hooks/use-project-stats";
-import { AgentsTable } from "../agents-table";
+import { useLiveRefresh } from "@/hooks/use-live-refresh";
+import type { AgentVersions } from "@/lib/tinybird";
+import { formatCost, formatDuration, relativeTime } from "@/components/dashboard/tracing/format";
+import { HourStrip } from "../hub/your-projects";
 import { SetupBrokeNotice } from "../setup-broke-notice";
 import { FailOpenAlert } from "../fail-open-alert";
-import { OrchestrationSavings } from "../orchestration-savings";
-import { fillBuckets, HOME_LOOK_STORAGE_KEY, HOME_LOOKS, homeVerdict, readLook, type HomeLook } from "./home-summary";
-import { button, MoneyWent, VerdictPanel, Vitals, WhatBroke, type HomeData } from "./home-parts";
-import { BiggestProblem, RunWall, SinceYesterday, TodoList, VitalsColumn } from "./home-looks";
+import { buildFeed, FEED_DAYS, feedSince, hoursFromBuckets, type FeedGroup, type FeedItem, type FeedTone } from "./home-feed";
 
-const RANGES = [1, 7, 30, 90] as const;
-const lookListeners = new Set<() => void>();
-const subscribeLook = (listener: () => void) => { lookListeners.add(listener); return () => { lookListeners.delete(listener); }; };
-const label = "font-mono text-[10px] uppercase tracking-[0.14em] text-[#8B93A1]";
+type Stats = { traces: number; errors: number; totalCostUsd: number; p95DurationMs: number; runningTraces: number };
+type Day = { stats: Stats; histogram: { buckets: { bucket: string; traces: number; errors: number }[] }; lastRunAt: string | null };
+type Loaded = { groups: FeedGroup[]; versions: AgentVersions[]; day: Day; windowStart: number };
 
-/** Project home in one of three looks the viewer picks: what's wrong first, a wall of every run, or a worst-first to-do list. */
+const seenKey = (projectId: string) => `uncoil.home.seen.${projectId}`;
+const noSubscribe = () => () => {};
+const TONE_COLOR: Record<FeedTone, string> = { bad: "#FF6B6B", warn: "#F4D44D", good: "#5BE3A0", info: "#8AB4FF" };
+const panel = "border border-[#1F242C] bg-[#0E1115] min-w-0";
+const head = "flex items-center justify-between gap-3 border-b border-[#1F242C] px-3 py-2.5";
+
+async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(String(response.status));
+  return (await response.json()) as T;
+}
+
+/** Project home: what changed since the viewer's last visit, with what is happening right now beside it. */
 export function ProjectHome({ projectId }: { projectId: string }) {
-  const searchParams = useSearchParams();
-  const pathname = usePathname();
-  const router = useRouter();
-  const requested = Number(searchParams.get("range"));
-  const days = (RANGES as readonly number[]).includes(requested) ? requested : 7;
   const project = useQuery(api.projects.getProject, { projectId: projectId as Id<"projects"> });
-  const { stats: costStats } = useProjectStats({ projectId, range: days });
-  // Kept with the window it was fetched for, so a range switch never shows the old window's numbers under the new label.
-  const [loaded, setLoaded] = useState<{ days: number; body: HomeData } | null>(null);
-  const data = loaded?.days === days ? loaded.body : null;
+  const alerts = useQuery(api.alerts.listByProject, { projectId: projectId as Id<"projects"> });
+  // The stored visit only changes when this page records one (Mark all seen, or leaving), so it is read on render;
+  // the server has none and shows the loading state.
+  const stored = useSyncExternalStore(noSubscribe, () => readLocalStorage(seenKey(projectId)), () => undefined);
+  const [openedAt] = useState(() => Date.now());
+  const since = stored === undefined ? null : feedSince(stored, openedAt);
+  const [attempt, setAttempt] = useState(0);
+  const [data, setData] = useState<Loaded | null>(null);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const storedLook = useSyncExternalStore(subscribeLook, () => readLook(readLocalStorage(HOME_LOOK_STORAGE_KEY)), () => null);
-  const look = readLook(searchParams.get("look")) ?? storedLook ?? "status";
+  const [liveTick, setLiveTick] = useState(0);
+  useLiveRefresh(projectId, () => setLiveTick((n) => n + 1));
+
+  // Leaving the page records this visit, so the next one starts from here. A stay under a second is not a visit
+  // (it also keeps a development double mount from wiping the feed).
+  useEffect(() => {
+    const mountedAt = Date.now();
+    const record = () => { if (Date.now() - mountedAt > 1000) writeLocalStorage(seenKey(projectId), String(Date.now())); };
+    window.addEventListener("pagehide", record);
+    return () => { window.removeEventListener("pagehide", record); record(); };
+  }, [projectId]);
 
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      if (document.visibilityState === "hidden") return;
       const to = Date.now();
-      const params = new URLSearchParams({ from: String(to - days * 86_400_000), to: String(to), errors: "1", pageSize: "1" });
+      const week = new URLSearchParams({ from: String(to - FEED_DAYS * 86_400_000), to: String(to) });
+      const windowStart = hubWindowStart(to);
+      const base = `/api/projects/${encodeURIComponent(projectId)}`;
       try {
-        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/traces?${params}`);
-        if (!response.ok) throw new Error(String(response.status));
-        const next = (await response.json()) as HomeData;
-        if (!cancelled) { setLoaded({ days, body: next }); setFailed(false); setNow(Date.now()); }
+        const [errors, versions, day] = await Promise.all([
+          getJson<{ errorGroups?: { groups: FeedGroup[] } }>(`${base}/traces?${week}&errors=1&showResolved=1&pageSize=1`),
+          getJson<{ agents: AgentVersions[] }>(`${base}/traces/versions?${week}`).catch(() => ({ agents: [] })),
+          getJson<{ stats: Stats; histogram: Day["histogram"]; rows?: { startedAt?: string }[] }>(`${base}/traces?from=${windowStart}&to=${to}&pageSize=10`),
+        ]);
+        if (cancelled) return;
+        setData({ groups: errors.errorGroups?.groups ?? [], versions: versions.agents, windowStart,
+          day: { stats: day.stats, histogram: day.histogram, lastRunAt: day.rows?.[0]?.startedAt ?? null } });
+        setFailed(false);
+        setNow(Date.now());
       } catch {
         if (!cancelled) setFailed(true);
       }
     };
     void load();
-    const timer = window.setInterval(load, 15_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [projectId, days]);
+    return () => { cancelled = true; };
+  }, [projectId, attempt, liveTick]);
 
-  const bars = useMemo(() => data ? fillBuckets(data.histogram.buckets, data.histogram.bucketSeconds, data.range.from, data.range.to) : [], [data]);
-  const groups = data?.errorGroups?.groups.filter((g) => !g.resolved) ?? [];
-  const verdict = data ? homeVerdict(data.stats, groups, days) : null;
-  const tracing = (filters: Record<string, string> = {}) => tracingHref(projectId, days, filters);
-  const setRange = (value: number) => {
-    const next = new URLSearchParams(searchParams.toString());
-    next.set("range", String(value));
-    router.replace(`${pathname}?${next}`, { scroll: false });
-  };
-  const setLook = (value: HomeLook) => {
-    writeLocalStorage(HOME_LOOK_STORAGE_KEY, value);
-    lookListeners.forEach((listener) => listener());
-    const next = new URLSearchParams(searchParams.toString());
-    next.delete("look");
-    router.replace(next.size ? `${pathname}?${next}` : pathname, { scroll: false });
-  };
-  const agents = <AgentsTable projectId={projectId} />;
-  const money = <MoneyWent models={costStats?.modelCosts ?? []} costsHref={`/dashboard/${projectId}/costs`} />;
-  const verdictPanel = (compact: boolean) => <VerdictPanel verdict={verdict} data={data} bars={bars} days={days} now={now} failed={failed} projectId={projectId} tracing={tracing} compact={compact} />;
+  const items = useMemo(() => (data && since !== null
+    ? buildFeed({ projectId, since, groups: data.groups, versions: data.versions, alerts: alerts ?? [] })
+    : null), [data, since, alerts, projectId]);
+  const markSeen = () => { writeLocalStorage(seenKey(projectId), String(Date.now())); setNow(Date.now()); };
 
   return (
-    <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-4 bg-[#0B0D10] p-4 text-[#E6E9EE] sm:p-6" data-testid="project-home">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
-          <p className={label}>Project home</p>
-          <h1 className="mt-2 truncate font-pixel text-4xl tracking-[-0.05em]">{project?.name ?? " "}</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-        <div className="flex border border-[#262C35]" role="group" aria-label="Page look">
-          {HOME_LOOKS.map((item) => (
-            <button key={item.id} type="button" aria-pressed={look === item.id} onClick={() => setLook(item.id)}
-              className={`${button} border-0 ${look === item.id ? "bg-[#F4D44D] text-[#0B0D10]" : "text-[#8B93A1] hover:text-[#E6E9EE]"}`}>
-              {item.name}
-            </button>
-          ))}
-        </div>
-        <div className="flex border border-[#262C35]" role="group" aria-label="Time range">
-          {RANGES.map((value) => (
-            <button key={value} type="button" aria-pressed={days === value} onClick={() => setRange(value)}
-              className={`${button} border-0 ${days === value ? "bg-[#E6E9EE] text-[#0B0D10]" : "text-[#8B93A1] hover:text-[#E6E9EE]"}`}>
-              {value === 1 ? "24h" : `${value}d`}
-            </button>
-          ))}
-        </div>
-        </div>
+    <div className="w-full text-[#E6E9EE]" data-testid="project-home">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#1F242C] px-4 py-2.5">
+        <h1 className="font-pixel text-xl tracking-[-0.02em]">Home</h1>
+        <p className="mr-auto min-w-0 truncate font-mono text-[11px] text-[#6B7380]">
+          {project?.name ?? " "}{since !== null ? ` · since you were last here, ${relativeTime(new Date(since).toISOString(), now)}` : ""}
+        </p>
+        <button type="button" onClick={markSeen} disabled={!items?.length}
+          className="h-8 border border-[#262C35] bg-[#0E1115] px-2.5 font-mono text-[11px] text-[#C9CED6] hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none disabled:opacity-40">
+          Mark all seen
+        </button>
       </header>
 
-      <SetupBrokeNotice projectId={projectId} />
-      <FailOpenAlert projectId={projectId} />
-
-      {look === "status" ? (
-        <>
-          {verdictPanel(false)}
-          <Vitals data={data} bars={bars} days={days} tracing={tracing} />
-          <div className="grid gap-4 xl:grid-cols-[1.3fr_1fr] [&>*]:min-w-0">
-            <WhatBroke groups={groups} total={data?.errorGroups?.total ?? 0} now={now} tracing={tracing} loaded={Boolean(data)} />
-            {agents}
-          </div>
-          {money}
-        </>
-      ) : look === "wall" ? (
-        <>
-          <RunWall data={data} bars={bars} projectId={projectId} />
-          <div className="grid gap-4 lg:grid-cols-3 [&>*]:min-w-0">
-            <SinceYesterday bars={bars} now={now} bucketSeconds={data?.histogram.bucketSeconds ?? 86_400} />
-            <BiggestProblem group={groups[0]} more={Math.max(0, groups.length - 1)} now={now} tracing={tracing} />
-            {money}
-          </div>
-          {agents}
-        </>
-      ) : (
-        <div className="grid items-start gap-4 lg:grid-cols-[1fr_340px] [&>*]:min-w-0">
-          <div className="grid gap-4">
-            {data && data.stats.traces === 0 ? verdictPanel(true) : <TodoList groups={groups} bars={bars} bucketSeconds={data?.histogram.bucketSeconds ?? 86_400} now={now} loaded={Boolean(data)} tracing={tracing} />}
-          </div>
-          <div className="grid gap-4">
-            <VitalsColumn data={data} />
-            {money}
-          </div>
-          <div className="lg:col-span-2">{agents}</div>
+      <div className="grid gap-3 p-4">
+        <SetupBrokeNotice projectId={projectId} />
+        <FailOpenAlert projectId={projectId} />
+        <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_330px]">
+          <section className={panel} aria-labelledby="feed-title">
+            <div className={head}>
+              <h2 id="feed-title" className="text-[13px] font-medium">What happened while you were away {items?.length ? <span className="text-[#6B7380]">{items.length}</span> : null}</h2>
+              <span className="hidden font-mono text-[11px] text-[#6B7380] sm:inline">problems first, then newest</span>
+            </div>
+            <Feed items={items} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} now={now} day={data?.day} tracing={tracingHref(projectId, 1)} />
+          </section>
+          <Rail day={data?.day} windowStart={data?.windowStart} projectId={projectId} now={now} />
         </div>
-      )}
-      <OrchestrationSavings projectId={projectId} range={days} />
+      </div>
     </div>
   );
 }
 
+function Feed({ items, failed, retry, now, day, tracing }: { items: FeedItem[] | null; failed: boolean; retry: () => void; now: number; day?: Day; tracing: string }) {
+  if (failed) {
+    return <p className="px-4 py-8 text-[13px] text-[#8B93A1]">Could not load what changed. <button type="button" onClick={retry} className="text-[#8AB4FF] hover:underline">Try again</button></p>;
+  }
+  if (!items) return <div className="grid gap-2 p-4" aria-busy>{[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse bg-[#111418]" />)}</div>;
+  if (!items.length) {
+    const runs = day?.stats.traces ?? 0;
+    return (
+      <div className="px-4 py-10 text-[13px] text-[#8B93A1]">
+        <p><span className="mr-2 text-[#5BE3A0]">●</span>Nothing new since you were last here.</p>
+        <p className="mt-1">{runs ? `${runs.toLocaleString()} runs in the last 24 hours, no new problems, prompt changes or alerts.` : "No runs in the last 24 hours."} <Link href={tracing} className="text-[#8AB4FF] hover:underline">Open Tracing</Link></p>
+      </div>
+    );
+  }
+  return (
+    <ol>
+      {items.map((item) => (
+        <li key={item.id} className="grid grid-cols-[56px_10px_minmax(0,1fr)] gap-3 border-b border-[#161A20] px-3 py-3.5 last:border-b-0 sm:grid-cols-[72px_10px_minmax(0,1fr)]">
+          <span className="pt-0.5 font-mono text-[11px] text-[#6B7380]" title={new Date(item.at).toLocaleString()}>{relativeTime(new Date(item.at).toISOString(), now)}</span>
+          <span className="mt-[5px] size-2.5" style={{ background: TONE_COLOR[item.tone] }} aria-hidden />
+          <div className="min-w-0">
+            <h3 className="text-[14px] font-medium">{item.title}</h3>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-[#8B93A1]">{item.detail}</p>
+            {item.actions.length ? (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {item.actions.map((a) => (
+                  <Link key={a.href} href={a.href} className="border border-[#262C35] px-2 py-1 font-mono text-[11px] text-[#C9CED6] hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none">{a.label} →</Link>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Rail({ day, windowStart, projectId, now }: { day?: Day; windowStart?: number; projectId: string; now: number }) {
+  const s = day?.stats;
+  const rows: [string, string, boolean?][] = [
+    ["Running now", s ? `${s.runningTraces} run${s.runningTraces === 1 ? "" : "s"}` : "…"],
+    ["Last run", day ? (day.lastRunAt ? relativeTime(day.lastRunAt, now) : "—") : "…"],
+    ["Runs, last 24h", s ? s.traces.toLocaleString() : "…"],
+    ["Failed, last 24h", s ? s.errors.toLocaleString() : "…", Boolean(s?.errors)],
+    ["Spend, last 24h", s ? formatCost(s.totalCostUsd) : "…"],
+    ["Slowest 5% over", s?.traces ? formatDuration(s.p95DurationMs) : "—"],
+  ];
+  return (
+    <div className="grid gap-3">
+      <section className={panel} aria-label="Right now">
+        <div className={head}><h2 className="text-[13px] font-medium">Right now</h2><span className="font-mono text-[11px] text-[#5BE3A0]">● live</span></div>
+        <dl>
+          {rows.map(([label, value, bad]) => (
+            <div key={label} className="flex justify-between border-b border-[#161A20] px-3 py-2 text-[12.5px] last:border-b-0">
+              <dt className="text-[#8B93A1]">{label}</dt><dd className={`font-mono ${bad ? "text-[#FF8A8A]" : ""}`}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+      <section className={panel} aria-label="Last 24 hours">
+        <div className={head}><h2 className="text-[13px] font-medium">Last 24 hours</h2><span className="font-mono text-[11px] text-[#6B7380]">one square per hour</span></div>
+        <div className="p-3">
+          {day && windowStart !== undefined
+            ? <HourStrip hours={hoursFromBuckets(day.histogram.buckets, windowStart)} base={`/dashboard/${projectId}`} />
+            : <div className="h-[14px] animate-pulse bg-[#111418]" aria-hidden />}
+        </div>
+      </section>
+    </div>
+  );
+}

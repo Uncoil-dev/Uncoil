@@ -44,6 +44,7 @@ import { payloadPreview } from "./collapsible-payload.helpers";
 import { useNow } from "@/hooks/use-now";
 import { captureAnalytics } from "@/lib/analytics";
 import { criticalPath, type CriticalPathResult } from "@/lib/trace-critical-path";
+import { pollWhileVisible } from "@/lib/poll-while-visible";
 
 const isPostHogConfigured = Boolean(
   process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN &&
@@ -108,8 +109,7 @@ export function TraceViewer({ projectId, runId }: TraceViewerProps) {
 
   useEffect(() => {
     if (run?.status !== "running") return;
-    const interval = window.setInterval(() => void fetchSpans(), 3000);
-    return () => window.clearInterval(interval);
+    return pollWhileVisible(() => void fetchSpans(), 3000);
   }, [run?.status, fetchSpans]);
 
   const safeSpans = useMemo(() => spans ?? [], [spans]);

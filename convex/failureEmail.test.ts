@@ -21,7 +21,7 @@ test("a failed run emails the project owner's address", async () => {
 
   await t.action(internal.failureEmail.send, { projectId, runId: "run_1", cameBack: false, message: "Tool call timed out" });
 
-  const resend = fetchMock.mock.calls.find(([url]) => String(url).includes("api.resend.com"));
+  const resend = fetchMock.mock.calls.find(([url]) => String(url) === "https://api.resend.com/emails");
   expect(resend).toBeDefined();
   expect(JSON.parse(String(resend?.[1]?.body)).to).toEqual(["owner@example.com"]);
 });

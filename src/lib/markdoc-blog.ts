@@ -101,64 +101,6 @@ export const blogMarkdocConfig = {
         category: { type: String, required: false },
       },
     },
-    "field-toggle": {
-      render: "field-toggle",
-      selfClosing: true,
-      attributes: {
-        title: { type: String, required: true },
-        field: { type: String, required: true },
-        mode: { type: String, required: false, matches: ["tree", "group"] },
-        spans: { type: Array, required: true },
-        groups: { type: Array, required: false },
-        without: { type: String, required: true },
-        withField: { type: String, required: true },
-      },
-    },
-    "tick-list": {
-      render: "tick-list",
-      attributes: {
-        title: { type: String, required: true },
-      },
-    },
-    "redaction-demo": {
-      render: "redaction-demo",
-      selfClosing: true,
-      attributes: {
-        title: { type: String, required: true },
-        fields: { type: Array, required: true },
-      },
-    },
-    "step-through": {
-      render: "step-through",
-      selfClosing: true,
-      attributes: {
-        title: { type: String, required: true },
-        note: { type: String, required: false },
-        code: { type: Array, required: true },
-        steps: { type: Array, required: true },
-      },
-    },
-    "compare-bars": {
-      render: "compare-bars",
-      selfClosing: true,
-      attributes: {
-        title: { type: String, required: true },
-        caption: { type: String, required: false },
-        note: { type: String, required: false },
-        unit: { type: String, required: false },
-        rows: { type: Array, required: true },
-      },
-    },
-    "flow-steps": {
-      render: "flow-steps",
-      selfClosing: true,
-      attributes: {
-        title: { type: String, required: false },
-        caption: { type: String, required: false },
-        steps: { type: Array, required: true },
-        links: { type: Array, required: false },
-      },
-    },
     "mini-trace": {
       render: "mini-trace",
       selfClosing: true,

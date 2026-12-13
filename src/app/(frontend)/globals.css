@@ -859,12 +859,12 @@ body:has(.uncoil-cloud-shell) [role="menu"] [class*="text-black"]{color:#e6e6e6}
 body:has(.uncoil-cloud-shell) [role="menu"] [class*="bg-[#f3f2ed]"],body:has(.uncoil-cloud-shell) [role="menu"] [class*="bg-white"]{background:#1b1b1b}
 body:has(.uncoil-cloud-shell) [role="menu"] [class*="border-black"]{border-color:#3a3a3a}
 
-/* Cloud app scrollbars: thin and dark, including portaled popovers and the page itself. */
-html:has(.uncoil-cloud-shell),html:has(.uncoil-cloud-shell) *{scrollbar-width:thin;scrollbar-color:#3a3a3a transparent}
-html:has(.uncoil-cloud-shell) ::-webkit-scrollbar{width:8px;height:8px;background:transparent}
-html:has(.uncoil-cloud-shell) ::-webkit-scrollbar-thumb{background:#3a3a3a;border:2px solid transparent;background-clip:padding-box}
-html:has(.uncoil-cloud-shell) ::-webkit-scrollbar-thumb:hover{background-color:#555}
-html:has(.uncoil-cloud-shell) ::-webkit-scrollbar-corner{background:transparent}
+/* Scrollbars on the site and in the cloud app: thin and dark, including portaled popovers and the page itself. */
+html,html *{scrollbar-width:thin;scrollbar-color:#3a3a3a transparent}
+::-webkit-scrollbar{width:8px;height:8px;background:transparent}
+::-webkit-scrollbar-thumb{background:#3a3a3a;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background-color:#555}
+::-webkit-scrollbar-corner{background:transparent}
 
 @keyframes consent-in {
   from { opacity: 0; transform: translateY(12px); }

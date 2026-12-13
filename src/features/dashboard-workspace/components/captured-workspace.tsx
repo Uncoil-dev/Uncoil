@@ -652,6 +652,9 @@ function SettingsSurface({ workspace, onReadOnly, onSave, dataPanel, tabPanels, 
   const requestedTab = searchParams.get("tab");
   const normalizedTab = resolveSettingsTab(requestedTab, tabs);
   const [tab, setTab] = useState(normalizedTab);
+  // A link to another ?tab= on this same page (sidebar, redirects) changes the URL without remounting.
+  const [urlTab, setUrlTab] = useState(normalizedTab);
+  if (urlTab !== normalizedTab) { setUrlTab(normalizedTab); setTab(normalizedTab); }
   const [name, setName] = useState(workspace.project.name);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);

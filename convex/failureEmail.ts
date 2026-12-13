@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
-import { components, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
+import { ownerEmail } from "./ownerEmail";
 import { sendEmail } from "./notify";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
 import { renderFailureEmail } from "../src/lib/email-templates";
@@ -57,14 +58,14 @@ export const send = internalAction({
     try {
       const found = await ctx.runQuery(internal.failureEmail.target, { projectId });
       if (!found) return;
-      const owner = (await ctx.runQuery(components.betterAuth.adapter.findOne, { model: "user", where: [{ field: "id", value: found.ownerId }] })) as { email?: string } | null;
-      if (!owner?.email) return;
+      const email = await ownerEmail(ctx, found.ownerId);
+      if (!email) return;
       const now = Date.now();
       if (!(await ctx.runMutation(internal.failureEmail.claim, { projectId, now }))) return;
       const link = unsubscribeUrl(process.env.CONVEX_SITE_URL, await createUnsubscribeToken("alerts", found.ownerId));
       const origin = siteBase(process.env.SITE_URL || "https://eu.cloud.uncoil.dev");
       await sendEmail({
-        to: [owner.email],
+        to: [email],
         ...renderFailureEmail({ projectName: found.name, projectId, runId, message, cameBack, unsubscribe: link, origin }),
         idempotencyKey: `failure-${projectId}-${now}`,
         headers: { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },

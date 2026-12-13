@@ -1,5 +1,6 @@
 import { BlogEnd, WriterNote } from "@/components/blog/blog-end";
 import { PostTop } from "@/components/blog/post-top";
+import { PostTrace } from "@/components/blog/post-trace";
 import { GRID, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { MarkdocRichText } from "@/components/blog/markdoc-rich-text";
@@ -167,8 +168,9 @@ export default async function BlogPostPage({
           alt={post.heroImage?.alt || post.title}
         />
         <PaperGround marks="blogRead" className="blog-read">
-          <div className="mx-auto w-full max-w-[1280px] px-5 pb-16 pt-12 md:px-10 md:pb-24 md:pt-20">
-            <div className="mx-auto min-w-0 max-w-[760px]">
+          <div className="mx-auto grid w-full max-w-[1280px] px-5 pb-16 pt-12 md:px-10 md:pb-24 md:pt-20 lg:grid-cols-[260px_minmax(0,720px)] lg:justify-center lg:gap-16">
+            <PostTrace parts={parts.map(({ id, text }) => ({ id, text }))} minutes={minutes} />
+            <div className="min-w-0">
               <MarkdocRichText content={post.content} />
               <div className="mt-16">
                 <WriterNote tags={tags}>

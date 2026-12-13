@@ -925,9 +925,6 @@ body:has(.uncoil-cloud-shell) [role="menu"] [class*="border-black"]{border-color
 
   .blog-read .markdoc-blog-richtext h2 { counter-increment: part; position: relative; margin: 6.5rem 0 1.5rem; border: 0; padding: 2.25rem 0 0; color: #090909; background: var(--dissolve) left top / 288px 12px no-repeat; font-family: var(--font-geist-pixel-square), monospace; font-size: clamp(2rem, 4vw, 3.1rem); font-weight: 400; line-height: 0.95; letter-spacing: -0.06em; text-wrap: balance; scroll-margin-top: 6rem; }
   .blog-read .markdoc-blog-richtext h2::before { content: counter(part, decimal-leading-zero); position: static; display: block; margin-bottom: 0.5rem; color: transparent; -webkit-text-stroke: 1.5px #090909; font-family: var(--font-geist-pixel-square), monospace; font-size: 1.1em; letter-spacing: -0.04em; }
-  @media (min-width: 1100px) {
-    .blog-read .markdoc-blog-richtext h2::before { position: absolute; top: 2.15rem; right: calc(100% + 2rem); left: auto; margin: 0; font-size: 1.35em; }
-  }
   .blog-read .markdoc-blog-richtext h3 { display: flex; align-items: baseline; gap: 0.7rem; margin: 3rem 0 0.8rem; border: 0; padding: 0; color: #090909; font-family: var(--font-geist-pixel-square), monospace; font-size: clamp(1.35rem, 2.4vw, 1.65rem); font-weight: 400; line-height: 1.05; letter-spacing: -0.045em; scroll-margin-top: 6rem; }
   .blog-read .markdoc-blog-richtext h3::before { content: ""; flex: none; width: 0.55rem; height: 0.55rem; border: 2px solid #090909; background: #f4d44d; transform: translateY(-0.05em); }
   .blog-read .markdoc-blog-richtext h4 { font-family: var(--font-geist-sans), sans-serif; font-weight: 650; }

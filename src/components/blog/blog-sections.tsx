@@ -4,7 +4,7 @@ import { appHref } from "@/lib/app-links";
 import { NewsletterCapture } from "@/components/marketing/newsletter-capture";
 import { INK_GRID, InkMarks } from "@/components/marketing/home/paper";
 import { BODY, H2, LABEL, WRAP, primary, secondary } from "@/components/marketing/home/ui";
-import { Tile } from "./blog-tiles";
+import { PagedTiles } from "./blog-tiles";
 import { topicName, type ListPost } from "./post-rows";
 import { topicId } from "./topic-id";
 import type { Topic } from "./topic-shelf";
@@ -45,7 +45,7 @@ export function StartHere({ posts }: { posts: readonly ListPost[] }) {
   );
 }
 
-/** One topic: its name, a link to every article in it, then up to six tiles. */
+/** One topic: its name, a link to every article in it, then its articles three to a page. */
 export function TopicTiles({ topic, on = "cream" }: { topic: Topic; on?: "ink" | "cream" }) {
   const ink = on === "ink";
   const body = (
@@ -56,11 +56,9 @@ export function TopicTiles({ topic, on = "cream" }: { topic: Topic; on?: "ink" |
           All {topic.posts.length} {topic.posts.length === 1 ? "article" : "articles"} <Arrow />
         </a>
       </div>
-      <ul className="mt-10 grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
-        {topic.posts.slice(0, 6).map((p) => (
-          <li key={p.slug}><Tile p={p} tone={on} /></li>
-        ))}
-      </ul>
+      <div className="mt-10">
+        <PagedTiles posts={topic.posts} tone={on} label={topicName(topic.name)} />
+      </div>
     </div>
   );
   return ink ? (

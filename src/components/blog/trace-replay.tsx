@@ -69,7 +69,7 @@ export function TraceReplay({ title, caption, note, spans }: { title: string; ca
     const box = log.current;
     const el = box?.querySelector<HTMLElement>("[data-newest]");
     if (!box || !el) return;
-    if (el.offsetTop < box.scrollTop || el.offsetTop + el.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = el.offsetTop - 16;
+    if (el.offsetTop < box.scrollTop || el.offsetTop + el.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTo({ top: el.offsetTop - 16, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }, [newest]);
   const btn = "inline-flex size-10 shrink-0 items-center justify-center border-2 border-[#eceae3] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f4d44d]";
 
@@ -121,7 +121,7 @@ export function TraceReplay({ title, caption, note, spans }: { title: string; ca
               );
             })}
           </ol>
-          <pre ref={log} className="relative m-0 max-h-[22rem] overflow-auto p-4 font-mono text-[11.5px] leading-[1.6] md:p-5" aria-live="polite" aria-label="The trace as written so far">
+          <pre ref={log} className="scroll-dark relative m-0 h-[22rem] overflow-auto p-4 font-mono text-[11.5px] leading-[1.6] md:p-5" aria-live="polite" aria-label="The trace as written so far">
             {records.length ? (
               records.map(({ r, rec }) => (
                 <span key={r.id} data-newest={r.id === newest ? "" : undefined} className={`block border-l-2 pl-3 transition-colors duration-300 ${r.id === newest ? "border-[#f4d44d] text-[#eceae3]" : "border-transparent text-[#eceae3]/55"}`}>

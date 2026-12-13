@@ -21,6 +21,37 @@ export function shelfPages<T>(items: readonly T[], per = PER_PAGE): T[][] {
   return pages;
 }
 
+/** Numbered page squares between a back and a forward arrow; the current page is filled. */
+export function Pager({ page, pages, onPage, label, ink = false }: { page: number; pages: number; onPage: (n: number) => void; label: string; ink?: boolean }) {
+  if (pages < 2) return null;
+  const box = `inline-flex size-11 items-center justify-center border-2 font-mono text-[12px] tabular-nums transition-colors disabled:cursor-not-allowed disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-offset-2 ${
+    ink ? "border-[#eceae3]/60 focus-visible:outline-[#f4d44d]" : "border-[#090909] focus-visible:outline-[#090909]"
+  }`;
+  const idle = ink ? "hover:enabled:bg-[#eceae3] hover:enabled:text-[#090909]" : "hover:enabled:bg-[#090909] hover:enabled:text-[#eceae3]";
+  return (
+    <nav aria-label={`${label} pages`} className="flex flex-wrap items-center gap-2">
+      <button type="button" className={`${box} ${idle}`} onClick={() => onPage(page - 1)} disabled={page === 0} aria-label={`Newer ${label.toLowerCase()} articles`}>
+        <ArrowLeft className="size-4" aria-hidden="true" />
+      </button>
+      {Array.from({ length: pages }, (_, i) => (
+        <button
+          key={i}
+          type="button"
+          onClick={() => onPage(i)}
+          aria-current={i === page ? "page" : undefined}
+          aria-label={`Page ${i + 1} of ${pages}`}
+          className={`${box} ${i === page ? (ink ? "border-[#f4d44d] bg-[#f4d44d] text-[#090909]" : "bg-[#090909] text-[#eceae3] shadow-[3px_3px_0_0_#f4d44d]") : idle}`}
+        >
+          {i + 1}
+        </button>
+      ))}
+      <button type="button" className={`${box} ${idle}`} onClick={() => onPage(page + 1)} disabled={page === pages - 1} aria-label={`Older ${label.toLowerCase()} articles`}>
+        <ArrowRight className="size-4" aria-hidden="true" />
+      </button>
+    </nav>
+  );
+}
+
 function Card({ p, ink }: { p: ListPost; ink: boolean }) {
   return (
     <Link href={`/blog/${p.slug}`} className={`group block focus-visible:outline-2 focus-visible:outline-offset-4 ${ink ? "focus-visible:outline-[#f4d44d]" : "focus-visible:outline-[#090909]"}`}>
@@ -45,30 +76,13 @@ export function TopicShelf({ topic, on = "cream" }: { topic: Topic; on?: "ink" |
   const ink = on === "ink";
   const pages = shelfPages(topic.posts);
   const [page, setPage] = useState(0);
-  const step = `inline-flex size-11 items-center justify-center border-2 transition-colors disabled:cursor-not-allowed disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-offset-2 ${
-    ink ? "border-[#eceae3]/60 hover:enabled:bg-[#eceae3] hover:enabled:text-[#090909] focus-visible:outline-[#f4d44d]" : "border-[#090909] hover:enabled:bg-[#090909] hover:enabled:text-[#eceae3] focus-visible:outline-[#090909]"
-  }`;
   const body = (
     <div className="mx-auto w-full max-w-[1280px]">
       <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
         <h2 className="font-pixel text-[clamp(2.2rem,4vw,3.75rem)] leading-[0.9] tracking-[-0.07em]">
           {topicName(topic.name)}<span className={ink ? "text-[#f4d44d]" : "text-[#f4d44d] [text-shadow:3px_3px_0_#090909]"}>.</span>
         </h2>
-        {pages.length > 1 ? (
-          <div className="flex items-center gap-3">
-            <span className={`tabular-nums ${ink ? "text-[#eceae3]/60" : "text-black/60"} ${LABEL}`} aria-live="polite">
-              {page + 1} / {pages.length} · {topic.posts.length} articles
-            </span>
-            <button type="button" className={step} onClick={() => setPage((n) => n - 1)} disabled={page === 0} aria-label={`Newer ${topicName(topic.name).toLowerCase()} articles`}>
-              <ArrowLeft className="size-4" aria-hidden="true" />
-            </button>
-            <button type="button" className={step} onClick={() => setPage((n) => n + 1)} disabled={page === pages.length - 1} aria-label={`Older ${topicName(topic.name).toLowerCase()} articles`}>
-              <ArrowRight className="size-4" aria-hidden="true" />
-            </button>
-          </div>
-        ) : (
-          <span className={`${ink ? "text-[#eceae3]/60" : "text-black/60"} ${LABEL}`}>{topic.posts.length} {topic.posts.length === 1 ? "article" : "articles"}</span>
-        )}
+        <span className={`${ink ? "text-[#eceae3]/60" : "text-black/60"} ${LABEL}`}>{topic.posts.length} {topic.posts.length === 1 ? "article" : "articles"}</span>
       </div>
       <div className={`mt-8 border-t-2 pt-8 ${ink ? "border-[#eceae3]/25" : "border-[#090909]"}`}>
         {/* Every page is in the markup, stacked in one grid cell, so the row is as tall as its tallest page and search engines see every link. */}
@@ -81,6 +95,12 @@ export function TopicShelf({ topic, on = "cream" }: { topic: Topic; on?: "ink" |
             </ul>
           ))}
         </div>
+        {pages.length > 1 ? (
+          <div className="mt-10 flex flex-wrap items-center justify-between gap-4">
+            <Pager page={page} pages={pages.length} onPage={setPage} label={topicName(topic.name)} ink={ink} />
+            <span className={`tabular-nums ${ink ? "text-[#eceae3]/60" : "text-black/60"} ${LABEL}`} aria-live="polite">Page {page + 1} of {pages.length}</span>
+          </div>
+        ) : null}
       </div>
     </div>
   );

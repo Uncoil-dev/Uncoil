@@ -42,7 +42,7 @@ describe("TopicShelf", () => {
     const posts = Array.from({ length: 7 }, (_, i) => ({ ...post, slug: `p-${i}`, title: `P ${i}` }));
     const html = renderToStaticMarkup(createElement(TopicShelf, { topic: { name: "engineering", posts } }));
     expect(html.match(/href="\/blog\/p-\d"/g)).toHaveLength(7);
-    expect(html).toContain("1 / 3");
+    expect(html).toContain("Page 1 of 3");
   });
 });
 

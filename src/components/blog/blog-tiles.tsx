@@ -7,6 +7,7 @@ import { ArrowDown } from "lucide-react";
 import { hash01 } from "@/components/marketing/home/dissolve";
 import { LABEL } from "@/components/marketing/home/ui";
 import { topicName, type ListPost } from "./post-rows";
+import { Pager, shelfPages } from "./topic-shelf";
 
 // The blog front as a wall of text tiles: the newest article as one wide dark tile, then rows of
 // two and three. Each tile ends in a strip of pixel bars, the logo's dissolve, that climbs when the
@@ -118,6 +119,35 @@ export function LatestTiles({ posts }: { posts: readonly ListPost[] }) {
           <a href="#all" className={`inline-flex min-h-12 items-center border-b-2 border-[#090909] hover:bg-[#f4d44d] ${LABEL}`}>Search every article</a>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * A topic's articles three to a page, with numbered pages. Every page is in the markup, stacked in
+ * one grid cell, so the row keeps the height of its tallest page and every link is crawlable.
+ */
+export function PagedTiles({ posts, tone = "cream", label }: { posts: readonly ListPost[]; tone?: Tone; label: string }) {
+  const pages = shelfPages(posts);
+  const [page, setPage] = useState(0);
+  const ink = tone === "ink";
+  return (
+    <div>
+      <div className="grid">
+        {pages.map((items, i) => (
+          <ul key={i} aria-hidden={i !== page} inert={i !== page} className={`col-start-1 row-start-1 grid gap-8 transition-opacity duration-300 motion-reduce:transition-none sm:grid-cols-2 lg:grid-cols-3 ${i === page ? "opacity-100" : "pointer-events-none opacity-0"}`}>
+            {items.map((p) => (
+              <li key={p.slug}><Tile p={p} tone={tone} /></li>
+            ))}
+          </ul>
+        ))}
+      </div>
+      {pages.length > 1 ? (
+        <div className="mt-10 flex flex-wrap items-center justify-between gap-4">
+          <Pager page={page} pages={pages.length} onPage={setPage} label={label} ink={ink} />
+          <span className={`tabular-nums ${ink ? "text-[#eceae3]/60" : "text-black/60"} ${LABEL}`} aria-live="polite">Page {page + 1} of {pages.length}</span>
+        </div>
+      ) : null}
     </div>
   );
 }

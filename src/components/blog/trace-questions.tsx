@@ -94,7 +94,8 @@ export function TraceQuestions({ title, intro, fields, start = [], questions }: 
                         <span className="min-w-0 flex-1 text-[15px] leading-snug">
                           <span className="sr-only">{yes ? "Answerable: " : "Not answerable: "}</span>
                           {r.q}
-                          {yes ? null : <span className="mt-1 block font-mono text-[11px] text-[#090909]/60">needs {r.missing.join(" + ")}</span>}
+                          {/* Always one line under the question, so answering it never changes the height. */}
+                          <span className="mt-1 block font-mono text-[11px] text-[#090909]/60">{yes ? `uses ${r.needs.join(" + ")}` : `needs ${r.missing.join(" + ")}`}</span>
                         </span>
                       </li>
                     );

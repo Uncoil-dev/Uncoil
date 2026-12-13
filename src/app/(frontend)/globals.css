@@ -975,6 +975,14 @@ body:has(.uncoil-cloud-shell) [role="menu"] [class*="border-black"]{border-color
   .post-trace-scroll::-webkit-scrollbar { width: 4px; }
   .post-trace-scroll::-webkit-scrollbar-track { background: transparent; }
   .post-trace-scroll::-webkit-scrollbar-thumb { background: #090909; }
+  /* Every scrolling area inside an article gets the thin scrollbar: ink on paper, grey on the dark panels. */
+  .blog-read :where(.markdoc-blog-richtext) :where(*) { scrollbar-width: thin; scrollbar-color: rgb(9 9 9 / 35%) transparent; }
+  .blog-read :where(.markdoc-blog-richtext) :where(*)::-webkit-scrollbar { width: 8px; height: 8px; }
+  .blog-read :where(.markdoc-blog-richtext) :where(*)::-webkit-scrollbar-track { background: transparent; }
+  .blog-read :where(.markdoc-blog-richtext) :where(*)::-webkit-scrollbar-button { display: none; }
+  .blog-read :where(.markdoc-blog-richtext) :where(*)::-webkit-scrollbar-thumb { background: rgb(9 9 9 / 35%); }
+  .blog-read :where(.markdoc-blog-richtext) :is(.scroll-dark, pre, .bg-black, .blog-code-block *) { scrollbar-color: #3a3a3a transparent; }
+  .blog-read :where(.markdoc-blog-richtext) :is(.scroll-dark, pre, .bg-black, .blog-code-block *)::-webkit-scrollbar-thumb { background: #3a3a3a; }
   @media (min-width: 768px) { .blog-read .markdoc-blog-richtext { font-size: 1.125rem; } }
 }
 

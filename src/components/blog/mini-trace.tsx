@@ -166,17 +166,13 @@ export function MiniTrace({ title, caption, note, spans }: { title: string; capt
             </ol>
           </div>
 
-          {span ? (
-            <aside aria-label={`Fields of ${span.name}`} className="hidden w-[17rem] shrink-0 border-l border-[#eceae3]/15 md:block">
-              <SpanFields span={span} />
-            </aside>
-          ) : null}
+          <aside aria-label={span ? `Fields of ${span.name}` : "Span fields"} className="hidden w-[17rem] shrink-0 border-l border-[#eceae3]/15 md:block">
+            <Stacked rows={rows} sel={sel} />
+          </aside>
         </div>
-        {span ? (
-          <div className="border-t border-[#eceae3]/15 md:hidden">
-            <SpanFields span={span} />
-          </div>
-        ) : null}
+        <div className="border-t border-[#eceae3]/15 md:hidden">
+          <Stacked rows={rows} sel={sel} />
+        </div>
         <p className="m-0 border-t border-[#eceae3]/15 px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.14em] text-[#eceae3]/50 md:px-5">
           {pin === null ? "Point at a span to read its fields · click one to measure from it" : `Measuring from ${rows[pin].name} · click it again to let go`}
         </p>
@@ -191,8 +187,24 @@ export function MiniTrace({ title, caption, note, spans }: { title: string; capt
   );
 }
 
+/**
+ * Every span's fields stacked in one grid cell, with only the picked one shown, so the panel is as
+ * tall as the longest span all the time and nothing on the page moves when another span is picked.
+ */
+function Stacked({ rows, sel }: { rows: readonly Row[]; sel: number }) {
+  return (
+    <div className="grid">
+      {rows.map((r, i) => (
+        <div key={r.id} aria-hidden={i !== sel} className={`col-start-1 row-start-1 ${i === sel ? "visible" : "invisible"}`}>
+          <SpanFields span={r} live={i === sel} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** One span's fields as the schema writes them, plus the note on why they matter. */
-function SpanFields({ span }: { span: Row }) {
+function SpanFields({ span, live }: { span: Row; live: boolean }) {
   const fields: [string, string][] = [
     ["span_id", span.id],
     ["parent_span_id", span.parent ?? "null"],
@@ -203,7 +215,7 @@ function SpanFields({ span }: { span: Row }) {
     ...Object.entries(span.fields ?? {}).map(([k, v]) => [k, String(v)] as [string, string]),
   ];
   return (
-    <div aria-live="polite">
+    <div aria-live={live ? "polite" : undefined}>
       <div className="flex items-center gap-2 border-b border-[#eceae3]/15 px-4 py-2.5">
         <p className="m-0 truncate font-mono text-[12px] font-semibold">{span.name}</p>
         <span className="ml-auto shrink-0 font-mono text-[10px] text-[#eceae3]/50">{span.type}</span>

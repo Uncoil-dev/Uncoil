@@ -165,11 +165,11 @@ export function RolloutStrategyPicker({ title }: { title: string }) {
       </div>
 
       {/* Every possible answer sits in one grid cell, so the box keeps the height of the longest one. */}
-      <div className="mt-5 grid border border-black bg-[#f4d44d] p-4 text-black">
+      <div role="status" className="mt-5 grid border border-black bg-[#f4d44d] p-4 text-black">
         {ALL_RECOMMENDATIONS.map((r) => {
           const on = r.strategy === recommendation.strategy && r.reason === recommendation.reason;
           return (
-            <div key={`${r.strategy}|${r.reason}`} role={on ? "status" : undefined} aria-hidden={!on} className={`col-start-1 row-start-1 ${on ? "visible" : "invisible"}`}>
+            <div key={`${r.strategy}|${r.reason}`} aria-hidden={!on} className={`col-start-1 row-start-1 ${on ? "visible" : "invisible"}`}>
               <p className="font-mono text-[10px] uppercase tracking-[0.14em]">Recommended strategy</p>
               <p className="mt-2 text-lg font-medium">{r.strategy}</p>
               <p className="mt-2 text-sm leading-6">{r.reason}</p>

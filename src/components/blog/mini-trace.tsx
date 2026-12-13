@@ -196,7 +196,7 @@ function Stacked({ rows, sel }: { rows: readonly Row[]; sel: number }) {
     <div className="grid">
       {rows.map((r, i) => (
         <div key={r.id} aria-hidden={i !== sel} className={`col-start-1 row-start-1 ${i === sel ? "visible" : "invisible"}`}>
-          <SpanFields span={r} live={i === sel} />
+          <SpanFields span={r} />
         </div>
       ))}
     </div>
@@ -204,7 +204,7 @@ function Stacked({ rows, sel }: { rows: readonly Row[]; sel: number }) {
 }
 
 /** One span's fields as the schema writes them, plus the note on why they matter. */
-function SpanFields({ span, live }: { span: Row; live: boolean }) {
+function SpanFields({ span }: { span: Row }) {
   const fields: [string, string][] = [
     ["span_id", span.id],
     ["parent_span_id", span.parent ?? "null"],
@@ -215,7 +215,7 @@ function SpanFields({ span, live }: { span: Row; live: boolean }) {
     ...Object.entries(span.fields ?? {}).map(([k, v]) => [k, String(v)] as [string, string]),
   ];
   return (
-    <div aria-live={live ? "polite" : undefined}>
+    <div>
       <div className="flex items-center gap-2 border-b border-[#eceae3]/15 px-4 py-2.5">
         <p className="m-0 truncate font-mono text-[12px] font-semibold">{span.name}</p>
         <span className="ml-auto shrink-0 font-mono text-[10px] text-[#eceae3]/50">{span.type}</span>

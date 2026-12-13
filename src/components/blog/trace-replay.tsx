@@ -121,7 +121,7 @@ export function TraceReplay({ title, caption, note, spans }: { title: string; ca
               );
             })}
           </ol>
-          <pre ref={log} className="scroll-dark relative m-0 h-[22rem] overflow-auto p-4 font-mono text-[11.5px] leading-[1.6] md:p-5" aria-live="polite" aria-label="The trace as written so far">
+          <pre ref={log} className="scroll-dark relative m-0 h-[22rem] overflow-auto p-4 font-mono text-[11.5px] leading-[1.6] md:p-5" aria-live={playing ? "off" : "polite"} aria-label="The trace as written so far">
             {records.length ? (
               records.map(({ r, rec }) => (
                 <span key={r.id} data-newest={r.id === newest ? "" : undefined} className={`block border-l-2 pl-3 transition-colors duration-300 ${r.id === newest ? "border-[#f4d44d] text-[#eceae3]" : "border-transparent text-[#eceae3]/55"}`}>

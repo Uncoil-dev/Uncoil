@@ -27,20 +27,23 @@ export function SpendGuardSettings({ projectId }: { projectId: string }) {
   const capText = cap ?? (state.maxCostUsd === null ? "" : String(state.maxCostUsd));
   const upgrade = <>Turning things on is part of Pro and Team. <Link href={`/dashboard/${projectId}/settings?tab=Billing`} className="!text-[#E6E9EE] underline underline-offset-4">See plans</Link>.</>;
 
+  /** Runs a change and says how it went; true only when it was saved. */
   async function run(action: () => Promise<unknown>, done: string) {
     try {
       const result = await action();
-      setNotice(result && typeof result === "object" && "upgradeRequired" in result ? "upgrade" : done);
+      const refused = Boolean(result && typeof result === "object" && "upgradeRequired" in result);
+      setNotice(refused ? "upgrade" : done);
+      return !refused;
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not save");
+      return false;
     }
   }
   async function saveCap() {
     const text = capText.trim();
     const value = text === "" ? null : Number(text);
     if (value !== null && !(Number.isFinite(value) && value > 0)) return setNotice("Type a dollar amount above 0, or leave it empty for no cap.");
-    await run(() => setCap({ projectId: id, maxCostUsd: value }), value === null ? "Cap removed" : `Runs now stop at $${value}`);
-    setCapText(null);
+    if (await run(() => setCap({ projectId: id, maxCostUsd: value }), value === null ? "Cap removed" : `Runs now stop at $${value}`)) setCapText(null);
   }
 
   return (

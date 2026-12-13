@@ -9,21 +9,20 @@ import { ArrowRight, BookOpen, Check, Copy, ExternalLink } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { copyText } from "@/lib/clipboard";
-import { agentLinks, buildAgentPrompt } from "@/lib/quickstart-agent-prompt";
+import { AGENT_TARGETS, agentLinks, agentPromptMarkdown, buildAgentPrompt, type AgentTarget } from "@/lib/quickstart-agent-prompt";
 import { keyEnvLines } from "@/lib/quickstart-env";
-import { GATEWAY_PROVIDERS, GATEWAY_PROVIDER_LABELS, gatewaySnippet, type GatewayProviderId } from "@/lib/gateway-setup";
+import { GATEWAY_PROVIDERS, GATEWAY_PROVIDER_LABELS, gatewayBaseUrl, gatewaySnippet, type GatewayProviderId } from "@/lib/gateway-setup";
 import { scoreSnippet } from "@/lib/score-snippets";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
 import { latestAgentRun } from "@/lib/onboarding-runs";
 
 type Lang = "python" | "typescript";
 
-type StepId = "method" | "gateway" | "prompt" | "install" | "instrument" | "key" | "verify";
+type StepId = "method" | "gateway" | "install" | "instrument" | "key" | "verify";
 
 const STEP_INFO: Record<StepId, { label: string; title: string; hint: string }> = {
-  method: { label: "Start", title: "How do you want to connect?", hint: "Both take about two minutes. Pick what suits you." },
-  gateway: { label: "Change one line", title: "Point your AI client at Uncoil", hint: "Change the base URL and add one header. Every call it makes is recorded with its model, tokens and cost." },
-  prompt: { label: "Paste", title: "Paste this into your coding agent", hint: "Claude Code, Cursor or Codex will install, wire up and send the first trace." },
+  method: { label: "Start", title: "How do you want to connect?", hint: "Each takes about two minutes. Pick what suits you." },
+  gateway: { label: "Edit your client", title: "Point your AI client at Uncoil", hint: "Your OpenAI or Anthropic client gets Uncoil's address instead of the provider's, plus one header with your Uncoil key. Uncoil passes each call straight on to the provider, so your app works the same, and every call shows up here with its model, tokens and cost." },
   install: { label: "Install", title: "Install the library", hint: "One package, no config files." },
   instrument: { label: "Instrument", title: "Instrument your agent", hint: "Put this at the top of your agent's main file. Every model call it makes is then recorded." },
   key: { label: "Add your key", title: "Add your key", hint: "Put it in your agent's environment. It is shown in full only once, at creation." },
@@ -69,11 +68,23 @@ main(); // run it once to send your first trace
 
 const NO_KEY_HINT = "Your full key was shown only once, when it was made. Create a new key, then put it in your agent's environment.";
 
-/** Agent setup has no key step: the agent's `login` makes the project a new key, so a key copied here would stop working. */
+/**
+ * Agent setup shows its prompt right under the choice, so it has no step of its own, and no key step:
+ * the agent's `login` makes the project a new key, so a key copied here would stop working.
+ */
 export function quickstartSteps(mode: "gateway" | "agent" | "manual"): StepId[] {
   if (mode === "gateway") return ["method", "gateway", "verify"];
-  return mode === "agent" ? ["method", "prompt", "verify"] : ["method", "install", "instrument", "key", "verify"];
+  return mode === "agent" ? ["method", "verify"] : ["method", "install", "instrument", "key", "verify"];
 }
+
+type Method = "gateway" | "agent" | "manual";
+
+/** The three ways to connect, each saying what the person does and what changes for them. */
+export const METHODS: readonly { id: Method; label: string; does: string }[] = [
+  { id: "gateway", label: "Change one line", does: "Swap the address in your OpenAI or Anthropic client for Uncoil's. Nothing to install; your app runs the same and every call shows up here." },
+  { id: "agent", label: "Use my coding agent", does: "Paste one prompt into Claude Code, Codex, Cursor or Grok. It installs Uncoil, signs you in and sends the first trace." },
+  { id: "manual", label: "Do it step by step", does: "Install the library, add two lines at the top of your agent, add your key." },
+];
 
 /** Copies text; resolves to the id on success and null when the browser blocks the clipboard. */
 export async function copyOutcome(id: string, text: string) {
@@ -112,7 +123,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
   const updateProgress = useMutation(api.projects.updateOnboardingProgress);
   const [pickedLang, setPickedLang] = useState<Lang | null>(null);
   const lang: Lang = pickedLang ?? project?.onboardingSdk ?? "python";
-  const [mode, setMode] = useState<"gateway" | "agent" | "manual">("gateway");
+  const [mode, setMode] = useState<Method>("gateway");
   const [provider, setProvider] = useState<GatewayProviderId>("openai");
   const [step, setStep] = useState(0);
   const [elapsed, setElapsed] = useState(0);
@@ -167,10 +178,16 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
             {current === "method" ? (
               <div className="space-y-5">
                 <div className="grid gap-3 sm:grid-cols-3">
-                  {([["gateway", "Change one line", "Point your OpenAI or Anthropic client at Uncoil. No install."], ["agent", "Use my coding agent", "One paste. Fastest for new projects."], ["manual", "Do it step by step", "Install, add code, add key."]] as const).map(([value, label, sub]) => (
-                    <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={`border p-4 text-left transition-colors ${mode === value ? "border-[#f4d44d] bg-[#14120a]" : "border-[#262C35] bg-[#0E1115] hover:border-[#6B7380]"}`}>
+                  {METHODS.map(({ id: value, label, does }) => (
+                    <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={`flex flex-col border p-4 text-left transition-colors ${mode === value ? "border-[#f4d44d] bg-[#14120a]" : "border-[#262C35] bg-[#0E1115] hover:border-[#6B7380]"}`}>
                       <span className="block font-mono text-[12px] uppercase tracking-[0.14em] text-[#E6E9EE]">{label}</span>
-                      <span className="mt-1 block font-sans text-[13px] text-[#8B93A1]">{sub}</span>
+                      <span className="mt-1 block font-sans text-[13px] leading-5 text-[#8B93A1]">{does}</span>
+                      {value === "gateway" ? (
+                        <span aria-label={`The line that changes: the address goes from ${new URL(GATEWAY_FROM[provider]).host} to ${region.hostname}`} className="mt-3 block border border-[#1F242C] bg-[#0B0D10] px-2.5 py-2 font-mono text-[11px] leading-5">
+                          <span className="block break-all text-[#6B7380] line-through decoration-[#6B7380]/60">{GATEWAY_FROM[provider]}</span>
+                          <span className="block break-all text-[#E6E9EE]"><span className="text-[#f4d44d]">→ </span>{gatewayBaseUrl(provider, region.origin)}</span>
+                        </span>
+                      ) : null}
                     </button>
                   ))}
                 </div>
@@ -179,6 +196,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
                     <button key={value} type="button" role="tab" aria-selected={lang === value} onClick={() => pickLang(value)} className={`h-8 px-5 font-mono text-[11px] uppercase tracking-widest transition-colors ${lang === value ? "bg-[#E6E9EE] !text-[#090909]" : "text-[#8B93A1] hover:text-[#E6E9EE]"}`}>{value}</button>
                   ))}
                 </div>
+                {mode === "agent" ? <AgentPrompt prompt={agentPrompt} done={done} failed={failed} onCopy={copy} /> : null}
               </div>
             ) : null}
             {current === "gateway" ? (
@@ -193,24 +211,6 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
                   {apiKey ? "Copy puts your new key in the snippet. " : "Put your Uncoil key where it says YOUR_UNCOIL_KEY (create one on the API keys page). "}
                   Your {GATEWAY_PROVIDER_LABELS[provider]} key stays in its usual place and is never stored. Claude Code and Codex can use the gateway too, see the <a href="https://www.uncoil.dev/docs/ai-gateway" className="underline hover:text-[#f4d44d]">gateway guide</a>.
                 </p>
-              </div>
-            ) : null}
-            {current === "prompt" ? (
-              <div className="space-y-4">
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap border border-[#1F242C] bg-[#0B0D10] p-4 font-mono text-[12px] leading-relaxed text-[#E6E9EE]">{agentPrompt}</pre>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => copy("prompt", agentPrompt)} className="inline-flex h-10 items-center gap-2 bg-[#f4d44d] px-5 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-colors hover:bg-[#fff4b5]">
-                    {done === "prompt" ? <Check className="size-4" /> : <Copy className="size-4" />}
-                    {done === "prompt" ? "Copied" : failed === "prompt" ? "Copy failed" : "Copy prompt"}
-                  </button>
-                  {agentLinks(agentPrompt).map((link) => (
-                    <a key={link.id} href={link.href} {...(link.id === "cursor" ? { target: "_blank", rel: "noopener noreferrer" } : {})} className="inline-flex h-10 items-center gap-2 border border-[#262C35] px-4 font-mono text-[11px] uppercase tracking-[0.1em] !text-[#E6E9EE] transition-colors hover:border-[#f4d44d]">
-                      <ExternalLink className="size-4" aria-hidden="true" />
-                      {link.label}
-                    </a>
-                  ))}
-                </div>
-                <p className="font-sans text-[12px] leading-5 text-[#8B93A1]">The open buttons type the prompt in for you; press Enter there to start. Claude Code opens in your home folder, so tell it which project to set up.</p>
               </div>
             ) : null}
             {current === "install" ? <Code code={snippet.install} id="install" file="terminal" copied={done === "install"} failed={failed === "install"} onCopy={() => copy("install", snippet.install)} /> : null}
@@ -274,6 +274,52 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
         </div>
       </details>
     </div>
+  );
+}
+
+const GATEWAY_FROM: Record<GatewayProviderId, string> = { openai: "https://api.openai.com/v1", anthropic: "https://api.anthropic.com" };
+
+/** The coding agent prompt, shown in full under the choice, with a copy for each agent and a Markdown copy. */
+export function AgentPrompt({ prompt, done, failed, onCopy }: { prompt: string; done: string | null; failed: string | null; onCopy: (id: string, text: string) => void }) {
+  const [target, setTarget] = useState<AgentTarget["id"]>("claude-code");
+  const picked = AGENT_TARGETS.find((agent) => agent.id === target) ?? AGENT_TARGETS[0];
+  const open = agentLinks(prompt).find((link) => link.id === target);
+  const copyId = `prompt-${target}`;
+  return (
+    <section aria-label="Prompt for your coding agent" className="space-y-3 border-t border-[#1F242C] pt-5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h3 className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#E6E9EE]">Paste this into</h3>
+        <div role="tablist" aria-label="Coding agent" className="inline-flex flex-wrap gap-1 border border-[#262C35] bg-[#0E1115] p-1">
+          {AGENT_TARGETS.map((agent) => (
+            <button key={agent.id} type="button" role="tab" aria-selected={agent.id === target} onClick={() => setTarget(agent.id)} className={`h-8 px-3 font-mono text-[11px] uppercase tracking-[0.1em] transition-colors ${agent.id === target ? "bg-[#E6E9EE] !text-[#090909]" : "text-[#8B93A1] hover:text-[#E6E9EE]"}`}>{agent.label}</button>
+          ))}
+        </div>
+      </div>
+      <p className="font-sans text-[13px] leading-5 text-[#8B93A1]">{picked.where} It installs Uncoil, asks you to approve a sign-in in your browser, and sends a first trace. This page updates when it lands.</p>
+      <div className="overflow-hidden border border-[#1F242C] bg-[#0B0D10]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1F242C] bg-[#0E1115] px-3 py-2">
+          <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[#8a8a84]"><span className="size-1.5 bg-[#f4d44d]" /> Prompt</span>
+          <button type="button" onClick={() => onCopy("prompt-md", agentPromptMarkdown(prompt))} className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] !text-[#c9c9c2] hover:!text-[#f4d44d]">
+            {done === "prompt-md" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            {done === "prompt-md" ? "Copied" : failed === "prompt-md" ? "Copy failed" : "Copy as Markdown"}
+          </button>
+        </div>
+        <pre className={`max-h-72 overflow-auto whitespace-pre-wrap p-4 font-mono text-[12px] leading-relaxed text-[#E6E9EE] ${failed?.startsWith("prompt") ? "select-all" : ""}`}>{prompt}</pre>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => onCopy(copyId, prompt)} className="inline-flex h-10 items-center gap-2 bg-[#f4d44d] px-5 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-colors hover:bg-[#fff4b5]">
+          {done === copyId ? <Check className="size-4" /> : <Copy className="size-4" />}
+          {done === copyId ? "Copied" : failed === copyId ? "Copy failed, select the text above" : target === "other" ? "Copy prompt" : `Copy for ${picked.label}`}
+        </button>
+        {open ? (
+          <a href={open.href} {...(open.id === "cursor" ? { target: "_blank", rel: "noopener noreferrer" } : {})} className="inline-flex h-10 items-center gap-2 border border-[#262C35] px-4 font-mono text-[11px] uppercase tracking-[0.1em] !text-[#E6E9EE] transition-colors hover:border-[#f4d44d]">
+            <ExternalLink className="size-4" aria-hidden="true" />
+            {open.label}
+          </a>
+        ) : null}
+      </div>
+      {open ? <p className="font-sans text-[12px] leading-5 text-[#6B7380]">The open button types the prompt in for you; press Enter there to start.{open.id === "claude-code" ? " It opens in your home folder, so tell it which project to set up." : ""}</p> : null}
+    </section>
   );
 }
 

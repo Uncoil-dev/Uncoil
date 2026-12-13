@@ -28,7 +28,6 @@ import { WhatsNewPanel } from "@/components/dashboard/whats-new-panel";
 import { AlertBellItem } from "@/components/dashboard/alerts/alert-bell-item";
 
 import { authClient } from "@/lib/auth-client";
-import { OrganizationSwitcher } from "@/components/auth/organization-switcher";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -132,7 +131,6 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
 
       <div className="flex shrink-0 items-center gap-2 text-[12px] text-black/60">
         <DashboardCommandMenu projectId={projectId} />
-        <OrganizationSwitcher />
 
         {!hasDismissedOnboarding() ? (
           <button

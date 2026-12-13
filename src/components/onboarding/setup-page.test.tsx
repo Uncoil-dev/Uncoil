@@ -22,6 +22,12 @@ describe("SetupPage", () => {
     expect(html.indexOf("progress")).toBeLessThan(html.indexOf("body"));
   });
 
+  it("leaves the progress row out when a page has none, as the dashboard quickstart does", () => {
+    const html = renderToStaticMarkup(createElement(SetupPage, { eyebrow: "Setup", title: "Send your first run", purpose: "Run it once." } as never, createElement("p", null, "body")));
+    expect(html).not.toContain('class="mt-5"');
+    expect(html).toContain("body");
+  });
+
   it("labels each step's header scene and shows the arrived state", () => {
     expect(renderToStaticMarkup(createElement(SetupScene, { kind: "key" }))).toContain("Your agent");
     expect(renderToStaticMarkup(createElement(SetupScene, { kind: "project" }))).toContain("my-first-agent");

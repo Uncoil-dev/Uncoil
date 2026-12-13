@@ -52,3 +52,40 @@ export function agentLinks(prompt: string): AgentLink[] {
   if (cursor.length <= 10_000) links.push({ id: "cursor", label: "Open Cursor", href: cursor });
   return links;
 }
+
+export type AgentTarget = { id: "claude-code" | "codex" | "cursor" | "grok" | "other"; label: string; where: string };
+
+/** The coding agents the quickstart names, with where to paste the prompt in each. */
+export const AGENT_TARGETS: readonly AgentTarget[] = [
+  { id: "claude-code", label: "Claude Code", where: "Start Claude Code in your project folder and paste it." },
+  { id: "codex", label: "Codex", where: "Start Codex in your project folder, or open the project in the Codex app, and paste it." },
+  { id: "cursor", label: "Cursor", where: "Open your project in Cursor, open the Agent chat and paste it." },
+  { id: "grok", label: "Grok", where: "Open Grok's coding agent in your project folder and paste it." },
+  { id: "other", label: "Other", where: "Any agent that can run commands works, such as Windsurf, Gemini CLI, OpenCode or Copilot. Paste it there." },
+];
+
+/**
+ * The same prompt as a Markdown file: a heading, the steps as a list, and commands and code in code
+ * formatting, so it reads well saved as AGENTS.md-style notes or pasted into a chat that renders Markdown.
+ */
+export function agentPromptMarkdown(prompt: string): string {
+  const [intro, ...rest] = prompt.split("\n");
+  const out: string[] = ["# Set up Uncoil tracing", "", intro];
+  let code: string[] = [];
+  const flush = () => {
+    if (!code.length) return;
+    out.push("", "   ```", ...code.map((line) => `   ${line}`), "   ```");
+    code = [];
+  };
+  for (const line of rest) {
+    if (/^ {5}\S/.test(line)) {
+      code.push(line.trim());
+      continue;
+    }
+    flush();
+    const text = line.replace(/Run: (.+)$/, "Run: `$1`");
+    out.push(text);
+  }
+  flush();
+  return `${out.join("\n")}\n`;
+}

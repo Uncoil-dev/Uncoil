@@ -6,6 +6,7 @@ import { useQuery } from "convex/react";
 import { useRouter } from "next/navigation";
 
 import { HubPage } from "@/components/dashboard/hub/hub-page";
+import { DomainJoinOffer } from "@/components/dashboard/domain-join";
 import { NoProjectStart } from "@/components/dashboard/no-project-start";
 import { api } from "convex/_generated/api";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
@@ -57,7 +58,8 @@ export function DashboardHomeRouter({ showHub = false }: { showHub?: boolean }) 
   }
 
   if (projects && (showHub ? projects.length > 0 : projects.length > 1)) {
-    return <HubPage projects={projects} />;
+    // The join-your-team card lived on the old workspaces page; the project list is where people land instead.
+    return <><div className="px-6 pt-4 empty:hidden"><DomainJoinOffer /></div><HubPage projects={projects} /></>;
   }
 
   if (projects?.length) {

@@ -208,9 +208,6 @@ export function ProjectSwitcher({
           <Plus className="size-4" />
           <span>New project</span>
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => router.push("/dashboard/organizations")}>
-          <span>Organizations</span>
-        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

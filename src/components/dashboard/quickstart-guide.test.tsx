@@ -14,13 +14,13 @@ vi.mock("convex/react", async () => {
   };
 });
 
-const { KeyStep, QuickstartGuide, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
+const { AgentPrompt, KeyStep, QuickstartGuide, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
 
 const env = keyEnvLines("uncoil_sk_live_eu_••••••••abcd", "eu");
 
 describe("quickstart key step", () => {
   it("leaves the key step out of coding agent setup, because the agent's sign-in makes the project a new key", () => {
-    expect(quickstartSteps("agent")).toEqual(["method", "prompt", "verify"]);
+    expect(quickstartSteps("agent")).toEqual(["method", "verify"]);
     expect(quickstartSteps("manual")).toContain("key");
   });
 
@@ -29,6 +29,13 @@ describe("quickstart key step", () => {
     runIds.current = [];
     const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
     expect(html.indexOf("Change one line")).toBeLessThan(html.indexOf("Use my coding agent"));
+  });
+
+  it("shows on the gateway choice which address the one line changes, from the provider to Uncoil", () => {
+    runIds.current = [];
+    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
+    expect(html).toContain("https://api.openai.com/v1");
+    expect(html).toMatch(/cloud\.uncoil\.dev\/api\/gateway\/openai\/v1/);
   });
 
   it("offers to copy the key while the one-time key is still available", () => {
@@ -42,6 +49,16 @@ describe("quickstart key step", () => {
     expect(html).toContain('href="/dashboard/p1/api-keys"');
     expect(html).toContain("Create a key");
     expect(html).not.toContain("<button");
+  });
+});
+
+describe("quickstart coding agent prompt", () => {
+  it("shows the whole prompt with a copy for the picked agent, a Markdown copy and every agent to pick", () => {
+    const html = renderToStaticMarkup(createElement(AgentPrompt, { prompt: "Set up Uncoil tracing in this project.", done: null, failed: null, onCopy: () => {} }));
+    expect(html).toContain("Set up Uncoil tracing in this project.");
+    expect(html).toContain("Copy for Claude Code");
+    expect(html).toContain("Copy as Markdown");
+    for (const agent of ["Codex", "Cursor", "Grok"]) expect(html).toContain(`>${agent}</button>`);
   });
 });
 

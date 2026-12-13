@@ -949,18 +949,6 @@ body:has(.uncoil-cloud-shell) [role="menu"] [class*="border-black"]{border-color
   .blog-read .blog-editorial-panel__body { font-size: 1rem; }
   .blog-read .blog-editorial-panel--dark { border-color: #090909; background: #090909; box-shadow: 6px 6px 0 #f4d44d; color: rgb(236 234 227 / 75%); }
   .blog-read .blog-editorial-panel--paper { background: rgb(9 9 9 / 4%); }
-  .blog-read .blog-table-of-contents { margin-bottom: 2.5rem; border: 0; background: #090909; color: #eceae3; }
-  .blog-read .blog-table-of-contents summary { min-height: 3rem; border-bottom-color: rgb(236 234 227 / 14%); color: #eceae3; font-weight: 500; letter-spacing: 0.16em; }
-  .blog-read .blog-table-of-contents summary::before { color: #f4d44d; }
-  .blog-read .blog-table-of-contents__count { color: rgb(236 234 227 / 50%); }
-  .blog-read .blog-table-of-contents > nav > ol > li { border-bottom-color: rgb(236 234 227 / 10%); }
-  .blog-read .blog-table-of-contents > nav > ol > li > a { font-weight: 400; }
-  .blog-read .blog-table-of-contents > nav > ol > li > a::before { content: ""; width: 8px; height: 8px; border: 1px solid rgb(236 234 227 / 35%); transform: translateY(-1px); }
-  .blog-read .blog-table-of-contents a { color: rgb(236 234 227 / 78%); }
-  .blog-read .blog-table-of-contents a:hover, .blog-read .blog-table-of-contents a:focus-visible { color: #eceae3; }
-  .blog-read .blog-table-of-contents summary:focus-visible { outline-color: #f4d44d; }
-  .blog-read .blog-table-of-contents__subitem { border-left-color: rgb(236 234 227 / 16%); }
-  .blog-read .blog-table-of-contents__subitem a { color: rgb(236 234 227 / 55%); }
   @media (min-width: 768px) { .blog-read .markdoc-blog-richtext { font-size: 1.125rem; line-height: 1.72; } }
 }
 
@@ -976,11 +964,4 @@ body:has(.uncoil-cloud-shell) [role="menu"] [class*="border-black"]{border-color
   @media (max-width: 1023px) {
     .look-trace .markdoc-blog-richtext h2::before { content: "Step " counter(step); position: static; display: block; margin-bottom: 0.6rem; color: rgb(9 9 9 / 50%); font-family: var(--font-geist-mono), monospace; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; }
   }
-  /* B: decision notes move into the sheet's right margin. */
-  @media (min-width: 1024px) {
-    .look-sheet .markdoc-blog-richtext blockquote { float: right; clear: right; width: 250px; margin: 0.3rem -300px 1.5rem 0; border-left: 0; border-top: 4px solid #f4d44d; padding: 1rem 1.1rem; font-size: 0.86rem; line-height: 1.55; }
-    .look-sheet .markdoc-blog-richtext h2 { clear: none; }
-  }
-  /* C: each part opens with a dark band carrying its name. */
-  .look-chapters .markdoc-blog-richtext h2 { margin-top: 4.5rem; background: #090909; color: #eceae3; padding: 0.75rem 1rem 0.8rem; box-shadow: 6px 6px 0 #f4d44d; }
 }

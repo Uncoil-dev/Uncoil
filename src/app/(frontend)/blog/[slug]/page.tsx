@@ -2,7 +2,8 @@ import { BlogClose } from "@/components/blog/blog-close";
 import { GRAIN, INK_GRID } from "@/components/marketing/home/paper";
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { LABEL } from "@/components/marketing/home/ui";
-import { ChaptersTop, Desk, SheetContents, SheetTop, TraceTop, articleParts } from "@/components/blog/article-looks";
+import { ArticleRunTop } from "@/components/blog/article-run";
+import { articleParts } from "@/components/blog/article-parts";
 import { AuthorBio } from "@/components/blog/author-bio";
 import { MarkdocRichText } from "@/components/blog/markdoc-rich-text";
 import { ReadPlayhead } from "@/components/reading/read-playhead";
@@ -32,7 +33,6 @@ export const dynamicParams = false;
 /** Only articles at least this long (in reading minutes) get the thin reading line. */
 const LONG_READ_MINUTES = 5;
 const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
-const LOOK = process.env.BLOG_LOOK ?? "trace";
 
 export async function generateStaticParams() {
   const posts = await getPublishedPosts();
@@ -143,7 +143,6 @@ export default async function BlogPostPage({
   const all = (await getPublishedPosts()).filter((p) => !isInternalPost(p.slug));
   const related = selectRelatedPosts({ posts: all, preferredSlugs: post.relatedPosts, currentSlug: post.slug, categories });
   const minutes = getReadingTime(post.plainText);
-  const tocItems = post.headings.filter((h) => h.level === 2).map((h) => ({ id: h.id, title: h.text }));
   const heroUrl = post.heroImage?.hero || post.heroImage?.src;
   const isMonitoringPost = post.slug === "ai-agent-monitoring";
   const articleClassName = isMonitoringPost ? "blog-post--monitoring" : undefined;
@@ -168,32 +167,9 @@ export default async function BlogPostPage({
               <div className="mt-10 flex flex-col gap-6"><AuthorBio author={post.author} /><ShareButtons title={post.title} /></div>
             </>
           );
-          if (LOOK === "sheet") return (
-            <Desk>
-              <SheetTop {...top} />
-              <div className="blog-read look-sheet px-5 pb-14 pt-10 md:px-14 md:pb-20 md:pt-12">
-                <div className="lg:pr-[300px]">
-                  <SheetContents parts={top.parts} />
-                  <div className="mt-10"><MarkdocRichText content={post.content} /></div>
-                  {end}
-                </div>
-              </div>
-            </Desk>
-          );
-          if (LOOK === "chapters") return (
-            <>
-              <ChaptersTop {...top} />
-              <div className="blog-read look-chapters relative isolate bg-[#eceae3]">
-                <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />
-                <div className={`${WRAP} pb-16 pt-12 md:pb-24 md:pt-16`}>
-                  <div className="mx-auto max-w-[720px]"><MarkdocRichText content={post.content} />{end}</div>
-                </div>
-              </div>
-            </>
-          );
           return (
             <>
-              <TraceTop {...top} />
+              <ArticleRunTop {...top} />
               <div className="blog-read look-trace relative isolate bg-[#eceae3]">
                 <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />
                 <div className={`${WRAP} grid pb-16 pt-12 md:pb-24 md:pt-16 lg:grid-cols-[220px_minmax(0,700px)] lg:justify-center lg:gap-14`}>
@@ -206,7 +182,7 @@ export default async function BlogPostPage({
         })()}
       </article>
 
-      {LOOK === "sheet" ? null : <SeamBand from={{ backgroundColor: "#eceae3" }} to={INK_GRID} kind="dissolve" seed={9} />}
+      <SeamBand from={{ backgroundColor: "#eceae3" }} to={INK_GRID} kind="dissolve" seed={9} />
       <BlogClose
         heading={isMonitoringPost ? "Recommended posts" : "Read next"}
         label="Where to go next"

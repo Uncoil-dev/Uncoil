@@ -15,12 +15,14 @@ describe("TableOfContents", () => {
   });
 });
 
-describe("ReaderToc", () => {
-  it("marks the first part as the one being read before any scrolling", async () => {
-    const { ReaderToc } = await import("./reader-toc");
-    const html = renderToStaticMarkup(createElement(ReaderToc, { items: [{ id: "setup", title: "Setup" }, { id: "install", title: "Install" }] }));
-    expect(html).toMatch(/^<nav aria-label="On this page"/);
-    expect(html).toContain('href="#setup" aria-current="true"');
-    expect(html).not.toContain('href="#install" aria-current');
+describe("articleParts", () => {
+  it("splits the article at its second-level headings and counts the words under each", async () => {
+    const Markdoc = (await import("@markdoc/markdoc")).default;
+    const { articleParts } = await import("./article-parts");
+    const content = Markdoc.transform(Markdoc.parse("Intro words here.\n\n## First part\n\none two three\n\n### Inside\n\nfour\n\n## Second part\n\nfive six")) as import("@markdoc/markdoc").Tag;
+    expect(articleParts(content)).toEqual([
+      { id: "first-part", title: "First part", words: 5 },
+      { id: "second-part", title: "Second part", words: 2 },
+    ]);
   });
 });

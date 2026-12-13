@@ -71,16 +71,16 @@ export function PostTrace({ parts, minutes }: { parts: readonly Part[]; minutes:
               href={`#${p.id}`}
               aria-current={state === "now" ? "location" : undefined}
               title={p.text}
-              className={`group block px-3 py-1.5 outline-offset-2 transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-[#f4d44d] ${state === "now" ? "bg-[#eceae3]/[0.08] text-[#eceae3]" : state === "done" ? "text-[#eceae3]/70 hover:text-[#eceae3]" : "text-[#eceae3]/45 hover:text-[#eceae3]"}`}
+              className={`group block px-3 py-1.5 outline-offset-2 transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-[#090909] ${state === "now" ? "bg-[#090909]/[0.06] text-[#090909]" : state === "done" ? "text-[#090909]/75 hover:text-[#090909]" : "text-[#090909]/50 hover:text-[#090909]"}`}
             >
               <span className="flex min-w-0 gap-2.5 text-[13px] leading-[1.35]">
-                <span className={`shrink-0 font-mono text-[10px] leading-[1.75] ${state === "now" ? "text-[#f4d44d]" : ""}`}>{String(i + 1).padStart(2, "0")}</span>
+                <span className={`shrink-0 font-mono text-[10px] leading-[1.75] ${state === "now" ? "bg-[#f4d44d] px-1 text-[#090909]" : ""}`}>{String(i + 1).padStart(2, "0")}</span>
                 <span className="truncate">{p.text}</span>
               </span>
-              <span aria-hidden="true" className="relative mt-1 ml-[26px] block h-1 bg-[#eceae3]/[0.07]">
+              <span aria-hidden="true" className="relative mt-1 ml-[26px] block h-1 bg-[#090909]/[0.07]">
                 {span ? (
                   <span
-                    className={`absolute inset-y-0 min-w-1.5 transition-colors duration-300 ${state === "now" ? "bg-[#f4d44d]" : state === "done" ? "bg-[#eceae3]/70" : "bg-[#eceae3]/25 group-hover:bg-[#eceae3]/50"}`}
+                    className={`absolute inset-y-0 min-w-1.5 transition-colors duration-300 ${state === "now" ? "bg-[#090909] shadow-[2px_2px_0_0_#f4d44d]" : state === "done" ? "bg-[#090909]/60" : "bg-[#090909]/20 group-hover:bg-[#090909]/45"}`}
                     style={{ left: `${span.start * 100}%`, width: `${span.length * 100}%` }}
                   />
                 ) : null}
@@ -94,18 +94,18 @@ export function PostTrace({ parts, minutes }: { parts: readonly Part[]; minutes:
   const head = (
     <span className="flex w-full items-center gap-3">
       <span>Trace · {parts.length} parts</span>
-      <span className="ml-auto text-[#eceae3]/45">{minutes} min</span>
+      <span className="ml-auto text-[#090909]/50">{minutes} min</span>
     </span>
   );
   return (
     <>
       <nav aria-label="On this page" className="hidden min-w-0 lg:block">
-        <div className="sticky top-24 max-h-[calc(100svh-8rem)] overflow-y-auto bg-[#090909] py-4 text-[#eceae3] shadow-[6px_6px_0_0_#f4d44d]">
-          <p className={`mb-3 flex border-b border-[#eceae3]/15 px-3 pb-3 ${LABEL}`}>{head}</p>
+        <div className="sticky top-24 max-h-[calc(100svh-8rem)] post-trace-scroll overflow-y-auto border-2 border-[#090909] bg-[#eceae3] py-4 text-[#090909] shadow-[6px_6px_0_0_#090909]">
+          <p className={`mb-3 flex border-b-2 border-[#090909] px-3 pb-3 ${LABEL}`}>{head}</p>
           {rows}
         </div>
       </nav>
-      <details className="group/toc mb-12 min-w-0 bg-[#090909] text-[#eceae3] shadow-[5px_5px_0_0_#f4d44d] lg:hidden">
+      <details className="group/toc mb-12 min-w-0 border-2 border-[#090909] bg-[#eceae3] text-[#090909] shadow-[5px_5px_0_0_#090909] lg:hidden">
         <summary className={`flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 ${LABEL} [&::-webkit-details-marker]:hidden`}>
           {head}
           <span aria-hidden="true" className="text-base leading-none group-open/toc:rotate-45 motion-safe:transition-transform">+</span>

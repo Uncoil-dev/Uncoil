@@ -970,6 +970,10 @@ body:has(.uncoil-cloud-shell) [role="menu"] [class*="border-black"]{border-color
   .blog-read .blog-editorial-panel__body { font-size: 1rem; }
   .blog-read .blog-editorial-panel--dark { border-color: #090909; background: #090909; box-shadow: 8px 8px 0 #f4d44d; color: rgb(236 234 227 / 75%); }
   .blog-read .blog-editorial-panel--paper { background: rgb(9 9 9 / 4%); }
+  .post-trace-scroll { scrollbar-width: thin; scrollbar-color: #090909 transparent; }
+  .post-trace-scroll::-webkit-scrollbar { width: 4px; }
+  .post-trace-scroll::-webkit-scrollbar-track { background: transparent; }
+  .post-trace-scroll::-webkit-scrollbar-thumb { background: #090909; }
   @media (min-width: 768px) { .blog-read .markdoc-blog-richtext { font-size: 1.125rem; } }
 }
 

@@ -101,6 +101,16 @@ export const blogMarkdocConfig = {
         category: { type: String, required: false },
       },
     },
+    "mini-trace": {
+      render: "mini-trace",
+      selfClosing: true,
+      attributes: {
+        title: { type: String, required: true },
+        caption: { type: String, required: false },
+        note: { type: String, required: false },
+        spans: { type: Array, required: true },
+      },
+    },
     "stacked-chart": {
       render: "stacked-chart",
       selfClosing: true,

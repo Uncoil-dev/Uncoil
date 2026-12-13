@@ -140,7 +140,6 @@ export default async function BlogPostPage({
   const all = (await getPublishedPosts()).filter((p) => !isInternalPost(p.slug));
   const related = selectRelatedPosts({ posts: all, preferredSlugs: post.relatedPosts, currentSlug: post.slug, categories });
   const minutes = getReadingTime(post.plainText);
-  const heroUrl = post.heroImage?.hero || post.heroImage?.src;
   const isMonitoringPost = post.slug === "ai-agent-monitoring";
   const articleClassName = isMonitoringPost ? "blog-post--monitoring" : undefined;
 
@@ -162,10 +161,6 @@ export default async function BlogPostPage({
           dateLabel={formatDate(getPostDate(post))}
           author={post.author}
           minutes={minutes}
-          topic={categories[0]?.replace(/-/g, " ")}
-          parts={parts.length}
-          image={heroUrl}
-          alt={post.heroImage?.alt || post.title}
         />
         <PaperGround marks="blogRead" className="blog-read">
           <div className="mx-auto grid w-full max-w-[1440px] px-5 pb-16 pt-12 md:px-10 md:pb-24 md:pt-20 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-14 xl:gap-20">

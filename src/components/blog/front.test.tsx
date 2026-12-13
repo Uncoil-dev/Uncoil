@@ -34,3 +34,14 @@ describe("BlogTop", () => {
     expect(topicName("platform-comparison")).toBe("Platform comparison");
   });
 });
+
+describe("TopicShelf", () => {
+  it("splits a topic into pages of three and keeps every article link in the markup", async () => {
+    const { TopicShelf, shelfPages } = await import("./topic-shelf");
+    expect(shelfPages([1, 2, 3, 4, 5, 6, 7]).map((p) => p.length)).toEqual([3, 3, 1]);
+    const posts = Array.from({ length: 7 }, (_, i) => ({ ...post, slug: `p-${i}`, title: `P ${i}` }));
+    const html = renderToStaticMarkup(createElement(TopicShelf, { topic: { name: "engineering", posts } }));
+    expect(html.match(/href="\/blog\/p-\d"/g)).toHaveLength(7);
+    expect(html).toContain("1 / 3");
+  });
+});

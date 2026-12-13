@@ -292,7 +292,7 @@ export function UncoilEmptyOverview({ projectId, dashboardId, dashboardMode = fa
       <header className="uncoil-page-header">
         <div className="uncoil-breadcrumbs">
           <button type="button" className="uncoil-icon-button" aria-label="Toggle sidebar" onClick={() => window.dispatchEvent(new Event("uncoil:toggle-sidebar"))}><PanelLeft /></button>
-          <Link href="/dashboard/organizations" className="uncoil-crumb">Uncoil workspace <ChevronDown /></Link>
+          <Link href="/dashboard/projects" className="uncoil-crumb">Uncoil workspace <ChevronDown /></Link>
           <span>/</span>
           <button type="button" className="uncoil-crumb" onClick={() => window.dispatchEvent(new Event("uncoil:open-project-switcher"))}>{projectId.slice(0, 8)} <ChevronDown /></button>
         </div>

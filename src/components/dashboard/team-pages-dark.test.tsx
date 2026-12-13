@@ -22,6 +22,7 @@ vi.mock("@/lib/auth-client", () => ({
     organization: {},
   },
 }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("convex/react", () => ({ useQuery: () => [{ _id: "p1", name: "Support agent", planTier: "free" }] }));
 // The join-by-domain cards have their own Convex queries; these tests cover the page shell.
 vi.mock("./domain-join", () => ({ DomainJoinSetting: () => null, DomainJoinOffer: () => null }));
@@ -29,7 +30,8 @@ vi.mock("./saml-sso", () => ({ SamlSetting: () => null, SamlLink: () => null }))
 
 import { ProjectMembers, RoleStrip, TeamHeader, runTeamCall } from "./project-members";
 import { OrganizationSettings } from "./organization-settings";
-import { OrganizationWorkspace } from "./organization-workspace";
+import { WorkspaceSwitcher } from "./workspace-switcher";
+import { workspaceSlug } from "@/lib/workspace-slug";
 
 const LIGHT = /bg-white|text-black|border-black|bg-black|divide-black|#f3f2ed|#f7f6f1|#eceae3|border-border/;
 
@@ -57,10 +59,16 @@ describe("team and organization pages", () => {
     expect(html).not.toMatch(LIGHT);
   });
 
-  it("organization workspace settings link uses the dark palette", () => {
-    const html = renderToStaticMarkup(createElement(OrganizationWorkspace));
-    expect(html).toContain("Organization settings");
+  it("sidebar workspace menu names the active workspace and its plan on the dark palette", () => {
+    const html = renderToStaticMarkup(createElement(WorkspaceSwitcher));
+    expect(html).toContain("Switch workspace. Current: Acme");
+    expect(html).toContain("Free");
     expect(html).not.toMatch(LIGHT);
+  });
+
+  it("gives every new workspace an address-safe slug, even from a name with no letters", () => {
+    expect(workspaceSlug("Acme Labs!", "x1y2")).toBe("acme-labs-x1y2");
+    expect(workspaceSlug("???", "x1y2")).toBe("workspace-x1y2");
   });
 
   it("turns a rejected or failed team call into a message instead of an unhandled rejection", async () => {

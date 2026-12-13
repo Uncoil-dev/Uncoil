@@ -922,6 +922,13 @@ body:has(.uncoil-cloud-shell) [role="menu"] [class*="border-black"]{border-color
   .blog-read .markdoc-blog-richtext li::marker { color: #090909; }
   .blog-read .markdoc-blog-richtext h2 { margin: 4rem 0 1.1rem; border: 0; padding: 0; color: #090909; font-family: var(--font-pixel), monospace; font-size: clamp(1.75rem, 3vw, 2.35rem); font-weight: 400; line-height: 1; letter-spacing: -0.045em; scroll-margin-top: 6rem; }
   .blog-read .markdoc-blog-richtext h2::before { content: none; }
+  .blog-read .markdoc-blog-richtext h2 { border-top: 2px solid #090909; padding-top: 1.1rem; }
+  .blog-read .markdoc-blog-richtext .blog-faq-item { margin: 0; border: 0; border-bottom: 1px solid rgb(9 9 9 / 25%); background: none; }
+  .blog-read .markdoc-blog-richtext .blog-faq-item:first-of-type { border-top: 1px solid #090909; }
+  .blog-read .markdoc-blog-richtext .blog-faq-item summary { padding: 0.95rem 0; font-family: var(--font-pixel), monospace; font-size: 1.2rem; font-weight: 400; line-height: 1.15; letter-spacing: -0.04em; }
+  .blog-read .markdoc-blog-richtext .blog-faq-item__icon { border: 0; width: auto; height: auto; font-size: 1.25rem; }
+  .blog-read .markdoc-blog-richtext .blog-faq-item[open] .blog-faq-item__icon { background: none; transform: rotate(45deg); }
+  .blog-read .markdoc-blog-richtext .blog-faq-item__answer { border: 0; padding: 0 0 1rem; font-size: 1rem; }
   .blog-read .markdoc-blog-richtext h3 { margin: 2.6rem 0 0.7rem; border: 0; padding: 0; color: #090909; font-family: var(--font-geist-sans), sans-serif; font-size: 1.2rem; font-weight: 650; line-height: 1.3; letter-spacing: -0.01em; scroll-margin-top: 6rem; }
   .blog-read .markdoc-blog-richtext h4 { font-family: var(--font-geist-sans), sans-serif; font-weight: 650; }
   .blog-read .markdoc-blog-richtext strong { background: none; color: #090909; font-weight: 650; padding: 0; }
@@ -952,16 +959,4 @@ body:has(.uncoil-cloud-shell) [role="menu"] [class*="border-black"]{border-color
   @media (min-width: 768px) { .blog-read .markdoc-blog-richtext { font-size: 1.125rem; line-height: 1.72; } }
 }
 
-@layer components {
-  /* A: parts drawn as steps of a run on a spine left of the text. */
-  .look-trace .markdoc-blog-richtext { position: relative; counter-reset: step; }
-  .look-trace .markdoc-blog-richtext h2 { position: relative; counter-increment: step; }
-  @media (min-width: 1024px) {
-    .look-trace .markdoc-blog-richtext::before { content: ""; position: absolute; top: 0; bottom: 0; left: -3.5rem; width: 2px; background: rgb(9 9 9 / 12%); }
-    .look-trace .markdoc-blog-richtext h2::after { content: ""; position: absolute; top: 0.3em; left: calc(-3.5rem - 6px); width: 14px; height: 14px; border: 2px solid #090909; background: #f4d44d; }
-    .look-trace .markdoc-blog-richtext h2::before { content: "Step " counter(step); position: absolute; top: 0.3em; left: calc(-3.5rem - 200px); width: 170px; border-top: 2px solid #090909; padding-top: 0.5rem; color: rgb(9 9 9 / 55%); font-family: var(--font-geist-mono), monospace; font-size: 10px; letter-spacing: 0.16em; line-height: 1; text-transform: uppercase; text-align: right; }
-  }
-  @media (max-width: 1023px) {
-    .look-trace .markdoc-blog-richtext h2::before { content: "Step " counter(step); position: static; display: block; margin-bottom: 0.6rem; color: rgb(9 9 9 / 50%); font-family: var(--font-geist-mono), monospace; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; }
-  }
-}
+

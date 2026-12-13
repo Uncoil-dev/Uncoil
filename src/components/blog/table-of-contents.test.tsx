@@ -14,15 +14,3 @@ describe("TableOfContents", () => {
     expect(html).toMatch(/^<nav aria-label="On this page">/);
   });
 });
-
-describe("articleParts", () => {
-  it("splits the article at its second-level headings and counts the words under each", async () => {
-    const Markdoc = (await import("@markdoc/markdoc")).default;
-    const { articleParts } = await import("./article-parts");
-    const content = Markdoc.transform(Markdoc.parse("Intro words here.\n\n## First part\n\none two three\n\n### Inside\n\nfour\n\n## Second part\n\nfive six")) as import("@markdoc/markdoc").Tag;
-    expect(articleParts(content)).toEqual([
-      { id: "first-part", title: "First part", words: 5 },
-      { id: "second-part", title: "Second part", words: 2 },
-    ]);
-  });
-});

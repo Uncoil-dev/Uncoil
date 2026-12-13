@@ -1,10 +1,8 @@
-import { BlogClose } from "@/components/blog/blog-close";
-import { GRAIN, INK_GRID } from "@/components/marketing/home/paper";
+import { BlogEnd, WriterNote } from "@/components/blog/blog-end";
+import { PostContents } from "@/components/blog/post-contents";
+import { PostTop } from "@/components/blog/post-top";
+import { GRID, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
 import { SeamBand } from "@/components/marketing/home/seam-band";
-import { LABEL } from "@/components/marketing/home/ui";
-import { ArticleRunTop } from "@/components/blog/article-run";
-import { articleParts } from "@/components/blog/article-parts";
-import { AuthorBio } from "@/components/blog/author-bio";
 import { MarkdocRichText } from "@/components/blog/markdoc-rich-text";
 import { ReadPlayhead } from "@/components/reading/read-playhead";
 import { ShareButtons } from "@/components/blog/share-buttons";
@@ -32,7 +30,6 @@ export const dynamicParams = false;
 
 /** Only articles at least this long (in reading minutes) get the thin reading line. */
 const LONG_READ_MINUTES = 5;
-const WRAP = "mx-auto w-full max-w-[1360px] px-5 md:px-10";
 
 export async function generateStaticParams() {
   const posts = await getPublishedPosts();
@@ -147,6 +144,9 @@ export default async function BlogPostPage({
   const isMonitoringPost = post.slug === "ai-agent-monitoring";
   const articleClassName = isMonitoringPost ? "blog-post--monitoring" : undefined;
 
+  const parts = post.headings.filter((h) => h.level === 2);
+  const next = related.slice(0, 3).map((r) => all.find((p) => p.slug === r.slug)).filter((p): p is BlogPost => !!p).map((p) => ({ slug: p.slug!, title: p.title, excerpt: p.excerpt, label: shortDate(getPostDate(p)), minutes: getReadingTime(p.plainText), categories: p.categories }));
+
   return (
     <div className="min-h-screen overflow-x-clip bg-[#eceae3] text-[#090909]">
       {minutes >= LONG_READ_MINUTES ? <ReadPlayhead /> : null}
@@ -155,42 +155,41 @@ export default async function BlogPostPage({
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd(post)).replace(/</g, "\\u003c") }}
       />
       <article className={articleClassName}>
-        {(() => {
-          const top = { title: post.title, excerpt: post.excerpt, date: getPostDate(post), dateLabel: formatDate(getPostDate(post)), author: post.author, minutes, topic: categories[0]?.replace(/-/g, " "), image: heroUrl, alt: post.heroImage?.alt || post.title, parts: articleParts(post.content) };
-          const end = (
-            <>
-              {tags.length ? (
-                <ul className={`mt-14 flex flex-wrap gap-x-5 gap-y-2 border-t-2 border-[#090909] pt-6 text-[#090909]/60 ${LABEL}`} aria-label="Tags">
-                  {tags.map((tag) => (<li key={tag}>#{tag}</li>))}
-                </ul>
-              ) : null}
-              <div className="mt-10 flex flex-col gap-6"><AuthorBio author={post.author} /><ShareButtons title={post.title} /></div>
-            </>
-          );
-          return (
-            <>
-              <ArticleRunTop {...top} />
-              <div className="blog-read look-trace relative isolate bg-[#eceae3]">
-                <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={GRAIN} />
-                <div className={`${WRAP} grid pb-16 pt-12 md:pb-24 md:pt-16 lg:grid-cols-[220px_minmax(0,700px)] lg:justify-center lg:gap-14`}>
-                  <div aria-hidden="true" className="hidden lg:block" />
-                  <div className="min-w-0"><MarkdocRichText content={post.content} />{end}</div>
-                </div>
+        <PostTop
+          title={post.title}
+          excerpt={post.excerpt}
+          date={getPostDate(post)}
+          dateLabel={formatDate(getPostDate(post))}
+          author={post.author}
+          minutes={minutes}
+          topic={categories[0]?.replace(/-/g, " ")}
+          parts={parts.length}
+          image={heroUrl}
+          alt={post.heroImage?.alt || post.title}
+        />
+        <PaperGround marks="blogRead" className="blog-read">
+          <div className="mx-auto grid w-full max-w-[1280px] px-5 pb-16 pt-12 md:px-10 md:pb-24 md:pt-16 lg:grid-cols-[230px_minmax(0,680px)] lg:justify-center lg:gap-20">
+            <PostContents parts={parts.map(({ id, text }) => ({ id, text }))} minutes={minutes} />
+            <div className="min-w-0">
+              <MarkdocRichText content={post.content} />
+              <div className="mt-16">
+                <WriterNote tags={tags}>
+                  <p>I build Uncoil by myself, and these articles come out of that work: what I needed to know to trace, test and pay for agents.</p>
+                  <p>If something here is wrong or out of date, write to me and I&apos;ll fix it.</p>
+                </WriterNote>
+                <div className="mt-8"><ShareButtons title={post.title} /></div>
               </div>
-            </>
-          );
-        })()}
+            </div>
+          </div>
+        </PaperGround>
       </article>
 
-      <SeamBand from={{ backgroundColor: "#eceae3" }} to={INK_GRID} kind="dissolve" seed={9} />
-      <BlogClose
-        heading={isMonitoringPost ? "Recommended posts" : "Read next"}
-        label="Where to go next"
-        items={[
-          ...related.map((p) => ({ href: `/blog/${p.slug}`, title: p.title, image: p.heroImage?.card || p.heroImage?.src })),
-          { href: "/blog", title: "All articles", sub: "Back to the whole blog." },
-        ]}
-      />
+      <SeamBand from={GRID} to={INK_GRID} kind="dissolve" seed={9} />
+      <BlogEnd next={next} />
     </div>
   );
+}
+
+function shortDate(date: string) {
+  return new Date(date).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }

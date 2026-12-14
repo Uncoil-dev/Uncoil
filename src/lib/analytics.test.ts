@@ -67,3 +67,13 @@ test("malformed stored consent falls back to the opt-in default", () => {
   captureAnalytics("page_view");
   expect(calls.length).toBe(0);
 });
+
+test("sends key funnel events to Tag Manager so Google Analytics can count them", () => {
+  stubCapture();
+  installWindow(JSON.stringify({ version: CONSENT_VERSION, analytics: true, marketing: false }));
+  const dataLayer: unknown[] = [];
+  (window as unknown as { dataLayer: unknown[] }).dataLayer = dataLayer;
+  captureAnalytics("sign_up", { method: "email" });
+  captureAnalytics("api_key_copied");
+  expect(dataLayer).toEqual([{ event: "sign_up", method: "email" }]);
+});

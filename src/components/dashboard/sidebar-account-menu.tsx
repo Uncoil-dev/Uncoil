@@ -12,6 +12,7 @@ import { usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { getUncoilRegion } from "@/lib/regions";
 import { cn } from "@/lib/utils";
+import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -39,10 +40,7 @@ export function SidebarAccountMenu({
   const adminAccess = useQuery(api.admin.access, synthetic ? "skip" : undefined);
   const isFree = !synthetic && (currentProject?.planTier ?? "free") === "free";
   const region = getUncoilRegion();
-  const usage = useQuery(
-    api.billing.getMonthlyUsage,
-    synthetic || !currentProject ? "skip" : { projectId: currentProject._id },
-  );
+  const usage = useMonthlyUsage(currentProject?._id, !synthetic);
   const usageTier = usage?.planTier ?? "free";
   const usagePlan = planById(usageTier as PlanId);
 

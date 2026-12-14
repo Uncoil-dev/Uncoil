@@ -2,26 +2,21 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useQuery } from "convex/react";
 import { ArrowRight } from "lucide-react";
 
-import { api } from "convex/_generated/api";
-import type { Id } from "convex/_generated/dataModel";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { pricingCheckoutHref } from "@/lib/billing-links";
 import { trialLine } from "@/lib/checkout-trial";
 import { usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
+import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 /** Shows a calm heads-up near the plan's monthly span limit, and a clear upgrade prompt once it is passed. */
 export function UpgradeBanner({ projectId }: { projectId: string }) {
   const pathname = usePathname();
   const tab = useSearchParams().get("tab");
   const { isAuthenticated } = useConvexAuthReadiness();
-  const usage = useQuery(
-    api.billing.getMonthlyUsage,
-    isAuthenticated ? { projectId: projectId as Id<"projects"> } : "skip",
-  );
+  const usage = useMonthlyUsage(projectId, isAuthenticated);
 
   if (!usage || usage.planTier === "enterprise" || pathname.endsWith("/billing") || (pathname.endsWith("/settings") && (tab === "Billing" || tab === "Usage"))) return null;
   const plan = planById(usage.planTier as PlanId);

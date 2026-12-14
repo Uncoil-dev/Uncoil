@@ -15,6 +15,7 @@ import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId 
 import { keptRunsLine } from "@/lib/retention";
 import { trialDaysFor } from "@/lib/checkout-trial";
 import { ChangePlanDialog, type PickablePlan } from "./change-plan-dialog";
+import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 type PlanCardData = {
   id: PlanId | "enterprise";
@@ -77,9 +78,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
     projectId: projectId as Id<"projects">,
   } : "skip");
 
-  const usage = useQuery(api.billing.getMonthlyUsage, projectId ? {
-    projectId: projectId as Id<"projects">,
-  } : "skip");
+  const usage = useMonthlyUsage(projectId);
 
   // The plan and its Stripe customer belong to the signed-in person's account, not to this project.
   const account = useQuery(api.billing.getMyBillingAccount, {});

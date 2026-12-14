@@ -128,6 +128,10 @@ export function getAdjacentDocs<T extends DocNavItem>(docs: T[], slug: string): 
     next: docs.slice(index + 1).find(visible) ?? null,
   };
 }
+/** Guides listed in the docs sidebar. Noindex guides stay out so every crawlable page does not link to them; the open guide is always listed. */
+export function getSidebarDocs<T extends DocNavItem>(docs: T[], activeSlug: string): T[] {
+  return docs.filter((doc) => !doc.noindex || doc.slug === activeSlug);
+}
 export function getPublicDocs() { return getDocs().filter((doc) => !doc.noindex); }
 export function getDocMarkdown(slug: string) { const doc = getDoc(slug); return doc && !doc.noindex ? `# ${doc.title}\n\n${doc.description}\n\n${doc.body}` : null; }
 export function getDocsMarkdownIndex() { return `# Uncoil Documentation\n\n${getPublicDocs().map((doc) => `- [${doc.title}](${doc.canonicalUrl}.md): ${doc.description}`).join("\n")}\n`; }

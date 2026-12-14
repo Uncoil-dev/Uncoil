@@ -11,7 +11,7 @@ import { MarkdocDoc } from "@/components/docs/markdoc-doc";
 import { DocsStart } from "@/components/docs/docs-front";
 import { PaperGround } from "@/components/marketing/home/paper";
 import { SeamBand } from "@/components/marketing/home/seam-band";
-import { getAdjacentDocs, getDocBySegments, getDocs, getDocMarkdown } from "@/lib/markdoc-docs";
+import { getAdjacentDocs, getDocBySegments, getDocs, getDocMarkdown, getSidebarDocs } from "@/lib/markdoc-docs";
 
 const CREAM = { backgroundColor: "#eceae3" };
 const INK = { backgroundColor: "#090909" };
@@ -31,7 +31,7 @@ export default async function DocsArticlePage({ params }: { params: Promise<{ sl
   if (!doc) notFound();
 
   const docs = getDocs();
-  const navigationDocs = docs.map(({ slug, title, section }) => ({ slug, title, section }));
+  const navigationDocs = getSidebarDocs(docs, doc.slug).map(({ slug, title, section }) => ({ slug, title, section }));
   const markdown = getDocMarkdown(doc.slug) ?? "";
   const { previous, next } = getAdjacentDocs(docs, doc.slug);
 

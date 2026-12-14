@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { suggestGroupFix } from "@/lib/error-group-fix";
+import { suggestGroupFix, type GroupFix } from "@/lib/error-group-fix";
 import type { FixCheck } from "@/lib/fix-check";
 import { compactNumber, formatTime, parseTime, relativeTime } from "./format";
 
@@ -16,6 +16,13 @@ export type ErrorGroups = { total: number; groups: ErrorGroup[] };
 
 // Groups first seen within this window get a "New" tag, so fresh regressions stand out.
 const NEW_GROUP_MS = 24 * 60 * 60 * 1000;
+
+/** New open groups the rules can't explain, which get an AI cause and fix without a click; at most `max` per list. */
+export function groupsToExplain(groups: ErrorGroup[], clock: number, done: ReadonlySet<string>, max = 3) {
+  return groups
+    .filter((group) => !group.resolved && group.sampleRunId && !done.has(group.id) && clock - parseTime(group.firstSeen) < NEW_GROUP_MS && !suggestGroupFix(group))
+    .slice(0, max);
+}
 
 export function errorGroupLabel(group: Pick<ErrorGroup, "tool" | "errorType">) {
   return [group.tool, group.errorType].filter(Boolean).join(" · ") || "Error";
@@ -89,13 +96,17 @@ function ResolveButton({ onResolve }: { onResolve: () => void | Promise<void> })
   );
 }
 
-export function ErrorGroupsPanel({ data, open, loading, active, clock, showResolved = false, why, onToggle, onSelect, onSuggest, onResolve, onToggleShowResolved, onWhy }: {
+export function ErrorGroupsPanel({ data, open, loading, active, clock, showResolved = false, why, onToggle, onSelect, onSuggest, onResolve, onToggleShowResolved, onWhy, aiFixes, onExplain }: {
   data: ErrorGroups | null | undefined; open: boolean; loading: boolean; active?: string; clock: number; showResolved?: boolean;
   onToggle: () => void; onSelect: (group: ErrorGroup) => void; onSuggest?: (group: ErrorGroup) => void;
   /** Marks a group resolved; without it the list is read-only. */
   onResolve?: (group: ErrorGroup) => void | Promise<void>; onToggleShowResolved?: () => void;
   /** One click: show the runs of the biggest open group and open its example run. `why` is the answer shown after. */
   onWhy?: (group: ErrorGroup) => void; why?: string;
+  /** AI-written cause and fix per group id, for groups the rules have no fix for; "pending" while one is being written, or an error to show. */
+  aiFixes?: Record<string, GroupFix | "pending" | { error: string }>;
+  /** Writes an AI cause and fix for a group the rules have no fix for. */
+  onExplain?: (group: ErrorGroup) => void;
 }) {
   const groups = (data?.groups ?? []).filter((group) => showResolved || !group.resolved);
   const top = onWhy ? topFailure(data?.groups ?? []) : undefined;
@@ -133,7 +144,11 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
         <ul className="max-h-72 overflow-y-auto border-t border-[#1F242C]">
           {groups.map((group) => {
             const selected = active === group.id;
-            const fix = suggestGroupFix(group);
+            const ruleFix = suggestGroupFix(group);
+            const ai = ruleFix ? undefined : aiFixes?.[group.id];
+            const fix = ruleFix ?? (ai && typeof ai === "object" && "fix" in ai ? ai : null);
+            const explaining = ai === "pending";
+            const explainError = ai && typeof ai === "object" && "error" in ai ? ai.error : null;
             return (
               <li key={group.id} className="border-b border-[#171B21] last:border-b-0">
                 <button type="button" aria-pressed={selected} onClick={() => onSelect(group)} title={group.sample}
@@ -146,7 +161,9 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
                       {group.resolved ? <span className="ml-2 rounded border border-[#4A5260] px-1.5 py-px font-mono text-[10px] text-[#8B93A1]">Resolved</span> : null}</span>
                     <span className="block truncate font-mono text-[11px] text-[#C9CED6]">{group.message || "No message recorded"}</span>
                     {releaseLabel(group) ? <span className="block truncate font-mono text-[11px] text-[#8B93A1]">{releaseLabel(group)}</span> : null}
-                    {fix ? <span className="mt-0.5 block text-[12px] leading-snug text-[#C9CED6]" title={fix.cause}><span className="mr-1.5 font-mono text-[10px] uppercase tracking-wide text-[#F4D44D]">Likely fix</span>{fix.fix}</span> : null}
+                    {fix ? <span className="mt-0.5 block text-[12px] leading-snug text-[#C9CED6]" title={fix.cause}><span className="mr-1.5 font-mono text-[10px] uppercase tracking-wide text-[#F4D44D]">{ruleFix ? "Likely fix" : "AI fix"}</span>{fix.fix}</span> : null}
+                    {explaining ? <span role="status" className="mt-0.5 block text-[12px] text-[#8B93A1]">Working out the cause and fix...</span> : null}
+                    {explainError ? <span role="status" className="mt-0.5 block text-[12px] text-[#FF8A8A]">{explainError}</span> : null}
                     {group.fixCheck ? <span title={fixCheckLine(group.fixCheck, clock)} className={`block truncate font-mono text-[11px] ${FIX_TONE[group.fixCheck.status]}`}>{fixCheckLine(group.fixCheck, clock)}</span> : null}
                   </span>
                   <span className="col-start-2 flex flex-wrap gap-x-3 font-mono text-[11px] text-[#8B93A1] sm:col-start-3 sm:row-start-1 sm:flex-col sm:items-end">
@@ -159,8 +176,11 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
                     </span>
                   </span>
                 </button>
-                {(onSuggest && group.sampleRunId) || groupCopyText(group) || (onResolve && !group.resolved) ? (
+                {(onSuggest && group.sampleRunId) || (onExplain && !fix && group.sampleRunId) || groupCopyText(group) || (onResolve && !group.resolved) ? (
                   <div className="ml-[3.25rem] flex">
+                    {onExplain && !fix && !explaining && group.sampleRunId ? (
+                      <button type="button" onClick={() => onExplain(group)} className="mb-1.5 mr-1.5 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#F4D44D] hover:border-[#F4D44D]">Explain with AI</button>
+                    ) : null}
                     {onSuggest && group.sampleRunId ? (
                       <button type="button" onClick={() => onSuggest(group)} className="mb-1.5 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#F4D44D] hover:border-[#F4D44D]">Suggest a fix</button>
                     ) : null}

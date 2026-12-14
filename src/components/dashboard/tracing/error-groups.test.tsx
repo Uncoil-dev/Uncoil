@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ErrorGroupsPanel, topFailure, whyFailingAnswer, type ErrorGroup } from "./error-groups";
+import { ErrorGroupsPanel, groupsToExplain, topFailure, whyFailingAnswer, type ErrorGroup } from "./error-groups";
 
 const clock = Date.parse("2026-11-26T12:00:00Z");
 const group = (id: string, firstSeen: string, sampleRunId?: string): ErrorGroup => ({
@@ -89,5 +89,37 @@ describe("ErrorGroupsPanel", () => {
     expect(render([group("a", "2026-11-20 01:00:00", "run_1")], { onWhy })).toContain("Why are runs failing?");
     expect(render([group("a", "2026-11-20 01:00:00")], { onWhy })).not.toContain("Why are runs failing?");
     expect(render([group("a", "2026-11-20 01:00:00", "run_1")], { onWhy, why: "7 of 20 failed runs hit search" })).toContain("7 of 20 failed runs hit search");
+  });
+});
+
+describe("AI fixes for groups the rules can't explain", () => {
+  const odd = (id: string, firstSeen: string, extra: Partial<ErrorGroup> = {}): ErrorGroup => ({
+    id, sampleRunId: `run_${id}`, tool: "planner", errorType: "ValueError", message: `unknown field ${id}`, sample: "", count: 1, traces: 1, firstSeen, lastSeen: firstSeen, ...extra,
+  });
+
+  it("picks new open groups with an example run and no rule fix, skipping ones already done, up to the cap", () => {
+    const groups = [
+      odd("a", "2026-11-26 10:00:00"),
+      odd("old", "2026-11-20 10:00:00"),
+      odd("done", "2026-11-26 10:00:00"),
+      odd("closed", "2026-11-26 10:00:00", { resolved: true }),
+      odd("norun", "2026-11-26 10:00:00", { sampleRunId: undefined }),
+      odd("rate", "2026-11-26 10:00:00", { message: "429 rate limit" }),
+      odd("b", "2026-11-26 10:00:00"),
+      odd("c", "2026-11-26 10:00:00"),
+    ];
+    expect(groupsToExplain(groups, clock, new Set(["done"]), 2).map((group) => group.id)).toEqual(["a", "b"]);
+  });
+
+  it("shows a saved AI fix labelled as AI, and offers Explain with AI where there is none", () => {
+    const html = renderToStaticMarkup(createElement(ErrorGroupsPanel, {
+      data: { total: 2, groups: [odd("x", "2026-11-20 10:00:00"), odd("y", "2026-11-20 10:00:00")] }, open: true, loading: false, clock, onToggle: () => {}, onSelect: () => {},
+      aiFixes: { x: { cause: "The planner sent a field the API dropped.", fix: "Remove the field from the planner's tool schema." } }, onExplain: () => {},
+    }));
+    const row = (id: string) => html.split("<li").find((item) => item.includes(`unknown field ${id}`)) ?? "";
+    expect(row("x")).toContain("AI fix");
+    expect(row("x")).toContain("Remove the field from the planner");
+    expect(row("x")).not.toContain("Explain with AI");
+    expect(row("y")).toContain("Explain with AI");
   });
 });

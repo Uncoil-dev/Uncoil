@@ -6,7 +6,7 @@ import { DEMO_BASE_PATH, DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { columnsFromUrl } from "@/lib/saved-view-state";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { stepLabel } from "./agent-map";
@@ -28,7 +28,8 @@ import { FirstTraceEmpty } from "../first-trace-empty";
 import { TraceCharts, TracesOverTime, type ChartBucket } from "./trace-charts";
 import { PathsPanel, pathLabel, usePathsOpen } from "./paths-panel";
 import { VersionsPanel, useVersionsOpen } from "./versions-panel";
-import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type ErrorGroups } from "./error-groups";
+import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, groupsToExplain, whyFailingAnswer, type ErrorGroup, type ErrorGroups } from "./error-groups";
+import { suggestGroupFix, type GroupFix } from "@/lib/error-group-fix";
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
@@ -97,7 +98,29 @@ function GroupsPanel({ projectId, onResolved, onToggleShowResolved, ...props }: 
 
 function ResolvableGroupsPanel({ projectId, onResolved, ...props }: Omit<PanelProps, "onResolve"> & { projectId: string; onResolved: () => void }) {
   const resolve = useMutation(api.errorGroups.resolve);
-  return <ErrorGroupsPanel {...props} onResolve={async (group) => {
+  const groups = useMemo(() => props.data?.groups ?? [], [props.data]);
+  const unexplained = useMemo(() => groups.filter((group) => !suggestGroupFix(group)).map((group) => group.id), [groups]);
+  const saved = useQuery(api.errorGroups.explanations, unexplained.length ? { projectId: projectId as Id<"projects">, signatures: unexplained } : "skip");
+  const [written, setWritten] = useState<Record<string, GroupFix | "pending" | { error: string }>>({});
+  const asked = useRef(new Set<string>());
+  const explain = useCallback(async (group: ErrorGroup) => {
+    if (!group.sampleRunId) return;
+    asked.current.add(group.id);
+    setWritten((all) => ({ ...all, [group.id]: "pending" }));
+    const response = await fetch(`/api/projects/${projectId}/error-groups/explain`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ signature: group.id, runId: group.sampleRunId, tool: group.tool, errorType: group.errorType, message: group.message }),
+    }).catch(() => null);
+    const body = await response?.json().catch(() => null) as (GroupFix & { error?: string }) | null;
+    setWritten((all) => ({ ...all, [group.id]: response?.ok && body?.fix ? { cause: body.cause, fix: body.fix } : { error: body?.error ?? "Couldn't explain this error right now." } }));
+  }, [projectId]);
+  // New groups the rules can't explain get an answer without a click, once each, after saved answers have loaded.
+  useEffect(() => {
+    if (saved === undefined && unexplained.length) return;
+    const done = new Set([...asked.current, ...Object.keys(saved ?? {})]);
+    for (const group of groupsToExplain(groups, props.clock, done)) void explain(group);
+  }, [saved, groups, unexplained.length, props.clock, explain]);
+  return <ErrorGroupsPanel {...props} aiFixes={{ ...saved, ...written }} onExplain={explain} onResolve={async (group) => {
     await resolve({ projectId: projectId as Id<"projects">, signature: group.id });
     onResolved();
   }} />;

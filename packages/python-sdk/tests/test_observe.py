@@ -247,3 +247,28 @@ def test_dead_network_never_blocks_the_caller():
             except Exception:
                 break
         client.flush(timeout=5)
+
+
+def test_trace_agent_records_the_call_arguments_as_the_root_input(client):
+    @uncoil.trace_agent(client=client, name="support")
+    def support(question, tier="free"):
+        return "30 days"
+
+    @uncoil.trace_agent(client=client, name="support-async")
+    async def support_async(question):
+        return "30 days"
+
+    @uncoil.trace_agent(client=client, name="support-stream")
+    async def support_stream(question):
+        yield "30 days"
+
+    async def drain():
+        return [item async for item in support_stream("How long?")]
+
+    support("How many days?", tier="pro")
+    asyncio.run(support_async("How long?"))
+    asyncio.run(drain())
+    roots = {step["toolName"]: json.loads(step["input"]) for step in client.sent}
+    assert roots["support"] == {"args": ["How many days?"], "kwargs": {"tier": "pro"}}
+    assert roots["support-async"] == ["How long?"]
+    assert roots["support-stream"] == ["How long?"]

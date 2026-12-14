@@ -1208,7 +1208,7 @@ export function traceAgent<T extends (...args: any[]) => Promise<any>>(
 ): T {
   const client = new UncoilClient(config);
   const name = config.name || func.name || 'agent';
-  return ((...args: any[]) => span(name, () => func(...args), { type: 'agent', client, runId: createId(), root: true, maxSteps: config.maxSteps, guard: config.guard })) as T;
+  return ((...args: any[]) => span(name, () => func(...args), { type: 'agent', client, runId: createId(), root: true, input: args, maxSteps: config.maxSteps, guard: config.guard })) as T;
 }
 
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */

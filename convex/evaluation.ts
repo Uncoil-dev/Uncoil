@@ -211,7 +211,10 @@ export const createScore = mutation({
 const FEEDBACK_SCORE = "feedback";
 const MAX_FEEDBACK_TRACES = 200;
 
-/** The signed-in person's thumbs up (true) or down (false) for each of the given traces. */
+/** A thumb from the feedback API or an end user: a top-level yes/no score with source "user". */
+const isCustomerThumb = (score: { source: string; spanId?: string; value: unknown }) => score.source === "user" && !score.spanId && typeof score.value === "boolean";
+
+/** The signed-in person's thumbs up (true) or down (false) for each of the given traces. A run they have not rated shows the latest thumb its customer sent. */
 export const myFeedback = query({
   args: { projectId: v.id("projects"), traceIds: v.array(v.string()) },
   handler: async (ctx, { projectId, traceIds }) => {
@@ -227,7 +230,8 @@ export const myFeedback = query({
         .order("desc")
         .take(50);
       const mine = scores.find((score) => score.name === FEEDBACK_SCORE && !score.spanId && score.createdBy === identity.subject && typeof score.value === "boolean");
-      if (mine) result[traceId] = mine.value as boolean;
+      const rating = mine ?? scores.find(isCustomerThumb);
+      if (rating) result[traceId] = rating.value as boolean;
     }
     return result;
   },
@@ -249,7 +253,8 @@ export const feedbackCounts = query({
         .take(200);
       const counts = { up: 0, down: 0 };
       for (const score of scores) {
-        if (score.name !== FEEDBACK_SCORE || score.spanId || typeof score.value !== "boolean") continue;
+        const isOwn = score.name === FEEDBACK_SCORE && !score.spanId && typeof score.value === "boolean";
+        if (!isOwn && !isCustomerThumb(score)) continue;
         if (score.value) counts.up += 1; else counts.down += 1;
       }
       result[traceId] = counts;

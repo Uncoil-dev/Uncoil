@@ -42,3 +42,11 @@ export function TraceMapEdge(props: EdgeProps) {
     </g>
   );
 }
+
+/** A Flow line that follows a fixed route (caller, trunk, row gap, card). Lit lines belong to the hovered card. */
+export function TraceRouteEdge(props: EdgeProps) {
+  const data = props.data ?? {};
+  const points = (data.points as Array<{ x: number; y: number }> | undefined) ?? [];
+  const path = points.length ? `M ${points.map((point) => `${point.x} ${point.y}`).join(" L ")}` : `M ${props.sourceX} ${props.sourceY} L ${props.targetX} ${props.targetY}`;
+  return <BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} markerStart={props.markerStart} style={props.style} interactionWidth={14} />;
+}

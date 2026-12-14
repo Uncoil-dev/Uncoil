@@ -467,7 +467,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               {view === "timeline" ? (
                 <TraceTimeline rows={visibleRows} spans={bySpanId} totalMs={totalMs} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} critical={critical} />
               ) : view === "graph" ? (
-                <TraceGraph roots={tree.roots} spans={bySpanId} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} />
+                <TraceGraph roots={tree.roots} spans={bySpanId} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} fixHref={fixLinks[0]?.href} />
               ) : (
                 <ol aria-label="Steps" className="py-1">
                   {visibleRows.length === 0 ? <li className="px-4 py-3 text-sm text-[#8B93A1]">No steps match.</li> : null}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { parseDocSource, getDoc, getDocBySegments, getDocs, getDocsMarkdownIndex, getPublicDocs, getAdjacentDocs } from"./markdoc-docs.ts";
+import { parseDocSource, getDoc, getDocBySegments, getDocs, getDocsMarkdownIndex, getPublicDocs, getAdjacentDocs, getSidebarDocs } from"./markdoc-docs.ts";
 import { getAllPosts } from "./markdoc-blog.ts";
 
 test("public docs load from their dedicated Markdoc repository", () => {
@@ -41,6 +41,16 @@ test("previous and next links skip noindex docs", () => {
   assert.deepEqual(getAdjacentDocs(docs, "c"), { previous: docs[2], next: null });
   assert.deepEqual(getAdjacentDocs(docs, "hidden"), { previous: docs[0], next: docs[2] });
   assert.deepEqual(getAdjacentDocs(docs, "missing"), { previous: null, next: null });
+});
+
+test("the sidebar leaves out noindex guides unless the reader is on one", () => {
+  const docs = [
+    { slug: "a", noindex: false },
+    { slug: "hidden", noindex: true },
+    { slug: "c", noindex: false },
+  ];
+  assert.deepEqual(getSidebarDocs(docs, "a").map((d) => d.slug), ["a", "c"]);
+  assert.deepEqual(getSidebarDocs(docs, "hidden").map((d) => d.slug), ["a", "hidden", "c"]);
 });
 
 test("docs keep each sidebar section together so previous and next follow the sidebar", () => {

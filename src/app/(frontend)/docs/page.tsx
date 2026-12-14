@@ -19,7 +19,7 @@ export default function DocsRootPage() {
   const links = toDockLinks(docs);
   return (
     <div className="overflow-x-clip bg-[#eceae3] text-[#090909]">
-      <DocsTop count={docs.length} />
+      <DocsTop count={links.length} />
       <SeamBand from={GRID_RICH} to={INK} kind="dissolve" seed={7} />
       <DocsFind links={links} />
       <SeamBand from={INK} to={GRID} kind="stairs" seed={3} />

@@ -107,14 +107,21 @@ test("recordRateLimitStrike never counts strikes for paid plans", async () => {
   assert.equal(g.__calls.length, 0);
 });
 
-test("recordRateLimitStrike leaves the key active while under the strike limit", async () => {
+test("recordRateLimitStrike does not count the first few refusals in a minute, which a client that waits always gets", async () => {
   await recordRateLimitStrike(free, "hash");
-  assert.equal(g.__calls[0].limit, ABUSE_STRIKE_LIMIT);
+  assert.deepEqual(g.__calls.map((c) => c.key.split(":")[0]), ["ingest-refusals"]);
+  assert.equal(g.__mutations.length, 0);
+});
+
+test("recordRateLimitStrike leaves the key active while under the strike limit", async () => {
+  g.__deny = ["ingest-refusals:"];
+  await recordRateLimitStrike(free, "hash");
+  assert.equal(g.__calls[1].limit, ABUSE_STRIKE_LIMIT);
   assert.equal(g.__mutations.length, 0);
 });
 
 test("recordRateLimitStrike pauses the key and alerts once over the strike limit", async () => {
-  g.__deny = ["ingest-strikes:"];
+  g.__deny = ["ingest-refusals:", "ingest-strikes:"];
   await recordRateLimitStrike(free, "hash");
   assert.equal(g.__mutations.length, 1);
   assert.equal((g.__mutations[0][1] as { apiKeyHash: string }).apiKeyHash, "hash");

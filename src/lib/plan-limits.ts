@@ -167,6 +167,8 @@ export function secondsUntilNextDay(now: Date) {
 
 /** Rate-limit refusals (429s) one Free key may collect in ten minutes before it is paused automatically. */
 export const ABUSE_STRIKE_LIMIT = 30;
+/** Refusals a minute that never count as strikes: a client that waits out Retry-After gets a few, one per request it had in flight. */
+export const REFUSALS_BEFORE_STRIKES = 5;
 export const ABUSE_STRIKE_WINDOW_SECONDS = 600;
 
 /** AI checks (AI judge grades run on Uncoil's own model key) a Free project gets per UTC day. Code checks are not counted. */

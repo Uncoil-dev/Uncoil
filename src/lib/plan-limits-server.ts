@@ -2,7 +2,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
-import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, UPGRADE_URL, dailySpanLimit, enforcedSpanLimit, monthKey, planLimitMessage, secondsUntilNextDay, secondsUntilNextMonth } from "@/lib/plan-limits";
+import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, REFUSALS_BEFORE_STRIKES, UPGRADE_URL, dailySpanLimit, enforcedSpanLimit, monthKey, planLimitMessage, secondsUntilNextDay, secondsUntilNextMonth } from "@/lib/plan-limits";
 import { consumeRateLimit } from "@/lib/redis-cache";
 
 /**
@@ -50,12 +50,14 @@ export function usageCounterKey(project: { _id: unknown; ownerId?: string; clerk
 }
 
 /**
- * Counts a rate-limit refusal against a Free key. Too many in ten minutes pauses the key
+ * Counts a rate-limit refusal against a Free key, past the first few each minute. Too many in ten minutes pauses the key
  * (the owner can make a new one on the API keys page). Paid plans are never paused here.
  */
 export async function recordRateLimitStrike(project: { _id: unknown; planTier?: string; name?: string }, apiKeyHash: string) {
   if ((project.planTier ?? "free") !== "free") return;
   try {
+    const grace = await consumeRateLimit(`ingest-refusals:${String(project._id)}`, 1, REFUSALS_BEFORE_STRIKES, 60);
+    if (grace.allowed) return;
     const strike = await consumeRateLimit(`ingest-strikes:${String(project._id)}`, 1, ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS);
     if (strike.allowed) return;
     await getConvexClient().mutation(api.projects.pauseApiKeyForAbuse, {

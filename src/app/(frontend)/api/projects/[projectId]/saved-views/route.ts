@@ -5,6 +5,7 @@ import { api } from "convex/_generated/api";
 import type { FunctionArgs } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
 import { readSavedViewRequest } from "@/lib/saved-view-state";
+import { isSameOriginRequest } from "@/lib/public-origin";
 type Context = { params: Promise<{ projectId: string }> };
 export async function GET(request: NextRequest, { params }: Context) {
   const { projectId } = await params;
@@ -41,7 +42,7 @@ export async function POST(request: NextRequest, { params }: Context) {
   const { projectId } = await params;
   const denied = await denyProjectAccess(request, projectId);
   if (denied) return denied;
-  if (request.headers.get("origin") !== request.nextUrl.origin)
+  if (!isSameOriginRequest(request))
     return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
   const read = await readSavedViewRequest(request);
   if ("error" in read)

@@ -41,22 +41,37 @@ export function selectNudgeDue<T extends NudgeCandidate>(projects: readonly T[],
 
 const SITE = siteBase(process.env.SITE_URL);
 
-/** The one setup reminder: plain text, no tracking, points at the checklist and the test trace command. */
-export function setupNudgeEmail(item: { name: string; projectId: string }, unsubscribeLink?: string) {
+/**
+ * The one setup reminder, listing every quiet project the owner has.
+ * Plain text, no tracking, points at the checklist and the test trace command.
+ */
+export function setupNudgeEmail(projects: readonly { name: string; projectId: string }[], unsubscribeLink?: string) {
   const checklistUrl = `${SITE}/docs/troubleshooting`;
-  const dashboardUrl = `${SITE}/dashboard/${item.projectId}`;
-  const headline = `"${item.name}" has not received its first trace yet.`;
+  const one = projects.length === 1;
+  const headline = one ? `"${projects[0].name}" has not received its first trace yet.` : "These projects have not received their first trace yet:";
+  const lines = projects.map((p) => ({ name: p.name, url: `${SITE}/dashboard/${p.projectId}` }));
   const detail = "To check your setup, run `npx @uncoil.dev/sdk test-trace`. It sends one small run and prints the link to it. If it fails, it says what to fix.";
   const tail = "This is the only reminder we send. Reply to this email if you are stuck.";
   const stop = unsubscribeLink ? `Stop setup reminders: ${unsubscribeLink}` : "";
+  const textProjects = one ? `Your project: ${lines[0].url}` : lines.map((l) => `- ${l.name}: ${l.url}`).join("\n");
+  const htmlProjects = one
+    ? `<a href="${lines[0].url}">Your project</a>`
+    : `<ul>${lines.map((l) => `<li><a href="${l.url}">${escapeHtml(l.name)}</a></li>`).join("")}</ul>`;
   return {
-    subject: `Send your first trace to Uncoil for "${item.name}"`,
-    text: `${headline}\n\n${detail}\n\nChecklist for a project with no traces: ${checklistUrl}\nYour project: ${dashboardUrl}\n\n${tail}${stop ? `\n${stop}` : ""}`,
-    html: `<p>${escapeHtml(headline)}</p><p>To check your setup, run <code>npx @uncoil.dev/sdk test-trace</code>. It sends one small run and prints the link to it. If it fails, it says what to fix.</p><p><a href="${checklistUrl}">Checklist for a project with no traces</a> · <a href="${dashboardUrl}">Your project</a></p><p>${escapeHtml(tail)}</p>${unsubscribeLink ? `<p><a href="${escapeHtml(unsubscribeLink)}">Stop setup reminders</a></p>` : ""}`,
+    subject: one ? `Send your first trace to Uncoil for "${projects[0].name}"` : "Send your first trace to Uncoil",
+    text: `${headline}\n\n${one ? "" : `${textProjects}\n\n`}${detail}\n\nChecklist for a project with no traces: ${checklistUrl}${one ? `\n${textProjects}` : ""}\n\n${tail}${stop ? `\n${stop}` : ""}`,
+    html: `<p>${escapeHtml(headline)}</p>${one ? "" : htmlProjects}<p>To check your setup, run <code>npx @uncoil.dev/sdk test-trace</code>. It sends one small run and prints the link to it. If it fails, it says what to fix.</p><p><a href="${checklistUrl}">Checklist for a project with no traces</a>${one ? ` · ${htmlProjects}` : ""}</p><p>${escapeHtml(tail)}</p>${unsubscribeLink ? `<p><a href="${escapeHtml(unsubscribeLink)}">Stop setup reminders</a></p>` : ""}`,
   };
 }
 
 type Due = { projectId: Id<"projects">; name: string; ownerId: string };
+
+/** Groups due projects by owner, so each person gets one email however many quiet projects they have. */
+export function groupByOwner<T extends { ownerId: string }>(items: readonly T[]): { ownerId: string; projects: T[] }[] {
+  const groups = new Map<string, T[]>();
+  for (const item of items) groups.set(item.ownerId, [...(groups.get(item.ownerId) ?? []), item]);
+  return [...groups].map(([ownerId, projects]) => ({ ownerId, projects }));
+}
 
 /** Records that an owner no longer wants setup reminders. Safe to run twice. */
 export const optOut = internalMutation({
@@ -99,28 +114,33 @@ export const claim = internalMutation({
   },
 });
 
-/** Daily run: one setup email to the owner of each project that got no trace within its first day. */
+/** Daily run: one setup email per owner, listing each of their projects that got no trace within its first day. */
 export const sendAll = internalAction({
   args: {},
   handler: async (ctx) => {
     const now = Date.now();
     const items: Due[] = await ctx.runQuery(internal.setupNudge.due, { now });
-    for (const item of items) {
+    for (const { ownerId, projects } of groupByOwner(items)) {
       try {
-        const email = await ownerEmail(ctx, item.ownerId);
+        const email = await ownerEmail(ctx, ownerId);
         if (!email) continue;
         // The "Setup help" switch in account settings turns these off.
-        if (!(await ctx.runQuery(internal.notificationPreferences.forUser, { userId: item.ownerId })).operational) continue;
-        if (!(await ctx.runMutation(internal.setupNudge.claim, { projectId: item.projectId, now }))) continue;
-        const link = unsubscribeUrl(process.env.CONVEX_SITE_URL, await createUnsubscribeToken("setup", item.ownerId));
+        if (!(await ctx.runQuery(internal.notificationPreferences.forUser, { userId: ownerId })).operational) continue;
+        const claimed = [];
+        for (const project of projects) {
+          if (await ctx.runMutation(internal.setupNudge.claim, { projectId: project.projectId, now })) claimed.push(project);
+        }
+        if (claimed.length === 0) continue;
+        const link = unsubscribeUrl(process.env.CONVEX_SITE_URL, await createUnsubscribeToken("setup", ownerId));
         await sendEmail({
           to: [email],
-          ...setupNudgeEmail(item, link),
-          idempotencyKey: `setup-nudge-${item.projectId}`,
+          ...setupNudgeEmail(claimed, link),
+          // One key per owner per day keeps a retried run from sending twice and stays short for the provider.
+          idempotencyKey: `setup-nudge-${ownerId}-${Math.floor(now / (24 * HOUR))}`,
           headers: { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
         });
       } catch (error) {
-        console.error("[setup-nudge] failed", item.projectId, error);
+        console.error("[setup-nudge] failed", ownerId, error);
       }
     }
   },

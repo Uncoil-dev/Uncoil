@@ -16,7 +16,7 @@ import {
   Settings2,
   Terminal,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { ProjectSwitcher } from "@/components/dashboard/project-switcher";
 import { WorkspaceSwitcher } from "./workspace-switcher";
@@ -27,7 +27,7 @@ import { usePathname, useParams, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { HelpMenu } from "@/components/dashboard/help-menu";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
-import { lockedForVisitors, observeLeaves, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
+import { lockedForVisitors, observeLeaves, scrollFades, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
 import { FinishSetupCard, PinButton, PinnedSection, recordRecent, useRecents, usePins, useSavedViews } from "@/components/dashboard/sidebar-extras";
 
 type Icon = React.ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -329,6 +329,31 @@ export function DashboardSidebar({
   };
 
   const recentsRow = recents.length > 0 && hasProject;
+  const [fades, setFades] = useState({ top: false, bottom: false });
+  // The nav remounts when the panel opens or closes, so this is a callback ref that re-attaches.
+  const navRef = useCallback((nav: HTMLElement | null) => {
+    if (!nav) return;
+    const update = () => setFades((current) => {
+      const next = scrollFades(nav);
+      return next.top === current.top && next.bottom === current.bottom ? current : next;
+    });
+    update();
+    nav.addEventListener("scroll", update, { passive: true });
+    // Rows opening or closing change how much there is to scroll without a scroll event.
+    const resize = new ResizeObserver(update);
+    resize.observe(nav);
+    for (const child of Array.from(nav.children)) resize.observe(child);
+    const mutation = new MutationObserver(() => {
+      for (const child of Array.from(nav.children)) resize.observe(child);
+      update();
+    });
+    mutation.observe(nav, { childList: true });
+    return () => {
+      nav.removeEventListener("scroll", update);
+      resize.disconnect();
+      mutation.disconnect();
+    };
+  }, []);
   const recentsActive = false;
 
   return (
@@ -390,7 +415,7 @@ export function DashboardSidebar({
         </button>
       </div>
 
-      <nav key={showPanel ? "open" : "rail"} className="min-h-0 flex-1 animate-in fade-in-0 overflow-y-auto pb-3 duration-300 scrollbar-hide motion-reduce:animate-none" aria-label="Dashboard">
+      <nav key={showPanel ? "open" : "rail"} ref={navRef} style={fadeMask(fades)} className="min-h-0 flex-1 animate-in fade-in-0 overflow-y-auto pb-3 duration-300 scrollbar-hide motion-reduce:animate-none" aria-label="Dashboard">
         {home.map((row) => (
           <SidebarRow key={row.id} row={row} ctx={ctx} />
         ))}
@@ -487,6 +512,13 @@ export function DashboardSidebar({
 
 const rowClass =
   "relative flex h-8 items-center gap-2.5 px-2.5 font-mono text-[12px] outline-none transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/55";
+// Menu items fade out under the account block below, and under the top bar once scrolled.
+function fadeMask({ top, bottom }: { top: boolean; bottom: boolean }): CSSProperties | undefined {
+  if (!top && !bottom) return undefined;
+  const mask = `linear-gradient(to bottom, ${top ? "transparent" : "#000"} 0, #000 ${top ? 24 : 0}px, #000 calc(100% - ${bottom ? 56 : 0}px), ${bottom ? "transparent" : "#000"} 100%)`;
+  return { maskImage: mask, WebkitMaskImage: mask };
+}
+
 const rowActive = "!bg-[#1c1c1c] font-semibold !text-white before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-[#f4d44d]";
 const rowIdle = "!text-[#b4b4b4] hover:!bg-[#181818] hover:!text-white";
 const leafClass =

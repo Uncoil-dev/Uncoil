@@ -32,3 +32,8 @@ const VISITOR_LOCKED = new Set(["account", "project", "manage", "help"]);
 export function lockedForVisitors({ demo, framed, part }: { demo: boolean; framed: boolean; part: string }) {
   return demo && framed && VISITOR_LOCKED.has(part);
 }
+
+/** Which edges of a scroll box have hidden content, so the sidebar can fade only those edges. */
+export function scrollFades({ scrollTop, scrollHeight, clientHeight }: { scrollTop: number; scrollHeight: number; clientHeight: number }) {
+  return { top: scrollTop > 1, bottom: scrollHeight - clientHeight - scrollTop > 1 };
+}

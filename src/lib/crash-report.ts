@@ -24,10 +24,13 @@ export function scrub(text: string) {
     .replace(/(?:uncoil_sk_live_|sk-|Bearer\s+)[A-Za-z0-9_\-.]{8,}/g, "[key]");
 }
 
-// Ids that change on every request (Convex request ids, uuids, long hex) must not make each repeat look new.
-const volatileId = /\[Request ID: [^\]]*\]|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{12,}\b/gi;
+// Ids that change on every request (Convex request ids and document ids, uuids, long hex) must not make each repeat look new.
+const volatileId = /\[Request ID: [^\]]*\]|\b(?=[0-9a-z]*\d)(?=[0-9a-z]*[a-z])[0-9a-z]{30,40}\b|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{12,}\b/gi;
 
 export function crashFingerprint(report: CrashReport) {
+  // Next gives a server error and the error screen it causes in the browser the same digest,
+  // so one incident is keyed by it and sends one email, not one per side.
+  if (report.digest) return createHash("sha256").update(`digest|${report.digest}`).digest("hex").slice(0, 16);
   const message = report.message.replace(volatileId, "#");
   const firstFrame = clip(report.stack, 2000).split("\n").find((line) => line.trim().startsWith("at ")) ?? "";
   return createHash("sha256").update([report.source, message, firstFrame].join("|")).digest("hex").slice(0, 16);

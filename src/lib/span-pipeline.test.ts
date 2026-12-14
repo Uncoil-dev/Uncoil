@@ -14,6 +14,10 @@ const stubs: Record<string, string> = {
     export const getConvexClient = () => ({
       mutation: async (name, args) => {
         globalThis.__calls.push(["mutation", name, args]);
+        if (globalThis.__conflicts > 0) {
+          globalThis.__conflicts--;
+          throw new Error('{"code":"OptimisticConcurrencyControlFailure","message":"Documents read from or written to the \\"agentRuns\\" table changed while this mutation was being run"}');
+        }
         return { created: globalThis.__created };
       },
     });`,
@@ -30,7 +34,7 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean };
+const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number };
 const { persistSpan } = await import("./span-pipeline.ts");
 type Span = Parameters<typeof persistSpan>[0];
 
@@ -49,6 +53,15 @@ function makeSpan(overrides: Partial<Span> = {}): Span {
 beforeEach(() => {
   g.__calls = [];
   g.__created = true;
+  g.__conflicts = 0;
+});
+
+test("persistSpan retries a run or session write that lost a race with a parallel span", async () => {
+  g.__conflicts = 2;
+  const run = await persistSpan(makeSpan({ sessionId: "sess" }));
+  assert.deepEqual(run, { created: true });
+  const names = g.__calls.filter((c) => c[0] === "mutation").map((c) => c[1]);
+  assert.deepEqual(names, ["agentRuns.upsertRunFromSpan", "agentRuns.upsertRunFromSpan", "agentRuns.upsertRunFromSpan", "sessions.upsertFromSpan"]);
 });
 
 test("persistSpan writes Tinybird before the run mutation and skips sessions without a sessionId", async () => {

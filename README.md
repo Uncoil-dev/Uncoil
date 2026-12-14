@@ -35,18 +35,20 @@ Python is `import uncoil; uncoil.init()`. Run your agent once and the trace show
 
 Uncoil is MIT licensed and built in the open. A [star on GitHub](https://github.com/Uncoil-dev/Uncoil) helps other agent builders find it. Ideas and bugs go in [Discussions](https://github.com/Uncoil-dev/Uncoil/discussions).
 
+Want to contribute? Start with a [good first issue](https://github.com/Uncoil-dev/Uncoil/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) and read [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ```text
 capture → diagnose → assign → fix → verify → prevent
 ```
 
 ## What you get
 
-- **Traces.** Nested runs, LLM calls, tool calls, retries, and errors in one timeline.
-- **Costs.** Spend per run, per model, and per release.
-- **Alerts.** Know when a run fails, slows down, or costs too much.
-- **Evals.** Datasets, scores, and experiments to test a fix before you ship it.
-- **Prompts.** Versions and labels, linked to the traces that used them.
-- **Safe SDKs.** If Uncoil is down, your agent keeps running.
+- Traces: nested runs, LLM calls, tool calls, retries and errors in one timeline.
+- Costs: spend per run, per model and per release.
+- Alerts when a run fails, slows down or costs too much.
+- Evals: datasets, scores and experiments to test a fix before you ship it.
+- Prompt versions and labels, linked to the traces that used them.
+- SDKs that fail safe. If Uncoil is down, your agent keeps running.
 
 ## Quickstart
 

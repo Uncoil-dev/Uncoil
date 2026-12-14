@@ -2,6 +2,12 @@
 
 Thanks for helping. Small, focused pull requests are easiest to review.
 
+## Where to start
+
+Issues labelled [good first issue](https://github.com/Uncoil-dev/Uncoil/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) are small and come with the files to change and how to check the result. Comment on one before you start so two people don't pick the same issue.
+
+SDK work only needs the SDK folder. For the TypeScript SDK, run `npm ci` and `npm test` in `packages/ts-sdk`. For the Python SDK, install it with `pip install -e '.[test]'` in `packages/python-sdk` and run `pytest`.
+
 ## Setup
 
 - Clone with `git clone --recurse-submodules` (or run `git submodule update --init`), then `npm ci`.

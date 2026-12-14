@@ -130,6 +130,12 @@ describe("login flow", () => {
     const { lines } = await run(tmp());
     expect(lines.at(-1)).toBe("Next: call init() once at startup, then run `npx @uncoil.dev/sdk doctor` to send a test trace.");
   });
+  it("points coding agents at their plugin instead of init() when the key goes to ~/.uncoil/.env", async () => {
+    server("approved");
+    const home = tmp();
+    const { lines } = await run(home, { envFile: path.join(home, ".uncoil", ".env") });
+    expect(lines.at(-1)).toBe("Next: start a new session of your coding agent so its Uncoil plugin picks up the key. Plugin setup: https://www.uncoil.dev/connect.md");
+  });
   it("does not open a browser with --no-browser", async () => {
     server("approved");
     const { opened } = await run(tmp(), { browser: false });

@@ -175,7 +175,11 @@ export async function runLogin(options: LoginOptions = {}): Promise<LoginResult>
       const projectName = String(polled.data.projectName ?? "");
       const message = `Connected to project "${projectName}" (${region.toUpperCase()}). Key saved to ${envFile}.${ignored ? ` Added ${path.basename(envFile)} to .gitignore.` : ""}`;
       say("connected", message, { projectId: String(polled.data.projectId), projectName, envFile });
-      if (!options.json) out("Next: call init() once at startup, then run `npx @uncoil.dev/sdk doctor` to send a test trace.");
+      // ~/.uncoil/.env is the key file shared by the coding-agent plugins, which need no init() call.
+      const forCodingAgent = path.basename(target) === ".env" && path.basename(path.dirname(target)) === ".uncoil";
+      if (!options.json) out(forCodingAgent
+        ? "Next: start a new session of your coding agent so its Uncoil plugin picks up the key. Plugin setup: https://www.uncoil.dev/connect.md"
+        : "Next: call init() once at startup, then run `npx @uncoil.dev/sdk doctor` to send a test trace.");
       return { ok: true, message, projectId: String(polled.data.projectId), projectName, envFile };
     }
   }

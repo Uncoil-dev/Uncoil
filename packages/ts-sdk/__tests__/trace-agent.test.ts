@@ -40,6 +40,15 @@ describe("traceAgent", () => {
     expect(sent[0]!.parentSpanId).toBeUndefined();
   });
 
+  it("records the call arguments as the root input, like observe does", async () => {
+    const sent = recordFetch();
+    await traceAgent(async (question: string) => `answer to ${question}`, { apiKey, name: "support" })("How many days?");
+    expect(sent[0]).toMatchObject({ toolName: "support" });
+    // The root payload may carry the input already serialized; either way it holds the call's arguments.
+    const input = sent[0]!.input;
+    expect(typeof input === "string" ? JSON.parse(input) : input).toEqual(["How many days?"]);
+  });
+
   it("sends the root as error with the error name and message and rethrows", async () => {
     const sent = recordFetch();
     const error = new TypeError("bad input");

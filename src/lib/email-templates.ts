@@ -56,30 +56,6 @@ export function renderWelcomeEmail(args: { name?: string; origin: string; assets
   return { subject: "Welcome to Uncoil. Send your first trace", html, text };
 }
 
-export function renderNoTraceEmail(args: { name?: string; projectName?: string; origin: string; projectId?: string; assets?: string }): RenderedEmail {
-  const hi = `Hi ${firstName(args.name)},`;
-  const project = (args.projectName ?? "").trim().slice(0, 80);
-  const url = args.projectId ? `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/quickstart` : `${args.origin}/onboarding`;
-  const docs = `${args.origin}/docs`;
-  const intro = project
-    ? `Your project <strong>${escapeHtml(project)}</strong> is set up, but no trace has arrived yet. That is usually one small thing. Start with the setup check, then look at the three most common causes:`
-    : "Your project is set up, but no trace has arrived yet. That is usually one small thing. Start with the setup check, then look at the three most common causes:";
-  const content = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">${step(1, "Run the setup check", "In your project folder, run " + "<span style=\"font-family:" + MONO + ";\">npx @uncoil.dev/sdk login</span> to save the key, then " + "<span style=\"font-family:" + MONO + ";\">npx @uncoil.dev/sdk doctor</span>. It checks the key, region and network and sends one test trace.")}${step(2, "The key isn't reaching your code", "Check that <span style=\"font-family:" + MONO + ";\">UNCOIL_API_KEY</span> is set in the environment where the agent runs, not only on your laptop.")}${step(3, "The agent never ran through the wrapper", "Make sure the function you wrapped is the one that actually gets called, then run it once.")}${step(4, "The key was lost", "The key is shown once. If you didn't save it, make a new one on the API keys page. It takes a few seconds.")}</table>${button("Pick up where you left off", url)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">Still stuck? Reply to this email with the error you see, or what your agent does, and I'll help you get it working. There is also a <a href="${escapeHtml(docs)}" style="color:${INK};font-weight:700;">setup guide in the docs</a>.</p>${signoff()}`;
-  const html = shell({ tag: "Setup", hero: "no-trace-hero.png", heroAlt: "An empty trace waterfall: one yellow bar fading out, ghost outlines where the next spans should be.", assets: args.assets ?? args.origin, greeting: hi.replace(/,$/, ""), heading: `Your first trace is ${mark("one step away.")}`, intro, content, footer: `You're getting this once because your project hasn't received a trace yet. Reply to this email if you'd rather not hear from us. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
-  const text = `${hi}\n\n${project ? `Your project "${project}" is set up` : "Your project is set up"}, but no trace has arrived yet. Start with the setup check, then look at the three most common causes:\n\n1. Run the setup check. In your project folder, run npx @uncoil.dev/sdk login to save the key, then npx @uncoil.dev/sdk doctor. It checks the key, region and network and sends one test trace.\n2. The key isn't reaching your code. Check UNCOIL_API_KEY is set where the agent runs.\n3. The agent never ran through the wrapper. Make sure the wrapped function is the one that gets called, then run it once.\n4. The key was lost. It is shown once; make a new one on the API keys page.\n\nPick up where you left off: ${url}\nSetup guide: ${docs}\n\nStill stuck? Reply with the error you see and I'll help.\n\nKristoffer\nFounder, Uncoil\nkb@uncoil.dev`;
-  return { subject: "Your Uncoil project is waiting for its first trace", html, text };
-}
-
-/** Short day-three follow-up when there is still no trace: a plain note from the founder offering help. */
-export function renderNoTraceFollowUpEmail(args: { name?: string; projectId?: string; origin: string }): RenderedEmail {
-  const hi = `Hi ${firstName(args.name)},`;
-  const url = args.projectId ? `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/quickstart` : `${args.origin}/onboarding`;
-  const p = (body: string) => `<p style="margin:0 0 16px;font-family:${SANS};font-size:15px;line-height:24px;color:${INK};">${body}</p>`;
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body style="margin:0;background:${CREAM};"><div style="max-width:560px;padding:28px 20px;">${p(escapeHtml(hi))}${p("Your project still hasn't sent a trace. If something is in the way, reply with what you see, even just the error or your stack, and I'll help you get it working.")}${p(`Or pick up the setup here: <a href="${escapeHtml(url)}" style="color:${INK};font-weight:700;">${escapeHtml(url)}</a>`)}${signoff()}</div></body></html>`;
-  const text = `${hi}\n\nYour project still hasn't sent a trace. If something is in the way, reply with what you see, even just the error or your stack, and I'll help you get it working.\n\nOr pick up the setup here: ${url}\n\nKristoffer\nFounder, Uncoil`;
-  return { subject: "Can I help you get your first trace in?", html, text };
-}
-
 export function renderFirstTraceEmail(args: { name?: string; projectId: string; runId: string; origin: string; assets?: string }): RenderedEmail {
   const hi = `Hi ${firstName(args.name)},`;
   const project = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}`;

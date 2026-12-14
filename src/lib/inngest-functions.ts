@@ -8,10 +8,7 @@ const noConnectionCache = new Map<string, number>();
 import { inngest } from "@/lib/inngest";
 import { noEvaluatorsCache } from "@/lib/ingest-cache";
 import { recordRunSummary, recordSessionSummary, storeSpanRow, type SpanEvent } from "@/lib/span-pipeline";
-import { getUncoilRegion } from "@/lib/regions";
 import { runRetention } from "@/lib/retention-job";
-import { sendTransactionalEmail } from "@/lib/transactional-email";
-import { renderNoTraceEmail, renderNoTraceFollowUpEmail } from "@/lib/email-templates";
 import { convexSiteUrl } from "./convex-site-url.ts";
 
 type EvaluationAlert = { projectId: string; runId: string; type: string; message: string; triggeredAt: string };
@@ -126,29 +123,6 @@ export const processSpan = inngest.createFunction(
     });
 
     return { ok: true, spanId: span.spanId };
-  },
-);
-
-export const onboardingReminder = inngest.createFunction(
-  { id: "onboarding-reminder", name: "Send onboarding reminder", retries: 3, triggers: [{ event: "uncoil/onboarding.reminder" }] },
-  async ({ event, step }) => {
-    // The job has no signed-in user, so it checks for a trace with the shared job secret. Without it, it cannot tell, so it sends nothing.
-    const jobSecret = process.env.UNCOIL_RETENTION_SECRET ?? process.env.TRACIFY_RETENTION_SECRET;
-    if (!jobSecret) return { skipped: true, reason: "UNCOIL_RETENTION_SECRET is not set" };
-    const projectId = event.data.projectId as Id<"projects">;
-    await step.sleep("wait-one-day", "1d");
-    const activated = await step.run("check-activation", async () => getConvexClient().query(api.agentRuns.jobHasFirstRun, { jobSecret, projectId }));
-    if (activated) return { skipped: true, reason: "activated" };
-    const origin = getUncoilRegion().origin;
-    const email = renderNoTraceEmail({ name: event.data.name, projectName: event.data.projectName, projectId: event.data.projectId, origin });
-    await step.run("send-reminder", async () => sendTransactionalEmail({ to: event.data.email, ...email, idempotencyKey: `onboarding-reminder-${event.data.projectId}` }));
-    // Day three: one shorter follow-up from the founder, only if there is still no trace.
-    await step.sleep("wait-two-more-days", "2d");
-    const activatedLater = await step.run("check-activation-again", async () => getConvexClient().query(api.agentRuns.jobHasFirstRun, { jobSecret, projectId }));
-    if (activatedLater) return { skipped: false, followUp: false };
-    const followUp = renderNoTraceFollowUpEmail({ name: event.data.name, projectId: event.data.projectId, origin });
-    await step.run("send-follow-up", async () => sendTransactionalEmail({ to: event.data.email, ...followUp, idempotencyKey: `onboarding-follow-up-${event.data.projectId}` }));
-    return { skipped: false, followUp: true };
   },
 );
 

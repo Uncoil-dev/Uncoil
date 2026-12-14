@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import { internal } from "./_generated/api";
 import schema from "./schema";
 import { createUnsubscribeToken, verifyUnsubscribeToken } from "./emailUnsubscribe";
-import { selectNudgeDue, setupNudgeEmail } from "./setupNudge";
+import { groupByOwner, selectNudgeDue, setupNudgeEmail } from "./setupNudge";
 const modules = import.meta.glob("./**/*.ts");
 
 const HOUR = 60 * 60_000;
@@ -33,11 +33,28 @@ test("skips projects with a run, a previous nudge, or an unsubscribed owner", ()
 });
 
 test("the email points at the checklist and the test trace command, with no tracking", () => {
-  const email = setupNudgeEmail({ name: "Demo <agent>", projectId: "abc123" });
+  const email = setupNudgeEmail([{ name: "Demo <agent>", projectId: "abc123" }]);
   expect(email.text).toContain("npx @uncoil.dev/sdk test-trace");
   expect(email.text).toContain("/docs/troubleshooting");
   expect(email.html).toContain("Demo &lt;agent&gt;");
   expect(email.html).not.toMatch(/<img/i);
+});
+
+test("an owner with several quiet projects gets one email that lists them all", () => {
+  const groups = groupByOwner([
+    { projectId: "p1", name: "my-first-project", ownerId: "kris" },
+    { projectId: "p2", name: "my-first-agent", ownerId: "kris" },
+    { projectId: "p3", name: "other", ownerId: "eve" },
+  ]);
+  expect(groups.map((group) => [group.ownerId, group.projects.map((p) => p.name)])).toEqual([
+    ["kris", ["my-first-project", "my-first-agent"]],
+    ["eve", ["other"]],
+  ]);
+  const email = setupNudgeEmail(groups[0].projects);
+  expect(email.subject).toBe("Send your first trace to Uncoil");
+  expect(email.text).toContain("my-first-project");
+  expect(email.text).toContain("my-first-agent");
+  expect(email.text).toContain("/dashboard/p2");
 });
 
 test("due picks only quiet, unnudged projects in the window, and a claim works once", async () => {
@@ -72,6 +89,6 @@ test("an owner who unsubscribed through a signed link is never selected", async 
   await t.mutation(internal.setupNudge.optOut, { ownerId: parsed!.id });
   await t.mutation(internal.setupNudge.optOut, { ownerId: parsed!.id });
   expect((await t.query(internal.setupNudge.due, { now })).map((item) => item.name)).toEqual(["stays"]);
-  expect(setupNudgeEmail({ name: "x", projectId: "p" }, "https://api.example.com/email/unsubscribe?t=abc").text).toContain("email/unsubscribe?t=abc");
+  expect(setupNudgeEmail([{ name: "x", projectId: "p" }], "https://api.example.com/email/unsubscribe?t=abc").text).toContain("email/unsubscribe?t=abc");
   vi.unstubAllEnvs();
 });

@@ -42,8 +42,3 @@ export type SpanIngestedEvent = {
     createdAt: string;
   };
 };
-
-export type OnboardingReminderEvent = {
-  name: "uncoil/onboarding.reminder";
-  data: { email: string; name?: string; projectId: string; projectName?: string };
-};

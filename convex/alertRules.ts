@@ -127,6 +127,18 @@ export const overview = query({
   },
 });
 
+/** Whether the project has any alert rule: one cheap read for the sidebar's first-steps card. */
+export const hasAny = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return false;
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) return false;
+    return Boolean(await ctx.db.query("alertRules").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).first());
+  },
+});
+
 /** What a rule would have done over the last 7 days, for the new-rule preview. */
 export const preview = query({
   args: { projectId: v.id("projects"), metric: metricValidator, threshold: v.number(), windowMinutes: v.number(), minRuns: v.optional(v.number()), environment: v.optional(v.string()) },

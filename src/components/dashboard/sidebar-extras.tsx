@@ -224,71 +224,80 @@ export function SavedViewsSection({
   );
 }
 
+const failedSeenKey = (projectId: string) => `uncoil.sidebar.failedRunSeen.${projectId}`;
+
 export function FinishSetupCard({
   projectId,
-  hasSavedView,
   tracingHref,
-  keysHref,
+  alertsHref,
   onNavClick,
 }: {
   projectId: string;
-  hasSavedView: boolean;
   tracingHref: string;
-  keysHref: string;
+  alertsHref: string;
   onNavClick: () => void;
 }) {
   const project = useQuery(api.projects.getProjectById, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
+  const hasAlert = useQuery(api.alertRules.hasAny, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
   if (!project) return null;
   return (
     <FinishSetupView
       projectId={projectId}
       hasKey={Boolean(project.apiKeyCreatedAt) && project.apiKeyStatus !== "revoked"}
       hasTrace={Boolean(project.apiKeyLastUsedAt)}
-      hasSavedView={hasSavedView}
+      hasAlert={Boolean(hasAlert)}
       tracingHref={tracingHref}
-      keysHref={keysHref}
+      alertsHref={alertsHref}
       onNavClick={onNavClick}
     />
   );
 }
 
+/**
+ * The first five minutes in Uncoil as four steps, each one part of the everyday loop: connect,
+ * see a run, find what broke, get told next time. The next step to do says what it gives you.
+ */
 export function FinishSetupView({
   projectId,
   hasKey,
   hasTrace,
-  hasSavedView,
+  hasAlert,
   tracingHref,
-  keysHref,
+  alertsHref,
   onNavClick,
 }: {
   projectId: string;
   hasKey: boolean;
   hasTrace: boolean;
-  hasSavedView: boolean;
+  hasAlert: boolean;
   tracingHref: string;
-  keysHref: string;
+  alertsHref: string;
   onNavClick: () => void;
 }) {
   const dismissed = useStored(setupKey(projectId)) === "1";
+  const failedSeen = useStored(failedSeenKey(projectId)) === "1";
   if (dismissed) return null;
+  const errorsHref = `${tracingHref}${tracingHref.includes("?") ? "&" : "?"}status=error`;
   const steps = [
-    { label: "Create an API key", done: hasKey, href: keysHref },
-    { label: "Send your first trace", done: hasTrace, href: `/dashboard/${projectId}/quickstart` },
-    { label: "Save a view", done: hasSavedView, href: tracingHref },
+    { id: "connect", label: "Connect your agent", why: "One prompt in Claude Code or Cursor does it.", done: hasKey || hasTrace, href: `/dashboard/${projectId}/quickstart` },
+    { id: "run", label: "See your first run", why: "Every step, what it cost and how long it took.", done: hasTrace, href: tracingHref },
+    { id: "broke", label: "Find what broke", why: "Failed runs open on the step that failed, with a fix to hand to your agent.", done: failedSeen, href: hasTrace ? errorsHref : "/demo/project/tracing?status=error" },
+    { id: "alert", label: "Get told next time", why: "An alert when runs fail or spend jumps.", done: hasAlert, href: alertsHref },
   ];
   const doneCount = steps.filter((step) => step.done).length;
   if (doneCount === steps.length) return null;
+  const next = steps.find((step) => !step.done);
   return (
     <div className="mx-3 mb-2 mt-1 border border-white/10 bg-[#141414]">
       <div className="flex items-center justify-between px-3 pt-2.5">
-        <span className="font-mono text-[11px] font-semibold text-white">Finish setup</span>
+        <span className="font-mono text-[11px] font-semibold text-white">Your first 5 minutes</span>
         <div className="flex items-center gap-2">
           <span className="font-mono text-[10px] text-white/40">
             {doneCount}/{steps.length}
           </span>
           <button
             type="button"
-            aria-label="Hide finish setup"
+            aria-label="Hide your first 5 minutes"
             onClick={() => write(setupKey(projectId), "1")}
             className="!text-white/40 outline-none hover:!text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/55"
           >
@@ -298,27 +307,36 @@ export function FinishSetupView({
       </div>
       <div className="mx-3 mt-2 flex h-1 gap-0.5" aria-hidden>
         {steps.map((step) => (
-          <span key={step.label} className={cn("flex-1", step.done ? "bg-[#f4d44d]" : "bg-white/10")} />
+          <span key={step.id} className={cn("flex-1", step.done ? "bg-[#f4d44d]" : "bg-white/10")} />
         ))}
       </div>
       <ul className="py-1.5">
-        {steps.map((step) => (
-          <li key={step.label}>
-            <Link
-              href={step.href}
-              onClick={onNavClick}
-              className={cn(
-                "flex h-7 items-center gap-2 px-3 font-mono text-[11px] outline-none hover:!bg-[#1c1c1c] focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/55",
-                step.done ? "!text-white/35 line-through" : "!text-[#d0d0d0]",
-              )}
-            >
-              <span className={cn("flex size-3.5 shrink-0 items-center justify-center border", step.done ? "border-[#f4d44d] bg-[#f4d44d] !text-[#090909]" : "border-white/30")}>
-                {step.done ? <Check className="size-2.5" strokeWidth={3} /> : null}
-              </span>
-              {step.label}
-            </Link>
-          </li>
-        ))}
+        {steps.map((step) => {
+          const isNext = step === next;
+          return (
+            <li key={step.id}>
+              <Link
+                href={step.href}
+                onClick={() => {
+                  if (step.id === "broke") write(failedSeenKey(projectId), "1");
+                  onNavClick();
+                }}
+                className={cn(
+                  "flex items-start gap-2 px-3 py-1.5 font-mono text-[11px] outline-none hover:!bg-[#1c1c1c] focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/55",
+                  step.done ? "!text-white/35 line-through" : isNext ? "!text-white" : "!text-[#d0d0d0]",
+                )}
+              >
+                <span className={cn("mt-px flex size-3.5 shrink-0 items-center justify-center border", step.done ? "border-[#f4d44d] bg-[#f4d44d] !text-[#090909]" : isNext ? "border-[#f4d44d]" : "border-white/30")}>
+                  {step.done ? <Check className="size-2.5" strokeWidth={3} /> : null}
+                </span>
+                <span>
+                  {step.label}
+                  {isNext ? <span className="mt-0.5 block font-sans text-[11px] leading-4 !text-white/55 no-underline">{step.why}</span> : null}
+                </span>
+              </Link>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

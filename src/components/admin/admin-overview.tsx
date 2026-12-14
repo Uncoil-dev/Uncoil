@@ -18,7 +18,7 @@ const tabs = [
   { id: "Money", label: "Money", note: "Who pays, who is leaving" },
   { id: "Usage", label: "Usage", note: "Who sends the most data" },
   { id: "Leads", label: "Leads", note: "People who wrote to us" },
-  { id: "Goals", label: "Goals", note: "What new people want to fix" },
+  { id: "Goals", label: "Goals", note: "What new people want and tell us" },
   { id: "Search", label: "Search", note: "Google and Bing" },
   { id: "Alerts", label: "Alerts", note: "What went wrong" },
   { id: "Activity", label: "Activity", note: "Latest runs" },
@@ -149,8 +149,14 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
               {tab === "Leads" && <LeadInbox />}
 
               {tab === "Goals" && (
+                <>
+                <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#eceae3]/55">Help us out? and Did that help?</h3>
+                <Table head={["Person", "Heard from", "Building", "Team", "Fix helped", "Comment", "When"]} empty="No answers yet. People see the card after their first trace."
+                  rows={data.feedback.filter((f) => !q || `${f.name ?? ""} ${f.email ?? ""} ${f.heardFrom ?? ""} ${f.building ?? ""} ${f.fixComment ?? ""}`.toLowerCase().includes(q)).map((f) => [<span key="p">{f.email ?? "-"}{f.name ? <span className="ml-2 text-[#eceae3]/55">{f.name}</span> : null}</span>, f.surveyStatus === "skipped" ? dim("skipped") : (f.heardFrom ?? "-"), f.building ?? "-", f.teamSize ?? "-", f.fixHelped == null ? dim("-") : pill(f.fixHelped ? "yes" : "no", f.fixHelped ? "ok" : "mute"), <span key="c" className="block max-w-sm whitespace-pre-wrap">{f.fixComment ?? ""}</span>, <span key="t" title={abs(f.updatedAt)}>{dim(ago(f.updatedAt))}</span>])} />
+                <h3 className="mb-2 mt-6 font-mono text-[11px] uppercase tracking-[0.14em] text-[#eceae3]/55">What they want to fix</h3>
                 <Table head={["Person", "What they want to fix", "Answered"]} empty="No answers yet. New people see the question when they create their first project."
                   rows={data.answers.filter((a) => !q || `${a.name ?? ""} ${a.email ?? ""} ${a.answer}`.toLowerCase().includes(q)).map((a) => [<span key="p">{a.email ?? "—"}{a.name ? <span className="ml-2 text-[#eceae3]/55">{a.name}</span> : null}</span>, <span key="a" className="block max-w-xl whitespace-pre-wrap">{a.answer}</span>, <span key="t" title={abs(a.createdAt)}>{dim(ago(a.createdAt))}</span>])} />
+                </>
               )}
 
               {tab === "Audit" && (

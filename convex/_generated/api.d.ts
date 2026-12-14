@@ -81,6 +81,7 @@ import type * as setupHealth from "../setupHealth.js";
 import type * as setupNudge from "../setupNudge.js";
 import type * as spendMetrics from "../spendMetrics.js";
 import type * as usageNotices from "../usageNotices.js";
+import type * as userFeedback from "../userFeedback.js";
 import type * as weeklySummary from "../weeklySummary.js";
 import type * as welcomeEmail from "../welcomeEmail.js";
 
@@ -164,6 +165,7 @@ declare const fullApi: ApiFromModules<{
   setupNudge: typeof setupNudge;
   spendMetrics: typeof spendMetrics;
   usageNotices: typeof usageNotices;
+  userFeedback: typeof userFeedback;
   weeklySummary: typeof weeklySummary;
   welcomeEmail: typeof welcomeEmail;
 }>;

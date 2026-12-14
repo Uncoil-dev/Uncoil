@@ -1064,6 +1064,24 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_userId", ["userId"]).index("by_createdAt", ["createdAt"]),
 
+  // Per person: the "Help us out?" answers after the first trace and the "Did that help?" rating after the first fix.
+  userFeedback: defineTable({
+    userId: v.string(),
+    email: v.optional(v.string()),
+    name: v.optional(v.string()),
+    heardFrom: v.optional(v.string()),
+    building: v.optional(v.string()),
+    teamSize: v.optional(v.string()),
+    surveyStatus: v.optional(v.union(v.literal("answered"), v.literal("skipped"))),
+    surveySkips: v.number(),
+    surveyAt: v.optional(v.number()),
+    firstFixAt: v.optional(v.number()),
+    fixHelped: v.optional(v.boolean()),
+    fixComment: v.optional(v.string()),
+    fixRatedAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  }).index("by_userId", ["userId"]).index("by_updatedAt", ["updatedAt"]),
+
   // One row per address already welcomed, so the welcome email is never sent twice.
   welcomeEmails: defineTable({
     email: v.string(),

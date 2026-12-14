@@ -77,8 +77,9 @@ describe("TracePanel recovered label", () => {
       getFunctionName(ref) === "agentRuns:getByRunIdForViewer" ? { status: "completed", errorCount: 2 } : undefined) as never);
     try {
       const html = panel({});
-      expect(html).toContain(">Recovered</span>");
-      expect(html).toContain('title="Recovered after 2 errors"');
+      expect(html).toContain(">2 failed steps</span>");
+      expect(html).toContain("text-[#FF8A8A]");
+      expect(html).toContain('title="The run finished, but 2 steps failed along the way"');
     } finally {
       useQuery.mockImplementation(() => undefined);
     }
@@ -89,7 +90,7 @@ describe("TracePanel recovered label", () => {
     for (const run of [{ status: "failed", errorCount: 2 }, { status: "completed", errorCount: 0 }, { status: "completed" }]) {
       useQuery.mockImplementation(((ref: Parameters<typeof getFunctionName>[0]) =>
         getFunctionName(ref) === "agentRuns:getByRunIdForViewer" ? run : undefined) as never);
-      expect(panel({})).not.toContain("Recovered");
+      expect(panel({})).not.toContain("failed steps");
     }
     useQuery.mockImplementation(() => undefined);
   });

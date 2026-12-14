@@ -104,3 +104,12 @@ test("every alert metric has its own plain label", () => {
   assert.equal(metricLabel("cost_usd"), "spend in dollars");
   assert.match(describeAction({ tool: "create_alert", name: "Down", metric: "minutes_without_runs", threshold: 30, windowMinutes: 60, emailTo: [] }).detail, /^Fires when minutes without any run passes 30 within 60 minutes\./);
 });
+
+test("the open run reaches the assistant so it can explain a failure", () => {
+  const ctx = sanitizeContext({ projectId: "p1", projectName: "A", runId: "run_42", page: "/dashboard/p1/tracing" });
+  assert.equal(ctx.runId, "run_42");
+  assert.equal(sanitizeContext({ runId: "bad id; drop" }).runId, null);
+  const prompt = buildAssistantPrompt(ctx, [{ role: "user", text: "why did it fail?" }], "Trace with 2 steps.\ns2 tool \"search_kb\" | FAILED ConnectionError: reset");
+  assert.match(prompt, /Open run run_42\nTrace with 2 steps\./);
+  assert.doesNotMatch(buildAssistantPrompt(ctx, [{ role: "user", text: "hi" }]), /Open run/);
+});

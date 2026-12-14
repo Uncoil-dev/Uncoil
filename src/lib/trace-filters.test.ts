@@ -5,6 +5,14 @@ const NOW = Date.UTC(2026, 9, 19, 12, 0, 0);
 const DAY = 24 * 60 * 60 * 1000;
 const parse = (query = "") => parseTraceFilters(new URLSearchParams(query), NOW);
 
+describe("parseTraceFilters errorGroup", () => {
+  it("keeps ids whose leading zero bytes were dropped by hex()", () => {
+    expect(parse("errorGroup=666fce6f0861aa").errorGroup).toBe("666fce6f0861aa");
+    expect(parse("errorGroup=00ab12cd34ef56ab").errorGroup).toBe("00ab12cd34ef56ab");
+    expect(parse("errorGroup=zz").errorGroup).toBeUndefined();
+  });
+});
+
 describe("facetValues", () => {
   it("returns undefined for empty input", () => {
     expect(facetValues(null)).toBeUndefined();

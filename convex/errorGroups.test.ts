@@ -98,3 +98,13 @@ test("the came-back job calls need the job secret", async () => {
   const { t } = await setup();
   await expect(t.query(api.errorGroups.jobListWatched, { jobSecret: "wrong" })).rejects.toThrow("unauthorized");
 });
+
+test("the first saved explanation for a group is kept and only members can read it", async () => {
+  const { owner, member, outsider, projectId } = await setup();
+  await member.mutation(api.errorGroups.saveExplanation, { projectId, signature: "abc", cause: "first cause", fix: "first fix" });
+  const second = await owner.mutation(api.errorGroups.saveExplanation, { projectId, signature: "abc", cause: "other", fix: "other" });
+  expect(second).toEqual({ cause: "first cause", fix: "first fix" });
+  expect(await owner.query(api.errorGroups.explanation, { projectId, signature: "abc" })).toEqual({ cause: "first cause", fix: "first fix" });
+  expect(await outsider.query(api.errorGroups.explanation, { projectId, signature: "abc" })).toBeNull();
+  await expect(outsider.mutation(api.errorGroups.saveExplanation, { projectId, signature: "abc", cause: "x", fix: "y" })).rejects.toThrow();
+});

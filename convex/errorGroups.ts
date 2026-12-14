@@ -114,3 +114,42 @@ export const jobReportCameBack = mutation({
     return true;
   },
 });
+
+const explanationShape = v.object({ cause: v.string(), fix: v.string() });
+
+/** The saved AI cause and fix for one error group, or null when none was written yet or the caller is not a member. */
+export const explanation = query({
+  args: { projectId: v.id("projects"), signature: v.string() },
+  returns: v.union(explanationShape, v.null()),
+  handler: async (ctx, { projectId, signature }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity ? await ctx.db.get(projectId) : null;
+    if (!identity || !project || !isMember(project, identity)) return null;
+    const row = await ctx.db
+      .query("errorGroupExplanations")
+      .withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).eq("signature", signature))
+      .first();
+    return row ? { cause: row.cause, fix: row.fix } : null;
+  },
+});
+
+/** Keeps the first explanation written for a group; later ones return the saved one, so a group costs one AI call. */
+export const saveExplanation = mutation({
+  args: { projectId: v.id("projects"), signature: v.string(), cause: v.string(), fix: v.string() },
+  returns: explanationShape,
+  handler: async (ctx, { projectId, signature, cause, fix }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthorized");
+    const project = await ctx.db.get(projectId);
+    if (!project || !isMember(project, identity)) throw new Error("Project not found or access denied");
+    if (signature.length === 0 || signature.length > 64) throw new Error("Invalid error group");
+    if (!cause || !fix || cause.length > 300 || fix.length > 500) throw new Error("Invalid explanation");
+    const existing = await ctx.db
+      .query("errorGroupExplanations")
+      .withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).eq("signature", signature))
+      .first();
+    if (existing) return { cause: existing.cause, fix: existing.fix };
+    await ctx.db.insert("errorGroupExplanations", { projectId, signature, cause, fix, createdAt: Date.now() });
+    return { cause, fix };
+  },
+});

@@ -24,3 +24,16 @@ test("suggestGroupFix returns null when no rule fits or nothing was recorded", (
 test("suggestGroupFix reads the raw sample when the grouped message hides the cause", () => {
   assert.match(suggestGroupFix({ errorType: "Error", message: "request failed", sample: "upstream returned 503 Service Unavailable" })?.cause ?? "", /outage/);
 });
+
+test("suggestGroupFix explains shell steps from coding agents in their own terms", () => {
+  const step = (message: string) => suggestGroupFix({ tool: "Bash", errorType: "tool_error", message });
+  const missing = step("ls exited with code 2: ls: cannot access '~/repo/src/app': No such file or directory");
+  assert.match(missing?.cause ?? "", /ls looked for '~\/repo\/src\/app'/);
+  assert.match(missing?.fix ?? "", /CLAUDE\.md/);
+  assert.match(step('npm exited with code 1: npm ERR! Missing script: "lint"')?.cause ?? "", /no "lint" script/);
+  assert.match(step("pnpm exited with code 127: bash: pnpm: command not found")?.cause ?? "", /pnpm isn't installed/);
+  assert.match(step("npx exited with code 2: src/a.ts(3,1): error TS2304: Cannot find name 'x'.")?.cause ?? "", /TypeScript check/);
+  assert.match(step("git exited with code 1: ! [rejected] main -> main (fetch first)")?.fix ?? "", /Pull/);
+  assert.match(step("git was not allowed to run")?.fix ?? "", /settings\.json/);
+  assert.match(step("ls exited with code 2")?.cause ?? "", /ls stopped with exit code 2/);
+});

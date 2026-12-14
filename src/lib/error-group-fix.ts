@@ -61,10 +61,62 @@ const RULES: Rule[] = [
   },
 ];
 
+// Coding agent plugins describe a failed shell step as "<program> exited with code N: <first error line>".
+const SHELL_STEP = /^([\w.+-]{1,40}) (?:exited with code (\d{1,3})|failed|was not allowed to run)(?::\s*([\s\S]*))?$/;
+const GUIDE = "CLAUDE.md (or AGENTS.md)";
+
+type ShellRule = { test: RegExp; fix: (program: string, match: RegExpMatchArray) => GroupFix };
+
+const SHELL_RULES: ShellRule[] = [
+  {
+    test: /Missing script:\s*"?([\w:.-]+)"?/i,
+    fix: (_, m) => ({ cause: `The agent ran a package script, but there is no "${m[1]}" script in package.json.`, fix: `Add a "${m[1]}" script, or write in ${GUIDE} which command the agent should run instead.` }),
+  },
+  {
+    test: /(?:^|:\s)([\w.+-]+): (?:command )?not found|'([\w.+-]+)' is not recognized/i,
+    fix: (_, m) => ({ cause: `${m[1] ?? m[2]} isn't installed where the agent runs.`, fix: `Install ${m[1] ?? m[2]}, or write in ${GUIDE} which command to use instead.` }),
+  },
+  {
+    test: /(?:cannot access|cannot open|can't open|no such file or directory|ENOENT)[^']*?(?:'([^']+)')?/i,
+    fix: (program, m) => {
+      const path = m[1] ?? /'([^']+)'/.exec(m.input ?? "")?.[1];
+      return { cause: `${program} looked for ${path ? `'${path}'` : "a file or folder"}, which isn't there.`, fix: `If the agent guessed the path, write the right folders in ${GUIDE}. If the file should exist, create it or ask the agent to.` };
+    },
+  },
+  {
+    test: /error TS\d+/,
+    fix: () => ({ cause: "The TypeScript check found type errors after the agent's change.", fix: `Send the error to the agent to fix, and add "run the type check before you finish" to ${GUIDE}.` }),
+  },
+  {
+    test: /\[rejected\]|non-fast-forward|fetch first/i,
+    fix: () => ({ cause: "The push was rejected because the remote branch has commits the agent doesn't have.", fix: "Pull or fetch and merge the remote branch first, then push again. Never force-push a shared branch." }),
+  },
+  {
+    test: /\bfail(?:ed|ing|s)?\b.*\btests?\b|\btests?\b.*\bfail|AssertionError|\bFAIL\b/i,
+    fix: () => ({ cause: "Tests failed after the agent's change.", fix: "Send the failing test to the agent to fix. If the test itself is out of date, tell the agent so it updates the test instead." }),
+  },
+];
+
+function shellStepFix(message: string): GroupFix | null {
+  const step = SHELL_STEP.exec(message.trim());
+  if (!step) return null;
+  const [, program, code, line = ""] = step;
+  if (/was not allowed to run/.test(message)) return { cause: `Your permission settings blocked ${program}.`, fix: `Allow ${program} in .claude/settings.json if it's safe there, or write in ${GUIDE} what the agent should do instead.` };
+  for (const rule of SHELL_RULES) {
+    const match = line.match(rule.test);
+    if (match) return rule.fix(program, match);
+  }
+  if (!line && code) return { cause: `${program} stopped with exit code ${code}, and the plugin sent no error line.`, fix: "Update the Uncoil plugin so failed steps include their first error line, or open the step in your terminal history." };
+  return null;
+}
+
 /** Cause and one-line fix for an error group, or null when no rule matches (the group then shows no fix line). */
 export function suggestGroupFix(group: GroupFixInput): GroupFix | null {
   const text = [group.errorType, group.message, group.sample].filter(Boolean).join(" ");
   if (!text) return null;
+  // Only coding agent plugins send tool_error with this message shape; app agents keep the general rules below.
+  const shell = group.errorType === "tool_error" && group.message ? shellStepFix(group.message) : null;
+  if (shell) return shell;
   const tool = (group.tool ?? "").trim().slice(0, 60);
   const rule = RULES.find((candidate) => candidate.test.test(text));
   return rule ? rule.fix(tool) : null;

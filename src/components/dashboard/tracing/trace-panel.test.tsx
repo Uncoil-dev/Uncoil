@@ -78,6 +78,7 @@ describe("TracePanel recovered label", () => {
     try {
       const html = panel({});
       expect(html).toContain(">2 failed steps</span>");
+      expect(html).toContain("text-[#FF8A8A]");
       expect(html).toContain('title="The run finished, but 2 steps failed along the way"');
     } finally {
       useQuery.mockImplementation(() => undefined);

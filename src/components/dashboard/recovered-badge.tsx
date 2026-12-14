@@ -9,10 +9,15 @@ export function recoveredTries(run: { status?: string; errorCount?: number } | n
 
 /** Counts error spans, not attempts: one failed attempt can record several errors. */
 export function recoveredLabel(errors: number): string {
-  return `Recovered after ${errors} ${errors === 1 ? "error" : "errors"}`;
+  return `The run finished, but ${errors} ${errors === 1 ? "step" : "steps"} failed along the way`;
 }
 
-/** Neutral "Recovered" label for a run that failed, retried and then succeeded. */
+/** Short badge text for a finished run that had failed steps. */
+export function failedStepsText(errors: number): string {
+  return `${errors} failed ${errors === 1 ? "step" : "steps"}`;
+}
+
+/** Neutral "N failed steps" label for a run that finished even though some steps failed. */
 export function RecoveredBadge({ tries, tone = "light" }: { tries: number; tone?: "light" | "dark" }) {
   if (tries <= 0) return null;
   const label = recoveredLabel(tries);
@@ -26,7 +31,7 @@ export function RecoveredBadge({ tries, tone = "light" }: { tries: number; tone?
       )}
     >
       <RotateCcw aria-hidden className="size-3" />
-      Recovered
+      {failedStepsText(tries)}
     </span>
   );
 }

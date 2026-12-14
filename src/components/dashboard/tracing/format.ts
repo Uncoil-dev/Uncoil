@@ -507,7 +507,7 @@ export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reaso
 
 /** Accessible name for a trace row: its name (or short run id), whether it failed, and when it started. */
 export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string; recovered?: number | boolean | string }) {
-  const status = runRecovered(row) ? "recovered" : Number(row.errorCount) > 0 ? "failed" : "succeeded";
+  const status = runRecovered(row) ? "finished with failed steps" : Number(row.errorCount) > 0 ? "failed" : "succeeded";
   return `${row.traceName || row.runId.slice(0, 12)}, ${status}, ${formatTime(row.startedAt)}`;
 }
 
@@ -622,8 +622,8 @@ export function runRecovered(row: { recovered?: number | boolean | string }) {
 
 /** The error-rate tile counts failed runs only; runs that hit errors and finished through a retry are listed apart. */
 export function errorRateHint(stats: { errors: number; recovered?: number }) {
-  const failed = `${compactNumber(stats.errors)} failed`;
-  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} recovered` : failed;
+  const failed = `${compactNumber(stats.errors)} ${stats.errors === 1 ? "run" : "runs"} failed`;
+  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} finished with failed steps` : failed;
 }
 
 const TYPED_RANGE_UNITS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };

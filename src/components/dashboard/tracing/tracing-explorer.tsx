@@ -34,7 +34,7 @@ import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { neighbourRunIds, prefetchSpans } from "./span-prefetch";
 import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, startingQuery, traceRowLabel, traceTotals } from "./format";
-import { recoveredLabel } from "../recovered-badge";
+import { failedStepsText, recoveredLabel } from "../recovered-badge";
 import { EmptyNotice } from "../empty/empty-notice";
 import { SampleDataBanner } from "./sample-data-controls";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
@@ -618,7 +618,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                     {columns.map((id, index) => (
                       <td key={id} className="border-b border-[#1F242C] bg-[#10141A] px-2.5 py-1.5">
                         {index === 0 ? <span className="whitespace-nowrap" title={`Totals for the ${totals.count} traces listed on this page, after filters`}>Totals</span>
-                          : id === "status" ? `${totals.errors} error${totals.errors === 1 ? "" : "s"}`
+                          : id === "status" ? `${totals.errors} failed step${totals.errors === 1 ? "" : "s"}`
                           : id === "cost" ? formatCost(totals.costUsd)
                           : id === "latency" ? `p50 ${formatDuration(totals.p50Ms)}` : null}
                       </td>
@@ -686,7 +686,7 @@ function cell(id: string, row: TraceRow, update: (patch: TraceQuery, resetPage?:
   switch (id) {
     case "startedAt": return <time dateTime={new Date(parseTime(row.startedAt)).toISOString()} title={fullTimestamp(row.startedAt)} className="font-mono text-xs text-[#C9CED6]">{relativeTime(row.startedAt, clock)}</time>;
     case "status": return runRecovered(row)
-      ? <span title={recoveredLabel(Number(row.errorCount))} className="rounded bg-[#1F242C] px-2 py-0.5 font-mono text-xs text-[#C9CED6]">recovered</span>
+      ? <span title={recoveredLabel(Number(row.errorCount))} className="rounded bg-[#1F242C] px-2 py-0.5 font-mono text-xs text-[#C9CED6]">{failedStepsText(Number(row.errorCount))}</span>
       : Number(row.errorCount) > 0
       ? <span className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{Number(row.errorCount)} error{Number(row.errorCount) === 1 ? "" : "s"}</span>
       : <span className="rounded bg-[#15301F] px-2 py-0.5 font-mono text-xs text-[#5BE3A0]">ok</span>;

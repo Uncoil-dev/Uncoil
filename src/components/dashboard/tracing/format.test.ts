@@ -552,9 +552,9 @@ test("a run saved by a retry reads as recovered, and the error rate hint keeps i
   assert.equal(runRecovered({ recovered: "1" }), true);
   assert.equal(runRecovered({ recovered: 0 }), false);
   assert.equal(runRecovered({}), false);
-  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 recovered");
-  assert.equal(errorRateHint({ errors: 0 }), "0 failed");
-  assert.match(traceRowLabel({ traceName: "checkout agent", runId: "run_1", errorCount: 2, recovered: 1, startedAt: new Date(0).toISOString() }), /^checkout agent, recovered, /);
+  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 runs failed · 2 finished with failed steps");
+  assert.equal(errorRateHint({ errors: 0 }), "0 runs failed");
+  assert.match(traceRowLabel({ traceName: "checkout agent", runId: "run_1", errorCount: 2, recovered: 1, startedAt: new Date(0).toISOString() }), /^checkout agent, finished with failed steps, /);
 });
 
 test("tokenSplit: cache counts inside the input are subtracted, counts beyond it are added", () => {

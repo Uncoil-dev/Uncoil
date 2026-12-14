@@ -35,6 +35,13 @@ describe("crashFingerprint", () => {
     expect(crashFingerprint({ ...base, stack: "Error\n    at baz (b.js:2:2)" })).not.toBe(fp);
   });
 
+  it("gives the server error and the browser screen it caused one fingerprint through the shared digest", () => {
+    const server = { ...base, message: "fetch failed", digest: "2093848112" };
+    const browser = { source: "browser" as const, message: "An error occurred in the Server Components render.", stack: "Error\n    at x (page.js:1:1)", digest: "2093848112" };
+    expect(crashFingerprint(browser)).toBe(crashFingerprint(server));
+    expect(crashFingerprint({ ...browser, digest: "other" })).not.toBe(crashFingerprint(server));
+  });
+
   it("ignores per-request ids so repeats share one fingerprint", () => {
     const a = { ...base, message: "POST /api/ingest span storage: [Request ID: d74de3d675bd3476] Server Error" };
     const b = { ...base, message: "POST /api/ingest span storage: [Request ID: be8704ed23889a09] Server Error" };

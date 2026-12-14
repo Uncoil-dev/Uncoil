@@ -28,6 +28,9 @@ export function scrub(text: string) {
 const volatileId = /\[Request ID: [^\]]*\]|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{12,}\b/gi;
 
 export function crashFingerprint(report: CrashReport) {
+  // Next gives a server error and the error screen it causes in the browser the same digest,
+  // so one incident is keyed by it and sends one email, not one per side.
+  if (report.digest) return createHash("sha256").update(`digest|${report.digest}`).digest("hex").slice(0, 16);
   const message = report.message.replace(volatileId, "#");
   const firstFrame = clip(report.stack, 2000).split("\n").find((line) => line.trim().startsWith("at ")) ?? "";
   return createHash("sha256").update([report.source, message, firstFrame].join("|")).digest("hex").slice(0, 16);

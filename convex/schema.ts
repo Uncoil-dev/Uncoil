@@ -149,6 +149,11 @@ export default defineSchema({
   }).index("by_projectId_and_signature", ["projectId", "signature"])
     .index("by_cameBackAlertedAt", ["cameBackAlertedAt"]),
 
+  // One AI-written cause and fix per error group, written the first time someone opens the group and kept for everyone.
+  errorGroupExplanations: defineTable({
+    projectId: v.id("projects"), signature: v.string(), cause: v.string(), fix: v.string(), createdAt: v.number(),
+  }).index("by_projectId_and_signature", ["projectId", "signature"]),
+
   // When new data last reached a project, moved at most once a minute (see projectActivity.ts).
   projectActivity: defineTable({
     projectId: v.id("projects"),

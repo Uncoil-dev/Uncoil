@@ -49,28 +49,44 @@ export function guardStopOf(span: Pick<SpanEvent, "toolName" | "metadata">) {
   return typeof primitive === "string" && GUARD_PRIMITIVES.has(primitive) ? primitive : undefined;
 }
 
+/**
+ * Spans of one run often arrive in parallel, so two writes to the same run or session row can collide.
+ * Convex rejects the loser without saving anything, so trying it again is safe.
+ */
+async function retryOnConflict<T>(write: () => Promise<T>, attempts = 4): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await write();
+    } catch (error) {
+      const conflict = String(error instanceof Error ? error.message : error).includes("OptimisticConcurrencyControlFailure");
+      if (!conflict || attempt >= attempts) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25 * attempt + Math.random() * 50));
+    }
+  }
+}
+
 export async function recordRunSummary(span: SpanEvent) {
-  return getConvexClient().mutation(api.agentRuns.upsertRunFromSpan, {
+  return retryOnConflict(() => getConvexClient().mutation(api.agentRuns.upsertRunFromSpan, {
     serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
     runId: span.runId, projectId: span.projectDocId as Id<"projects">, costUsd: span.costUsd, spanType: span.spanType, createdAt: span.createdAt,
     modelId: span.modelId || undefined, sessionId: span.sessionId || undefined,
     environment: span.environment || undefined, release: span.release || undefined,
     spanId: span.spanId || undefined, latencyMs: span.latencyMs || undefined, guardStop: guardStopOf(span),
     testTrace: span.tags?.includes(TEST_TRACE_TAG) || undefined,
-  });
+  }));
 }
 
 /** Adds the span to its Convex session summary; a no-op for spans without a session. */
 export async function recordSessionSummary(span: SpanEvent, isNewTrace: boolean) {
   if (span.sessionId) {
     const status = span.spanType === "error" ? "failed" : span.spanType === "run_end" ? "completed" : "running";
-    await getConvexClient().mutation(api.sessions.upsertFromSpan, {
+    await retryOnConflict(() => getConvexClient().mutation(api.sessions.upsertFromSpan, {
       serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
       projectId: span.projectDocId as Id<"projects">, sessionId: span.sessionId, endUserId: span.endUserId || undefined,
       environment: span.environment || undefined, release: span.release || undefined,
       traceName: span.traceName || undefined, tags: span.tags ?? [], createdAt: span.createdAt,
       costUsd: span.costUsd, status, isNewTrace, spanId: span.spanId || undefined,
-    });
+    }));
   }
 }
 

@@ -35,6 +35,11 @@ describe("crashFingerprint", () => {
     expect(crashFingerprint({ ...base, stack: "Error\n    at baz (b.js:2:2)" })).not.toBe(fp);
   });
 
+  it("ignores Convex document ids so the same write conflict on different rows sends one email", () => {
+    const conflict = (id: string) => ({ ...base, message: `POST /api/ingest span storage: {"code":"OptimisticConcurrencyControlFailure","message":"Documents changed: ${id}"}` });
+    expect(crashFingerprint(conflict("j575nz63nhrb74cbg00ajzpj9n8m2es6"))).toBe(crashFingerprint(conflict("n97bw2147xd9nc013fes7qr3gh8m2jcf")));
+  });
+
   it("gives the server error and the browser screen it caused one fingerprint through the shared digest", () => {
     const server = { ...base, message: "fetch failed", digest: "2093848112" };
     const browser = { source: "browser" as const, message: "An error occurred in the Server Components render.", stack: "Error\n    at x (page.js:1:1)", digest: "2093848112" };

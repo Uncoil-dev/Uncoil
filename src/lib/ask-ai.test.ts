@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDigest, buildUserMessage, labelSteps, neutralizeTags, sanitizeHistory, quickAnswer, redactSecrets, resolveCitations, type AskSpan } from "./ask-ai.ts";
+import { buildDigest, buildUserMessage, demoAnswer, labelSteps, neutralizeTags, sanitizeHistory, quickAnswer, redactSecrets, resolveCitations, type AskSpan } from "./ask-ai.ts";
 
 const spans: AskSpan[] = [
   { spanId: "a", spanType: "llm", modelId: "gpt-x", createdAt: "2026-01-01 10:00:00", latencyMs: 900, costUsd: 0.02, input: "hi uncoil_sk_live_abc123 me@x.com" },
@@ -27,6 +27,13 @@ test("quick answers cover failures, slowness, cost", () => {
   assert.equal(quickAnswer("which step was slowest", spans)?.stepIds[0], "b");
   assert.equal(quickAnswer("where did the cost come from", spans)?.stepIds[0], "a");
   assert.equal(quickAnswer("tell me a joke", spans), null);
+});
+
+test("the public demo answers without the server and never returns nothing", () => {
+  assert.deepEqual(demoAnswer("What went wrong in this trace?", spans).stepIds, ["c"]);
+  const other = demoAnswer("tell me a joke", spans);
+  assert.match(other.answer, /demo/i);
+  assert.deepEqual(other.stepIds, []);
 });
 
 test("the failure answer does not double the error message's own full stop", () => {

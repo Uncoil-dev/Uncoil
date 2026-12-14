@@ -25,8 +25,8 @@ export function collapseFlowReturns(nodes: Array<{ key: string }>, input: FlowEd
   return [...edges.values()];
 }
 
-/** Shared Flow rules for one trace and server aggregation: parent-aware first-seen order, callers and returns. */
-export function flowGraph(steps: FlowStep[], collapseReturns = true) {
+/** Steps in the order they ran: each parent's children by start time, depth first. Malformed or cyclic parents never hide a step. */
+export function flowOrder(steps: FlowStep[]) {
   const byId = new Map(steps.map((step) => [step.id, step]));
   const children = new Map<string, FlowStep[]>();
   for (const step of byId.values()) {
@@ -47,6 +47,12 @@ export function flowGraph(steps: FlowStep[], collapseReturns = true) {
   };
   visit(children.get("") ?? []);
   visit(sort([...byId.values()])); // Malformed/cyclic parent references must not hide steps.
+  return ordered;
+}
+
+/** Shared Flow rules for one trace and server aggregation: parent-aware first-seen order, callers and returns. */
+export function flowGraph(steps: FlowStep[], collapseReturns = true) {
+  const ordered = flowOrder(steps);
   const nodes = new Map<string, FlowNode>(), edges = new Map<string, FlowEdge>();
   const durations = new Map<string, number[]>();
   const marker = (key: string, name: string): FlowNode => ({ key, name, type: key, spanIds: [], failed: 0, latencyMs: 0, costUsd: 0, children: [], depth: 0 });

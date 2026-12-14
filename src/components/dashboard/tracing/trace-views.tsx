@@ -9,7 +9,8 @@ export { stepKind };
 import { layoutWithElk } from "./elk-layout";
 import type { CanvasEdge, CanvasNode } from "./trace-canvas";
 import { TraceCanvasNode } from "./trace-canvas-nodes";
-import { flowGraph, flowNodeWidth, flowEdgePresentation, type FlowStep } from "@/lib/trace-flow";
+import { flowNodeWidth, flowEdgePresentation } from "@/lib/trace-flow";
+import { FlowStory } from "./flow-story";
 
 /** The span fields the views need; the panel's Span type satisfies it. */
 export type ViewSpan = {
@@ -309,17 +310,8 @@ export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect }: {
   const [positionedNodes, setPositionedNodes] = useState<CanvasNode[]>([]);
   const previous = useRef(new Map<string, { x: number; y: number }>());
   const flattened = useMemo(() => {
-    if (mode === "flow") {
-      const steps: FlowStep[] = [];
-      const stack = [...roots];
-      while (stack.length) {
-        const node = stack.pop()!, span = spans.get(node.id);
-        steps.push({ id: node.id, parentSpanId: node.parentSpanId, name: node.name, type: span?.spanType ?? node.type,
-          startedAt: node.startTime.getTime(), latencyMs: Number(span?.latencyMs ?? 0), costUsd: Number(span?.costUsd ?? 0), failed: span ? isFailed(span) : false });
-        stack.push(...node.children);
-      }
-      return flowGraph(steps);
-    }
+    // Flow is drawn as a list of rounds by FlowStory, not on the canvas.
+    if (mode === "flow") return { items: [], edges: [] };
     const tree = (mode === "aggregated" ? aggregatedTree : expandedTree)(roots, spans, isFailed);
     const items: GraphNode[] = [];
     const edges: Array<{ id: string; source: string; target: string; count: number; errors: number; back?: number }> = [];
@@ -338,8 +330,9 @@ export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect }: {
   useEffect(() => { previous.current = new Map(); }, [mode]);
 
   useEffect(() => {
+    if (mode === "flow") return;
     let active = true;
-    layoutWithElk("trace-steps", flattened.items.map((node) => ({ id: node.key, width: flowNodeWidth(node.type), height: 62 })), flattened.edges, previous.current, mode === "flow" ? "DOWN" : "RIGHT")
+    layoutWithElk("trace-steps", flattened.items.map((node) => ({ id: node.key, width: flowNodeWidth(node.type), height: 62 })), flattened.edges, previous.current, "RIGHT")
       .then((positions) => {
         if (!active) return;
         previous.current = positions;
@@ -353,7 +346,7 @@ export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect }: {
           focusable: node.spanIds.length > 0,
           selectable: node.spanIds.length > 0,
           ariaLabel: node.spanIds.length === 0 ? undefined : [node.name, node.spanIds.length > 1 ? `${node.spanIds.length} steps` : "", formatDuration(node.latencyMs), node.costUsd ? formatCost(node.costUsd) : "", node.failed ? `${node.failed} failed` : ""].filter(Boolean).join(" · "),
-          data: { kind: node.type, name: node.name, runs: node.spanIds.length, vertical: mode === "flow", spanIds: node.spanIds, failed: node.failed, latencyMs: node.latencyMs, costUsd: node.costUsd },
+          data: { kind: node.type, name: node.name, runs: node.spanIds.length, spanIds: node.spanIds, failed: node.failed, latencyMs: node.latencyMs, costUsd: node.costUsd },
         } as CanvasNode)));
       });
     return () => { active = false; };
@@ -367,20 +360,17 @@ export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect }: {
   const nodeById = useMemo(() => new Map(flattened.items.map((node) => [node.key, node])), [flattened]);
   const focusNodeId = selectedId ? flattened.items.find((node) => node.spanIds.includes(selectedId))?.key : null;
   const edges: CanvasEdge[] = useMemo(() => {
-    const at = new Map(positionedNodes.map((node) => [node.id, node.position]));
     return flattened.edges.map((edge) => {
-      // In Flow, an arrow that points back up is a loop: it leaves and enters on the right so it does not cross the cards.
-      const loop = mode === "flow" && (at.get(edge.target)?.y ?? 0) <= (at.get(edge.source)?.y ?? 0);
       return {
         ...edge,
-        ...flowEdgePresentation(edge, loop),
-        ...(mode !== "flow" ? { sourceHandle: undefined, targetHandle: undefined } : {}),
+        ...flowEdgePresentation(edge, false),
+        sourceHandle: undefined, targetHandle: undefined,
         focusable: true,
         ariaLabel: `${nodeById.get(edge.source)?.name ?? "Step"} leads to ${nodeById.get(edge.target)?.name ?? "step"}${edge.count > 1 ? `, ${edge.count} times` : ""}${edge.back ? `, and back ${edge.back} ${edge.back === 1 ? "time" : "times"}` : ""}`,
 
       };
     });
-  }, [flattened, nodeById, positionedNodes, mode]);
+  }, [flattened, nodeById]);
   // A grouped card holds several steps: each click opens the next one, so every run can be reached from the graph.
   const selectNode = (node: CanvasNode) => {
     const ids = (node.data.spanIds as string[] | undefined) ?? [];
@@ -393,14 +383,14 @@ export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect }: {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#1F242C] px-2 py-1">
         <div role="group" aria-label="Graph mode" className="flex rounded-sm border border-[#262C35] p-0.5 text-xs">
-          {([["flow", "Flow", "What the agent did, in order: each distinct step once with its run count; loops show as arrows back"], ["expanded", "All steps", "Every step as its own card"], ["aggregated", "Grouped", "Repeated steps with the same name under the same parent are merged into one card (×N)"]] as const).map(([item, label, hint]) => (
+          {([["flow", "Flow", "What the agent did, top to bottom: each model or agent step with the tools it called; repeats are folded with a count"], ["expanded", "All steps", "Every step as its own card"], ["aggregated", "Grouped", "Repeated steps with the same name under the same parent are merged into one card (×N)"]] as const).map(([item, label, hint]) => (
             <button key={item} type="button" aria-pressed={mode === item} onClick={() => setMode(item)} title={hint}
               className={`rounded-sm px-2 py-0.5 ${mode === item ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>{label}</button>
           ))}
         </div>
-        <span className="hidden text-[11px] text-[#6B7380] sm:inline">Drag to pan · scroll or pinch to zoom · 0 to fit</span>
+        {mode === "flow" ? null : <span className="hidden text-[11px] text-[#6B7380] sm:inline">Drag to pan · scroll or pinch to zoom · 0 to fit</span>}
       </div>
-      {nodes.length ? <TraceCanvas nodes={nodes} edges={edges} nodeTypes={{ traceCard: TraceCanvasNode }} focusId={focusNodeId} label="Step graph" onNodeClick={selectNode} /> : <p className="flex min-h-0 flex-1 items-center justify-center text-sm text-[#8B93A1]">Laying out steps…</p>}
+      {mode === "flow" ? <FlowStory roots={roots} spans={spans} selectedId={selectedId} isFailed={isFailed} onSelect={onSelect} /> : nodes.length ? <TraceCanvas nodes={nodes} edges={edges} nodeTypes={{ traceCard: TraceCanvasNode }} focusId={focusNodeId} label="Step graph" onNodeClick={selectNode} /> : <p className="flex min-h-0 flex-1 items-center justify-center text-sm text-[#8B93A1]">Laying out steps…</p>}
     </div>
   );
 }

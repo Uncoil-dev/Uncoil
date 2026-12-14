@@ -453,9 +453,8 @@ export function DashboardSidebar({
       {liveProject && showPanel ? (
         <FinishSetupCard
           projectId={projectId}
-          hasSavedView={Boolean(savedViews?.length)}
           tracingHref={workspaceHref("tracing")}
-          keysHref={`${projectDashboardHref}/api-keys`}
+          alertsHref={workspaceHref("alerts")}
           onNavClick={close}
         />
       ) : null}

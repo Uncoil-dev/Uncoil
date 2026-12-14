@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { afterEach, beforeEach } from "node:test";
-import { getPublicOrigin } from "./public-origin.ts";
+import { getPublicOrigin, isSameOriginRequest } from "./public-origin.ts";
 
 const saved = process.env.NEXT_PUBLIC_SITE_URL;
 
@@ -72,4 +72,11 @@ test("treats local forwarded hosts as unusable", () => {
 test("does not treat hosts that merely start with localhost as local", () => {
   const r = req("http://localhost:3000/a", { "x-forwarded-host": "localhost.example.com" });
   assert.equal(getPublicOrigin(r), "https://localhost.example.com");
+});
+
+test("a browser call from the public site counts as same origin behind the proxy", () => {
+  const r = req("http://localhost:3000/api/x", { "x-forwarded-host": "eu.cloud.example.com", "x-forwarded-proto": "https", origin: "https://eu.cloud.example.com" });
+  assert.equal(isSameOriginRequest(r), true);
+  assert.equal(isSameOriginRequest(req("http://localhost:3000/api/x", { "x-forwarded-host": "eu.cloud.example.com", origin: "https://evil.example.net" })), false);
+  assert.equal(isSameOriginRequest(req("http://localhost:3000/api/x", { "x-forwarded-host": "eu.cloud.example.com" })), false);
 });

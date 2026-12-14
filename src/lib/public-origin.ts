@@ -19,3 +19,13 @@ export function getPublicOrigin(request: Request): string {
   if (site && !isLocal(site.replace(/^https?:\/\//, ""))) return site.replace(/\/+$/, "");
   return url.origin;
 }
+
+/**
+ * True when a browser request came from this site's own pages. Compares the Origin header with the
+ * public origin, since behind the proxy the request URL itself is localhost.
+ */
+export function isSameOriginRequest(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  return origin === getPublicOrigin(request) || origin === new URL(request.url).origin;
+}

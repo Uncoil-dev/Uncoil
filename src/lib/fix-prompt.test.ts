@@ -80,6 +80,20 @@ describe("fixAgentLinks", () => {
     }
   });
 
+  it("opens Claude Code in the agent's repository when the run names one", () => {
+    const [claude] = fixAgentLinks("Fix it.", { ...target, repo: "acme/support-bot" });
+    expect(claude.href).toMatch(/^claude-cli:\/\/open\?repo=acme%2Fsupport-bot&q=/);
+    expect(decodeURIComponent(claude.href.split("&q=")[1])).not.toContain("home folder");
+  });
+
+  it("tells the agent to move to the right folder when the repository is unknown", () => {
+    for (const repo of [undefined, "support-bot", "../x/y"]) {
+      const [claude] = fixAgentLinks("Fix it.", { ...target, repo });
+      expect(claude.href.startsWith("claude-cli://open?q=")).toBe(true);
+      expect(decode(claude.href)).toMatch(/^This session may have opened in your home folder/);
+    }
+  });
+
   it("cuts a long prompt to fit each app but keeps the run link at the end", () => {
     const long = "x".repeat(FIX_PROMPT_MAX_CHARS);
     const [claude, cursor] = fixAgentLinks(long, target);

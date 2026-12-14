@@ -264,9 +264,12 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       toolName: span.toolName ?? "", errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
     })));
     if (!prompt || typeof window === "undefined") return { fixLinks: [], fixText: "" };
-    const run = { runId, url: traceLinkUrl(window.location.href, runId, problemId) };
+    // Coding agent plugins tag runs with github:owner/name so the fix opens in the person's own clone.
+    const tags = summary?.tags ?? spans?.find((span) => span.tags?.length)?.tags ?? [];
+    const repo = tags.find((tag) => tag.startsWith("github:"))?.slice("github:".length);
+    const run = { runId, url: traceLinkUrl(window.location.href, runId, problemId), repo };
     return { fixLinks: fixAgentLinks(prompt, run), fixText: fixPromptText(prompt, run) };
-  }, [spans, firstError, runId, problemId]);
+  }, [spans, firstError, runId, problemId, summary?.tags]);
   const [fixCopied, setFixCopied] = useState(false);
   const recovered = useMemo(() => recoveredFailures((spans ?? []).map((span) => ({ ...span, createdAt: toIso(span.createdAt) }))), [spans]);
 

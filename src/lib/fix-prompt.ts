@@ -76,11 +76,19 @@ export function fixPromptText(prompt: string, run: { runId: string; url: string 
   return `${prompt}\n\n## The run in Uncoil\n${run.url}\nRun id: ${run.runId}`;
 }
 
-export function fixAgentLinks(prompt: string, run: { runId: string; url: string }): FixAgentLink[] {
+/** A GitHub owner/name slug, the form Claude Code's link accepts to open the person's own clone. */
+const REPO_SLUG = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+const UNKNOWN_FOLDER = "This session may have opened in your home folder. Before changing anything, move to the repository of the agent that failed, or ask me which one it is.\n\n";
+
+export function fixAgentLinks(prompt: string, run: { runId: string; url: string; repo?: string }): FixAgentLink[] {
+  const repo = run.repo && REPO_SLUG.test(run.repo) && !run.repo.includes("..") ? run.repo : "";
   const tail = `\n\n## The run in Uncoil\n${run.url}\nRun id: ${run.runId}. If the Uncoil MCP tools are connected, call get_run with this id to read every step.`;
   const fit = (max: number) => (prompt.length + tail.length <= max ? prompt + tail : `${prompt.slice(0, Math.max(0, max - tail.length - 10))}… [cut]${tail}`);
 
-  const claude = `claude-cli://open?q=${encodeURIComponent(fit(CLAUDE_CODE_MAX_PROMPT))}`;
+  // With a repo, Claude Code opens the clone where the person last ran it; without one it starts in the home folder.
+  const claude = repo
+    ? `claude-cli://open?repo=${encodeURIComponent(repo)}&q=${encodeURIComponent(fit(CLAUDE_CODE_MAX_PROMPT))}`
+    : `claude-cli://open?q=${encodeURIComponent(UNKNOWN_FOLDER + fit(CLAUDE_CODE_MAX_PROMPT - UNKNOWN_FOLDER.length))}`;
   let cursor = "";
   for (let max = FIX_PROMPT_MAX_CHARS + tail.length; max > tail.length; max -= 250) {
     cursor = `https://cursor.com/link/prompt?text=${encodeURIComponent(fit(max))}`;

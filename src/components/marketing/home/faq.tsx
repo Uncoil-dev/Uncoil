@@ -33,9 +33,14 @@ function Toggle() {
   );
 }
 
+// Top-level sections of the public site. Other paths in an answer, such as an API's "/v1",
+// stay plain text so they never become links to pages that do not exist.
+const SITE_SECTIONS = "about|answers|best-llm-observability-tools|blog|changelog|compare|contact|cookie-policy|docs|health-report|how-we-work|integrations|pricing|privacy|product|rate-limits|roadmap|security|startups|status|switch|terms|tools|use-cases";
+const SITE_PATH = new RegExp(`((?<=^|[\\s(])\\/(?:${SITE_SECTIONS})(?:\\/[a-z0-9][a-z0-9\\-/#]*[a-z0-9])?(?![a-z0-9\\-]))`, "g");
+
 /** Site paths in an answer ("/docs/evaluation") become links; the rest stays plain text. */
 export function linkPaths(text: string): ReactNode[] {
-  return text.split(/((?<=^|[\s(])\/[a-z0-9][a-z0-9\-/#]*[a-z0-9])/g).map((part, i) =>
+  return text.split(SITE_PATH).map((part, i) =>
     i % 2 ? (
       <Link key={i} href={part} className="underline underline-offset-4 hover:text-black">
         {part}

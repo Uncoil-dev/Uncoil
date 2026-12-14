@@ -579,7 +579,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
       ) : null}
-      {failed ? <FixBox step={span} recovered={recovered} actions={fixActions} /> : null}
+      {failed ? <FixBox step={span} recovered={recovered} actions={fixActions} askFeedback={projectId !== DEMO_PROJECT_ID} /> : null}
       {drift ? (
         <p role="status" className="rounded-lg border border-[#3A3420] bg-[#16140C] p-3 text-sm text-[#E8D9A0]">
           Arguments differ from earlier {span.toolName} calls

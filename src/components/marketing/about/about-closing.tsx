@@ -10,7 +10,7 @@ import { PLACES } from "./about-data";
 /**
  * How to reach the builder: a signed note with the email address and a free start on the left,
  * the public places to find the code and packages on the right, and a line for anyone who came
- * looking for another company called Uncoil.
+ * looking for another company called Uncoil, with the legal note about the former name.
  */
 export function AboutClosing({ profiles }: { profiles: readonly string[] }) {
   return (
@@ -64,6 +64,10 @@ export function AboutClosing({ profiles }: { profiles: readonly string[] }) {
             <h3 className={`text-[#eceae3]/60 ${LABEL}`}>Looking for another Uncoil?</h3>
             <p className="mt-2 text-[15px] leading-6 text-[#eceae3]/70">
               The name is shared by other companies. This site, uncoil.dev, is the AI agent observability product. If you searched for something unrelated to AI agents, you may be looking for a different business.
+            </p>
+            <p className="mt-3 text-[13px] leading-5 text-[#eceae3]/55">
+              Uncoil, formerly Tracify – not affiliated with Tracify GmbH (
+              <a href="https://tracify.ai/" target="_blank" rel="noopener noreferrer" className="underline decoration-[#eceae3]/30 underline-offset-2 hover:text-[#f4d44d]">tracify.ai</a>).
             </p>
           </div>
         </div>

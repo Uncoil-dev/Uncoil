@@ -1,4 +1,4 @@
-import { ORG_PROFILES } from "@/lib/about";
+import { BRAND_JSON_LD } from "@/lib/about";
 import { ConvexClientProvider } from "@/components/convex-provider";
 import { cookies } from "next/headers";
 import { getToken } from "@/lib/auth-server";
@@ -49,11 +49,6 @@ export const rootMetadata: Metadata = {
   twitter: { card: "summary_large_image", title: "Uncoil | AI agent observability and evaluation", description: "Agent observability for traces, cost, quality, prompts, and alerts.", images: [ogImageUrl({ title: "Every agent run, on the record.", kicker: "AI agent observability", sub: "Traces, cost, quality and alerts in one place.", kind: "home" })] },
 };
 
-const structuredData = [
-  { "@context": "https://schema.org", "@type": "Organization", name: "Uncoil", url: "https://www.uncoil.dev", logo: "https://www.uncoil.dev/logo.png", alternateName: ["Uncoil AI agent observability", "uncoil.dev"], description: "Uncoil is an observability and evaluation platform for AI agents, at uncoil.dev.", sameAs: ORG_PROFILES },
-  { "@context": "https://schema.org", "@type": "WebSite", name: "Uncoil", url: "https://www.uncoil.dev", description: "AI agent observability and evaluation." },
-];
-
 /** Asking Convex for a token costs a backend call on every page load. Signed-out visitors, crawlers and uptime checks have no session cookie, so they skip it. */
 async function initialConvexToken() {
   if (!isCloudDeployment) return null;
@@ -66,7 +61,7 @@ export async function SiteRoot({ lang = "en", children }: Readonly<{ lang?: stri
   return (
     <html lang={lang} className={`${geistSans.variable} ${geistMono.variable} ${GeistPixelSquare.variable} h-full`}>
       <body className="min-h-full flex flex-col bg-background text-foreground">
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(BRAND_JSON_LD) }} />
         <ConvexClientProvider initialToken={await initialConvexToken()}>
           <TooltipProvider><SiteChrome>{children}</SiteChrome><ConsentBanner /></TooltipProvider>
         </ConvexClientProvider>

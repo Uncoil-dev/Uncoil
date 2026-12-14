@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ORG_PROFILES } from "./about";
+import { BRAND_JSON_LD, BRAND_PROFILES, ORG_ID, ORG_PROFILES } from "./about";
 
 describe("ORG_PROFILES", () => {
   it("lists the public profile URLs in a stable order", () => {
@@ -15,5 +15,22 @@ describe("ORG_PROFILES", () => {
     for (const url of ORG_PROFILES) {
       expect(new URL(url).protocol).toBe("https:");
     }
+  });
+});
+
+describe("brand structured data", () => {
+  it("names the site and the company Uncoil, linked to each other", () => {
+    const [org, site] = BRAND_JSON_LD;
+    expect(org).toMatchObject({ "@type": "Organization", "@id": ORG_ID, name: "Uncoil", url: "https://www.uncoil.dev/" });
+    expect(site).toMatchObject({ "@type": "WebSite", name: "Uncoil", url: "https://www.uncoil.dev/", publisher: { "@id": ORG_ID } });
+    expect(site.alternateName).toContain("uncoil.dev");
+  });
+
+  it("points sameAs at every public profile, the package pages included", () => {
+    const [org] = BRAND_JSON_LD;
+    expect(org.sameAs).toEqual(BRAND_PROFILES);
+    for (const url of ORG_PROFILES) expect(BRAND_PROFILES).toContain(url);
+    expect(BRAND_PROFILES).toContain("https://github.com/Uncoil-dev");
+    expect(new Set(BRAND_PROFILES).size).toBe(BRAND_PROFILES.length);
   });
 });

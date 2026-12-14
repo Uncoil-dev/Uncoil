@@ -66,10 +66,6 @@ export function SiteFooter() {
         <div className={`flex flex-col gap-4 border-t border-[#eceae3]/15 py-6 text-[#eceae3]/55 md:flex-row md:items-center md:justify-between ${LABEL}`}>
           <div className="grid gap-1.5">
             <span>© {new Date().getFullYear()} Uncoil</span>
-            <span className="normal-case tracking-normal">
-              formerly Tracify – not affiliated with Tracify GmbH (
-              <a href="https://tracify.ai/" target="_blank" rel="noopener noreferrer" className="underline decoration-[#f4d44d]/60 underline-offset-2 hover:text-[#eceae3]">tracify.ai</a>)
-            </span>
             <a href={GOOGLE_FAVORITES_URL} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 w-fit items-center gap-1.5 normal-case tracking-normal underline decoration-[#f4d44d]/60 underline-offset-2 hover:text-[#f4d44d]">
               Add Uncoil to your Google favorites <ArrowUpRight className="size-3.5" aria-hidden="true" />
             </a>

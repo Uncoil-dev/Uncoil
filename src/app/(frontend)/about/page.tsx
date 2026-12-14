@@ -1,5 +1,5 @@
 import { pageMetadata, breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
-import { ORG_PROFILES } from "@/lib/about";
+import { BRAND_PROFILES, ORG_ID, ORG_PROFILES } from "@/lib/about";
 import { GRID, PaperGround } from "@/components/marketing/home/paper";
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { AboutHero } from "@/components/marketing/about/about-hero";
@@ -25,7 +25,7 @@ const INK = { backgroundColor: "#090909" };
 export default function AboutPage() {
   const schema = [
     breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "About", path: "/about" }]),
-    { "@context": "https://schema.org", "@type": "AboutPage", name: "About Uncoil", url: "https://www.uncoil.dev/about", about: { "@type": "Organization", name: "Uncoil", url: "https://www.uncoil.dev", sameAs: ORG_PROFILES } },
+    { "@context": "https://schema.org", "@type": "AboutPage", name: "About Uncoil", url: "https://www.uncoil.dev/about", about: { "@type": "Organization", "@id": ORG_ID, name: "Uncoil", url: "https://www.uncoil.dev/", sameAs: BRAND_PROFILES } },
   ];
   return (
     <div className="overflow-x-clip bg-[#eceae3]">

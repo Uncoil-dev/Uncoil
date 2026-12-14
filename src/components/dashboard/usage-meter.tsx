@@ -1,15 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useQuery } from "convex/react";
 import { ArrowRight } from "lucide-react";
 
-import { api } from "convex/_generated/api";
-import type { Id } from "convex/_generated/dataModel";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { pricingCheckoutHref } from "@/lib/billing-links";
 import { enforcedSpanLimit, usageLevel, usageSentence, type UsageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
+import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 const STATUS: Record<UsageLevel, string> = {
   ok: "On track",
@@ -33,10 +31,7 @@ function resetDate(now = new Date()) {
 /** Monthly span meter: the bar covers the plan's included spans plus the paid buffer, with ticks at 80% and 100%. */
 export function UsageMeter({ projectId }: { projectId: string }) {
   const { isAuthenticated } = useConvexAuthReadiness();
-  const usage = useQuery(
-    api.billing.getMonthlyUsage,
-    isAuthenticated ? { projectId: projectId as Id<"projects"> } : "skip",
-  );
+  const usage = useMonthlyUsage(projectId, isAuthenticated);
 
   if (!usage) return <div className="h-44 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
   return <UsageMeterView usage={usage} projectId={projectId} />;

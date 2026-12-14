@@ -1,0 +1,62 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useConvex, useConvexAuth } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
+import { useLiveRefresh } from "@/hooks/use-live-refresh";
+import { tweenCount } from "@/lib/count-tween";
+
+export type MonthlyUsage = FunctionReturnType<typeof api.billing.getMonthlyUsage>;
+
+/** About the time between activity refreshes, so the count keeps moving until the next real number arrives. */
+const CLIMB_MS = 55_000;
+const TICK_MS = 250;
+
+/**
+ * This month's span usage for the plan meter. A live subscription re-ran the whole month's count on every run
+ * write, once per open tab. This reads it once, then again only when the project's activity mark moves (at most
+ * once a minute) or the fallback timer fires. Between reads the shown count climbs toward the latest number,
+ * so the meter still ticks while data arrives without a backend call per tick.
+ */
+export function useMonthlyUsage(projectId: string | null | undefined, enabled = true): MonthlyUsage | undefined {
+  const convex = useConvex();
+  const { isAuthenticated } = useConvexAuth();
+  const [usage, setUsage] = useState<MonthlyUsage | undefined>(undefined);
+  const [shown, setShown] = useState<number | null>(null);
+  const shownRef = useRef<number | null>(null);
+  const [tick, setTick] = useState(0);
+  const active = enabled && isAuthenticated && Boolean(projectId);
+  useLiveRefresh(active ? projectId : null, () => setTick((n) => n + 1));
+
+  useEffect(() => {
+    if (!active || !projectId) return;
+    let cancelled = false;
+    convex
+      .query(api.billing.getMonthlyUsage, { projectId: projectId as Id<"projects"> })
+      .then((next) => { if (!cancelled) setUsage(next); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [convex, active, projectId, tick]);
+
+  const target = usage?.spans;
+  useEffect(() => {
+    if (target === undefined) return;
+    const show = (value: number) => { shownRef.current = value; setShown(value); };
+    const from = shownRef.current;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    // The first number, a drop (new month) or reduced motion shows at once.
+    if (from === null || reduced || from >= target) { show(target); return; }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      const next = tweenCount(from, target, Date.now() - startedAt, CLIMB_MS);
+      show(next);
+      if (next >= target) window.clearInterval(timer);
+    }, TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [target]);
+
+  if (!active || !usage) return undefined;
+  return shown === null ? usage : { ...usage, spans: shown };
+}

@@ -5,11 +5,11 @@ import { useQuery } from "convex/react";
 import { ArrowRight } from "lucide-react";
 
 import { api } from "convex/_generated/api";
-import type { Id } from "convex/_generated/dataModel";
 import { UsageBar } from "@/components/dashboard/usage-bar";
 import { pricingCheckoutHref } from "@/lib/billing-links";
 import { usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
+import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 const LABEL = { ok: "On track", warn: "Getting close", over: "Over your plan", blocked: "New data paused" } as const;
 
@@ -19,7 +19,7 @@ function resetDate() {
 }
 
 function ProjectUsage({ projectId, name, tier }: { projectId: string; name: string; tier: string }) {
-  const usage = useQuery(api.billing.getMonthlyUsage, { projectId: projectId as Id<"projects"> });
+  const usage = useMonthlyUsage(projectId);
   const plan = planById(tier as PlanId);
   const next = tier === "free" ? "pro" : tier === "pro" ? "team" : null;
   const level = usage ? usageLevel(usage.spans, tier) : "ok";

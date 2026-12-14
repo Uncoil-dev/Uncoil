@@ -30,6 +30,11 @@ const STORAGE_KEY = "uncoil.assistant.open";
 const REASONING_KEY = "uncoil.assistant.reasoning";
 const CHATS_KEY = "uncoil.assistant.chats";
 const MAX_CHATS = 30;
+/** Window event that opens the Assistant and sends `detail.question`. */
+export const ASK_EVENT = "uncoil:assistant-ask";
+export function askAssistant(question?: string) {
+  window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: { question } }));
+}
 
 type Chat = { id: string; title: string; updatedAt: number; messages: Message[] };
 

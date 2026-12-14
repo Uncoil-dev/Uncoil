@@ -6,7 +6,7 @@ const sendTransactionalEmail = vi.fn();
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: (...args: unknown[]) => consumeRateLimit(...args) }));
 vi.mock("@/lib/transactional-email", () => ({ sendTransactionalEmail: (...args: unknown[]) => sendTransactionalEmail(...args) }));
 
-import { crashFingerprint, reportCrash, scrub } from "./crash-report";
+import { crashFingerprint, reportCrash, reportHandledError, scrub } from "./crash-report";
 
 describe("scrub", () => {
   it("redacts emails and key-like tokens", () => {
@@ -86,5 +86,26 @@ describe("reportCrash", () => {
   it("reports an error result when sending fails", async () => {
     sendTransactionalEmail.mockRejectedValueOnce(new Error("down"));
     expect(await reportCrash({ source: "server", message: "x" })).toEqual({ emailed: false, reason: "error" });
+  });
+});
+
+describe("reportHandledError", () => {
+  beforeEach(() => {
+    consumeRateLimit.mockReset().mockResolvedValue({ allowed: true });
+    sendTransactionalEmail.mockReset().mockResolvedValue(undefined);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("names the network cause behind a bare fetch failure", async () => {
+    const cause = Object.assign(new Error("connect EHOSTUNREACH 10.0.0.1:443"), { code: "EHOSTUNREACH" });
+    await reportHandledError("GET /x", new TypeError("fetch failed", { cause }));
+    const mail = sendTransactionalEmail.mock.calls[0][0];
+    expect(mail.subject).toContain("GET /x: fetch failed (EHOSTUNREACH)");
+    expect(mail.text).toContain("connect EHOSTUNREACH 10.0.0.1:443");
   });
 });

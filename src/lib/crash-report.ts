@@ -85,14 +85,18 @@ export async function reportCrash(input: CrashReport) {
  * For errors a route catches and turns into a friendly 503: they never reach Next's error hook, so without this
  * a broken query or a lost span only shows in the container log. Same scrubbing, dedupe and rate limit as a crash.
  * Never throws and never blocks the response for long. Quiet outside production.
+ * A bare "fetch failed" carries the real network error (host unreachable, refused, timed out) as its cause, so that goes in too.
  */
 export async function reportHandledError(where: string, error: unknown) {
   console.error(`[handled] ${where}:`, error instanceof Error ? error.message : error);
   if (process.env.NODE_ENV !== "production" || process.env.PLAYWRIGHT_LOCAL_SERVER === "1") return;
   const err = error instanceof Error ? error : new Error(String(error));
+  const cause = err.cause instanceof Error ? err.cause : null;
+  const code = cause && "code" in cause && typeof cause.code === "string" ? ` (${cause.code})` : "";
+  const stack = cause ? `${err.stack ?? ""}\nCaused by: ${cause.stack ?? cause.message}` : err.stack;
   try {
     await Promise.race([
-      reportCrash({ source: "server", message: `${where}: ${err.message}`, stack: err.stack, route: where }),
+      reportCrash({ source: "server", message: `${where}: ${err.message}${code}`, stack, route: where }),
       new Promise((resolve) => setTimeout(resolve, 2_000)),
     ]);
   } catch {

@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { stepName, SUGGESTED_QUESTIONS, type AskSpan } from "@/lib/ask-ai";
+import { demoAnswer, stepName, SUGGESTED_QUESTIONS, type AskSpan } from "@/lib/ask-ai";
+import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 
 type Message =
   | { role: "user"; text: string }
@@ -35,6 +36,13 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
     setBusy(true);
     setLastQuestion(text);
     setMessages((current) => [...current.filter((message) => message.role !== "error"), { role: "user", text }]);
+    if (projectId === DEMO_PROJECT_ID) {
+      // The demo has no signed-in account, so the server would refuse the question.
+      const { answer, stepIds } = demoAnswer(text, spans);
+      setMessages((current) => [...current, { role: "assistant", text: answer, stepIds, source: "basic" }]);
+      setBusy(false);
+      return;
+    }
     const controller = new AbortController();
     abort.current = controller;
     try {

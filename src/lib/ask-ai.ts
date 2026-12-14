@@ -199,3 +199,14 @@ export function quickAnswer(question: string, spans: AskSpan[]): AskAnswer | nul
   void labelOf;
   return null;
 }
+
+/**
+ * Answers for the public demo project, which has no account to ask the server with.
+ * Uses the plain answers and says so when a question is outside them.
+ */
+export function demoAnswer(question: string, spans: AskSpan[]): AskAnswer {
+  return quickAnswer(question, spans) ?? {
+    answer: "The demo answers the common questions: what went wrong, which step was slowest, where the cost came from, and a summary of the run. Start a free project to ask anything about your own runs.",
+    stepIds: [],
+  };
+}

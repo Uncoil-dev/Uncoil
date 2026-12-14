@@ -29,6 +29,11 @@ const STORAGE_KEY = "uncoil.assistant.open";
 const REASONING_KEY = "uncoil.assistant.reasoning";
 const CHATS_KEY = "uncoil.assistant.chats";
 const MAX_CHATS = 30;
+/** Window event that opens the Assistant and sends `detail.question`. */
+export const ASK_EVENT = "uncoil:assistant-ask";
+export function askAssistant(question?: string) {
+  window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: { question } }));
+}
 
 type Chat = { id: string; title: string; updatedAt: number; messages: Message[] };
 
@@ -210,6 +215,17 @@ export function DashboardAssistant() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // Other parts of the dashboard (a run's "Ask about this run" button) open the Assistant with a question already sent.
+  const sendRef = useRef<(text: string) => void>(() => {});
+  useEffect(() => {
+    function onAsk(event: Event) {
+      const question = (event as CustomEvent<{ question?: string }>).detail?.question;
+      setOpen(true);
+      if (question) window.setTimeout(() => sendRef.current(question), 0);
+    }
+    window.addEventListener(ASK_EVENT, onAsk);
+    return () => window.removeEventListener(ASK_EVENT, onAsk);
+  }, []);
   useEffect(() => { if (open) { const timer = window.setTimeout(() => input.current?.focus(), 240); return () => window.clearTimeout(timer); } }, [open]);
 
   /** The dotted background follows the pointer: a soft yellow glow, brighter dots under it, and a slight drift. */
@@ -223,7 +239,9 @@ export function DashboardAssistant() {
   }
 
   function context(): AssistantContext {
-    return { projectId: currentId, projectName: current?.name ?? null, projects, alerts: (rules?.rules ?? []).map((rule) => rule.name), views: (views ?? []).map((view) => view.name), page: pathname ?? "" };
+    // The run open in the Tracing panel (its ?trace= value), so questions like "why did this fail?" are about that run.
+    const runId = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("trace");
+    return { projectId: currentId, projectName: current?.name ?? null, projects, alerts: (rules?.rules ?? []).map((rule) => rule.name), views: (views ?? []).map((view) => view.name), page: pathname ?? "", runId };
   }
 
   function turns(list: Message[]): AssistantTurn[] {
@@ -271,6 +289,7 @@ export function DashboardAssistant() {
     const settled = messages.map((message) => (message.kind === "assistant" && message.status === "pending" ? { ...message, status: "denied" as Status } : message));
     void ask([...settled, { kind: "user", text: clean }]);
   }
+  useEffect(() => { sendRef.current = (text) => send(text); });
 
   function projectFor(name?: string): { id: string; name: string } | string {
     if (!name) return current ?? "Open a project first, or tell me which one.";

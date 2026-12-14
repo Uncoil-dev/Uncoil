@@ -5,6 +5,40 @@ import { ASSISTANT_SYSTEM_PROMPT, buildAssistantPrompt, failureReply, parseAssis
 import { completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { getClientIp } from "@/lib/client-ip";
+import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
+import { getAuthedConvexClient } from "@/lib/convex-server";
+import { getSpansForRun } from "@/lib/tinybird";
+import { buildDigest, type AskSpan } from "@/lib/ask-ai";
+import { chatUrl, getProjectLlm, type ProjectLlm } from "@/lib/project-llm";
+import { ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
+import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
+
+/** Answers on the project's own model connection, so questions about its runs use the customer's key, not Uncoil's. */
+async function askOwnModel(own: ProjectLlm, prompt: { system: string; user: string }): Promise<{ text: string; error?: string }> {
+  const model = ownConnectionModel(own.provider, own.model, "gpt-4o-mini");
+  const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }> }>({ provider: own.provider, model, operation: "Assistant", keySource: "project", usage: openAiUsage }, () => fetch(chatUrl(own.baseUrl), {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(25_000),
+    headers: { "content-type": "application/json", authorization: `Bearer ${own.apiKey}` },
+    body: JSON.stringify({ model, temperature: 0.2, messages: [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }] }),
+  })).catch(() => ({ response: null, data: null }));
+  if (response && !response.ok) return { text: "", error: ownKeyErrorMessage(response.status) };
+  return { text: data?.choices?.[0]?.message?.content ?? "" };
+}
+
+/** Steps of the run open on screen, for a person who can see that run; undefined when there is none or it can't be read. */
+async function openRunDigest(convex: Awaited<ReturnType<typeof getAuthedConvexClient>>, projectId: string | null, runId: string | null): Promise<string | undefined> {
+  if (!projectId || !runId) return undefined;
+  try {
+    const run = await convex.query(api.agentRuns.getByRunIdForViewer, { projectId: projectId as Id<"projects">, runId });
+    if (!run) return undefined;
+    const spans = (await getSpansForRun(runId, projectId)) as AskSpan[];
+    return spans.length ? buildDigest(spans) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export const maxDuration = 30;
 
@@ -41,9 +75,14 @@ export async function POST(req: NextRequest) {
 
   const alt = process.env.ASK_AI_ALT_API_KEY || "";
   const openai = alt ? undefined : (process.env.UNCOIL_ASK_AI_API_KEY ?? process.env.TRACIFY_ASK_AI_API_KEY) || process.env.OPENAI_API_KEY || undefined;
+  // A question about an open run reads its steps. It runs on the project's own model connection when there is one;
+  // otherwise it uses one of the project's AI checks on Uncoil's key, like every other AI feature.
+  const convex = context.runId ? await getAuthedConvexClient().catch(() => null) : null;
+  const runDigest = convex ? await openRunDigest(convex, context.projectId, context.runId) : undefined;
+  const own = convex && runDigest && context.projectId ? await getProjectLlm(convex, context.projectId).catch(() => null) : null;
   const prompt = {
     system: ASSISTANT_SYSTEM_PROMPT,
-    user: buildAssistantPrompt(context, turns),
+    user: buildAssistantPrompt(context, turns, runDigest),
     temperature: 0.2,
     maxOutputTokens: 700,
     timeoutMs: 25_000,
@@ -52,6 +91,16 @@ export async function POST(req: NextRequest) {
   const models = { alt: process.env.ASK_AI_ALT_MODEL, openai: (process.env.UNCOIL_ASK_AI_MODEL ?? process.env.TRACIFY_ASK_AI_MODEL) };
   const configured = Boolean(alt || openai);
   const busyFrom = (failures: string[]) => failures.some((failure) => failure === "rate" || failure === "quota");
+
+  if (own) {
+    const answer = await askOwnModel(own, prompt);
+    const done = answer.text ? parseAssistantReply(answer.text) : { reply: answer.error ?? failureReply(false, true), action: null };
+    if (body?.stream === true) return new Response(`${JSON.stringify({ done })}\n`, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
+    return NextResponse.json(done);
+  }
+  if (convex && runDigest && context.projectId && (await convex.mutation(api.evaluators.useAiCheck, { projectId: context.projectId as Id<"projects"> }).catch(() => false)) !== true) {
+    return NextResponse.json({ error: AI_CHECK_LIMIT_MESSAGE }, { status: 429 });
+  }
 
   // The chat page asks for a stream: pieces of the answer arrive as they are written, then one final message with the parsed reply.
   if (body?.stream === true) {

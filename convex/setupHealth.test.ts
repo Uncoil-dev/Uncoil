@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { findSetupProblems, SILENT_AFTER_MS, EVALUATOR_OFF_WINDOW_MS } from "./setupHealth";
+import { findSetupProblems, withoutStaleSilence, SILENT_AFTER_MS, EVALUATOR_OFF_WINDOW_MS } from "./setupHealth";
 
 const now = Date.UTC(2026, 11, 9, 12);
 const id = (s: string) => s as never;
@@ -29,4 +29,11 @@ test("flags silence only for projects that once sent data, after 24 hours", () =
   expect(findSetupProblems({ ...base, lastRunAt: now - SILENT_AFTER_MS + 1 })).toEqual([]);
   expect(findSetupProblems({ ...base, lastRunAt: now - SILENT_AFTER_MS })[0]?.kind).toBe("no_data");
   expect(findSetupProblems({ ...base, lastRunAt: now - 30 * 24 * 3600_000 })).toEqual([]);
+});
+
+test("hides a stored silence notice once a recent run exists", () => {
+  const notices = [{ kind: "no_data" }, { kind: "export_failed" }];
+  expect(withoutStaleSilence(notices, now - 14_000, now)).toEqual([{ kind: "export_failed" }]);
+  expect(withoutStaleSilence(notices, now - SILENT_AFTER_MS, now)).toEqual(notices);
+  expect(withoutStaleSilence(notices, undefined, now)).toEqual(notices);
 });

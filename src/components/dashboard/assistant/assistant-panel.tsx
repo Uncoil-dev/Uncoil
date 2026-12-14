@@ -9,6 +9,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
 import { projectCreateError } from "@/lib/project-errors";
+import { ASK_EVENT } from "@/lib/assistant-ask";
 import { describeAction, findByName, partialReply, partialThinking, TOOL_RISK, tracingHref, type AssistantAction, type AssistantContext, type AssistantTurn } from "@/lib/assistant";
 
 type Status = "pending" | "running" | "done" | "denied" | "failed";
@@ -29,11 +30,6 @@ const STORAGE_KEY = "uncoil.assistant.open";
 const REASONING_KEY = "uncoil.assistant.reasoning";
 const CHATS_KEY = "uncoil.assistant.chats";
 const MAX_CHATS = 30;
-/** Window event that opens the Assistant and sends `detail.question`. */
-export const ASK_EVENT = "uncoil:assistant-ask";
-export function askAssistant(question?: string) {
-  window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: { question } }));
-}
 
 type Chat = { id: string; title: string; updatedAt: number; messages: Message[] };
 

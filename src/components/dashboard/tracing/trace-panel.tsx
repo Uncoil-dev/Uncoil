@@ -16,7 +16,7 @@ import { retiredModelNote } from "@/lib/retired-models";
 import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
-import { askAssistant } from "@/components/dashboard/assistant/assistant-panel";
+import { askAssistant } from "@/lib/assistant-ask";
 import { spansUrl, takeSpans } from "./span-prefetch";
 import { buildFixPrompt, fixAgentLinks, fixPromptText } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";

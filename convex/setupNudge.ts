@@ -135,7 +135,8 @@ export const sendAll = internalAction({
         await sendEmail({
           to: [email],
           ...setupNudgeEmail(claimed, link),
-          idempotencyKey: `setup-nudge-${claimed.map((project) => project.projectId).join("-")}`,
+          // One key per owner per day keeps a retried run from sending twice and stays short for the provider.
+          idempotencyKey: `setup-nudge-${ownerId}-${Math.floor(now / (24 * HOUR))}`,
           headers: { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
         });
       } catch (error) {

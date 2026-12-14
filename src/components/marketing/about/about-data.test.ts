@@ -1,5 +1,9 @@
+// @vitest-environment node
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ORG_PROFILES } from "@/lib/about";
+import { AboutClosing } from "./about-closing";
 import { FACTS, LOG, PLACES, PRINCIPLES, RELEASES, releaseUrl, shortDate } from "./about-data";
 
 describe("about page content", () => {
@@ -38,5 +42,13 @@ describe("about page content", () => {
   it("lists one place per public profile, in the same order", () => {
     expect(PLACES).toHaveLength(ORG_PROFILES.length);
     PLACES.forEach(([where], i) => expect(ORG_PROFILES[i].toLowerCase()).toContain(where.toLowerCase()));
+  });
+});
+
+describe("about closing", () => {
+  it("carries the former-name legal notice that the site footer no longer shows", () => {
+    const html = renderToStaticMarkup(createElement(AboutClosing, { profiles: ORG_PROFILES }));
+    expect(html).toContain("formerly Tracify – not affiliated with Tracify GmbH");
+    expect(html).toContain('href="https://tracify.ai/"');
   });
 });

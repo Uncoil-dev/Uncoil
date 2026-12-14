@@ -39,9 +39,9 @@ describe("site footer", () => {
     }
   });
 
-  it("keeps the legal pages and the former-name notice", () => {
+  it("keeps the legal pages and leaves the former-name notice to the About page", () => {
     for (const [, href] of FINE_PRINT) expect(html).toContain(`href="${href}"`);
-    expect(html).toContain("formerly Tracify – not affiliated with Tracify GmbH");
+    expect(html).not.toContain("Tracify");
   });
 
   it("offers a plain link that adds the site to Google favorites in a new tab", () => {

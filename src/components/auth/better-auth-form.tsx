@@ -6,6 +6,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-react";
 import { authClient, preloadBotCheck } from "@/lib/auth-client";
 import { friendlyAuthError } from "@/lib/auth-errors";
+import { captureAnalytics } from "@/lib/analytics";
 import { CHECK_EMAIL_PATH } from "@/components/auth/confirm-email";
 import { parseEntryIntent, safeRelativePath } from "@/lib/navigation-context";
 
@@ -62,6 +63,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
         // The link in the confirmation email goes through the same handoff.
         const result = await authClient.signUp.email({ name: name.trim(), email: email.trim(), password, callbackURL: handoff.href });
         if (result.error) return setError(friendlyAuthError(result.error));
+        captureAnalytics("sign_up", { method: "email" });
         if (!result.data?.user.emailVerified) return window.location.assign(new URL(CHECK_EMAIL_PATH, window.location.origin));
       } else {
         const result = await authClient.signIn.email({ email: email.trim(), password, callbackURL: absolute(callbackPath) });

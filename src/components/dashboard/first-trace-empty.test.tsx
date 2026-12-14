@@ -9,4 +9,12 @@ describe("FirstTraceEmpty", () => {
     expect(html).toContain('href="/docs/troubleshooting"');
     expect(html).toContain("/dashboard/p1/quickstart");
   });
+
+  it("opens a coding agent with the setup prompt for this project already typed in", () => {
+    const html = renderToStaticMarkup(createElement(FirstTraceEmpty, { projectId: "p1", title: "t", description: "d" }));
+    const claude = html.match(/href="(claude-cli:\/\/open\?q=[^"]+)"/)?.[1] ?? "";
+    expect(decodeURIComponent(claude.replace(/&amp;/g, "&"))).toContain("/dashboard/p1/tracing");
+    expect(html).toContain("https://cursor.com/link/prompt?text=");
+    expect(html).toContain("Copy prompt");
+  });
 });

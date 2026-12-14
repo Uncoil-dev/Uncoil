@@ -618,7 +618,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                     {columns.map((id, index) => (
                       <td key={id} className="border-b border-[#1F242C] bg-[#10141A] px-2.5 py-1.5">
                         {index === 0 ? <span className="whitespace-nowrap" title={`Totals for the ${totals.count} traces listed on this page, after filters`}>Totals</span>
-                          : id === "status" ? `${totals.errors} failed step${totals.errors === 1 ? "" : "s"}`
+                          : id === "status" ? `${totals.errors} error${totals.errors === 1 ? "" : "s"}`
                           : id === "cost" ? formatCost(totals.costUsd)
                           : id === "latency" ? `p50 ${formatDuration(totals.p50Ms)}` : null}
                       </td>

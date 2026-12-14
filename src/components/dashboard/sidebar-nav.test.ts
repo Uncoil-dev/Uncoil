@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lockedForVisitors, observeLeaves } from "./sidebar-nav";
+import { lockedForVisitors, observeLeaves, scrollFades } from "./sidebar-nav";
 
 const href = (view: string) => `/dashboard/p1/${view}`;
 
@@ -42,5 +42,20 @@ describe("observeLeaves before the first run", () => {
   it("lists every page, so a new project's menu matches a busy one", () => {
     const titles = observeLeaves({ liveProject: true, demo: false, synthetic: false, href }).map((leaf) => leaf.title);
     expect(titles).toEqual(["Tracing", "Topics", "Failures", "Steps", "Costs", "Coding agents", "Sessions", "Users", "Alerts"]);
+  });
+});
+
+describe("scrollFades", () => {
+  it("fades only the bottom edge at the top of a list that scrolls", () => {
+    expect(scrollFades({ scrollTop: 0, scrollHeight: 900, clientHeight: 500 })).toEqual({ top: false, bottom: true });
+  });
+
+  it("fades both edges mid-scroll and only the top at the end", () => {
+    expect(scrollFades({ scrollTop: 200, scrollHeight: 900, clientHeight: 500 })).toEqual({ top: true, bottom: true });
+    expect(scrollFades({ scrollTop: 400, scrollHeight: 900, clientHeight: 500 })).toEqual({ top: true, bottom: false });
+  });
+
+  it("shows no fade when everything fits, even with sub-pixel rounding", () => {
+    expect(scrollFades({ scrollTop: 0, scrollHeight: 500.5, clientHeight: 500 })).toEqual({ top: false, bottom: false });
   });
 });

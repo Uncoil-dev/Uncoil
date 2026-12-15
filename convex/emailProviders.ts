@@ -8,6 +8,11 @@
  * same email. Brevo has no idempotency key, so a Resend timeout that did send can
  * rarely mean a second copy; a duplicate is better than a lost sign-in email.
  *
+ * Resend's daily count is shared by every sender. "routine" mail (weekly summary, setup
+ * nudge, first-trace note, crash note) leaves the last EMAIL_DAILY_RESERVE sends of
+ * Resend's day and month to account mail (sign-up links, resets, invites, alerts): near
+ * the cap it goes straight to Brevo, or is skipped when Brevo is not set up.
+ *
  * Plain module with no Convex imports, so the web app can share it.
  */
 
@@ -23,12 +28,48 @@ export type OutgoingEmail = {
 };
 
 export type EmailProvider = "resend" | "brevo";
-export type EmailOutcome = { ok: boolean; provider?: EmailProvider; status?: number; error?: string; notConfigured?: boolean };
+export type EmailOutcome = { ok: boolean; provider?: EmailProvider; status?: number; error?: string; notConfigured?: boolean; held?: boolean };
+export type EmailPriority = "account" | "routine";
+export type ResendUsage = { dailyUsed: number; dailyLimit: number | null; monthlyUsed: number; monthlyLimit: number | null };
 
 type Env = Record<string, string | undefined>;
 type Fetch = typeof fetch;
 
 const TIMEOUT_MS = 10_000;
+const DEFAULT_RESERVE = 25;
+
+/**
+ * Reads Resend's own count for today and this month, which covers every sender on the account.
+ * The usage endpoint may need a full-access key, so the newsletter key is tried first.
+ */
+export async function readResendUsage(env: Env = process.env, doFetch: Fetch = fetch): Promise<ResendUsage | null> {
+  for (const key of [env.NEWSLETTER_RESEND_KEY, env.RESEND_API_KEY]) {
+    if (!key) continue;
+    try {
+      const response = await doFetch("https://api.resend.com/usage", { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(5_000) });
+      if (!response.ok) continue;
+      const body = (await response.json()) as { emails?: { daily?: { used?: number; limit?: number | null }; monthly?: { used?: number; limit?: number | null } } };
+      const daily = body.emails?.daily;
+      if (typeof daily?.used !== "number") continue;
+      return { dailyUsed: daily.used, dailyLimit: daily.limit ?? null, monthlyUsed: body.emails?.monthly?.used ?? 0, monthlyLimit: body.emails?.monthly?.limit ?? null };
+    } catch {
+      // A slow or missing count must never stop an email.
+    }
+  }
+  return null;
+}
+
+/** True when routine mail should leave what is left of Resend's day or month to account mail. */
+export function nearResendCap(usage: ResendUsage | null, reserve: number) {
+  if (!usage) return false;
+  if (usage.dailyLimit !== null && usage.dailyUsed >= usage.dailyLimit - reserve) return true;
+  return usage.monthlyLimit !== null && usage.monthlyUsed >= usage.monthlyLimit - reserve;
+}
+
+function reserveFrom(env: Env) {
+  const parsed = Number(env.EMAIL_DAILY_RESERVE);
+  return env.EMAIL_DAILY_RESERVE && Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_RESERVE;
+}
 
 /** Splits `Name <address>` into its parts. A bare address has no name. */
 export function parseMailbox(value: string): { email: string; name?: string } {
@@ -83,10 +124,19 @@ async function sendWithBrevo(email: OutgoingEmail, apiKey: string, doFetch: Fetc
 }
 
 /** Sends the email and says which provider took it. Never throws. */
-export async function deliverEmail(email: OutgoingEmail, env: Env = process.env, doFetch: Fetch = fetch): Promise<EmailOutcome> {
+export async function deliverEmail(email: OutgoingEmail, env: Env = process.env, doFetch: Fetch = fetch, priority: EmailPriority = "account"): Promise<EmailOutcome> {
   const resendKey = env.RESEND_API_KEY;
   const brevoKey = env.BREVO_API_KEY;
   if (!resendKey && !brevoKey) return { ok: false, notConfigured: true, error: "Email is not set up" };
+  if (resendKey && priority === "routine" && nearResendCap(await readResendUsage(env, doFetch), reserveFrom(env))) {
+    if (!brevoKey) {
+      console.warn("[email] resend is near its cap, routine email skipped:", email.subject);
+      return { ok: false, held: true, error: "Skipped so account emails can still go out today." };
+    }
+    const outcome = await sendWithBrevo(email, brevoKey, doFetch);
+    if (!outcome.ok) console.error("[email] brevo failed", outcome.status ?? "network");
+    return outcome;
+  }
   if (resendKey) {
     const first = await sendWithResend(email, resendKey, doFetch);
     if (first.ok || !brevoKey || !shouldFallBack(first)) {

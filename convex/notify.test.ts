@@ -213,3 +213,39 @@ test("a webhook without a secret is sent unsigned", async () => {
   await postJson("webhook", "https://example.com/hook", {}, publicDns);
   expect((fetchMock.mock.calls[0][1] as RequestInit).headers).not.toHaveProperty("X-Uncoil-Signature");
 });
+
+const usage = (used: number) => reply(200, JSON.stringify({ emails: { daily: { used, limit: 100 }, monthly: { used, limit: 3000 } } }));
+const sentTo = (fetchMock: { mock: { calls: unknown[][] } }) => fetchMock.mock.calls.map(([url]) => String(url));
+
+test("routine email leaves the last Resend sends of the day to account email and goes through Brevo", async () => {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("BREVO_API_KEY", "xkeysib_test");
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(usage(80)).mockResolvedValueOnce(reply(201, "{}"));
+  expect(await sendEmail({ ...email, priority: "routine" })).toEqual({ ok: true, status: 201 });
+  expect(sentTo(fetchMock)).toEqual(["https://api.resend.com/usage", "https://api.brevo.com/v3/smtp/email"]);
+});
+
+test("routine email is skipped near the cap when Brevo is not set up", async () => {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("BREVO_API_KEY", "");
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(usage(99));
+  expect((await sendEmail({ ...email, priority: "routine" })).ok).toBe(false);
+  expect(sentTo(fetchMock)).toEqual(["https://api.resend.com/usage"]);
+});
+
+test("account email still goes through Resend near the cap, without reading the count", async () => {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("BREVO_API_KEY", "xkeysib_test");
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply(200, "{}"));
+  expect(await sendEmail(email)).toEqual({ ok: true, status: 200 });
+  expect(sentTo(fetchMock)).toEqual(["https://api.resend.com/emails"]);
+});
+
+test("routine email sends as usual when the count cannot be read", async () => {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply(401, "{}")).mockResolvedValueOnce(reply(200, "{}"));
+  expect(await sendEmail({ ...email, priority: "routine" })).toEqual({ ok: true, status: 200 });
+  expect(sentTo(fetchMock)).toEqual(["https://api.resend.com/usage", "https://api.resend.com/emails"]);
+});

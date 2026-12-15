@@ -102,6 +102,7 @@ export async function sendCrashDigest(now = Date.now()) {
   try {
     await sendTransactionalEmail({
       to: CRASH_DIGEST_TO,
+      priority: "routine",
       ...mail,
       idempotencyKey: `crash-digest-${Math.floor(now / (60 * 60 * 1000))}-${createHash("sha256").update(entries.map((e) => `${e.fingerprint}:${e.count}`).sort().join(",")).digest("hex").slice(0, 12)}`,
     });

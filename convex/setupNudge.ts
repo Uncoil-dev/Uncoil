@@ -136,6 +136,7 @@ export const sendAll = internalAction({
           to: [email],
           ...setupNudgeEmail(claimed, link),
           // One key per owner per day keeps a retried run from sending twice and stays short for the provider.
+          priority: "routine",
           idempotencyKey: `setup-nudge-${ownerId}-${Math.floor(now / (24 * HOUR))}`,
           headers: { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
         });

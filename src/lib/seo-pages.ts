@@ -217,7 +217,7 @@ export const comparisons: readonly Comparison[] = [
     pickUncoil: ["Agents are your main workload and you want runs, tool calls, retries and cost front and center", "You want a managed product with a flat price: 200k spans for $19 a month instead of paying per extra span", "You use OpenInference today and want to keep that instrumentation and only change where it sends"],
     rows: [
       ["Focus", "ML observability and LLM tracing", "AI agent observability and evaluation"],
-      ["Hosting", "Phoenix self-hosted; Arize AX managed", "Managed cloud; EU region (Frankfurt)"],
+      ["Hosting", "Phoenix self-hosted; Arize AX managed", "Managed cloud; EU region (France and Ireland)"],
       ["Tracing", "OpenTelemetry with OpenInference conventions", "OpenTelemetry (OpenInference attributes read as is) or the TypeScript and Python SDKs"],
       ["Failures", "Grouped issues in AX, capped per month by plan", "Error groups with a suggested fix"],
       ["Cost tracking", "Token and cost tracking", uncoilRows.cost],

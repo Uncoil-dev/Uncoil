@@ -33,15 +33,14 @@ describe("company page scenes", () => {
 });
 
 describe("security span path", () => {
-  it("names the one hop outside the EU and renders every hop", () => {
-    expect(hops.filter((h) => h.where === "US").map((h) => h.name)).toEqual(["Queue"]);
+  it("puts every hop after your own servers in the EU and renders every hop", () => {
+    expect(hops.filter((h) => h.where !== "EU").map((h) => h.name)).toEqual(["Your agent"]);
     const html = render(<SpanPath />);
     for (const h of hops) expect(html).toContain(h.name);
   });
 
-  it("points every hop at places the data list really has, the queue at the one outside the EU", () => {
+  it("points every hop at places the data list really has, none of them outside the EU", () => {
     const places = new Map(dataLocations.map((d) => [d.what, d.eu]));
-    for (const h of hops) for (const s of h.stores) expect(places.has(s)).toBe(true);
-    expect(hops.find((h) => h.name === "Queue")!.stores.map((s) => places.get(s))).toEqual(["no"]);
+    for (const h of hops) for (const s of h.stores) expect(places.get(s), s).toMatch(/^(yes|own)$/);
   });
 });

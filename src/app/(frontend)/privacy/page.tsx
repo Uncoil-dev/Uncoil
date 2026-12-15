@@ -10,15 +10,15 @@ const sections = [
   { id: "collection", title: "Collection", body: "We collect information you provide directly and technical data generated through use of the platform.", bullets: ["Account information such as name, email, and organization.", "Telemetry sent through the SDK, including spans, tool calls, and model logs.", "Usage data such as browser type and platform interaction."] },
   { id: "use", title: "Use", body: "Collected data is used to provide, maintain, protect, and improve the service. Site analytics is off until you accept it in the consent banner, and you can change that choice at any time through the privacy preferences control. Marketing cookies and marketing scripts are not currently used.", bullets: ["Process and visualize agent telemetry.", "Provide cost and performance analytics.", "Send requested system alerts and notifications."] },
   { id: "protection", title: "Protection", body: "Telemetry is encrypted in transit and at rest. Access is limited to authorized people and systems needed to provide the service.", bullets: [] },
-  { id: "data-residency", title: "Data residency", body: `For the EU region, ${traceStorageSentence()} Inngest Cloud currently processes queued span events in the United States, so the EU region is not end-to-end EU-resident.`, bullets: ["Span input and output are redacted before being sent to the US event-processing provider.", "Stripe processes billing and payment information as a separate payment provider; Uncoil does not store full card numbers.", "Redis and the EU application data services are operated in the documented EU region."] },
+  { id: "data-residency", title: "Data residency", body: `For the EU region, ${traceStorageSentence()} That server is in a Contabo data centre in France. Spans stay in the EU from the moment they reach Uncoil until they are stored.`, bullets: ["Backups are kept in an EU bucket at Cloudflare R2 and deleted after 14 days.", "Emails are sent through Resend from Ireland.", "Stripe processes billing and payment information as a separate payment provider; Uncoil does not store full card numbers.", "Site analytics (PostHog and Google Analytics, in the United States) runs only after you accept it.", "When you run an AI check or ask the AI a question, only the run text it needs goes to the AI provider: OpenAI in the United States, or the provider of the key you add."] },
   { id: "control", title: "Control", body: "You can accept, reject, or change optional analytics preferences at any time through the privacy preferences control or the cookie policy. Questions and privacy requests can be sent directly to privacy@uncoil.dev.", bullets: [] },
 ] as const;
 
 /** Where a span goes, stop by stop. */
 const stops = [
   { icon: "code", label: "Stop 1 of 3", title: "Your app", body: "The SDK sends spans: tool calls, model calls and logs. Obvious secrets are removed before they leave." },
-  { icon: "dataset", label: "Stop 2 of 3", title: "Uncoil EU", body: `${traceStorageSentence()} Both are encrypted in transit and at rest.` },
-  { icon: "split", label: "Stop 3 of 3", title: "Event queue", body: "Inngest Cloud processes queued span events in the United States. Span input and output are redacted first." },
+  { icon: "split", label: "Stop 2 of 3", title: "Event queue", body: "Spans wait in a queue on our server in France. Span input and output are redacted first." },
+  { icon: "dataset", label: "Stop 3 of 3", title: "Uncoil EU", body: `${traceStorageSentence()} All of it is encrypted in transit and at rest.` },
 ] as const;
 
 export default function PrivacyPage() {

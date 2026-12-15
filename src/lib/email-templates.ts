@@ -33,9 +33,31 @@ function step(n: number, title: string, body: string) {
   return `<tr><td width="52" valign="top" style="padding:14px 0 0;font-family:${MONO};font-size:13px;font-weight:700;color:${INK};"><span style="display:inline-block;background:${INK};color:${YELLOW};padding:3px 8px;">0${n}</span></td><td style="padding:12px 0 12px;border-bottom:1px solid #d9d6cb;"><p style="margin:0 0 3px;font-family:${SANS};font-size:15px;line-height:22px;font-weight:700;color:${INK};">${escapeHtml(title)}</p><p style="margin:0;font-family:${SANS};font-size:14px;line-height:22px;color:#4a4a45;">${body}</p></td></tr>`;
 }
 
+/**
+ * Outlook.com and the new Outlook repaint light emails in dark mode and ignore the
+ * color-scheme meta. They mark each repainted element with data-ogsb (background) or
+ * data-ogsc (text), so a class per inline colour plus an !important rule under those
+ * attributes puts the original colours back.
+ */
+function lockColors(html: string): string {
+  const backgrounds = new Set<string>();
+  const texts = new Set<string>();
+  const body = html.replace(/<(\w+)((?:(?!style=)[^>])*)style="([^"]*)"/g, (tag, name: string, attrs: string, style: string) => {
+    const classes: string[] = [];
+    const bg = /(?:^|;)\s*background(?:-color)?:\s*#([0-9a-f]{6})/i.exec(style)?.[1]?.toLowerCase();
+    const fg = /(?:^|;)\s*color:\s*#([0-9a-f]{6})/i.exec(style)?.[1]?.toLowerCase();
+    if (bg) { backgrounds.add(bg); classes.push(`ub-${bg}`); }
+    if (fg) { texts.add(fg); classes.push(`uc-${fg}`); }
+    if (!classes.length || /\sclass=/.test(attrs)) return tag;
+    return `<${name}${attrs.trimEnd()} class="${classes.join(" ")}" style="${style}"`;
+  });
+  const rules = [...[...backgrounds].map((c) => `[data-ogsb] .ub-${c},.ub-${c}[data-ogsb]{background-color:#${c} !important}`), ...[...texts].map((c) => `[data-ogsc] .uc-${c},.uc-${c}[data-ogsc]{color:#${c} !important}`)].join("");
+  return body.replace("</head>", `<style>${rules}</style></head>`);
+}
+
 function shell(args: { tag: string; heading: string; greeting: string; intro: string; content: string; footer: string; hero: string; heroAlt: string; assets: string }) {
   const img = (file: string, alt: string, width: number, extra = "") => `<img src="${escapeHtml(args.assets)}/images/email/${file}" width="${width}" alt="${escapeHtml(alt)}" style="display:block;border:0;outline:none;width:100%;max-width:${width}px;height:auto;${extra}">`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light only"></head><body style="margin:0;background:${CREAM};"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${CREAM}" style="background:${CREAM};padding:28px 12px;"><tr><td align="center"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f6f4ee" style="max-width:600px;background:#f6f4ee;border:1px solid ${INK};"><tr><td bgcolor="${INK}" style="background:${INK};padding:20px 28px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td width="150">${img("logo.png", "Uncoil", 150)}</td><td align="right" style="font-family:${MONO};font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:${YELLOW};">/ ${escapeHtml(args.tag)}</td></tr></table></td></tr><tr><td bgcolor="${INK}" style="background:${INK};line-height:0;font-size:0;">${img(args.hero, args.heroAlt, 600)}</td></tr><tr><td style="padding:36px 28px 6px;"><p style="margin:0 0 18px;font-family:${MONO};font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#77776f;">${escapeHtml(args.greeting)}</p><h1 style="margin:0;font-family:${MONO};font-size:34px;line-height:42px;letter-spacing:-1.5px;font-weight:700;color:${INK};">${args.heading}</h1></td></tr><tr><td style="padding:16px 28px 4px;"><p style="margin:0 0 28px;font-family:${SANS};font-size:16px;line-height:27px;color:#33332f;">${args.intro}</p>${args.content}</td></tr><tr><td bgcolor="${INK}" style="background:${INK};line-height:0;font-size:0;">${img("strip.png", "", 600)}</td></tr><tr><td bgcolor="${INK}" style="background:${INK};padding:22px 28px;font-family:${SANS};font-size:12px;line-height:19px;color:#b9b7ad;">${args.footer}</td></tr></table></td></tr></table></body></html>`;
+  return lockColors(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light only"></head><body style="margin:0;background:${CREAM};"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${CREAM}" style="background:${CREAM};padding:28px 12px;"><tr><td align="center"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f6f4ee" style="max-width:600px;background:#f6f4ee;border:1px solid ${INK};"><tr><td bgcolor="${INK}" style="background:${INK};padding:20px 28px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td width="150">${img("logo.png", "Uncoil", 150)}</td><td align="right" style="font-family:${MONO};font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:${YELLOW};">/ ${escapeHtml(args.tag)}</td></tr></table></td></tr><tr><td bgcolor="${INK}" style="background:${INK};line-height:0;font-size:0;">${img(args.hero, args.heroAlt, 600)}</td></tr><tr><td style="padding:36px 28px 6px;"><p style="margin:0 0 18px;font-family:${MONO};font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#77776f;">${escapeHtml(args.greeting)}</p><h1 style="margin:0;font-family:${MONO};font-size:34px;line-height:42px;letter-spacing:-1.5px;font-weight:700;color:${INK};">${args.heading}</h1></td></tr><tr><td style="padding:16px 28px 4px;"><p style="margin:0 0 28px;font-family:${SANS};font-size:16px;line-height:27px;color:#33332f;">${args.intro}</p>${args.content}</td></tr><tr><td bgcolor="${INK}" style="background:${INK};line-height:0;font-size:0;">${img("strip.png", "", 600)}</td></tr><tr><td bgcolor="${INK}" style="background:${INK};padding:22px 28px;font-family:${SANS};font-size:12px;line-height:19px;color:#b9b7ad;">${args.footer}</td></tr></table></td></tr></table></body></html>`);
 }
 
 /** Marks the one phrase in a heading that gets the yellow highlighter, the way the site does. */

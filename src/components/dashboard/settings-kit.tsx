@@ -1,6 +1,7 @@
 "use client";
 
 import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { ConvexError } from "convex/values";
 
 /** Small building blocks shared by the project settings panels, so they match the rest of the dark dashboard. */
 export const card = "border border-[#262C35] bg-[#0E1115]";
@@ -33,6 +34,12 @@ export function Notice({ text, bad }: { text: string; bad?: boolean }) {
 }
 
 export function cleanError(error: unknown, fallback: string) {
+  // Server refusals carry their plain message in the error data, not in the error text.
+  if (error instanceof ConvexError) {
+    const data = error.data as { message?: unknown } | string;
+    const text = typeof data === "string" ? data : data?.message;
+    return typeof text === "string" && text ? text : fallback;
+  }
   const message = error instanceof Error ? error.message : "";
   const match = message.match(/Uncaught Error: ([^\n]+)/);
   return match?.[1] ?? (message && !message.includes("[CONVEX") ? message : fallback);

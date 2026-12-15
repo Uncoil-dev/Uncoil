@@ -60,6 +60,9 @@ export function samlFor(origin: string, connection: SamlConnection) {
     wantAssertionsSigned: true,
     wantAuthnResponseSigned: false,
     identifierFormat: null,
+    // Ask for no particular login method. Entra refuses a request for "password" when the person signed in with
+    // MFA or a passkey (AADSTS75011); the company's own provider decides how its people log in.
+    disableRequestedAuthnContext: true,
     // Sign-ins started from the company's app dashboard carry no request ID, so it is checked only when present.
     validateInResponseTo: ValidateInResponseTo.ifPresent,
     rejectReplayedAssertions: true,

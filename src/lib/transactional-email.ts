@@ -7,7 +7,7 @@ export async function sendTransactionalEmail(message: EmailMessage) {
   const from = process.env.EMAIL_FROM || "Kristoffer from Uncoil <kb@uncoil.dev>";
   const replyTo = message.replyTo || process.env.EMAIL_REPLY_TO || "kb@uncoil.dev";
   const outcome = await deliverEmail({ from, replyTo, to: message.to, subject: message.subject, html: message.html, text: message.text, idempotencyKey: message.idempotencyKey }, process.env, fetch, message.priority);
-  if (outcome.notConfigured) { console.info("[email:dev]", { subject: message.subject, idempotencyKey: message.idempotencyKey }, process.env, fetch, message.priority); return { delivered: false, mode: "development" as const }; }
+  if (outcome.notConfigured) { console.info("[email:dev]", { subject: message.subject, idempotencyKey: message.idempotencyKey }); return { delivered: false, mode: "development" as const }; }
   if (outcome.held) return { delivered: false, mode: "held" as const };
   if (!outcome.ok) throw new Error(`Email provider returned ${outcome.status ?? "no answer"}`);
   return { delivered: true, mode: "provider" as const, provider: outcome.provider };

@@ -49,7 +49,7 @@ export const getSaml = query({
     const row = await connectionFor(ctx, organizationId);
     const domain = row?.domain ?? user.companyDomain;
     return {
-      connection: row ? { domain: row.domain, entryPoint: row.entryPoint, idpIssuer: row.idpIssuer, enabled: row.enabled, domainVerified: row.domainVerified === true, updatedAt: row.updatedAt } : null,
+      connection: row ? { id: row._id, domain: row.domain, entryPoint: row.entryPoint, idpIssuer: row.idpIssuer, enabled: row.enabled, domainVerified: row.domainVerified === true, updatedAt: row.updatedAt } : null,
       // Company sign-in covers the owner's own confirmed company domain, like join-by-domain.
       domain,
       dns: domain ? { host: verificationHost(domain), value: await verificationValue(organizationId, domain) } : null,

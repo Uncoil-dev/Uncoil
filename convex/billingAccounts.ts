@@ -1,5 +1,6 @@
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { projectPlanTier } from "../src/lib/past-due-grace";
 
 /** The person a project's usage and plan count against: its creator. */
 export function projectOwner(project: Pick<Doc<"projects">, "ownerId" | "clerkUserId">) {
@@ -28,6 +29,25 @@ export function planFields(account: Doc<"billingAccounts"> | null) {
     subscriptionCurrentPeriodEnd: account?.subscriptionCurrentPeriodEnd,
     cancelAtPeriodEnd: account?.cancelAtPeriodEnd,
   } as const;
+}
+
+const TIER_RANK: Record<string, number> = { free: 0, pro: 1, team: 2, enterprise: 3 };
+
+/**
+ * The plan a person's new projects count against: the account's plan, or a better plan one of their projects still
+ * carries (a plan bought for a project before plans moved to the account, or one set on a project by an admin), so the
+ * project cap matches the plan the dashboard shows. Returns the tier and the plan fields a new project starts with.
+ */
+export function creatorPlan(account: Doc<"billingAccounts"> | null, owned: readonly Doc<"projects">[], now: number) {
+  let tier = projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, now);
+  let fields: ReturnType<typeof planFields> = planFields(account);
+  for (const project of owned) {
+    const projectTier = projectPlanTier(project, now);
+    if ((TIER_RANK[projectTier] ?? 0) <= (TIER_RANK[tier] ?? 0)) continue;
+    tier = projectTier;
+    fields = { ...planFields(null), planTier: project.planTier ?? "free", pastDueSince: project.pastDueSince, subscriptionCurrentPeriodEnd: project.subscriptionCurrentPeriodEnd };
+  }
+  return { tier, fields };
 }
 
 /** Copies the account's plan onto all of its projects. */

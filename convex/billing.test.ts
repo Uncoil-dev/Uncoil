@@ -247,6 +247,19 @@ test("a paid plan covers every project the person owns, including later ones, an
   await expect(owner.mutation(api.projects.createProject, { name: "Fourth" })).rejects.toMatchObject({ data: { code: "project_limit" } });
 });
 
+test("a Team plan carried by the person's project sets the project cap even when the account itself is Free", async () => {
+  process.env.UNCOIL_API_KEY_HASH_SECRET = "api-key-secret-for-tests";
+  const t = convexTest(schema, modules);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  await t.run(async (ctx) => {
+    await ctx.db.insert("billingAccounts", { ownerId: "owner", planTier: "free", updatedAt: 0 });
+    await ctx.db.insert("projects", { name: "Demo", clerkOrgId: "org", clerkUserId: "owner", ownerId: "owner", planTier: "team" as const });
+    await ctx.db.insert("projects", { name: "Demo 2", clerkOrgId: "org", clerkUserId: "owner", ownerId: "owner", planTier: "team" as const });
+  });
+  const third = (await owner.mutation(api.projects.createProject, { name: "Third" })).projectId;
+  expect((await t.run((ctx) => ctx.db.get(third)))?.planTier).toBe("team");
+});
+
 test("level events arriving late or from a replaced subscription never change the current level, and a second paid level is flagged for cancelling", async () => {
   process.env.STRIPE_SYNC_SECRET = "sync-secret-for-tests";
   const t = convexTest(schema, modules);

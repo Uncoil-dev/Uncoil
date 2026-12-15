@@ -72,6 +72,7 @@ export async function reportCrash(input: CrashReport) {
       subject: `Uncoil crash: ${report.message.slice(0, 80) || "unknown error"}`,
       html,
       text,
+      priority: "routine",
       idempotencyKey: `crash-${fingerprint}-${Math.floor(Date.now() / (PER_ERROR_WINDOW_SECONDS * 1000))}`,
     });
     return { emailed: true as const };

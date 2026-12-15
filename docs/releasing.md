@@ -46,6 +46,6 @@ Provider-backed checks are also required when changing regional infrastructure, 
 
 Application rollback reassigns the deployment alias to the last verified application commit. It does not automatically roll back Convex schema or data. SDK packages are immutable after publication; a broken SDK receives a corrective patch release and migration note.
 
-## Known limitation
+## EU data location
 
-The EU deployment currently uses Inngest Cloud in the United States for asynchronous event processing. Do not describe the EU path as end-to-end EU-resident until the queue/worker boundary is changed and verified by a completed trace canary.
+The EU deployment runs its event queue (self-hosted Inngest), cache and trace database on one server in Lauterbourg, France. Before changing any of them, check the new location by IP and update `src/lib/data-locations.ts`, `/privacy` and the data regions docs in the same pull request.

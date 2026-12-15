@@ -29,8 +29,8 @@ export const sections: readonly { title: string; items: readonly Statement[] }[]
   {
     title: "Where data is stored",
     items: [
-      { text: "In the EU region, account data is in Ireland. Traces are on a server we run in Frankfurt, Germany.", proof: { label: "Security: data locations", href: "/security#data" } },
-      { text: "Queued span events pass through a queue in the United States. So we do not claim end-to-end EU residency.", proof: { label: "Security: data locations", href: "/security#data" } },
+      { text: "In the EU region, account data is in Ireland. Traces, the queue and the cache are on a server we run in Lauterbourg, France.", proof: { label: "Security: data locations", href: "/security#data" } },
+      { text: "A span stays in the EU from the moment it reaches Uncoil until it is stored. Payments, optional site analytics and AI checks use services outside the EU, and the list names them.", proof: { label: "Security: data locations", href: "/security#data" } },
       { text: "Uncoil Cloud runs in the EU region. A US region is not offered yet.", proof: { label: "Docs: data regions", href: "/docs/data-regions" } },
     ],
   },
@@ -58,5 +58,5 @@ export const notDoing: readonly Limit[] = [
   { title: "Store your API keys as text", text: "Uncoil does not store your project API keys in plain text. It keeps a hash.", proof: { label: "Security", href: "/security" } },
   { title: "Put keys or billing in exports", text: "Uncoil does not include API keys or billing details in a data download.", proof: { label: "Security: your data", href: "/security#deletion" } },
   { title: "Block calls unless you say so", text: "Runtime policies only watch by default. A cost ceiling blocks calls only if you turn on enforce mode. If the cost check fails, the call goes through.", proof: { label: "Security", href: "/security" } },
-  { title: "Claim end-to-end EU residency", text: "Uncoil does not claim end-to-end EU residency.", proof: { label: "Security: data locations", href: "/security#data" } },
+  { title: "Move traces out of the EU", text: "Uncoil does not send traces outside the EU. Payments, optional site analytics and AI checks you run use services outside it, and the list names them.", proof: { label: "Security: data locations", href: "/security#data" } },
 ];

@@ -4,12 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { useInView } from "framer-motion";
 import { useCalm } from "@/components/marketing/home/use-calm";
 
-/** The four hops a span takes, each tagged with where it runs. The US queue is the one hop outside the EU. */
+/** The four hops a span takes, each tagged with where it runs. Every hop after your own servers is in the EU. */
 export const hops = [
   { name: "Your agent", where: "Your servers", tags: ["SDK or OTLP", "project key", "sent encrypted"], body: "The SDK or OTLP exporter sends spans over an encrypted connection with a project key. Plaintext keys are shown once and stored hashed.", stores: [] as string[] },
-  { name: "Redaction", where: "EU", tags: ["emails, phones", "cards, SSNs", "API keys"], body: "Email, phone, card, SSN and API-key patterns are removed before queued events leave the EU region. Redaction is on by default; a project can turn rules off.", stores: [] as string[] },
-  { name: "Queue", where: "US", tags: ["Inngest Cloud", "Ohio", "after redaction"], body: "Inngest Cloud processes queued span events in the United States, which is why we do not claim end-to-end EU residency.", stores: ["Event queue"] },
-  { name: "Storage", where: "EU", tags: ["Frankfurt", "Ireland", "per project"], body: "Traces go to our own ClickHouse database in Frankfurt, Germany; accounts and cache sit in Ireland. Data is encrypted at rest and every query is scoped to the project that owns the key.", stores: ["Account and project data", "Traces and steps", "Cache and rate limits", "Encrypted backups"] },
+  { name: "Redaction", where: "EU", tags: ["emails, phones", "cards, SSNs", "API keys"], body: "Email, phone, card, SSN and API-key patterns are removed before a span is queued or stored. Redaction is on by default; a project can turn rules off.", stores: [] as string[] },
+  { name: "Queue", where: "EU", tags: ["our own server", "Lauterbourg", "after redaction"], body: "Spans wait in a queue on our own server in Lauterbourg, France, then move into storage. They never leave the EU on the way.", stores: ["Event queue"] },
+  { name: "Storage", where: "EU", tags: ["Lauterbourg", "Ireland", "per project"], body: "Traces and the cache sit on our own server in Lauterbourg, France; accounts sit in Ireland. Data is encrypted at rest and every query is scoped to the project that owns the key.", stores: ["Account and project data", "Traces and steps", "Cache and rate limits", "Encrypted backups"] },
 ] as const;
 
 const STEP_MS = 900;
@@ -40,8 +40,8 @@ export function useSpanWalk() {
 }
 
 /**
- * The four hops as one diagram: boxes joined by arrows, with the stretches that run with you, in
- * the EU and in the US bracketed above. Hops the span has passed are drawn brighter; the shown
+ * The four hops as one diagram: boxes joined by arrows, with the stretch that runs with you and
+ * the stretch in the EU bracketed above. Hops the span has passed are drawn brighter; the shown
  * hop is filled. A click or focus picks a hop.
  */
 export function SpanPath({ on = LAST, reached = LAST, onPick, moving = false }: { on?: number; reached?: number; onPick?: (i: number) => void; moving?: boolean }) {
@@ -49,9 +49,7 @@ export function SpanPath({ on = LAST, reached = LAST, onPick, moving = false }: 
     <div>
       <div aria-hidden="true" className="mb-3 hidden grid-cols-4 gap-10 font-mono text-[12px] uppercase tracking-[0.14em] md:grid">
         <span className="border-x-2 border-t-2 border-[#eceae3]/30 px-3 pt-2 text-[#eceae3]/60">Yours</span>
-        <span className="border-x-2 border-t-2 border-[#eceae3]/30 px-3 pt-2 text-[#eceae3]/60">EU</span>
-        <span className="border-x-2 border-t-2 border-[#f4d44d] px-3 pt-2 text-[#f4d44d]">US</span>
-        <span className="border-x-2 border-t-2 border-[#eceae3]/30 px-3 pt-2 text-[#eceae3]/60">EU</span>
+        <span className="col-span-3 border-x-2 border-t-2 border-[#eceae3]/30 px-3 pt-2 text-[#eceae3]/60">EU</span>
       </div>
       <ol className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-10">
         {hops.map((h, i) => {

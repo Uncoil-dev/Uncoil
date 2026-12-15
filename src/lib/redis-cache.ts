@@ -254,3 +254,47 @@ export async function releaseClaim(key: string) {
     console.error("Failed to release Redis claim:", error);
   }
 }
+
+export type CrashDigestEntry = { fingerprint: string; source: string; route: string; message: string; stack: string; digest: string; count: number; firstSeen: number; lastSeen: number };
+
+const CRASH_DIGEST_KEY = "crash:digest:pending";
+const CRASH_DIGEST_MAX_ENTRIES = 200;
+
+/** Adds an error to the pending digest. A repeat of a known fingerprint adds to its count and moves its last seen time. */
+export async function addCrashDigestEntry(entry: CrashDigestEntry) {
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  await client.eval(
+    `local cur = redis.call('HGET', KEYS[1], ARGV[1])
+     if cur then
+       local o = cjson.decode(cur)
+       local n = cjson.decode(ARGV[2])
+       o.count = o.count + n.count
+       if n.firstSeen < o.firstSeen then o.firstSeen = n.firstSeen end
+       if n.lastSeen > o.lastSeen then o.lastSeen = n.lastSeen end
+       redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(o))
+     elseif redis.call('HLEN', KEYS[1]) < tonumber(ARGV[3]) then
+       redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+     end
+     redis.call('EXPIRE', KEYS[1], 259200)
+     return 1`,
+    { keys: [CRASH_DIGEST_KEY], arguments: [entry.fingerprint, JSON.stringify(entry), String(CRASH_DIGEST_MAX_ENTRIES)] },
+  );
+}
+
+/** Takes every pending digest entry and clears the list in one step, so an error is mailed once. */
+export async function takeCrashDigestEntries(): Promise<CrashDigestEntry[]> {
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  const taking = `${CRASH_DIGEST_KEY}:taking:${Date.now()}`;
+  try {
+    await client.rename(CRASH_DIGEST_KEY, taking);
+  } catch {
+    return [];
+  }
+  const all = await client.hGetAll(taking);
+  await client.del(taking);
+  return Object.values(all).flatMap((raw) => {
+    try { return [JSON.parse(raw) as CrashDigestEntry]; } catch { return []; }
+  });
+}

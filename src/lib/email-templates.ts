@@ -78,8 +78,11 @@ export function renderSetupEmail(args: { name?: string; projectId: string; origi
 }
 
 /** Team invitation: who invited them, to which workspace, and one button to accept. The link lasts 7 days. */
-export function renderInviteEmail(args: { inviterName?: string; workspace: string; role: string; url: string; origin: string; assets?: string }): RenderedEmail {
-  const inviter = (args.inviterName ?? "").trim().slice(0, 80) || "A teammate";
+export function renderInviteEmail(args: { inviterName?: string; inviterEmail?: string; workspace: string; role: string; url: string; origin: string; assets?: string }): RenderedEmail {
+  const name = (args.inviterName ?? "").trim().slice(0, 80);
+  const address = (args.inviterEmail ?? "").trim().slice(0, 120);
+  // The address goes beside the name: a sign-up name can be a handle ("uncoil") that says nothing about who sent it.
+  const inviter = name && address && name !== address ? `${name} (${address})` : name || address || "A teammate";
   const workspace = args.workspace.trim().slice(0, 80) || "their workspace";
   const role = args.role.trim().slice(0, 40) || "member";
   const intro = `${escapeHtml(inviter)} invited you to the Uncoil workspace <strong>${escapeHtml(workspace)}</strong> as ${escapeHtml(role)}. Uncoil shows every step, model call, tool call, cost and failure your AI agents make.`;

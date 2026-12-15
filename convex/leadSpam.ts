@@ -20,3 +20,10 @@ export function looksLikeSpam(lead: { message?: string; company?: string; intent
   else if (links === 1) score += 1;
   return score >= 2;
 }
+
+// Domains reserved for tests and docs (RFC 2606/6761). No real visitor can receive mail there, so a
+// lead from one is an automated check (for example the browser test against a live site) and is not emailed.
+export function isReservedTestEmail(email: string) {
+  const domain = email.trim().toLowerCase().split("@").pop() ?? "";
+  return /(^|\.)example\.(com|net|org)$/.test(domain) || /\.(test|example|invalid|localhost)$/.test(domain);
+}

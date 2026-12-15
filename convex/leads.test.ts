@@ -19,7 +19,7 @@ async function withAccount(email: string, emailVerified = true) {
   return { t, admin: t.withIdentity({ subject: user._id, email, sessionId: "session-1" }) };
 }
 
-const lead = { name: "Test User", email: "test@example.com", intent: "contact", message: "A useful request", marketingConsent: false, sourcePath: "/contact" };
+const lead = { name: "Test User", email: "jane@acme.io", intent: "contact", message: "A useful request", marketingConsent: false, sourcePath: "/contact" };
 
 test("unauthorized users cannot list or mutate leads", async () => {
   const t = convexTest(schema, modules);
@@ -74,7 +74,7 @@ test("a new lead is emailed to the founder with the visitor as reply-to", async 
     const id = await t.mutation(api.leads.submit, { ...lead, company: "Acme", message: "Our agent loops on refunds" });
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ to: ["kb@uncoil.dev"], reply_to: "test@example.com" });
+    expect(sent[0]).toMatchObject({ to: ["kb@uncoil.dev"], reply_to: "jane@acme.io" });
     expect(String(sent[0].text)).toContain("Our agent loops on refunds");
     const stored = await t.run((ctx) => ctx.db.get(id));
     expect(stored?.internalEmailStatus).toBe("sent");
@@ -83,6 +83,16 @@ test("a new lead is emailed to the founder with the visitor as reply-to", async 
     vi.useRealTimers();
     delete process.env.RESEND_API_KEY;
   }
+});
+
+test("leads from reserved test domains are stored but never emailed", async () => {
+  const t = convexTest(schema, modules);
+  for (const email of ["lead-1@example.com", "x@qa.example.org", "a@b.test", "c@d.invalid"]) {
+    const id = await t.mutation(api.leads.submit, { ...lead, email, message: `from ${email}` });
+    await expect(t.run((ctx) => ctx.db.get(id))).resolves.toMatchObject({ internalEmailStatus: "skipped" });
+  }
+  const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  expect(scheduled).toHaveLength(0);
 });
 
 test("one sender is cut off after five leads in an hour", async () => {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { consumeRateLimit } from "@/lib/redis-cache";
+import { addCrashDigestEntry, takeCrashDigestEntries, type CrashDigestEntry } from "@/lib/redis-cache";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
 
 export type CrashReport = {
@@ -10,10 +10,6 @@ export type CrashReport = {
   route?: string;
   digest?: string;
 };
-
-// One email per distinct error per hour, and never more than 20 crash emails an hour overall.
-const PER_ERROR_WINDOW_SECONDS = 60 * 60;
-const GLOBAL_LIMIT_PER_HOUR = 20;
 
 const clip = (value: string | undefined, max: number) => (value ?? "").slice(0, max);
 
@@ -36,6 +32,13 @@ export function crashFingerprint(report: CrashReport) {
   return createHash("sha256").update([report.source, message, firstFrame].join("|")).digest("hex").slice(0, 16);
 }
 
+/** Where the hourly digest goes. */
+export const CRASH_DIGEST_TO = process.env.CRASH_ALERT_EMAIL || "admin@uncoil.dev";
+
+/**
+ * Logs the error and adds it to the pending digest in Redis. Nothing is emailed here:
+ * `sendCrashDigest` mails one list of everything new, grouped by fingerprint, once an hour.
+ */
 export async function reportCrash(input: CrashReport) {
   const report: CrashReport = {
     source: input.source,
@@ -45,45 +48,73 @@ export async function reportCrash(input: CrashReport) {
     digest: clip(input.digest, 64),
   };
   const fingerprint = crashFingerprint(report);
-  // Always lands in the Coolify container log, even if email or Redis is down.
+  // Always lands in the Coolify container log, even if Redis is down.
   console.error("[crash]", JSON.stringify({ fingerprint, ...report }));
 
   try {
-    const perError = await consumeRateLimit(`crash:${fingerprint}`, 1, 1, PER_ERROR_WINDOW_SECONDS);
-    if (!perError.allowed) return { emailed: false as const, reason: "duplicate" as const };
-    const overall = await consumeRateLimit("crash:all", 1, GLOBAL_LIMIT_PER_HOUR, 60 * 60);
-    if (!overall.allowed) return { emailed: false as const, reason: "throttled" as const };
-
-    const to = process.env.CRASH_ALERT_EMAIL || process.env.EMAIL_REPLY_TO || "kb@uncoil.dev";
-    const env = (process.env.UNCOIL_ENVIRONMENT ?? process.env.TRACIFY_ENVIRONMENT) || process.env.NODE_ENV || "production";
-    const lines = [
-      `Where: ${report.source}${report.route ? ` ${report.route}` : ""}`,
-      `Environment: ${env}`,
-      report.digest ? `Ref: ${report.digest}` : "",
-      "",
-      report.message,
-      "",
-      report.stack ?? "",
-    ].filter((line, i, all) => line || all[i - 1] !== "");
-    const text = lines.join("\n");
-    const html = `<pre style="font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
-    await sendTransactionalEmail({
-      to,
-      subject: `Uncoil crash: ${report.message.slice(0, 80) || "unknown error"}`,
-      html,
-      text,
-      idempotencyKey: `crash-${fingerprint}-${Math.floor(Date.now() / (PER_ERROR_WINDOW_SECONDS * 1000))}`,
+    const now = Date.now();
+    await addCrashDigestEntry({
+      fingerprint,
+      source: report.source,
+      route: report.route ?? "",
+      message: report.message,
+      stack: report.stack ?? "",
+      digest: report.digest ?? "",
+      count: 1,
+      firstSeen: now,
+      lastSeen: now,
     });
-    return { emailed: true as const };
+    return { queued: true as const };
   } catch (error) {
-    console.error("[crash] alert not sent", error instanceof Error ? error.message : error);
-    return { emailed: false as const, reason: "error" as const };
+    console.error("[crash] not queued for the digest", error instanceof Error ? error.message : error);
+    return { queued: false as const, reason: "error" as const };
   }
+}
+
+const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+
+/** The digest mail for a batch of entries, most frequent first. */
+export function buildCrashDigest(entries: CrashDigestEntry[]) {
+  const sorted = [...entries].sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen);
+  const total = sorted.reduce((sum, e) => sum + e.count, 0);
+  const env = (process.env.UNCOIL_ENVIRONMENT ?? process.env.TRACIFY_ENVIRONMENT) || process.env.NODE_ENV || "production";
+  const blocks = sorted.map((e, i) => {
+    const frame = e.stack.split("\n").find((line) => line.trim().startsWith("at ")) ?? "";
+    return [
+      `${i + 1}. ${e.message.slice(0, 200) || "unknown error"}`,
+      `   ${e.count}x, first ${stamp(e.firstSeen)}, last ${stamp(e.lastSeen)}`,
+      `   Where: ${e.source}${e.route ? ` ${e.route}` : ""}${e.digest ? ` (ref ${e.digest})` : ""}`,
+      frame ? `   ${frame.trim()}` : "",
+    ].filter(Boolean).join("\n");
+  });
+  const text = [`${sorted.length} distinct ${sorted.length === 1 ? "error" : "errors"}, ${total} in total. Environment: ${env}`, "", ...blocks.flatMap((b) => [b, ""])].join("\n").trimEnd();
+  const subject = `Uncoil errors: ${sorted.length} new ${sorted.length === 1 ? "error" : "errors"}, ${total} in total`;
+  const html = `<pre style="font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap">${escapeHtml(text)}</pre>`;
+  return { subject, text, html };
+}
+
+/** Sends one digest of everything queued since the last one. Does nothing when the queue is empty. Puts the entries back if sending fails. */
+export async function sendCrashDigest(now = Date.now()) {
+  const entries = await takeCrashDigestEntries();
+  if (!entries.length) return { sent: false as const, errors: 0 };
+  const mail = buildCrashDigest(entries);
+  try {
+    await sendTransactionalEmail({
+      to: CRASH_DIGEST_TO,
+      ...mail,
+      idempotencyKey: `crash-digest-${Math.floor(now / (60 * 60 * 1000))}-${createHash("sha256").update(entries.map((e) => `${e.fingerprint}:${e.count}`).sort().join(",")).digest("hex").slice(0, 12)}`,
+    });
+  } catch (error) {
+    await Promise.all(entries.map((entry) => addCrashDigestEntry(entry).catch(() => {})));
+    throw error;
+  }
+  return { sent: true as const, errors: entries.length };
 }
 
 /**
  * For errors a route catches and turns into a friendly 503: they never reach Next's error hook, so without this
- * a broken query or a lost span only shows in the container log. Same scrubbing, dedupe and rate limit as a crash.
+ * a broken query or a lost span only shows in the container log. Same scrubbing and digest as a crash.
  * Never throws and never blocks the response for long. Quiet outside production.
  * A bare "fetch failed" carries the real network error (host unreachable, refused, timed out) as its cause, so that goes in too.
  */

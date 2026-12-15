@@ -151,7 +151,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - None.
 
 ### Security and operations
-- None.
+- Emails no longer stop when the main email provider hits its daily limit or is down: sign-up, password reset, invite and alert emails go out through a second provider (Brevo) instead.
 
 ### Known limitations
 - None.

@@ -2,9 +2,11 @@
  * Sends one email through Resend, and through Brevo when Resend refuses it.
  *
  * Both free plans have a daily cap (Resend 100, Brevo 300). Resend answers 429 once
- * its cap or rate limit is hit, so a 429, a 5xx or a network error hands the email
- * to Brevo when BREVO_API_KEY is set. Other 4xx answers (bad address, bad key) are
- * returned as they are, because Brevo would refuse the same email.
+ * its cap or rate limit is hit, so a 429, a 5xx, a refused Resend key (401/403) or a
+ * network error hands the email to Brevo when BREVO_API_KEY is set. Other 4xx answers
+ * (bad address, bad body) are returned as they are, because Brevo would refuse the
+ * same email. Brevo has no idempotency key, so a Resend timeout that did send can
+ * rarely mean a second copy; a duplicate is better than a lost sign-in email.
  *
  * Plain module with no Convex imports, so the web app can share it.
  */
@@ -37,7 +39,8 @@ export function parseMailbox(value: string): { email: string; name?: string } {
 }
 
 function shouldFallBack(outcome: EmailOutcome) {
-  return outcome.status === undefined || outcome.status === 429 || outcome.status >= 500;
+  const status = outcome.status;
+  return status === undefined || status === 401 || status === 403 || status === 429 || status >= 500;
 }
 
 async function sendWithResend(email: OutgoingEmail, apiKey: string, doFetch: Fetch): Promise<EmailOutcome> {

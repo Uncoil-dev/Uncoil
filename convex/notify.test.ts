@@ -124,6 +124,18 @@ test("sendEmail goes through Brevo when Resend hits its daily cap", async () => 
   expect(sent.replyTo).toEqual({ email: "kb@uncoil.dev" });
 });
 
+test("sendEmail goes through Brevo when Resend is down or its key is refused", async () => {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("BREVO_API_KEY", "xkeysib_test");
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  for (const first of [reply(503, "{}"), reply(401, "{}")]) {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(first).mockResolvedValueOnce(reply(201, "{}"));
+    expect(await sendEmail(email)).toEqual({ ok: true, status: 201 });
+    expect(fetchMock.mock.calls[1][0]).toBe("https://api.brevo.com/v3/smtp/email");
+    fetchMock.mockRestore();
+  }
+});
+
 test("sendEmail does not retry through Brevo when Resend rejects the email itself", async () => {
   vi.stubEnv("RESEND_API_KEY", "re_test");
   vi.stubEnv("BREVO_API_KEY", "xkeysib_test");

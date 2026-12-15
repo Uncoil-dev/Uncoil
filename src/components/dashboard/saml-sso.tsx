@@ -6,7 +6,7 @@ import { hashLoginCode } from "@/lib/login-code-hash";
 import { api } from "../../../convex/_generated/api";
 import { Button, Notice, card, cleanError, eyebrow, field, label } from "./settings-kit";
 
-type Connection = { domain: string; entryPoint: string; idpIssuer: string; enabled: boolean; domainVerified: boolean; updatedAt: number } | null;
+type Connection = { id: string; domain: string; entryPoint: string; idpIssuer: string; enabled: boolean; domainVerified: boolean; updatedAt: number } | null;
 
 function CopyRow({ name, value }: { name: string; value: string }) {
   return <div className={label}>{name}
@@ -111,6 +111,10 @@ export function SamlSetting({ organizationId }: { organizationId: string }) {
         <CopyRow name="Single sign-on URL (ACS)" value={`${origin}/api/sso/saml/acs`} />
         <CopyRow name="Audience / entity ID" value={`${origin}/api/sso/saml/metadata`} />
         <p className="text-[12px] leading-5 text-[#8B93A1]">Send the email as an attribute named <code className="font-mono text-[#E6E9EE]">email</code>, or as the name ID.</p>
+        {connection ? <>
+          <CopyRow name="Default relay state" value={connection.id} />
+          <p className="text-[12px] leading-5 text-[#8B93A1]">Set this as the default relay state so people can also start from your provider&apos;s app dashboard (Okta dashboard, Microsoft My Apps).</p>
+        </> : null}
       </div>
       <ProviderForm key={connection?.updatedAt ?? "new"} organizationId={organizationId} connection={connection} />
     </div> : null}

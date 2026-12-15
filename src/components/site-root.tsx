@@ -68,7 +68,7 @@ export async function SiteRoot({ lang = "en", children }: Readonly<{ lang?: stri
         </ConvexClientProvider>
         {isCloudDeployment ? null : <CloudPrewarm />}
         <ReferralCapture />
-        <UpdatePrompt />
+        {isCloudDeployment ? <UpdatePrompt /> : null}
         <GoogleTagManager />
       </body>
     </html>

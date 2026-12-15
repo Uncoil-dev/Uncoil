@@ -1013,19 +1013,6 @@ export const getProjectManagementSummary = query({
   },
 });
 
-export const listByOrg = query({
-  args: { clerkOrgId: v.string() },
-  handler: async (ctx, { clerkOrgId }) => {
-    const projects = await ctx.db
-      .query("projects")
-      .withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", clerkOrgId))
-      .order("desc")
-      .take(50);
-
-    return projects.map(publicProject);
-  },
-});
-
 async function getProjectsForIdentity(
   ctx: QueryCtx,
   identity: { subject: string; tokenIdentifier: string },

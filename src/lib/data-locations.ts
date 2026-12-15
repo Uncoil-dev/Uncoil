@@ -6,7 +6,8 @@ import { PLAN_RETENTION_DAYS } from "./retention.ts";
  * - Our server (web app, API, ClickHouse, Inngest, Redis): one Contabo machine in Lauterbourg,
  *   France, checked by IP location and Contabo's EU data centre page.
  * - Backups: nightly to a Cloudflare R2 bucket with EU jurisdiction, 14 days kept.
- * - Email: Resend, sending region Ireland (eu-west-1).
+ * - Email: Resend, sending region Ireland (eu-west-1). Backup sender Brevo: OVH France and
+ *   Germany plus Google Cloud Belgium (Brevo help article "Data storage location").
  * TRACE_STORE_LOCATION is the city and country of that server.
  */
 export const TRACE_STORE_LOCATION: string | null = "Lauterbourg, France";
@@ -65,6 +66,13 @@ export const dataLocations: readonly DataLocation[] = [
     place: "Ireland (AWS eu-west-1)",
     eu: "yes",
     note: "Sign-in links, alerts and account emails.",
+  },
+  {
+    what: "Emails when Resend is full or down",
+    where: "Brevo",
+    place: "France, Germany and Belgium",
+    eu: "yes",
+    note: "The same emails, sent only when Resend is at its daily limit or unavailable.",
   },
   {
     what: "Payments",

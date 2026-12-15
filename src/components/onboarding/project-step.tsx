@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { captureAnalytics } from "@/lib/analytics";
 import { MAX_PROJECT_NAME_LENGTH, projectCreateError, projectNameError } from "@/lib/project-errors";
 
-import { SetupPanel } from "@/components/onboarding/setup-page";
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
 import { setOneTimeApiKey } from "@/lib/onboarding-client-state";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
@@ -153,7 +152,6 @@ export function ProjectStep() {
 
   const field = "w-full border border-[#262C35] bg-[#0E1115] px-4 font-mono text-[#E6E9EE] outline-none transition-colors placeholder:text-[#6B7380] focus:border-[#f4d44d]";
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,560px)_minmax(0,1fr)]">
     <form onSubmit={onSubmit}>
       <div className="mb-6 empty:hidden"><DomainJoinOffer /></div>
       <label
@@ -205,7 +203,7 @@ export function ProjectStep() {
           type="submit"
           variant="default"
           disabled={!name.trim() || isCreating}
-          className="h-11 rounded-none bg-[#f4d44d] px-6 uppercase text-[#090909] hover:bg-[#fff4b5]"
+          className="h-11 rounded-none bg-[#f4d44d] px-6 uppercase !text-[#090909] shadow-[4px_4px_0_#000] hover:bg-[#fff4b5]"
         >
           {isCreating ? "Creating..." : "Create project →"}
         </Button>
@@ -218,13 +216,5 @@ export function ProjectStep() {
         </button>
       </div>
     </form>
-    <SetupPanel title="What happens next" className="self-start">
-      <ol className="space-y-4 font-sans text-[13px] leading-5 text-[#B8BEC9]">
-        <li><span className="font-mono text-[#f4d44d]">1</span> Uncoil makes a project and one API key for it.</li>
-        <li><span className="font-mono text-[#f4d44d]">2</span> You copy the key once and add it to your agent&apos;s environment.</li>
-        <li><span className="font-mono text-[#f4d44d]">3</span> You run your agent once, and the first run shows up here.</li>
-      </ol>
-    </SetupPanel>
-    </div>
   );
 }

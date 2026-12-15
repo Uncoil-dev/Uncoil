@@ -54,6 +54,14 @@ test("invite email still reads well without an inviter name", () => {
   assert.match(email.subject, /^A teammate invited you to Acme/);
 });
 
+test("invite email names the inviter with their email, so a handle-like name still says who", () => {
+  const email = renderInviteEmail({ inviterName: "uncoil", inviterEmail: "admin@uncoil.dev", workspace: "Data Eng Test", role: "viewer", url: `${origin}/accept-invitation?id=x`, origin });
+  assert.match(email.subject, /^uncoil \(admin@uncoil\.dev\) invited you to Data Eng Test/);
+  assert.match(email.html, /uncoil \(admin@uncoil\.dev\) invited you/);
+  const noName = renderInviteEmail({ inviterEmail: "jerry@example.com", workspace: "Acme", role: "viewer", url: `${origin}/accept-invitation?id=x`, origin });
+  assert.match(noName.subject, /^jerry@example\.com invited you/);
+});
+
 test("failure email links the failed run, escapes the error and offers one-click unsubscribe", () => {
   const unsubscribe = "https://api.uncoil.dev/email/unsubscribe?t=abc";
   const email = renderFailureEmail({ projectName: "<b>Bot</b>", projectId: "p1", runId: "r 1", message: "Tool <x> timed out", cameBack: false, unsubscribe, origin });

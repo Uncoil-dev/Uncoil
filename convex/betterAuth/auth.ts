@@ -197,7 +197,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       invitationExpiresIn: 60 * 60 * 24 * 7,
       sendInvitationEmail: async ({ id, email, role, organization: org, inviter }) => {
         const url = `${siteUrl}/accept-invitation?id=${encodeURIComponent(id)}`;
-        await sendRenderedEmail(email, renderInviteEmail({ inviterName: inviter.user.name, workspace: org.name, role, url, origin: siteUrl }), `invite-${id}`);
+        await sendRenderedEmail(email, renderInviteEmail({ inviterName: inviter.user.name, inviterEmail: inviter.user.email, workspace: org.name, role, url, origin: siteUrl }), `invite-${id}`);
       },
       disableOrganizationDeletion: true,
     }),

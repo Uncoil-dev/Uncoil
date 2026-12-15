@@ -40,7 +40,7 @@ export function DataPath() {
     <section aria-labelledby="hww-where" className="relative isolate bg-[#090909] px-5 py-14 text-[#eceae3] md:px-10 md:py-20">
       <DarkField />
       <div className={`relative ${WRAP}`}>
-        <h2 id="hww-where" className={`max-w-4xl ${H2}`}>Every stop is in the EU. Each one is named.</h2>
+        <h2 id="hww-where" className={`max-w-4xl ${H2}`}>Every stop after your app is in the EU.</h2>
         <figure className="mt-10 md:mt-14">
           <ol ref={ref} className="grid gap-3 lg:grid-cols-4 lg:gap-0">
             {STOPS.map((s, i) => {

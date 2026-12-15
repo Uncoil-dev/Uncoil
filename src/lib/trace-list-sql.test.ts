@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FAILED_RUN, LEAN_AGGREGATE, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql.ts";
+import { ERROR_COUNT_EXPR, FAILED_RUN, LEAN_AGGREGATE, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql.ts";
 
 const HEAVY = ["input", "output", "metadata", "tags", "traceName", "modelId", "errorMessage"];
 
@@ -37,4 +37,10 @@ test("rows come back in the order the page query chose, and a missing row is ski
 test("the lean row carries the recovered flag that failed-run counts read", () => {
   assert.match(LEAN_AGGREGATE, /AS recovered\b/);
   assert.match(FAILED_RUN, /\brecovered\b/);
+});
+
+test("a failure that bubbles up to the run is counted once, not once per failed parent", () => {
+  // Checked against ClickHouse: failed step + failed root = 1, root > agent > tool all failed = 1, two caught failures = 2.
+  assert.match(ERROR_COUNT_EXPR, /NOT has\(groupArrayIf\(parentSpanId, \(spanType = 'error' OR errorType != ''\)\), id\)/);
+  assert.match(ERROR_COUNT_EXPR, /groupArrayIf\(spanId, \(spanType = 'error' OR errorType != ''\)\)/);
 });

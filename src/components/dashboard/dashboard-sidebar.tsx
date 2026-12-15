@@ -488,8 +488,8 @@ export function DashboardSidebar({
         <div inert={locked("account")} className={cn(locked("account") && LOCKED)}>
           <SidebarAccountMenu isCollapsed={!showPanel} synthetic={isSynthetic || demo} />
         </div>
-        {showPanel ? <div className="px-3 pb-1.5 pl-[3.75rem]"><AppVersionLink /></div> : null}
-        <div className={cn("flex h-11 items-center", showPanel ? "justify-end px-3" : "justify-center")}>
+        <div className={cn("flex h-11 items-center", showPanel ? "justify-between px-3" : "justify-center")}>
+          {showPanel ? <div className="pl-12"><AppVersionLink /></div> : null}
           <button
             type="button"
             aria-label={showPanel ? "Collapse sidebar (Ctrl+\\)" : "Open sidebar (Ctrl+\\)"}

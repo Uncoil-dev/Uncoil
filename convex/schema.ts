@@ -992,7 +992,7 @@ export default defineSchema({
     status: v.union(v.literal("new"), v.literal("contacted"), v.literal("qualified"), v.literal("converted"), v.literal("closed"), v.literal("spam")),
     assignedTo: v.optional(v.string()),
     // Optional for backwards compatibility with submissions created before delivery tracking was added.
-    internalEmailStatus: v.optional(v.union(v.literal("pending"), v.literal("sent"), v.literal("failed"))),
+    internalEmailStatus: v.optional(v.union(v.literal("pending"), v.literal("sent"), v.literal("failed"), v.literal("skipped"))),
     acknowledgementEmailStatus: v.optional(v.union(v.literal("pending"), v.literal("sent"), v.literal("failed"))),
     emailError: v.optional(v.string()),
     createdAt: v.number(),

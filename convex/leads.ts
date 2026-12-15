@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { escapeHtml, sendEmail } from "./notify";
 import { adminChange, requireAdmin } from "./adminGuard";
-import { looksLikeSpam } from "./leadSpam";
+import { isReservedTestEmail, looksLikeSpam } from "./leadSpam";
 import { addNewsletterContact } from "./newsletterList";
 
 // More than this many requests from one sender (hashed IP) in the window is treated as spam.
@@ -33,10 +33,11 @@ export const submit = mutation({
       const recent = await ctx.db.query("leadSubmissions").withIndex("by_sourceKey", (q) => q.eq("sourceKey", args.sourceKey).gt("createdAt", Date.now() - SOURCE_WINDOW_MS)).take(SOURCE_LIMIT);
       if (recent.length >= SOURCE_LIMIT) throw new ConvexError("Too many requests");
     }
-    const leadId = await ctx.db.insert("leadSubmissions", { ...args, status: "new", internalEmailStatus: "pending", acknowledgementEmailStatus: "pending", createdAt: Date.now() });
+    const testLead = isReservedTestEmail(args.email);
+    const leadId = await ctx.db.insert("leadSubmissions", { ...args, status: "new", internalEmailStatus: testLead ? "skipped" : "pending", acknowledgementEmailStatus: "pending", createdAt: Date.now() });
     if (args.dedupeKey) await ctx.db.insert("leadIdempotency", { key: args.dedupeKey, leadId, createdAt: Date.now() });
     const lastHour = await ctx.db.query("leadSubmissions").withIndex("by_createdAt", (q) => q.gt("createdAt", Date.now() - SOURCE_WINDOW_MS)).take(EMAILS_PER_HOUR + 1);
-    if (lastHour.length <= EMAILS_PER_HOUR) await ctx.scheduler.runAfter(0, internal.leads.deliver, { leadId });
+    if (!testLead && lastHour.length <= EMAILS_PER_HOUR) await ctx.scheduler.runAfter(0, internal.leads.deliver, { leadId });
     return leadId;
   },
 });

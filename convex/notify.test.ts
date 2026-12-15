@@ -108,6 +108,60 @@ test("sendEmail asks the provider to send replies to the founder", async () => {
   expect(sent.reply_to).toBe("founder@example.com");
 });
 
+test("sendEmail goes through Brevo when Resend hits its daily cap", async () => {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("BREVO_API_KEY", "xkeysib_test");
+  vi.stubEnv("EMAIL_FROM", "Uncoil <alerts@uncoil.dev>");
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply(429, "{}")).mockResolvedValueOnce(reply(201, "{}"));
+  expect(await sendEmail(email)).toEqual({ ok: true, status: 201 });
+  const [url, init] = fetchMock.mock.calls[1];
+  expect(url).toBe("https://api.brevo.com/v3/smtp/email");
+  expect((init?.headers as Record<string, string>)["api-key"]).toBe("xkeysib_test");
+  const sent = JSON.parse(String(init?.body));
+  expect(sent.sender).toEqual({ name: "Uncoil", email: "alerts@uncoil.dev" });
+  expect(sent.to).toEqual(email.to.map((address) => ({ email: address })));
+  expect(sent.replyTo).toEqual({ email: "kb@uncoil.dev" });
+});
+
+test("sendEmail goes through Brevo when Resend is down or its key is refused", async () => {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("BREVO_API_KEY", "xkeysib_test");
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  for (const first of [reply(503, "{}"), reply(401, "{}")]) {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(first).mockResolvedValueOnce(reply(201, "{}"));
+    expect(await sendEmail(email)).toEqual({ ok: true, status: 201 });
+    expect(fetchMock.mock.calls[1][0]).toBe("https://api.brevo.com/v3/smtp/email");
+    fetchMock.mockRestore();
+  }
+});
+
+test("sendEmail does not retry through Brevo when Resend rejects the email itself", async () => {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("BREVO_API_KEY", "xkeysib_test");
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply(422, "{}"));
+  expect(await sendEmail(email)).toMatchObject({ ok: false, status: 422 });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test("sendEmail uses Brevo alone when only its key is set", async () => {
+  vi.stubEnv("RESEND_API_KEY", "");
+  vi.stubEnv("BREVO_API_KEY", "xkeysib_test");
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply(201, "{}"));
+  expect(await sendEmail(email)).toEqual({ ok: true, status: 201 });
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["https://api.brevo.com/v3/smtp/email"]);
+});
+
+test("Brevo gets the email again without extra headers when it refuses them", async () => {
+  vi.stubEnv("RESEND_API_KEY", "");
+  vi.stubEnv("BREVO_API_KEY", "xkeysib_test");
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply(400, "{}")).mockResolvedValueOnce(reply(201, "{}"));
+  expect(await sendEmail({ ...email, headers: { "List-Unsubscribe": "<https://uncoil.dev/u>" } })).toMatchObject({ ok: true });
+  expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).headers).toEqual({ "List-Unsubscribe": "<https://uncoil.dev/u>" });
+  expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).headers).toBeUndefined();
+});
+
 test("links in outgoing messages use the canonical host and never a doubled slash", () => {
   expect(siteBase("https://app.example.com/")).toBe("https://app.example.com");
   expect(siteBase(" https://app.example.com// ")).toBe("https://app.example.com");

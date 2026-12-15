@@ -13,6 +13,7 @@ import { ac, roles } from "./roles";
 import { orgClaims } from "./orgClaims";
 import { samlFinish } from "./samlFinish";
 import { renderInviteEmail, type RenderedEmail } from "../../src/lib/email-templates";
+import { deliverEmail } from "../emailProviders";
 
 export const authComponent = createClient<DataModel, typeof schema>(
   components.betterAuth,
@@ -27,33 +28,19 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (c) => ({ "&": "
  * password reset emails never left the building.
  */
 async function sendAuthEmail(args: { to: string; subject: string; heading: string; body: string; action: string; url: string }) {
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) { console.info("[auth-email] no RESEND_API_KEY set, email skipped:", args.subject); return; }
   const safeUrl = escapeHtml(args.url);
   const html = `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#090909"><h1 style="font-size:20px;margin:0 0 12px">${escapeHtml(args.heading)}</h1><p style="font-size:14px;line-height:1.6;margin:0 0 20px">${escapeHtml(args.body)}</p><p style="margin:0 0 20px"><a href="${safeUrl}" style="display:inline-block;background:#f4d44d;color:#090909;padding:12px 20px;font-size:14px;text-decoration:none;font-weight:600">${escapeHtml(args.action)}</a></p><p style="font-size:12px;color:#666;line-height:1.5;margin:0">If the button does not work, paste this link into your browser:<br>${safeUrl}</p></div>`;
   const text = `${args.heading}\n\n${args.body}\n\n${args.action}: ${args.url}`;
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", to: args.to, subject: args.subject, html, text }),
-  });
-  if (!response.ok) throw new Error(`Email provider returned ${response.status}`);
+  const outcome = await deliverEmail({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", to: args.to, subject: args.subject, html, text });
+  if (outcome.notConfigured) { console.info("[auth-email] no email key set, email skipped:", args.subject); return; }
+  if (!outcome.ok) throw new Error(`Email provider returned ${outcome.status ?? "no answer"}`);
 }
 
 /** Sends an already rendered email. Used for invitations, which must never block creating the invite: the link can still be copied. */
 async function sendRenderedEmail(to: string, email: RenderedEmail, idempotencyKey: string) {
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) { console.info("[auth-email] no RESEND_API_KEY set, email skipped:", email.subject); return; }
-  try {
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
-      body: JSON.stringify({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", reply_to: "kb@uncoil.dev", to, subject: email.subject, html: email.html, text: email.text }),
-    });
-    if (!response.ok) console.error("[auth-email] invitation email returned", response.status);
-  } catch (error) {
-    console.error("[auth-email] invitation email failed", error);
-  }
+  const outcome = await deliverEmail({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", replyTo: "kb@uncoil.dev", to, subject: email.subject, html: email.html, text: email.text, idempotencyKey });
+  if (outcome.notConfigured) console.info("[auth-email] no email key set, email skipped:", email.subject);
+  else if (!outcome.ok) console.error("[auth-email] invitation email returned", outcome.status ?? "no answer");
 }
 
 export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {

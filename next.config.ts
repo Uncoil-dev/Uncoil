@@ -1,6 +1,14 @@
 import type { NextConfig } from "next";
 
+/**
+ * Identifies this build. Both the server route /api/build-id and the browser bundle carry the same
+ * value, so an open tab can tell when the server it talks to has moved on to a newer build.
+ * Empty when no commit is known (local builds), which turns the update prompt off.
+ */
+const buildId = (process.env.SOURCE_COMMIT || process.env.VERCEL_GIT_COMMIT_SHA || "").trim().slice(0, 12);
+
 const nextConfig: NextConfig = {
+  env: { NEXT_PUBLIC_BUILD_ID: buildId },
   // Branded 404 for URLs that match no route at all (see src/app/global-not-found.tsx).
   experimental: { globalNotFound: true },
   // Allow a second dev server to run alongside the first. Next refuses to start

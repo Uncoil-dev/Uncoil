@@ -11,6 +11,7 @@ import localFont from "next/font/local";
 import { ConsentBanner } from "@/components/privacy/consent-banner-lazy";
 import { ReferralCapture } from "@/components/marketing/referral-capture";
 import { CloudPrewarm } from "@/components/marketing/cloud-prewarm";
+import { UpdatePrompt } from "@/components/update-prompt";
 import { GoogleTagManager } from "@/components/analytics/google-tag-manager";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
@@ -67,6 +68,7 @@ export async function SiteRoot({ lang = "en", children }: Readonly<{ lang?: stri
         </ConvexClientProvider>
         {isCloudDeployment ? null : <CloudPrewarm />}
         <ReferralCapture />
+        <UpdatePrompt />
         <GoogleTagManager />
       </body>
     </html>

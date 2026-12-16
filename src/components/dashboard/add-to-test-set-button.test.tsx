@@ -35,3 +35,10 @@ describe("runInputForTestSet length", () => {
     expect(runInputForTestSet([{ parentSpanId: "", input: "a".repeat(30_000) }])).toHaveLength(20_000);
   });
 });
+
+it("never saves a tool argument as the request of a run with an empty root", () => {
+  const tool = { spanType: "tool", parentSpanId: "root", input: '{"country":"NO"}' };
+  const root = { spanType: "error", parentSpanId: "", input: "" };
+  expect(runInputForTestSet([tool, root])).toBe("");
+  expect(runInputForTestSet([tool, { ...root, input: "Oslo, Norway" }])).toBe("Oslo, Norway");
+});

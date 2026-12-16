@@ -25,6 +25,7 @@ from .step_limit import StepLimitError, open_limit, close_limit, count_step
 from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, GuardStep, GuardStopError, RemoteKillSwitch, SpendGuard, current_guard, fingerprint, reset_guard_spend, kill_agent, kill_all, kill_run, resume_agent, resume_all, _current as _current_guard
 from .version import __version__
 from .spool import Spool
+from . import _signals
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Union, TypeVar, cast
@@ -392,8 +393,11 @@ atexit.register(_flush_at_exit, 2)
 
 def _reset_clients_after_fork() -> None:
     """In a forked child, drop spans the parent already owns so they are not sent twice, and let each client start its own sender."""
+    _signals.reset_after_fork()
     for live in list(_LIVE_CLIENTS):
         live._queue = queue.Queue(maxsize=live.MAX_QUEUED_SPANS)
+        live._signal_lock = threading.Lock()
+        live._signals = set()
         live._sender = None
         live._sender_lock = threading.Lock()
 
@@ -508,6 +512,8 @@ class UncoilClient:
         self._sender: Optional[threading.Thread] = None
         self._paused_until = 0.0  # monotonic time before which the sender holds back after a 429
         self._sender_lock = threading.Lock()
+        self._signal_lock = threading.Lock()
+        self._signals = set()
         # Spans wait in a file on disk until Uncoil answers, and the next start sends what a crash left behind.
         self._spool = Spool.create(self.api_key, spool) if self.api_key else None
         if self._spool:
@@ -538,9 +544,9 @@ class UncoilClient:
         self._report(UncoilError("bad_tags", f"Some tags were over Uncoil's limits ({MAX_TAGS} tags of up to {MAX_TAG_LENGTH} characters), so only the first {MAX_TAGS} are sent and longer ones are cut.", "Use fewer, shorter tags; put longer values in metadata instead."))
         return [t[:MAX_TAG_LENGTH] if isinstance(t, str) else t for t in list(tags)[:MAX_TAGS]]
 
-    def _report(self, error: "UncoilError"):
+    def _report(self, error: "UncoilError", force: bool = False):
         """Tell the app about a problem once per kind: through on_error if given, otherwise as a printed warning."""
-        if error.code in self._warned:
+        if not force and error.code in self._warned:
             return
         self._warned.add(error.code)
         if self.on_error:
@@ -643,6 +649,8 @@ class UncoilClient:
                 self._spool.write(span["spanId"], json.dumps(span, default=str))
             except Exception:
                 pass
+        key = _signals.scope(self.host, self.project_id, self.api_key, span.get("runId"))
+        ticket = _signals.register(key, span.get("spanId"), not span.get("parentSpanId") and span.get("spanType") in ("run_end", "error"))
         with self._sender_lock:
             # The thread check also restarts the sender in a forked child, where threads do not survive.
             if self._sender is None or not self._sender.is_alive():
@@ -650,10 +658,11 @@ class UncoilClient:
                 self._sender.start()
                 _LIVE_CLIENTS.add(self)
             try:
-                self._queue.put_nowait(span)
+                self._queue.put_nowait((span, key, ticket))
                 return
             except queue.Full:
                 pass
+        _signals.settle(key, ticket, False)
         self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: {self._queue.maxsize} spans already waiting")
         self._report(UncoilError("queue_full", "Too many spans are waiting to be sent to Uncoil, so new ones are dropped.", "Check your network and the host setting, or lower the volume with sample_rate."))
 
@@ -661,18 +670,20 @@ class UncoilClient:
         # The sender stops after a few idle seconds, so clients that are no longer used do not keep a thread.
         while True:
             try:
-                span = self._queue.get(timeout=self.SENDER_IDLE_SECONDS)
+                span, key, ticket = self._queue.get(timeout=self.SENDER_IDLE_SECONDS)
             except queue.Empty:
                 with self._sender_lock:
                     if self._queue.empty():
                         self._sender = None
                         return
                 continue
+            accepted = False
             try:
-                self._post_span(span)
+                accepted = self._post_span(span) is True
             except BaseException:
                 pass  # a failure while reporting (for example a closed stdout) or an exit request must not stop the sender and strand queued spans
             finally:
+                _signals.settle(key, ticket, accepted)
                 try:
                     if self._spool and self._queue.unfinished_tasks == 1:
                         self._spool.compact()
@@ -688,6 +699,13 @@ class UncoilClient:
                 if remaining <= 0:
                     return False
                 self._queue.all_tasks_done.wait(min(remaining, threading.TIMEOUT_MAX))
+        with self._signal_lock:
+            signals = list(self._signals)
+        for signal in signals:
+            try:
+                signal.result(timeout=min(max(0.0, deadline - time.monotonic()), threading.TIMEOUT_MAX))
+            except FuturesTimeout:
+                return False
         return True
 
     def _post_span(self, span: Dict[str, Any]):
@@ -721,6 +739,7 @@ class UncoilClient:
                 # Repeated 429s pause the key, so hold the next send until Retry-After has passed.
                 self._paused_until = time.monotonic() + _retry_after_seconds(response, 30.0)
             self._check_response(status, response)
+            return 200 <= status < 300
         except Exception as e:
             self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", "Check your internet connection and the host setting. Your app keeps running; these spans are dropped."))
 
@@ -856,6 +875,33 @@ class UncoilClient:
             payload = strip_feedback_content(payload)
         signal = "score" if "name" in payload else "feedback"
         body = {k: v for k, v in payload.items() if v is not None}
+        key = _signals.scope(self.host, self.project_id, self.api_key, payload.get("traceId"))
+        deps = _signals.dependencies(key, payload.get("spanId"))
+        def send(accepted):
+            if accepted:
+                self._post_feedback(signal, body)
+            else:
+                self._report(UncoilError(f"{signal}_failed", f"Could not record {signal} because its trace or span was not accepted.", "Check the ingest errors for this run."), force=True)
+        if not deps and signal != "score":
+            send(True)
+            return
+        score_key = (key, payload.get("spanId"), payload.get("name")) if signal == "score" else None
+        with self._signal_lock:
+            # Reserve work before exposing it to flush.
+            from concurrent.futures import Future
+            reservation = Future()
+            self._signals.add(reservation)
+            _LIVE_CLIENTS.add(self)
+        work = _signals.submit(score_key, deps, send)
+        def finished(work):
+            if work.exception() is not None:
+                self._report(UncoilError(f"{signal}_failed", f"Could not record {signal}.", "Check the evaluation signal queue and connection."), force=True)
+            reservation.set_result(None)
+            with self._signal_lock:
+                self._signals.discard(reservation)
+        work.add_done_callback(finished)
+
+    def _post_feedback(self, signal, body):
         try:
             headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
             transport = self._http or _requests_fallback

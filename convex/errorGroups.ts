@@ -153,3 +153,25 @@ export const saveExplanation = mutation({
     return { cause, fix };
   },
 });
+
+/** Saved AI causes and fixes for the listed error groups, by signature; empty for non-members. */
+export const explanations = query({
+  args: { projectId: v.id("projects"), signatures: v.array(v.string()) },
+  returns: v.record(v.string(), explanationShape),
+  handler: async (ctx, { projectId, signatures }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity ? await ctx.db.get(projectId) : null;
+    if (!identity || !project || !isMember(project, identity)) return {};
+    const found: Record<string, { cause: string; fix: string }> = {};
+    // The list shows at most a few dozen groups, so one indexed lookup each stays small.
+    for (const signature of signatures.slice(0, 50)) {
+      if (!signature || signature.length > 64) continue;
+      const row = await ctx.db
+        .query("errorGroupExplanations")
+        .withIndex("by_projectId_and_signature", (q) => q.eq("projectId", projectId).eq("signature", signature))
+        .first();
+      if (row) found[signature] = { cause: row.cause, fix: row.fix };
+    }
+    return found;
+  },
+});

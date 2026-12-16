@@ -43,3 +43,23 @@ it("scales a session with integer durations serialized as strings", () => {
   expect(html).toContain("1m 19s");
   expect(html).not.toContain("NaN");
 });
+
+it("uses terminal failures for the session drilldown and preserves the encoded session", async () => {
+  const { SessionReader } = await import("./session-reader");
+  const { vi } = await import("vitest");
+  const hooks = await import("./use-group-detail");
+  const spy = vi.spyOn(hooks, "useGroupDetail").mockReturnValue({
+    detail: null, runs: [], runRows: [], error: null, retry: () => {}, loaded: true,
+    row: { id: "s", runs: 5, failedRuns: 2, spanCount: 5, inputTokens: 0, outputTokens: 0, totalCostUsd: 0, spanSeconds: 0, firstSeenAt: "", lastSeenAt: "", environment: "", topModel: "", others: 0, other: "", labels: [] },
+  } as never);
+  try {
+    const html = renderToStaticMarkup(<SessionReader view={{ projectId: "p", basePath: "/p", clock: 0, selectIndex: () => {}, update: () => {} } as never} id="s /'1" />);
+    const link = [...html.matchAll(/<a [^>]*href="([^"]*)"[^>]*>Only failed runs<\/a>/g)][0]?.[1];
+    expect(link).toBeDefined();
+    const params = new URLSearchParams(link!.split("?")[1].replaceAll("&amp;", "&").replaceAll("&#x27;", String.fromCharCode(39)));
+    expect(params.get("failedOnly")).toBe("1");
+    expect(params.get("sessionId")).toBe(encodeURIComponent("s /'1"));
+    expect(params.get("range")).toBe("90d");
+    expect(params.has("status")).toBe(false);
+  } finally { spy.mockRestore(); }
+});

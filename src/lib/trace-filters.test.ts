@@ -143,3 +143,12 @@ describe("comparisonWindows", () => {
     expect(previous.to - previous.from).toBe(7 * DAY - 1000);
   });
 });
+
+describe("failed-only trace filter", () => {
+  it("keeps terminal failures separate from the broad error status", () => {
+    expect(parse("failedOnly=1").failedOnly).toBe(true);
+    expect(parse("status=error").failedOnly).toBeUndefined();
+    expect(parse("failedOnly=0").failedOnly).toBeUndefined();
+    expect(parse("status=error&failedOnly=1").status).toBe("error");
+  });
+});

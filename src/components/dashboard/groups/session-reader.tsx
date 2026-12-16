@@ -160,7 +160,7 @@ export function SessionReader({ view, id }: { view: GroupView; id: string }) {
           </dl>
           <div className="flex flex-wrap gap-2 border-b border-[#090909] px-5 py-3">
             <a className={`${ghost} inline-flex items-center`} href={`${tracingBase}?sessionId=${encoded}&range=90d`}>Open all in Tracing</a>
-            {row.failedRuns ? <a className={`${ghost} inline-flex items-center`} href={`${tracingBase}?sessionId=${encoded}&status=error&range=90d`}>Only failed runs</a> : null}
+            {row.failedRuns ? <a className={`${ghost} inline-flex items-center`} href={`${tracingBase}?sessionId=${encoded}&failedOnly=1&range=90d`}>Only failed runs</a> : null}
           </div>
           {detail?.siblings.length ? (
             <div className="flex flex-wrap items-center gap-2 border-b border-[#090909] px-5 py-3">

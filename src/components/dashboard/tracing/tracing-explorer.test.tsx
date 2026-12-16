@@ -3,7 +3,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TracingExplorer } from "./tracing-explorer";
+import { TracingExplorer, traceRequestParams } from "./tracing-explorer";
+import { listQuery } from "./format";
 
 // Only the Convex hooks and the app router are replaced; the toolbar itself renders for real.
 vi.mock("convex/react", () => ({ useMutation: () => async () => undefined, useQuery: () => undefined }));
@@ -36,4 +37,24 @@ describe("TracingExplorer toolbar", () => {
       expect(button).toContain("max-sm:w-11");
     }
   });
+});
+
+it("forwards the terminal failure filter and exposes a removable chip", () => {
+  vi.stubGlobal("window", { location: { search: "?sessionId=s1&failedOnly=1", pathname: "/dashboard/p1/tracing" } });
+  const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
+  expect(html).toContain('aria-label="Remove filter Failed only"');
+});
+
+it("sends failed-only on list requests and refreshes and removes it when cleared", () => {
+  const query = { sessionId: "s1", failedOnly: "1", range: "90d", page: "2", trace: "r1" };
+  const params = traceRequestParams(listQuery(query), 1_800_000_000_000);
+  expect(params.get("failedOnly")).toBe("1");
+  expect(params.get("sessionId")).toBe("s1");
+  expect(params.has("trace")).toBe(false);
+  const refresh = new URLSearchParams(params);
+  refresh.set("to", "1800000001000");
+  expect(refresh.get("failedOnly")).toBe("1");
+  const cleared = traceRequestParams(listQuery({ sessionId: "s1", range: "90d" }), 1_800_000_000_000);
+  expect(cleared.has("failedOnly")).toBe(false);
+  expect(cleared.has("page")).toBe(false);
 });

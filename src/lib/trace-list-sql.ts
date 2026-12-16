@@ -20,6 +20,14 @@ export const RECOVERED_EXPR = `(${ERROR_COUNT_EXPR} > 0 AND argMaxIf(spanType, t
 /** Over lean rows: a run that ended failed. Recovered runs keep their error count but are not failures. */
 export const FAILED_RUN = `(errorCount > 0 AND NOT recovered)`;
 
+/** Run ids with a terminal failure in the supplied project and time scope. */
+export function failedRunIdsSql(scope: string) {
+  return `SELECT runId FROM (
+    SELECT runId, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered
+    FROM spans WHERE ${scope} GROUP BY runId
+  ) AS runOutcomes WHERE ${FAILED_RUN}`;
+}
+
 /**
  * Side calls an app makes next to the real work, such as writing a chat title. They must not be shown as what the
  * user asked. Matches the start of the prompt (case-insensitive) and works in both ClickHouse (RE2) and JavaScript.

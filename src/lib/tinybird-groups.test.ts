@@ -80,7 +80,7 @@ test("environment list ignores the environment filter", async () => {
 test("listGroups cleans rows and coerces totals", async () => {
   g.__respond = (sql) => {
     if (sql.includes("SELECT environment,")) return [{ environment: "prod", groups: "3" }];
-    if (sql.includes("FROM (")) return [{ groups: "7", sumRuns: 20, sumFailedRuns: "2", groupsWithErrors: 1, sumCostUsd: "1.5", sumTokens: "bad" }];
+    if (sql.includes("SELECT count() AS groups")) return [{ groups: "7", sumRuns: 20, sumFailedRuns: "2", groupsWithErrors: 1, sumCostUsd: "1.5", sumTokens: "bad" }];
     return [{ id: "s1", runs: "4", failedRuns: null, totalCostUsd: "0.25", firstEnvironment: "prod", topModel: "m1" }];
   };
   const result = await listGroups("p", "session", base);
@@ -156,4 +156,17 @@ test("sessions leave out eval runs unless asked to show them", async () => {
   // A session opened directly (an eval session included) still shows all its runs.
   await groupDetail("p", "session", "s1");
   for (const sql of g.__sql) assert.doesNotMatch(sql, /JSONHas\(metadata, 'eval'\)/);
+});
+
+test("counts failures from scoped run outcomes without applying group search to the outcome", async () => {
+  await listGroups("p'1", "session", filters({ query: "needle", environment: "prod" }));
+  const sql = g.__sql[0];
+  expectOutcomeScope(sql);
+  function expectOutcomeScope(value: string) {
+    assert.match(value, /uniqExactIf\(runId, runId IN \(SELECT runId FROM \(/);
+    assert.match(value, /AS runOutcomes\s+WHERE \(errorCount > 0 AND NOT recovered\)/);
+    const inner = value.slice(value.indexOf("SELECT runId, "), value.indexOf("AS runOutcomes"));
+    assert.match(inner, /projectId = 'p''1'/);
+    assert.doesNotMatch(inner, /needle|environment =/);
+  }
 });

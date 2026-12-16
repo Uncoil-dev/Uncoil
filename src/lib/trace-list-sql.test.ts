@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ERROR_COUNT_EXPR, errorStepsSql, FAILED_RUN, LEAN_AGGREGATE, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql.ts";
+import { ERROR_COUNT_EXPR, errorStepsSql, failedRunIdsSql, FAILED_RUN, LEAN_AGGREGATE, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql.ts";
 
 const HEAVY = ["input", "output", "metadata", "tags", "traceName", "modelId", "errorMessage"];
 
@@ -54,4 +54,11 @@ test("error groups exclude propagated parents inside each filtered run", () => {
   assert.ok(sql.includes("NOT has(failedParents, spanId)"));
   assert.ok(sql.includes("AS runRecovered"));
   assert.ok(errorStepsSql("1", "1", "").includes("HAVING errorCount > 0"));
+});
+
+test("terminal membership aggregates all spans in the supplied scope before filtering outcomes", () => {
+  const sql = failedRunIdsSql("projectId = 'p' AND createdAt >= toDateTime(1) AND createdAt <= toDateTime(2)");
+  assert.ok(sql.includes(ERROR_COUNT_EXPR));
+  assert.ok(sql.includes("argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs"));
+  assert.match(sql, /GROUP BY runId\s+\) AS runOutcomes WHERE \(errorCount > 0 AND NOT recovered\)/);
 });

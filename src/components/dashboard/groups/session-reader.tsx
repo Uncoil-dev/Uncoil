@@ -12,20 +12,25 @@ const RED = "#C2362B";
 const ghost = "h-8 border border-[#090909] bg-transparent px-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[#090909] hover:bg-[#090909] hover:text-[#eceae3] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#090909] disabled:opacity-40";
 
 /** The run timeline: where each run sits in the session, to scale. Failed runs are red. */
-function Timeline({ runs }: { runs: Run[] }) {
+export function Timeline({ runs }: { runs: (Omit<Run, "durationMs"> & { durationMs: number | string })[] }) {
   if (!runs.length) return null;
   const starts = runs.map((run) => parseTime(run.startedAt));
+  // ClickHouse can serialize 64-bit integer durations as decimal strings.
+  const durations = runs.map(({ durationMs }) => {
+    const ms = Number(durationMs);
+    return Number.isFinite(ms) && ms > 0 ? ms : 0;
+  });
   const t0 = Math.min(...starts);
-  const t1 = Math.max(...runs.map((run, index) => starts[index] + run.durationMs), t0 + 1);
+  const t1 = Math.max(...starts.map((start, index) => start + durations[index]), t0 + 1);
   const span = t1 - t0;
   return (
     <div className="px-5 pb-4 pt-4">
       <div className="mb-1.5 flex justify-between font-mono text-[10px] uppercase tracking-[0.12em] text-[#55534a]"><span>Timeline, to scale</span><span>{formatDuration(span)}</span></div>
       <div role="list" aria-label="Runs on a timeline" className="relative h-7 border-y border-[#090909]">
         {runs.map((run, index) => (
-          <a key={run.runId} role="listitem" href={`#run-${run.runId}`} title={`${run.traceName || "run"} · ${formatTime(run.startedAt)} · ${formatDuration(run.durationMs)}${run.errorCount ? " · failed" : ""}`}
+          <a key={run.runId} role="listitem" href={`#run-${run.runId}`} title={`${run.traceName || "run"} · ${formatTime(run.startedAt)} · ${formatDuration(durations[index])}${run.errorCount ? " · failed" : ""}`}
             aria-label={`Jump to run ${index + 1}${run.errorCount ? ", failed" : ""}`} className="absolute inset-y-0 min-w-[3px] hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#090909]"
-            style={{ left: `${((starts[index] - t0) / span) * 100}%`, width: `${Math.max(0.4, (run.durationMs / span) * 100)}%`, background: run.errorCount ? RED : "#090909" }} />
+            style={{ left: `${((starts[index] - t0) / span) * 100}%`, width: `${Math.max(0.4, (durations[index] / span) * 100)}%`, background: run.errorCount ? RED : "#090909" }} />
         ))}
       </div>
       <div className="mt-1 flex justify-between font-mono text-[10px] text-[#55534a]"><span>{formatTime(runs[0].startedAt)}</span><span>{formatTime(new Date(t1).toISOString())}</span></div>

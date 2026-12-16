@@ -17,6 +17,7 @@ import { retiredModelNote } from "@/lib/retired-models";
 import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
+import { askAssistant } from "@/lib/assistant-ask";
 import { spansUrl, takeSpans } from "./span-prefetch";
 import { buildFixPrompt, fixAgentLinks, fixPromptText } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
@@ -129,7 +130,16 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const [stepSearch, setStepSearch] = useState("");
   const [matchesOnly, setMatchesOnly] = useState(true);
   const [hideInternal, setHideInternal] = useState(false);
-  const [side, setSide] = useState<"step" | "ask">(askQuestion ? "ask" : "step");
+  // Signed-in projects ask the Assistant, which keeps one chat history for the project and reads the open run.
+  // The public demo has no account for the Assistant to answer as, so it keeps the built-in run panel.
+  const isDemo = projectId === DEMO_PROJECT_ID;
+  const [side, setSide] = useState<"step" | "ask">(askQuestion && isDemo ? "ask" : "step");
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!askQuestion || isDemo || asked.current === askQuestion) return;
+    asked.current = askQuestion;
+    askAssistant(askQuestion);
+  }, [askQuestion, isDemo]);
 
   useEffect(() => {
     let live = true;
@@ -337,7 +347,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-3 py-2">
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</h2>
         {projectId === DEMO_PROJECT_ID ? null : <FindSimilarButton projectId={projectId} runId={runId} className={toolButton} onFilter={onFilter} />}
-        <button type="button" onClick={() => setSide("ask")} className="h-7 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
+        <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant())} className="h-7 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button>
         {/* Scores and share links live in the database, which the public demo project is not part of. */}
         {projectId === DEMO_PROJECT_ID ? null : (
           <>
@@ -518,12 +528,12 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             </div>
           </div>
           <div className="flex min-h-0 min-w-0 flex-col">
-            <div role="tablist" aria-label="Side panel" className="flex shrink-0 gap-1 border-b border-[#1F242C] px-2 py-1.5 text-xs">
+            {isDemo ? <div role="tablist" aria-label="Side panel" className="flex shrink-0 gap-1 border-b border-[#1F242C] px-2 py-1.5 text-xs">
               {([["step", "Step"], ["ask", "Ask AI"]] as const).map(([id, label]) => (
                 <button key={id} type="button" role="tab" aria-selected={side === id} onClick={() => setSide(id)}
                   className={`rounded px-2.5 py-1 ${side === id ? "bg-[#232A34] font-medium text-white" : "text-[#8B93A1] hover:text-white"}`}>{label}</button>
               ))}
-            </div>
+            </div> : null}
             {side === "ask" ? (
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); requestAnimationFrame(() => document.getElementById(`${view === "tree" ? "step" : view}-${id}`)?.scrollIntoView({ block: "center", inline: "center" })); }} /></div>
             ) : (

@@ -3,7 +3,10 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 const mutation = vi.fn(async () => "score1");
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ mutation }) }));
-vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({}) }));
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation }) }));
+
+vi.mock("@/lib/api-key-auth", () => ({ lookupProjectByKeyHash: async () => ({ _id: "p1" }), keyAccessError: () => null }));
+vi.mock("@/lib/api-keys", () => ({ isUncoilApiKey: () => true, hashApiKey: () => "hash", getWrongRegionApiKeyResponse: () => null }));
 
 const { POST } = await import("./route");
 
@@ -62,4 +65,19 @@ test("an unknown kind or a value that does not fit dataType is a 422 naming the 
     expect(await response.json()).toEqual({ error });
   }
   expect(mutation).not.toHaveBeenCalled();
+});
+
+test("legacy Python null options behave like omitted options", async () => {
+  const response = await send({ ...valid, value: 0, kind: "text", dataType: null, spanId: null, comment: null, reason: null, endUserId: null, dedupeKey: null });
+  expect(response.status).toBe(201);
+  expect(mutation).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ value: 0, spanId: undefined }));
+});
+
+test.each([[false, "boolean"], [0, "numeric"], ["ok", "text"]] as const)("infers a legacy API score type for %s", async (value, dataType) => {
+  const response = await POST(new NextRequest("https://uncoil.test/api/feedback", {
+    method: "POST", headers: { authorization: "Bearer test" },
+    body: JSON.stringify({ ...valid, name: "quality", value, kind: "text", dataType: null, spanId: null, comment: null }),
+  }));
+  expect(response.status).toBe(201);
+  expect(mutation).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ value, dataType, scoreName: "quality", spanId: undefined }));
 });

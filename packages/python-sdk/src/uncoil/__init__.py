@@ -673,12 +673,14 @@ class UncoilClient:
             except BaseException:
                 pass  # a failure while reporting (for example a closed stdout) or an exit request must not stop the sender and strand queued spans
             finally:
-                self._queue.task_done()
-                if self._spool and self._queue.unfinished_tasks == 0:
-                    self._spool.compact()
+                try:
+                    if self._spool and self._queue.unfinished_tasks == 1:
+                        self._spool.compact()
+                finally:
+                    self._queue.task_done()
 
     def flush(self, timeout: Optional[float] = 10) -> bool:
-        """Wait until queued spans are sent. Returns False if some are still waiting after ``timeout`` seconds; ``None`` waits until all are sent."""
+        """Wait for send attempts and spool cleanup. Returns False on timeout; ``None`` waits indefinitely."""
         deadline = time.monotonic() + (math.inf if timeout is None else timeout)
         with self._queue.all_tasks_done:
             while self._queue.unfinished_tasks:

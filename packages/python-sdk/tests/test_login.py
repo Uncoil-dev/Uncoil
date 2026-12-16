@@ -82,7 +82,8 @@ def test_approved_login_saves_key_without_printing_it(run, tmp_path):
     assert (tmp_path / ".env.local").read_text() == f"OTHER=1\nUNCOIL_API_KEY={KEY}\nUNCOIL_PROJECT_ID=proj_1\n"
     assert not any(KEY in line for line in lines) and KEY not in result["message"]
     assert opened == [f"http://{result_host(lines)}/cli/login?code=ABCD-1234"]
-    assert stat.S_IMODE(os.stat(tmp_path / ".env.local").st_mode) == 0o600
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(tmp_path / ".env.local").st_mode) == 0o600
 
 
 def result_host(lines):

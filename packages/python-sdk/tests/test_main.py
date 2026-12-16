@@ -258,7 +258,6 @@ def test_open_prints_without_launching_and_launches_otherwise(monkeypatch, capsy
     monkeypatch.delenv("TRACIFY_HOST", raising=False)
     monkeypatch.delenv("UNCOIL_REGION", raising=False)
     monkeypatch.delenv("TRACIFY_REGION", raising=False)
-    monkeypatch.chdir("/")
     assert run_module(monkeypatch, "open", "--print") == 0
     assert capsys.readouterr().out.strip() == "https://eu.cloud.uncoil.dev/dashboard/p1/runs"
     assert opened == []

@@ -98,6 +98,26 @@ def test_traced_run_reaches_ingest_in_the_expected_shape(ingest_server):
     assert tool["parentSpanId"] == root["spanId"]
 
 
+def test_failed_run_keeps_original_request_separate_from_tool_arguments(ingest_server):
+    host, received, rejected, _ = ingest_server
+    client = UncoilClient(api_key=KEY, host=host, capture_content=True)
+
+    @uncoil.trace_agent(client=client, name="shipping")
+    def quote(destination):
+        with uncoil.span("lookup", type="tool", input={"country": "Norway"}, client=client):
+            raise ValueError("Expected country code")
+
+    with pytest.raises(ValueError, match="Expected country code"):
+        quote("Oslo, Norway")
+    assert client.flush(10)
+    assert not rejected
+    root = next(s for s in received if not s.get("parentSpanId"))
+    tool = next(s for s in received if s.get("parentSpanId") == root["spanId"])
+    assert root["spanType"] == "error"
+    assert json.loads(root["input"]) == ["Oslo, Norway"]
+    assert json.loads(tool["input"]) == {"country": "Norway"}
+
+
 def test_tags_over_the_ingest_limits_are_trimmed_with_one_warning(ingest_server):
     host, received, rejected, _ = ingest_server
     codes = []

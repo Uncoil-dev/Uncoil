@@ -479,10 +479,10 @@ export function stepKind(type: string) {
 
 export type ProblemReason = "error" | "empty-output" | "invalid-json";
 
-type ProblemInput = { parentSpanId?: string; errorMessage?: string; spanId: string; spanType: string; createdAt: string; errorType?: string; output?: string; metadata?: string };
+type ProblemInput = { parentSpanId?: string; spanId: string; spanType: string; createdAt: string; errorType?: string; output?: string; metadata?: string };
 
 function problemReason(span: ProblemInput): ProblemReason | null {
-  if (span.spanType === "error" || span.errorType || span.errorMessage) return "error";
+  if (span.spanType === "error" || span.errorType) return "error";
   const kind = stepKind(span.spanType);
   if (kind !== "tool" && kind !== "retrieval") return null;
   if (contentNotRecorded(span.metadata)) return null;

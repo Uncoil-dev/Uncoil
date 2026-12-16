@@ -77,7 +77,8 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
     .map((span, i) => ({ span, i }))
     .sort((a, b) => startMs(a.span) - startMs(b.span) || a.i - b.i)
     .map(({ span }) => span);
-  const failures = failedStepIds(ordered);
+  // Older callers provide only the message. Stored spans always carry an error type field.
+  const failures = failedStepIds(ordered, (span) => span.spanType === "error" || Boolean(span.errorType ?? span.errorMessage));
   const index = ordered.findIndex((span) => failures.has(span.spanId));
   if (index < 0) return null;
 

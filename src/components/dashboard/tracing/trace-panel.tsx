@@ -68,8 +68,11 @@ function matchesFilter(span: Span, filter: StepFilter, failures: Set<string>) {
   return true;
 }
 
-function earliestFailedId(list: Span[]) {
-  const failures = failedStepIds(list);
+export function visibleStepId(requested: string | null, visible: ReadonlyMap<string, unknown>, failure: string | null) {
+  return requested && visible.has(requested) ? requested : failure ?? visible.keys().next().value ?? null;
+}
+
+function earliestFailedId(list: Span[], failures: Set<string>) {
   return list.filter((span) => failures.has(span.spanId)).sort((x, y) => toIso(x.createdAt).localeCompare(toIso(y.createdAt)))[0]?.spanId ?? null;
 }
 
@@ -117,7 +120,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
 }) {
   const [spans, setSpans] = useState<Span[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(initialStepId ?? null);
+  const [requestedId, setSelectedId] = useState<string | null>(initialStepId ?? null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [copied, setCopied] = useState(false);
   const [jsonCopied, setJsonCopied] = useState(false);
@@ -143,7 +146,6 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         if (!live) return;
         if (body.unavailable && !body.spans.length) throw new Error("Step data is temporarily unavailable.");
         setSpans(body.spans);
-        setSelectedId((current) => current ?? earliestFailedId(body.spans) ?? body.spans[0]?.spanId ?? null);
       })
       .catch((reason: unknown) => live && setError(reason instanceof Error ? reason.message : "Could not load this trace"));
     return () => { live = false; };
@@ -232,6 +234,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     const keep = withAncestors(all, isMatch);
     return all.filter((node) => keep.has(node.id));
   }, [filtering, rows, tree, bySpanId, stepFilter, stepSearch, matchesOnly, failures]);
+  const firstErrorId = useMemo(() => earliestFailedId(shownSpans, failures), [shownSpans, failures]);
+  const selectedId = visibleStepId(requestedId, bySpanId, firstErrorId);
   const selected = selectedId ? bySpanId.get(selectedId) : undefined;
   const previousLlmInput = useMemo(() => {
     if (!selected) return undefined;
@@ -250,10 +254,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   }))), [spans]);
   const slowest = useMemo(() => slowestStep(spans ?? []), [spans]);
   const critical = useMemo(() => criticalSteps(spans ?? []), [spans]);
-  const deadEnds = useMemo(() => (spans ?? []).filter((span) => stepKind(span.spanType) === "tool" && !isFailed(span) && !contentNotRecorded(span.metadata) && isEmptyToolResult(span.output)).length, [spans]);
+  const deadEnds = useMemo(() => shownSpans.filter((span) => stepKind(span.spanType) === "tool" && !isFailed(span) && !contentNotRecorded(span.metadata) && isEmptyToolResult(span.output)).length, [shownSpans]);
   const counts = useMemo(() => Object.fromEntries(STEP_FILTERS.map((filter) => [filter.id, shownSpans.filter((span) => matchesFilter(span, filter.id, failures)).length])) as Record<StepFilter, number>, [shownSpans, failures]);
-  // Earliest failing step by start time.
-  const firstErrorId = useMemo(() => earliestFailedId(spans ?? []), [spans]);
   // The banner also covers runs with no error that returned an empty or malformed tool result.
   const problem = useMemo(() => firstProblemSpan(shownSpans), [shownSpans]);
   const problemId = problem?.spanId ?? null;
@@ -262,7 +264,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   // Opens a coding agent on the failure; the prompt is redacted and the person still presses Enter there.
   const { fixLinks, fixText } = useMemo(() => {
     if (!firstError) return { fixLinks: [], fixText: "" };
-    const prompt = buildFixPrompt((spans ?? []).map((span) => ({
+    const prompt = buildFixPrompt(shownSpans.map((span) => ({
       ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
       toolName: span.toolName ?? "", errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
     })));
@@ -272,7 +274,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     const repo = tags.find((tag) => tag.startsWith("github:"))?.slice("github:".length);
     const run = { runId, url: traceLinkUrl(window.location.href, runId, problemId), repo };
     return { fixLinks: fixAgentLinks(prompt, run), fixText: fixPromptText(prompt, run) };
-  }, [spans, firstError, runId, problemId, summary?.tags]);
+  }, [spans, shownSpans, firstError, runId, problemId, summary?.tags]);
   const [fixCopied, setFixCopied] = useState(false);
   const recovered = useMemo(() => recoveredFailures((spans ?? []).map((span) => ({ ...span, createdAt: toIso(span.createdAt) }))), [spans]);
 

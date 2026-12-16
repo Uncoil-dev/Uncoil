@@ -614,3 +614,9 @@ test("a propagated tool failure points to the tool and preserves independent fai
   assert.deepEqual([...failedStepIds([root, child, other])], ["tool", "other"]);
   assert.deepEqual([...failedStepIds([root])], ["root"]);
 });
+
+test("diagnostic text alone does not count as a failed step", () => {
+  const step = { spanId: "a", spanType: "tool", createdAt: "2026-01-01 10:00:00", errorType: "", errorMessage: "retry", output: "ok" };
+  assert.equal(firstProblemSpan([step]), null);
+  assert.equal(failedStepIds([step]).size, 0);
+});

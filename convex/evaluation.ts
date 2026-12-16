@@ -211,30 +211,44 @@ export const createScore = mutation({
 const FEEDBACK_SCORE = "feedback";
 const MAX_FEEDBACK_TRACES = 200;
 
-/** A thumb from the feedback API or an end user: a top-level yes/no score with source "user". */
-const isCustomerThumb = (score: { source: string; spanId?: string; value: unknown }) => score.source === "user" && !score.spanId && typeof score.value === "boolean";
+/** Named boolean checks are separate from customer ratings. */
+const isCustomerThumb = (score: Doc<"scores">) => score.source === "user" && score.name === "user_thumbs" && !score.spanId && typeof score.value === "boolean";
 
-/** The signed-in person's thumbs up (true) or down (false) for each of the given traces. A run they have not rated shows the latest thumb its customer sent. */
-export const myFeedback = query({
-  args: { projectId: v.id("projects"), traceIds: v.array(v.string()) },
-  handler: async (ctx, { projectId, traceIds }) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return {};
-    const project = await ctx.db.get(projectId);
-    if (!project || !canAccess(project, identity)) return {};
-    const result: Record<string, boolean> = {};
-    for (const traceId of traceIds.slice(0, MAX_FEEDBACK_TRACES)) {
-      const scores = await ctx.db
-        .query("scores")
-        .withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", projectId).eq("traceId", traceId))
-        .order("desc")
-        .take(50);
-      const mine = scores.find((score) => score.name === FEEDBACK_SCORE && !score.spanId && score.createdBy === identity.subject && typeof score.value === "boolean");
-      const rating = mine ?? scores.find(isCustomerThumb);
-      if (rating) result[traceId] = rating.value as boolean;
+const traceRatingArgs = { projectId: v.id("projects"), traceIds: v.array(v.string()) };
+
+async function traceRatings(ctx: QueryCtx, { projectId, traceIds }: { projectId: Id<"projects">; traceIds: string[] }) {
+  const ratings: Record<string, boolean> = {};
+  const failedChecks: Record<string, string> = {};
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return { ratings, failedChecks };
+  const project = await ctx.db.get(projectId);
+  if (!project || !canAccess(project, identity)) return { ratings, failedChecks };
+  for (const traceId of traceIds.slice(0, MAX_FEEDBACK_TRACES)) {
+    const scores = await ctx.db.query("scores")
+      .withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", projectId).eq("traceId", traceId))
+      .order("desc").take(50);
+    const mine = scores.find((score) => score.name === FEEDBACK_SCORE && !score.spanId && score.createdBy === identity.subject && typeof score.value === "boolean");
+    const rating = mine ?? scores.find(isCustomerThumb);
+    if (rating) ratings[traceId] = rating.value as boolean;
+    // Only the latest run-level result for each named boolean check applies.
+    const seen = new Set<string>();
+    for (const score of scores) {
+      if (score.spanId || score.name === FEEDBACK_SCORE || isCustomerThumb(score) || seen.has(score.name)) continue;
+      seen.add(score.name);
+      if (score.dataType === "boolean" && score.value === false) {
+        failedChecks[traceId] = score.name;
+        break;
+      }
     }
-    return result;
-  },
+  }
+  return { ratings, failedChecks };
+}
+
+export const traceFeedback = query({ args: traceRatingArgs, handler: traceRatings });
+
+export const myFeedback = query({
+  args: traceRatingArgs,
+  handler: async (ctx, args) => (await traceRatings(ctx, args)).ratings,
 });
 
 /** Everyone's thumbs up and down for each of the given traces, for rolling feedback up to a session. */

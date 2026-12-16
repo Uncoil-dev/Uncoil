@@ -312,7 +312,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
   const totals = useMemo(() => traceTotals(rows), [rows]);
-  const feedback = useFeedback(projectId, useMemo(() => rows.map((row) => row.runId), [rows]), projectId !== DEMO_PROJECT_ID && columns.includes("feedback"));
+  const feedback = useFeedback(projectId, useMemo(() => rows.map((row) => row.runId), [rows]), projectId !== DEMO_PROJECT_ID && (columns.includes("feedback") || columns.includes("status")));
   const stats = data?.stats;
   // Ticked runs that a filter or page change removed from the list no longer count.
   const ticked = useMemo(() => keepListed(picked, rows.map((row) => row.runId)), [picked, rows]);
@@ -642,7 +642,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                 </thead>
                 <tbody className={loading ? "opacity-60" : ""}>
                   {rows.map((row) => (
-                    <tr key={row.runId} aria-selected={selected === row.runId} tabIndex={0} aria-label={traceRowLabel(row)}
+                    <tr key={row.runId} aria-selected={selected === row.runId} tabIndex={0} aria-label={traceRowLabel(row, feedback.failedChecks[row.runId])}
                       className={`cursor-pointer transition-colors duration-700 ${selected === row.runId ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : fresh.has(row.runId) ? "bg-[#1F2A1F]" : Number(row.errorCount) > 0 && !runRecovered(row) ? "bg-[#1A1012] shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : Number(row.errorCount) > 0 ? "shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : "hover:bg-[#12161C]"}`}
                       onClick={() => update({ trace: row.runId }, false)}
                       onPointerEnter={() => hoverRow(row.runId)} onPointerDown={() => void prefetchSpans(projectId, row.runId).catch(() => undefined)} onPointerLeave={() => hoverRow(null)} onFocus={() => hoverRow(row.runId)}
@@ -704,7 +704,9 @@ function cell(id: string, row: TraceRow, update: (patch: TraceQuery, resetPage?:
       ? <span title={recoveredLabel(Number(row.errorCount))} className="rounded border border-[#FF8A8A]/60 px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{failedStepsText(Number(row.errorCount))}</span>
       : Number(row.errorCount) > 0
       ? <span className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{Number(row.errorCount)} error{Number(row.errorCount) === 1 ? "" : "s"}</span>
-      : <span className="rounded bg-[#15301F] px-2 py-0.5 font-mono text-xs text-[#5BE3A0]">ok</span>;
+      : feedback.failedChecks[row.runId]
+      ? <span title={`Run completed. Failed check: ${feedback.failedChecks[row.runId]}`} className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">check failed</span>
+      : <span title="No execution errors. Answer quality depends on your checks." className="rounded bg-[#15301F] px-2 py-0.5 font-mono text-xs text-[#5BE3A0]">ok</span>;
     case "name": return <span className="font-medium">{row.traceName || <span className="font-mono text-xs text-[#8B93A1]">{row.runId.slice(0, 12)}</span>}</span>;
     case "input": return <span className="text-[#C9CED6]">{previewText(row.inputPreview) || <span className="text-[#4A5260]">—</span>}</span>;
     case "output": return <span className="text-[#C9CED6]">{previewText(row.outputPreview) || <span className="text-[#4A5260]">—</span>}</span>;

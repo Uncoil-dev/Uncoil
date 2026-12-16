@@ -508,9 +508,10 @@ export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reaso
 }
 
 /** Accessible name for a trace row: its name (or short run id), whether it failed, and when it started. */
-export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string; recovered?: number | boolean | string }) {
+export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string; recovered?: number | boolean | string }, failedCheck?: string) {
   const status = runRecovered(row) ? "finished with failed steps" : Number(row.errorCount) > 0 ? "failed" : "succeeded";
-  return `${row.traceName || row.runId.slice(0, 12)}, ${status}, ${formatTime(row.startedAt)}`;
+  const outcome = failedCheck ? `${status === "succeeded" ? "completed" : status}, failed check ${failedCheck}` : status;
+  return `${row.traceName || row.runId.slice(0, 12)}, ${outcome}, ${formatTime(row.startedAt)}`;
 }
 
 

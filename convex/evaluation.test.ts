@@ -183,3 +183,23 @@ test("thumbs sent through the feedback API show in the runs column and session c
   expect((await owner.query(api.evaluation.myFeedback, { projectId, traceIds }))["bad-run"]).toBe(true);
   vi.unstubAllEnvs();
 });
+
+test("API boolean checks flag completed runs without becoming thumbs", async () => {
+  const { t, owner, outsider, projectId } = await setup();
+  await seedRun(t, projectId, "run");
+  vi.stubEnv("EVALUATION_INTERNAL_SECRET", "test-key");
+  try {
+    const args = { projectId, traceIds: ["run"] };
+    const send = (value: boolean) => t.mutation(api.evaluationEngine.recordApiFeedback, {
+      projectId, traceId: "run", internalSecret: "test-key", kind: "text", dataType: "boolean", scoreName: "policy", value,
+    });
+    await send(false);
+    expect(await owner.query(api.evaluation.traceFeedback, args)).toEqual({ ratings: {}, failedChecks: { run: "policy" } });
+    expect(await outsider.query(api.evaluation.traceFeedback, args)).toEqual({ ratings: {}, failedChecks: {} });
+    expect(await owner.query(api.evaluation.feedbackCounts, args)).toEqual({ run: { up: 0, down: 0 } });
+    await send(true);
+    expect(await owner.query(api.evaluation.traceFeedback, args)).toEqual({ ratings: {}, failedChecks: {} });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

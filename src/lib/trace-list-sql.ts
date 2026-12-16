@@ -82,6 +82,6 @@ export function errorStepsSql(scope: string, where: string, having: string) {
       sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
     FROM spans WHERE ${where} GROUP BY runId
     ${having ? having + " AND" : "HAVING"} errorCount > 0
-  ) USING (runId)
+  ) AS failedRuns USING (runId)
   WHERE ${scope} AND ${IS_ERROR} AND NOT has(failedParents, spanId)`;
 }

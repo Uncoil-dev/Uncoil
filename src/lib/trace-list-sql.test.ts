@@ -49,7 +49,8 @@ test("error groups exclude propagated parents inside each filtered run", () => {
   const sql = errorStepsSql("projectId = 'p'", "projectId = 'p' AND runId = 'r'", "HAVING durationMs > 50");
   assert.match(sql, /groupArrayIf\(parentSpanId, .* AS failedParents/);
   assert.match(sql, /GROUP BY runId\s+HAVING durationMs > 50 AND errorCount > 0/);
-  assert.ok(sql.includes("USING (runId)"));
+  // ClickHouse requires an explicit alias when joined_subquery_requires_alias is enabled.
+  assert.match(sql, /\) AS failedRuns USING \(runId\)/);
   assert.ok(sql.includes("NOT has(failedParents, spanId)"));
   assert.ok(sql.includes("AS runRecovered"));
   assert.ok(errorStepsSql("1", "1", "").includes("HAVING errorCount > 0"));

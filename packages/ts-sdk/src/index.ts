@@ -6,6 +6,7 @@ import { loadUncoilEnv } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
 import { Spool } from "./spool";
+import * as signals from "./signals";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
@@ -481,6 +482,7 @@ export class UncoilClient {
   private captureImages: boolean;
   private debug: boolean;
   private pending = new Set<Promise<unknown>>();
+  private pendingAll = new Set<Promise<unknown>>();
   private spool: Spool | null = null;
 
   constructor(config: UncoilConfig = {}) {
@@ -575,8 +577,8 @@ export class UncoilClient {
   }
 
   /** Tell the app about a problem once per kind: through `onError` if given, otherwise as a console warning. */
-  report(error: UncoilError) {
-    if (this.warned.has(error.code)) return;
+  report(error: UncoilError, force = false) {
+    if (!force && this.warned.has(error.code)) return;
     this.warned.add(error.code);
     if (this.onError) {
       try { this.onError(error); } catch { /* a faulty handler must never break the app */ }
@@ -693,6 +695,7 @@ export class UncoilClient {
     }
 
     this.log(`sending span "${span.toolName ?? span.spanType}" to ${this.ingestUrl} (${this.pending.size} in flight)`);
+    const settle = signals.register(signals.scope(this.host, this.projectId, this.apiKey, span.runId ?? ""), span.spanId, !span.parentSpanId && (span.spanType === "run_end" || span.spanType === "error"));
     try {
       const doFetch = () => fetch(this.ingestUrl, {
         method: 'POST',
@@ -718,16 +721,20 @@ export class UncoilClient {
         this.log(`ingest responded with status ${response.status}`);
         // An answer other than a 5xx, 408 or 429 is final, so the span leaves the disk copy; those are tried again on the next start.
         if (response.status < 500 && response.status !== 408 && response.status !== 429) this.spool?.done(span.spanId);
+        settle(response.ok);
         return this.checkIngestResponse(response);
-      }).catch((err) => this.report(new UncoilError("network", `Could not reach Uncoil (${err?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped.")));
+      }).catch((err) => { settle(false); this.report(new UncoilError("network", `Could not reach Uncoil (${err?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped.")); });
       this.pending.add(send);
+      this.pendingAll.add(send);
       pendingSends.add(send);
       send.finally(() => {
         this.pending.delete(send);
+        this.pendingAll.delete(send);
         pendingSends.delete(send);
         if (this.pending.size === 0) this.spool?.compact();
       });
     } catch {
+      settle(false);
       // Ignore errors in telemetry
     }
   }
@@ -737,7 +744,7 @@ export class UncoilClient {
    * Resolves to false if sends are still in flight after `timeoutMs`.
    */
   flush(timeoutMs = 10_000): Promise<boolean> {
-    return waitFor(this.pending, timeoutMs);
+    return waitFor(this.pendingAll, timeoutMs);
   }
 
   /** Resolve a prompt version labeled for an environment without redeploying application code. */
@@ -783,13 +790,30 @@ export class UncoilClient {
 
   private sendSignal(kind: "feedback" | "score", body: Record<string, unknown>) {
     const code = `${kind}_failed`;
-    fetch(`${this.host}/api/feedback`, {
-      method: "POST", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify(this.feedbackBody(body)),
-    }).then((response) => {
-      if (!response.ok) this.report(new UncoilError(code, `Uncoil rejected the ${kind} (HTTP ${response.status}).`, "Check the key, project and submitted fields.", response.status));
-    }).catch((error) => this.report(new UncoilError(code, `Could not record ${kind} (${error?.message ?? error}).`, "Check your internet connection and the host setting.")));
+    const project = body.projectId as string;
+    const key = signals.scope(this.host, project, this.apiKey, body.traceId as string);
+    const deps = signals.dependencies(key, body.spanId as string | undefined);
+    const payload = JSON.stringify(this.feedbackBody(body));
+    const scoreKey = kind === "score" ? JSON.stringify([body.spanId, body.name]) : undefined;
+    const work = signals.signal(key, scoreKey, deps, async (accepted) => {
+      if (!accepted) {
+        this.report(new UncoilError(code, `Could not record ${kind} because its trace or span was not accepted.`, "Check the ingest errors for this run."), true);
+        return;
+      }
+      try {
+        const response = await fetch(`${this.host}/api/feedback`, {
+          method: "POST", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" }, body: payload,
+        });
+        if (!response.ok) this.report(new UncoilError(code, `Uncoil rejected the ${kind} (HTTP ${response.status}).`, "Check the key, project and submitted fields.", response.status));
+      } catch (error) {
+        this.report(new UncoilError(code, `Could not record ${kind} (${error instanceof Error ? error.message : error}).`, "Check your internet connection and the host setting."));
+      }
+    });
+    this.pendingAll.add(work);
+    pendingSends.add(work);
+    const cleanup = () => { this.pendingAll.delete(work); pendingSends.delete(work); };
+    void work.then(cleanup, cleanup);
   }
 
   /** Attach end-user feedback to a trace or span. The request is fire-and-forget like span ingestion. */

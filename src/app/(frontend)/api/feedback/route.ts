@@ -23,6 +23,10 @@ export async function POST(request: NextRequest) {
   let body: Body;
   try { body = await request.json() as Body; } catch { return Response.json({ error: "Invalid JSON body" }, { status: 422 }); }
   if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Request body must be a JSON object" }, { status: 422 });
+  // Older Python clients serialize absent options as null.
+  for (const field of ["dataType", "spanId", "comment", "reason", "endUserId", "dedupeKey"] as const) {
+    if (body[field] === null) delete body[field];
+  }
   for (const field of ["projectId", "traceId"] as const) {
     if (!body[field]) return Response.json({ error: `${field} is required` }, { status: 422 });
   }
@@ -52,7 +56,9 @@ export async function POST(request: NextRequest) {
         spanId: body.spanId,
         kind: body.kind || (typeof body.value === "number" ? "star" : typeof body.value === "boolean" ? "thumb" : "text"),
         value: body.value,
-        dataType: body.dataType,
+        dataType: body.dataType ?? (body.name && body.kind === "text"
+          ? typeof body.value === "number" ? "numeric" : typeof body.value === "boolean" ? "boolean" : "text"
+          : undefined),
         scoreName: body.name?.trim(),
         reason: body.reason,
         comment: body.comment?.trim(),

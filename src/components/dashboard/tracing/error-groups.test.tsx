@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ErrorGroupsPanel, topFailure, whyFailingAnswer, type ErrorGroup } from "./error-groups";
+import { ErrorGroupsPanel, fixQuestion, topFailure, whyFailingAnswer, type ErrorGroup } from "./error-groups";
 
 const clock = Date.parse("2026-11-26T12:00:00Z");
 const group = (id: string, firstSeen: string, sampleRunId?: string): ErrorGroup => ({
@@ -108,4 +108,20 @@ describe("AI fixes for groups the rules can't explain", () => {
     expect(row("x")).not.toContain("Explain with AI");
     expect(row("y")).toContain("Explain with AI");
   });
+});
+
+it("distinguishes recovered errors from failures even with cached AI advice", () => {
+  const retry = { ...group("retry", "2026-11-26", "r"), recoveredTraces: 2 };
+  const mixed = { ...group("mixed", "2026-11-26", "m"), recoveredTraces: 1 };
+  expect(topFailure([retry])).toBeUndefined();
+  expect(topFailure([retry, mixed])).toBe(mixed);
+  expect(whyFailingAnswer(mixed, 2)).toContain("1 recovered");
+  expect(fixQuestion(retry)).toContain("How did it recover");
+  const html = renderToStaticMarkup(createElement(ErrorGroupsPanel, {
+    data: { total: 1, groups: [retry] }, open: true, loading: false, clock,
+    aiFixes: { retry: { cause: "stale", fix: "Retry again" } },
+    onToggle: () => {}, onSelect: () => {}, onSuggest: () => {},
+  }));
+  expect(html).toContain("All affected runs recovered");
+  expect(html).not.toMatch(/Likely fix|Retry again|Suggest a fix/);
 });

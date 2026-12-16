@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ERROR_COUNT_EXPR, FAILED_RUN, LEAN_AGGREGATE, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql.ts";
+import { ERROR_COUNT_EXPR, errorStepsSql, FAILED_RUN, LEAN_AGGREGATE, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql.ts";
 
 const HEAVY = ["input", "output", "metadata", "tags", "traceName", "modelId", "errorMessage"];
 
@@ -43,4 +43,14 @@ test("a failure that bubbles up to the run is counted once, not once per failed 
   // Checked against ClickHouse: failed step + failed root = 1, root > agent > tool all failed = 1, two caught failures = 2.
   assert.match(ERROR_COUNT_EXPR, /NOT has\(groupArrayIf\(parentSpanId, \(spanType = 'error' OR errorType != ''\)\), id\)/);
   assert.match(ERROR_COUNT_EXPR, /groupArrayIf\(spanId, \(spanType = 'error' OR errorType != ''\)\)/);
+});
+
+test("error groups exclude propagated parents inside each filtered run", () => {
+  const sql = errorStepsSql("projectId = 'p'", "projectId = 'p' AND runId = 'r'", "HAVING durationMs > 50");
+  assert.match(sql, /groupArrayIf\(parentSpanId, .* AS failedParents/);
+  assert.match(sql, /GROUP BY runId\s+HAVING durationMs > 50 AND errorCount > 0/);
+  assert.ok(sql.includes("USING (runId)"));
+  assert.ok(sql.includes("NOT has(failedParents, spanId)"));
+  assert.ok(sql.includes("AS runRecovered"));
+  assert.ok(errorStepsSql("1", "1", "").includes("HAVING errorCount > 0"));
 });

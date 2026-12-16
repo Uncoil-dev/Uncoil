@@ -72,3 +72,16 @@ export function inPageOrder<T extends { runId: string }>(runIds: string[], rows:
   const byRun = new Map(rows.map((row) => [row.runId, row]));
   return runIds.flatMap((id) => { const row = byRun.get(id); return row ? [row] : []; });
 }
+
+/** Join only failed steps to their own run. A propagated error must not become another group. */
+export function errorStepsSql(scope: string, where: string, having: string) {
+  return `FROM spans INNER JOIN (
+    SELECT runId, groupArrayIf(parentSpanId, ${IS_ERROR}) AS failedParents,
+      ${RECOVERED_EXPR} AS runRecovered, ${ERROR_COUNT_EXPR} AS errorCount,
+      ${DURATION_EXPR} AS durationMs, sum(costUsd) AS totalCostUsd,
+      sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
+    FROM spans WHERE ${where} GROUP BY runId
+    ${having ? having + " AND" : "HAVING"} errorCount > 0
+  ) USING (runId)
+  WHERE ${scope} AND ${IS_ERROR} AND NOT has(failedParents, spanId)`;
+}

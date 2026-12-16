@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { findUnhappySignals } from "@/lib/unhappy-user";
-import { Transcript } from "./session-reader";
+import { Timeline, Transcript } from "./session-reader";
 import type { Run } from "./use-group-detail";
 
 const run = (runId: string, input: string): Run => ({
@@ -35,4 +35,11 @@ describe("Transcript", () => {
     expect(html).toContain("This run failed before it gave an answer.");
     expect(html).toContain("1 error");
   });
+});
+
+it("scales a session with integer durations serialized as strings", () => {
+  const rows = [run("a", "one"), { ...run("b", "two"), startedAt: "2026-01-01T10:01:19Z", durationMs: "80" }];
+  const html = renderToStaticMarkup(<Timeline runs={rows} />);
+  expect(html).toContain("1m 19s");
+  expect(html).not.toContain("NaN");
 });

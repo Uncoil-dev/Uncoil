@@ -47,6 +47,12 @@ export function findSetupProblems({ automations, evaluators, lastRunAt, now }: I
   return problems;
 }
 
+/** Notices are stored by an hourly job, so a silence notice can outlive the silence. Drops it when the newest run is recent. */
+export function withoutStaleSilence<T extends { kind: string }>(notices: T[], lastRunAt: number | undefined, now: number): T[] {
+  if (lastRunAt === undefined || now - lastRunAt >= SILENT_AFTER_MS) return notices;
+  return notices.filter((notice) => notice.kind !== "no_data");
+}
+
 type Fresh = { projectId: Id<"projects">; name: string; emailTo: string[]; message: string };
 
 /** One page of projects: opens notices for new problems and closes the ones that went away. Returns the new ones to email. */
@@ -135,6 +141,11 @@ export const listOpen = query({
     const allowed = project && (project.clerkUserId === identity.subject || project.ownerId === identity.subject || (typeof org === "string" && project.clerkOrgId === org));
     if (!allowed) return [];
     const rows = await ctx.db.query("setupNotices").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(50);
-    return rows.filter((row) => row.resolvedAt === undefined).map(({ _id, kind, message, createdAt }) => ({ _id, kind, message, createdAt }));
+    const open = rows.filter((row) => row.resolvedAt === undefined);
+    const lastRun = open.some((row) => row.kind === "no_data")
+      ? await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId)).order("desc").first()
+      : null;
+    const lastRunAt = lastRun ? Date.parse(lastRun.lastSpanAt ?? lastRun.createdAt ?? lastRun.startedAt) : undefined;
+    return withoutStaleSilence(open, Number.isNaN(lastRunAt) ? undefined : lastRunAt, Date.now()).map(({ _id, kind, message, createdAt }) => ({ _id, kind, message, createdAt }));
   },
 });

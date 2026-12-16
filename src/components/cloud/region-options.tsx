@@ -6,7 +6,7 @@ export type RegionOption = { id: string; name: string; shortName: string; hostna
 
 /**
  * Regions shown greyed out until they open, each with where it will run, as Europe runs in
- * Ireland. A region drops off this list once it is offered.
+ * France and Ireland. A region drops off this list once it is offered.
  */
 const COMING_SOON = [
   { name: "United States", place: "Virginia" },

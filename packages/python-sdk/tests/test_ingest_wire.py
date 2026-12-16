@@ -90,11 +90,32 @@ def test_traced_run_reaches_ingest_in_the_expected_shape(ingest_server):
     assert len({s["spanId"] for s in received}) == len(received)
     root = next(s for s in received if "parentSpanId" not in s)
     assert root["traceName"] == "weather-agent" and root["endUserId"] == "user_1" and root["sessionId"] == "session_1"
+    assert json.loads(root["input"]) == ["Weather in Oslo?"]
     llm = next(s for s in received if s["spanType"] == "llm_call")
     assert llm["inputTokens"] == 12 and llm["outputTokens"] == 4 and llm["costUsd"] == 0.002
     assert llm["parentSpanId"] == root["spanId"]
     tool = next(s for s in received if s.get("toolName") == "get_weather")
     assert tool["parentSpanId"] == root["spanId"]
+
+
+def test_failed_run_keeps_original_request_separate_from_tool_arguments(ingest_server):
+    host, received, rejected, _ = ingest_server
+    client = UncoilClient(api_key=KEY, host=host, capture_content=True)
+
+    @uncoil.trace_agent(client=client, name="shipping")
+    def quote(destination):
+        with uncoil.span("lookup", type="tool", input={"country": "Norway"}, client=client):
+            raise ValueError("Expected country code")
+
+    with pytest.raises(ValueError, match="Expected country code"):
+        quote("Oslo, Norway")
+    assert client.flush(10)
+    assert not rejected
+    root = next(s for s in received if not s.get("parentSpanId"))
+    tool = next(s for s in received if s.get("parentSpanId") == root["spanId"])
+    assert root["spanType"] == "error"
+    assert json.loads(root["input"]) == ["Oslo, Norway"]
+    assert json.loads(tool["input"]) == {"country": "Norway"}
 
 
 def test_tags_over_the_ingest_limits_are_trimmed_with_one_warning(ingest_server):
@@ -151,15 +172,6 @@ def test_long_metadata_values_are_trimmed_like_the_ts_sdk(ingest_server):
     assert meta["n"] == 7 and meta["team"] == "search"
 
 
-def _wait_until(check, seconds=3.0):
-    """The sender thread tidies the spool right after flush() returns, so give it a moment."""
-    import time
-    deadline = time.monotonic() + seconds
-    while not check() and time.monotonic() < deadline:
-        time.sleep(0.02)
-    return check()
-
-
 def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(ingest_server, tmp_path):
     import os
     import socket
@@ -170,8 +182,8 @@ def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(inge
     offline = UncoilClient(api_key=KEY, host=dead_host, spool=str(tmp_path), on_error=lambda e: None)
     uncoil.tool_call("get_weather", {"city": "Oslo"}, {"tempC": 4}, 30, client=offline)
     assert offline.flush(10)
-    assert _wait_until(lambda: len(os.listdir(tmp_path)) == 1)
     files = os.listdir(tmp_path)
+    assert len(files) == 1
     assert "get_weather" in (tmp_path / files[0]).read_text()
     # Rename the file as if the process that wrote it had exited.
     os.rename(tmp_path / files[0], tmp_path / files[0].replace(f".{os.getpid()}.", ".999999999."))
@@ -182,7 +194,7 @@ def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(inge
     client = UncoilClient(api_key=KEY, host=host, spool=str(tmp_path))
     assert client.flush(10)
     assert rejected == [] and [s.get("toolName") for s in received] == ["get_weather"]
-    assert _wait_until(lambda: os.listdir(tmp_path) == [])
+    assert os.listdir(tmp_path) == []
 
 
 def test_spool_false_writes_nothing(tmp_path, monkeypatch):

@@ -114,7 +114,7 @@ export const processSpan = inngest.createFunction(
             projectId: span.projectDocId,
             runId: span.runId,
             type: "run_failed",
-            message: `Run ${span.runId} encountered an error span.`,
+            message: failedRunMessage(span),
             triggeredAt: new Date().toISOString(),
             failingStep: span.toolName || undefined,
           },
@@ -125,6 +125,13 @@ export const processSpan = inngest.createFunction(
     return { ok: true, spanId: span.spanId };
   },
 );
+
+/** The step's own error for the alert and failure email, cut to 500 characters; a generic line when the step sent none. */
+function failedRunMessage(span: { runId?: unknown; errorType?: unknown; errorMessage?: unknown }): string {
+  const text = [span.errorType, span.errorMessage].map((part) => (typeof part === "string" ? part.trim() : "")).filter(Boolean).join(": ");
+  if (!text) return `Run ${String(span.runId)} encountered an error span.`;
+  return text.length > 500 ? `${text.slice(0, 499)}…` : text;
+}
 
 export const processAlert = inngest.createFunction(
   {

@@ -100,6 +100,12 @@ export const overview = query({
     }));
     const answerDocs = await ctx.db.query("onboardingAnswers").withIndex("by_createdAt").order("desc").take(CAP);
     const answers = answerDocs.map((a) => ({ id: a._id, email: a.email ?? null, name: a.name ?? null, answer: a.answer, createdAt: a.createdAt }));
+    const feedbackDocs = await ctx.db.query("userFeedback").withIndex("by_updatedAt").order("desc").take(CAP);
+    const feedback = feedbackDocs.map((f) => ({
+      id: f._id, email: f.email ?? null, name: f.name ?? null, heardFrom: f.heardFrom ?? null, building: f.building ?? null,
+      teamSize: f.teamSize ?? null, surveyStatus: f.surveyStatus ?? null, surveyAt: f.surveyAt ?? null,
+      fixHelped: f.fixHelped ?? null, fixComment: f.fixComment ?? null, fixRatedAt: f.fixRatedAt ?? null, updatedAt: f.updatedAt,
+    }));
     const auditDocs = await ctx.db.query("auditLogs").order("desc").take(200);
     const adminAuditDocs = await ctx.db.query("adminAuditLog").withIndex("by_createdAt").order("desc").take(100);
     const audit = [
@@ -166,6 +172,7 @@ export const overview = query({
       planCounts,
       leads,
       answers,
+      feedback,
       newLeads: leads.filter((l) => l.status === "new").length,
       audit,
       users: usersWithProjects,

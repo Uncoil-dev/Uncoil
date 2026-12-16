@@ -58,7 +58,10 @@ test("an owner proves the domain, turns company sign-in on, and a new teammate g
   const userId = (result as { userId: string }).userId;
   expect(result).toEqual({ userId, organizationId: orgId });
   expect(await memberRole(userId)).toBe("member");
-  expect((await owner.as.query(api.samlSso.getSaml, { organizationId: orgId }))?.connection).not.toHaveProperty("certificate");
+  const shown = (await owner.as.query(api.samlSso.getSaml, { organizationId: orgId }))?.connection;
+  expect(shown).not.toHaveProperty("certificate");
+  // The owner is shown the relay state that lets sign-ins start from the provider's app dashboard: the live connection's ID.
+  expect(shown?.id).toBe((await t.query(api.samlSso.startForEmail, { serverSecret: SECRET, email: "dev@acme.com" }))?.connectionId);
   // The next sign-in finds the same account through the saved link.
   expect(await signIn("dev@acme.com", { nameId: "okta-00u1" })).toEqual({ userId, organizationId: orgId });
   expect(await t.query(api.samlSso.startForEmail, { serverSecret: SECRET, email: "dev@other.com" })).toBeNull();

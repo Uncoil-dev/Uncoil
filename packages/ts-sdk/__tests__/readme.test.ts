@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import * as sdk from "../src/index";
 
 const readme = readFileSync(join(__dirname, "..", "README.md"), "utf8");
-const blocks = [...readme.matchAll(/```(?:ts|typescript)\n([\s\S]*?)```/g)].map((match) => match[1]);
+const blocks = [...readme.matchAll(/```(?:ts|typescript)\r?\n([\s\S]*?)```/g)].map((match) => match[1]);
 
 function sdkImports(code: string): string[] {
   return [...code.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']@uncoil\.dev\/sdk["']/g)]

@@ -17,13 +17,6 @@ export type ErrorGroups = { total: number; groups: ErrorGroup[] };
 // Groups first seen within this window get a "New" tag, so fresh regressions stand out.
 const NEW_GROUP_MS = 24 * 60 * 60 * 1000;
 
-/** New open groups the rules can't explain, which get an AI cause and fix without a click; at most `max` per list. */
-export function groupsToExplain(groups: ErrorGroup[], clock: number, done: ReadonlySet<string>, max = 3) {
-  return groups
-    .filter((group) => !group.resolved && group.sampleRunId && !done.has(group.id) && clock - parseTime(group.firstSeen) < NEW_GROUP_MS && !suggestGroupFix(group))
-    .slice(0, max);
-}
-
 export function errorGroupLabel(group: Pick<ErrorGroup, "tool" | "errorType">) {
   return [group.tool, group.errorType].filter(Boolean).join(" · ") || "Error";
 }

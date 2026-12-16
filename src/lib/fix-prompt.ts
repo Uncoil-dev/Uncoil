@@ -1,6 +1,7 @@
 import { explainFailure } from "./explain-failure.ts";
+import { failedStepIds } from "./failed-steps.ts";
 import { redactString } from "./redaction";
-import { isFailed, stepName } from "./trace-diff";
+import { stepName } from "./trace-diff";
 import type { SpanRow } from "./tinybird";
 
 export type FixPromptSpan = Pick<SpanRow, "spanId" | "spanType" | "input" | "output" | "modelId" | "toolName" | "parentSpanId" | "errorType" | "errorMessage" | "createdAt"> &
@@ -28,7 +29,8 @@ const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
  */
 export function buildFixPrompt(spans: FixPromptSpan[]): string | null {
   const ordered = [...spans].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const failing = ordered.find(isFailed);
+  const failures = failedStepIds(ordered);
+  const failing = ordered.find((span) => failures.has(span.spanId));
   if (!failing) return null;
 
   const root = ordered.find((s) => !s.parentSpanId) ?? ordered[0];

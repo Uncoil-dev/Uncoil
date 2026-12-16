@@ -1,6 +1,6 @@
 /** ISO dates the legal pages were last updated; the page header and the sitemap both read these. */
 export const LEGAL_UPDATED = {
-  "/privacy": "2026-05-16",
+  "/privacy": "2026-12-15",
   "/terms": "2026-05-16",
   "/cookie-policy": "2026-05-16",
 } as const;

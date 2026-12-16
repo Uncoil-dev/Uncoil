@@ -1,5 +1,6 @@
 "use client";
 
+import { failedStepIds } from "@/lib/failed-steps";
 import Link from "next/link";
 import { useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, Lock } from "lucide-react";
@@ -17,6 +18,7 @@ export type SharedSpan = {
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
+  failed?: boolean;
   errorMessage: string;
   createdAt: string;
 };
@@ -52,8 +54,9 @@ export function SharedTraceView({ run, spans, unavailable }: { run: SharedRun; s
   const byId = new Map(spans.map((span) => [span.spanId, span]));
   const duration = run.finishedAt ? new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime() : null;
   const maxLatency = Math.max(1, ...spans.map((span) => span.latencyMs));
-  const firstFailed = spans.find((span) => span.errorMessage || span.spanType === "error");
-  const failedCount = spans.filter((span) => span.errorMessage || span.spanType === "error").length;
+  const failures = failedStepIds(spans, (span) => span.failed ?? (span.spanType === "error" || Boolean(span.errorMessage)));
+  const firstFailed = spans.find((span) => failures.has(span.spanId));
+  const failedCount = failures.size;
   const [open, setOpen] = useState<string | null>(firstFailed?.spanId ?? spans[0]?.spanId ?? null);
   const [copied, setCopied] = useState(false);
   const marketing = process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev";
@@ -110,7 +113,7 @@ export function SharedTraceView({ run, spans, unavailable }: { run: SharedRun; s
           <ol className="divide-y divide-[#eceae3]/20">
             {spans.map((span) => {
               const isOpen = open === span.spanId;
-              const failed = span.spanType === "error" || Boolean(span.errorMessage);
+              const failed = failures.has(span.spanId);
               return (
                 <li key={span.spanId} id={`shared-step-${span.spanId}`}>
                   <button type="button" onClick={() => setOpen(isOpen ? null : span.spanId)} aria-expanded={isOpen}

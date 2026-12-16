@@ -1,3 +1,4 @@
+import { failedStepIds } from "../../../lib/failed-steps.ts";
 import { cacheTokensFrom } from "../../../../convex/modelPricing.ts";
 
 export function formatDuration(ms: number | null | undefined) {
@@ -478,7 +479,7 @@ export function stepKind(type: string) {
 
 export type ProblemReason = "error" | "empty-output" | "invalid-json";
 
-type ProblemInput = { spanId: string; spanType: string; createdAt: string; errorType?: string; output?: string; metadata?: string };
+type ProblemInput = { parentSpanId?: string; spanId: string; spanType: string; createdAt: string; errorType?: string; output?: string; metadata?: string };
 
 function problemReason(span: ProblemInput): ProblemReason | null {
   if (span.spanType === "error" || span.errorType) return "error";
@@ -495,10 +496,11 @@ function problemReason(span: ProblemInput): ProblemReason | null {
 
 /** Earliest step that raised an error or returned an empty or malformed result, for runs that went wrong without a crash. */
 export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reason: ProblemReason } | null {
+  const failures = failedStepIds(spans);
   let best: { spanId: string; reason: ProblemReason; at: number } | null = null;
   for (const span of spans) {
     const reason = problemReason(span);
-    if (!reason) continue;
+    if (!reason || (reason === "error" && !failures.has(span.spanId))) continue;
     const at = parseTime(span.createdAt);
     if (!best || at < best.at) best = { spanId: span.spanId, reason, at };
   }

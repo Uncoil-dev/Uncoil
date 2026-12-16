@@ -5,6 +5,7 @@ import { api } from "convex/_generated/api";
 import { ogImageUrl } from "@/lib/seo";
 import { formatCurrency } from "@/lib/utils";
 import { redactForShare } from "@/lib/redaction";
+import { isFailed } from "@/lib/trace-diff";
 import { getSpansForRun } from "@/lib/tinybird";
 import { SharedTraceView, type SharedSpan } from "@/components/share/shared-trace-view";
 
@@ -55,6 +56,7 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
       spanId: span.spanId,
       parentSpanId: span.parentSpanId || "",
       spanType: span.spanType,
+      failed: isFailed(span),
       label: span.modelId || span.toolName || span.spanType,
       input: hideContent ? "" : redactForShare(span.input ?? ""),
       output: hideContent ? "" : redactForShare(span.output ?? ""),

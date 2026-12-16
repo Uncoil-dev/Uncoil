@@ -1,7 +1,7 @@
 import { effectiveRetentionDays, planRetentionDays } from "../src/lib/retention";
 import { DEFAULT_REDACTION_RULES } from "../src/lib/redaction";
 import { maxProjects, projectLimitMessage } from "../src/lib/free-plan-limits";
-import { adoptProjectSubscription, billingAccountFor, ownedProjects, planFields, projectOwner } from "./billingAccounts";
+import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects, projectOwner } from "./billingAccounts";
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
@@ -443,9 +443,10 @@ export async function insertProjectWithKey(
 
   // The plan belongs to the account and its spans are shared by its projects, so each plan caps how many projects it covers.
   const account = await billingAccountFor(ctx, identity.subject);
-  const tier = projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now());
+  const owned = await ownedProjects(ctx, identity.subject);
+  const { tier, fields: plan } = creatorPlan(account, owned, Date.now());
   const limit = maxProjects(tier);
-  if (limit !== null && (await ownedProjects(ctx, identity.subject)).length >= limit) {
+  if (limit !== null && owned.length >= limit) {
     throw new ConvexError({ code: "project_limit", message: projectLimitMessage(tier, limit) });
   }
 
@@ -465,7 +466,7 @@ export async function insertProjectWithKey(
     clerkOrgId,
     createdAt: now,
     updatedAt: now,
-    ...planFields(account),
+    ...plan,
     apiKeyPrefix: prefix,
     apiKeyLast4: plaintextApiKey.slice(-4),
     apiKeyHash,
@@ -1010,19 +1011,6 @@ export const getProjectManagementSummary = query({
         primaryModel: run.primaryModel ?? null,
       })),
     };
-  },
-});
-
-export const listByOrg = query({
-  args: { clerkOrgId: v.string() },
-  handler: async (ctx, { clerkOrgId }) => {
-    const projects = await ctx.db
-      .query("projects")
-      .withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", clerkOrgId))
-      .order("desc")
-      .take(50);
-
-    return projects.map(publicProject);
   },
 });
 

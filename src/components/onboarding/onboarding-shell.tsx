@@ -11,6 +11,7 @@ import { OnboardingFrame } from "@/components/onboarding/onboarding-frame";
 import { PixelStepper } from "@/components/onboarding/onboarding-stepper";
 import { SetupPage } from "@/components/onboarding/setup-page";
 import { SetupScene, type SetupSceneKind } from "@/components/onboarding/setup-scene";
+import { SetupRunsPanel } from "@/components/onboarding/setup-runs-panel";
 
 const stepPresentation = {
   project: { label: "Name your project", note: "One project per agent or product. Every run, tool call and cost lands in it." },
@@ -31,14 +32,17 @@ export function OnboardingShell({
 }) {
   const presentation = stepPresentation[currentStep];
   const activeIndex = getOnboardingStepIndex(currentStep);
+  // The first two steps are short, so the project's live Runs list sits beside them. Step 3 has its own wide guide.
+  const sideBySide = currentStep === "project" || currentStep === "api-key";
   return (
-    <OnboardingFrame withSidebar={currentStep !== "project"}>
+    <OnboardingFrame>
       <OnboardingStepViewed step={currentStep} />
       <SetupPage
         eyebrow={activeIndex >= onboardingSteps.length ? "All steps done" : `Step ${activeIndex + 1} of ${onboardingSteps.length}`}
         title={presentation.label}
         purpose={presentation.note}
-        scene={<SetupScene kind={sceneFor[currentStep]} arrived={currentStep === "success"} />}
+        scene={sideBySide ? undefined : <SetupScene kind={sceneFor[currentStep]} arrived={currentStep === "success"} />}
+        aside={sideBySide ? <SetupRunsPanel hasProject={currentStep !== "project"} /> : undefined}
         progress={<PixelStepper activeIndex={activeIndex} />}
         actions={<Suspense fallback={null}><OnboardingEscapeLink currentStep={currentStep} /></Suspense>}
       >

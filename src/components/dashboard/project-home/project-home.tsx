@@ -14,6 +14,7 @@ import { formatCost, formatDuration, relativeTime } from "@/components/dashboard
 import { HourStrip } from "../hub/your-projects";
 import { SetupBrokeNotice } from "../setup-broke-notice";
 import { FailOpenAlert } from "../fail-open-alert";
+import { HelpUsCard } from "./help-us-card";
 import { buildFeed, FEED_DAYS, feedSince, hoursFromBuckets, type FeedGroup, type FeedItem, type FeedTone } from "./home-feed";
 
 type Stats = { traces: number; errors: number; totalCostUsd: number; p95DurationMs: number; runningTraces: number };
@@ -104,6 +105,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
       <div className="grid gap-3 p-4">
         <SetupBrokeNotice projectId={projectId} />
         <FailOpenAlert projectId={projectId} />
+        <HelpUsCard hasTrace={Boolean(project?.apiKeyLastUsedAt || data?.day.stats.traces)} />
         <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_330px]">
           <section className={panel} aria-labelledby="feed-title">
             <div className={head}>

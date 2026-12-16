@@ -11,10 +11,10 @@ import { Proof } from "./proof";
 
 const where = sections.find((s) => s.title === "Where data is stored")?.items ?? [];
 
-/** The stops one span makes in the EU region. `out` marks the one stop outside the EU. */
+/** The stops one span makes in the EU region. Every stop after your own servers is in the EU. */
 const STOPS = [
   { step: "Your agent", place: "Your servers", note: "The SDK sends each span with email, phone, card, SSN and API-key patterns redacted." },
-  { step: "Event queue", place: "United States", note: "Spans wait here on the way in. Inngest Cloud, Ohio.", out: true },
+  { step: "Event queue", place: TRACE_STORE_LOCATION ?? "A server we run", note: "Spans wait here on the way in, on our own server." },
   { step: "Traces", place: TRACE_STORE_LOCATION ?? "A server we run", note: "Every run and step, on a server we run." },
   { step: "Account data", place: "Ireland", note: "Projects, API-key hashes, alerts and settings." },
 ] as const;
@@ -33,24 +33,23 @@ function useStage(count: number) {
   return { ref, lit: calm ? count : lit };
 }
 
-/** Where does my data live: the path one span takes, stop by stop, with the hop outside the EU in yellow. */
+/** Where does my data live: the path one span takes, stop by stop. */
 export function DataPath() {
   const { ref, lit } = useStage(STOPS.length);
   return (
     <section aria-labelledby="hww-where" className="relative isolate bg-[#090909] px-5 py-14 text-[#eceae3] md:px-10 md:py-20">
       <DarkField />
       <div className={`relative ${WRAP}`}>
-        <h2 id="hww-where" className={`max-w-4xl ${H2}`}>One hop leaves the EU. We say so.</h2>
+        <h2 id="hww-where" className={`max-w-4xl ${H2}`}>Every stop after your app is in the EU.</h2>
         <figure className="mt-10 md:mt-14">
           <ol ref={ref} className="grid gap-3 lg:grid-cols-4 lg:gap-0">
             {STOPS.map((s, i) => {
               const on = i < lit;
-              const out = "out" in s && s.out;
               return (
                 <li key={s.step} className="relative flex lg:pr-8">
                   <div
                     className={`flex w-full flex-col border-2 p-5 transition-[background-color,color,border-color,opacity] duration-500 md:p-6 ${
-                      out && on ? "border-[#f4d44d] bg-[#f4d44d] text-[#090909] shadow-[6px_6px_0_0_#eceae3]" : on ? "border-[#eceae3] bg-[#090909]" : "border-[#eceae3]/25 bg-[#090909] opacity-60"
+                      on ? "border-[#eceae3] bg-[#090909]" : "border-[#eceae3]/25 bg-[#090909] opacity-60"
                     }`}
                   >
                     <p className={LABEL}>{`${i + 1} · ${s.step}`}</p>
@@ -67,7 +66,7 @@ export function DataPath() {
               );
             })}
           </ol>
-          <figcaption className={`mt-6 text-[#eceae3]/60 ${LABEL}`}>How one span travels in the EU region. Yellow marks the hop outside the EU. Traces and account data are stored side by side.</figcaption>
+          <figcaption className={`mt-6 text-[#eceae3]/60 ${LABEL}`}>How one span travels in the EU region. Traces and account data are stored side by side.</figcaption>
         </figure>
         <ul className="mt-10 grid gap-8 md:mt-12 md:grid-cols-3">
           {where.map((item) => (

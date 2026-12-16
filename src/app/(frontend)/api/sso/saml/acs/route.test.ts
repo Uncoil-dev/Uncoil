@@ -101,6 +101,8 @@ describe("POST SAML answer", () => {
     expect(redirect.origin + redirect.pathname).toBe("https://idp.acme.com/sso");
     expect(response.headers.get("set-cookie")).toMatch(/uncoil_saml_link=t{40}; Path=\/api\/auth\/saml;.*Max-Age=600; HttpOnly/i);
     const request = inflateRawSync(Buffer.from(redirect.searchParams.get("SAMLRequest")!, "base64")).toString();
+    // No required login method, so people who signed in to their provider with MFA or a passkey are not turned away.
+    expect(request).not.toContain("RequestedAuthnContext");
     const requestId = /ID="([^"]+)"/.exec(request)![1];
     expect((await post(signedResponse(idp, undefined, requestId))).headers.get("location")).toMatch(/\/api\/auth\/saml\/finish\?code=/);
     // The request ID is used up, so the same answer cannot start a second session.

@@ -9,6 +9,7 @@ describe("pickSimilarFilter", () => {
     expect(pickSimilarFilter({ errorGroup: null, path: "1f2e3d4c" })).toMatchObject({ key: "path", value: "1f2e3d4c" });
   });
   it("ignores ids that Tracing would reject", () => {
+    expect(pickSimilarFilter({ errorGroup: "666fce6f0861aa", path: null })).toMatchObject({ key: "errorGroup" });
     expect(pickSimilarFilter({ errorGroup: "nope", path: "'; drop" })).toBeNull();
   });
 });

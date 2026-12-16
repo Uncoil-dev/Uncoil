@@ -7,7 +7,11 @@
 /** A step that failed; the same rule as a trace's errorCount. */
 export const IS_ERROR = `(spanType = 'error' OR errorType != '')`;
 export const DURATION_EXPR = `if(countIf(parentSpanId = '') > 0, maxIf(latencyMs, parentSpanId = ''), greatest(dateDiff('millisecond', min(createdAt), max(createdAt)), max(latencyMs)))`;
-export const ERROR_COUNT_EXPR = `countIf(${IS_ERROR})`;
+/**
+ * Failed steps in a run, counting each failure once. When a step fails, the error also marks every step above it
+ * (up to the run itself) as failed, so a failed step whose own child failed is the same failure and is not counted.
+ */
+export const ERROR_COUNT_EXPR = `arrayCount(id -> NOT has(groupArrayIf(parentSpanId, ${IS_ERROR}), id), groupArrayIf(spanId, ${IS_ERROR}))`;
 /**
  * A run that hit errors but whose closing step that ends last is run_end: a retry saved it. This is the same rule
  * as the stored run summary, so the trace list and the run page agree. A run with no closing step yet stays failed.

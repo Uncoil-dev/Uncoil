@@ -105,7 +105,7 @@ const DOOR: Pixels = [
 /** Four hard facts under the hero; each links to the page that backs it. */
 export const FACTS = [
   { icon: CODE, name: "Open source", big: "MIT", text: "The whole product is open code on GitHub.", href: "https://github.com/Uncoil-dev/Uncoil" },
-  { icon: PIN, name: "EU region", big: "EU", text: "Traces are stored on a server we run in Frankfurt, Germany.", href: "/security" },
+  { icon: PIN, name: "EU region", big: "EU", text: "Traces are stored on a server we run in Lauterbourg, France.", href: "/security" },
   { icon: SERVER, name: "Self-host", big: "Yours", text: "Run it on your own servers, or use our cloud.", href: "/docs/self-hosting" },
   { icon: BRANCH, name: "In public", big: "Public", text: "Every change lands as a pull request you can read.", href: "https://github.com/Uncoil-dev/Uncoil/pulls?q=is%3Apr" },
 ] as const;

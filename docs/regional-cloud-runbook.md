@@ -61,20 +61,14 @@ originally built on `europe-west2` for both Tinybird and Redis and had to be reb
 | Service | Location | How verified |
 | --- | --- | --- |
 | Convex | `jovial-owl-711`, AWS eu-west-1 (Ireland) | deployment region |
-| Tinybird | `uncoil_eu_west1`, `https://api.eu-west-1.aws.tinybird.co` | `52.211.129.79` in AWS `eu-west-1` |
-| Redis | Upstash `concrete-buffalo-140061`, primary eu-west-1 | `52.214.68.234` in AWS `eu-west-1` |
-| Inngest | AWS **us-east-2 (Ohio, United States)** | `3.20.90.35`, `18.221.3.32` et al. |
+| Web apps, ClickHouse, Inngest, Redis | One Contabo server, Lauterbourg, France (since 2026-12-14) | IP geolocation and Contabo's EU data centre page |
+| Backups | Cloudflare R2 bucket with EU jurisdiction | bucket settings |
+| Email | Resend, sending region eu-west-1 (Ireland) | Resend domain settings |
 
-Inngest Cloud has no EU region and sits on the primary ingestion path: `inngest.send()` in
-`src/app/(frontend)/api/ingest/route.ts` and `.../api/otel/route.ts` carries span `input` and
-`output`, so every trace transits the US. Default-on PII redaction (email, phone, card, SSN,
-api_key) is applied before the send. This is disclosed on `/security` under "Data residency".
-Do not describe the EU region as end-to-end EU-resident. If a customer requires it, the likely
-replacement is Upstash QStash — 2 Inngest functions and 5 `inngest.send()` call sites.
-
-The Upstash database is **Global-type**, so a read region can be added in one click with no code
-change and no deploy. Re-check that the read-region list is empty or EU-only as part of the
-pre-release sequence; a non-EU read region silently breaks residency.
+Inngest and Redis are self-hosted on the same server, so spans stay in the EU from ingest to
+storage. Tinybird, Upstash and Inngest Cloud are no longer used by the EU deployment. Services
+outside the EU (Stripe, consented site analytics, OpenAI for AI checks) are listed on `/security`
+and `/privacy`; keep `src/lib/data-locations.ts` in step with this table.
 
 ## Operational gotchas
 

@@ -4,16 +4,22 @@ import { useState } from "react";
 import { suggestGroupFix } from "@/lib/error-group-fix";
 import type { FixAgentLink } from "@/lib/fix-prompt";
 import { copyText } from "@/lib/clipboard";
+import { FixFeedback, useFirstFix } from "./fix-feedback";
 
 export type StepFixActions = { links: FixAgentLink[]; text: string };
 
 /** Why a failed step failed and what to change, right under its error, with the buttons that hand the fix to a coding agent. */
-export function FixBox({ step, recovered, actions }: {
+export function FixBox({ step, recovered, actions, askFeedback = false }: {
   step: { toolName?: string; errorType?: string; errorMessage?: string };
   recovered: boolean;
   actions?: StepFixActions;
+  /** Signed-in projects only: after the first fix hand-off, ask "Did that help?". */
+  askFeedback?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
+  const [rating, setRating] = useState(false);
+  const firstFix = useFirstFix();
+  const handedOff = () => { if (askFeedback && firstFix()) setRating(true); };
   if (recovered) {
     return (
       <p role="status" className="rounded-lg border border-[#262C35] bg-[#12151A] p-3 text-sm text-[#AEB5C0]">
@@ -39,11 +45,12 @@ export function FixBox({ step, recovered, actions }: {
       )}
       {actions && (main || actions.text) ? (
         <div className="mt-3 flex flex-wrap gap-2">
-          {main ? <a href={main.href} title="Opens the app with this fix typed in. Nothing runs until you press Enter." className="flex h-7 items-center rounded-md bg-[#F4D44D] px-2.5 text-xs font-semibold text-[#090909] hover:bg-[#fff4b5]">{main.label}</a> : null}
-          {rest.map((link) => <a key={link.id} href={link.href} className={button}>{link.label}</a>)}
-          {actions.text ? <button type="button" onClick={() => void copyText(actions.text).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1200); } })} className={button}>{copied ? "Copied" : "Copy fix prompt"}</button> : null}
+          {main ? <a href={main.href} onClick={handedOff} title="Opens the app with this fix typed in. Nothing runs until you press Enter." className="flex h-7 items-center rounded-md bg-[#F4D44D] px-2.5 text-xs font-semibold text-[#090909] hover:bg-[#fff4b5]">{main.label}</a> : null}
+          {rest.map((link) => <a key={link.id} href={link.href} onClick={handedOff} className={button}>{link.label}</a>)}
+          {actions.text ? <button type="button" onClick={() => void copyText(actions.text).then((ok) => { if (ok) { handedOff(); setCopied(true); setTimeout(() => setCopied(false), 1200); } })} className={button}>{copied ? "Copied" : "Copy fix prompt"}</button> : null}
         </div>
       ) : null}
+      {rating ? <FixFeedback /> : null}
     </section>
   );
 }

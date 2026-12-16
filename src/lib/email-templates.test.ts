@@ -54,6 +54,22 @@ test("invite email still reads well without an inviter name", () => {
   assert.match(email.subject, /^A teammate invited you to Acme/);
 });
 
+test("invite email names the inviter with their email, so a handle-like name still says who", () => {
+  const email = renderInviteEmail({ inviterName: "uncoil", inviterEmail: "admin@uncoil.dev", workspace: "Data Eng Test", role: "viewer", url: `${origin}/accept-invitation?id=x`, origin });
+  assert.match(email.subject, /^uncoil \(admin@uncoil\.dev\) invited you to Data Eng Test/);
+  assert.match(email.html, /uncoil \(admin@uncoil\.dev\) invited you/);
+  const noName = renderInviteEmail({ inviterEmail: "jerry@example.com", workspace: "Acme", role: "viewer", url: `${origin}/accept-invitation?id=x`, origin });
+  assert.match(noName.subject, /^jerry@example\.com invited you/);
+});
+
+test("emails pin their colours for Outlook dark mode, which repaints them otherwise", () => {
+  const email = renderInviteEmail({ inviterName: "Eve", workspace: "Acme", role: "viewer", url: `${origin}/accept-invitation?id=x`, origin });
+  assert.match(email.html, /\[data-ogsb\] \.ub-f4d44d,\.ub-f4d44d\[data-ogsb\]\{background-color:#f4d44d !important;?\}/);
+  assert.match(email.html, /\[data-ogsc\] \.uc-090909,\.uc-090909\[data-ogsc\]\{color:#090909 !important;?\}/);
+  assert.match(email.html, /<td class="ub-f4d44d" style="background:#f4d44d;/);
+  assert.ok(!/class="[^"]*"[^>]*class=/.test(email.html));
+});
+
 test("failure email links the failed run, escapes the error and offers one-click unsubscribe", () => {
   const unsubscribe = "https://api.uncoil.dev/email/unsubscribe?t=abc";
   const email = renderFailureEmail({ projectName: "<b>Bot</b>", projectId: "p1", runId: "r 1", message: "Tool <x> timed out", cameBack: false, unsubscribe, origin });

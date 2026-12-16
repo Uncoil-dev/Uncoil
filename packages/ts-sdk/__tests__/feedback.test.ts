@@ -139,3 +139,23 @@ describe("score", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("offline"));
   });
 });
+
+it.each([201, 403, 422, 500])("checks the HTTP status for scores and feedback (%i)", async (status) => {
+  const onError = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("private", { status })));
+  const sdk = new UncoilClient({ apiKey: KEY, host: HOST, projectId: "p", onError });
+  sdk.score("t", "accuracy", 0);
+  sdk.feedback("t", false);
+  await flush();
+  expect(onError.mock.calls.map(([e]) => [e.code, e.status])).toEqual(
+    status === 201 ? [] : [["score_failed", status], ["feedback_failed", status]],
+  );
+  for (const [e] of onError.mock.calls) expect(e.message).not.toContain("private");
+});
+
+it("infers score types without changing zero or false", () => {
+  const requests = mockFetch();
+  const sdk = client();
+  for (const value of [0, false, "yes"]) sdk.score("t", "accuracy", value);
+  expect(requests.map(({ body }) => [body.value, body.dataType])).toEqual([[0, "numeric"], [false, "boolean"], ["yes", "text"]]);
+});

@@ -210,7 +210,7 @@ trace. If Uncoil cannot be reached, the call goes ahead (fail open).
 
 ## Feedback and evaluation scores
 
-Pass `projectId` when constructing the client to attach end-user feedback and typed scores to traces. Without it (the client does not read `UNCOIL_PROJECT_ID` for this), `feedback` and `score` do nothing. The trace id is the run id: read it with `currentRunId()` inside the `traceAgent` function and return it to your app so the thumbs-up button can send it back later.
+Set `UNCOIL_PROJECT_ID` or pass `projectId` to the client. Read the trace ID with `currentRunId()` inside the traced function. Return it to your app so you can attach feedback or scores later.
 
 ```typescript
 import { UncoilClient, currentRunId, traceAgent } from "@uncoil.dev/sdk";
@@ -226,7 +226,9 @@ client.feedback(runId, true, { kind: "thumb", comment: "Helpful answer" });
 client.score(runId, "answer_quality", 0.92, { dataType: "numeric" });
 ```
 
-These helpers use the project API key, deduplicate when given a `dedupeKey`, and never throw into the agent process. A `NaN` or infinite number is not sent; it is reported once through `onError` as `bad_score_value`.
+For a pass/fail check, call `client.score(runId, "policy_match", actual === expected)`. The SDK infers boolean, numeric and text scores. Set `dataType` explicitly for categories. Use `feedback` for customer ratings.
+
+If the API rejects a request, `onError` receives `score_failed` or `feedback_failed` with the HTTP status once per error type. The agent keeps running. Non-finite numbers trigger `bad_score_value` before sending.
 
 ## Overhead
 

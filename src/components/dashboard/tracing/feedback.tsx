@@ -11,18 +11,19 @@ export type FeedbackState = {
   /** Tapping the active thumb again removes the score. */
   rate: (runId: string, next: boolean) => void;
   failed: string | null;
+  failedChecks: Record<string, string>;
 };
 
 /** Reads the signed-in person's thumbs for the runs on the page and saves a tap at once, undoing it if saving fails. */
 export function useFeedback(projectId: string, runIds: string[], enabled: boolean): FeedbackState {
-  const saved = useQuery(api.evaluation.myFeedback, enabled && runIds.length ? { projectId: projectId as Id<"projects">, traceIds: runIds } : "skip");
+  const saved = useQuery(api.evaluation.traceFeedback, enabled && runIds.length ? { projectId: projectId as Id<"projects">, traceIds: runIds } : "skip");
   const save = useMutation(api.evaluation.setFeedback);
   const [pending, setPending] = useState<Record<string, boolean | null>>({});
   const [failed, setFailed] = useState<string | null>(null);
 
   const value = useCallback((runId: string) => {
     if (runId in pending) return pending[runId] ?? undefined;
-    return saved?.[runId];
+    return saved?.ratings[runId];
   }, [pending, saved]);
 
   const rate = useCallback((runId: string, next: boolean) => {
@@ -34,7 +35,7 @@ export function useFeedback(projectId: string, runIds: string[], enabled: boolea
       .finally(() => setPending((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== runId))));
   }, [projectId, save, value]);
 
-  return useMemo(() => ({ value, rate, failed }), [value, rate, failed]);
+  return useMemo(() => ({ value, rate, failed, failedChecks: saved?.failedChecks ?? {} }), [value, rate, failed, saved]);
 }
 
 const Thumb = ({ down }: { down?: boolean }) => (

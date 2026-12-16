@@ -581,7 +581,7 @@ def test_memory_stays_bounded_when_the_host_never_answers():
     class Hanging:
         def post(self, *a, **k):
             posts.append(1)
-            release.wait(30)
+            release.wait(180)
             return FakeResponse(200)
 
     seen = []
@@ -594,13 +594,13 @@ def test_memory_stays_bounded_when_the_host_never_answers():
         for _ in range(200_000):
             client.ingest(spanType="llm_call", runId="r", input="x")
         grown = tracemalloc.get_traced_memory()[0] - before
+        assert client._queue.qsize() <= client.MAX_QUEUED_SPANS
+        assert len(posts) <= 1
+        assert any(e.code == "queue_full" for e in seen)
+        assert grown < 50 * 1024 * 1024
     finally:
         tracemalloc.stop()
-    assert client._queue.qsize() <= client.MAX_QUEUED_SPANS
-    assert len(posts) <= 1
-    assert any(e.code == "queue_full" for e in seen)
-    assert grown < 50 * 1024 * 1024
-    release.set()
+        release.set()
     assert client.flush(timeout=30)
     assert threading.active_count() <= threads_before + 1
 

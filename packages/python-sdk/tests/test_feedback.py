@@ -59,7 +59,7 @@ def test_failed_request_warns_without_raising(monkeypatch, capsys):
 
     monkeypatch.setattr("uncoil._requests_fallback.post", boom)
     make_client().score("trace_1", "accuracy", 1)
-    assert "Failed to record evaluation signal: offline" in capsys.readouterr().out
+    assert "Failed to record evaluation signal: OSError" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
@@ -77,3 +77,24 @@ def test_non_finite_value_is_reported_once_and_not_sent(posts, bad):
 def test_finite_numbers_booleans_and_strings_are_sent(posts, ok):
     make_client().score("trace_1", "accuracy", ok)
     assert posts[0]["json"]["value"] == ok
+    assert posts[0]["json"]["dataType"] == {bool: "boolean", int: "numeric", str: "text"}[type(ok)]
+
+
+def test_optional_fields_are_omitted_without_losing_zero_or_false(posts):
+    client = make_client()
+    client.score("t", "accuracy", 0)
+    client.feedback("t", False)
+    assert [post["json"]["value"] for post in posts] == [0, False]
+    assert all(None not in post["json"].values() for post in posts)
+
+
+@pytest.mark.parametrize("status", [201, 403, 422, 500])
+def test_feedback_status_is_reported(status):
+    from types import SimpleNamespace
+    errors = []
+    client = UncoilClient(api_key=KEY, project_id="p", on_error=errors.append)
+    client._http = SimpleNamespace(post=lambda *a, **kw: SimpleNamespace(status_code=status))
+    client.score("t", "accuracy", 0)
+    client.feedback("t", False)
+    expected = [] if status == 201 else [("score_failed", status), ("feedback_failed", status)]
+    assert [(e.code, e.status) for e in errors] == expected

@@ -167,3 +167,19 @@ test("viewers and annotators cannot change datasets or evaluation setup; annotat
   expect(await t.run((ctx) => ctx.db.query("datasets").collect())).toHaveLength(1);
   expect(await t.run((ctx) => ctx.db.query("annotations").collect())).toHaveLength(1);
 });
+
+test("thumbs sent through the feedback API show in the runs column and session counts", async () => {
+  const { t, owner, projectId } = await setup();
+  await seedRun(t, projectId, "bad-run");
+  await seedRun(t, projectId, "good-run");
+  vi.stubEnv("EVALUATION_INTERNAL_SECRET", "s3cret");
+  const send = (traceId: string, value: boolean) => t.mutation(api.evaluationEngine.recordApiFeedback, { projectId, internalSecret: "s3cret", traceId, kind: "thumb", value, endUserId: "maria.l", comment: "no help" });
+  await send("bad-run", false);
+  await send("good-run", true);
+  const traceIds = ["bad-run", "good-run"];
+  expect(await owner.query(api.evaluation.myFeedback, { projectId, traceIds })).toEqual({ "bad-run": false, "good-run": true });
+  expect(await owner.query(api.evaluation.feedbackCounts, { projectId, traceIds })).toEqual({ "bad-run": { up: 0, down: 1 }, "good-run": { up: 1, down: 0 } });
+  await owner.mutation(api.evaluation.setFeedback, { projectId, traceId: "bad-run", value: true });
+  expect((await owner.query(api.evaluation.myFeedback, { projectId, traceIds }))["bad-run"]).toBe(true);
+  vi.unstubAllEnvs();
+});

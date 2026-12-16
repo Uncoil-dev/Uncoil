@@ -17,7 +17,7 @@ import { FailOpenAlert } from "../fail-open-alert";
 import { HelpUsCard } from "./help-us-card";
 import { buildFeed, FEED_DAYS, feedSince, hoursFromBuckets, type FeedGroup, type FeedItem, type FeedTone } from "./home-feed";
 
-type Stats = { traces: number; errors: number; totalCostUsd: number; p95DurationMs: number; runningTraces: number };
+type Stats = { traces: number; errors: number; recovered?: number; totalCostUsd: number; p95DurationMs: number; runningTraces: number };
 type Day = { stats: Stats; histogram: { buckets: { bucket: string; traces: number; errors: number }[] }; lastRunAt: string | null };
 type Loaded = { groups: FeedGroup[]; versions: AgentVersions[]; day: Day; windowStart: number };
 
@@ -165,6 +165,7 @@ function Rail({ day, windowStart, projectId, now }: { day?: Day; windowStart?: n
     ["Last run", day ? (day.lastRunAt ? relativeTime(day.lastRunAt, now) : "—") : "…"],
     ["Runs, last 24h", s ? s.traces.toLocaleString() : "…"],
     ["Failed, last 24h", s ? s.errors.toLocaleString() : "…", Boolean(s?.errors)],
+    ["Finished with errors, last 24h", s ? (s.recovered ?? 0).toLocaleString() : "…", Boolean(s?.recovered)],
     ["Spend, last 24h", s ? formatCost(s.totalCostUsd) : "…"],
     ["Slowest 5% over", s?.traces ? formatDuration(s.p95DurationMs) : "—"],
   ];

@@ -10,7 +10,7 @@ function nodeTestFiles(dir: string): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) found.push(...nodeTestFiles(path));
-    else if (/\.test\.[cm]?[jt]sx?$/.test(entry.name) && readFileSync(path, "utf8").includes("node:test")) found.push(path);
+    else if (/\.test\.[cm]?[jt]sx?$/.test(entry.name) && readFileSync(path, "utf8").includes("node:test")) found.push(path.replaceAll("\\", "/"));
   }
   return found;
 }
@@ -29,6 +29,6 @@ export default defineConfig({
   test: {
     environment: "edge-runtime",
     retry: process.env.CI ? 1 : 0,
-    exclude: ["**/node_modules/**", ...nodeTestFiles(join(root, "src"))],
+    exclude: ["**/node_modules/**", ...nodeTestFiles(join(root, "src")), ...nodeTestFiles(join(root, "convex"))],
   },
 });

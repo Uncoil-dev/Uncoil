@@ -499,7 +499,7 @@ describe("templates", () => {
       writeFileSync(join(work, "tsconfig.json"), JSON.stringify({
         extends: join(root, "tsconfig.json"),
         compilerOptions: {
-          noEmit: true, rootDir: "/",
+          noEmit: true, rootDir: root,
           // Callbacks passed to a stubbed package get no contextual types, so implicit any only relaxes with stubs.
           ...(missing.length ? { noImplicitAny: false } : {}), declaration: false, types: ["node"],
           typeRoots: [join(root, "node_modules", "@types")],
@@ -510,7 +510,7 @@ describe("templates", () => {
       }));
       let output = "";
       try {
-        execFileSync(join(root, "node_modules", ".bin", "tsc"), ["-p", join(work, "tsconfig.json")], { encoding: "utf8", stdio: "pipe" });
+        execFileSync(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", join(work, "tsconfig.json")], { encoding: "utf8", stdio: "pipe" });
       } catch (error: any) { output = String(error.stdout || error.message); }
       expect(output).toBe("");
     } finally { rmSync(work, { recursive: true, force: true }); }

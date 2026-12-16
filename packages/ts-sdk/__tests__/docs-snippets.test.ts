@@ -49,8 +49,9 @@ export function checkSnippets(snippets: Snippet[]): string[] {
         include: ["*.ts"],
       }),
     );
-    const tsc = join(sdkRoot, "node_modules/.bin/tsc");
-    const res = spawnSync(tsc, ["-p", dir, "--pretty", "false"], { encoding: "utf8" });
+    const tsc = join(sdkRoot, "node_modules/typescript/bin/tsc");
+    const res = spawnSync(process.execPath, [tsc, "-p", dir, "--pretty", "false"], { encoding: "utf8" });
+    if (res.error) throw res.error;
     const errors: string[] = [];
     for (const line of (res.stdout + res.stderr).split("\n")) {
       const m = /snippet_(\d+)\.ts\((\d+),\d+\): error TS(\d+): (.*)/.exec(line);

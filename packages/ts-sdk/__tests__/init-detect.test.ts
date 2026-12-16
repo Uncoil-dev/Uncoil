@@ -80,7 +80,7 @@ describe("init --write", () => {
   it("adds an empty key line and a starter next to the startup file, then does nothing the second time", () => {
     const { dir, info } = detected({ "package.json": { dependencies: { next: "16.0.0" }, devDependencies: { typescript: "5" } }, "pnpm-lock.yaml": "", "src/app/page.tsx": "", ".env.local": "OTHER=1" });
     const first = writeStarter(dir, info);
-    expect(first.written).toEqual([".env.local", "src/uncoil.ts"]);
+    expect(first.written).toEqual([".env.local", join("src", "uncoil.ts")]);
     expect(readFileSync(join(dir, ".env.local"), "utf8")).toBe("OTHER=1\nUNCOIL_API_KEY=\n");
     expect(readFileSync(join(dir, "src/uncoil.ts"), "utf8")).toContain("new UncoilClient()");
     expect(first.next[0]).toBe("pnpm add @uncoil.dev/sdk");

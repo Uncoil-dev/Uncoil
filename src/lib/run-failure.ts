@@ -1,3 +1,4 @@
+import { failedStepIds } from "./failed-steps";
 import { failureFingerprint } from "@/lib/failure-fingerprint";
 import { redactString } from "@/lib/redaction";
 import type { SpanRow } from "@/lib/tinybird";
@@ -15,7 +16,8 @@ function stepName(span: FailureSpan) {
  * Returns null when no span failed. Only a trimmed, redacted error message is included, never payload bodies.
  */
 export function summarizeFailure(spans: FailureSpan[], redactionRules?: string[]) {
-  const index = spans.findIndex((span) => span.spanType === "error" || Boolean(span.errorType));
+  const failures = failedStepIds(spans);
+  const index = spans.findIndex((span) => failures.has(span.spanId));
   if (index === -1) return null;
   const failed = spans[index];
   const byId = new Map(spans.map((span) => [span.spanId, span]));

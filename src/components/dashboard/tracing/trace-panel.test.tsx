@@ -5,13 +5,21 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 const useQuery = vi.hoisted(() => vi.fn(() => undefined));
 vi.mock("convex/react", async (orig) => ({ ...(await orig<object>()), useMutation: () => async () => {}, useQuery }));
-import { copyWithFlag, TracePanel } from "./trace-panel";
+import { copyWithFlag, TracePanel, visibleStepId } from "./trace-panel";
 
 const panel = (extra: { projectId?: string; hasPrev?: boolean; hasNext?: boolean }) => renderToStaticMarkup(createElement(TracePanel, {
   projectId: "p1", runId: "run_1", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {}, ...extra,
 }));
 
 describe("TracePanel navigation", () => {
+  it("falls back to the visible failure when the selected call is hidden", () => {
+    const visible = new Map([["root", {}], ["lookup", {}]]);
+    expect(visibleStepId("internal", visible, "lookup")).toBe("lookup");
+    expect(visibleStepId("root", visible, "lookup")).toBe("root");
+    expect(visibleStepId("internal", visible, null)).toBe("root");
+    expect(visibleStepId("internal", new Map(), null)).toBeNull();
+  });
+
   it("disables Previous trace on the first row and Next trace on the last", () => {
     const first = panel({ hasPrev: false, hasNext: true });
     expect(first).toMatch(/aria-label="Previous trace" disabled=""/);

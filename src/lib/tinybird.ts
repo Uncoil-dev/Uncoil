@@ -134,19 +134,24 @@ const STEP_ORDER = `tuple(createdAt, JSONExtractUInt(metadata, '${START_MS}'), s
 
 function encodeSpan(span: Parameters<typeof ingestSpan>[0]) {
   const ms = new Date(span.createdAt).getUTCMilliseconds();
-  if (!ms || Object.hasOwn(span.metadata ?? {}, START_MS)) return JSON.stringify(span);
-  return JSON.stringify({ ...span, metadata: { ...span.metadata, [START_MS]: ms } });
+  if (!ms && !Object.hasOwn(span.metadata ?? {}, START_MS)) return JSON.stringify(span);
+  return JSON.stringify({ ...span, metadata: { ...span.metadata, [START_MS]: ms || undefined } });
 }
 
 function restorePrecision(span: SpanRow): SpanRow {
   if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(span.createdAt)) return span;
-  const raw = span.metadata;
-  if (typeof raw === "string" && !(raw as string).includes(START_MS)) return span;
+  const raw: unknown = span.metadata;
+  if (typeof raw === "string" && !raw.includes(START_MS)) return span;
   try {
     const meta = typeof raw === "string" ? JSON.parse(raw) : raw;
     const ms = meta?.[START_MS];
     if (!Number.isInteger(ms) || ms < 1 || ms > 999) return span;
-    return { ...span, createdAt: span.createdAt + "." + String(ms).padStart(3, "0") };
+    const metadata = { ...meta };
+    delete metadata[START_MS];
+    return {
+      ...span, createdAt: span.createdAt + "." + String(ms).padStart(3, "0"),
+      metadata: typeof raw === "string" ? JSON.stringify(metadata) : metadata,
+    };
   } catch {
     return span;
   }
@@ -242,7 +247,7 @@ export async function getSpansForRun(runId: string, projectId: string) {
   }
   const data = await res.json();
   return (data.data as SpanRow[]).map(restorePrecision)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.spanId < b.spanId ? -1 : a.spanId > b.spanId ? 1 : 0));
 }
 
 /** ClickHouse sends 64-bit counts as strings; the stats cache stores numbers, so every column except the label becomes a number. */
@@ -624,7 +629,7 @@ const META_KEY = /^[\w.\- :/]{1,60}$/;
 
 /** A metadata key that is safe to read; anything else is ignored. */
 export function metadataKey(value: string) {
-  return META_KEY.test(value) ? value : null;
+  return value !== START_MS && META_KEY.test(value) ? value : null;
 }
 
 function metadataValueSql(key: string) {
@@ -704,7 +709,7 @@ async function withExtraColumns(projectId: string, filters: TraceListFilters, ro
 export async function traceMetadataKeys(projectId: string, filters: Pick<TraceListFilters, "fromMs" | "toMs">) {
   const rows = await tinybirdRows<{ key: string; traces: number }>(`
     SELECT key, uniqExact(runId) AS traces FROM spans ARRAY JOIN JSONExtractKeys(metadata) AS key
-    WHERE ${rangeScope(projectId, filters)} AND metadata != '' AND metadata != '{}'
+    WHERE ${rangeScope(projectId, filters)} AND key != '${START_MS}' AND metadata != '' AND metadata != '{}'
     GROUP BY key ORDER BY traces DESC, key LIMIT 120`);
   return rows.filter((row) => metadataKey(row.key) !== null).map((row) => ({ key: row.key, traces: Number(row.traces) }));
 }

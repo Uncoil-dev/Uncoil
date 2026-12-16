@@ -427,3 +427,15 @@ test("subsecond step order survives whole-second storage for single and batch in
   ]);
   assert.equal(JSON.parse(String(spans[0].metadata)).source, "test");
 });
+
+test("client metadata cannot override span timing or leak the storage key", async () => {
+  const { ingestSpan, metadataKey } = await import("./tinybird.ts");
+  assert.equal(metadataKey("uncoil.start_ms"), null);
+  const { buildSampleSpans } = await import("./demo/sample-data.ts");
+  await ingestSpan({ ...buildSampleSpans("p")[0], createdAt: "2026-01-01T12:00:00.042Z", metadata: { "uncoil.start_ms": 999, custom: 7 } });
+  const row = JSON.parse(String(calls[0].init.body));
+  reply = () => Response.json({ data: [{ ...row, createdAt: "2026-01-01 12:00:00", metadata: JSON.stringify(row.metadata) }] });
+  const [step] = await getSpansForRun("r", "p");
+  assert.equal(step.createdAt, "2026-01-01 12:00:00.042");
+  assert.deepEqual(JSON.parse(String(step.metadata)), { custom: 7 });
+});

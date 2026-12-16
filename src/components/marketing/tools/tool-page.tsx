@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { breadcrumbJsonLd, jsonLdString } from "@/lib/seo";
-import { getTool, toolPath, tools } from "@/lib/tools/registry";
+import { getTool, relatedTools, toolPath } from "@/lib/tools/registry";
 import { GRID, INK_GRID, PaperGround } from "@/components/marketing/home/paper";
 import { SeamBand } from "@/components/marketing/home/seam-band";
 import { DarkField } from "@/components/marketing/home/rounds/dark-field";
@@ -44,8 +44,7 @@ export function ToolPage({
 }) {
   const tool = getTool(slug);
   const path = toolPath(slug);
-  const sameShelf = tools.filter((t) => t.slug !== slug && t.group === tool.group);
-  const related = [...sameShelf, ...tools.filter((t) => t.slug !== slug && t.group !== tool.group)].slice(0, 4);
+  const related = relatedTools(tool);
   const schema = [
     breadcrumbJsonLd([{ name: "Uncoil", path: "/" }, { name: "Free tools", path: "/tools" }, { name: tool.name, path }]),
     { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: faqs.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) },

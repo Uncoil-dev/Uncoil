@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getTool, toolPath, tools } from "./registry.ts";
+import { getTool, relatedTools, toolPath, tools } from "./registry.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { VENDOR_PRICES_AS_OF } from "./observability-bill.ts";
 import { getModel, models, PRICES_CHECKED_LABEL, providers } from "./models.ts";
@@ -60,6 +60,22 @@ test("tool descriptions and page copy take the price-check date from the shared 
   for (const t of tools) {
     for (const date of t.description.match(datePattern) ?? []) {
       assert.ok([PRICES_CHECKED_LABEL, VENDOR_PRICES_AS_OF].includes(date), `${t.slug} description has a date other than a price-check constant`);
+    }
+  }
+});
+
+test("each tool links to four other tools and every large group shares links across all its members", () => {
+  const incoming = new Set<string>();
+  for (const tool of tools) {
+    const links = relatedTools(tool);
+    const slugs = new Set(links.map((item) => item.slug));
+    assert.equal(slugs.size, 4);
+    assert.ok(!slugs.has(tool.slug));
+    for (const item of links) incoming.add(item.slug);
+  }
+  for (const tool of tools) {
+    if (tools.filter((item) => item.group === tool.group).length >= 5) {
+      assert.ok(incoming.has(tool.slug), tool.slug);
     }
   }
 });

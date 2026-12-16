@@ -127,6 +127,31 @@ export function clampDays(days: number, fallback = 30, maxDays = 365) {
   return Math.min(Math.max(whole, 1), maxDays);
 }
 
+// The spans table stores DateTime at second precision. Keep the fractional part
+// alongside the row so two steps in one second can still be read in start order.
+const START_MS = "uncoil.start_ms";
+const STEP_ORDER = `tuple(createdAt, JSONExtractUInt(metadata, '${START_MS}'), spanId)`;
+
+function encodeSpan(span: Parameters<typeof ingestSpan>[0]) {
+  const ms = new Date(span.createdAt).getUTCMilliseconds();
+  if (!ms || Object.hasOwn(span.metadata ?? {}, START_MS)) return JSON.stringify(span);
+  return JSON.stringify({ ...span, metadata: { ...span.metadata, [START_MS]: ms } });
+}
+
+function restorePrecision(span: SpanRow): SpanRow {
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(span.createdAt)) return span;
+  const raw = span.metadata;
+  if (typeof raw === "string" && !(raw as string).includes(START_MS)) return span;
+  try {
+    const meta = typeof raw === "string" ? JSON.parse(raw) : raw;
+    const ms = meta?.[START_MS];
+    if (!Number.isInteger(ms) || ms < 1 || ms > 999) return span;
+    return { ...span, createdAt: span.createdAt + "." + String(ms).padStart(3, "0") };
+  } catch {
+    return span;
+  }
+}
+
 /**
  * Ingest a single span row into the ClickHouse `spans` table.
  */
@@ -165,7 +190,7 @@ export async function ingestSpan(span: {
   timeoutMs: number;
   createdAt: string; // ISO 8601 UTC
 }) {
-  const ndjson = JSON.stringify(span) + "\n";
+  const ndjson = encodeSpan(span) + "\n";
   const res = await analyticsInsert("spans", ndjson);
   if (!res.ok) {
     const body = await res.text();
@@ -216,7 +241,8 @@ export async function getSpansForRun(runId: string, projectId: string) {
     throw new Error(`Analytics query failed: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return data.data as SpanRow[];
+  return (data.data as SpanRow[]).map(restorePrecision)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 /** ClickHouse sends 64-bit counts as strings; the stats cache stores numbers, so every column except the label becomes a number. */
@@ -544,7 +570,7 @@ function matchingRunIds(where: string, having: string) {
 }
 
 /** The run's first user input: the root step's when it has one, otherwise the earliest step that is not a side call. */
-export const INPUT_PREVIEW_EXPR = `substring(multiIf(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, createdAt, parentSpanId = '' AND input != ''), countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, createdAt, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, createdAt, input != '')), 1, 280)`;
+export const INPUT_PREVIEW_EXPR = `substring(multiIf(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, ${STEP_ORDER}, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, ${STEP_ORDER}, input != '')), 1, 280)`;
 
 const TRACE_AGGREGATE = `
   runId,
@@ -565,7 +591,7 @@ const TRACE_AGGREGATE = `
   anyIf(release, release != '') AS release,
   groupUniqArrayArray(tags) AS tags,
   ${INPUT_PREVIEW_EXPR} AS inputPreview,
-  substring(if(countIf(parentSpanId = '' AND output != '') > 0, argMaxIf(output, createdAt, parentSpanId = '' AND output != ''), argMaxIf(output, createdAt, output != '' AND spanType NOT IN ('tool', 'retrieval'))), 1, 280) AS outputPreview`;
+  substring(if(countIf(parentSpanId = '' AND output != '') > 0, argMaxIf(output, ${STEP_ORDER}, parentSpanId = '' AND output != ''), argMaxIf(output, ${STEP_ORDER}, output != '' AND spanType NOT IN ('tool', 'retrieval'))), 1, 280) AS outputPreview`;
 
 export async function tinybirdRows<T>(sql: string): Promise<T[]> {
   const res = await analyticsSql(sql);
@@ -817,7 +843,7 @@ export async function traceTopicInputs(projectId: string, filters: TraceListFilt
     SELECT runId, firstInput, errorCount, timeoutCount, count() OVER () AS matched FROM (
       SELECT runId, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, countIf(timedOut) AS timeoutCount,
         sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
-        substring(if(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, createdAt, parentSpanId = '' AND input != ''), argMinIf(input, createdAt, input != '')), 1, 2000) AS firstInput
+        substring(if(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), argMinIf(input, ${STEP_ORDER}, input != '')), 1, 2000) AS firstInput
       FROM spans WHERE ${where} GROUP BY runId ${having})
     ORDER BY startedAt DESC, runId
     LIMIT ${TOPIC_TRACE_LIMIT}`);
@@ -1528,7 +1554,7 @@ export async function deleteRunAnalytics(projectId: string, runIds: readonly str
 /** Stores many span rows with one insert. */
 export async function ingestSpanRows(spans: Array<Parameters<typeof ingestSpan>[0]>) {
   if (!spans.length) return;
-  const res = await analyticsInsert("spans", spans.map((span) => JSON.stringify(span)).join("\n") + "\n");
+  const res = await analyticsInsert("spans", spans.map(encodeSpan).join("\n") + "\n");
   if (!res.ok) throw new Error(`Span ingest failed (${analyticsBackend()}): ${res.status} ${await res.text()}`);
 }
 

@@ -287,12 +287,12 @@ test("end user costs by API key skip runs older than the plan keeps and refuse u
   const now = Date.now();
   await t.run(async (ctx) => {
     const id = await ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "hash_live", apiKeyStatus: "active", planTier: "free" });
-    for (const [runId, ageDays] of [["fresh", 1], ["stale", 20]] as const) {
+    for (const [runId, ageDays] of [["fresh", 29], ["stale", 31]] as const) {
       const createdAt = new Date(now - ageDays * day).toISOString();
       await ctx.db.insert("agentRuns", { runId, status: "completed", spanCount: 1, totalCostUsd: 1, startedAt: createdAt, createdAt, projectId: id });
     }
   });
-  const range = { from: new Date(now - 30 * day).toISOString(), to: new Date(now + day).toISOString() };
+  const range = { from: new Date(now - 32 * day).toISOString(), to: new Date(now + day).toISOString() };
 
   const result = await t.query(api.agentRuns.endUserCostsByApiKey, { apiKeyHash: "hash_live", ...range });
   expect(result).toMatchObject({ truncated: false, users: [{ endUserId: null, runs: 1, costUsd: 1 }] });

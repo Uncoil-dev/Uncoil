@@ -228,7 +228,9 @@ client.feedback(run_id, True, kind="thumb", comment="Helpful answer")
 client.score(run_id, "answer_quality", 0.92, data_type="numeric")
 ```
 
-Feedback and scores use the same API key as ingestion and do not interrupt the agent when delivery fails.
+For a pass/fail check, call `client.score(run_id, "policy_match", actual == expected)`. The SDK infers boolean, numeric and text scores. Set `data_type` explicitly for categories. Use `feedback` for customer ratings.
+
+If the API rejects a request, `on_error` receives `score_failed` or `feedback_failed` with the HTTP status once per error type. The agent keeps running.
 
 ## Overhead
 

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
-import { pathToFileURL } from "node:url";
 import test, { beforeEach } from "node:test";
 
 // project-route-access.ts imports path-aliased and framework modules that plain
@@ -22,7 +21,7 @@ const stubs: Record<string, string> = {
     });`,
 };
 const realModules: Record<string, string> = {
-  "@/lib/access-cache": pathToFileURL(new URL("./access-cache.ts", import.meta.url).pathname).href,
+  "@/lib/access-cache": new URL("./access-cache.ts", import.meta.url).href,
 };
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};

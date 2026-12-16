@@ -65,7 +65,7 @@ describe("package entry", () => {
     expect(existsSync(new URL(`../${entry.types}`, import.meta.url))).toBe(true);
     // Self-reference by package name only works when an exports map exists.
     const resolved = require.resolve("@uncoil.dev/sdk");
-    expect(resolved.endsWith("/dist/index.js")).toBe(true);
+    expect(resolved.endsWith(join("dist", "index.js"))).toBe(true);
     expect(typeof require("@uncoil.dev/sdk").UncoilClient).toBe("function");
     expect(require("@uncoil.dev/sdk/package.json").name).toBe("@uncoil.dev/sdk");
   });

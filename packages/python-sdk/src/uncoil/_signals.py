@@ -8,7 +8,7 @@ _lock = threading.RLock()
 _runs = {}
 _scores = {}
 _jobs = queue.Queue(maxsize=8192)
-_workers_started = False
+_worker_count = 0
 
 
 def scope(host, project, key, run):
@@ -62,16 +62,20 @@ def _worker():
 
 def submit(key, deps, send):
     """Run after dependencies and the previous write have settled."""
-    global _workers_started
+    global _worker_count
     result = Future()
     with _lock:
         previous = _scores.get(key) if key else None
-        if (deps or previous) and not _workers_started:
-            # Start before returning to the caller, including when the gate is still pending.
-            # Daemon workers remain available to the SDK's atexit flush.
-            for _ in range(8):
-                threading.Thread(target=_worker, name="uncoil-signal", daemon=True).start()
-            _workers_started = True
+        if deps or previous:
+            # Keep successfully started workers if a later start fails.
+            # Subsequent attempts only start the missing workers.
+            try:
+                while _worker_count < 8:
+                    threading.Thread(target=_worker, name="uncoil-signal", daemon=True).start()
+                    _worker_count += 1
+            except Exception as exc:
+                result.set_exception(exc)
+                return result
         if key:
             _scores[key] = result
 
@@ -111,9 +115,9 @@ def submit(key, deps, send):
 
 
 def reset_after_fork():
-    global _lock, _runs, _scores, _jobs, _workers_started
+    global _lock, _runs, _scores, _jobs, _worker_count
     _lock = threading.RLock()
     _runs = {}
     _scores = {}
     _jobs = queue.Queue(maxsize=8192)
-    _workers_started = False
+    _worker_count = 0

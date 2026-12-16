@@ -651,18 +651,29 @@ class UncoilClient:
                 pass
         key = _signals.scope(self.host, self.project_id, self.api_key, span.get("runId"))
         ticket = _signals.register(key, span.get("spanId"), not span.get("parentSpanId") and span.get("spanType") in ("run_end", "error"))
+        startup_failed = False
         with self._sender_lock:
-            # The thread check also restarts the sender in a forked child, where threads do not survive.
+            # The thread check also restarts the sender in a forked child.
             if self._sender is None or not self._sender.is_alive():
-                self._sender = threading.Thread(target=self._send_queued, name="uncoil-sender", daemon=True)
-                self._sender.start()
-                _LIVE_CLIENTS.add(self)
-            try:
-                self._queue.put_nowait((span, key, ticket))
-                return
-            except queue.Full:
-                pass
+                try:
+                    sender = threading.Thread(target=self._send_queued, name="uncoil-sender", daemon=True)
+                    sender.start()
+                except Exception:
+                    self._sender = None
+                    startup_failed = True
+                else:
+                    self._sender = sender
+                    _LIVE_CLIENTS.add(self)
+            if not startup_failed:
+                try:
+                    self._queue.put_nowait((span, key, ticket))
+                    return
+                except queue.Full:
+                    pass
         _signals.settle(key, ticket, False)
+        if startup_failed:
+            self._report(UncoilError("sender_failed", "Could not start the Uncoil sender.", "Check the process thread limits. This span was not sent."))
+            return
         self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: {self._queue.maxsize} spans already waiting")
         self._report(UncoilError("queue_full", "Too many spans are waiting to be sent to Uncoil, so new ones are dropped.", "Check your network and the host setting, or lower the volume with sample_rate."))
 
@@ -892,14 +903,26 @@ class UncoilClient:
             reservation = Future()
             self._signals.add(reservation)
             _LIVE_CLIENTS.add(self)
-        work = _signals.submit(score_key, deps, send)
-        def finished(work):
-            if work.exception() is not None:
-                self._report(UncoilError(f"{signal}_failed", f"Could not record {signal}.", "Check the evaluation signal queue and connection."), force=True)
-            reservation.set_result(None)
+        def finished(failed):
             with self._signal_lock:
                 self._signals.discard(reservation)
-        work.add_done_callback(finished)
+                reservation.set_result(None)
+            if failed:
+                self._report(UncoilError(f"{signal}_failed", f"Could not record {signal}.", "Check the evaluation signal queue and connection."), force=True)
+
+        try:
+            work = _signals.submit(score_key, deps, send)
+        except Exception:
+            finished(True)
+            return
+
+        def completed(work):
+            try:
+                failed = work.exception() is not None
+            except Exception:
+                failed = True
+            finished(failed)
+        work.add_done_callback(completed)
 
     def _post_feedback(self, signal, body):
         try:

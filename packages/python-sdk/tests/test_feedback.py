@@ -338,3 +338,105 @@ def test_replayed_span_gates_feedback_without_spooling_signals(tmp_path, monkeyp
     assert sdk.flush(3)
     assert calls == ["ingest", "feedback"]
     assert list(tmp_path.iterdir()) == []
+
+@pytest.mark.parametrize("scenario", ["first", "partial", "sender", "submit"])
+def test_thread_start_failure_recovers_without_stranded_work(scenario):
+    import subprocess
+    import sys
+    import textwrap
+
+    script = textwrap.dedent("""
+        import sys
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import uncoil
+        from uncoil import _signals
+
+        scenario = sys.argv[1]
+        errors, posts = [], []
+        entered, release = threading.Event(), threading.Event()
+
+        class Transport:
+            def post(self, url, **kwargs):
+                if url.endswith("/api/ingest"):
+                    entered.set()
+                    assert release.wait(5)
+                posts.append(url.rsplit("/", 1)[-1])
+                return SimpleNamespace(status_code=201)
+
+        c = uncoil.UncoilClient(
+            api_key="uncoil_sk_live_eu_abcdefghijklmnop",
+            project_id="proj_test", host="http://127.0.0.1:1",
+            spool=False, flush_on_exit=False, on_error=errors.append,
+        )
+        c._http = Transport()
+        start = threading.Thread.start
+        started = []
+        def fail_start(thread):
+            if scenario == "partial" and len(started) < 2:
+                start(thread)
+                started.append(thread)
+                return
+            raise RuntimeError("cannot start thread")
+
+        if scenario in ("first", "partial"):
+            key = _signals.scope(c.host, c.project_id, c.api_key, "run")
+            ticket = _signals.register(key, "root", True)
+            try:
+                with patch.object(threading.Thread, "start", fail_start):
+                    for _ in range(3):
+                        c.score("run", "ok", False)
+                assert c.flush(.05)
+                assert not c._signals
+                assert not _signals._scores
+                assert len(started) == (2 if scenario == "partial" else 0)
+                assert _signals._worker_count == len(started)
+                assert len(errors) == 3
+                assert all(e.code == "score_failed" for e in errors)
+                assert not posts
+            finally:
+                _signals.settle(key, ticket, True)
+            assert not _signals._runs
+            key = _signals.scope(c.host, c.project_id, c.api_key, "recovery")
+            ticket = _signals.register(key, "root", True)
+            c.score("recovery", "ok", True)
+            _signals.settle(key, ticket, True)
+            assert c.flush(3)
+            assert posts == ["feedback"]
+            assert not c._signals and not _signals._scores and not _signals._runs
+        elif scenario == "submit":
+            key = _signals.scope(c.host, c.project_id, c.api_key, "run")
+            ticket = _signals.register(key, "root", True)
+            try:
+                with patch.object(_signals, "submit", side_effect=RuntimeError("submission failed")):
+                    c.score("run", "ok", False)
+                assert c.flush(.05)
+                assert not c._signals and not _signals._scores
+                assert len(errors) == 1 and errors[0].code == "score_failed"
+                assert not posts
+            finally:
+                _signals.settle(key, ticket, True)
+            c.score("historical", "ok", True)
+            assert c.flush(3) and posts == ["feedback"]
+        else:
+            with patch.object(threading.Thread, "start", fail_start):
+                for _ in range(3):
+                    c.ingest(runId="run", spanId="root", spanType="run_end")
+            assert c.flush(.05)
+            assert not _signals._runs and not c._signals
+            assert len(errors) == 1
+            assert not posts
+            try:
+                c.ingest(runId="recovery", spanId="root", spanType="run_end")
+                assert entered.wait(2)
+                c.score("recovery", "ok", True)
+                assert not c.flush(.01)
+            finally:
+                release.set()
+            assert c.flush(3)
+            assert posts == ["ingest", "feedback"]
+            assert not _signals._runs and not _signals._scores and not c._signals
+    """)
+    result = subprocess.run([sys.executable, "-c", script, scenario], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stdout + result.stderr

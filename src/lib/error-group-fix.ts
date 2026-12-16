@@ -1,7 +1,7 @@
 /** A short cause and a one-line fix for a group of similar errors, worked out from its tool, type and message without any model call. */
 export type GroupFix = { cause: string; fix: string };
 
-type GroupFixInput = { tool?: string; errorType?: string; message?: string; sample?: string };
+type GroupFixInput = { traces?: number; recoveredTraces?: number; tool?: string; errorType?: string; message?: string; sample?: string };
 
 type Rule = { test: RegExp; fix: (tool: string) => GroupFix };
 
@@ -112,6 +112,9 @@ function shellStepFix(message: string): GroupFix | null {
 
 /** Cause and one-line fix for an error group, or null when no rule matches (the group then shows no fix line). */
 export function suggestGroupFix(group: GroupFixInput): GroupFix | null {
+  if (group.traces && group.recoveredTraces === group.traces) {
+    return { cause: "Every affected run finished despite this error.", fix: "All affected runs recovered. Check the added time and cost before changing retry behavior." };
+  }
   const text = [group.errorType, group.message, group.sample].filter(Boolean).join(" ");
   if (!text) return null;
   // Only coding agent plugins send tool_error with this message shape; app agents keep the general rules below.

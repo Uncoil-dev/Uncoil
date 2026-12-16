@@ -1,7 +1,7 @@
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
 import { AGENT_TABLE_LIMIT, type AgentRow } from "./agent-table";
-import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql";
+import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql";
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
@@ -546,7 +546,7 @@ function traceListClauses(projectId: string, filters: TraceListFilters) {
   }
   // Error groups and the agent map are computed from steps inside the range, so their filters use the same range.
   const scope = rangeScope(projectId, filters);
-  if (filters.errorGroup) where.push(`runId IN (SELECT runId FROM spans WHERE ${scope} AND ${IS_ERROR} AND ${ERROR_GROUP_ID} = '${sqlString(filters.errorGroup)}')`);
+  if (filters.errorGroup) where.push(`runId IN (SELECT runId FROM spans WHERE ${scope} AND ${IS_ERROR} AND (runId, spanId) NOT IN (SELECT runId, parentSpanId FROM spans WHERE ${scope} AND ${IS_ERROR}) AND ${ERROR_GROUP_ID} = '${sqlString(filters.errorGroup)}')`);
   if (filters.topic) where.push(filters.topicRunIds?.length ? `runId IN (${filters.topicRunIds.map((id) => `'${sqlString(id)}'`).join(',')})` : '0');
   if (filters.node && !['__start__', '__end__'].includes(filters.node)) where.push(`runId IN (SELECT runId FROM spans WHERE ${scope} AND ${NODE_KEY} = '${sqlString(filters.node)}')`);
   if (filters.path) where.push(`runId IN (SELECT runId FROM (${pathRunsSql(scope)}) WHERE pathId = '${sqlString(filters.path)}')`);
@@ -800,6 +800,7 @@ export async function traceStats(projectId: string, filters: TraceListFilters): 
 export type ErrorGroup = {
   id: string; tool: string; errorType: string; message: string; sample: string;
   count: number; traces: number; firstSeen: string; lastSeen: string;
+  recoveredTraces?: number;
   /** Distinct end users whose traces hit this error; steps without a user id are not counted. */
   users: number;
   /** Release of the earliest and latest error in the group; only present when those steps carry a release. */
@@ -821,11 +822,11 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
   const unresolved = unresolvedGroupCondition(resolvedAt, "id", "max(createdAt)");
   const rows = await tinybirdRows<ErrorGroup & { totalGroups: number; firstRelease: string; lastRelease: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, ${ERROR_TOOL} AS tool, errorType, ${ERROR_MESSAGE_KEY} AS message,
-      substring(any(errorMessage), 1, 300) AS sample, argMax(runId, createdAt) AS sampleRunId, count() AS count, uniqExact(runId) AS traces, uniqExactIf(endUserId, endUserId != '') AS users,
+      substring(any(errorMessage), 1, 300) AS sample, argMax(runId, tuple(NOT runRecovered, createdAt)) AS sampleRunId,
+      count() AS count, uniqExact(runId) AS traces, uniqExactIf(runId, runRecovered) AS recoveredTraces, uniqExactIf(endUserId, endUserId != '') AS users,
       min(createdAt) AS firstSeen, max(createdAt) AS lastSeen,
       argMinIf(release, createdAt, release != '') AS firstRelease, argMaxIf(release, createdAt, release != '') AS lastRelease, count() OVER () AS totalGroups
-    FROM spans
-    WHERE ${where} AND ${IS_ERROR} AND runId IN (${matchingRunIds(where, having)})
+    ${errorStepsSql(rangeScope(projectId, filters), where, having)}
     GROUP BY id, tool, errorType, message${unresolved ? `\n    HAVING ${unresolved}` : ""}
     ORDER BY count DESC, traces DESC, id
     LIMIT 20`);
@@ -833,7 +834,7 @@ export async function traceErrorGroups(projectId: string, filters: TraceListFilt
     total: Number(rows[0]?.totalGroups ?? 0),
     groups: rows.map((row): ErrorGroup => ({
       id: row.id, tool: row.tool, errorType: row.errorType, message: row.message, sample: row.sample, sampleRunId: row.sampleRunId || undefined,
-      count: Number(row.count), traces: Number(row.traces), users: Number(row.users ?? 0), firstSeen: row.firstSeen, lastSeen: row.lastSeen, ...releaseFieldsFromRow(row),
+      count: Number(row.count), traces: Number(row.traces), recoveredTraces: Number(row.recoveredTraces ?? 0), users: Number(row.users ?? 0), firstSeen: row.firstSeen, lastSeen: row.lastSeen, ...releaseFieldsFromRow(row),
     })),
   };
 }

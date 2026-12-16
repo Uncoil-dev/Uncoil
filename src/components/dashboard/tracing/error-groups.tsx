@@ -7,7 +7,7 @@ import { compactNumber, formatTime, parseTime, relativeTime } from "./format";
 
 export type ErrorGroup = {
   id: string; tool: string; errorType: string; message: string; sample: string;
-  count: number; traces: number; users?: number; firstSeen: string; lastSeen: string; sampleRunId?: string; resolved?: boolean; cameBack?: boolean;
+  count: number; traces: number; recoveredTraces?: number; users?: number; firstSeen: string; lastSeen: string; sampleRunId?: string; resolved?: boolean; cameBack?: boolean;
   firstRelease?: string; lastRelease?: string;
   /** Runs that failed this way since the group was resolved, against before; only on resolved or came-back groups. */
   fixCheck?: FixCheck;
@@ -23,18 +23,24 @@ export function errorGroupLabel(group: Pick<ErrorGroup, "tool" | "errorType">) {
 
 /** Similar errors (ids, emails, links, quoted values and numbers ignored) across every trace matching the filters, busiest first. Clicking one filters the list. */
 /** The question sent to Ask AI for an example trace of a group. */
-export function fixQuestion(group: Pick<ErrorGroup, "tool" | "errorType" | "message">) {
+export function fixQuestion(group: Pick<ErrorGroup, "tool" | "errorType" | "message"> & Partial<Pick<ErrorGroup, "traces" | "recoveredTraces">>) {
+  if (group.traces && group.traces === group.recoveredTraces) return "This run recovered. How did it recover and what extra time or cost did that add?";
   const what = [group.tool, group.errorType, group.message].filter(Boolean).join(": ").slice(0, 300);
   return `This trace is an example of a repeated error (${what}). What is the likely cause, and what should I change to fix it?`;
 }
 
 /** The open group that hit the most runs (ties go to more errors), with an example run to open; the answer to "why are runs failing?". */
 export function topFailure(groups: ErrorGroup[]) {
-  return groups.filter((group) => !group.resolved && group.sampleRunId).sort((a, b) => b.traces - a.traces || b.count - a.count)[0];
+  const failed = (group: ErrorGroup) => group.traces - (group.recoveredTraces ?? 0);
+  return groups.filter((group) => !group.resolved && group.sampleRunId && failed(group) > 0)
+    .sort((a, b) => failed(b) - failed(a) || b.count - a.count)[0];
 }
 
 /** "7 of 20 failed runs hit search · RateLimitError: limit exceeded"; the total is left out when unknown. */
 export function whyFailingAnswer(group: ErrorGroup, failedRuns: number) {
+  if (group.recoveredTraces) {
+    return `${compactNumber(group.traces)} runs hit ${errorGroupLabel(group)}. ${compactNumber(group.recoveredTraces)} recovered.`;
+  }
   const known = failedRuns > 0 && failedRuns >= group.traces;
   const share = known ? `${compactNumber(group.traces)} of ${compactNumber(failedRuns)}` : compactNumber(group.traces);
   return `${share} failed run${(known ? failedRuns : group.traces) === 1 ? "" : "s"} hit ${errorGroupLabel(group)}${group.message ? `: ${group.message.replace(/[.\s]+$/, "")}` : ""}`;
@@ -137,6 +143,7 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
         <ul className="max-h-72 overflow-y-auto border-t border-[#1F242C]">
           {groups.map((group) => {
             const selected = active === group.id;
+            const recovered = group.traces > 0 && group.recoveredTraces === group.traces;
             const ruleFix = suggestGroupFix(group);
             const ai = ruleFix ? undefined : aiFixes?.[group.id];
             const fix = ruleFix ?? (ai && typeof ai === "object" && "fix" in ai ? ai : null);
@@ -154,7 +161,7 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
                       {group.resolved ? <span className="ml-2 rounded border border-[#4A5260] px-1.5 py-px font-mono text-[10px] text-[#8B93A1]">Resolved</span> : null}</span>
                     <span className="block truncate font-mono text-[11px] text-[#C9CED6]">{group.message || "No message recorded"}</span>
                     {releaseLabel(group) ? <span className="block truncate font-mono text-[11px] text-[#8B93A1]">{releaseLabel(group)}</span> : null}
-                    {fix ? <span className="mt-0.5 block text-[12px] leading-snug text-[#C9CED6]" title={fix.cause}><span className="mr-1.5 font-mono text-[10px] uppercase tracking-wide text-[#F4D44D]">{ruleFix ? "Likely fix" : "AI fix"}</span>{fix.fix}</span> : null}
+                    {fix ? <span className="mt-0.5 block text-[12px] leading-snug text-[#C9CED6]" title={fix.cause}><span className="mr-1.5 font-mono text-[10px] uppercase tracking-wide text-[#F4D44D]">{recovered ? "Recovered" : ruleFix ? "Likely fix" : "AI fix"}</span>{fix.fix}</span> : null}
                     {explaining ? <span role="status" className="mt-0.5 block text-[12px] text-[#8B93A1]">Working out the cause and fix...</span> : null}
                     {explainError ? <span role="status" className="mt-0.5 block text-[12px] text-[#FF8A8A]">{explainError}</span> : null}
                     {group.fixCheck ? <span title={fixCheckLine(group.fixCheck, clock)} className={`block truncate font-mono text-[11px] ${FIX_TONE[group.fixCheck.status]}`}>{fixCheckLine(group.fixCheck, clock)}</span> : null}
@@ -175,7 +182,7 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
                       <button type="button" onClick={() => onExplain(group)} className="mb-1.5 mr-1.5 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#F4D44D] hover:border-[#F4D44D]">Explain with AI</button>
                     ) : null}
                     {onSuggest && group.sampleRunId ? (
-                      <button type="button" onClick={() => onSuggest(group)} className="mb-1.5 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#F4D44D] hover:border-[#F4D44D]">Suggest a fix</button>
+                      <button type="button" onClick={() => onSuggest(group)} className="mb-1.5 rounded border border-[#262C35] px-2 py-0.5 text-[11px] text-[#F4D44D] hover:border-[#F4D44D]">{recovered ? "Review recovery" : "Suggest a fix"}</button>
                     ) : null}
                     {groupCopyText(group) ? <CopyMessage text={groupCopyText(group)} /> : null}
                     {onResolve && !group.resolved ? <ResolveButton onResolve={() => onResolve(group)} /> : null}

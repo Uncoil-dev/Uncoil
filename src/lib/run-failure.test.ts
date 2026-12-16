@@ -33,3 +33,11 @@ describe("summarizeFailure", () => {
     expect(failure.parentChain).toEqual(["a"]);
   });
 });
+
+it("reports the originating tool in the API when its parent also failed", () => {
+  const rows = [
+    span("parent", "error", { toolName: "agent" }),
+    span("child", "tool", { parentSpanId: "parent", errorType: "TimeoutError" }),
+  ];
+  expect(summarizeFailure(rows)).toMatchObject({ stepId: "child", parentChain: ["agent"] });
+});

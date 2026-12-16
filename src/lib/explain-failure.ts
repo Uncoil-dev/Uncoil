@@ -1,6 +1,8 @@
+import { failedStepIds } from "./failed-steps.ts";
 import { redactString } from "./redaction.ts";
 
 export type ExplainSpan = {
+  parentSpanId?: string;
   spanId: string;
   spanType: string;
   createdAt: string;
@@ -45,10 +47,6 @@ function startMs(span: ExplainSpan) {
   return Number.isFinite(t) ? t : 0;
 }
 
-function isFailed(span: ExplainSpan) {
-  return Boolean(span.errorMessage) || span.spanType === "error" || Boolean(span.errorType);
-}
-
 function nameOf(span: ExplainSpan) {
   return span.toolName || span.modelId || span.label || span.traceName || span.spanType || "span";
 }
@@ -79,7 +77,8 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
     .map((span, i) => ({ span, i }))
     .sort((a, b) => startMs(a.span) - startMs(b.span) || a.i - b.i)
     .map(({ span }) => span);
-  const index = ordered.findIndex(isFailed);
+  const failures = failedStepIds(ordered);
+  const index = ordered.findIndex((span) => failures.has(span.spanId));
   if (index < 0) return null;
 
   const failed = ordered[index];

@@ -111,3 +111,9 @@ describe("fixPromptText", () => {
     expect(text.endsWith("https://example.test/run_1\nRun id: run_1")).toBe(true);
   });
 });
+
+it("explains the failing child when its error reached the parent", () => {
+  const prompt = buildFixPrompt([{ ...run[0], spanType: "error", errorType: "HTTPError" }, ...run.slice(1)]);
+  expect(prompt).toContain('What broke: Step 3 (`search_docs`) failed');
+  expect(prompt).toContain("404 Not Found for /v1/docs/refunds");
+});

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
-import { pathToFileURL } from "node:url";
 import test, { beforeEach } from "node:test";
 
 // plan-limits-server.ts imports path-aliased modules that plain Node cannot
@@ -23,7 +22,7 @@ const stubs: Record<string, string> = {
     };`,
 };
 const real: Record<string, string> = {
-  "@/lib/plan-limits": pathToFileURL(new URL("./plan-limits.ts", import.meta.url).pathname).href,
+  "@/lib/plan-limits": new URL("./plan-limits.ts", import.meta.url).href,
 };
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};

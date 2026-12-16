@@ -1,4 +1,16 @@
 import os
 
-# Each pytest run is a new process; a shared spool folder would replay one run's unsent spans into the next run's tests.
-os.environ.setdefault("UNCOIL_SPOOL", "off")
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolate_local_config(monkeypatch, tmp_path_factory):
+    for name in tuple(os.environ):
+        if name.startswith(("UNCOIL_", "TRACIFY_")):
+            monkeypatch.delenv(name)
+
+    home = tmp_path_factory.mktemp("uncoil-home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("UNCOIL_SPOOL", "off")
+    monkeypatch.chdir(home)

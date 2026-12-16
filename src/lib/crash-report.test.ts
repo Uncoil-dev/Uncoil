@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const consumeRateLimit = vi.fn();
+const addCrashDigestEntry = vi.fn();
+const takeCrashDigestEntries = vi.fn();
 const sendTransactionalEmail = vi.fn();
 
-vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: (...args: unknown[]) => consumeRateLimit(...args) }));
+vi.mock("@/lib/redis-cache", () => ({
+  addCrashDigestEntry: (...args: unknown[]) => addCrashDigestEntry(...args),
+  takeCrashDigestEntries: (...args: unknown[]) => takeCrashDigestEntries(...args),
+}));
 vi.mock("@/lib/transactional-email", () => ({ sendTransactionalEmail: (...args: unknown[]) => sendTransactionalEmail(...args) }));
 
-import { crashFingerprint, reportCrash, scrub } from "./crash-report";
+import { buildCrashDigest, crashFingerprint, reportCrash, reportHandledError, scrub, sendCrashDigest } from "./crash-report";
 
 describe("scrub", () => {
   it("redacts emails and key-like tokens", () => {
@@ -54,37 +58,90 @@ describe("crashFingerprint", () => {
   });
 });
 
+const entry = (over: Partial<import("@/lib/redis-cache").CrashDigestEntry> = {}) => ({
+  fingerprint: "aaaa", source: "server", route: "/api/x", message: "boom", stack: "Error: boom\n    at foo (a.js:1:1)", digest: "", count: 1,
+  firstSeen: Date.UTC(2026, 11, 15, 9, 5), lastSeen: Date.UTC(2026, 11, 15, 9, 40), ...over,
+});
+
 describe("reportCrash", () => {
   beforeEach(() => {
-    consumeRateLimit.mockReset().mockResolvedValue({ allowed: true });
-    sendTransactionalEmail.mockReset().mockResolvedValue(undefined);
+    addCrashDigestEntry.mockReset().mockResolvedValue(undefined);
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it("sends a scrubbed, escaped email", async () => {
-    const result = await reportCrash({ source: "browser", message: "fail for me@example.com <b>", route: "/x" });
-    expect(result).toEqual({ emailed: true });
-    const mail = sendTransactionalEmail.mock.calls[0][0];
-    expect(mail.text).toContain("Where: browser /x");
-    expect(mail.text).not.toContain("me@example.com");
-    expect(mail.html).toContain("&lt;b>");
-    expect(mail.subject).toContain("Uncoil crash:");
-  });
-
-  it("skips duplicates", async () => {
-    consumeRateLimit.mockResolvedValueOnce({ allowed: false });
-    expect(await reportCrash({ source: "server", message: "x" })).toEqual({ emailed: false, reason: "duplicate" });
+  it("queues a scrubbed entry and sends no email", async () => {
+    expect(await reportCrash({ source: "browser", message: "fail for me@example.com", route: "/x" })).toEqual({ queued: true });
+    const queued = addCrashDigestEntry.mock.calls[0][0];
+    expect(queued.message).toBe("fail for [email]");
+    expect(queued.count).toBe(1);
     expect(sendTransactionalEmail).not.toHaveBeenCalled();
   });
 
-  it("throttles when the global limit is hit", async () => {
-    consumeRateLimit.mockResolvedValueOnce({ allowed: true }).mockResolvedValueOnce({ allowed: false });
-    expect(await reportCrash({ source: "server", message: "x" })).toEqual({ emailed: false, reason: "throttled" });
+  it("gives repeats of one error the same fingerprint so they add to one count", async () => {
+    await reportCrash({ source: "server", message: "x [Request ID: aaaaaaaaaaaaaaaa]" });
+    await reportCrash({ source: "server", message: "x [Request ID: bbbbbbbbbbbbbbbb]" });
+    expect(addCrashDigestEntry.mock.calls[0][0].fingerprint).toBe(addCrashDigestEntry.mock.calls[1][0].fingerprint);
   });
 
-  it("reports an error result when sending fails", async () => {
+  it("does not throw when Redis is down", async () => {
+    addCrashDigestEntry.mockRejectedValueOnce(new Error("down"));
+    expect(await reportCrash({ source: "server", message: "x" })).toEqual({ queued: false, reason: "error" });
+  });
+});
+
+describe("crash digest", () => {
+  beforeEach(() => {
+    takeCrashDigestEntries.mockReset();
+    addCrashDigestEntry.mockReset().mockResolvedValue(undefined);
+    sendTransactionalEmail.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("lists errors most frequent first with counts and times", () => {
+    const mail = buildCrashDigest([entry({ fingerprint: "b", message: "rare" }), entry({ fingerprint: "c", message: "common <b>", count: 7 })]);
+    expect(mail.subject).toBe("Uncoil errors: 2 new errors, 8 in total");
+    expect(mail.text.indexOf("common")).toBeLessThan(mail.text.indexOf("rare"));
+    expect(mail.text).toContain("7x, first 2026-12-15 09:05 UTC, last 2026-12-15 09:40 UTC");
+    expect(mail.html).toContain("common &lt;b>");
+  });
+
+  it("sends one mail to admin for the whole batch", async () => {
+    takeCrashDigestEntries.mockResolvedValue([entry(), entry({ fingerprint: "b", message: "other" })]);
+    expect(await sendCrashDigest()).toEqual({ sent: true, errors: 2 });
+    expect(sendTransactionalEmail).toHaveBeenCalledTimes(1);
+    expect(sendTransactionalEmail.mock.calls[0][0].to).toBe("admin@uncoil.dev");
+  });
+
+  it("sends nothing when no error is waiting", async () => {
+    takeCrashDigestEntries.mockResolvedValue([]);
+    expect(await sendCrashDigest()).toEqual({ sent: false, errors: 0 });
+    expect(sendTransactionalEmail).not.toHaveBeenCalled();
+  });
+
+  it("puts the errors back when sending fails so the next digest has them", async () => {
+    takeCrashDigestEntries.mockResolvedValue([entry()]);
     sendTransactionalEmail.mockRejectedValueOnce(new Error("down"));
-    expect(await reportCrash({ source: "server", message: "x" })).toEqual({ emailed: false, reason: "error" });
+    await expect(sendCrashDigest()).rejects.toThrow("down");
+    expect(addCrashDigestEntry).toHaveBeenCalledWith(expect.objectContaining({ fingerprint: "aaaa", count: 1 }));
+  });
+});
+
+describe("reportHandledError", () => {
+  beforeEach(() => {
+    addCrashDigestEntry.mockReset().mockResolvedValue(undefined);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("names the network cause behind a bare fetch failure", async () => {
+    const cause = Object.assign(new Error("connect EHOSTUNREACH 10.0.0.1:443"), { code: "EHOSTUNREACH" });
+    await reportHandledError("GET /x", new TypeError("fetch failed", { cause }));
+    const queued = addCrashDigestEntry.mock.calls[0][0];
+    expect(queued.message).toContain("GET /x: fetch failed (EHOSTUNREACH)");
+    expect(queued.stack).toContain("connect EHOSTUNREACH 10.0.0.1:443");
   });
 });

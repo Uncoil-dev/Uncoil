@@ -16,6 +16,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ### Features
 - The onboarding setup guide now offers "Change one line" first, with copy-paste OpenAI and Anthropic snippets (TypeScript and Python) that point your client at the AI gateway. Every call then shows up as a trace with its model, tokens and cost.
 - The failure email now shows why the run failed and what to change, when the error matches a common cause such as a rate limit, a timeout or a missing key.
+- The Assistant now reads the run open on screen and answers about its steps. With a run open, it uses the project's own model connection when there is one, or one of the day's AI checks otherwise, and it only answers questions about Uncoil and your agents.
 - The project home answers "is my agent OK?" first: one sentence on what failed and the shared cause (with a button that opens those runs), a strip of runs over time, four numbers (runs, failed, spend, slowest 5%), what broke with users hit, agents, and where the money went by model. Two more looks sit one click away and the page remembers your pick: a run wall (a square per run, failed ones red, each day opens its runs) and a worst-first to-do list. The old eight tiles, empty charts and runs table are gone; Tracing still has every run.
 - The projects overview has a "Needs attention" list: open failed-run, cost and slow-run alerts from all your projects, newest first, each linking to the exact run.
 - A failed step now shows a yellow box under its error: why it failed and what to change, with "Fix with Claude Code", "Fix in Cursor" and "Copy fix prompt" right there. Shell steps from Claude Code, Codex and OpenCode get their own causes (missing file or folder, missing package script, command not installed, type errors, failing tests, a rejected push, a blocked command). A failed tool step the agent got past on its next try shows as recovered instead.
@@ -151,7 +152,8 @@ Every pull request description has a Changelog section: one ticked category and 
 - None.
 
 ### Security and operations
-- None.
+- Emails no longer stop when the main email provider hits its daily limit or is down: sign-up, password reset, invite and alert emails go out through a second provider (Brevo) instead.
+- Near the daily email limit, weekly summaries, setup reminders and other routine emails step aside so sign-up, password reset, invite and alert emails still go out.
 
 ### Known limitations
 - None.

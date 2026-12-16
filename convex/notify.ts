@@ -1,3 +1,4 @@
+import { deliverEmail, type EmailPriority } from "./emailProviders";
 import { webhookBlockReason, type Resolver } from "./webhookGuard";
 
 /** Sending helpers shared by alert rules, cost budgets and the weekly summary. */
@@ -67,24 +68,16 @@ export async function postJson(kind: string, url: string, body: unknown, resolve
 }
 
 /**
- * Sends through Resend, with replies going to the founder, and says how it went. Never throws.
- * Without RESEND_API_KEY it logs and skips, so nothing breaks before the key is added.
+ * Sends through Resend (Brevo when Resend refuses), with replies going to the founder, and says how it went. Never throws.
+ * Without RESEND_API_KEY or BREVO_API_KEY it logs and skips, so nothing breaks before a key is added.
  */
-export async function sendEmail(args: { to: string[]; subject: string; text: string; html: string; idempotencyKey: string; replyTo?: string; headers?: Record<string, string> }): Promise<DeliveryResult> {
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) { console.info("[alerts] no RESEND_API_KEY set, email skipped:", args.subject); return { ok: false, error: "Email is not set up" }; }
-  try {
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "Idempotency-Key": args.idempotencyKey },
-      body: JSON.stringify({ from: process.env.EMAIL_FROM || "Uncoil <alerts@uncoil.dev>", reply_to: args.replyTo || process.env.EMAIL_REPLY_TO || "kb@uncoil.dev", to: args.to, subject: args.subject, text: args.text, html: args.html, ...(args.headers ? { headers: args.headers } : {}) }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (response.ok) return { ok: true, status: response.status };
-    console.error("[alerts] email provider returned", response.status);
-    return { ok: false, status: response.status, error: `The email provider replied ${response.status}.` };
-  } catch (error) {
-    console.error("[alerts] email failed", error);
-    return { ok: false, error: "Could not reach the email provider." };
-  }
+export async function sendEmail(args: { to: string[]; subject: string; text: string; html: string; idempotencyKey: string; replyTo?: string; headers?: Record<string, string>; priority?: EmailPriority }): Promise<DeliveryResult> {
+  const outcome = await deliverEmail({
+    from: process.env.EMAIL_FROM || "Uncoil <alerts@uncoil.dev>",
+    replyTo: args.replyTo || process.env.EMAIL_REPLY_TO || "kb@uncoil.dev",
+    to: args.to, subject: args.subject, text: args.text, html: args.html, idempotencyKey: args.idempotencyKey, headers: args.headers,
+  }, process.env, fetch, args.priority);
+  if (outcome.notConfigured) { console.info("[alerts] no email key set, email skipped:", args.subject); return { ok: false, error: "Email is not set up" }; }
+  if (outcome.ok) return { ok: true, status: outcome.status };
+  return { ok: false, status: outcome.status, error: outcome.status === undefined ? "Could not reach the email provider." : `The email provider replied ${outcome.status}.` };
 }

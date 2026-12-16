@@ -14,9 +14,9 @@ import { SecurityClosing } from "@/components/marketing/security/closing";
 export const metadata = pageMetadata({ title: "Security and EU data residency for AI agent traces", description: "How Uncoil protects AI agent traces and prompts: encryption in transit and at rest, project isolation, access controls, EU data residency and redaction.", path: "/security" });
 
 const faqs = [
-  { q: "Where is Uncoil data stored?", a: "Account data and cache are stored in Ireland, backups in an EU bucket, and traces in a database we run ourselves in Frankfurt, Germany. Queued span events pass through Inngest in the United States, so Uncoil does not claim end-to-end EU residency. The list on this page names every place." },
+  { q: "Where is Uncoil data stored?", a: "Account data is stored in Ireland. Traces, the event queue and the cache run on a server we operate in Lauterbourg, France, and backups sit in an EU bucket. A span stays in the EU from the moment it reaches Uncoil until it is stored. The list on this page names every place, including the few services outside the EU." },
   { q: "Does Uncoil have SOC 2, SSO or HIPAA?", a: "SAML single sign-on ships on the Team plan. There is no SOC 2 or ISO 27001 report and no HIPAA agreement yet. The have and not yet list on this page shows what ships today." },
-  { q: "Are prompts and personal data redacted?", a: "Email, phone, card, SSN and API-key patterns are redacted by default before queued events leave the EU region. A project can turn redaction off." },
+  { q: "Are prompts and personal data redacted?", a: "Email, phone, card, SSN and API-key patterns are redacted by default before a span is queued or stored. A project can turn redaction off." },
   { q: "How are API keys protected?", a: "Project keys are shown once at creation and only a hash is stored on our side." },
   { q: "Can one project see another project's traces?", a: "No. Telemetry is scoped to the project derived from the authenticated key, and there is no cross-project query path." },
   { q: "Is data encrypted?", a: "Yes, in transit and at rest. API keys are hashed before storage, and a plaintext project key is shown once." },
@@ -25,7 +25,7 @@ const faqs = [
 
 /** The questions a security review asks first. Only "yes" for what ships today; everything else says "not yet". */
 const answers = [
-  { q: "Data kept in the EU", yes: true, a: "Account data sits in Ireland and traces in Frankfurt. The event queue is in the US, after redaction." },
+  { q: "Data kept in the EU", yes: true, a: "Account data sits in Ireland. Traces, the event queue and the cache sit in Lauterbourg, France." },
   { q: "Audit log", yes: true, a: "Project settings has an Audit log tab with who changed what, and when." },
   { q: "Self-hosting", yes: true, a: "The code is MIT licensed and the docs show how to run it yourself." },
   { q: "Roles checked where the data lives", yes: true, a: "Sessions are protected and organization roles are enforced at the data layer, not only in the page." },
@@ -53,7 +53,7 @@ export default function SecurityPage() {
     <div className="overflow-x-clip bg-[#eceae3]">
       <SecurityHero />
       <SeamBand from={HERO_PAPER} to={INK} kind="dissolve" seed={3} />
-      <DataPath side={`Four hops, each with a named job. Account data, cache and backups stay in the EU. ${places.outsideEuWord} of the ${places.total} places ${places.outsideEu === 1 ? "is" : "are"} outside it, and the list says which.`} />
+      <DataPath side={`Four hops, each with a named job. Accounts, traces, the queue, the cache and backups stay in the EU. ${places.outsideEuWord} of the ${places.total} places ${places.outsideEu === 1 ? "is" : "are"} outside it, and the list says which.`} />
       <SeamBand from={INK} to={GRID} kind="stairs" seed={4} />
       <PaperGround marks="controls">
         <Controls />

@@ -159,6 +159,7 @@ export const deliver = internalAction({
       sends.push(sendEmail({
         to: data.settings.emailTo,
         ...email,
+        priority: "routine",
         idempotencyKey: `weekly-${summaryId}-${weekKey}`,
         headers: { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
       }));

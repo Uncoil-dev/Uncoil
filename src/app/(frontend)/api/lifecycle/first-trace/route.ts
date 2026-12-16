@@ -14,5 +14,5 @@ export async function POST(request: NextRequest) {
   if (!recipient) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   // The trace lives on this deployment's region host, like the reminder email's links.
   const origin = getUncoilRegion().origin;
-  try { await sendTransactionalEmail({ to: recipient.email, ...renderFirstTraceEmail({ name: recipient.name || undefined, projectId: body.projectId, runId: String(body.runId || ""), origin }), idempotencyKey: `first-trace-${recipient.email}-${body.projectId}` }); return NextResponse.json({ ok: true }); } catch (error) { console.error("First trace email failed", error); return NextResponse.json({ ok: false }, { status: 202 }); }
+  try { await sendTransactionalEmail({ to: recipient.email, ...renderFirstTraceEmail({ name: recipient.name || undefined, projectId: body.projectId, runId: String(body.runId || ""), origin }), priority: "routine", idempotencyKey: `first-trace-${recipient.email}-${body.projectId}` }); return NextResponse.json({ ok: true }); } catch (error) { console.error("First trace email failed", error); return NextResponse.json({ ok: false }, { status: 202 }); }
 }

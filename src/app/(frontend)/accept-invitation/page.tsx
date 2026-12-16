@@ -7,6 +7,7 @@ import { ArrowRight } from "lucide-react";
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { AuthNightPanel } from "@/components/auth/auth-scene-shell";
 import type { AuthPanel } from "@/components/auth/auth-panels";
+import { acceptInvitationAndOpen } from "@/lib/accept-invitation";
 import { authClient } from "@/lib/auth-client";
 
 const TEAM_PANEL: AuthPanel = {
@@ -53,26 +54,15 @@ export default function AcceptInvitationPage() {
   async function accept() {
     if (!invitationId) return;
     setPending(true);
-    const invitation = await authClient.organization.getInvitation({ query: { id: invitationId } });
-    if (invitation.error) {
-      const raw = invitation.error.message || "This invitation is unavailable.";
-      setMessage(raw.toLowerCase().includes("expired") ? "This invitation has expired." : "This invitation is missing or no longer available.");
+    const error = await acceptInvitationAndOpen(authClient.organization, invitationId, (path) => {
+      setAccepted(true);
+      setMessage("Invitation accepted. Opening your workspace…");
+      window.location.assign(path);
+    });
+    if (error) {
       setPending(false);
-      return;
+      setMessage(error);
     }
-    const result = await authClient.organization.acceptInvitation({ invitationId });
-    setPending(false);
-    if (result.error) {
-      const raw = result.error.message || "Could not accept invitation.";
-      const lower = raw.toLowerCase();
-      setAccepted(false);
-      setMessage(lower.includes("expired") ? "This invitation has expired." : lower.includes("already") ? "This invitation has already been accepted." : lower.includes("email") || lower.includes("member") ? "This invitation belongs to a different account. Sign out and use the invited email address." : raw);
-      return;
-    }
-    setAccepted(true);
-    setMessage("Invitation accepted. Your workspace is ready.");
-    const organizationId = invitation.data?.organizationId;
-    if (organizationId) await authClient.organization.setActive({ organizationId });
   }
 
   const signInUrl = `/sign-in?redirect=${encodeURIComponent(`/accept-invitation?id=${invitationId || ""}`)}`;

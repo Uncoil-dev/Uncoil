@@ -149,6 +149,11 @@ export default defineSchema({
   }).index("by_projectId_and_signature", ["projectId", "signature"])
     .index("by_cameBackAlertedAt", ["cameBackAlertedAt"]),
 
+  // One AI-written cause and fix per error group, written the first time someone opens the group and kept for everyone.
+  errorGroupExplanations: defineTable({
+    projectId: v.id("projects"), signature: v.string(), cause: v.string(), fix: v.string(), createdAt: v.number(),
+  }).index("by_projectId_and_signature", ["projectId", "signature"]),
+
   // When new data last reached a project, moved at most once a minute (see projectActivity.ts).
   projectActivity: defineTable({
     projectId: v.id("projects"),
@@ -987,7 +992,7 @@ export default defineSchema({
     status: v.union(v.literal("new"), v.literal("contacted"), v.literal("qualified"), v.literal("converted"), v.literal("closed"), v.literal("spam")),
     assignedTo: v.optional(v.string()),
     // Optional for backwards compatibility with submissions created before delivery tracking was added.
-    internalEmailStatus: v.optional(v.union(v.literal("pending"), v.literal("sent"), v.literal("failed"))),
+    internalEmailStatus: v.optional(v.union(v.literal("pending"), v.literal("sent"), v.literal("failed"), v.literal("skipped"))),
     acknowledgementEmailStatus: v.optional(v.union(v.literal("pending"), v.literal("sent"), v.literal("failed"))),
     emailError: v.optional(v.string()),
     createdAt: v.number(),
@@ -1058,6 +1063,24 @@ export default defineSchema({
     answer: v.string(),
     createdAt: v.number(),
   }).index("by_userId", ["userId"]).index("by_createdAt", ["createdAt"]),
+
+  // Per person: the "Help us out?" answers after the first trace and the "Did that help?" rating after the first fix.
+  userFeedback: defineTable({
+    userId: v.string(),
+    email: v.optional(v.string()),
+    name: v.optional(v.string()),
+    heardFrom: v.optional(v.string()),
+    building: v.optional(v.string()),
+    teamSize: v.optional(v.string()),
+    surveyStatus: v.optional(v.union(v.literal("answered"), v.literal("skipped"))),
+    surveySkips: v.number(),
+    surveyAt: v.optional(v.number()),
+    firstFixAt: v.optional(v.number()),
+    fixHelped: v.optional(v.boolean()),
+    fixComment: v.optional(v.string()),
+    fixRatedAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  }).index("by_userId", ["userId"]).index("by_updatedAt", ["updatedAt"]),
 
   // One row per address already welcomed, so the welcome email is never sent twice.
   welcomeEmails: defineTable({

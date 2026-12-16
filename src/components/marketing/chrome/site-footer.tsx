@@ -6,6 +6,7 @@ import { appHref } from "@/lib/app-links";
 import { NewsletterCapture } from "@/components/marketing/newsletter-capture";
 import { BODY, H2, LABEL, primary, secondary } from "@/components/marketing/home/ui";
 import { FINE_PRINT, FOOTER_GROUPS, GOOGLE_FAVORITES_URL } from "./links";
+import { AppVersionLink } from "@/components/dashboard/app-version-link";
 import { LogoForm } from "./logo-form";
 import { INK_GRID, InkMarks } from "@/components/marketing/home/paper";
 
@@ -74,6 +75,7 @@ export function SiteFooter() {
             {FINE_PRINT.map(([label, href]) => (
               <Link key={href} href={href} className="inline-flex min-h-8 items-center hover:text-[#eceae3]">{label}</Link>
             ))}
+            <span className="inline-flex min-h-8 items-center"><AppVersionLink tone="night" /></span>
           </div>
           <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })} className="inline-flex w-fit items-center gap-2 border border-[#eceae3]/25 px-3 py-2 uppercase hover:bg-[#f4d44d] hover:text-[#090909]">
             Back to top <ArrowUp className="size-3.5" aria-hidden="true" />

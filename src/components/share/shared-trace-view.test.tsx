@@ -19,3 +19,15 @@ describe("shared trace view", () => {
     expect(html).toContain("Made with Uncoil");
   });
 });
+
+it("counts a propagated failure once and opens its originating step", () => {
+  const spans = [span({ spanType: "error" }), span({ spanId: "s2", parentSpanId: "s1", spanType: "tool", errorMessage: "timeout" })];
+  const html = renderToStaticMarkup(createElement(SharedTraceView, { run, spans, unavailable: false }));
+  expect(html).toContain("1 failed step: timeout");
+});
+
+it("keeps a failed tool visible when shared error text is hidden", () => {
+  const spans = [span({ spanId: "tool", spanType: "tool", failed: true })];
+  const html = renderToStaticMarkup(createElement(SharedTraceView, { run, spans, unavailable: false }));
+  expect(html).toContain("1 failed step");
+});

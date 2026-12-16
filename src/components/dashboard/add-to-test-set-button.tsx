@@ -9,8 +9,10 @@ import type { Id } from "../../../convex/_generated/dataModel";
 // Test-set rows hold up to 20,000 characters per column.
 const MAX_INPUT = 20_000;
 
-/** The text a run is replayed with: the root step's input, or the first step that has one. */
-export function runInputForTestSet(spans: ReadonlyArray<{ parentSpanId?: string; input?: string }> | null) {
+/** A completed SDK run with no recorded request cannot be replayed from a child tool argument. */
+export function runInputForTestSet(spans: ReadonlyArray<{ parentSpanId?: string; input?: string; spanType?: string }> | null) {
+  const roots = spans?.filter((span) => !span.parentSpanId) ?? [];
+  if (roots.some((span) => span.spanType === "error" || span.spanType === "run_end") && !roots.some((span) => span.input?.trim())) return "";
   return userInput(spans).slice(0, MAX_INPUT);
 }
 

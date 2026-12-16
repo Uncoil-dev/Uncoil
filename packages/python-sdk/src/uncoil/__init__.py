@@ -673,12 +673,14 @@ class UncoilClient:
             except BaseException:
                 pass  # a failure while reporting (for example a closed stdout) or an exit request must not stop the sender and strand queued spans
             finally:
-                self._queue.task_done()
-                if self._spool and self._queue.unfinished_tasks == 0:
-                    self._spool.compact()
+                try:
+                    if self._spool and self._queue.unfinished_tasks == 1:
+                        self._spool.compact()
+                finally:
+                    self._queue.task_done()
 
     def flush(self, timeout: Optional[float] = 10) -> bool:
-        """Wait until queued spans are sent. Returns False if some are still waiting after ``timeout`` seconds; ``None`` waits until all are sent."""
+        """Wait for send attempts and spool cleanup. Returns False on timeout; ``None`` waits indefinitely."""
         deadline = time.monotonic() + (math.inf if timeout is None else timeout)
         with self._queue.all_tasks_done:
             while self._queue.unfinished_tasks:
@@ -1284,6 +1286,22 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             _current_trace.reset(trace_token)
 
 
+def _describer(func: Callable[..., Any], capture_input: bool = True) -> Callable[[tuple, Dict[str, Any]], Any]:
+    """Return a function that turns a call's arguments into the input recorded on its step."""
+    # A method's self or cls is the object the call is made on, not an argument, and its repr is noise.
+    try:
+        first = next(iter(inspect.signature(func).parameters), None)
+    except (TypeError, ValueError):
+        first = None
+    skip_bound = 1 if first in ("self", "cls") else 0
+
+    def describe(args, kwargs):
+        if not capture_input: return None
+        args = args[skip_bound:]
+        return {"args": list(args), "kwargs": kwargs} if kwargs else list(args)
+    return describe
+
+
 def observe(name: Optional[str] = None, type: str = "span", capture_input: bool = True, capture_output: bool = True,
             client: Optional[UncoilClient] = None) -> Callable[[_F], _F]:
     """
@@ -1295,17 +1313,7 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
     def decorator(func: _F) -> _F:
         step_name = name or func.__name__
 
-        # A method's self or cls is the object the call is made on, not an argument, and its repr is noise.
-        try:
-            first = next(iter(inspect.signature(func).parameters), None)
-        except (TypeError, ValueError):
-            first = None
-        skip_bound = 1 if first in ("self", "cls") else 0
-
-        def describe(args, kwargs):
-            if not capture_input: return None
-            args = args[skip_bound:]
-            return {"args": list(args), "kwargs": kwargs} if kwargs else list(args)
+        describe = _describer(func, capture_input)
 
         # A generator function returns at once, so the step must stay open until the stream is consumed.
         if inspect.isasyncgenfunction(func):
@@ -1369,6 +1377,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
 
     def decorator(func: _F) -> _F:
         step_name = name or func.__name__
+        describe = _describer(func)
 
         trace_fields = _overrides(session_id, end_user_id, environment, release, tags or None, None)
         if deployment_id is not None: trace_fields["deploymentId"] = deployment_id
@@ -1386,7 +1395,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 run_id = str(uuid.uuid4())
                 _last_run.set(run_id)
                 items: List[Any] = []
-                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
+                with span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
                     async for item in func(*args, **kwargs):
                         items.append(item)
                         yield item
@@ -1400,7 +1409,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 _last_run.set(run_id)
                 fields_token = _trace_fields.set(trace_fields)
                 try:
-                    with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
+                    with span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
                         result = await func(*args, **kwargs)
                         step.set_output(result)
                         return result
@@ -1416,7 +1425,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             _last_run.set(run_id)
             fields_token = _trace_fields.set(trace_fields)
             try:
-                with span(step_name, type="agent", client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
+                with span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard) as step:
                     result = func(*args, **kwargs)
                     step.set_output(result)
                     return result

@@ -189,7 +189,7 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
                       </div>
                     ))}
                   </dl>
-                  <p className="mt-4 text-[11px] text-[#6B7380]">Types are decided by rules from your trace data, with the step that shows why on every run.</p>
+                  <p className="mt-4 text-[11px] text-[#6B7380]">Counts include classified runs, even when a retry succeeded. Recent traces can take a few minutes to appear.</p>
                 </section>
               ) : null}
             </div>

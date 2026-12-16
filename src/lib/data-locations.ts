@@ -2,12 +2,15 @@ import { PLAN_RETENTION_DAYS } from "./retention.ts";
 
 /**
  * Public "where your data lives" facts for the EU cloud. Every line here must stay true:
- * - Convex, Redis: config/regional-cloud.json (aws eu-west-1, Ireland).
- * - Queue: Inngest Cloud runs in the US (config/regional-cloud.json, eventProcessing).
- * - Backups: nightly to Cloudflare R2 bucket in the EU, 14 days kept.
- * TRACE_STORE_LOCATION is the city and country of the trace database server.
+ * - Convex: config/regional-cloud.json (aws eu-west-1, Ireland).
+ * - Our server (web app, API, ClickHouse, Inngest, Redis): one Contabo machine in Lauterbourg,
+ *   France, checked by IP location and Contabo's EU data centre page.
+ * - Backups: nightly to a Cloudflare R2 bucket with EU jurisdiction, 14 days kept.
+ * - Email: Resend, sending region Ireland (eu-west-1). Backup sender Brevo: OVH France and
+ *   Germany plus Google Cloud Belgium (Brevo help article "Data storage location").
+ * TRACE_STORE_LOCATION is the city and country of that server.
  */
-export const TRACE_STORE_LOCATION: string | null = "Frankfurt, Germany";
+export const TRACE_STORE_LOCATION: string | null = "Lauterbourg, France";
 
 export const BACKUP_DAYS = 14;
 
@@ -18,6 +21,8 @@ export type DataLocation = {
   eu: "yes" | "no" | "own";
   note: string;
 };
+
+const OUR_SERVER = TRACE_STORE_LOCATION ?? "A server we run, not a shared cloud";
 
 export const dataLocations: readonly DataLocation[] = [
   {
@@ -30,15 +35,22 @@ export const dataLocations: readonly DataLocation[] = [
   {
     what: "Traces and steps",
     where: "Our own ClickHouse database",
-    place: TRACE_STORE_LOCATION ?? "A server we run, not a shared cloud",
+    place: OUR_SERVER,
     eu: "own",
     note: "Every run and every step, with inputs and outputs after redaction.",
   },
   {
+    what: "Event queue",
+    where: "Our own Inngest server",
+    place: OUR_SERVER,
+    eu: "own",
+    note: "Spans wait here on the way in, after email, phone, card, SSN and API-key patterns are redacted.",
+  },
+  {
     what: "Cache and rate limits",
-    where: "Upstash Redis",
-    place: "Ireland (primary region)",
-    eu: "yes",
+    where: "Our own Redis",
+    place: OUR_SERVER,
+    eu: "own",
     note: "Short-lived counters and cached chart data.",
   },
   {
@@ -49,11 +61,18 @@ export const dataLocations: readonly DataLocation[] = [
     note: `Nightly copies. Each one is deleted after ${BACKUP_DAYS} days.`,
   },
   {
-    what: "Event queue",
-    where: "Inngest Cloud",
-    place: "United States (Ohio)",
-    eu: "no",
-    note: "Spans pass through on the way in, after email, phone, card, SSN and API-key patterns are redacted.",
+    what: "Emails we send",
+    where: "Resend",
+    place: "Ireland (AWS eu-west-1)",
+    eu: "yes",
+    note: "Sign-in links, alerts and account emails.",
+  },
+  {
+    what: "Emails when Resend is full or down",
+    where: "Brevo",
+    place: "France, Germany and Belgium",
+    eu: "yes",
+    note: "The same emails, sent only when Resend is at its daily limit or unavailable.",
   },
   {
     what: "Payments",
@@ -61,6 +80,20 @@ export const dataLocations: readonly DataLocation[] = [
     place: "Stripe's own regions",
     eu: "no",
     note: "Billing only. Uncoil never stores full card numbers.",
+  },
+  {
+    what: "Site analytics, if you accept it",
+    where: "PostHog and Google Analytics",
+    place: "United States",
+    eu: "no",
+    note: "Page visits and clicks. Off until you accept it in the cookie banner.",
+  },
+  {
+    what: "AI checks and AI answers",
+    where: "OpenAI, or the AI key you add",
+    place: "United States (OpenAI)",
+    eu: "no",
+    note: "Only the run text a check or question needs, and only when you run one.",
   },
 ];
 
@@ -80,5 +113,5 @@ export function dataPlaceSummary(rows: readonly DataLocation[] = dataLocations) 
 
 /** Where traces sit, worded for the privacy policy; follows the trace store row so the pages agree. */
 export function traceStorageSentence(): string {
-  return `Account data and cache are stored in Ireland. Traces are stored in a database we run ourselves in ${TRACE_STORE_LOCATION ?? "a server we operate"}.`;
+  return `Account data is stored in Ireland. Traces, the event queue and the cache run on a server we operate ourselves in ${TRACE_STORE_LOCATION ?? "the EU"}.`;
 }

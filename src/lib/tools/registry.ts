@@ -171,4 +171,13 @@ export function getTool(slug: string): ToolEntry {
   return tool;
 }
 
+export function relatedTools(tool: ToolEntry) {
+  // Start after the current tool so larger groups also link to their later entries.
+  const index = tools.findIndex((item) => item.slug === tool.slug);
+  const others = [...tools.slice(index + 1), ...tools.slice(0, index)];
+  const peers = others.filter((item) => item.group === tool.group);
+  const fallback = others.filter((item) => item.group !== tool.group);
+  return [...peers, ...fallback].slice(0, 4);
+}
+
 export const toolPath = (slug: string) => `/tools/${slug}`;

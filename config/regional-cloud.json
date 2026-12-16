@@ -15,12 +15,12 @@
       },
       "available": true,
       "dataResidency": {
-        "storage": "eu-west-1 (Ireland)",
+        "storage": "Convex in eu-west-1 (Ireland); our own server in Lauterbourg, France",
         "convex": "jovial-owl-711, aws eu-west-1 (Ireland)",
-        "tinybird": "workspace uncoil_eu_west1, https://api.eu-west-1.aws.tinybird.co (AWS Ireland)",
-        "redis": "Upstash concrete-buffalo-140061, Global-type database with primary eu-west-1 (Ireland). Read regions MUST stay empty or EU-only; adding a non-EU read region silently breaks residency with no code change.",
-        "eventProcessing": "Inngest Cloud, AWS us-east-2 (Ohio, UNITED STATES). Inngest Cloud has no EU region. inngest.send() carries span input/output, so every trace transits the US. PII redaction (email, phone, card, SSN, api_key) is applied before send and is on by default. Disclosed publicly on /security.",
-        "note": "Do not describe the EU region as end-to-end EU-resident while event processing runs in the US. GCP europe-west2 and europe-west6 are London and Zurich respectively and are NOT in the EU; verify any new provider region by IP against the provider's published ranges."
+        "redis": "Self-hosted Redis on the Lauterbourg server. Upstash is no longer used.",
+        "eventProcessing": "Self-hosted Inngest on the Lauterbourg server (INNGEST_BASE_URL points at it). Inngest Cloud in the US is no longer used, so spans stay in the EU from ingest to storage.",
+        "note": "Services outside the EU: Stripe (billing), PostHog and Google Analytics (only after consent), OpenAI for AI checks when run. List them on /security and /privacy. Verify any new provider region by IP; GCP europe-west2 (London) and europe-west6 (Zurich) are NOT in the EU.",
+        "server": "One Contabo VPS in Contabo's EU data centre, Lauterbourg, France (since 2026-12-14). Runs the web apps, self-hosted ClickHouse (traces), self-hosted Inngest (event queue) and Redis (cache). Location checked by IP geolocation and Contabo's EU data centre page."
       }
     },
     "us": {
@@ -79,12 +79,12 @@
     {
       "service": "redis",
       "status": "ready",
-      "action": "EU uses Upstash concrete-buffalo-140061 over rediss:// (TLS), primary eu-west-1. REDIS_URL set and confirmed connecting. Two superseded Redis Cloud databases (database-MSZ2JEQR in London, uncoil-eu-west1 in Ireland) should be deleted. US database not created."
+      "action": "Since 2026-12-14 EU uses self-hosted Redis on the Lauterbourg server. Upstash is no longer used."
     },
     {
       "service": "inngest",
-      "status": "residency-limitation",
-      "action": "INNGEST_EVENT_KEY is set and healthy, but Inngest Cloud runs in AWS us-east-2 (Ohio) and offers no EU region. This is a disclosed limitation, not a missing credential. Revisit only if a customer requires end-to-end EU processing; Upstash QStash is the most likely replacement (2 functions, 5 send sites)."
+      "status": "ready",
+      "action": "Since 2026-12-14 EU uses self-hosted Inngest on the Lauterbourg server; Inngest Cloud (US) is no longer used."
     },
     {
       "service": "oauth",

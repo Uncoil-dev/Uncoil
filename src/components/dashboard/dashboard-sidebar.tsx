@@ -489,7 +489,7 @@ export function DashboardSidebar({
           <SidebarAccountMenu isCollapsed={!showPanel} synthetic={isSynthetic || demo} />
         </div>
         <div className={cn("flex h-11 items-center", showPanel ? "justify-between px-3" : "justify-center")}>
-          {showPanel ? <AppVersionLink /> : null}
+          {showPanel ? <div className="pl-12"><AppVersionLink /></div> : null}
           <button
             type="button"
             aria-label={showPanel ? "Collapse sidebar (Ctrl+\\)" : "Open sidebar (Ctrl+\\)"}

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { failedStepIds } from "../../../lib/failed-steps.ts";
 
 import {
   imageDataUrl,
@@ -603,4 +604,19 @@ test("startingQuery uses the server filters after a link from another page and t
   const server = { release: "v1.14.0", status: "error" };
   assert.deepEqual(startingQuery("/demo/project", {}, server), server);
   assert.deepEqual(startingQuery("/demo/project/tracing", { range: "7d" }, server), { range: "7d" });
+});
+
+test("a propagated tool failure points to the tool and preserves independent failures", () => {
+  const root = { spanId: "root", spanType: "error", createdAt: "2026-01-01 10:00:00" };
+  const child = { ...root, spanId: "tool", parentSpanId: "root", spanType: "tool", errorType: "Timeout", createdAt: "2026-01-01 10:00:02" };
+  const other = { ...child, spanId: "other", createdAt: "2026-01-01 10:00:03" };
+  assert.deepEqual(firstProblemSpan([root, other, child]), { spanId: "tool", reason: "error" });
+  assert.deepEqual([...failedStepIds([root, child, other])], ["tool", "other"]);
+  assert.deepEqual([...failedStepIds([root])], ["root"]);
+});
+
+test("diagnostic text alone does not count as a failed step", () => {
+  const step = { spanId: "a", spanType: "tool", createdAt: "2026-01-01 10:00:00", errorType: "", errorMessage: "retry", output: "ok" };
+  assert.equal(firstProblemSpan([step]), null);
+  assert.equal(failedStepIds([step]).size, 0);
 });

@@ -406,3 +406,36 @@ test("traceStats never reads a per-run column whose name an outer total reuses, 
   const reused = [...aliases(sql.slice(split))].filter((name) => outer.has(name) && (head.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length > 2);
   assert.deepEqual(reused, []);
 });
+
+test("subsecond step order survives whole-second storage for single and batch inserts", async () => {
+  const { ingestSpan, ingestSpanRows } = await import("./tinybird.ts");
+  const { buildSampleSpans } = await import("./demo/sample-data.ts");
+  const base = buildSampleSpans("p")[0];
+  const step = (spanId: string, ms: string) => ({
+    ...base, spanId, runId: "r", createdAt: "2026-01-01T12:00:00." + ms + "Z", metadata: { source: "test" },
+  });
+  await ingestSpan(step("a", "920"));
+  await ingestSpanRows([step("z", "075")]);
+  const rows = calls.map(({ init }) => {
+    const row = JSON.parse(String(init.body));
+    return { ...row, createdAt: "2026-01-01 12:00:00", metadata: JSON.stringify(row.metadata) };
+  });
+  reply = () => Response.json({ data: rows });
+  const spans = await getSpansForRun("r", "p");
+  assert.deepEqual(spans.map((span) => [span.spanId, span.createdAt]), [
+    ["z", "2026-01-01 12:00:00.075"], ["a", "2026-01-01 12:00:00.920"],
+  ]);
+  assert.equal(JSON.parse(String(spans[0].metadata)).source, "test");
+});
+
+test("client metadata cannot override span timing or leak the storage key", async () => {
+  const { ingestSpan, metadataKey } = await import("./tinybird.ts");
+  assert.equal(metadataKey("uncoil.start_ms"), null);
+  const { buildSampleSpans } = await import("./demo/sample-data.ts");
+  await ingestSpan({ ...buildSampleSpans("p")[0], createdAt: "2026-01-01T12:00:00.042Z", metadata: { "uncoil.start_ms": 999, custom: 7 } });
+  const row = JSON.parse(String(calls[0].init.body));
+  reply = () => Response.json({ data: [{ ...row, createdAt: "2026-01-01 12:00:00", metadata: JSON.stringify(row.metadata) }] });
+  const [step] = await getSpansForRun("r", "p");
+  assert.equal(step.createdAt, "2026-01-01 12:00:00.042");
+  assert.deepEqual(JSON.parse(String(step.metadata)), { custom: 7 });
+});

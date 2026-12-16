@@ -106,6 +106,11 @@ function useCopy() {
   return { done, failed, copy };
 }
 
+export function traceReceipt(run: { _creationTime: number } | null | undefined, openedAt: number) {
+  if (!run) return "Waiting for first trace";
+  return run._creationTime < openedAt ? "Previous trace" : "Trace received";
+}
+
 /** Where the last setup step leads: the run that just arrived, or the tracing list while waiting. */
 export function lastStepHref(projectId: string, runId?: string) {
   return runId ? `/dashboard/${projectId}/tracing/${encodeURIComponent(runId)}` : `/dashboard/${projectId}/tracing`;
@@ -118,6 +123,8 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
   const project = useQuery(api.projects.getProjectById, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
   const runs = useQuery(api.agentRuns.listByProject, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
   const firstRun = useMemo(() => latestAgentRun(runs ?? []), [runs]);
+  const [openedAt] = useState(() => Date.now());
+  const receipt = traceReceipt(firstRun, openedAt);
   const arrived = Boolean(firstRun);
 
   const updateProgress = useMutation(api.projects.updateOnboardingProgress);
@@ -221,7 +228,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
                 <div className="flex items-center justify-between border-b border-[#1F242C] px-4 py-3 text-[10px] uppercase tracking-[0.16em]">
                   <span className="flex items-center gap-2 text-[#E6E9EE]">
                     <span className={`size-2 bg-[#f4d44d] ${arrived ? "" : "animate-pulse motion-reduce:animate-none"}`} />
-                    {arrived ? "Trace received" : "Waiting for first trace"}
+                    {receipt}
                   </span>
                   <span className="text-[#8B93A1]">{arrived ? "connected" : `${mm}:${ss}`}</span>
                 </div>
@@ -241,7 +248,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
                     </div>
                   ))}
                 </div>
-                <div className="border-t border-[#1F242C] px-4 py-3 text-[11px] text-[#8B93A1]">{arrived ? "Your agent is connected." : <>Nothing yet? Run <code className="font-mono text-[#E6E9EE]">{snippet.doctor}</code> to check your setup.</>}</div>
+                <div className="border-t border-[#1F242C] px-4 py-3 text-[11px] text-[#8B93A1]">{firstRun ? <span title={firstRun.runId}>Run {firstRun.runId.slice(0, 8)} · {new Date(firstRun._creationTime).toLocaleString()}</span> : <>Nothing yet? Run <code className="font-mono text-[#E6E9EE]">{snippet.doctor}</code> to check your setup.</>}</div>
               </div>
             ) : null}
           </div>
@@ -251,7 +258,7 @@ export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: strin
             {!isLast ? (
               <button type="button" onClick={() => setStep((v) => v + 1)} className="inline-flex h-10 items-center gap-2 bg-[#f4d44d] px-6 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-colors hover:bg-[#fff4b5]">Next <ArrowRight className="size-4" /></button>
             ) : (
-              <Link href={lastStepHref(projectId, firstRun?.runId)} className="inline-flex h-10 items-center gap-2 bg-[#f4d44d] px-6 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-colors hover:bg-[#fff4b5]">{arrived ? "Open your trace" : "Open tracing"} <ArrowRight className="size-4" /></Link>
+              <Link href={lastStepHref(projectId, firstRun?.runId)} className="inline-flex h-10 items-center gap-2 bg-[#f4d44d] px-6 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-colors hover:bg-[#fff4b5]">{receipt === "Previous trace" ? "Open previous trace" : arrived ? "Open your trace" : "Open tracing"} <ArrowRight className="size-4" /></Link>
             )}
           </div>
         </motion.section>

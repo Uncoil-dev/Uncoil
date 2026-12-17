@@ -517,3 +517,14 @@ test("a body that is not valid gzip is answered with 422", async () => {
   });
   assert.equal((await POST(request as never)).status, 422);
 });
+
+test("masks synthetic contact and platform credentials in OTEL metadata", async () => {
+  const response = await exportSpans([span({ attributes: [
+    { key: "diagnostic", value: { stringValue: "fixture" + "@example.com" } },
+    { key: "detail", value: { stringValue: "uncoil_sk_" + "eu_abcdefghijk" } },
+  ] })]);
+  assert.equal(response.status, 202);
+  const metadata = JSON.stringify(g.__sent[0].data.metadata);
+  assert.ok(!metadata.includes("fixture" + "@example.com"));
+  assert.ok(!metadata.includes("uncoil_sk_" + "eu_abcdefghijk"));
+});

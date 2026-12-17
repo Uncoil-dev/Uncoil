@@ -1,15 +1,27 @@
 """Process-local coordination for span delivery and evaluation signals."""
+from __future__ import annotations
+
 import hmac
 import secrets
 import queue
 import threading
 from concurrent.futures import Future
+from typing import Callable, Tuple, TypedDict
+
+Scope = Tuple[str, str, bytes, str]
+
+
+class _Run(TypedDict):
+    pending: dict[Future[bool], tuple[str, bool]]
+    accepted: bool
+
+
 
 _scope_secret = secrets.token_bytes(32)
 _lock = threading.RLock()
-_runs = {}
-_scores = {}
-_jobs = queue.Queue(maxsize=8192)
+_runs: dict[Scope, _Run] = {}
+_scores: dict[tuple[Scope, str | None, str], Future[None]] = {}
+_jobs: queue.Queue[Callable[[], None]] = queue.Queue(maxsize=8192)
 _worker_count = 0
 
 

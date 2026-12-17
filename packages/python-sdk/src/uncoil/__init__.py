@@ -26,7 +26,7 @@ from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, Guard
 from .version import __version__
 from .spool import Spool
 from . import _signals
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Union, TypeVar, cast
 
@@ -508,12 +508,12 @@ class UncoilClient:
         self._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS) if _HAS_HTTPX else None
         self._last_fail_open = False
         self._prompt_cache: Dict[str, Any] = {}
-        self._queue: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
+        self._queue: "queue.Queue[tuple[Dict[str, Any], _signals.Scope, Future[bool]]]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
         self._sender: Optional[threading.Thread] = None
         self._paused_until = 0.0  # monotonic time before which the sender holds back after a 429
         self._sender_lock = threading.Lock()
         self._signal_lock = threading.Lock()
-        self._signals = set()
+        self._signals: "set[Future[None]]" = set()
         # Spans wait in a file on disk until Uncoil answers, and the next start sends what a crash left behind.
         self._spool = Spool.create(self.api_key, spool) if self.api_key else None
         if self._spool:
@@ -899,8 +899,7 @@ class UncoilClient:
         score_key = (key, payload.get("spanId"), payload.get("name")) if signal == "score" else None
         with self._signal_lock:
             # Reserve work before exposing it to flush.
-            from concurrent.futures import Future
-            reservation = Future()
+            reservation: "Future[None]" = Future()
             self._signals.add(reservation)
             _LIVE_CLIENTS.add(self)
         def finished(failed):

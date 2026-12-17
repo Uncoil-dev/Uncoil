@@ -7,6 +7,7 @@ import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
 import { Spool } from "./spool";
 import * as signals from "./signals";
+import { redactNumericParts } from "./diagnostic-tokens";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
 
 export { StepLimitError };
@@ -339,8 +340,13 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
   }
   if (!patterns.length && !maskPii && !options.fn) return undefined;
   return (text: string) => {
-    if (maskPii) text = text.replace(CARD_NUMBER, (m) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; });
-    for (const pattern of patterns) text = text.replace(pattern, replacement);
+    if (maskPii) {
+      text = redactNumericParts(text, (part) => part
+        .replace(CARD_NUMBER, (m) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; }));
+      text = text.replace(PII_PATTERNS[0], replacement);
+      text = redactNumericParts(text, (part) => part.replace(PII_PATTERNS[1], replacement));
+    }
+    for (const pattern of patterns.slice(maskPii ? PII_PATTERNS.length : 0)) text = text.replace(pattern, replacement);
     return options!.fn ? options.fn(text) : text;
   };
 }

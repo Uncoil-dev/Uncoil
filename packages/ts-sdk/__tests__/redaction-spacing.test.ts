@@ -40,3 +40,27 @@ describe("email masking stays linear", () => {
     expect(Date.now() - start).toBeLessThan(1000);
   });
 });
+
+it("masks positive controls with custom options and bounded work", async () => {
+  const { buildRedactor } = await import("../src/index");
+  const redact = buildRedactor({ replacement: "<hidden>" })!;
+  const id = "12345678-1234-4234-8234-123456789012";
+  for (const value of ["+1 (555) 123-4567", "4111 1111 1111 1111", "a@example.test"]) {
+    const masked = redact(`é (${value}),\n${id}`);
+    expect(masked.includes(value)).toBe(false);
+    expect(masked.includes(id)).toBe(true);
+    expect(redact(masked)).toBe(masked);
+  }
+  expect(buildRedactor({ pii: false })).toBeUndefined();
+  expect(buildRedactor({ pii: false, patterns: ["literal"], replacement: "X" })!("literal " + id)).toBe("X " + id);
+  for (const text of ["- ".repeat(100_000), "x".repeat(200_000)]) {
+    const start = Date.now();
+    redact(text);
+    expect(Date.now() - start).toBeLessThan(2000);
+  }
+});
+
+it("keeps adjacent diagnostic dates readable", () => {
+  const text = "2026-12-16 2026-12-17";
+  expect(buildRedactor()!(text)).toBe(text);
+});

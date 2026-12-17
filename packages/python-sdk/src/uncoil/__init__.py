@@ -26,6 +26,7 @@ from .guard import describe_stop, resolve_guard, safe_policy, GuardPolicy, Guard
 from .version import __version__
 from .spool import Spool
 from . import _signals
+from ._diagnostic_tokens import redact_numeric_parts
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Union, TypeVar, cast
@@ -87,7 +88,7 @@ class UncoilError(ValueError):
 
 
 _PII_PATTERNS = [
-    re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
+    re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
     re.compile(r"(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b"),
 ]
 
@@ -130,8 +131,10 @@ def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: O
 
     def redact(text: str) -> str:
         if pii:
-            text = _CARD_NUMBER.sub(_card, text)
-        for pattern in compiled:
+            text = redact_numeric_parts(text, lambda part: _CARD_NUMBER.sub(_card, part))
+            text = _PII_PATTERNS[0].sub(replacement, text)
+            text = redact_numeric_parts(text, lambda part: _PII_PATTERNS[1].sub(replacement, part))
+        for pattern in compiled[len(_PII_PATTERNS) if pii else 0:]:
             text = pattern.sub(replacement, text)
         return fn(text) if fn else text
 

@@ -45,3 +45,11 @@ test("eval runs are hidden unless the link asks for them", () => {
   assert.equal(parseGroupFilters(new URLSearchParams(), NOW).evals, false);
   assert.equal(parseGroupFilters(new URLSearchParams({ evals: "1" }), NOW).evals, true);
 });
+
+test("decodes included and excluded trace names once and drops malformed values", () => {
+  const name = "alpha, O'Brien 50% 日本";
+  const params = new URLSearchParams({ traceName: encodeURIComponent(name) + ",beta,%ZZ,beta", not_traceName: "beta" });
+  const filters = parseGroupFilters(params, NOW);
+  assert.deepEqual(filters.traceNames, [name, "beta"]);
+  assert.deepEqual(filters.excludedTraceNames, ["beta"]);
+});

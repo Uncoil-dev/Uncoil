@@ -427,12 +427,13 @@ export function demoSummary(days: number, nowMs = Date.now()) {
 export const demoNow = () => Date.now();
 
 /** Sessions or users of the demo project in the shape the Sessions and Users pages read, with the same filters, sorting and paging. */
-function demoGroupRows(kind: GroupKind, filters: Pick<GroupFilters, "fromMs" | "toMs" | "query" | "environment">, nowMs: number): GroupRow[] {
+function demoGroupRows(kind: GroupKind, filters: Pick<GroupFilters, "fromMs" | "toMs" | "query" | "environment" | "traceNames" | "excludedTraceNames">, nowMs: number): GroupRow[] {
   const key = kind === "session" ? "sessionId" : "endUserId";
   const otherKey = kind === "session" ? "endUserId" : "sessionId";
   const groups = new Map<string, { runs: DemoRun[]; others: Set<string> }>();
   const needle = filters.query?.toLowerCase();
   for (const run of demoFilter({ fromMs: filters.fromMs, toMs: filters.toMs }, undefined, nowMs)) {
+    if (kind === "session" && ((filters.traceNames?.length && !filters.traceNames.includes(run.traceName)) || filters.excludedTraceNames?.includes(run.traceName))) continue;
     if (filters.environment && run.environment !== filters.environment) continue;
     if (needle && !run[key].toLowerCase().includes(needle) && !run[otherKey].toLowerCase().includes(needle)) continue;
     const group = groups.get(run[key]) ?? { runs: [], others: new Set<string>() };
@@ -470,7 +471,15 @@ export function demoGroups(kind: GroupKind, filters: GroupFilters, nowMs = Date.
   all.sort((a, b) => { const x = value(a), y = value(b); return (x < y ? -1 : x > y ? 1 : 0) * sign || a.id.localeCompare(b.id); });
   const environments = new Map<string, Set<string>>();
   const key = kind === "session" ? "sessionId" : "endUserId";
-  for (const run of demoFilter({ fromMs: filters.fromMs, toMs: filters.toMs }, undefined, nowMs)) { const set = environments.get(run.environment) ?? new Set<string>(); set.add(run[key]); environments.set(run.environment, set); }
+  for (const run of demoFilter({ fromMs: filters.fromMs, toMs: filters.toMs }, undefined, nowMs)) {
+    if (kind === "session" && ((filters.traceNames?.length && !filters.traceNames.includes(run.traceName)) || filters.excludedTraceNames?.includes(run.traceName))) continue;
+    const needle = filters.query?.toLowerCase();
+    const other = kind === "session" ? run.endUserId : run.sessionId;
+    if (kind === "session" && (!run[key] || !run.environment || (needle && !run[key].toLowerCase().includes(needle) && !other.toLowerCase().includes(needle)))) continue;
+    const set = environments.get(run.environment) ?? new Set<string>();
+    set.add(run[key]);
+    environments.set(run.environment, set);
+  }
   const stats: GroupStats = {
     groups: all.length, runs: all.reduce((sum, row) => sum + row.runs, 0), failedRuns: all.reduce((sum, row) => sum + row.failedRuns, 0), groupsWithErrors: all.filter((row) => row.failedRuns > 0).length,
     totalCostUsd: all.reduce((sum, row) => sum + row.totalCostUsd, 0), tokens: all.reduce((sum, row) => sum + row.inputTokens + row.outputTokens, 0),

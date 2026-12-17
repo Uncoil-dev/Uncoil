@@ -53,7 +53,7 @@ export function SessionsView({ view }: { view: GroupView }) {
             <div className="mx-auto max-w-sm p-10 text-center">
               <p className={`${PAGE_FONT} text-xl`}>{view.filters.length ? "Nothing matches" : "No sessions yet"}</p>
               <p className="mt-2 leading-5 text-[#a9a693]">{view.filters.length ? "Clear a filter or widen the time range." : "Sessions appear once your agent sends a session id with its steps. Add sessionId to your SDK calls."}</p>
-              {view.filters.length ? <button type="button" className="mt-4 bg-[#f4d44d] px-4 py-2 font-mono text-[11px] uppercase text-[#090909]" onClick={() => { view.setDraft(""); update({ q: "", environment: "", status: "", range: "90d", from: "", to: "" }); }}>Clear filters, show 90 days</button>
+              {view.filters.length ? <button type="button" className="mt-4 bg-[#f4d44d] px-4 py-2 font-mono text-[11px] uppercase text-[#090909]" onClick={() => { view.clearFilters(); update({ range: "90d", from: "", to: "" }); }}>Clear filters, show 90 days</button>
                 : <a className="mt-4 inline-block bg-[#f4d44d] px-4 py-2 font-mono text-[11px] uppercase text-[#090909]" href={`${view.basePath}/quickstart`}>Open quickstart</a>}
             </div>
           ) : null}

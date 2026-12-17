@@ -1,3 +1,6 @@
+import { facetValues } from "./facet-values.ts";
+import { EXCLUDE_PREFIX } from "./trace-search.ts";
+
 export type GroupKind = "session" | "user";
 
 export const GROUP_KINDS: readonly GroupKind[] = ["session", "user"];
@@ -14,6 +17,8 @@ export type GroupFilters = {
   query?: string;
   status: "all" | "error" | "healthy";
   environment?: string;
+  traceNames?: string[];
+  excludedTraceNames?: string[];
   /** Show runs from the SDK eval runner (root step metadata `eval`); lists hide them by default. */
   evals?: boolean;
   sort: GroupSort;
@@ -45,6 +50,8 @@ export function parseGroupFilters(params: URLSearchParams, now = Date.now()): Gr
     query: params.get("q")?.trim().slice(0, 200) || undefined,
     status: status === "error" || status === "healthy" ? status : "all",
     environment: params.get("environment")?.slice(0, 200) || undefined,
+    traceNames: facetValues(params.get("traceName")),
+    excludedTraceNames: facetValues(params.get(`${EXCLUDE_PREFIX}traceName`)),
     evals: params.get("evals") === "1",
     sort: (GROUP_SORTS as readonly string[]).includes(sort ?? "") ? (sort as GroupSort) : "lastSeenAt",
     direction: params.get("dir") === "asc" ? "asc" : "desc",

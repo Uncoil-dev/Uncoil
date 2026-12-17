@@ -38,7 +38,7 @@ export type GroupView = {
   draft: string;
   setDraft: (value: string) => void;
   searchRef: RefObject<HTMLInputElement | null>;
-  filters: Array<{ key: string; label: string }>;
+  filters: Array<{ key: string; label: string; remove?: () => void }>;
   clearFilters: () => void;
   selected: string | null;
   selectedRow: GroupRow | null;

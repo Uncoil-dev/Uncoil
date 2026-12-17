@@ -61,7 +61,7 @@ export function GroupControls({ view, search = true }: { view: GroupView; search
         </button>
       ) : null}
       <button type="button" onClick={view.refresh} className={chip}>Refresh</button>
-      <button type="button" onClick={view.exportCsv} disabled={!view.rows.length} className={chip}>Export CSV</button>
+      <button type="button" onClick={view.exportCsv} disabled={view.loading || Boolean(view.error) || !view.rows.length} className={chip}>Export CSV</button>
     </div>
   );
 }
@@ -94,7 +94,7 @@ export function FilterChips({ view }: { view: GroupView }) {
   return (
     <div className="mt-3 flex flex-wrap items-center gap-1.5" aria-label="Active filters">
       {view.filters.map((filter) => (
-        <button key={filter.key} type="button" onClick={() => { if (filter.key === "q") view.setDraft(""); view.update({ [filter.key]: "" }); }} aria-label={`Remove filter ${filter.label}`} className="flex items-center gap-1.5 border border-[#f4d44d] px-2 py-0.5 font-mono text-[11px] text-[#f4d44d] hover:bg-[#f4d44d] hover:text-[#090909]">
+        <button key={filter.key} type="button" onClick={() => { if (filter.remove) { filter.remove(); return; } if (filter.key === "q") view.setDraft(""); view.update({ [filter.key]: "" }); }} aria-label={`Remove filter ${filter.label}`} className="flex items-center gap-1.5 border border-[#f4d44d] px-2 py-0.5 font-mono text-[11px] text-[#f4d44d] hover:bg-[#f4d44d] hover:text-[#090909]">
           {filter.label} <span aria-hidden>×</span>
         </button>
       ))}

@@ -4,13 +4,19 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
+import { listTraces, traceAgentTable } from "./tinybird";
+import { parseTraceFilters } from "./trace-filters";
+import { traceCsv } from "./trace-csv";
 
 const url = process.env.CLICKHOUSE_URL;
+if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
+  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=tracify_preview");
+}
 const NOW = Date.now();
 const P = "proj_groups_test";
 
 async function run(sql: string) {
-  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "tracify"}`, { method: "POST", body: sql });
+  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "tracify"}`, { method: "POST", headers: { Authorization: `Basic ${Buffer.from(`${process.env.CLICKHOUSE_USER}:${process.env.CLICKHOUSE_PASSWORD}`).toString("base64")}` }, body: sql });
   if (!res.ok) throw new Error(await res.text());
 }
 const ts = (minutesAgo: number) => `toDateTime(${Math.floor((NOW - minutesAgo * 60_000) / 1000)})`;
@@ -100,5 +106,85 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     const missing = await groupDetail(P, "user", "nobody", NOW);
     expect(missing.row).toBeNull();
     expect(missing.siblings).toEqual([]);
+  });
+});
+
+describe.skipIf(!url)("terminal outcomes against ClickHouse", () => {
+  const project = "outcome_fixture";
+  const second = Math.floor(NOW / 1000);
+  const groupFilters = (extra: Record<string, string> = {}) => parseGroupFilters(new URLSearchParams({
+    from: String((second - 3600) * 1000), to: String((second + 1) * 1000), ...extra,
+  }), (second + 1) * 1000);
+  const traceFilters = (extra: Record<string, string> = {}) => parseTraceFilters(new URLSearchParams({
+    from: String((second - 3600) * 1000), to: String((second + 1) * 1000), sessionId: "mixed", ...extra,
+  }), (second + 1) * 1000);
+
+  beforeAll(async () => {
+    await run("ALTER TABLE spans DELETE WHERE projectId IN ('outcome_fixture', 'outcome_other', 'outcome_aux') SETTINGS mutations_sync = 2");
+    const rows: string[] = [];
+    function step(id: string, runId: string, type: string, parent: string, latency: number, session = "mixed", user = "a", at = second - 30, p = project, err = "") {
+      rows.push(`('${id}','${runId}','${p}','${type}','in','out',${latency},0.5,'model','tool','${parent}','${session}','${user}','prod','',[],'agent','{}',10,5,'${err}',toDateTime(${at}))`);
+    }
+    step("f1root", "f1", "error", "", 900);
+    step("f1child", "f1", "error", "f1root", 50);
+    step("f2ok", "f2", "tool", "f2root", 50, "mixed", "b");
+    step("f2root", "f2", "error", "", 900, "mixed", "b");
+    step("r1err", "r1", "error", "r1root", 50);
+    step("r1end", "r1", "run_end", "", 900);
+    step("r2err", "r2", "error", "r2root", 50);
+    step("r2end", "r2", "run_end", "", 900);
+    step("clean", "clean", "run_end", "", 100);
+    step("onlyerr", "only", "error", "root", 50, "recovered", "");
+    step("onlyend", "only", "run_end", "", 900, "recovered", "");
+    step("otherend", "f1", "run_end", "", 999, "else", "a", second - 30, "outcome_other");
+    step("outsideend", "f1", "run_end", "", 999, "mixed", "a", second + 7200);
+    step("auxerr", "auxfail", "tool", "auxroot", 50, "aux", "", second - 30, "outcome_aux", "Timeout");
+    step("auxroot", "auxfail", "llm", "", 900, "aux", "needle", second - 30, "outcome_aux");
+    step("auxrecovererr", "auxrecover", "error", "auxrecoverroot", 50, "aux", "", second - 30, "outcome_aux");
+    step("auxrecoverend", "auxrecover", "run_end", "", 900, "aux", "", second - 30, "outcome_aux");
+    step("auxeval", "auxeval", "error", "", 900, "eval", "eval-user", second - 30, "outcome_aux");
+    rows[rows.length - 1] = rows[rows.length - 1].replace("'{}'", `'${JSON.stringify({ eval: true })}'`);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,inputTokens,outputTokens,errorType,createdAt) VALUES ${rows.join(",")}`);
+  });
+
+  it("counts terminal failures once and keeps recovered errors available for investigation", async () => {
+    const list = await listGroups(project, "session", groupFilters());
+    expect(list.rows.find((r) => r.id === "mixed")).toMatchObject({ runs: 5, failedRuns: 2, others: 2 });
+    expect(list.stats).toMatchObject({ groups: 2, runs: 6, failedRuns: 2, groupsWithErrors: 1 });
+    expect(list.rows.find((r) => r.id === "mixed")).toMatchObject({ spanCount: 9, inputTokens: 90, outputTokens: 45, totalCostUsd: 4.5 });
+    const detail = await groupDetail(project, "session", "mixed", (second + 1) * 1000);
+    expect(detail.row).toMatchObject({ runs: 5, failedRuns: 2 });
+    expect(detail.siblings.map((r) => [r.id, r.failedRuns]).sort()).toEqual([["a", 1], ["b", 1]]);
+    const healthy = await listGroups(project, "session", groupFilters({ status: "healthy" }));
+    expect(healthy.rows.map((r) => r.id)).toEqual(["recovered"]);
+    const failed = await listGroups(project, "session", groupFilters({ status: "error", q: "mixed" }));
+    expect(failed.rows.map((r) => r.id)).toEqual(["mixed"]);
+    const users = await listGroups(project, "user", groupFilters());
+    expect(users.untagged).toMatchObject({ runs: 1, failedRuns: 0 });
+    const agent = await traceAgentTable(project, traceFilters());
+    expect(agent[0]).toMatchObject({ runs: 5, failedRuns: 2 });
+    for (const sort of ["startedAt", "name"]) {
+      const failedTraces = await listTraces(project, traceFilters({ failedOnly: "1", sort }));
+      expect(failedTraces.total).toBe(2);
+      expect(failedTraces.rows.map((r) => r.runId).sort()).toEqual(["f1", "f2"]);
+      const csv = traceCsv(["traceId"], failedTraces.rows);
+      expect(csv).toContain('"f1"');
+      expect(csv).toContain('"f2"');
+      expect(csv).not.toContain('"r1"');
+      const broad = await listTraces(project, traceFilters({ status: "error", sort }));
+      expect(broad.total).toBe(4);
+      expect(broad.rows.map((r) => r.runId).sort()).toEqual(["f1", "f2", "r1", "r2"]);
+    }
+  });
+
+  it("handles missing users, incomplete terminal events, evals and child-only matches", async () => {
+    const list = await listGroups("outcome_aux", "session", groupFilters());
+    expect(list.rows).toMatchObject([{ id: "aux", runs: 2, failedRuns: 1 }]);
+    const searched = await listGroups("outcome_aux", "session", groupFilters({ q: "needle", status: "error" }));
+    expect(searched.rows).toMatchObject([{ id: "aux", runs: 1, failedRuns: 1 }]);
+    const withEvals = await listGroups("outcome_aux", "session", groupFilters({ evals: "1", sort: "id", dir: "asc" }));
+    expect(withEvals.rows.map((r) => [r.id, r.failedRuns])).toEqual([["aux", 1], ["eval", 1]]);
+    const users = await listGroups("outcome_aux", "user", groupFilters());
+    expect(users.untagged).toMatchObject({ runs: 2, failedRuns: 1 });
   });
 });

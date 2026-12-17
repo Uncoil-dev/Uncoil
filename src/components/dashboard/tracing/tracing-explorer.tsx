@@ -67,6 +67,23 @@ const HOVER_PREFETCH_MS = 120;
 // Long enough that the open trace's own request goes first.
 const NEIGHBOUR_PREFETCH_MS = 400;
 
+/** Build the shared request parameters for list loads and live refreshes. */
+export function traceRequestParams(listInput: TraceQuery, now: number) {
+  const params = new URLSearchParams();
+  const range = RANGES.find((item) => item.id === listInput.range);
+  const to = listInput.to ? Number(listInput.to) : now;
+  params.set("to", String(to));
+  params.set("from", listInput.from ?? String(to - (range?.ms ?? 86_400_000)));
+  for (const [key, value] of Object.entries(listInput)) {
+    if (!VIEW_KEYS.includes(key)) params.set(key, value);
+  }
+  // Hand-edited URLs (?pageSize=abc, ?page=-3) are clamped before they reach the API.
+  const paging = listPaging(listInput);
+  if (listInput.page) params.set("page", String(paging.page));
+  if (listInput.pageSize) params.set("pageSize", String(paging.pageSize));
+  return params;
+}
+
 function currentUrlQuery(): TraceQuery {
   if (typeof window === "undefined") return {};
   const query: TraceQuery = {};
@@ -197,19 +214,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const listKey = JSON.stringify(listQuery(query));
   const listInput = useMemo(() => JSON.parse(listKey) as TraceQuery, [listKey]);
   const apiParams = useMemo(() => {
-    const params = new URLSearchParams();
-    const range = RANGES.find((item) => item.id === listInput.range);
-    const to = listInput.to ? Number(listInput.to) : now;
-    params.set("to", String(to));
-    params.set("from", listInput.from ?? String(to - (range?.ms ?? 86_400_000)));
-    for (const [key, value] of Object.entries(listInput)) {
-      if (!VIEW_KEYS.includes(key)) params.set(key, value);
-    }
-    // Hand-edited URLs (?pageSize=abc, ?page=-3) are clamped before they reach the API.
-    const paging = listPaging(listInput);
-    if (listInput.page) params.set("page", String(paging.page));
-    if (listInput.pageSize) params.set("pageSize", String(paging.pageSize));
-    return params;
+    return traceRequestParams(listInput, now);
   }, [listInput, now]);
   // The activity grid follows the filters but ignores the time range.
   const activityParams = useMemo(() => {
@@ -439,6 +444,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
       const values = decodeValues(query[`${EXCLUDE_PREFIX}${field.key}`]);
       return { key: `${EXCLUDE_PREFIX}${field.key}`, label: `${field.label} not: ${values.length > 2 ? `${values.slice(0, 2).join(", ")} +${values.length - 2}` : values.join(", ")}` };
     }),
+    ...(query.failedOnly === "1" ? [{ key: "failedOnly", label: "Failed only" }] : []),
     ...(query.status && query.status !== "all" ? [{ key: "status", label: query.status === "error" ? "Errors only" : "Healthy only" }] : []),
     ...(query.minLatencyMs ? [{ key: "minLatencyMs", label: `Latency ≥ ${formatDuration(Number(query.minLatencyMs))}` }] : []),
     ...(query.maxLatencyMs ? [{ key: "maxLatencyMs", label: `Latency ≤ ${formatDuration(Number(query.maxLatencyMs))}` }] : []),

@@ -78,7 +78,7 @@ export function UserProfile({ view, id }: { view: GroupView; id: string }) {
             </dl>
             <div className="flex flex-wrap gap-2 border-b border-[#2A2A25] px-5 py-3">
               <a className={`${chip} inline-flex items-center`} href={`${tracingBase}?endUserId=${encoded}&range=90d`}>Open all in Tracing</a>
-              {row.failedRuns ? <a className={`${chip} inline-flex items-center`} href={`${tracingBase}?endUserId=${encoded}&status=error&range=90d`}>Only failed runs</a> : null}
+              {row.failedRuns ? <a className={`${chip} inline-flex items-center`} href={`${tracingBase}?endUserId=${encoded}&failedOnly=1&range=90d`}>Only failed runs</a> : null}
               {askedAgain ? <span className="inline-flex items-center border border-[#f4d44d] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[#f4d44d]" title="This user sent the same question again, or a reworded version of it">Asked again x{askedAgain}</span> : null}
             </div>
           </>

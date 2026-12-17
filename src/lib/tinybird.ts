@@ -1,7 +1,7 @@
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
 import { AGENT_TABLE_LIMIT, type AgentRow } from "./agent-table";
-import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql";
+import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, LEAN_AGGREGATE, RECOVERED_EXPR, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql } from "./trace-list-sql";
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
@@ -452,6 +452,8 @@ export type TraceListFilters = {
   fromMs: number;
   toMs: number;
   status?: "all" | "error" | "healthy";
+  /** Only runs whose final outcome is failed. */
+  failedOnly?: boolean;
   /** Checkbox filters: a trace matches when one of its steps has any of the chosen values (per field). */
   facets?: Partial<Record<FacetKey, string[]>>;
   /** Exclusions: a trace is dropped when one of its steps has any of these values (per field). */
@@ -531,6 +533,7 @@ function traceListClauses(projectId: string, filters: TraceListFilters) {
     `createdAt >= toDateTime(${Math.floor(filters.fromMs / 1000)})`,
     `createdAt <= toDateTime(${Math.ceil(filters.toMs / 1000)})`,
   ];
+  if (filters.failedOnly) where.push(`runId IN (${failedRunIdsSql(rangeScope(projectId, filters))})`);
   // Facet counts use steps inside the range, so facet filters use the same range and the counts match the list.
   for (const key of FACET_KEYS) {
     const values = filters.facets?.[key];
@@ -1449,10 +1452,10 @@ export async function traceGroupComparison(projectId: string, filters: TraceList
 export async function traceAgentTable(projectId: string, filters: TraceListFilters, limit = AGENT_TABLE_LIMIT): Promise<AgentRow[]> {
   const { where, having } = traceListClauses(projectId, filters);
   const rows = await tinybirdRows<Record<keyof AgentRow, number | string>>(`
-    SELECT name, count() AS runs, countIf(errorCount > 0) AS failedRuns, sum(totalCostUsd) AS costUsd,
+    SELECT name, count() AS runs, countIf(${FAILED_RUN}) AS failedRuns, sum(totalCostUsd) AS costUsd,
       quantileExact(0.5)(durationMs) AS p50DurationMs, quantileExact(0.99)(durationMs) AS p99DurationMs
-    FROM (SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS name, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, sum(costUsd) AS totalCostUsd
-      FROM spans WHERE ${where} GROUP BY runId ${having})
+    FROM (SELECT runId, argMinIf(traceName, createdAt, traceName != '') AS name, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered, sum(costUsd) AS totalCostUsd
+      FROM spans WHERE ${where} GROUP BY runId ${having}) AS agentRuns
     WHERE name != ''
     GROUP BY name ORDER BY runs DESC, name LIMIT ${Math.max(1, Math.floor(limit))}`);
   return rows.map((row): AgentRow => ({

@@ -63,6 +63,7 @@ export function parseTraceFilters(searchParams: URLSearchParams, now = Date.now(
     toMs,
     query: text(searchParams.get("q")?.trim() ?? null),
     status: status === "error" || status === "healthy" ? status : "all",
+    failedOnly: searchParams.get("failedOnly") === "1" ? true : undefined,
     facets: Object.fromEntries(FACET_KEYS.map((key) => [key, facetValues(searchParams.get(key))]).filter(([, values]) => values)),
     excludeFacets: Object.fromEntries(FACET_KEYS.map((key) => [key, facetValues(searchParams.get(`${EXCLUDE_PREFIX}${key}`))]).filter(([, values]) => values)),
     minLatencyMs: optionalNumber(searchParams.get("minLatencyMs")),

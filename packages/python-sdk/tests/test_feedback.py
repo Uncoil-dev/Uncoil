@@ -440,3 +440,13 @@ def test_thread_start_failure_recovers_without_stranded_work(scenario):
     """)
     result = subprocess.run([sys.executable, "-c", script, scenario], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_scope_uses_process_local_credential_identity(monkeypatch):
+    from uncoil import _signals
+    args = ("host", "project", "fixture", "run")
+    first = _signals.scope(*args)
+    assert first == _signals.scope(*args)
+    assert first != _signals.scope("host", "project", "other", "run")
+    monkeypatch.setattr(_signals, "_scope_secret", b"other process")
+    assert first != _signals.scope(*args)

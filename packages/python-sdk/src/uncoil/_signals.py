@@ -1,9 +1,11 @@
 """Process-local coordination for span delivery and evaluation signals."""
-import hashlib
+import hmac
+import secrets
 import queue
 import threading
 from concurrent.futures import Future
 
+_scope_secret = secrets.token_bytes(32)
 _lock = threading.RLock()
 _runs = {}
 _scores = {}
@@ -12,7 +14,7 @@ _worker_count = 0
 
 
 def scope(host, project, key, run):
-    return host, project, hashlib.sha256(key.encode()).digest(), run
+    return host, project, hmac.digest(_scope_secret, key.encode(), "sha256"), run
 
 
 def register(key, span_id, root):

@@ -60,3 +60,13 @@ describe("GET /api/v1/runs/[runId]/spans", () => {
     expect((await get()).status).toBe(503);
   });
 });
+
+it("masks nested metadata on the v1 read path", async () => {
+  let metadata: unknown = { message: "fixture" + "@example.com", value: "uncoil_sk_" + "eu_abcdefghijk" };
+  for (let i = 0; i < 5; i++) metadata = { items: [metadata] };
+  getSpansForRun.mockResolvedValue([{ ...span(1), metadata }]);
+  const response = await get();
+  const body = JSON.stringify(await response.json());
+  expect(body).not.toContain("fixture" + "@example.com");
+  expect(body).not.toContain("uncoil_sk_" + "eu_abcdefghijk");
+});

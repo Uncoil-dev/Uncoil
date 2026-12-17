@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 
 import { DEFAULT_REDACTION_RULES, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
 
@@ -82,7 +83,7 @@ test("redactRecord stops recursing past depth 8", () => {
   for (let i = 0; i < 10; i += 1) deep = { child: deep };
   let cursor = redactRecord(deep, ["email"]) as Record<string, unknown>;
   while (cursor.child) cursor = cursor.child as Record<string, unknown>;
-  assert.equal(cursor.value, "a@b.com");
+  assert.equal(cursor, "[REDACTED_DEEP]");
 });
 
 test("redactPayload handles strings, objects, and nullish values", () => {
@@ -185,4 +186,174 @@ test("redactForShare handles long adversarial tokens in linear time", () => {
   }
   assert.equal(redactForShare("db_password: hunter2"), "db_password: [REDACTED_SECRET]");
   assert.equal(redactForShare("https://x.test/?my_token=abc"), "https://x.test/?my_token=[REDACTED_SECRET]");
+});
+
+test("keeps deterministic diagnostic IDs and dates in ordinary text", () => {
+  for (let i = 0; i < 10_000; i++) {
+    const b = createHash("sha256").update(`uncoil-redaction-v1:${i}`).digest().subarray(0, 16);
+    b[6] = (b[6] & 15) | 64;
+    b[8] = (b[8] & 63) | 128;
+    const h = b.toString("hex");
+    const id = [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join("-");
+    const value = i % 2 ? id.toUpperCase() : id;
+    for (const text of [`id (${value}).`, JSON.stringify({ id: value })]) {
+      assert.ok(redactString(text) === text, `default corpus index ${i}`);
+      assert.ok(redactForShare(text) === text, `share corpus index ${i}`);
+    }
+  }
+  for (const text of ["basket_total", "skipValidation", "2026-12-16", "2026-12-16T12:34:56Z", "2024-02-29", "12345678-1234-4234-8234-123456789012"]) {
+    assert.equal(redactString(text), text);
+    assert.equal(redactForShare(text), text);
+  }
+});
+
+test("keeps diagnostics beside sensitive values while masking secrets", () => {
+  const id = "12345678-1234-4234-8234-123456789012";
+  assert.equal(redactString(`2026-12-16 call +1 (555) 123-4567`), "2026-12-16 call [REDACTED_PHONE]");
+  assert.equal(redactString(`${id}, 4111 1111 1111 1111`), `${id}, [REDACTED_CARD]`);
+  assert.equal(redactString(`a@example.test (${id})`), `[REDACTED_EMAIL] (${id})`);
+  for (const obj of [{ password: id }, { nested: [{ token: id }] }, JSON.stringify({ api_key: id }), `https://example.test/?sig=${id}`]) {
+    const masked = JSON.stringify(redactForShare(obj));
+    assert.ok(!masked.includes(id), "sensitive value must be masked");
+  }
+  assert.equal(redactForShare(`Bearer ${id}`), "Bearer [REDACTED_TOKEN]");
+  assert.ok(redactString("2026-99-99") !== "2026-99-99");
+});
+
+test("masks sensitive record fields while preserving token counts and custom rules", () => {
+  const id = "12345678-1234-4234-8234-123456789012";
+  assert.deepEqual(redactRecord({ password: id, inputTokens: 123, nested: [{ accessToken: id, id }] }), {
+    password: "[REDACTED_SECRET]", inputTokens: 123, nested: [{ accessToken: "[REDACTED_SECRET]", id }],
+  });
+  const selected = redactRecord({ password: id, id }, ["phone"]);
+  assert.ok(selected.password !== id);
+  assert.equal(selected.id, id);
+});
+
+test("keeps sensitive controls masked across repeated passes", () => {
+  const id = "12345678-1234-4234-8234-123456789012";
+  const key = "sk-" + "synthetic1234567890abcdef";
+  const controls = [
+    ["a@example.test", "[REDACTED_EMAIL]"],
+    ["+1 (555) 123-4567", "[REDACTED_PHONE]"],
+    ["123-45-6789", "[REDACTED_SSN]"],
+    ["4111 1111 1111 1111", "[REDACTED_CARD]"],
+    [key, "[REDACTED_API_KEY]"],
+  ];
+  for (const [value, mask] of controls) {
+    const output = redactString(`é (${value}), id ${id}\nend`);
+    assert.ok(output.includes(mask) && output.includes(id) && !output.includes(value));
+    assert.equal(redactString(output), output);
+  }
+  for (const input of [`password=${id}`, `https://example.test/?sig=${id}`, `Bearer ${id}`, `api_key=${id}`]) {
+    const output = String(redactForShare(input));
+    assert.ok(!output.includes(id));
+    assert.equal(redactForShare(output), output);
+  }
+});
+
+test("diagnostic scanning stays bounded for long separators", () => {
+  for (const text of ["- ".repeat(100_000), "x".repeat(200_000), "1-".repeat(100_000)]) {
+    const start = performance.now();
+    redactString(text);
+    assert.ok(performance.now() - start < 2000);
+  }
+});
+
+test("masks sensitive fields in serialized payloads", () => {
+  const id = "12345678-1234-4234-8234-123456789012";
+  const result = redactPayload({ password: id, id, nested: { api_key: id } });
+  assert.ok(result.includes(`"id":"${id}"`));
+  assert.ok(!result.includes(`"password":"${id}"`));
+  assert.ok(!result.includes(`"api_key":"${id}"`));
+});
+
+test("does not exempt numeric tokens embedded in longer candidates", () => {
+  const value = "4111 2026-12-16 1111 1111";
+  assert.ok(!redactString(value).includes("2026-12-16"));
+  const url = "https://example.test/?sig=12345678-1234-4234-8234-123456789012&ok=1";
+  assert.equal(redactString(url), "https://example.test/?sig=[REDACTED_SECRET]&ok=1");
+});
+
+test("keeps adjacent diagnostic dates readable", () => {
+  const text = "2026-12-16 2026-12-17";
+  assert.equal(redactString(text), text);
+  assert.equal(redactForShare(text), text);
+});
+
+test("redacts through object and array depths and safely bounds cycles", () => {
+  const email = "fixture" + "@example.com";
+  const key = "uncoil_sk_" + "eu_abcdefghijk";
+  for (let depth = 1; depth <= 12; depth++) {
+    for (const wrap of [
+      (v: unknown) => ({ next: v }),
+      (v: unknown) => ({ items: [v] }),
+      (v: unknown) => ({ items: [[v]] }),
+    ]) {
+      let value: unknown = { message: email, password: key, mixed: [email, "+1 (555) 123-4567", "4111 1111 1111 1111", key] };
+      for (let i = 0; i < depth; i++) value = wrap(value);
+      const result = redactRecord(value as Record<string, unknown>);
+      const serialized = JSON.stringify(result);
+      for (const secret of [email, key, "555", "4111"]) assert.ok(!serialized.includes(secret), `depth ${depth}`);
+      assert.deepEqual(redactRecord(result), result);
+    }
+  }
+  const object: Record<string, unknown> = { email };
+  const array: unknown[] = [email];
+  object.self = object;
+  array.push(array);
+  object.array = array;
+  const output = JSON.stringify(redactRecord(object));
+  assert.ok(!output.includes(email));
+  let nested: unknown = email;
+  for (let i = 0; i < 100; i++) nested = [nested];
+  assert.ok(!JSON.stringify(redactRecord({ nested })).includes(email));
+  const shared = { email };
+  assert.deepEqual(redactRecord({ a: shared, b: shared }), {
+    a: { email: "[REDACTED_EMAIL]" }, b: { email: "[REDACTED_EMAIL]" },
+  });
+});
+
+test("preserves credential compatibility and rule subsets", () => {
+  const keys = [
+    "uncoil_sk_" + "eu_abcdefghijk",
+    "uncoil_sk_live_" + "eu_abcdefghijklmnop",
+    "tracify_sk_live_" + "abcdefghijklmnop",
+    "sk-" + "proj-abcdefghijklmnop",
+    "sk_" + "live_abcdefghijklmnop",
+    "pk_" + "test_abcdefghijklmnop",
+  ];
+  for (const key of keys) {
+    for (const input of [key, `key (${key}), done`, `https://example.test/?value=${key}&ok=1`, `credential=${key}`]) {
+      const masked = redactString(input);
+      assert.ok(!masked.includes(key), "credential must be masked");
+      assert.equal(redactString(masked), masked);
+    }
+    assert.ok(!JSON.stringify(redactRecord({ value: key })).includes(key));
+  }
+  for (const word of ["basket_total", "skipValidation"]) assert.equal(redactString(word), word);
+  assert.equal(redactString("fixture@example.com +1 (555) 123-4567", ["email"]), "[REDACTED_EMAIL] +1 (555) 123-4567");
+});
+
+test("retains ordinary structure and masks leaves at previously supported depths", () => {
+  for (let depth = 1; depth <= 8; depth++) {
+    for (const arrays of [false, true]) {
+      let input: Record<string, unknown> = { message: "fixture" + "@example.com", id: "diagnostic" };
+      let expected: Record<string, unknown> = { message: "[REDACTED_EMAIL]", id: "diagnostic" };
+      for (let i = 1; i < depth; i++) {
+        input = arrays ? { items: [[input]] } : { next: input };
+        expected = arrays ? { items: [[expected]] } : { next: expected };
+      }
+      assert.deepEqual(redactRecord(input), expected);
+    }
+  }
+  for (let depth = 1; depth <= 12; depth++) {
+    let value: unknown = "fixture" + "@example.com";
+    let expected: unknown = "[REDACTED_EMAIL]";
+    for (let i = 0; i < depth; i++) {
+      value = [value];
+      expected = [expected];
+    }
+    assert.deepEqual(redactRecord({ value }), { value: expected });
+  }
 });

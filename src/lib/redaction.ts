@@ -1,13 +1,17 @@
+import { redactNumericParts } from "./diagnostic-tokens.ts";
+
 export const DEFAULT_REDACTION_RULES = ["email", "phone", "credit_card", "api_key", "ssn"] as const;
 
 export type RedactionRule = (typeof DEFAULT_REDACTION_RULES)[number];
+
+const PRIVATE_FIELD = /(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|signature|(?:^|[_-])sig)$/i;
 
 const PATTERNS: Record<RedactionRule, { pattern: RegExp; replacement: string }> = {
   email: { pattern: /[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,255}\.[A-Z]{2,}/gi, replacement: "[REDACTED_EMAIL]" },
   phone: { pattern: /(?:\+?\d[\d .()\-]{7,}\d)/g, replacement: "[REDACTED_PHONE]" },
   credit_card: { pattern: /(?:\d[ -]?){12,18}\d/g, replacement: "[REDACTED_CARD]" },
   api_key: {
-    pattern: /(?:sk|pk|uncoil_sk_live|api[_-]?key)[A-Za-z0-9_\-.]{8,}/gi,
+    pattern: /(?:(?:uncoil|tracify)_sk_[A-Za-z0-9_\-.]{8,}|api[_-]?key[A-Za-z0-9_\-.]{8,}|(?:sk|pk)[_-](?:live|test|proj|ant)[_-][A-Za-z0-9_\-.]{3,}|(?<![A-Za-z0-9_])(?:sk|pk)[_-][A-Za-z0-9_\-.]{7,})/gi,
     replacement: "[REDACTED_API_KEY]",
   },
   ssn: { pattern: /\b\d{3}-\d{2}-\d{4}\b/g, replacement: "[REDACTED_SSN]" },
@@ -21,6 +25,11 @@ function normalizeRules(rules: string[] | undefined): RedactionRule[] {
 function applyRule(value: string, rule: RedactionRule) {
   if (rule === "email" && !value.includes("@")) return value;
   const { pattern, replacement } = PATTERNS[rule];
+  if (rule === "api_key") {
+    value = value.replace(/([?&][\w-]{0,40}(?:token|password|passwd|secret|key|sig|signature|credential)[\w-]{0,40}=)[^&\s"'#]+/gi, "$1[REDACTED_SECRET]");
+    value = value.replace(pattern, replacement);
+    return value.replace(/(\b[\w-]{0,40}(?:password|passwd|secret|token|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!\[REDACTED_[A-Z_]+\](?:["'\s,;}&#]|$))[^\s"',;&}#]+/gi, "$1[REDACTED_SECRET]");
+  }
   return value.replace(pattern, replacement);
 }
 
@@ -36,33 +45,40 @@ function redactPhones(value: string, rules: RedactionRule[]) {
 }
 
 export function redactString(value: string, rules?: string[]) {
-  const selected = normalizeRules(rules);
-  return selected.reduce(
-    (current, rule) => (rule === "phone" ? redactPhones(current, selected) : applyRule(current, rule)),
-    value,
-  );
+  return redactText(value, normalizeRules(rules), true);
+}
+
+function redactText(value: string, selected: RedactionRule[], diagnostics: boolean) {
+  return selected.reduce((current, rule) => {
+    const apply = (part: string) => rule === "phone" ? redactPhones(part, selected) : applyRule(part, rule);
+    return diagnostics && (rule === "phone" || rule === "credit_card" || rule === "ssn")
+      ? redactNumericParts(current, apply)
+      : apply(current);
+  }, value);
 }
 
 export function redactRecord(value: Record<string, unknown>, rules?: string[], depth = 0): Record<string, unknown> {
-  if (depth > 8) return { ...value };
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
-      key,
-      typeof item === "string"
-        ? redactString(item, rules)
-        : Array.isArray(item)
-          ? item.map((entry) =>
-              typeof entry === "string"
-                ? redactString(entry, rules)
-                : entry && typeof entry === "object"
-                  ? redactRecord(entry as Record<string, unknown>, rules, depth + 1)
-                  : entry,
-            )
-          : item && typeof item === "object"
-            ? redactRecord(item as Record<string, unknown>, rules, depth + 1)
-            : item,
-    ]),
-  );
+  const selected = normalizeRules(rules);
+  const ancestors = new WeakSet<object>();
+  function clean(item: unknown, level: number, arrays: number, sensitive: boolean): unknown {
+    if (sensitive && selected.includes("api_key") && item != null) return SECRET_MASK;
+    if (arrays > 32) return "[REDACTED_DEEP]";
+    if (typeof item === "string") return redactText(item, selected, !sensitive);
+    if (!item || typeof item !== "object") return item;
+    if (level > 8) return "[REDACTED_DEEP]";
+    if (ancestors.has(item)) return "[REDACTED_CYCLE]";
+    ancestors.add(item);
+    try {
+      if (Array.isArray(item)) return item.map((entry) => clean(entry, level, arrays + 1, sensitive));
+      return Object.fromEntries(Object.entries(item).map(([key, entry]) => [
+        key, clean(entry, level + 1, arrays, sensitive || PRIVATE_FIELD.test(key)),
+      ]));
+    } finally {
+      ancestors.delete(item);
+    }
+  }
+  const result = clean(value, depth, 0, false);
+  return typeof result === "object" && result !== null ? result as Record<string, unknown> : { value: result };
 }
 
 export function redactPayload(value: unknown, rules?: string[]) {

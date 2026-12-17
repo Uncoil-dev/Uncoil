@@ -255,3 +255,20 @@ describe("POST /api/ingest rejections", () => {
     expect(junk.headers.get("X-Request-Id")).toMatch(/^[0-9a-f-]{36}$/);
   });
 });
+
+it("masks deeply nested metadata before persistence and honors disabled redaction", async () => {
+  state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now() };
+  state.seen.clear();
+  vi.mocked(persistSpan).mockReset();
+  let metadata: unknown = { message: "fixture" + "@example.com", credential: "uncoil_sk_" + "eu_abcdefghijk" };
+  for (let i = 0; i < 5; i++) metadata = { items: [metadata] };
+  const body = JSON.stringify({ ...span, metadata });
+  expect((await call(body)).status).toBe(202);
+  const event = vi.mocked(persistSpan).mock.calls[0][0];
+  expect(JSON.stringify(event.metadata)).not.toContain("fixture" + "@example.com");
+  expect(JSON.stringify(event.metadata)).not.toContain("uncoil_sk_" + "eu_abcdefghijk");
+  state.seen.clear();
+  state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), redactionEnabled: false };
+  await call(body);
+  expect(vi.mocked(persistSpan).mock.calls[1][0].metadata).toEqual(metadata);
+});

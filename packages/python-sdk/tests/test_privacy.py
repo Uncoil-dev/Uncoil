@@ -183,3 +183,66 @@ def test_off_keeps_a_safe_error_code_without_the_message(requests_sent):
     # The failed call and the run it opened both keep the status; an error without a code gets none.
     assert codes == [("ConnectionResetError", errno.errorcode[errno.ECONNRESET]), ("RateLimitError", "429"), ("RateLimitError", "429"), ("ValueError", "None")]
     limited.close()
+
+def test_deterministic_diagnostic_corpus_and_mixed_values():
+    import hashlib
+    redact = uncoil.build_redactor()
+    for i in range(10_000):
+        b = bytearray(hashlib.sha256(f"uncoil-redaction-v1:{i}".encode()).digest()[:16])
+        b[6] = (b[6] & 15) | 64
+        b[8] = (b[8] & 63) | 128
+        h = b.hex()
+        value = "-".join((h[:8], h[8:12], h[12:16], h[16:20], h[20:]))
+        if i % 2:
+            value = value.upper()
+        for text in (f"id ({value}).", json.dumps({"id": value}, separators=(",", ":"))):
+            assert redact(text) == text, f"corpus index {i}"
+    for text in ("basket_total", "skipValidation", "2026-12-16", "2026-12-16T12:34:56Z", "2024-02-29", "12345678-1234-4234-8234-123456789012"):
+        assert redact(text) == text
+    assert redact("2026-12-16 call +1 (555) 123-4567") == "2026-12-16 call [redacted]"
+    assert redact("12345678-1234-4234-8234-123456789012, 4111 1111 1111 1111") == "12345678-1234-4234-8234-123456789012, [redacted]"
+
+
+def test_serialized_secrets_remain_masked_with_diagnostics(requests_sent):
+    client = make()
+    identifier = "12345678-1234-4234-8234-123456789012"
+    secret = "sk-" + "synthetic1234567890abcdef"
+    client.ingest(runId="redaction", spanType="tool_call",
+                  input={"id": identifier, "password": identifier, "key": secret},
+                  output=f"at 2026-12-16T12:34:56Z email a@example.test")
+    sent = spans(requests_sent, client)[0]
+    assert identifier in sent["input"]
+    assert f'"password": "[redacted]"' in sent["input"]
+    assert secret not in sent["input"] and "a@example.test" not in sent["output"]
+    assert "2026-12-16T12:34:56Z" in sent["output"]
+
+def test_redaction_positive_controls_and_options(requests_sent):
+    redact = uncoil.build_redactor(replacement="<hidden>")
+    phone = "+1 (555) 123-4567"
+    card = "4111 1111 1111 1111"
+    email = "a@example.test"
+    identifier = "12345678-1234-4234-8234-123456789012"
+    for value in (phone, card, email):
+        text = f"é ({value}),\n{identifier}"
+        masked = redact(text)
+        assert value not in masked and identifier in masked
+        assert redact(masked) == masked
+    assert uncoil.build_redactor(pii=False) is None
+    assert uncoil.build_redactor(pii=False, patterns=["literal"], replacement="X")("literal " + identifier) == "X " + identifier
+    for text in ("- " * 100_000, "x" * 200_000, "%”" * 100_000):
+        import time
+        start = time.monotonic()
+        redact(text)
+        assert time.monotonic() - start < 2
+    client = make()
+    secret = "sk-" + "synthetic1234567890abcdef"
+    client.ingest(runId="positive", spanType="tool_call",
+                  input={"password": identifier, "token": identifier, "api_key": secret},
+                  output=f"{email} {phone} {card}", metadata={"nested": [{"id": identifier}]})
+    sent = spans(requests_sent, client)[0]
+    assert identifier not in sent["input"] and secret not in sent["input"]
+    assert all(value not in sent["output"] for value in (email, phone, card))
+
+def test_adjacent_diagnostic_dates_remain_readable():
+    text = "2026-12-16 2026-12-17"
+    assert uncoil.build_redactor()(text) == text

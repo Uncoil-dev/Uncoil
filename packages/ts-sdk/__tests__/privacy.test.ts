@@ -173,3 +173,35 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
     expect(JSON.stringify(spansSent())).not.toContain(SECRET);
   });
 });
+
+it("keeps the deterministic diagnostic corpus and masks mixed values", async () => {
+  const { createHash } = await import("node:crypto");
+  const { buildRedactor } = await import("../src/index");
+  const redact = buildRedactor()!;
+  for (let i = 0; i < 10_000; i++) {
+    const b = createHash("sha256").update(`uncoil-redaction-v1:${i}`).digest().subarray(0, 16);
+    b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    const h = b.toString("hex");
+    const id = [h.slice(0,8), h.slice(8,12), h.slice(12,16), h.slice(16,20), h.slice(20)].join("-");
+    const value = i % 2 ? id.toUpperCase() : id;
+    for (const text of [`id (${value}).`, JSON.stringify({ id: value })]) {
+      if (redact(text) !== text) throw new Error(`corpus index ${i}`);
+    }
+  }
+  for (const text of ["basket_total", "skipValidation", "2026-12-16", "2026-12-16T12:34:56Z", "2024-02-29", "12345678-1234-4234-8234-123456789012"]) expect(redact(text)).toBe(text);
+  expect(redact("2026-12-16 call +1 (555) 123-4567")).toBe("2026-12-16 call [redacted]");
+  expect(redact("12345678-1234-4234-8234-123456789012, 4111 1111 1111 1111")).toBe("12345678-1234-4234-8234-123456789012, [redacted]");
+});
+
+it("keeps diagnostics in serialized spans without exposing credentials", async () => {
+  const client = make();
+  const id = "12345678-1234-4234-8234-123456789012";
+  const secret = "sk-" + "synthetic1234567890abcdef";
+  await client.ingest({ runId: "redaction", spanType: "tool_call", input: { id, password: id, key: secret }, output: "at 2026-12-16T12:34:56Z email a@example.test" });
+  await client.flush();
+  const [span] = spansSent();
+  expect(String(span.input).includes(id)).toBe(true);
+  expect(String(span.input).includes(secret)).toBe(false);
+  expect(String(span.output).includes("a@example.test")).toBe(false);
+  expect(String(span.output).includes("2026-12-16T12:34:56Z")).toBe(true);
+});

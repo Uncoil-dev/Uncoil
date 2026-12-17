@@ -1,3 +1,19 @@
+import { EXCLUDE_PREFIX } from "@/lib/trace-search";
+
+/** Carry the trace-name selection from Tracing into Sessions. */
+export function sessionInvestigationHref(href: string, pathname: string, search: string) {
+  if (!/\/tracing\/?$/.test(pathname)) return href;
+  const source = new URLSearchParams(search);
+  const [path, existing] = href.split("?");
+  const target = new URLSearchParams(existing);
+  for (const key of ["traceName", `${EXCLUDE_PREFIX}traceName`]) {
+    if (source.has(key) && !target.has(key)) target.set(key, source.get(key)!);
+  }
+  if (!target.has("traceName") && !target.has(`${EXCLUDE_PREFIX}traceName`)) return href;
+  for (const key of ["range", "from", "to"]) if (source.has(key) && !target.has(key)) target.set(key, source.get(key)!);
+  return `${path}?${target}`;
+}
+
 export type SidebarLeaf = { title: string; href: string; external?: boolean; badge?: "New" };
 
 /** Links under Observe. Costs needs a real project or the demo; the playground has no costs page. */

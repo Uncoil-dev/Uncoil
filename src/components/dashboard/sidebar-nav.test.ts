@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lockedForVisitors, observeLeaves, scrollFades } from "./sidebar-nav";
+import { lockedForVisitors, observeLeaves, scrollFades, sessionInvestigationHref } from "./sidebar-nav";
 
 const href = (view: string) => `/dashboard/p1/${view}`;
 
@@ -58,4 +58,16 @@ describe("scrollFades", () => {
   it("shows no fade when everything fits, even with sub-pixel rounding", () => {
     expect(scrollFades({ scrollTop: 0, scrollHeight: 500.5, clientHeight: 500 })).toEqual({ top: false, bottom: false });
   });
+});
+
+it("carries only the trace-name investigation and time range into Sessions", () => {
+  const name = "alpha, O'Brien 50% 日本";
+  const search = new URLSearchParams({ traceName: encodeURIComponent(name), not_traceName: "beta", range: "7d", status: "error" });
+  const href = sessionInvestigationHref("/demo/project/sessions", "/demo/project/tracing", search.toString());
+  const params = new URL(href, "http://localhost").searchParams;
+  expect(params.get("traceName")).toBe(encodeURIComponent(name));
+  expect(params.get("not_traceName")).toBe("beta");
+  expect(params.get("range")).toBe("7d");
+  expect(params.has("status")).toBe(false);
+  expect(sessionInvestigationHref("/demo/project/sessions", "/demo/project/users", search.toString())).toBe("/demo/project/sessions");
 });

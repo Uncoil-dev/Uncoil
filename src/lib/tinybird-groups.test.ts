@@ -170,3 +170,18 @@ test("counts failures from scoped run outcomes without applying group search to 
     assert.doesNotMatch(inner, /needle|environment =/);
   }
 });
+
+test("session trace names scope whole runs in rows, totals and environments", async () => {
+  await listGroups("p'1", "session", filters({ traceNames: ["alpha", "O'Brien, 50% 日本"], excludedTraceNames: ["beta"], environment: "prod" }));
+  assert.equal(g.__sql.length, 3);
+  for (const sql of g.__sql) {
+    assert.match(sql, /runId IN \(SELECT runId FROM spans WHERE projectId = 'p''1' AND createdAt >= .*? AND createdAt <= .*? AND traceName IN \('alpha','O''Brien, 50% 日本'\)\)/);
+    assert.match(sql, /runId NOT IN \(SELECT runId FROM spans WHERE projectId = 'p''1' AND createdAt >= .*? AND createdAt <= .*? AND traceName IN \('beta'\)\)/);
+  }
+  g.__sql = [];
+  await listGroups("p", "user", filters({ traceNames: ["alpha"], excludedTraceNames: ["beta"] }));
+  for (const sql of g.__sql) assert.doesNotMatch(sql, /traceName IN/);
+  g.__sql = [];
+  await listGroups("p", "session", base);
+  for (const sql of g.__sql) assert.doesNotMatch(sql, /traceName IN/);
+});

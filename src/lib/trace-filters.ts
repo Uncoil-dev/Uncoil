@@ -1,3 +1,5 @@
+import { facetValues } from "./facet-values";
+export { facetValues } from "./facet-values";
 import { validTraceSort } from "./trace-sort";
 import { isTopicId } from "@/lib/trace-topics";
 import { EXCLUDE_PREFIX } from "@/lib/trace-search";
@@ -33,13 +35,6 @@ function edge(value: string | null) {
   const source = stepKey(from?.slice(0, 200));
   const target = stepKey(to?.slice(0, 200));
   return source && target && extra === undefined ? { from: source, to: target } : undefined;
-}
-
-/** Checkbox filters travel as comma-separated, individually URI-encoded values: `modelId=a,b%2Cc`. */
-export function facetValues(raw: string | null) {
-  if (!raw) return undefined;
-  const values = raw.split(",").map((part) => { try { return decodeURIComponent(part).slice(0, 200); } catch { return ""; } }).filter(Boolean);
-  return values.length ? [...new Set(values)].slice(0, 50) : undefined;
 }
 
 /** Names the first status or numeric parameter that is present but unusable, so a route can answer 400 instead of silently listing something else. */

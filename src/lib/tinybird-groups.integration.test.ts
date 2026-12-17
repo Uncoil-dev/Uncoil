@@ -7,6 +7,7 @@ import { parseGroupFilters } from "./group-filters";
 import { listTraces, traceAgentTable } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { traceCsv } from "./trace-csv";
+import { groupCsv } from "@/components/dashboard/groups/group-explorer";
 
 const url = process.env.CLICKHOUSE_URL;
 if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
@@ -22,9 +23,9 @@ async function run(sql: string) {
 const ts = (minutesAgo: number) => `toDateTime(${Math.floor((NOW - minutesAgo * 60_000) / 1000)})`;
 const esc = (value: string) => value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 
-type Step = { run: string; session: string; user: string; env?: string; type?: string; cost: number; model?: string; at: number; err?: string; tin?: number; tout?: number };
+type Step = { run: string; session: string; user: string; env?: string; type?: string; cost: number; model?: string; at: number; err?: string; tin?: number; tout?: number; name?: string; parent?: string; metadata?: string };
 async function insert(steps: Step[], project = P) {
-  const values = steps.map((s, i) => `('${esc(`${s.run}-${i}`)}','${esc(s.run)}','${project}','${s.type ?? "llm"}','in','out',100,${s.cost},'${s.model ?? "gpt-x"}','','','${esc(s.session)}','${esc(s.user)}','${s.env ?? "prod"}','',[],'agent','{}',${s.tin ?? 10},${s.tout ?? 5},'${s.err ? "Boom" : ""}',${ts(s.at)})`).join(",");
+  const values = steps.map((s, i) => `('${esc(`${s.run}-${i}`)}','${esc(s.run)}','${project}','${s.type ?? "llm"}','in','out',100,${s.cost},'${s.model ?? "gpt-x"}','','${esc(s.parent ?? '')}','${esc(s.session)}','${esc(s.user)}','${s.env ?? "prod"}','',[],'${esc(s.name ?? 'agent')}','${esc(s.metadata ?? '{}')}',${s.tin ?? 10},${s.tout ?? 5},'${s.err ? "Boom" : ""}',${ts(s.at)})`).join(",");
   await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,inputTokens,outputTokens,errorType,createdAt) VALUES ${values}`);
 }
 
@@ -186,5 +187,63 @@ describe.skipIf(!url)("terminal outcomes against ClickHouse", () => {
     expect(withEvals.rows.map((r) => [r.id, r.failedRuns])).toEqual([["aux", 1], ["eval", 1]]);
     const users = await listGroups("outcome_aux", "user", groupFilters());
     expect(users.untagged).toMatchObject({ runs: 2, failedRuns: 1 });
+  });
+});
+
+describe.skipIf(!url)("investigation names against ClickHouse", () => {
+  const project = "investigation_fixture";
+  const literal = "alpha, O'Brien 50% 日本";
+  const second = Math.floor(NOW / 1000);
+  const groupFilters = (extra: Record<string, string> = {}) => parseGroupFilters(new URLSearchParams({
+    from: String((second - 3600) * 1000), to: String((second + 1) * 1000), sort: "id", dir: "asc", ...extra,
+  }), (second + 1) * 1000);
+  beforeAll(async () => {
+    await run("ALTER TABLE spans DELETE WHERE projectId IN ('investigation_fixture', 'investigation_other') SETTINGS mutations_sync = 2");
+    await insert([
+      { run: "a1", session: "S1", user: "u", name: "alpha", cost: 1, at: 20 },
+      { run: "a1", session: "S1", user: "u", name: "", parent: "a1-0", cost: 2, at: 20, tin: 20, tout: 7 },
+      { run: "b1", session: "S1", user: "u", name: "beta", cost: 8, at: 19 },
+      { run: "a2", session: "S2", user: "v", name: "alpha", cost: 4, at: 18 },
+      { run: "b3", session: "S3", user: "w", name: "beta", cost: 16, at: 17 },
+      { run: "literal", session: "S4", user: "z", name: literal, cost: 32, at: 16 },
+      { run: "eval", session: "SE", user: "e", name: "alpha", cost: 64, at: 15, metadata: '{"eval":true}' },
+      { run: "old", session: "old", user: "u", name: "alpha", cost: 100, at: 120 },
+    ], project);
+    await insert([{ run: "foreign", session: "foreign", user: "x", name: "alpha", cost: 100, at: 10 }], "investigation_other");
+  });
+  it("keeps complete matching runs and excludes other runs before grouping", async () => {
+    const alpha = await listGroups(project, "session", groupFilters({ traceName: "alpha" }));
+    expect(alpha.rows.map((r) => r.id)).toEqual(["S1", "S2"]);
+    expect(alpha.stats).toMatchObject({ groups: 2, runs: 2, totalCostUsd: 7, tokens: 57 });
+    expect(alpha.rows[0]).toMatchObject({ runs: 1, spanCount: 2, totalCostUsd: 3, inputTokens: 30, outputTokens: 12 });
+    const both = await listGroups(project, "session", groupFilters({ traceName: "alpha,beta" }));
+    expect(both.rows.map((r) => r.id)).toEqual(["S1", "S2", "S3"]);
+    expect(both.stats).toMatchObject({ groups: 3, runs: 4, totalCostUsd: 31 });
+    const excluded = await listGroups(project, "session", groupFilters({ traceName: "alpha,beta", not_traceName: "beta" }));
+    expect(excluded.rows.map((r) => r.id)).toEqual(["S1", "S2"]);
+    expect(excluded.stats).toMatchObject({ runs: 2, totalCostUsd: 7 });
+    const none = await listGroups(project, "session", groupFilters({ traceName: "missing" }));
+    expect(none.rows).toEqual([]);
+    expect(none.stats).toMatchObject({ groups: 0, runs: 0, totalCostUsd: 0, tokens: 0 });
+    const named = await listGroups(project, "session", groupFilters({ traceName: encodeURIComponent(literal) }));
+    expect(named.rows.map((r) => r.id)).toEqual(["S4"]);
+    const combined = await listGroups(project, "session", groupFilters({ traceName: "alpha,beta", not_traceName: "beta", q: "u", environment: "prod", sort: "totalCostUsd", dir: "desc", pageSize: "10" }));
+    expect(combined.rows.map((r) => r.id)).toEqual(["S1"]);
+    expect(combined.environments).toEqual([{ value: "prod", groups: 1 }]);
+    const page = await listGroups(project, "session", { ...groupFilters({ traceName: "alpha,beta", sort: "totalCostUsd", dir: "desc" }), pageSize: 1, page: 1 });
+    expect(page.rows.map((r) => r.id)).toEqual(["S1"]);
+    expect(page.total).toBe(3);
+    const csv = groupCsv("session", excluded.rows);
+    expect(csv).toContain('"S1"');
+    expect(csv).toContain('"S2"');
+    expect(csv).not.toContain('"S3"');
+    const shown = await listGroups(project, "session", groupFilters({ traceName: "alpha", evals: "1" }));
+    expect(shown.rows.map((r) => r.id)).toEqual(["S1", "S2", "SE"]);
+    const unfiltered = await listGroups(project, "session", groupFilters());
+    expect(unfiltered.total).toBe(4);
+    const users = await listGroups(project, "user", groupFilters({ traceName: "missing" }));
+    expect(users.total).toBe(5);
+    const detail = await groupDetail(project, "session", "S1", (second + 1) * 1000);
+    expect(detail.row).toMatchObject({ runs: 2, totalCostUsd: 11 });
   });
 });

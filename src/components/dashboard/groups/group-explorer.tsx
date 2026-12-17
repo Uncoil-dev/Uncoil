@@ -6,6 +6,8 @@ import { GROUP_SORTS, type GroupKind } from "@/lib/group-filters";
 import { RANGES } from "../tracing/time-range-picker";
 import { downloadFile, toCsv } from "../tracing/format";
 import { readJson } from "@/lib/safe-json";
+import { facetValues } from "@/lib/facet-values";
+import { EXCLUDE_PREFIX } from "@/lib/trace-search";
 import { KIND_TEXT } from "./kind-text";
 import type { GroupView, ListResponse, Query } from "./group-view";
 import { SessionsView } from "./sessions-view";
@@ -19,6 +21,51 @@ function currentUrlQuery(): Query {
   const query: Query = {};
   for (const [key, value] of new URLSearchParams(window.location.search)) if (value) query[key] = value.slice(0, key === "q" || key === "id" ? 200 : 4096);
   return query;
+}
+
+/** Apply a filter change while keeping the current page valid. */
+export function patchGroupQuery(current: Query, patch: Query, resetPage = true): Query {
+  const next = { ...current, ...patch };
+  if (resetPage && !("page" in patch)) delete next.page;
+  for (const key of Object.keys(next)) if (next[key] === "") delete next[key];
+  return next;
+}
+
+/** Build the list request without detail or view state. */
+export function groupRequestParams(query: Query, now: number) {
+  const params = new URLSearchParams();
+  const range = RANGES.find((item) => item.id === query.range);
+  const to = query.to ? Number(query.to) : now;
+  params.set("to", String(to));
+  params.set("from", query.from ?? String(to - (range?.ms ?? 2_592_000_000)));
+  for (const [key, value] of Object.entries(query)) if (!VIEW_KEYS.includes(key)) params.set(key, value);
+  return params;
+}
+
+export async function fetchGroupList(base: string, params: URLSearchParams, many: string) {
+  const response = await fetch(`${base}?${params}`, { cache: "no-store" });
+  const body = await readJson<ListResponse>(response);
+  if (!response.ok) throw new Error(body.error ?? `Could not load ${many} (error ${response.status}). Try again in a moment.`);
+  return body;
+}
+
+/** Each name can be removed independently while retaining the other selections. */
+export function groupNameFilters(query: Query) {
+  return ["traceName", `${EXCLUDE_PREFIX}traceName`].flatMap((key) => {
+    const values = facetValues(query[key]) ?? [];
+    return values.map((value) => ({
+      key: `${key}:${value}`,
+      label: `${key === "traceName" ? "Trace name" : "Trace name not"}: ${value}`,
+      patch: { [key]: values.filter((item) => item !== value).map(encodeURIComponent).join(",") },
+    }));
+  });
+}
+
+export function groupCsv(kind: GroupKind, rows: ListResponse["rows"]) {
+  return toCsv(
+    [KIND_TEXT[kind].one, KIND_TEXT[kind].other, "Runs", "Failed runs", "Cost (USD)", "Tokens", "First seen (UTC)", "Last seen (UTC)", "Environment", "Top model"],
+    rows.map((row) => [row.id, kind === "session" ? row.other : String(row.others), row.runs, row.failedRuns, row.totalCostUsd, row.inputTokens + row.outputTokens, row.firstSeenAt, row.lastSeenAt, row.environment, row.topModel]),
+  );
 }
 
 export { KIND_TEXT };
@@ -41,41 +88,51 @@ export function GroupExplorer({ projectId, kind, initialQuery, basePath }: { pro
 
   useEffect(() => { const timer = setInterval(() => setClock(Date.now()), 10_000); return () => clearInterval(timer); }, []);
 
+  const pushDetail = useRef(false);
+  const detailInHistory = useRef(false);
   const update = useCallback((patch: Query, resetPage = true) => {
-    setQuery((current) => {
-      const next: Query = { ...current, ...patch };
-      if (resetPage && !("page" in patch)) delete next.page;
-      for (const key of Object.keys(next)) if (next[key] === "") delete next[key];
-      return next;
-    });
-  }, []);
+    if ("id" in patch) {
+      if (patch.id && !selected) {
+        pushDetail.current = true;
+        detailInHistory.current = true;
+      } else if (!patch.id && selected && detailInHistory.current) {
+        detailInHistory.current = false;
+        window.history.back();
+        return;
+      }
+    }
+    setQuery((current) => patchGroupQuery(current, patch, resetPage));
+  }, [selected]);
+
+  useEffect(() => {
+    const onPop = () => {
+      pushDetail.current = false;
+      detailInHistory.current = false;
+      const next: Query = { range: "30d", ...(kind === "user" ? { sort: "totalCostUsd", dir: "desc" } : {}), ...currentUrlQuery() };
+      setQuery(next);
+      setDraft(next.q ?? "");
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [kind]);
 
   useEffect(() => {
     const params = new URLSearchParams(query);
-    window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
+    const href = `${window.location.pathname}${params.size ? `?${params}` : ""}`;
+    if (pushDetail.current) {
+      pushDetail.current = false;
+      window.history.pushState(null, "", href);
+    } else window.history.replaceState(null, "", href);
   }, [query]);
 
-  const apiParams = useMemo(() => {
-    const params = new URLSearchParams();
-    const range = RANGES.find((item) => item.id === query.range);
-    const to = query.to ? Number(query.to) : now;
-    params.set("to", String(to));
-    params.set("from", query.from ?? String(to - (range?.ms ?? 2_592_000_000)));
-    for (const [key, value] of Object.entries(query)) if (!VIEW_KEYS.includes(key)) params.set(key, value);
-    return params;
-  }, [query, now]);
-  const requestKey = apiParams.toString();
+  const requestKey = groupRequestParams(query, now).toString();
+  const apiParams = useMemo(() => new URLSearchParams(requestKey), [requestKey]);
   const loading = settledKey !== requestKey;
   const base = `/api/projects/${encodeURIComponent(projectId)}/groups/${kind}`;
 
   const load = useCallback(() => {
     const id = ++requestId.current;
-    fetch(`${base}?${apiParams}`, { cache: "no-store" })
-      .then(async (response) => {
-        const body = await readJson<ListResponse>(response);
-        if (!response.ok) throw new Error(body.error ?? `Could not load ${text.many} (error ${response.status}). Try again in a moment.`);
-        return body;
-      })
+    fetchGroupList(base, apiParams, text.many)
       .then((body) => { if (id !== requestId.current) return; setData(body); setError(null); setSettledKey(requestKey); })
       .catch((reason: unknown) => {
         if (id !== requestId.current) return;
@@ -83,6 +140,7 @@ export function GroupExplorer({ projectId, kind, initialQuery, basePath }: { pro
         setSettledKey(requestKey);
       });
   }, [apiParams, base, requestKey, text.many]);
+
   useEffect(() => { load(); }, [load]);
 
   const isLive = live && !query.from && !query.to;
@@ -159,13 +217,12 @@ export function GroupExplorer({ projectId, kind, initialQuery, basePath }: { pro
   }, [selectIndex, selected, update]);
 
   function exportCsv() {
-    downloadFile(`${text.many}-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.csv`, toCsv(
-      [text.one, text.other, "Runs", "Failed runs", "Cost (USD)", "Tokens", "First seen (UTC)", "Last seen (UTC)", "Environment", "Top model"],
-      rows.map((row) => [row.id, kind === "session" ? row.other : String(row.others), row.runs, row.failedRuns, row.totalCostUsd, row.inputTokens + row.outputTokens, row.firstSeenAt, row.lastSeenAt, row.environment, row.topModel]),
-    ), "text/csv;charset=utf-8");
+    if (loading || error) return;
+    downloadFile(`${text.many}-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.csv`, groupCsv(kind, rows), "text/csv;charset=utf-8");
   }
 
   const filters = [
+    ...(kind === "session" ? groupNameFilters(query).map((filter) => ({ ...filter, remove: () => update(filter.patch) })) : []),
     ...(query.q ? [{ key: "q", label: `Search: ${query.q}` }] : []),
     ...(query.environment ? [{ key: "environment", label: `Environment: ${query.environment}` }] : []),
     ...(query.status ? [{ key: "status", label: query.status === "error" ? "With errors only" : "Healthy only" }] : []),
@@ -174,8 +231,8 @@ export function GroupExplorer({ projectId, kind, initialQuery, basePath }: { pro
   const root = basePath ?? `/dashboard/${encodeURIComponent(projectId)}`;
   const view: GroupView = {
     kind, projectId, basePath: root, query, update, data, rows, stats, total, page, pageSize, pageCount, sort, direction, loading, error, load,
-    isLive, fixedWindow: Boolean(query.from || query.to), refresh: () => { setNow(Date.now()); load(); }, exportCsv, now, clock, setNow,
-    draft, setDraft, searchRef, filters, clearFilters: () => { setDraft(""); update({ q: "", environment: "", status: "", evals: "" }); },
+    isLive, fixedWindow: Boolean(query.from || query.to), refresh: () => { if (isLive) setNow(Date.now()); else load(); }, exportCsv, now, clock, setNow,
+    draft, setDraft, searchRef, filters, clearFilters: () => { setDraft(""); update({ q: "", environment: "", status: "", evals: "", traceName: "", [`${EXCLUDE_PREFIX}traceName`]: "" }); },
     selected, selectedRow: rows.find((row) => row.id === selected) ?? null, fresh, selectIndex,
     open: (targetKind, id) => { router.push(`${root}/${KIND_TEXT[targetKind].route}?id=${encodeURIComponent(id)}`); },
   };

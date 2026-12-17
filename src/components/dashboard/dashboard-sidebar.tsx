@@ -27,7 +27,7 @@ import { usePathname, useParams, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { HelpMenu } from "@/components/dashboard/help-menu";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
-import { lockedForVisitors, observeLeaves, scrollFades, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
+import { lockedForVisitors, observeLeaves, scrollFades, sessionInvestigationHref, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
 import { FinishSetupCard, PinButton, PinnedSection, recordRecent, useRecents, usePins, useSavedViews } from "@/components/dashboard/sidebar-extras";
 
 type Icon = React.ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -157,6 +157,8 @@ export function DashboardSidebar({
     [hasProject, workspaceHref],
   );
 
+  const currentSearch = searchParams.toString();
+
   const sections = useMemo<NavSection[]>(() => {
     const help: NavSection = {
       id: "help",
@@ -182,7 +184,8 @@ export function DashboardSidebar({
             title: "Observe",
             icon: Activity,
             children: [
-              ...observeLeaves({ liveProject, demo, synthetic: isSynthetic, href: workspaceHref }),
+              ...observeLeaves({ liveProject, demo, synthetic: isSynthetic, href: workspaceHref }).map((leaf) =>
+              leaf.title === "Sessions" ? { ...leaf, href: sessionInvestigationHref(leaf.href, pathname, currentSearch) } : leaf),
               ...savedViewLeaves,
             ],
           },
@@ -233,9 +236,8 @@ export function DashboardSidebar({
       },
       help,
     ];
-  }, [demo, hasProject, isSynthetic, liveProject, projectId, savedViews, workspaceHref]);
+  }, [currentSearch, demo, hasProject, isSynthetic, liveProject, pathname, projectId, savedViews, workspaceHref]);
 
-  const currentSearch = searchParams.toString();
   // With no project yet, `/dashboard/<page>` would be read as a project id and the page would
   // sit on its loading skeleton, so every in-app link falls back to the project start page.
   const resolveHref = useCallback(

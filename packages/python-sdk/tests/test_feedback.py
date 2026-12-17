@@ -98,3 +98,359 @@ def test_feedback_status_is_reported(status):
     client.feedback("t", False)
     expected = [] if status == 201 else [("score_failed", status), ("feedback_failed", status)]
     assert [(e.code, e.status) for e in errors] == expected
+
+def test_immediate_signals_wait_for_ingest(monkeypatch):
+    import threading
+    from types import SimpleNamespace
+    from uncoil import flush
+    entered, release = threading.Event(), threading.Event()
+    signals = []
+    class Transport:
+        def post(self, url, **kw):
+            if url.endswith("/api/ingest"):
+                entered.set()
+                assert release.wait(5)
+            else:
+                signals.append(kw["json"])
+            return SimpleNamespace(status_code=201)
+    client = UncoilClient(api_key=KEY, project_id="p", spool=False)
+    client._http = Transport()
+    client.ingest(runId="ordering-test", spanId="root", spanType="run_end")
+    try:
+        assert entered.wait(2)
+        client.score("ordering-test", "correct", False)
+        client.score("ordering-test", "correct", True)
+        client.feedback("ordering-test", 0)
+        assert signals == []
+        assert not client.flush(0.01)
+    finally:
+        release.set()
+    assert flush(3)
+    assert [s["value"] for s in signals if "name" in s] == [False, True]
+    assert [s["value"] for s in signals if "name" not in s] == [0]
+
+def test_targeted_span_waits_and_unrelated_scopes_do_not():
+    import threading
+    from types import SimpleNamespace
+    entered, release = threading.Event(), threading.Event()
+    sent = []
+    class Transport:
+        def post(self, url, **kw):
+            body = kw["json"]
+            if url.endswith("/api/ingest"):
+                if body["spanId"] == "child":
+                    entered.set()
+                    assert release.wait(5)
+            else:
+                sent.append(body)
+            return SimpleNamespace(status_code=201)
+    writer = UncoilClient(api_key=KEY, project_id="p", spool=False)
+    scorer = UncoilClient(api_key=KEY, project_id="p", spool=False)
+    other = UncoilClient(api_key=KEY + "x", project_id="p", spool=False)
+    project = UncoilClient(api_key=KEY, project_id="other", spool=False)
+    for c in (writer, scorer, other, project):
+        c._http = Transport()
+    writer.ingest(runId="targeted", spanId="root", spanType="run_end")
+    writer.ingest(runId="targeted", spanId="child", parentSpanId="root", spanType="tool")
+    try:
+        assert entered.wait(2)
+        scorer.feedback("targeted", False, span_id="child")
+        scorer.feedback("historical", True)
+        other.feedback("targeted", True)
+        project.feedback("targeted", True)
+        assert len(sent) == 3
+        assert not scorer.flush(0.01)
+    finally:
+        release.set()
+    assert scorer.flush(3) and writer.flush(3)
+    assert sent[-1]["spanId"] == "child"
+
+
+@pytest.mark.parametrize("status", [403, 422, 500, None])
+def test_failed_ingest_releases_waiting_signal_once(status):
+    import threading
+    from types import SimpleNamespace
+    entered, release = threading.Event(), threading.Event()
+    errors, sent = [], []
+    class Transport:
+        def post(self, url, **kw):
+            if url.endswith("/api/ingest"):
+                entered.set()
+                assert release.wait(5)
+                if status is None:
+                    raise TimeoutError()
+                return SimpleNamespace(status_code=status)
+            sent.append(kw)
+            return SimpleNamespace(status_code=201)
+    sdk = UncoilClient(api_key=KEY, project_id="p", spool=False, on_error=errors.append)
+    sdk._http = Transport()
+    sdk.ingest(runId="failed", spanId="root", spanType="run_end")
+    try:
+        assert entered.wait(2)
+        sdk.score("failed", "ok", False)
+        sdk.score("failed", "ok", True)
+    finally:
+        release.set()
+    assert sdk.flush(3)
+    assert not sent
+    assert [e.code for e in errors].count("score_failed") == 2
+
+def test_ingest_retry_and_feedback_rejections_do_not_repeat(monkeypatch):
+    import threading
+    from types import SimpleNamespace
+    entered, release = threading.Event(), threading.Event()
+    attempts, errors = [], []
+    class Transport:
+        def post(self, url, **kw):
+            attempts.append((url, kw["json"]))
+            if url.endswith("/api/ingest"):
+                entered.set()
+                assert release.wait(5)
+                return SimpleNamespace(status_code=503 if len(attempts) == 1 else 201, headers={})
+            return SimpleNamespace(status_code=422 if kw["json"]["value"] is False else 429)
+    monkeypatch.setattr("uncoil._retry_after_seconds", lambda *args: 0)
+    sdk = UncoilClient(api_key=KEY, project_id="p", spool=False, on_error=errors.append)
+    sdk._http = Transport()
+    sdk.ingest(runId="retry", spanId="root", spanType="run_end")
+    try:
+        assert entered.wait(2)
+        sdk.score("retry", "ok", False)
+        sdk.score("retry", "ok", True)
+    finally:
+        release.set()
+    assert sdk.flush(3)
+    assert [url.rsplit("/", 1)[-1] for url, _ in attempts] == ["ingest", "ingest", "feedback", "feedback"]
+    assert [body["value"] for url, body in attempts if url.endswith("/api/feedback")] == [False, True]
+    assert any(e.code == "score_failed" and e.status == 422 for e in errors)
+
+
+def test_queue_full_and_shutdown_drain_without_orphaning_signals(monkeypatch):
+    import threading
+    from types import SimpleNamespace
+    from uncoil import _flush_at_exit
+    entered, release = threading.Event(), threading.Event()
+    signals, errors = [], []
+    class Transport:
+        def post(self, url, **kw):
+            if url.endswith("/api/ingest"):
+                entered.set()
+                assert release.wait(5)
+            else:
+                signals.append(kw["json"])
+            return SimpleNamespace(status_code=201)
+    monkeypatch.setattr(UncoilClient, "MAX_QUEUED_SPANS", 1)
+    sdk = UncoilClient(api_key=KEY, project_id="p", spool=False, on_error=errors.append)
+    sdk._http = Transport()
+    sdk.ingest(runId="one", spanId="one", spanType="run_end")
+    try:
+        assert entered.wait(2)
+        sdk.ingest(runId="two", spanId="two", spanType="run_end")
+        sdk.ingest(runId="three", spanId="three", spanType="run_end")
+        sdk.feedback("one", False)
+        assert not sdk.flush(0.01)
+    finally:
+        release.set()
+    _flush_at_exit(3)
+    assert sdk.flush(0)
+    assert len(signals) == 1
+    assert any(e.code == "queue_full" for e in errors)
+
+
+def test_many_runs_and_disabled_client():
+    from types import SimpleNamespace
+    sent = []
+    class Transport:
+        def post(self, url, **kw):
+            sent.append((url, kw["json"]))
+            return SimpleNamespace(status_code=201)
+    sdk = UncoilClient(api_key=KEY, project_id="p", spool=False)
+    sdk._http = Transport()
+    for i in range(100):
+        sdk.ingest(runId=str(i), spanId=str(i), spanType="run_end")
+        sdk.score(str(i), "ok", True)
+    assert sdk.flush(5)
+    assert len(sent) == 200
+    assert len({body["traceId"] for url, body in sent if url.endswith("/api/feedback")}) == 100
+    disabled = UncoilClient(api_key=KEY, project_id="p", enabled=False, spool=False)
+    disabled._http = Transport()
+    disabled.ingest(runId="disabled", spanType="run_end")
+    disabled.score("disabled", "ok", True)
+    assert disabled.flush(0) and len(sent) == 200
+
+@pytest.mark.parametrize("delay", [0.2, 2.0])
+def test_flush_deadline_includes_feedback_after_ingest(delay):
+    import threading
+    from types import SimpleNamespace
+    ingest_release, signal_entered, signal_release = threading.Event(), threading.Event(), threading.Event()
+    class Transport:
+        def post(self, url, **kw):
+            if url.endswith("/api/ingest"):
+                assert ingest_release.wait(5)
+            else:
+                signal_entered.set()
+                assert signal_release.wait(5)
+            return SimpleNamespace(status_code=201)
+    sdk = UncoilClient(api_key=KEY, project_id="p", spool=False)
+    sdk._http = Transport()
+    timer = threading.Timer(delay, ingest_release.set)
+    timer.start()
+    sdk.ingest(runId="delay", spanId="root", spanType="run_end")
+    sdk.feedback("delay", False)
+    try:
+        assert not sdk.flush(0.01)
+        assert signal_entered.wait(4)
+        assert not sdk.flush(0.01)
+    finally:
+        ingest_release.set()
+        signal_release.set()
+        timer.join()
+    assert sdk.flush(3)
+    from uncoil import flush
+    assert flush(3)
+
+def test_replayed_span_gates_feedback_without_spooling_signals(tmp_path, monkeypatch):
+    import json
+    import os
+    import threading
+    from types import SimpleNamespace
+    from uncoil.spool import Spool
+    entered, release = threading.Event(), threading.Event()
+    spool = Spool.create(KEY, str(tmp_path))
+    span = {"runId": "replay", "spanId": "root", "spanType": "run_end"}
+    spool.write("root", json.dumps(span))
+    os.rename(spool.file, spool.file.replace(f".{os.getpid()}.", ".999999999."))
+    calls = []
+    class Transport:
+        def post(self, url, **kw):
+            if url.endswith("/api/ingest"):
+                entered.set()
+                assert release.wait(5)
+            calls.append(url.rsplit("/", 1)[-1])
+            return SimpleNamespace(status_code=201)
+    monkeypatch.setattr("uncoil.httpx.Client", lambda **kw: Transport())
+    sdk = UncoilClient(api_key=KEY, project_id="p", spool=str(tmp_path))
+    try:
+        assert entered.wait(2)
+        sdk.feedback("replay", False)
+        assert not sdk.flush(0.01)
+    finally:
+        release.set()
+    assert sdk.flush(3)
+    assert calls == ["ingest", "feedback"]
+    assert list(tmp_path.iterdir()) == []
+
+@pytest.mark.parametrize("scenario", ["first", "partial", "sender", "submit"])
+def test_thread_start_failure_recovers_without_stranded_work(scenario):
+    import subprocess
+    import sys
+    import textwrap
+
+    script = textwrap.dedent("""
+        import sys
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import uncoil
+        from uncoil import _signals
+
+        scenario = sys.argv[1]
+        errors, posts = [], []
+        entered, release = threading.Event(), threading.Event()
+
+        class Transport:
+            def post(self, url, **kwargs):
+                if url.endswith("/api/ingest"):
+                    entered.set()
+                    assert release.wait(5)
+                posts.append(url.rsplit("/", 1)[-1])
+                return SimpleNamespace(status_code=201)
+
+        c = uncoil.UncoilClient(
+            api_key="uncoil_sk_live_eu_abcdefghijklmnop",
+            project_id="proj_test", host="http://127.0.0.1:1",
+            spool=False, flush_on_exit=False, on_error=errors.append,
+        )
+        c._http = Transport()
+        start = threading.Thread.start
+        started = []
+        def fail_start(thread):
+            if scenario == "partial" and len(started) < 2:
+                start(thread)
+                started.append(thread)
+                return
+            raise RuntimeError("cannot start thread")
+
+        if scenario in ("first", "partial"):
+            key = _signals.scope(c.host, c.project_id, c.api_key, "run")
+            ticket = _signals.register(key, "root", True)
+            try:
+                with patch.object(threading.Thread, "start", fail_start):
+                    for _ in range(3):
+                        c.score("run", "ok", False)
+                assert c.flush(.05)
+                assert not c._signals
+                assert not _signals._scores
+                assert len(started) == (2 if scenario == "partial" else 0)
+                assert _signals._worker_count == len(started)
+                assert len(errors) == 3
+                assert all(e.code == "score_failed" for e in errors)
+                assert not posts
+            finally:
+                _signals.settle(key, ticket, True)
+            assert not _signals._runs
+            key = _signals.scope(c.host, c.project_id, c.api_key, "recovery")
+            ticket = _signals.register(key, "root", True)
+            c.score("recovery", "ok", True)
+            _signals.settle(key, ticket, True)
+            assert c.flush(3)
+            assert posts == ["feedback"]
+            assert not c._signals and not _signals._scores and not _signals._runs
+        elif scenario == "submit":
+            key = _signals.scope(c.host, c.project_id, c.api_key, "run")
+            ticket = _signals.register(key, "root", True)
+            try:
+                with patch.object(_signals, "submit", side_effect=RuntimeError("submission failed")):
+                    c.score("run", "ok", False)
+                assert c.flush(.05)
+                assert not c._signals and not _signals._scores
+                assert len(errors) == 1 and errors[0].code == "score_failed"
+                assert not posts
+            finally:
+                _signals.settle(key, ticket, True)
+            c.score("historical", "ok", True)
+            assert c.flush(3) and posts == ["feedback"]
+        else:
+            with patch.object(threading.Thread, "start", fail_start):
+                for _ in range(3):
+                    c.ingest(runId="run", spanId="root", spanType="run_end")
+            assert c.flush(.05)
+            assert not _signals._runs and not c._signals
+            assert len(errors) == 1
+            assert not posts
+            try:
+                c.ingest(runId="recovery", spanId="root", spanType="run_end")
+                assert entered.wait(2)
+                c.score("recovery", "ok", True)
+                assert not c.flush(.01)
+            finally:
+                release.set()
+            assert c.flush(3)
+            assert posts == ["ingest", "feedback"]
+            assert not _signals._runs and not _signals._scores and not c._signals
+    """)
+    result = subprocess.run([sys.executable, "-c", script, scenario], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_scope_uses_process_local_credential_identity():
+    import weakref
+    from uncoil import _signals
+    args = ("host", "project", "fixture", "run")
+    first = _signals.scope(*args)
+    assert first == _signals.scope(*args)
+    assert first != _signals.scope("host", "project", "other", "run")
+    assert "fixture" not in repr(first)
+    handle = weakref.ref(first[2])
+    del first
+    assert handle() is None
+    assert "fixture" not in _signals._identities

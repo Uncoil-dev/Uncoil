@@ -153,9 +153,182 @@ it.each([201, 403, 422, 500])("checks the HTTP status for scores and feedback (%
   for (const [e] of onError.mock.calls) expect(e.message).not.toContain("private");
 });
 
-it("infers score types without changing zero or false", () => {
+it("infers score types without changing zero or false", async () => {
   const requests = mockFetch();
   const sdk = client();
   for (const value of [0, false, "yes"]) sdk.score("t", "accuracy", value);
+  await sdk.flush();
   expect(requests.map(({ body }) => [body.value, body.dataType])).toEqual([[0, "numeric"], [false, "boolean"], ["yes", "text"]]);
+});
+
+it("waits for ingestion across clients and orders repeated scores", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const signals: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: { body: string }) => {
+    if (url.endsWith("/api/ingest")) await gate;
+    else signals.push(JSON.parse(init.body));
+    return new Response("{}", { status: 201 });
+  }));
+  const writer = client();
+  const scorer = client();
+  await writer.ingest({ runId: "ordering-test", spanId: "root", spanType: "run_end" });
+  scorer.score("ordering-test", "correct", false);
+  scorer.score("ordering-test", "correct", true);
+  scorer.feedback("ordering-test", 0);
+  try {
+    expect(signals).toEqual([]);
+    expect(await scorer.flush(10)).toBe(false);
+  } finally { release(); }
+  expect(await scorer.flush(2000)).toBe(true);
+  expect(signals.filter(s => s.name).map(s => s.value)).toEqual([false, true]);
+  expect(signals.filter(s => !s.name).map(s => s.value)).toEqual([0]);
+});
+
+it("waits for the targeted span and leaves unrelated scopes independent", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: { body: string }) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith("/api/ingest")) {
+      if (body.spanId === "child") await gate;
+    } else sent.push(body);
+    return new Response("{}", { status: 201 });
+  }));
+  const writer = client(), scorer = client();
+  await writer.ingest({ runId: "targeted", spanId: "root", spanType: "run_end" });
+  await writer.ingest({ runId: "targeted", spanId: "child", parentSpanId: "root", spanType: "tool" });
+  try {
+    scorer.feedback("targeted", false, { spanId: "child" });
+    scorer.feedback("historical", true);
+    scorer.feedback("targeted", true, { projectId: "other" });
+    new UncoilClient({ apiKey: KEY + "x", host: HOST, projectId: "proj_1" }).feedback("targeted", true);
+    expect(sent).toHaveLength(3);
+    expect(await scorer.flush(10)).toBe(false);
+  } finally { release(); }
+  expect(await scorer.flush(2000)).toBe(true);
+  expect(sent[3].spanId).toBe("child");
+});
+
+it.each([403, 422, 500, "abort"])("releases signals after failed ingestion %s", async (status) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const sent: unknown[] = [], errors: UncoilError[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: { body: string }) => {
+    if (url.endsWith("/api/ingest")) {
+      await gate;
+      if (status === "abort") throw new DOMException("aborted", "AbortError");
+      return new Response("{}", { status: status as number });
+    }
+    sent.push(init.body);
+    return new Response("{}", { status: 201 });
+  }));
+  const sdk = new UncoilClient({ apiKey: KEY, host: HOST, projectId: "proj_1", spool: false, onError: e => errors.push(e) });
+  await sdk.ingest({ runId: "failed", spanId: "root", spanType: "run_end" });
+  sdk.score("failed", "ok", false);
+  sdk.score("failed", "ok", true);
+  release();
+  expect(await sdk.flush(2000)).toBe(true);
+  expect(sent).toHaveLength(0);
+  expect(errors.filter(e => e.code === "score_failed")).toHaveLength(2);
+});
+
+it("retries ingestion and releases the next score after a rejected write", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const calls: Array<{ url: string; value?: unknown }> = [];
+  let ingest = 0;
+  const errors: UncoilError[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: { body: string }) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url, value: body.value });
+    if (url.endsWith("/api/ingest")) {
+      await gate;
+      return new Response("{}", { status: ++ingest === 1 ? 503 : 201, headers: { "Retry-After": "0" } });
+    }
+    return new Response("{}", { status: body.value === false ? 422 : 429 });
+  }));
+  const sdk = new UncoilClient({ apiKey: KEY, host: HOST, projectId: "p", spool: false, onError: e => errors.push(e) });
+  await sdk.ingest({ runId: "retry", spanId: "root", spanType: "run_end" });
+  sdk.score("retry", "ok", false);
+  sdk.score("retry", "ok", true);
+  release();
+  expect(await sdk.flush(3000)).toBe(true);
+  expect(calls.map(c => c.url.split("/").pop())).toEqual(["ingest", "ingest", "feedback", "feedback"]);
+  expect(calls.slice(2).map(c => c.value)).toEqual([false, true]);
+  expect(errors.find(e => e.code === "score_failed")?.status).toBe(422);
+});
+
+it("drains many runs and keeps disabled clients silent", async () => {
+  const calls = mockFetch();
+  const sdk = new UncoilClient({ apiKey: KEY, host: HOST, projectId: "p", spool: false });
+  for (let i = 0; i < 100; i++) {
+    await sdk.ingest({ runId: String(i), spanId: String(i), spanType: "run_end" });
+    sdk.score(String(i), "ok", true);
+  }
+  expect(await sdk.flush(5000)).toBe(true);
+  expect(calls).toHaveLength(200);
+  const disabled = new UncoilClient({ apiKey: KEY, host: HOST, projectId: "p", enabled: false });
+  await disabled.ingest({ runId: "disabled", spanType: "run_end" });
+  disabled.score("disabled", "ok", true);
+  expect(await disabled.flush(0)).toBe(true);
+  expect(calls).toHaveLength(200);
+});
+
+it.each([200, 2000])("includes the feedback request in flush after %i ms ingestion", async (delay) => {
+  vi.useFakeTimers();
+  let finishSignal!: () => void;
+  const signalGate = new Promise<void>(resolve => { finishSignal = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/api/ingest")) await new Promise<void>(resolve => setTimeout(resolve, delay));
+    else await signalGate;
+    return new Response("{}", { status: 201 });
+  }));
+  const sdk = new UncoilClient({ apiKey: KEY, host: HOST, projectId: "p", spool: false });
+  try {
+    await sdk.ingest({ runId: "delay", spanId: "root", spanType: "run_end" });
+    sdk.feedback("delay", false);
+    const early = sdk.flush(10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await early).toBe(false);
+    await vi.advanceTimersByTimeAsync(delay);
+    const during = sdk.flush(10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await during).toBe(false);
+    finishSignal();
+    expect(await sdk.flush(100)).toBe(true);
+  } finally {
+    finishSignal();
+    vi.useRealTimers();
+  }
+});
+
+it("gates feedback on replayed spans and removes the spool after acceptance", async () => {
+  const { mkdtempSync, readdirSync, renameSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { Spool } = await import("../src/spool");
+  const dir = mkdtempSync(join(tmpdir(), "uncoil-signal-"));
+  const spool = Spool.create(KEY, dir)!;
+  spool.write("root", JSON.stringify({ runId: "replay", spanId: "root", spanType: "run_end" }));
+  for (const name of readdirSync(dir)) renameSync(join(dir, name), join(dir, name.replace(`.${process.pid}.`, ".999999999.")));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/api/ingest")) await gate;
+    calls.push(url.split("/").pop()!);
+    return new Response("{}", { status: 201 });
+  }));
+  const sdk = new UncoilClient({ apiKey: KEY, host: HOST, projectId: "p", spool: dir });
+  try {
+    await Promise.resolve();
+    sdk.feedback("replay", false);
+    expect(await sdk.flush(10)).toBe(false);
+    expect(calls).toEqual([]);
+  } finally { release(); }
+  expect(await sdk.flush(2000)).toBe(true);
+  expect(calls).toEqual(["ingest", "feedback"]);
+  expect(readdirSync(dir)).toEqual([]);
 });

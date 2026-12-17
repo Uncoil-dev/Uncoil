@@ -1,14 +1,18 @@
 """Process-local coordination for span delivery and evaluation signals."""
 from __future__ import annotations
 
-import hmac
-import secrets
 import queue
 import threading
+import weakref
 from concurrent.futures import Future
 from typing import Callable, Tuple, TypedDict
 
-Scope = Tuple[str, str, bytes, str]
+
+class _Identity:
+    """Opaque handle shared only while a credential has active work."""
+
+
+Scope = Tuple[str, str, _Identity, str]
 
 
 class _Run(TypedDict):
@@ -16,8 +20,7 @@ class _Run(TypedDict):
     accepted: bool
 
 
-
-_scope_secret = secrets.token_bytes(32)
+_identities: weakref.WeakValueDictionary[str, _Identity] = weakref.WeakValueDictionary()
 _lock = threading.RLock()
 _runs: dict[Scope, _Run] = {}
 _scores: dict[tuple[Scope, str | None, str], Future[None]] = {}
@@ -26,7 +29,12 @@ _worker_count = 0
 
 
 def scope(host, project, key, run):
-    return host, project, hmac.digest(_scope_secret, key.encode(), "sha256"), run
+    with _lock:
+        identity = _identities.get(key)
+        if identity is None:
+            identity = _Identity()
+            _identities[key] = identity
+    return host, project, identity, run
 
 
 def register(key, span_id, root):
@@ -129,7 +137,8 @@ def submit(key, deps, send):
 
 
 def reset_after_fork():
-    global _lock, _runs, _scores, _jobs, _worker_count
+    global _identities, _lock, _runs, _scores, _jobs, _worker_count
+    _identities = weakref.WeakValueDictionary()
     _lock = threading.RLock()
     _runs = {}
     _scores = {}

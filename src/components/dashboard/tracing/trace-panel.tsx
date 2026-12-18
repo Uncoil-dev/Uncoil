@@ -22,7 +22,7 @@ import { spansUrl, takeSpans } from "./span-prefetch";
 import { buildFixPrompt, prepareFixPrompts, fixAgentLinks, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
-import { actionableFailures, failedOrTimedOut as isFailed, recoveredFailures } from "@/lib/step-fix";
+import { actionableFailures, failedOrTimedOut as isFailed, laterSuccessAfterUncertain, recoveredFailures } from "@/lib/step-fix";
 import { FixBox, type StepFixActions } from "./fix-box";
 import { withAncestors } from "@/lib/trace-flow";
 import { spansToJsonl } from "@/lib/trace-jsonl";
@@ -325,7 +325,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     return graphFixResolver(promptSpans, (stepId, prompt) => fixAgentLinks(prompt, { runId, url: editorRunUrl(window.location.href, runId, stepId), repo: fixRepo })[0]?.href);
   }, [view, promptSpans, runId, fixRepo]);
   const [fixCopied, setFixCopied] = useState(false);
-  const recovered = useMemo(() => recoveredFailures(shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) }))), [shownSpans]);
+  const retryEvidence = useMemo(() => {
+    const dated = shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) }));
+    return { recovered: recoveredFailures(dated), laterSuccess: laterSuccessAfterUncertain(dated) };
+  }, [shownSpans]);
+  const recovered = retryEvidence.recovered;
 
   // When a trace opens on its failing step, bring that step into view once (not on every live update).
   const scrolledToFailure = useRef(false);
@@ -576,7 +580,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             {side === "ask" ? (
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); requestAnimationFrame(() => document.getElementById(`${view === "tree" ? "step" : view}-${id}`)?.scrollIntoView({ block: "center", inline: "center" })); }} /></div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto p-4">{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} fixActions={selected.spanId === fixStepId ? { links: fixLinks, text: fixText } : undefined} /> : null}</div>
+              <div className="min-h-0 flex-1 overflow-auto p-4">{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} fixActions={selected.spanId === fixStepId ? { links: fixLinks, text: fixText } : undefined} /> : null}</div>
             )}
           </div>
         </div>
@@ -589,7 +593,7 @@ function toIso(value: string) {
   return value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
 }
 
-function StepDetail({ span, projectId, drift, previousInput, recovered = false, fixActions }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; fixActions?: StepFixActions }) {
+function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, fixActions }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; fixActions?: StepFixActions }) {
   const [raw, setRaw] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = isFailed(span);
@@ -633,7 +637,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
       ) : null}
-      {failed ? <FixBox step={span} recovered={recovered} actions={fixActions} askFeedback={projectId !== DEMO_PROJECT_ID} /> : null}
+      {failed ? <FixBox step={span} recovered={recovered} laterSuccess={laterSuccess} actions={fixActions} askFeedback={projectId !== DEMO_PROJECT_ID} /> : null}
       {drift ? (
         <p role="status" className="rounded-lg border border-[#3A3420] bg-[#16140C] p-3 text-sm text-[#E8D9A0]">
           Arguments differ from earlier {span.toolName} calls

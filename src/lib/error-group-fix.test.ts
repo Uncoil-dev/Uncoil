@@ -99,3 +99,13 @@ test("a token count of 500 is not read as a server error", () => {
   const advice = suggestGroupFix({ errorType: "RateLimitError", message: "insufficient_quota: request for 500 tokens exceeds your current quota" });
   assert.match(advice?.cause ?? "", /quota/);
 });
+
+test("rule advice for a lookup-named payment tool never says to repeat the call", () => {
+  for (const tool of ["get_or_create_payment", "check_and_charge", "get_order"]) {
+    for (const message of ["Connection reset", "request timed out", "503 Service Unavailable"]) {
+      const fix = suggestGroupFix({ tool, errorType: "tool_error", message })!;
+      assert.match(fix.fix, /original request status first/, `${tool} ${message}`);
+      assert.doesNotMatch(fix.fix, /^Retry /, `${tool} ${message}`);
+    }
+  }
+});

@@ -26,6 +26,7 @@ const stubs: Record<string, string> = {
     };
     export const recordSessionSummary = async () => { calls.sessions++; };`,
   "@/lib/retention-job": `export const runRetention = async () => ({});`,
+  "@/lib/job-health": `export const recordJobRun = async () => {};`,
 };
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};

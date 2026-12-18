@@ -3,6 +3,7 @@ import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
+import { recordJobRun } from "@/lib/job-health";
 import { decryptIntegrationSecret } from "@/lib/integration-crypto";
 import { checkBaseUrl } from "@/lib/llm-providers";
 import { chatUrl, connectionKey } from "@/lib/project-llm";
@@ -112,6 +113,7 @@ export const dailyTopicMaps = inngest.createFunction(
     if (!secret) return { skipped: true, reason: "job secret is not set" };
     const maps = await step.run("list-live-maps", () => getConvexClient().query(api.topics.jobListLiveMaps, { jobSecret: secret }));
     if (maps.length) await step.sendEvent("queue-builds", maps.map((map) => ({ name: TOPIC_BUILD_EVENT, data: { projectId: map.projectId } })));
+    await recordJobRun("daily-topic-maps");
     return { queued: maps.length };
   },
 );

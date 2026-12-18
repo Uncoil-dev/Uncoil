@@ -5,7 +5,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 const useQuery = vi.hoisted(() => vi.fn(() => undefined));
 vi.mock("convex/react", async (orig) => ({ ...(await orig<object>()), useMutation: () => async () => {}, useQuery }));
+import { useFeedback } from "./feedback";
 import { FixBox } from "./fix-box";
+import { StatusCell } from "./status-cell";
 import { copyWithFlag, graphFixResolver, stepFixPrompt, TracePanel, visibleStepId } from "./trace-panel";
 import { cardFixStep } from "./trace-views";
 
@@ -156,4 +158,13 @@ it("shows write verification for timeouts recorded only by flag", () => {
   const step = { toolName: "refund", timedOut: true };
   const html = renderToStaticMarkup(createElement(FixBox, { step, recovered: false }));
   expect(html).toContain("original request status");
+});
+
+it("finishes demo status without a score query but waits for a real project", () => {
+  function Row({ enabled }: { enabled: boolean }) {
+    const feedback = useFeedback(enabled ? "project" : "demo", ["run"], enabled);
+    return createElement(StatusCell, { row: { errorCount: 0 }, checksLoaded: feedback.checksLoaded });
+  }
+  expect(renderToStaticMarkup(createElement(Row, { enabled: false }))).toContain(">done<");
+  expect(renderToStaticMarkup(createElement(Row, { enabled: true }))).toContain("Loading check results");
 });

@@ -194,11 +194,12 @@ test("API boolean checks flag completed runs without becoming thumbs", async () 
       projectId, traceId: "run", internalSecret: "test-key", kind: "text", dataType: "boolean", scoreName: "policy", value,
     });
     await send(false);
-    expect(await owner.query(api.evaluation.traceFeedback, args)).toEqual({ ratings: {}, failedChecks: { run: "policy" } });
-    expect(await outsider.query(api.evaluation.traceFeedback, args)).toEqual({ ratings: {}, failedChecks: {} });
+    expect(await owner.query(api.evaluation.traceFeedback, args)).toEqual({ ratings: {}, failedChecks: { run: "policy" }, passedChecks: {} });
+    expect(await outsider.query(api.evaluation.traceFeedback, args)).toEqual({ ratings: {}, failedChecks: {}, passedChecks: {} });
     expect(await owner.query(api.evaluation.feedbackCounts, args)).toEqual({ run: { up: 0, down: 0 } });
     await send(true);
-    expect(await owner.query(api.evaluation.traceFeedback, args)).toEqual({ ratings: {}, failedChecks: {} });
+    // A passing result is recorded evidence too, unlike a run no check has scored.
+    expect(await owner.query(api.evaluation.traceFeedback, { projectId, traceIds: ["run", "unscored"] })).toEqual({ ratings: {}, failedChecks: {}, passedChecks: { run: ["policy"] } });
   } finally {
     vi.unstubAllEnvs();
   }

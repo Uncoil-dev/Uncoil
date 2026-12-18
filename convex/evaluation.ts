@@ -219,14 +219,18 @@ const traceRatingArgs = { projectId: v.id("projects"), traceIds: v.array(v.strin
 async function traceRatings(ctx: QueryCtx, { projectId, traceIds }: { projectId: Id<"projects">; traceIds: string[] }) {
   const ratings: Record<string, boolean> = {};
   const failedChecks: Record<string, string> = {};
+  // Names of boolean checks whose latest result passed. A run missing from both maps has not been scored by any check.
+  const passedChecks: Record<string, string[]> = {};
   const identity = await ctx.auth.getUserIdentity();
-  if (!identity) return { ratings, failedChecks };
+  if (!identity) return { ratings, failedChecks, passedChecks };
   const project = await ctx.db.get(projectId);
-  if (!project || !canAccess(project, identity)) return { ratings, failedChecks };
+  if (!project || !canAccess(project, identity)) return { ratings, failedChecks, passedChecks };
   for (const traceId of traceIds.slice(0, MAX_FEEDBACK_TRACES)) {
     const scores = await ctx.db.query("scores")
       .withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", projectId).eq("traceId", traceId))
       .order("desc").take(50);
+    // Latest means newest recorded time; a tie (or imported scores) falls back to insertion order.
+    scores.sort((a, b) => b.createdAt - a.createdAt || b._creationTime - a._creationTime);
     const mine = scores.find((score) => score.name === FEEDBACK_SCORE && !score.spanId && score.createdBy === identity.subject && typeof score.value === "boolean");
     const rating = mine ?? scores.find(isCustomerThumb);
     if (rating) ratings[traceId] = rating.value as boolean;
@@ -235,13 +239,12 @@ async function traceRatings(ctx: QueryCtx, { projectId, traceIds }: { projectId:
     for (const score of scores) {
       if (score.spanId || score.name === FEEDBACK_SCORE || isCustomerThumb(score) || seen.has(score.name)) continue;
       seen.add(score.name);
-      if (score.dataType === "boolean" && score.value === false) {
-        failedChecks[traceId] = score.name;
-        break;
-      }
+      if (score.dataType !== "boolean") continue;
+      if (score.value === false) failedChecks[traceId] ??= score.name;
+      else if (score.value === true) (passedChecks[traceId] ??= []).push(score.name);
     }
   }
-  return { ratings, failedChecks };
+  return { ratings, failedChecks, passedChecks };
 }
 
 export const traceFeedback = query({ args: traceRatingArgs, handler: traceRatings });

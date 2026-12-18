@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { demoAnswer, stepName, SUGGESTED_QUESTIONS, type AskSpan } from "@/lib/ask-ai";
+import { useFeedback } from "./feedback";
+import { CHECK_QUESTION, quickAnswer, demoAnswer, stepName, SUGGESTED_QUESTIONS, type AskSpan } from "@/lib/ask-ai";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 
 type Message =
@@ -14,6 +15,7 @@ type Message =
 export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuestion }: {
   projectId: string; runId: string; spans: AskSpan[]; onSelectStep: (spanId: string) => void; initialQuestion?: string;
 }) {
+  const check = useFeedback(projectId, [runId], projectId !== DEMO_PROJECT_ID).failedChecks[runId];
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState(initialQuestion ?? "");
   const [busy, setBusy] = useState(false);
@@ -36,6 +38,14 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
     setBusy(true);
     setLastQuestion(text);
     setMessages((current) => [...current.filter((message) => message.role !== "error"), { role: "user", text }]);
+    if (check && text === CHECK_QUESTION) {
+      const result = quickAnswer(text, spans);
+      if (result) {
+        setMessages((current) => [...current, { role: "assistant", text: result.answer, stepIds: result.stepIds, source: "basic" }]);
+        setBusy(false);
+        return;
+      }
+    }
     if (projectId === DEMO_PROJECT_ID) {
       // The demo has no signed-in account, so the server would refuse the question.
       const { answer, stepIds } = demoAnswer(text, spans);
@@ -105,9 +115,9 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
       <div data-lenis-prevent className="min-h-0 flex-1 overflow-auto overscroll-contain p-4">
         {messages.length === 0 ? (
           <div className="flex flex-col gap-3">
-            <p className="text-sm leading-6 text-[#C9CED6]">Ask anything about this run. Answers point to the exact steps they come from.</p>
+            <p className="text-sm leading-6 text-[#C9CED6]">{check ? `Check “${check}” returned false. Compare the answer with the evaluator rule.` : "Ask anything about this run. Answers point to the exact steps they come from."}</p>
             <div className="flex flex-col gap-1.5">
-              {SUGGESTED_QUESTIONS.map((question) => (
+              {(check ? [CHECK_QUESTION, ...SUGGESTED_QUESTIONS.slice(1)] : SUGGESTED_QUESTIONS).map((question) => (
                 <button key={question} type="button" onClick={() => void ask(question)} className="rounded-md border border-[#262C35] bg-[#111418] px-3 py-2 text-left text-sm text-[#E6E9EE] hover:border-[#4A5260]">{question}</button>
               ))}
             </div>

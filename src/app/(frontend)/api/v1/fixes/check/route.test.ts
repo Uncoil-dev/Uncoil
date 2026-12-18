@@ -14,6 +14,8 @@ vi.mock("@/lib/tinybird", async (actual) => ({
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: async () => ({ allowed: true }) }));
 
+import { openApiV1 } from "@/lib/openapi-v1";
+
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 const { GET } = await import("./route");
 
@@ -26,6 +28,7 @@ function answer({ group, release }: { group: string | null; release: string | nu
   tinybirdRows.mockImplementation(async (sql: string) => {
     if (sql.includes("ORDER BY createdAt, spanId LIMIT 1")) return group ? [{ id: group }] : [];
     if (sql.includes("min(createdAt) AS first")) return [{ first: release ?? "1970-01-01 00:00:00", n: release ? 3 : 0 }];
+    if (sql.includes("count() OVER () AS cohorts")) return [{ environment: "prod", traceName: "agent", operation: '["search",""]', cohorts: 1 }];
     checkSql.push(sql);
     return [{ runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, lastFailedRunId: "", lastFailedAt: "1970-01-01 00:00:00" }];
   });
@@ -58,6 +61,21 @@ describe("/api/v1/fixes/check", () => {
     expect(check).toMatchObject({ groupId: "abc123", since: new Date(FIX_AT).toISOString(), runsAfter: 140, failedAfter: 0, status: "fixed", lastFailedRunId: null });
     expect(checkSql[0]).toContain("projectId = 'proj_A'");
     expect(checkSql[0]).toContain("= 'abc123'");
+  });
+
+  it("returns the fields the OpenAPI document and the SDK type name, with a readable cohort", async () => {
+    const { check } = await (await get("?runId=r1")).json();
+    const schema = openApiV1.components.schemas.FixCheck;
+    expect(Object.keys(check).sort()).toEqual(Object.keys(schema.properties).filter((key) => key !== "recent").sort());
+    expect(Object.keys(check.cohort).sort()).toEqual([...schema.properties.cohort.required].sort());
+    expect(check.cohort).toEqual({ environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 0 });
+  });
+
+  it("adds the last 24 hours on their own when the fix is over two days old", async () => {
+    const { check } = await (await get("?group=abc123&since=7d")).json();
+    expect(Object.keys(check.recent).sort()).toEqual([...openApiV1.components.schemas.FixCheck.properties.recent.required].sort());
+    expect(check.recent.hours).toBe(24);
+    expect(checkSql[0]).toContain("AS runsRecent");
   });
 
   it("says so when no fix is saved yet, or the run did not fail", async () => {

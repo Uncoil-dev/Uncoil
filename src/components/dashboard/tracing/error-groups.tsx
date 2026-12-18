@@ -61,11 +61,12 @@ export function releaseLabel(group: Pick<ErrorGroup, "firstRelease" | "lastRelea
 
 const FIX_TONE: Record<FixCheck["status"], string> = {
   fixed: "text-[#5BE3A0]", better: "text-[#F4D44D]", still_failing: "text-[#FF8A8A]", too_early: "text-[#8B93A1]", no_baseline: "text-[#8B93A1]",
+  came_back: "text-[#FF8A8A]", weak_baseline: "text-[#8B93A1]", not_comparable: "text-[#8B93A1]",
 };
 
 /** "Since resolved 2h ago: 0 of 140 runs failed this way, was 9 of 120", with a plain verdict first. */
 export function fixCheckLine(check: FixCheck, clock: number) {
-  const verdict = { fixed: "Fix worked", better: "Better", still_failing: "Still failing", too_early: "Too early to tell", no_baseline: "No earlier failures to compare" }[check.status];
+  const verdict = { fixed: "Fix worked", better: "Better", still_failing: "Still failing", too_early: "Too early to tell", no_baseline: "No earlier failures to compare", came_back: "Came back", weak_baseline: "Too few earlier failures to tell", not_comparable: "Cannot compare these runs" }[check.status];
   return `${verdict} · since resolved ${relativeTime(check.since, clock)}: ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs failed this way, was ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}`;
 }
 

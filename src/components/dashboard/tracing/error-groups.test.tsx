@@ -96,6 +96,14 @@ describe("ErrorGroupsPanel", () => {
     expect(fixCheckLine({ ...base, status: "still_failing" }, clock)).not.toContain("The latest run failed this way.");
   });
 
+  it("says runs recover when a retry saved every run that hit the error since the fix", () => {
+    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 40, failedBefore: 10, runsAfter: 40, failedAfter: 10, recoveredBefore: 0, recoveredAfter: 10, status: "recovered" as const, latestRunFailed: true, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
+    const line = fixCheckLine(base, clock);
+    expect(line).toContain("Runs recover · 10 of 40 runs in the checked setup hit this error since resolution 2h ago, previously 10 of 40. A retry saved every one of the runs since, 0 before.");
+    expect(line).not.toContain("The latest run failed this way.");
+    expect(fixCheckLine({ ...base, status: "still_failing", recoveredAfter: 4 }, clock)).toContain("Still failing · 10 of 40 runs in the checked setup hit this error since resolution 2h ago, previously 10 of 40. A retry saved 4 of the runs since, 0 before.");
+  });
+
   it("says it cannot compare when the failing step names nothing to match on", () => {
     const line = fixCheckLine({ groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 0, failedBefore: 0, runsAfter: 0, failedAfter: 0, status: "not_comparable", latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null,
       cohort: { environment: "", traceName: "", toolName: "", modelId: "", others: 0 } }, clock);

@@ -185,7 +185,7 @@ export const openApiV1 = {
       get: {
         operationId: "checkFix",
         summary: "Did a fix work?",
-        description: "Counts runs that failed the same way as a failed run (or an error group) since a fix, against the same length of time before it (up to 30 days). A run is counted on the side where it started. status, checked in this order: no_baseline or still_failing when it did not fail this way before; still_failing (2 or more failures since at half the earlier rate or more); too_early (under 20 runs since); still_failing (any failure since at half the earlier rate or more, the half rate included); came_back (2 or more failures in the last 24 hours at half the earlier rate or more); weak_baseline (the earlier rate rests on under 20 runs or under 3 failures, or is too low to expect 3 failures since, so no improvement can be shown); fixed (no failures since); better (under half the earlier rate); or not_comparable (the failing step names no trace and no tool or model, so no runs can be matched to it). latestRunFailed reports a recurrence as a fact whatever the status.",
+        description: "Counts runs that failed the same way as a failed run (or an error group) since a fix, against the same length of time before it (up to 30 days). A run is counted on the side where it started. status, checked in this order: no_baseline or still_failing when it did not fail this way before; still_failing (2 or more failures since at half the earlier rate or more); too_early (under 20 runs since); still_failing (any failure since at half the earlier rate or more, the half rate included); came_back (2 or more failures in the last 24 hours at half the earlier rate or more); weak_baseline (the earlier rate rests on under 20 runs or under 3 failures, or is too low to expect 3 failures since, so no improvement can be shown); fixed (no failures since); better (under half the earlier rate); recovered (in place of better, still_failing or came_back: every run that failed this way since was saved by a retry and ended with run_end, and the same rules applied to runs that ended on the error would say fixed); or not_comparable (the failing step names no trace and no tool or model, so no runs can be matched to it). latestRunFailed reports a recurrence as a fact whatever the status.",
         parameters: [
           { name: "runId", in: "query", required: false, schema: { type: "string", maxLength: 200 }, description: "A failed run. Send this or group." },
           { name: "group", in: "query", required: false, schema: { type: "string", pattern: "^[0-9a-fA-F]{1,32}$" }, description: "An error group id from the Tracing page. Needs since." },
@@ -241,17 +241,19 @@ export const openApiV1 = {
         properties: {
           groupId: { type: "string" },
           since: { type: "string", description: "When the fix took effect (ISO time)." },
-          status: { type: "string", enum: ["fixed", "better", "still_failing", "too_early", "no_baseline", "came_back", "weak_baseline", "not_comparable"] },
+          status: { type: "string", enum: ["fixed", "better", "still_failing", "too_early", "no_baseline", "came_back", "weak_baseline", "not_comparable", "recovered"] },
           runsBefore: { type: "integer" }, failedBefore: { type: "integer" },
           runsAfter: { type: "integer" }, failedAfter: { type: "integer" },
+          recoveredBefore: { type: "integer", description: "Runs before the fix that failed this way but were saved by a retry (they still ended with run_end)." },
+          recoveredAfter: { type: "integer", description: "The same, for runs since the fix." },
           latestRunFailed: { type: "boolean", description: "The newest run since the fix, in the compared setup, failed this way. Independent of status: a check can read better while this is true." },
           lastFailedRunId: { type: ["string", "null"], description: "Newest run that still failed this way after the fix." },
           lastFailedAt: { type: ["string", "null"] },
           recent: {
             type: "object",
             description: "The last 24 hours of the after window, counted on its own. Only present when the fix is over two days old.",
-            properties: { runs: { type: "integer" }, failed: { type: "integer" }, hours: { type: "integer" } },
-            required: ["runs", "failed", "hours"],
+            properties: { runs: { type: "integer" }, failed: { type: "integer" }, hours: { type: "integer" }, recovered: { type: "integer", description: "Of the failed runs, how many a retry saved." } },
+            required: ["runs", "failed", "hours", "recovered"],
           },
           cohort: {
             type: "object",

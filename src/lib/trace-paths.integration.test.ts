@@ -2,7 +2,7 @@
 // Runs the agent path queries against a real ClickHouse. Skipped unless CLICKHOUSE_URL is set:
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 npx vitest run src/lib/trace-paths.integration.test.ts
 import { beforeAll, describe, expect, it } from "vitest";
-import { listTraces, traceAgentPaths } from "./tinybird";
+import { listTraces, traceAgentPaths, traceStats } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 
 const url = process.env.CLICKHOUSE_URL;
@@ -62,5 +62,23 @@ describe.skipIf(!url)("agent paths against ClickHouse", () => {
     const { paths } = await traceAgentPaths(P, filters());
     const { rows } = await listTraces(P, filters({ path: paths[0]!.id, sort: "startedAt", dir: "asc" }));
     expect(rows.map((row) => row.runId)).toEqual(["a1", "a2", "a3"]);
+  });
+});
+
+describe.skipIf(!url)("setup checks against ClickHouse", () => {
+  const Q = "proj_setup_check_test";
+  beforeAll(async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${Q}' SETTINGS mutations_sync = 2`);
+    // A fresh project: the SDK setup check sends one step and no run_end, and the agent's own run is still going.
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,latencyMs,traceName,createdAt) VALUES
+      ('d1','doctor_0123456789abcdef','${Q}','llm_call',1,'Uncoil setup check',${ts(30)}),
+      ('o1','onboarding-5a5b','${Q}','llm_call',1,'Connection test',${ts(30)}),
+      ('r1','real-run','${Q}','llm_call',5,'support-agent',${ts(30)})`);
+  });
+
+  it("does not count a setup check as a run still going", async () => {
+    const stats = await traceStats(Q, parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW) }), NOW));
+    expect(stats.traces).toBe(3);
+    expect(stats.runningTraces).toBe(1); // only the real run
   });
 });

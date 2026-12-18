@@ -5,7 +5,9 @@ export const FREE_MAX_PROJECTS = 2;
 export const MAX_PROJECTS: Record<string, number | null> = { free: FREE_MAX_PROJECTS, pro: 3, team: 10, enterprise: null };
 
 export function maxProjects(tier: string | undefined): number | null {
-  return MAX_PROJECTS[tier ?? "free"] ?? FREE_MAX_PROJECTS;
+  const plan = tier ?? "free";
+  // Enterprise is stored as null (no limit), so only an unknown plan falls back to the Free limit.
+  return plan in MAX_PROJECTS ? MAX_PROJECTS[plan] : FREE_MAX_PROJECTS;
 }
 
 export function projectLimitMessage(tier: string | undefined, limit: number): string {

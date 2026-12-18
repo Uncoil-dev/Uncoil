@@ -240,3 +240,21 @@ describe("classifyRun, answers given after every lookup found nothing", () => {
     expect(classifyRun([search("s", ""), answer("Revenue was $4.2M in Q3, up 12% on Q2.")])).toBeNull();
   });
 });
+
+describe("classifyRun, cited sources nothing fetched", () => {
+  const ask = "Summarize the research on the effect.";
+  it("flags author-year sources that no step returned", () => {
+    const spans = [llm("sub", { input: ask, output: "  " }), llm("a", { input: ask, output: "Summary: three sources (Smith 2024, Lee 2023, Park 2025) agree the effect is about 12%." })];
+    expect(classifyRun(spans, { status: "completed" })).toMatchObject({ type: "unsupported_reference", stepId: "a", certainty: "suspected",
+      evidence: "Not confirmed: the final answer gives a source that is in nothing the model was given and no step returned" });
+    expect(classifyRun([llm("a", { input: ask, output: "Garcia et al. 2022 found the same." })])?.type).toBe("unsupported_reference");
+  });
+
+  it("stays quiet when a step returned the source, or the year is only a date", () => {
+    const fetched = [tool("f", "web_fetch", { output: "Smith, J. (2024). Effects of retries. Lee and Park found similar results in 2023." }),
+      llm("a", { input: "Sources: Smith, J. (2024). Effects of retries. Lee and Park found similar results in 2023.", output: "Two sources (Smith 2024, Lee 2023) agree." })];
+    expect(classifyRun(fetched, { status: "completed" })).toBeNull();
+    expect(classifyRun([llm("a", { input: ask, output: "The rule changed (since March 2025) and applies from 2026." })])).toBeNull();
+    expect(classifyRun([llm("a", { input: ask, output: "Revenue grew in 2024 and Smith joined in 2025." })])).toBeNull();
+  });
+});

@@ -32,6 +32,7 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type 
 import { suggestGroupFix, type GroupFix } from "@/lib/error-group-fix";
 import { safeGroupExplanation } from "@/lib/group-explain";
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
+import { livePollDelay } from "@/lib/live-poll-delay";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { neighbourRunIds, prefetchSpans } from "./span-prefetch";
@@ -178,6 +179,14 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const searchRef = useRef<HTMLInputElement>(null);
   const selected = query.trace ?? null;
   const requestId = useRef(0);
+  // The project's activity mark (moves when data arrives, at most once a minute); the demo has none.
+  const activityMark = useQuery(api.projectActivity.lastActivity, projectId !== DEMO_PROJECT_ID ? { projectId } : "skip");
+  const markSeen = useRef<{ mark: number | null | undefined; at: number; fresh: boolean }>({ mark: undefined, at: 0, fresh: false });
+  useEffect(() => {
+    const seen = markSeen.current;
+    if (seen.mark === activityMark) return;
+    markSeen.current = { mark: activityMark, at: Date.now(), fresh: seen.mark !== undefined && activityMark !== undefined };
+  }, [activityMark]);
   // Resting on a row for a moment starts loading its steps; a pointer sweeping across the list starts nothing.
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hoverRow = useCallback((runId: string | null) => {
@@ -281,11 +290,15 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
   // Live updates: for relative ranges, quietly refetch the list with the window moved forward so new traces
   // appear without pressing Refresh. Skipped while paused, for fixed from/to windows, hidden tabs, and while a
-  // load is pending. A successful poll clears an earlier error; failures back off from 5s up to 60s.
+  // load is pending. A successful poll clears an earlier error. The cadence follows the project's activity
+  // mark: every 5s while data is arriving, once a minute when quiet, and at once when the mark moves.
   useEffect(() => {
     if (!live || query.from || query.to) return;
     const rangeMs = RANGES.find((item) => item.id === query.range)?.ms ?? 86_400_000;
-    let delay = 5000;
+    const hasMark = activityMark !== undefined;
+    const markChangedAt = markSeen.current.at;
+    let failures = 0;
+    let delay = livePollDelay({ hasMark, msSinceMarkChange: Date.now() - markChangedAt, failures });
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
     const tick = async () => {
@@ -299,7 +312,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/traces?${params}`, { cache: "no-store" });
           const body = response.ok ? ((await response.json()) as ListResponse) : null;
           if (!body) throw new Error(`poll ${response.status}`);
-          delay = 5000;
+          failures = 0;
           if (issued === requestId.current) {
             setError(null);
             setData((current) => {
@@ -311,14 +324,17 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             });
           }
         } catch {
-          delay = Math.min(delay * 2, 60_000);
+          failures += 1;
         }
       }
+      delay = livePollDelay({ hasMark, msSinceMarkChange: Date.now() - markChangedAt, failures });
       if (!stopped) timer = setTimeout(tick, delay);
     };
-    timer = setTimeout(tick, delay);
+    // A moved activity mark means new data: refetch now instead of waiting out the interval.
+    timer = setTimeout(tick, markSeen.current.fresh ? 0 : delay);
+    markSeen.current.fresh = false;
     return () => { stopped = true; clearTimeout(timer); };
-  }, [listParams, live, projectId, query.from, query.range, query.to, requestKey, settledKey]);
+  }, [activityMark, listParams, live, projectId, query.from, query.range, query.to, requestKey, settledKey]);
 
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
   const totals = useMemo(() => traceTotals(rows), [rows]);

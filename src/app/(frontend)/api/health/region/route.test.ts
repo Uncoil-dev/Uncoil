@@ -5,6 +5,8 @@ import test, { beforeEach, mock } from "node:test";
 // The route runs unchanged with the real region lookup. Only the three dependencies (Convex over
 // fetch, Tinybird, Redis) and the scheduled job stamps are stubbed.
 const stubs: Record<string, string> = {
+  "next/server": `export const after = (task) => { globalThis.__health.after = task; };`,
+  "@/lib/job-stall-alert": `export const alertStalledJobs = async (jobs) => { globalThis.__health.alerted = jobs; };`,
   "@/lib/job-health": `export const readJobHealth = async () => globalThis.__health.jobs ?? { ok: true, stalled: [], lastRunAgeS: {} };`,
   "@/lib/redis-cache": `export const checkRedisHealth = async () => { if (globalThis.__health.redisHangs) await new Promise(() => {}); if (globalThis.__health.redis) throw globalThis.__health.redis; };`,
   "@/lib/tinybird": `export const checkTinybirdHealth = async () => { if (globalThis.__health.tinybird) throw globalThis.__health.tinybird; };`,
@@ -20,7 +22,7 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 type Jobs = { ok: boolean; stalled: string[]; lastRunAgeS: Record<string, number | null> };
-type State = { jobs?: Jobs; redisHangs?: boolean; redis?: Error; tinybird?: Error; convex: { status: number; body: unknown } | Error };
+type State = { after?: () => unknown; alerted?: Jobs; jobs?: Jobs; redisHangs?: boolean; redis?: Error; tinybird?: Error; convex: { status: number; body: unknown } | Error };
 const g = globalThis as unknown as { __health: State };
 const { GET } = await import("./route.ts");
 
@@ -115,6 +117,13 @@ test("a stalled scheduled job fails the background jobs check but leaves the reg
   assert.equal(body.dependencies.inngest.ok, false);
   assert.equal(body.dependencies.inngest.mode, "live");
   assert.deepEqual(body.dependencies.inngest.stalled, ["crash-digest"]);
+  await g.__health.after?.();
+  assert.deepEqual(g.__health.alerted?.stalled, ["crash-digest"]);
+});
+
+test("healthy jobs schedule no stall email", async () => {
+  await call();
+  assert.equal(g.__health.after, undefined);
 });
 
 test("background jobs count as not ok when Redis is down or the queue key is missing", async () => {

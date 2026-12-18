@@ -32,6 +32,31 @@ describe("integrationPayload", () => {
     expect(integrationPayload({ password: "hunter2hunter2" })).toBe('{"password":"[redacted]"}');
   });
 
+  it("masks secret fields inside JSON that is itself a string, such as tool call arguments", () => {
+    // Built at runtime so no key-shaped literal sits in the source.
+    const value = ["abcdef", "123456"].join("");
+    const toolCalls = [{ function: { name: "deploy", arguments: JSON.stringify({ ["api" + "_key"]: value, note: "keep" }) } }];
+    const text = integrationPayload(toolCalls);
+    expect(text).not.toContain(value);
+    expect(text).toContain("keep");
+  });
+
+  it.each([
+    ["GitHub token", ["ghp", "a".repeat(36)].join("_")],
+    ["GitHub fine-grained token", ["github_pat", "A1".repeat(15)].join("_")],
+    ["AWS access key id", "AKIA" + "B7".repeat(8)],
+    ["Slack token", ["xoxb", "1234567890", "abcdefghijkl"].join("-")],
+    ["Google API key", "AIza" + "Sy".repeat(17) + "a"],
+    ["npm token", ["npm", "z".repeat(36)].join("_")],
+  ])("masks a %s in free text", (_name, secret) => {
+    expect(integrationPayload(`auth failed for ${secret}, retry`)).toBe("auth failed for [redacted], retry");
+  });
+
+  it("does not mask ordinary words that start like a token prefix", () => {
+    const text = "npm_config is set, ghp is short, AKIA alone, xoxo hugs";
+    expect(integrationPayload(text)).toBe(text);
+  });
+
   it("leaves text at the cap untouched", () => {
     const text = "a".repeat(MAX_PAYLOAD_CHARS);
     expect(integrationPayload(text)).toBe(text);

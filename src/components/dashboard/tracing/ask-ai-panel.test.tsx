@@ -64,7 +64,7 @@ describe("AskAiPanel", () => {
     const ask = (spans: AskSpan[]) => quickAnswer("What went wrong in this trace?", spans)!;
     it("suggests a hedged mismatch when the same rule is stated with different limits", () => {
       const out = ask(run("Return policy: items can be returned within 14 days of delivery.", "You can return your item within 90 days of delivery."));
-      expect(out.answer).toContain("Possible mismatch, not confirmed");
+      expect(out.answer).toContain("Possible wrong answer, not confirmed");
       expect(out.stepIds).toEqual(["kb", "reply"]);
     });
     it("abstains when the limits agree in different units, the rule has an exception, or the subjects differ", () => {

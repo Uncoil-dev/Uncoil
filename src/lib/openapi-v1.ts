@@ -253,7 +253,7 @@ export const openApiV1 = {
             type: "object",
             description: "The last 24 hours of the after window, counted on its own. Only present when the fix is over two days old.",
             properties: { runs: { type: "integer" }, failed: { type: "integer" }, hours: { type: "integer" }, recovered: { type: "integer", description: "Of the failed runs, how many a retry saved." } },
-            required: ["runs", "failed", "hours"],
+            required: ["runs", "failed", "hours", "recovered"],
           },
           cohort: {
             type: "object",

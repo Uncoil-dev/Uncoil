@@ -1,3 +1,4 @@
+import { isBrowserProbe } from "@/lib/browser-lead";
 import { NextRequest, NextResponse } from "next/server";
 import { api } from "convex/_generated/api";
 import { getConvexClient } from "@/lib/convex";
@@ -27,6 +28,7 @@ export async function POST(request: NextRequest) {
   const inputError = leadInputError(body);
   if (inputError) return browserForm ? backToContact(request, "error") : NextResponse.json({ error: inputError }, { status: 422 });
   const name = clean(body.name) || (clean(body.intent) === "newsletter" ? "Newsletter subscriber" : "Website visitor"), email = clean(body.email).toLowerCase(), message = clean(body.message) || (clean(body.intent) === "newsletter" ? "Newsletter subscription" : "Contact request");
+  if (isBrowserProbe({ name, email })) return browserForm ? backToContact(request, "success") : NextResponse.json({ ok: true });
   const sourcePath = clean(body.sourcePath) || "/contact";
   const dedupeKey = createHash("sha256").update(`${email}|${sourcePath}|${message}`).digest("hex").slice(0, 32);
   try {

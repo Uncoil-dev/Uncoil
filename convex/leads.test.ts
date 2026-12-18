@@ -109,3 +109,16 @@ test("past twenty leads an hour, new leads are stored but not emailed", async ()
   const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
   expect(scheduled).toHaveLength(20);
 });
+
+test("old browser probes do not crowd real contacts out of either inbox filter", async () => {
+  const { t, admin } = await withAccount("admin@example.com");
+  const real = await t.mutation(api.leads.submit, { ...lead, name: "Browser Test" });
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 101; i++) {
+      await ctx.db.insert("leadSubmissions", { ...lead, name: "Browser Test", email: "lead-" + (1700000000000 + i) + "@example.com", status: "new", internalEmailStatus: "skipped", acknowledgementEmailStatus: "pending", createdAt: Date.now() + i + 1 });
+    }
+  });
+  for (const args of [{}, { status: "new" as const }]) {
+    expect((await admin.query(api.leads.list, args)).map((row) => row._id)).toEqual([real]);
+  }
+});

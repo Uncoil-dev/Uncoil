@@ -300,7 +300,7 @@ export async function cameBackGroups(projectId: string, resolvedAt: Record<strin
   const from = Math.max(Math.min(...Object.values(watched)), now - CAME_BACK_LOOKBACK_MS);
   const scope = `projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${seconds(from)})`;
   const ids = Object.keys(watched).map((id) => `'${id}'`).join(",");
-  const finished = `(countIf(parentSpanId = '' AND (spanType = 'run_end' OR ${IS_ERROR})) > 0 OR max(createdAt) < toDateTime(${seconds(now - QUIET_FINISH_MS)}))`;
+  const finished = `(countIf(parentSpanId = '' AND spanType IN ('run_end', 'error')) > 0 OR max(createdAt) < toDateTime(${seconds(now - QUIET_FINISH_MS)}))`;
   const rows = await tinybirdRows<{ id: string; tool: string; errorType: string; sample: string; latestRunId: string; lastSeen: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, if(toolName != '', toolName, modelId) AS tool, errorType,
       substring(argMax(errorMessage, createdAt), 1, 200) AS sample, argMax(runId, createdAt) AS latestRunId, max(createdAt) AS lastSeen

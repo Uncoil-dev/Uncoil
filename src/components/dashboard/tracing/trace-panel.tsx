@@ -8,7 +8,7 @@ import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { MessageMarkdown } from "./message-markdown";
@@ -19,7 +19,7 @@ import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
 import { askAssistant } from "@/lib/assistant-ask";
 import { spansUrl, takeSpans } from "./span-prefetch";
-import { buildFixPrompt, fixAgentLinks, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
+import { buildFixPrompt, prepareFixPrompts, fixAgentLinks, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { actionableFailures, failedOrTimedOut as isFailed, recoveredFailures } from "@/lib/step-fix";
@@ -78,15 +78,26 @@ export function stepFixPrompt(spans: FixPromptSpan[], selectedId: string | null,
   return null;
 }
 
-/** The Fix link of each graph card: every unrecovered actionable failure opens the prompt for its own step. */
-export function graphFixHrefs(spans: FixPromptSpan[], hrefFor: (stepId: string, prompt: string) => string | undefined) {
-  const hrefs = new Map<string, string>();
-  for (const stepId of actionableFailures(spans)) {
-    const prompt = buildFixPrompt(spans, stepId);
-    const href = prompt ? hrefFor(stepId, prompt) : undefined;
-    if (href) hrefs.set(stepId, href);
-  }
-  return hrefs;
+/**
+ * Fix links for the graph cards. Which steps get a link is known up front; the prompt and editor URL
+ * of a step are only built when its link is used, so a run with hundreds of failures costs nothing until a click.
+ */
+export function graphFixResolver(spans: FixPromptSpan[], hrefFor: (stepId: string, prompt: string) => string | undefined) {
+  const stepIds = actionableFailures(spans);
+  let prepared: ReturnType<typeof prepareFixPrompts> | undefined;
+  const made = new Map<string, string | undefined>();
+  return {
+    stepIds: stepIds as ReadonlySet<string>,
+    hrefFor(stepId: string) {
+      if (!stepIds.has(stepId)) return undefined;
+      if (!made.has(stepId)) {
+        prepared ??= prepareFixPrompts(spans);
+        const prompt = prepared.build(stepId);
+        made.set(stepId, prompt ? hrefFor(stepId, prompt) : undefined);
+      }
+      return made.get(stepId);
+    },
+  };
 }
 
 function earliestFailedId(list: Span[], failures: Set<string>) {
@@ -294,8 +305,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const firstError = problemId ? bySpanId.get(problemId) : undefined;
   const firstReason = problem?.reason ?? "error";
   // Opens a coding agent on the failure; the prompt is redacted and the person still presses Enter there.
-  const { fixLinks, fixText, fixStepId, graphFixLinks } = useMemo(() => {
-    const none = { fixLinks: [], fixText: "", fixStepId: null, graphFixLinks: new Map<string, string>() };
+  const { fixLinks, fixText, fixStepId, promptSpans, fixRepo } = useMemo(() => {
+    const none = { fixLinks: [], fixText: "", fixStepId: null, promptSpans: [] as FixPromptSpan[], fixRepo: undefined as string | undefined };
     if (!firstError) return none;
     const promptSpans = shownSpans.map((span) => ({
       ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
@@ -306,13 +317,13 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     // Coding agent plugins tag runs with github:owner/name so the fix opens in the person's own clone.
     const tags = summary?.tags ?? spans?.find((span) => span.tags?.length)?.tags ?? [];
     const repo = tags.find((tag) => tag.startsWith("github:"))?.slice("github:".length);
-    const runFor = (stepId: string) => ({ runId, url: traceLinkUrl(window.location.href, runId, stepId), repo });
-    const run = runFor(fix.stepId);
-    return {
-      fixLinks: fixAgentLinks(fix.prompt, run), fixText: fixPromptText(fix.prompt, run), fixStepId: fix.stepId,
-      graphFixLinks: graphFixHrefs(promptSpans, (stepId, prompt) => fixAgentLinks(prompt, runFor(stepId))[0]?.href),
-    };
+    const run = { runId, url: editorRunUrl(window.location.href, runId, fix.stepId), repo };
+    return { fixLinks: fixAgentLinks(fix.prompt, run), fixText: fixPromptText(fix.prompt, run), fixStepId: fix.stepId, promptSpans, fixRepo: repo };
   }, [spans, shownSpans, firstError, runId, problemId, selectedId, summary?.tags]);
+  const graphFix = useMemo(() => {
+    if (view !== "graph" || !promptSpans.length) return undefined;
+    return graphFixResolver(promptSpans, (stepId, prompt) => fixAgentLinks(prompt, { runId, url: editorRunUrl(window.location.href, runId, stepId), repo: fixRepo })[0]?.href);
+  }, [view, promptSpans, runId, fixRepo]);
   const [fixCopied, setFixCopied] = useState(false);
   const recovered = useMemo(() => recoveredFailures(shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) }))), [shownSpans]);
 
@@ -516,7 +527,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               {view === "timeline" ? (
                 <TraceTimeline rows={visibleRows} spans={bySpanId} totalMs={totalMs} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} critical={critical} />
               ) : view === "graph" ? (
-                <TraceGraph roots={tree.roots} spans={bySpanId} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} fixHrefs={graphFixLinks} />
+                <TraceGraph roots={tree.roots} spans={bySpanId} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} fix={graphFix} />
               ) : (
                 <ol aria-label="Steps" className="py-1">
                   {visibleRows.length === 0 ? <li className="px-4 py-3 text-sm text-[#8B93A1]">No steps match.</li> : null}

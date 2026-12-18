@@ -302,25 +302,22 @@ function aggregatedTree(roots: SpanTreeNode[], spans: Map<string, ViewSpan>, isF
   return merge(roots, 0, "");
 }
 
-/**
- * The Fix link of one graph card. A Flow card can stand for several calls of one step: the selected call wins when it
- * is in the card, otherwise the card's first call that has its own fix.
- */
-export function cardFixHref(spanIds: readonly string[], selectedId: string | null, fixHrefs?: ReadonlyMap<string, string>) {
-  if (!fixHrefs) return undefined;
-  if (selectedId && spanIds.includes(selectedId) && fixHrefs.has(selectedId)) return fixHrefs.get(selectedId);
-  return spanIds.map((id) => fixHrefs.get(id)).find(Boolean);
+/** The step a graph card's Fix link is for: the selected step when it is in the card, otherwise the card's first fixable call. */
+export function cardFixStep(spanIds: readonly string[], selectedId: string | null, fixable?: ReadonlySet<string>) {
+  if (!fixable) return undefined;
+  if (selectedId && spanIds.includes(selectedId) && fixable.has(selectedId)) return selectedId;
+  return spanIds.find((id) => fixable.has(id));
 }
 
 /**
  * Steps as ELK layered cards in the shared pan/zoom canvas. The viewport and user transform survive polls;
  * the last position of every existing node is kept when live data adds or updates steps.
  */
-export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect, fixHrefs }: {
+export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect, fix }: {
   roots: SpanTreeNode[]; spans: Map<string, ViewSpan>; selectedId: string | null;
   isFailed: (span: ViewSpan) => boolean; onSelect: (id: string) => void;
   /** Fix link by step id, each opening a coding agent on that step's own failure; shown on failed cards. */
-  fixHrefs?: ReadonlyMap<string, string>;
+  fix?: { stepIds: ReadonlySet<string>; hrefFor: (stepId: string) => string | undefined };
 }) {
   const [mode, setMode] = useState<"flow" | "aggregated" | "expanded">("flow");
   const [positionedNodes, setPositionedNodes] = useState<CanvasNode[]>([]);
@@ -407,8 +404,8 @@ export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect, fixHr
   const nodes: CanvasNode[] = useMemo(() => (flowLayout?.nodes ?? positionedNodes).map((node) => ({
     ...node,
     selected: selectedId !== null && (node.data.spanIds as string[] | undefined)?.includes(selectedId),
-    data: { ...node.data, dim: lit ? !lit.has(node.id) : false, lit: lit?.has(node.id) ?? false, fixHref: Number(node.data.failed) ? cardFixHref(node.data.spanIds as string[], selectedId, fixHrefs) : undefined },
-  })), [flowLayout, positionedNodes, selectedId, lit, fixHrefs]);
+    data: { ...node.data, dim: lit ? !lit.has(node.id) : false, lit: lit?.has(node.id) ?? false, fixStep: Number(node.data.failed) ? cardFixStep(node.data.spanIds as string[], selectedId, fix?.stepIds) : undefined, fixHrefFor: fix?.hrefFor },
+  })), [flowLayout, positionedNodes, selectedId, lit, fix]);
 
   const nodeById = useMemo(() => new Map(flattened.items.map((node) => [node.key, node])), [flattened]);
   const focusNodeId = selectedId ? flattened.items.find((node) => node.spanIds.includes(selectedId))?.key : null;

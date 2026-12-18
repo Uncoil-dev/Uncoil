@@ -23,10 +23,24 @@ function requestKey(span: StepLike): string | null {
   return JSON.stringify([span.parentSpanId || "", span.spanType, span.toolName, input]);
 }
 
-/** A later successful call must identify the same recorded request. */
+/**
+ * A later successful call must identify the same recorded request. A failure whose delivery is uncertain (timeout,
+ * reset, disconnect, ambiguous server error) is never listed here, because a later success does not show what
+ * happened to the first attempt. Those are listed by laterSuccessAfterUncertain instead.
+ */
 export function recoveredFailures(spans: StepLike[]): Set<string> {
+  return classifyRetries(spans).recovered;
+}
+
+/** Failed steps with uncertain delivery that a later identical call followed. They stay unresolved; this only reports the later success. */
+export function laterSuccessAfterUncertain(spans: StepLike[]): Set<string> {
+  return classifyRetries(spans).unverified;
+}
+
+function classifyRetries(spans: StepLike[]): { recovered: Set<string>; unverified: Set<string> } {
   const failed = failedStepIds(spans, failedOrTimedOut);
   const recovered = new Set<string>();
+  const unverified = new Set<string>();
   const successes = new Map<string, number>();
   const parentOf = new Map<string, string>();
   for (const span of spans) if (span.parentSpanId) parentOf.set(span.spanId, span.parentSpanId);
@@ -46,13 +60,13 @@ export function recoveredFailures(spans: StepLike[]): Set<string> {
     successes.set(key, Math.max(successes.get(key) ?? -Infinity, time));
   }
   for (const { span, key, time } of entries) {
-    // A timed out call, or a write cut off by a reset, disconnect or ambiguous server error, may have run:
+    if (!key || !failed.has(span.spanId) || !Number.isFinite(time) || (successes.get(key) ?? -Infinity) <= time) continue;
+    // A timed out call, or any call cut off by a reset, disconnect or ambiguous server error, may have run:
     // a later identical call proves nothing about it until the original outcome is checked.
-    if (key && failed.has(span.spanId) && !isTimeout(span) && !needsReconciliation(span) && Number.isFinite(time) && (successes.get(key) ?? -Infinity) > time) {
-      recovered.add(span.spanId);
-    }
+    if (isTimeout(span) || needsReconciliation(span)) unverified.add(span.spanId);
+    else recovered.add(span.spanId);
   }
-  return recovered;
+  return { recovered, unverified };
 }
 
 export function actionableFailures<T extends StepLike>(spans: T[]): Set<string> {

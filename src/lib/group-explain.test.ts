@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GROUP_EXPLAIN_SYSTEM, groupExplainPrompt, readGroupExplanation, safeGroupExplanation } from "./group-explain.ts";
-import { VERIFY_WRITE } from "./error-group-fix.ts";
+import { UNCERTAIN_WRITE_ADVICE, VERIFY_WRITE } from "./error-group-fix.ts";
 
 describe("readGroupExplanation", () => {
   it("reads the cause and fix from a fenced JSON reply and folds whitespace", () => {
@@ -84,9 +84,27 @@ describe("uncertain writes", () => {
     expect(safeGroupExplanation(read, refund)).toEqual(read);
   });
 
-  it("keeps a safe repeat for a read-only tool and leaves unrelated fixes alone", () => {
-    const search = { tool: "search_orders", errorType: "ECONNRESET", message: "socket hang up" };
-    expect(safeGroupExplanation({ cause: "c", fix: "Retry the search twice with backoff." }, search).fix).toBe("Retry the search twice with backoff.");
+  it("treats tools named like lookups as possible writes", () => {
+    const wordings = ["Submit the payment again.", "Retry the call with backoff.", "Call the endpoint with the same body."];
+    for (const tool of ["get_or_create_payment", "check_and_charge", "get_order", "search_orders", "find_and_refund"]) {
+      for (const fix of wordings) {
+        const group = { tool, errorType: "ECONNRESET", message: "Connection reset" };
+        expect(safeGroupExplanation({ cause: "Connection reset", fix }, group).fix).toBe(UNCERTAIN_WRITE_ADVICE);
+        expect(readGroupExplanation(JSON.stringify({ cause: "Connection reset", fix }), group)!.fix).toBe(UNCERTAIN_WRITE_ADVICE);
+      }
+    }
+  });
+
+  it("does not let a generated fix start a payment even when the failure was a plain error", () => {
+    const group = { tool: "get_order", errorType: "tool_error", message: "404 order not found" };
+    const read = safeGroupExplanation({ cause: "The order id is wrong.", fix: "Charge the customer's card for the order total." }, group);
+    expect(read.fix).not.toMatch(/charge the customer/i);
+    expect(read.fix).toContain(VERIFY_WRITE);
+  });
+
+  it("keeps model-call fixes and unrelated fixes", () => {
+    const model = { tool: "gpt-4o", errorType: "ECONNRESET", message: "socket hang up" };
+    expect(safeGroupExplanation({ cause: "c", fix: "Retry with backoff." }, model).fix).toBe("Retry with backoff.");
     expect(safeGroupExplanation({ cause: "c", fix: "Add a lint script." }, { tool: "Bash", errorType: "tool_error", message: "Missing script: lint" }).fix).toBe("Add a lint script.");
   });
 });

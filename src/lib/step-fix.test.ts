@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { actionableFailures, recoveredFailures } from "./step-fix.ts";
+import { actionableFailures, laterSuccessAfterUncertain, recoveredFailures } from "./step-fix.ts";
 
 const step = (spanId: string, at: number, extra: Record<string, string> = {}) => ({ spanId, spanType: "tool_call", toolName: "Bash", input: "command", createdAt: new Date(at * 1000).toISOString(), errorType: "", ...extra });
 
@@ -119,9 +119,32 @@ test("a possible write with unknown delivery is never recovered by an identical 
   }
 });
 
-test("recovery is still proven for reads with a network failure and for writes the service rejected", () => {
-  const read = step("a", 1, { toolName: "get_order", input: '{"id":"A1"}', errorType: "ECONNRESET" });
-  assert.deepEqual([...recoveredFailures([read, step("b", 2, { toolName: "get_order", input: '{"id":"A1"}' })])], ["a"]);
+test("a tool name that starts with a lookup verb is not evidence that the call changed nothing", () => {
+  const failures: Array<Record<string, string>> = [
+    { errorType: "ECONNRESET" },
+    { errorType: "timeout" },
+    { errorType: "tool_error", errorMessage: "socket hang up" },
+    { errorType: "tool_error", errorMessage: "client disconnected" },
+    { errorType: "tool_error", errorMessage: "500 Internal Server Error" },
+  ];
+  for (const toolName of ["get_or_create_payment", "check_and_charge", "get_order", "lookup", "find_and_refund", "fetchAndSubmit"]) {
+    for (const failure of failures) {
+      const input = '{"id":7}';
+      const first = step("a", 1, { toolName, input, ...failure });
+      const later = step("b", 2, { toolName, input });
+      assert.deepEqual([...recoveredFailures([first, later])], [], `${toolName} ${JSON.stringify(failure)}`);
+      assert.deepEqual([...actionableFailures([first, later])], ["a"], toolName);
+      assert.deepEqual([...laterSuccessAfterUncertain([first, later])], ["a"], toolName);
+    }
+  }
+});
+
+test("recovery is still proven for model calls and for writes the service rejected", () => {
+  const model = { spanType: "llm_call", toolName: "gpt-4o", input: "prompt" };
+  const first = step("a", 1, { ...model, errorType: "ECONNRESET" });
+  assert.deepEqual([...recoveredFailures([first, step("b", 2, model)])], ["a"]);
+  assert.deepEqual([...laterSuccessAfterUncertain([first, step("b", 2, model)])], []);
   const rejected = step("a", 1, { toolName: "issue_refund", input: '{"order":"A1"}', errorType: "tool_error", errorMessage: "400 invalid amount" });
   assert.deepEqual([...recoveredFailures([rejected, step("b", 2, { toolName: "issue_refund", input: '{"order":"A1"}' })])], ["a"]);
+  assert.deepEqual([...laterSuccessAfterUncertain([rejected, step("b", 2, { toolName: "issue_refund", input: '{"order":"A1"}' })])], []);
 });

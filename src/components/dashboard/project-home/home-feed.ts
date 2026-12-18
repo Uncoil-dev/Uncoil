@@ -91,6 +91,12 @@ export function feedSince(stored: string | null, now: number) {
   return Math.min(now, Math.max(now - FEED_DAYS * day, value));
 }
 
+/** True when no earlier visit is stored, so the feed shows a default day rather than "since your last visit". */
+export function isFirstVisit(stored: string | null) {
+  const value = Number(stored);
+  return !stored || !Number.isFinite(value) || value <= 0;
+}
+
 /** Sums histogram buckets into the 24 hourly squares of the strip that starts at `windowStart`. */
 export function hoursFromBuckets(buckets: { bucket: string; traces: number; errors: number }[], windowStart: number) {
   const hours = Array.from({ length: 24 }, (_, i) => ({ start: windowStart + i * 3_600_000, runs: 0, failed: 0 }));

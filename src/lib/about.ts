@@ -14,6 +14,7 @@ export const BRAND_PROFILES: readonly string[] = [
   "https://github.com/Uncoil-dev",
   "https://dev.to/uncoil",
   "https://peerlist.io/uncoil",
+  "https://alternativeto.net/software/uncoil/about/",
 ];
 
 const HOME = "https://www.uncoil.dev/";

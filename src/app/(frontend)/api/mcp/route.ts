@@ -49,7 +49,7 @@ const TOOLS = [
   },
   {
     name: "check_fix",
-    description: "Check whether a fix worked: compares how many runs failed the same way before and after the fix. Give a failed runId (the check starts at its newest saved fix note) or an error group id with since. Returns fixed, better, still_failing, too_early or no_baseline.",
+    description: "Check whether a fix worked: compares how many runs failed the same way before and after the fix. Give a failed runId (the check starts at its newest saved fix note) or an error group id with since. Returns fixed, better, still_failing, too_early, no_baseline, came_back, weak_baseline or not_comparable.",
     inputSchema: { type: "object", properties: { runId: { type: "string" }, group: { type: "string" }, since: { type: "string", description: "2h, 7d, a date, or a release name" } } },
   },
   {

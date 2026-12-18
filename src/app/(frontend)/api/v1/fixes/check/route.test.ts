@@ -66,9 +66,16 @@ describe("/api/v1/fixes/check", () => {
   it("returns the fields the OpenAPI document and the SDK type name, with a readable cohort", async () => {
     const { check } = await (await get("?runId=r1")).json();
     const schema = openApiV1.components.schemas.FixCheck;
-    expect(Object.keys(check).sort()).toEqual(Object.keys(schema.properties).sort());
+    expect(Object.keys(check).sort()).toEqual(Object.keys(schema.properties).filter((key) => key !== "recent").sort());
     expect(Object.keys(check.cohort).sort()).toEqual([...schema.properties.cohort.required].sort());
     expect(check.cohort).toEqual({ environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 0 });
+  });
+
+  it("adds the last 24 hours on their own when the fix is over two days old", async () => {
+    const { check } = await (await get("?group=abc123&since=7d")).json();
+    expect(Object.keys(check.recent).sort()).toEqual([...openApiV1.components.schemas.FixCheck.properties.recent.required].sort());
+    expect(check.recent.hours).toBe(24);
+    expect(checkSql[0]).toContain("AS runsRecent");
   });
 
   it("says so when no fix is saved yet, or the run did not fail", async () => {

@@ -13,6 +13,9 @@ export type FixCounts = { runsBefore: number; failedBefore: number; runsAfter: n
 export const RECENT_HOURS = 24;
 /** Fewer failures than this expected after the fix (at the earlier rate) cannot show a fix: a "fixed" would be noise. */
 const MIN_EXPECTED_FAILURES = 3;
+/** The earlier rate needs at least this many runs and failures to be trusted: 1 failure in 4 runs could be a 5% or a 70% rate. */
+export const MIN_BASELINE_RUNS = 20;
+export const MIN_BASELINE_FAILURES = 3;
 
 export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable";
 /** Runs that started in the last RECENT_HOURS, and how many failed this way. */
@@ -27,6 +30,11 @@ export type FixCheck = FixCounts & {
   recent?: RecentCounts & { hours: number };
   since: string;
   status: FixStatus;
+  /**
+   * The newest run since the fix (in the compared setup) failed this way. An observed fact that does not depend on the
+   * verdict: a check can read "better" while this is true.
+   */
+  latestRunFailed: boolean;
   /** Newest run that still failed this way after the fix. */
   lastFailedRunId: string | null;
   lastFailedAt: string | null;
@@ -36,8 +44,15 @@ export type FixCheck = FixCounts & {
  * Compares how often a failure happened before and after a fix. "fixed": enough runs since and none failed this way.
  * "better": it still happens, at under half the earlier rate. "still_failing": anything else with enough runs, or two or
  * more failures at the earlier rate or worse. "came_back": the whole window looks fine, but the last day failed at over
- * half the earlier rate. "weak_baseline": the earlier failures were too few to expect even 3 after the fix, so no
- * improvement can be shown. "no_baseline": it never failed this way before the fix and has not since.
+ * half the earlier rate. "weak_baseline": the earlier rate rests on under 20 runs or under 3 failures, or is too low to
+ * expect even 3 failures after the fix, so no improvement can be shown. "no_baseline": it never failed this way before
+ * the fix and has not since.
+ *
+ * Order of checks: no_baseline or still_failing when it never failed before; still_failing (2+ failures since at
+ * half the earlier rate or more, however few runs); too_early (under 20 runs since); still_failing (any failure at
+ * half the earlier rate or more; the comparison includes the half rate itself); came_back (2+ failures in the last
+ * day at half the earlier rate or more); weak_baseline; then fixed or better. A small baseline therefore never hides a
+ * recurrence, it only blocks the improvement verdicts.
  */
 export function fixStatus({ runsBefore, failedBefore, runsAfter, failedAfter }: FixCounts, recent?: RecentCounts): FixStatus {
   if (failedBefore === 0) return failedAfter > 0 ? "still_failing" : "no_baseline";
@@ -46,7 +61,7 @@ export function fixStatus({ runsBefore, failedBefore, runsAfter, failedAfter }: 
   if (runsAfter < MIN_RUNS_AFTER) return "too_early";
   if (failedAfter > 0 && failedAfter / runsAfter >= rateBefore / 2) return "still_failing";
   if (recent && recent.failed >= 2 && recent.failed / recent.runs >= rateBefore / 2) return "came_back";
-  if (rateBefore * runsAfter < MIN_EXPECTED_FAILURES) return "weak_baseline";
+  if (runsBefore < MIN_BASELINE_RUNS || failedBefore < MIN_BASELINE_FAILURES || rateBefore * runsAfter < MIN_EXPECTED_FAILURES) return "weak_baseline";
   return failedAfter === 0 ? "fixed" : "better";
 }
 
@@ -115,10 +130,11 @@ export async function checkFix(projectId: string, groupId: string, sinceMs: numb
   if (!cohort) {
     // It never failed this way before the fix: project-wide run counts give context only,
     // and a matching failure is still evidence of recurrence.
-    const [recurrence] = await tinybirdRows<{ n: number; total: number; run: string; at: string }>(`
+    const [recurrence] = await tinybirdRows<{ n: number; total: number; run: string; at: string; latestFailed: number }>(`
       SELECT countIf(${after} AND failed) AS n, countIf(${after}) AS total,
         argMaxIf(runId, (lastFail, runId), ${after} AND failed) AS run,
-        maxIf(lastFail, ${after} AND failed) AS at
+        maxIf(lastFail, ${after} AND failed) AS at,
+        argMaxIf(failed, (start, runId), ${after}) AS latestFailed
       FROM (
         SELECT runId, min(createdAt) AS start, countIf(${matches}) > 0 AS failed,
           maxIf(createdAt, ${matches}) AS lastFail
@@ -128,13 +144,13 @@ export async function checkFix(projectId: string, groupId: string, sinceMs: numb
     const recurring = num(recurrence?.n) > 0;
     return { groupId, since: new Date(sinceMs).toISOString(), runsBefore: 0, failedBefore: 0,
       runsAfter: num(recurrence?.total), failedAfter: num(recurrence?.n), status: recurring ? "still_failing" : "no_baseline",
-      lastFailedRunId: recurring ? recurrence.run : null, lastFailedAt: recurring ? iso(recurrence.at) : null };
+      latestRunFailed: num(recurrence?.latestFailed) > 0, lastFailedRunId: recurring ? recurrence.run : null, lastFailedAt: recurring ? iso(recurrence.at) : null };
   }
   // A step with no tool, model or trace name says nothing about which task ran, so any run could be pooled with it.
   const cohortInfo = { environment: cohort.environment, traceName: cohort.traceName, ...operationParts(cohort.operation), others: num(cohort.cohorts) - 1 };
   if (!cohort.traceName && !cohort.operation) {
     return { groupId, since: new Date(sinceMs).toISOString(), runsBefore: 0, failedBefore: 0, runsAfter: 0, failedAfter: 0,
-      status: "not_comparable", cohort: cohortInfo, lastFailedRunId: null, lastFailedAt: null };
+      status: "not_comparable", cohort: cohortInfo, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null };
   }
   const recentFrom = seconds(nowMs - RECENT_HOURS * 3_600_000);
   const wantsRecent = nowMs - sinceMs > 2 * RECENT_HOURS * 3_600_000;
@@ -146,7 +162,8 @@ export async function checkFix(projectId: string, groupId: string, sinceMs: numb
       countIf(${after}) AS runsAfter, countIf(${after} AND failed) AS failedAfter,
       countIf(${recent}) AS runsRecent, countIf(${recent} AND failed) AS failedRecent,
       argMaxIf(runId, (lastFail, runId), ${after} AND failed) AS lastFailedRunId,
-      maxIf(lastFail, ${after} AND failed) AS lastFailedAt
+      maxIf(lastFail, ${after} AND failed) AS lastFailedAt,
+      argMaxIf(failed, (start, runId), ${after}) AS latestFailed
     FROM (
       SELECT runId, min(createdAt) AS start, countIf(${matches} AND ${inCohort}) > 0 AS failed,
         maxIf(createdAt, ${matches} AND ${inCohort}) AS lastFail
@@ -160,6 +177,7 @@ export async function checkFix(projectId: string, groupId: string, sinceMs: numb
   const recentCounts = wantsRecent ? { runs: num(row?.runsRecent), failed: num(row?.failedRecent) } : undefined;
   return {
     groupId, since: new Date(sinceMs).toISOString(), ...counts, status: fixStatus(counts, recentCounts),
+    latestRunFailed: num(row?.latestFailed) > 0,
     ...(recentCounts && { recent: { ...recentCounts, hours: RECENT_HOURS } }),
     cohort: cohortInfo,
     lastFailedRunId: failedSince ? String(row.lastFailedRunId) : null,

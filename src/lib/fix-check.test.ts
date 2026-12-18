@@ -23,7 +23,32 @@ describe("fixStatus", () => {
 
   it("shows no improvement from a baseline too small to expect 3 failures after the fix", () => {
     expect(fixStatus({ runsBefore: 200, failedBefore: 1, runsAfter: 100, failedAfter: 0 })).toBe("weak_baseline");
-    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 20, failedAfter: 0 })).toBe("fixed");
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 20, failedAfter: 0 })).toBe("weak_baseline");
+  });
+
+  it("does not show improvement from a small baseline even when the expected failures add up", () => {
+    // One failure in four runs is a 25% rate that could be 5% or 70%: 1 failure in 25 later runs proves nothing.
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 25, failedAfter: 1 })).toBe("weak_baseline");
+    expect(fixStatus({ runsBefore: 19, failedBefore: 8, runsAfter: 100, failedAfter: 0 })).toBe("weak_baseline");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 2, runsAfter: 400, failedAfter: 0 })).toBe("weak_baseline");
+    // The smallest baseline that can show a fix: 20 runs and 3 failures.
+    expect(fixStatus({ runsBefore: 20, failedBefore: 3, runsAfter: 100, failedAfter: 0 })).toBe("fixed");
+    expect(fixStatus({ runsBefore: 20, failedBefore: 3, runsAfter: 100, failedAfter: 1 })).toBe("better");
+  });
+
+  it("lets a small baseline still report a recurrence, and still waits for 20 runs", () => {
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 40, failedAfter: 10 })).toBe("still_failing");
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 3, failedAfter: 2 })).toBe("still_failing");
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 10, failedAfter: 0 })).toBe("too_early");
+    expect(fixStatus({ runsBefore: 4, failedBefore: 1, runsAfter: 40, failedAfter: 0 }, { runs: 10, failed: 2 })).toBe("came_back");
+  });
+
+  it("compares with the half rate inclusively and needs two recent failures for came_back", () => {
+    // 20 of 100 before: half the rate is 10%. Exactly 10 of 100 is still failing, 9 of 100 is better.
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 100, failedAfter: 10 })).toBe("still_failing");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 100, failedAfter: 9 })).toBe("better");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 400, failedAfter: 1 }, { runs: 1, failed: 1 })).toBe("better");
+    expect(fixStatus({ runsBefore: 100, failedBefore: 20, runsAfter: 400, failedAfter: 2 }, { runs: 20, failed: 2 })).toBe("came_back");
   });
 
   it("says came back when the last day failed at over half the earlier rate even though the whole window looks fine", () => {
@@ -163,9 +188,10 @@ describe.skipIf(!url)("scoped fix evidence", () => {
   it("ignores unrelated traffic and links the latest recurrence", async () => {
     const project = P + "_scope";
     await insert(Array.from({ length: 5 }, (_, i) => ({ run: "ship-b" + i, hoursAgo: 15, error: "shipping timeout", operation: "shipping" })), project);
+    await insert(Array.from({ length: 15 }, (_, i) => ({ run: "ship-ok" + i, hoursAgo: 16, operation: "shipping" })), project);
     await insert(Array.from({ length: 100 }, (_, i) => ({ run: "chat" + i, hoursAgo: 5, agent: "chat", operation: "chat" })), project);
     const group = (await errorGroupOfRun(project, "ship-b0"))!;
-    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsBefore: 5, runsAfter: 0, status: "too_early" });
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsBefore: 20, failedBefore: 5, runsAfter: 0, status: "too_early" });
     await insert(Array.from({ length: 20 }, (_, i) => ({ run: "ship-a" + i, hoursAgo: 3, operation: "shipping" })), project);
     expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsAfter: 20, status: "fixed" });
     await insert([{ run: "ship-recur", hoursAgo: 1, operation: "shipping", error: "shipping timeout" }], project);
@@ -234,6 +260,36 @@ describe.skipIf(!url)("recent recurrence", () => {
   });
 });
 
+describe.skipIf(!url)("recurrence as a fact", () => {
+  const history = (prefix: string, from: number, to: number, count: number, failEvery: number, error: string) => Array.from({ length: count }, (_, i) => ({
+    run: `${prefix}-${i}`, hoursAgo: to + ((from - to) * i) / count, ...(i % failEvery === 0 ? { error } : {}),
+  }));
+
+  it("reports that the latest run failed even when the trend is better and only one run ran in the last day", async () => {
+    const project = P + "_latest";
+    // 20 of 100 runs failed before the fix (5 to 2 days before), then 119 clean runs and one last failing run.
+    await insert([...history("b", 240, 122, 100, 5, "latest timeout"), ...history("ok", 118, 26, 119, 1000000, "none").map((s) => ({ ...s, error: undefined })), { run: "last", hoursAgo: 2, error: "latest timeout" }], project);
+    const group = (await errorGroupOfRun(project, "b-0"))!;
+    const check = await checkFix(project, group, NOW - 120 * HOUR, NOW);
+    expect(check).toMatchObject({ runsBefore: 100, failedBefore: 20, runsAfter: 120, failedAfter: 1, status: "better", recent: { runs: 1, failed: 1 }, latestRunFailed: true, lastFailedRunId: "last" });
+  });
+
+  it("does not claim a recurrence when the failure since the fix was followed by clean runs", async () => {
+    const project = P + "_older";
+    await insert([...history("b", 240, 122, 100, 5, "older timeout"), { run: "blip", hoursAgo: 60, error: "older timeout" }, ...Array.from({ length: 100 }, (_, i) => ({ run: `ok-${i}`, hoursAgo: 55 - i * 0.5 }))], project);
+    const group = (await errorGroupOfRun(project, "b-0"))!;
+    const check = await checkFix(project, group, NOW - 120 * HOUR, NOW);
+    expect(check).toMatchObject({ failedAfter: 1, status: "better", latestRunFailed: false });
+  });
+
+  it("does not call a four-run baseline an improvement", async () => {
+    const project = P + "_small";
+    await insert([{ run: "b0", hoursAgo: 40, error: "small timeout" }, ...[1, 2, 3].map((i) => ({ run: `b${i}`, hoursAgo: 40 - i })), ...Array.from({ length: 25 }, (_, i) => ({ run: `a${i}`, hoursAgo: 20 - i * 0.5, ...(i === 3 ? { error: "small timeout" } : {}) }))], project);
+    const group = (await errorGroupOfRun(project, "b0"))!;
+    expect(await checkFix(project, group, NOW - 30 * HOUR, NOW)).toMatchObject({ runsBefore: 4, failedBefore: 1, runsAfter: 25, failedAfter: 1, status: "weak_baseline", latestRunFailed: false });
+  });
+});
+
 describe.skipIf(!url)("comparable SDK spans", () => {
   it("keeps model differences when named LLM spans also have a tool name", async () => {
     const project = P + "_models";
@@ -284,6 +340,7 @@ describe.skipIf(!url)("cohort evidence", () => {
     const project = P + "_multiple";
     await insert([
       ...Array.from({ length: 3 }, (_, i) => ({ run: "prod" + i, hoursAgo: 15, error: "shared timeout" })),
+      ...Array.from({ length: 17 }, (_, i) => ({ run: "prod-ok" + i, hoursAgo: 16 })),
       { run: "stage", hoursAgo: 14, environment: "staging", error: "shared timeout" },
       ...Array.from({ length: 20 }, (_, i) => ({ run: "prod-after" + i, hoursAgo: 4 })),
       { run: "stage-after", hoursAgo: 5, environment: "staging", error: "shared timeout" },
@@ -291,7 +348,7 @@ describe.skipIf(!url)("cohort evidence", () => {
     const group = (await errorGroupOfRun(project, "prod0"))!;
     const check = await checkFix(project, group, NOW - 10 * HOUR, NOW);
     expect(check).toMatchObject({
-      runsBefore: 3, failedBefore: 3, runsAfter: 20, failedAfter: 0, status: "fixed",
+      runsBefore: 20, failedBefore: 3, runsAfter: 20, failedAfter: 0, status: "fixed",
       cohort: { environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 1 },
     });
   });
@@ -299,11 +356,12 @@ describe.skipIf(!url)("cohort evidence", () => {
     const project = P + "_noenv";
     await insert([
       ...Array.from({ length: 5 }, (_, i) => ({ run: "b" + i, hoursAgo: 15, environment: "", error: "default timeout" })),
+      ...Array.from({ length: 15 }, (_, i) => ({ run: "ok" + i, hoursAgo: 16, environment: "" })),
       ...Array.from({ length: 200 }, (_, i) => ({ run: "a" + i, hoursAgo: 4, environment: "" })),
     ], project);
     const group = (await errorGroupOfRun(project, "b0"))!;
     expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
-      runsBefore: 5, failedBefore: 5, runsAfter: 200, failedAfter: 0, status: "fixed", cohort: { environment: "", others: 0 },
+      runsBefore: 20, failedBefore: 5, runsAfter: 200, failedAfter: 0, status: "fixed", cohort: { environment: "", others: 0 },
     });
   });
   it("distinguishes a tool name from a model with the same name", async () => {
@@ -361,7 +419,7 @@ describe.skipIf(!url)("baseline discovery", () => {
     ], project);
     const group = (await errorGroupOfRun(project, "cross"))!;
     expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
-      runsBefore: 1, failedBefore: 1, runsAfter: 20, failedAfter: 0, status: "fixed",
+      runsBefore: 1, failedBefore: 1, runsAfter: 20, failedAfter: 0, status: "weak_baseline",
     });
   });
 });

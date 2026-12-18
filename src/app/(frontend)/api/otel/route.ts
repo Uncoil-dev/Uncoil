@@ -19,6 +19,7 @@ import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/li
 import { planLimitResponse, recordRateLimitStrike } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
+import { SEEN_SPAN_TTL_SECONDS, needsStorageCheck, spanStored } from "@/lib/span-redelivery";
 import { exceptionFromEvents } from "@/lib/otel-exception";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
@@ -27,8 +28,6 @@ const QUEUE_SEND_CONCURRENCY = 25;
 /** Runs stored side by side. Spans of one run update the same run summary, so only a few of them are stored at once. */
 const STORE_RUN_CONCURRENCY = 10;
 const STORE_SPANS_PER_RUN_CONCURRENCY = 4;
-/** Same de-duplication window and key as /api/ingest, so a retried export does not store a span twice. */
-const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 const PENDING_SPAN_TTL_SECONDS = 60;
 const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
 
@@ -699,14 +698,21 @@ async function handlePost(request: NextRequest) {
   const storeOnce = async (span: SpanEvent) => {
     const seenKey = `ingest-seen:${projectDocId}:${span.spanId}:${span.streamSequence}:${span.createdAt}`;
     let claimed = false;
+    let redisAnswered = false;
     try {
       claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
+      redisAnswered = true;
       if (!claimed) {
         duplicates++;
         return;
       }
     } catch {
-      // Redis is unavailable: store the span rather than risk dropping it.
+      // Redis is unavailable: storage decides below, and the span is stored if that check fails too.
+    }
+    if (needsStorageCheck(span.createdAt, redisAnswered) && await spanStored(String(projectDocId), span)) {
+      if (claimed) await extendClaim(seenKey, SEEN_SPAN_TTL_SECONDS);
+      duplicates++;
+      return;
     }
     try {
       await persistSpan(span);

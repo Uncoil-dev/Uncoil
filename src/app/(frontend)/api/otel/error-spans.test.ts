@@ -19,6 +19,10 @@ const stubs: Record<string, string> = {
     });`,
   "@/lib/inngest": `
     export const inngest = { send: async (event) => { globalThis.__sent.push(event); } };`,
+  "@/lib/span-redelivery": `
+    export const SEEN_SPAN_TTL_SECONDS = 86400;
+    export const needsStorageCheck = () => true;
+    export const spanStored = async (projectId, span) => Boolean(globalThis.__stored?.has(span.spanId));`,
   "@/lib/redis-cache": `
     export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
     export const claimOnce = async () => { throw new Error("Redis is not set up in this test"); };

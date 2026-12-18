@@ -4,6 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
+import { spanStored } from "./span-redelivery";
 import { costBreakdown, getDailyCosts, listTraces, traceAgentTable, traceStats, traceSteps } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { traceCsv } from "./trace-csv";
@@ -274,5 +275,12 @@ describe.skipIf(!url)("a span stored twice against ClickHouse", () => {
     expect((await traceSteps(project, traceRange)).total).toBe(2);
     const user = await groupDetail(project, "user", "u", (second + 1) * 1000);
     expect(user.siblings).toMatchObject([{ id: "ds", totalCostUsd: 3 }]);
+  });
+
+  it("finds a stored span by its ingest identity, with the millisecond time the SDK sent", async () => {
+    const createdAt = new Date(Math.floor((NOW - 10 * 60_000) / 1000) * 1000 + 250).toISOString();
+    expect(await spanStored(project, { runId: "d1", spanId: "d1-0", createdAt })).toBe(true);
+    expect(await spanStored(project, { runId: "d1", spanId: "d1-0", streamSequence: 1, createdAt })).toBe(false);
+    expect(await spanStored(project, { runId: "d1", spanId: "d1-9", createdAt })).toBe(false);
   });
 });

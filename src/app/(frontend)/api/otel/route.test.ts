@@ -35,6 +35,10 @@ const stubs: Record<string, string> = {
     };`,
   "@/lib/crash-report": `
     export const reportHandledError = async (where) => { globalThis.__reported.push(where); };`,
+  "@/lib/span-redelivery": `
+    export const SEEN_SPAN_TTL_SECONDS = 86400;
+    export const needsStorageCheck = () => true;
+    export const spanStored = async (projectId, span) => Boolean(globalThis.__stored?.has(span.spanId));`,
   "@/lib/redis-cache": `
     export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
     export const claimOnce = async (key) => {
@@ -64,7 +68,7 @@ register("data:text/javascript," + encodeURIComponent(hooks));
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 type Event = { name?: string; data: Record<string, unknown> };
 const g = globalThis as unknown as {
-  __sent: Event[]; __queued: Event[]; __after: Promise<unknown>[]; __reported: string[]; __claims: Set<string>;
+  __sent: Event[]; __queued: Event[]; __after: Promise<unknown>[]; __reported: string[]; __claims: Set<string>; __stored?: Set<string>;
   __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number;
 };
 const { POST } = await import("./route.ts");
@@ -96,6 +100,7 @@ beforeEach(() => {
   g.__after = [];
   g.__reported = [];
   g.__claims = new Set();
+  g.__stored = undefined;
   g.__project = {};
   g.__queueDown = false;
   g.__inFlight = 0;
@@ -112,6 +117,15 @@ test("spans are stored before the export is answered, with separate runs stored 
   assert.deepEqual(g.__sent.map((event) => event.data.spanId).sort(), ["a", "b", "c"]);
   await Promise.all(g.__after);
   assert.ok(g.__queued.every((event) => event.data.persisted === true));
+});
+
+test("a resent span that storage already holds is not stored again", async () => {
+  // The Redis claim has forgotten it (older than a day, or Redis was down), so storage answers.
+  g.__stored = new Set(["kept"]);
+  const response = await exportSpans([span({ spanId: "kept" }), span({ spanId: "new" })]);
+
+  assert.equal(response.status, 202);
+  assert.deepEqual(g.__sent.map((event) => event.data.spanId), ["new"]);
 });
 
 test("at most four spans of one run are stored at once", async () => {

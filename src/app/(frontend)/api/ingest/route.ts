@@ -13,6 +13,7 @@ import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/reda
 import { planLimitResponse, recordRateLimitStrike } from "@/lib/plan-limits-server";
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
+import { SEEN_SPAN_TTL_SECONDS, needsStorageCheck, spanStored } from "@/lib/span-redelivery";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { cacheTokensFrom, resolveCost, withCostSource } from "convex/modelPricing";
 import { LIST_PRICES } from "@/lib/list-prices";
@@ -39,8 +40,6 @@ function jsonString(value: unknown) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-/** How long a stored span id is remembered for de-duplication. */
-const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 /** A claim taken before storage lapses this fast, so a request killed mid-store does not block the retry for a day. */
 const PENDING_SPAN_TTL_SECONDS = 60;
 
@@ -204,15 +203,22 @@ async function handlePost(request: NextRequest) {
         createdAt: payload.createdAt,
   };
   // The SDKs resend spans they kept on disk after a crash, so a span id seen in the last day is answered
-  // without storing (or counting) it again. Without Redis every span is stored, as before.
+  // without storing (or counting) it again. Storage answers for an older span or while Redis is down.
   // createdAt is part of the key, so integrations that reuse an id for different messages are not merged.
   const seenKey = `ingest-seen:${projectDocId}:${payload.spanId}:${spanEvent.streamSequence}:${payload.createdAt}`;
   let claimed = false;
+  let redisAnswered = false;
+  const duplicate = () => Response.json({ ok: true, spanId: payload.spanId, duplicate: true }, { status: 202, headers: rateLimitHeaders(ingestLimit, quota) });
   try {
     claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
-    if (!claimed) return Response.json({ ok: true, spanId: payload.spanId, duplicate: true }, { status: 202, headers: rateLimitHeaders(ingestLimit, quota) });
+    redisAnswered = true;
+    if (!claimed) return duplicate();
   } catch {
-    // Redis is unavailable: store the span rather than risk dropping it.
+    // Redis is unavailable: storage decides below, and the span is stored if that check fails too.
+  }
+  if (needsStorageCheck(payload.createdAt, redisAnswered) && await spanStored(String(projectDocId), spanEvent)) {
+    if (claimed) await extendClaim(seenKey, SEEN_SPAN_TTL_SECONDS);
+    return duplicate();
   }
   try {
     await persistSpan(spanEvent);

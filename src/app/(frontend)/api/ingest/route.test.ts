@@ -40,6 +40,8 @@ vi.mock("@/lib/ingest-cache", () => ({
   cachedProjectForKey: vi.fn(async () => state.project),
 }));
 vi.mock("@/lib/span-pipeline", () => ({ persistSpan: vi.fn() }));
+// ClickHouse stand-in: whether a span is already stored.
+vi.mock("@/lib/span-redelivery", async (importOriginal) => ({ ...(await importOriginal<object>()), spanStored: vi.fn(async () => false) }));
 
 import { persistSpan } from "@/lib/span-pipeline";
 import { POST } from "./route";
@@ -157,6 +159,31 @@ describe("POST /api/ingest rejections", () => {
     vi.mocked(claimOnce).mockRejectedValueOnce(new Error("redis down"));
     expect((await call(JSON.stringify(span))).status).toBe(202);
     expect(persistSpan).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips a span storage already holds when the de-duplication store is down", async () => {
+    const { claimOnce } = await import("@/lib/redis-cache");
+    const { spanStored } = await import("@/lib/span-redelivery");
+    vi.mocked(claimOnce).mockRejectedValueOnce(new Error("redis down"));
+    vi.mocked(spanStored).mockResolvedValueOnce(true);
+    const res = await call(JSON.stringify(span));
+    expect(res.status).toBe(202);
+    expect(await res.json()).toMatchObject({ duplicate: true });
+    expect(persistSpan).not.toHaveBeenCalled();
+  });
+
+  it("skips a resent span older than the de-duplication store remembers when storage holds it", async () => {
+    const { spanStored } = await import("@/lib/span-redelivery");
+    vi.mocked(spanStored).mockClear();
+    vi.mocked(spanStored).mockImplementation(async (_project, event) => Date.parse(event.createdAt) < Date.now() - 86_400_000);
+    const old = { ...span, spanId: "old", createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString() };
+    expect(await (await call(JSON.stringify(old))).json()).toMatchObject({ duplicate: true });
+    expect(await (await call(JSON.stringify({ ...span, spanId: "fresh" }))).json()).not.toHaveProperty("duplicate");
+    expect(persistSpan).toHaveBeenCalledTimes(1);
+    // A fresh span with Redis up never costs a storage lookup.
+    expect(spanStored).toHaveBeenCalledTimes(1);
+    vi.mocked(spanStored).mockReset();
+    vi.mocked(spanStored).mockResolvedValue(false);
   });
 
   it("202 reports the rate-limit headroom as numbers", async () => {

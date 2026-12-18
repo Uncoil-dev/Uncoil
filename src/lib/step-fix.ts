@@ -1,3 +1,4 @@
+import { needsReconciliation } from "./delivery-uncertainty.ts";
 import { failedStepIds } from "./failed-steps.ts";
 import { isMaskedText } from "./masked-text.ts";
 import { isFailed } from "./trace-diff.ts";
@@ -45,8 +46,9 @@ export function recoveredFailures(spans: StepLike[]): Set<string> {
     successes.set(key, Math.max(successes.get(key) ?? -Infinity, time));
   }
   for (const { span, key, time } of entries) {
-    // A timed out call may have run, so a later identical call proves nothing about it.
-    if (key && failed.has(span.spanId) && !isTimeout(span) && Number.isFinite(time) && (successes.get(key) ?? -Infinity) > time) {
+    // A timed out call, or a write cut off by a reset, disconnect or ambiguous server error, may have run:
+    // a later identical call proves nothing about it until the original outcome is checked.
+    if (key && failed.has(span.spanId) && !isTimeout(span) && !needsReconciliation(span) && Number.isFinite(time) && (successes.get(key) ?? -Infinity) > time) {
       recovered.add(span.spanId);
     }
   }

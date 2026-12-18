@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, query } from "./_generated/server";
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
+import { isInternalProject } from "../src/lib/internal-test";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -62,6 +63,7 @@ export const syncPage = internalMutation({
     const page = await ctx.db.query("projects").paginate({ numItems: 25, cursor });
     const fresh: Fresh[] = [];
     for (const project of page.page) {
+      if (isInternalProject(project)) continue;
       const [automations, evaluators, lastRun, open] = await Promise.all([
         ctx.db.query("automations").withIndex("by_projectId", (q) => q.eq("projectId", project._id)).take(100),
         ctx.db.query("evaluators").withIndex("by_projectId", (q) => q.eq("projectId", project._id)).take(100),

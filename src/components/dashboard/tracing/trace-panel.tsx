@@ -8,7 +8,7 @@ import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
-import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unpriced, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { MessageMarkdown } from "./message-markdown";
@@ -282,7 +282,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     // Coding agent plugins tag runs with github:owner/name so the fix opens in the person's own clone.
     const tags = summary?.tags ?? spans?.find((span) => span.tags?.length)?.tags ?? [];
     const repo = tags.find((tag) => tag.startsWith("github:"))?.slice("github:".length);
-    const run = { runId, url: traceLinkUrl(window.location.href, runId, problemId), repo };
+    const run = { runId, url: editorRunUrl(window.location.href, runId, problemId), repo };
     return { fixLinks: fixAgentLinks(prompt, run), fixText: fixPromptText(prompt, run) };
   }, [spans, shownSpans, firstError, runId, problemId, summary?.tags]);
   const [fixCopied, setFixCopied] = useState(false);

@@ -1,0 +1,31 @@
+name: Inngest jobs registered
+
+# Every hour, asks the EU cloud app whether the Inngest server has registered every
+# background job this build serves. A deploy that adds, drops or renames a job without
+# a re-sync leaves the job silently not running; this run fails so GitHub emails the owner.
+# A 404 means the running build predates the check and is skipped.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: inngest-jobs
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check registered jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Compare served and registered jobs
+        env:
+          URL: https://eu.cloud.uncoil.dev/api/health/inngest-jobs
+        run: |
+          status=$(curl -sS --retry 2 --max-time 20 -o body.json -w '%{http_code}' "$URL")
+          cat body.json; echo
+          if [ "$status" = "404" ]; then echo "::notice::The running build has no job check yet"; exit 0; fi
+          if [ "$status" != "200" ]; then echo "::error::Inngest jobs are not all registered (HTTP $status)"; exit 1; fi

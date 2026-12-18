@@ -36,6 +36,9 @@ const EXPECTED_FUNCTION_IDS = [
   "process-span",
 ];
 
+// Inngest registers each onFailure handler as one more function of its own.
+const WITH_FAILURE_HANDLER = ["process-alert", "process-span"];
+
 describe("inngest serve route", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -63,6 +66,6 @@ describe("inngest serve route", () => {
     vi.stubEnv("INNGEST_DEV", "1");
     const response = await GET(new Request("http://localhost:3000/api/inngest") as never, undefined as never);
     const body = await response.json() as { function_count?: number };
-    expect(body.function_count).toBe(EXPECTED_FUNCTION_IDS.length);
+    expect(body.function_count).toBe(EXPECTED_FUNCTION_IDS.length + WITH_FAILURE_HANDLER.length);
   });
 });

@@ -26,6 +26,16 @@ test("rules: Unconfirmed when the answer claims a refund but no refund tool succ
   assert.equal(ruleFacets(cancel).outcome, "Unconfirmed");
 });
 
+test("rules: a status a read tool reported is not an unconfirmed claim", () => {
+  const delivered = [user("Where is my package", 1), tool("get_tracking", 2, { output: '{"status":"delivered"}' }), answer("Your package was delivered yesterday.", 3)];
+  assert.equal(ruleFacets(delivered).outcome, "Completed");
+  const cancelled = [user("Status of order 9", 1), tool("get_order", 2, { output: "cancelled by seller" }), answer("Your order was cancelled by the seller.", 3)];
+  assert.equal(ruleFacets(cancelled).outcome, "Completed");
+  // A failed lookup reported nothing, so the same words in the answer stay unconfirmed.
+  const failedLookup = [user("Where is my package", 1), tool("get_tracking", 2, { errorType: "Timeout", output: '{"status":"delivered"}' }), answer("Your package was delivered yesterday.", 3)];
+  assert.equal(ruleFacets(failedLookup).outcome, "Unconfirmed");
+});
+
 test("rules: Failed without final output, Partial with errors but an answer", () => {
   const err = tool("search", 2, { errorType: "HttpError", errorMessage: "500 for order 123456789" });
   assert.equal(ruleFacets([user("find order", 1), err]).outcome, "Failed");

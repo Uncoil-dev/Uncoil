@@ -40,8 +40,11 @@ const CLAIM_VERB = /\b(refunded|cancel(l?ed)|booked|reserved|rescheduled|sent|em
 
 function unconfirmed(output: string, spans: AskSpan[]) {
   if (!CLAIM_VERB.test(output)) return false;
+  // A word a successful tool reported ("status: delivered") is a status the answer repeats, not an action it claims.
+  const reported = spans.filter((s) => !failed(s) && s.toolName).map((s) => s.output ?? "");
   return CLAIMS.some(([claim, toolWord]) => claim.test(output)
-    && !spans.some((s) => !failed(s) && toolWord.test(s.toolName ?? "")));
+    && !spans.some((s) => !failed(s) && toolWord.test(s.toolName ?? ""))
+    && !reported.some((text) => claim.test(text)));
 }
 
 const NEGATIVE = /\b(not working|(?:doesn't|didn't|does not|did not) work|still|wrong|useless|terrible|awful|angry|frustrat\w*|broken|ridiculous|worst|hate)\b/i;

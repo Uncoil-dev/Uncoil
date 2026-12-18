@@ -22,26 +22,44 @@ test("returns null when nothing failed", () => {
   assert.equal(explainFailure([span({}), span({ spanType: "tool", toolName: "search" })]), null);
 });
 
-test("tool timeout names the tool, duration and the step that ran blind", () => {
+test("tool timeout names the tool and duration and says the outcome is unknown", () => {
   const r = explainFailure([
     span({ spanType: "tool", toolName: "search", errorMessage: "ETIMEDOUT", latencyMs: 30000 }),
     span({ spanType: "llm", modelId: "gpt-4o" }),
   ]);
   assert.equal(
     r?.sentence1,
-    "`search` timed out after 30.0s, so the agent never got the data it needed and gpt-4o ran blind.",
+    "`search` timed out after 30.0s. Its outcome is unknown: it may have run.",
   );
   assert.equal(r?.stepIndex, 1);
   assert.equal(r?.totalSteps, 2);
   assert.equal(r?.afterTokens, 0);
 });
 
-test("empty tool output followed by a model call", () => {
+test("a tool that raised an error quotes the error, not an empty output", () => {
   const r = explainFailure([
-    span({ spanType: "tool", toolName: "lookup", output: "[]", errorType: "empty" }),
+    span({ spanType: "tool", toolName: "get_order", errorType: "ServiceError", errorMessage: "503 Service Unavailable", output: null }),
     span({ spanType: "llm", modelId: "gpt-4o" }),
   ]);
-  assert.match(r?.sentence1 ?? "", /^`lookup` returned nothing, and the model carried on/);
+  assert.ok(!/returned nothing/.test(r?.sentence1 ?? ""));
+  assert.match(r?.sentence1 ?? "", /`get_order`\)? failed with "503 Service Unavailable"\. The model answered after this failure\.$/);
+});
+
+test("a model call that timed out does not claim it may have run", () => {
+  const r = explainFailure([span({ modelId: "gpt-4o", errorMessage: "request timed out", latencyMs: 60000 })]);
+  assert.ok(!/may have run|outcome is unknown/.test(r?.sentence1 ?? ""));
+});
+
+test("several independent failures are listed, with no claim that one caused the rest", () => {
+  const root = span({ spanType: "agent" });
+  const r = explainFailure([
+    root,
+    span({ spanType: "tool", toolName: "get_order", parentSpanId: root.spanId, errorMessage: "404 not found" }),
+    span({ spanType: "tool", toolName: "get_user", parentSpanId: root.spanId, timedOut: true, errorMessage: "timed out" }),
+    span({ spanType: "tool", toolName: "send_email", parentSpanId: root.spanId, errorMessage: "missing field: to" }),
+  ]);
+  assert.equal(r?.sentence1, "3 steps failed: get_order (404 not found), get_user (timed out), send_email (missing field: to).");
+  assert.equal(r?.stepName, "get_order");
 });
 
 test("model 401 reports a rejected key at the step number", () => {
@@ -87,7 +105,7 @@ test("fallback redacts and truncates the error text", () => {
   const r = explainFailure([span({ spanType: "tool", toolName: "send", errorMessage: msg })]);
   assert.ok(r?.sentence1.startsWith("Step 1 (`send`) failed with \""));
   assert.ok(!r?.sentence1.includes("dev@example.com"));
-  assert.ok(r?.sentence1.endsWith("and every step after it depended on it."));
+  assert.ok(!/depended on it/.test(r?.sentence1 ?? ""));
 });
 
 test("spans are ordered by start time before picking the first failure", () => {

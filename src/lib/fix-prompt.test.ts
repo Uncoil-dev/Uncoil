@@ -19,7 +19,7 @@ const run = [
 
 describe("buildFixPrompt", () => {
   it("opens with a plain-language What broke line", () => {
-    expect(buildFixPrompt(run)!).toContain('What broke: Step 3 (`search_docs`) failed with "404 Not Found for /v1/docs/refunds"');
+    expect(buildFixPrompt(run)!).toContain("What broke: 2 steps failed: search_docs (404 Not Found for /v1/docs/refunds), send_email (later failure).");
   });
 
   it("names the first failing step, its error and input, with models and tools", () => {
@@ -31,7 +31,7 @@ describe("buildFixPrompt", () => {
     expect(prompt).toContain('"query":"refunds"');
     expect(prompt).toContain("## Models used\ngpt-5-mini");
     expect(prompt).toContain("## Tools used\nsearch_docs, send_email");
-    expect(prompt).not.toContain("later failure");
+    expect(prompt.split("## Error")[1]).not.toContain("later failure");
   });
 
   it("keeps secrets and personal data redacted", () => {
@@ -130,7 +130,7 @@ describe("fixPromptText", () => {
 
 it("explains the failing child when its error reached the parent", () => {
   const prompt = buildFixPrompt([{ ...run[0], spanType: "error", errorType: "HTTPError" }, ...run.slice(1)]);
-  expect(prompt).toContain('What broke: Step 3 (`search_docs`) failed');
+  expect(prompt).toContain("What broke: 2 steps failed: search_docs (404 Not Found for /v1/docs/refunds)");
   expect(prompt).toContain("404 Not Found for /v1/docs/refunds");
 });
 

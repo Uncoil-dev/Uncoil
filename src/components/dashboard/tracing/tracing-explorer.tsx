@@ -32,6 +32,7 @@ import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type 
 import { suggestGroupFix, type GroupFix } from "@/lib/error-group-fix";
 import { safeGroupExplanation } from "@/lib/group-explain";
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
+import { useActivityPoll } from "@/hooks/use-activity-poll";
 import { livePollDelay } from "@/lib/live-poll-delay";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
@@ -179,14 +180,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const searchRef = useRef<HTMLInputElement>(null);
   const selected = query.trace ?? null;
   const requestId = useRef(0);
-  // The project's activity mark (moves when data arrives, at most once a minute); the demo has none.
-  const activityMark = useQuery(api.projectActivity.lastActivity, projectId !== DEMO_PROJECT_ID ? { projectId } : "skip");
-  const markSeen = useRef<{ mark: number | null | undefined; at: number; fresh: boolean }>({ mark: undefined, at: 0, fresh: false });
-  useEffect(() => {
-    const seen = markSeen.current;
-    if (seen.mark === activityMark) return;
-    markSeen.current = { mark: activityMark, at: Date.now(), fresh: seen.mark !== undefined && activityMark !== undefined };
-  }, [activityMark]);
+  const activity = useActivityPoll(projectId);
+  const { mark: activityMark, changedAt: markChangedAtFn, takeFresh: takeFreshMark } = activity;
   // Resting on a row for a moment starts loading its steps; a pointer sweeping across the list starts nothing.
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hoverRow = useCallback((runId: string | null) => {
@@ -296,7 +291,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     if (!live || query.from || query.to) return;
     const rangeMs = RANGES.find((item) => item.id === query.range)?.ms ?? 86_400_000;
     const hasMark = activityMark !== undefined;
-    const markChangedAt = markSeen.current.at;
+    const markChangedAt = markChangedAtFn();
     let failures = 0;
     let delay = livePollDelay({ hasMark, msSinceMarkChange: Date.now() - markChangedAt, failures });
     let timer: ReturnType<typeof setTimeout>;
@@ -331,10 +326,9 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
       if (!stopped) timer = setTimeout(tick, delay);
     };
     // A moved activity mark means new data: refetch now instead of waiting out the interval.
-    timer = setTimeout(tick, markSeen.current.fresh ? 0 : delay);
-    markSeen.current.fresh = false;
+    timer = setTimeout(tick, takeFreshMark() ? 0 : delay);
     return () => { stopped = true; clearTimeout(timer); };
-  }, [activityMark, listParams, live, projectId, query.from, query.range, query.to, requestKey, settledKey]);
+  }, [markChangedAtFn, takeFreshMark, activityMark, listParams, live, projectId, query.from, query.range, query.to, requestKey, settledKey]);
 
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
   const totals = useMemo(() => traceTotals(rows), [rows]);

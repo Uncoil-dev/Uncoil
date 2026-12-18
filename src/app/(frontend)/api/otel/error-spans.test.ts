@@ -3,10 +3,13 @@ import { register } from "node:module";
 import test, { beforeEach } from "node:test";
 
 // The route imports path-aliased modules that plain Node cannot resolve. A resolve hook
-// stubs the external services (Convex, Inngest, Redis) and maps the other "@/" imports
+// stubs the external services (Convex, Inngest, Redis, span storage) and maps the other "@/" imports
 // to the real source files, so the route's own mapping logic runs unchanged.
 const stubs: Record<string, string> = {
-  "next/server": `export {};`,
+  "next/server": `export const after = () => undefined;`,
+  "@/lib/span-pipeline": `
+    export const persistSpan = async (span) => { globalThis.__sent.push({ data: span }); return { created: true }; };`,
+  "@/lib/crash-report": `export const reportHandledError = async () => undefined;`,
   "convex/_generated/api": `
     export const api = { projects: { getProjectByApiKey: "getProjectByApiKey", isApiKeyPaused: "isApiKeyPaused", markApiKeyUsed: "markApiKeyUsed" } };`,
   "@/lib/convex": `
@@ -17,7 +20,10 @@ const stubs: Record<string, string> = {
   "@/lib/inngest": `
     export const inngest = { send: async (event) => { globalThis.__sent.push(event); } };`,
   "@/lib/redis-cache": `
-    export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });`,
+    export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
+    export const claimOnce = async () => { throw new Error("Redis is not set up in this test"); };
+    export const extendClaim = async () => undefined;
+    export const releaseClaim = async () => undefined;`,
   "@/lib/plan-limits-server": `
     export const planLimitResponse = async () => null;
     export const recordRateLimitStrike = async () => undefined;`,

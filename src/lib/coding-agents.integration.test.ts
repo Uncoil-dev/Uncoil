@@ -35,4 +35,15 @@ describe.skipIf(!url)("codingAgentSummary against ClickHouse", () => {
     expect(summary.models[0]).toMatchObject({ key: "claude-opus-5-5", shortCostUsd: 3 });
     expect(summary.failingTools.map((row) => [row.key, row.count])).toEqual([["Bash", 1]]);
   });
+
+  it("counts a step stored twice once", async () => {
+    const { codingAgentSummary } = await import("./coding-agents");
+    const { costDoctor } = await import("./cost-doctor-data");
+    const window = [Date.now() - 30 * 86_400_000, Date.now() + 60_000] as const;
+    const before = await costDoctor(P, ...window);
+    // An SDK replay after a crash stores the same span again.
+    await run(`INSERT INTO spans SELECT * FROM spans WHERE projectId = '${P}' AND spanId = 't1-0'`);
+    expect((await codingAgentSummary(P, 30)).totals).toMatchObject({ costUsd: 4, modelCalls: 3 });
+    expect((await costDoctor(P, ...window)).spendUsd).toBe(before.spendUsd);
+  });
 });

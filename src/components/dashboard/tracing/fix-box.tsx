@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { isTimeout } from "@/lib/step-fix";
 import { suggestGroupFix } from "@/lib/error-group-fix";
 import type { FixAgentLink } from "@/lib/fix-prompt";
 import { copyText } from "@/lib/clipboard";
@@ -10,7 +11,7 @@ export type StepFixActions = { links: FixAgentLink[]; text: string };
 
 /** Why a failed step failed and what to change, right under its error, with the buttons that hand the fix to a coding agent. */
 export function FixBox({ step, recovered, laterSuccess = false, actions, askFeedback = false }: {
-  step: { toolName?: string; errorType?: string; errorMessage?: string };
+  step: { timedOut?: boolean; toolName?: string; errorType?: string; errorMessage?: string };
   recovered: boolean;
   /** A later identical call succeeded, but this attempt's own outcome is unknown, so it is not recovered. */
   laterSuccess?: boolean;
@@ -25,11 +26,11 @@ export function FixBox({ step, recovered, laterSuccess = false, actions, askFeed
   if (recovered) {
     return (
       <p role="status" className="rounded-lg border border-[#262C35] bg-[#12151A] p-3 text-sm text-[#AEB5C0]">
-        Recovered. The agent ran {step.toolName || "this step"} again and carried on, so there is nothing to fix here.
+        Recovered. A later call to {step.toolName || "this step"} succeeded with the same recorded input.
       </p>
     );
   }
-  const fix = suggestGroupFix({ tool: step.toolName, errorType: step.errorType, message: step.errorMessage });
+  const fix = suggestGroupFix({ tool: step.toolName, errorType: isTimeout(step) ? "Timeout" : step.errorType, message: step.errorMessage });
   const label = "font-mono text-[10px] uppercase tracking-wide text-[#F4D44D]";
   const button = "flex h-7 items-center rounded-md border border-[#3A3420] px-2.5 text-xs text-[#E8E6DF] hover:bg-[#1E1B10]";
   const [main, ...rest] = actions?.links ?? [];

@@ -1,6 +1,7 @@
 import { needsReconciliation } from "./delivery-uncertainty.ts";
 import { failedStepIds } from "./failed-steps.ts";
 import { redactString } from "./redaction.ts";
+import { findRepeatedToolCalls } from "./trace-loops.ts";
 
 export type ExplainSpan = {
   parentSpanId?: string;
@@ -79,9 +80,9 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
   const failedSteps = ordered.filter((span) => failures.has(span.spanId));
   if (index < 0) return null;
 
-  const failed = ordered[index];
-  const n = index + 1;
-  const name = nameOf(failed);
+  let failed = ordered[index];
+  let n = index + 1;
+  let name = nameOf(failed);
   const error = failed.errorMessage || failed.errorType || "";
   const endMs = startMs(failed) + (failed.latencyMs ?? 0);
   const after = ordered.filter((s) => startMs(s) > endMs);
@@ -109,7 +110,18 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
   } else if (isTool && loopCount(ordered, failed) >= 5) {
     sentence1 = `The agent looped on \`${name}\` ${loopCount(ordered, failed)} times with the same input, and never got past step ${n}.`;
   } else if (/max(imum)?[\s_-]?(steps|iterations)|step limit|iteration limit/i.test(error)) {
-    sentence1 = "The agent hit its step limit without finishing.";
+    // The step limit span only reports the end. When the agent repeated one call before it, that call is the cause.
+    const repeat = findRepeatedToolCalls(ordered.slice(0, index).map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined })))[0];
+    const last = repeat ? ordered.findIndex((s) => s.spanId === repeat.spanIds[repeat.spanIds.length - 1]) : -1;
+    if (repeat && last >= 0) {
+      failed = ordered[last];
+      n = last + 1;
+      name = repeat.toolName;
+      const result = (failed.output ?? "").trim();
+      sentence1 = `The agent called \`${name}\` ${repeat.count} times with the same input and got ${result ? `\`${redactString(result.slice(0, 40))}\`` : "the same result"} each time, then stopped at its step limit.`;
+    } else {
+      sentence1 = "The agent hit its step limit without finishing.";
+    }
   } else if (failedSteps.length > 1) {
     const shown = failedSteps.slice(0, 3).map((s) => `${nameOf(s)} (${shortError(s)})`);
     const more = failedSteps.length > 3 ? `, and ${failedSteps.length - 3} more` : "";

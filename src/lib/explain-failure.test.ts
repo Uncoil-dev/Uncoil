@@ -113,3 +113,20 @@ test("spans are ordered by start time before picking the first failure", () => {
   const early = span({ errorMessage: "earlier", createdAt: "2026-01-01T00:00:00.000Z" });
   assert.equal(explainFailure([late, early])?.stepId, early.spanId);
 });
+
+test("a step limit after six identical calls points at the repeated call", () => {
+  const calls = Array.from({ length: 6 }, () => span({ spanType: "tool", toolName: "search_catalog", input: "{\"q\":\"brake pad\"}", output: "[]" }));
+  const limit = span({ spanType: "error", errorMessage: "Max iterations reached" });
+  const r = explainFailure([...calls, limit]);
+  assert.equal(r?.stepId, calls[5].spanId);
+  assert.equal(r?.stepIndex, 6);
+  assert.equal(r?.sentence1, "The agent called `search_catalog` 6 times with the same input and got `[]` each time, then stopped at its step limit.");
+});
+
+test("a step limit after calls that returned new results is not blamed on a repeat", () => {
+  const calls = Array.from({ length: 6 }, (_, i) => span({ spanType: "tool", toolName: "search_catalog", input: "{\"q\":\"brake pad\"}", output: `[{"page":${i}}]` }));
+  const limit = span({ spanType: "error", errorMessage: "Max iterations reached" });
+  const r = explainFailure([...calls, limit]);
+  assert.equal(r?.stepId, limit.spanId);
+  assert.equal(r?.sentence1, "The agent hit its step limit without finishing.");
+});

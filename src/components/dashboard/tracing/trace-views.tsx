@@ -303,14 +303,24 @@ function aggregatedTree(roots: SpanTreeNode[], spans: Map<string, ViewSpan>, isF
 }
 
 /**
+ * The Fix link of one graph card. A Flow card can stand for several calls of one step: the selected call wins when it
+ * is in the card, otherwise the card's first call that has its own fix.
+ */
+export function cardFixHref(spanIds: readonly string[], selectedId: string | null, fixHrefs?: ReadonlyMap<string, string>) {
+  if (!fixHrefs) return undefined;
+  if (selectedId && spanIds.includes(selectedId) && fixHrefs.has(selectedId)) return fixHrefs.get(selectedId);
+  return spanIds.map((id) => fixHrefs.get(id)).find(Boolean);
+}
+
+/**
  * Steps as ELK layered cards in the shared pan/zoom canvas. The viewport and user transform survive polls;
  * the last position of every existing node is kept when live data adds or updates steps.
  */
-export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect, fixHref }: {
+export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect, fixHrefs }: {
   roots: SpanTreeNode[]; spans: Map<string, ViewSpan>; selectedId: string | null;
   isFailed: (span: ViewSpan) => boolean; onSelect: (id: string) => void;
-  /** Opens a coding agent on the run's failure; shown on failed cards in Flow. */
-  fixHref?: string;
+  /** Fix link by step id, each opening a coding agent on that step's own failure; shown on failed cards. */
+  fixHrefs?: ReadonlyMap<string, string>;
 }) {
   const [mode, setMode] = useState<"flow" | "aggregated" | "expanded">("flow");
   const [positionedNodes, setPositionedNodes] = useState<CanvasNode[]>([]);
@@ -397,8 +407,8 @@ export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect, fixHr
   const nodes: CanvasNode[] = useMemo(() => (flowLayout?.nodes ?? positionedNodes).map((node) => ({
     ...node,
     selected: selectedId !== null && (node.data.spanIds as string[] | undefined)?.includes(selectedId),
-    data: { ...node.data, dim: lit ? !lit.has(node.id) : false, lit: lit?.has(node.id) ?? false, fixHref: Number(node.data.failed) ? fixHref : undefined },
-  })), [flowLayout, positionedNodes, selectedId, lit, fixHref]);
+    data: { ...node.data, dim: lit ? !lit.has(node.id) : false, lit: lit?.has(node.id) ?? false, fixHref: Number(node.data.failed) ? cardFixHref(node.data.spanIds as string[], selectedId, fixHrefs) : undefined },
+  })), [flowLayout, positionedNodes, selectedId, lit, fixHrefs]);
 
   const nodeById = useMemo(() => new Map(flattened.items.map((node) => [node.key, node])), [flattened]);
   const focusNodeId = selectedId ? flattened.items.find((node) => node.spanIds.includes(selectedId))?.key : null;

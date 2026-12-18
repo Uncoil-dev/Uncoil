@@ -5,7 +5,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 const useQuery = vi.hoisted(() => vi.fn(() => undefined));
 vi.mock("convex/react", async (orig) => ({ ...(await orig<object>()), useMutation: () => async () => {}, useQuery }));
-import { copyWithFlag, TracePanel, visibleStepId } from "./trace-panel";
+import { FixBox } from "./fix-box";
+import { copyWithFlag, graphFixHrefs, stepFixPrompt, TracePanel, visibleStepId } from "./trace-panel";
+import { cardFixHref } from "./trace-views";
 
 const panel = (extra: { projectId?: string; hasPrev?: boolean; hasNext?: boolean }) => renderToStaticMarkup(createElement(TracePanel, {
   projectId: "p1", runId: "run_1", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {}, ...extra,
@@ -102,4 +104,51 @@ describe("TracePanel recovered label", () => {
     }
     useQuery.mockImplementation(() => undefined);
   });
+});
+
+describe("stepFixPrompt", () => {
+  const step = (spanId: string, at: number, over: Record<string, string> = {}) => ({
+    spanId, spanType: "tool_call", input: "q", output: "", modelId: "", toolName: spanId, parentSpanId: "root",
+    errorType: "", errorMessage: "", createdAt: `2026-01-01T00:00:0${at}.000Z`, ...over,
+  });
+  const run = [
+    step("root", 0, { spanType: "agent", parentSpanId: "", toolName: "" }),
+    step("search_docs", 1, { errorType: "HTTPError", errorMessage: "404 on docs" }),
+    step("send_email", 2, { errorType: "SMTPError", errorMessage: "mailbox full" }),
+  ];
+
+  it("hands the selected second failure to the editor instead of the first", () => {
+    const fix = stepFixPrompt(run, "send_email", "search_docs");
+    expect(fix?.stepId).toBe("send_email");
+    expect(fix?.prompt).toContain("SMTPError: mailbox full");
+    expect(fix?.prompt).not.toContain("404 on docs");
+  });
+
+  it("keeps the first problem when the selected step is recovered or did not fail", () => {
+    const retried = [...run, step("send_email_retry", 3, { toolName: "send_email" })];
+    expect(stepFixPrompt(retried, "send_email", "search_docs")?.stepId).toBe("search_docs");
+    expect(stepFixPrompt(run, "root", "search_docs")?.stepId).toBe("search_docs");
+  });
+
+  it("gives each failed graph card the prompt for its own step, whichever step is selected", () => {
+    const hrefs = graphFixHrefs(run, (stepId, prompt) => `fix:${stepId}:${prompt.includes("mailbox full") ? "smtp" : prompt.includes("404 on docs") ? "http" : "?"}`);
+    expect(cardFixHref(["send_email"], "search_docs", hrefs)).toBe("fix:send_email:smtp");
+    expect(cardFixHref(["search_docs"], "send_email", hrefs)).toBe("fix:search_docs:http");
+    expect(cardFixHref(["root"], "send_email", hrefs)).toBeUndefined();
+  });
+
+  it("leaves a recovered failure's card without a Fix link and prefers the selected call in a merged card", () => {
+    const retried = [...run, step("send_email_retry", 3, { toolName: "send_email" })];
+    const hrefs = graphFixHrefs(retried, (stepId) => `fix:${stepId}`);
+    expect([...hrefs.keys()]).toEqual(["search_docs"]);
+    const twice = new Map([["a", "fix:a"], ["b", "fix:b"]]);
+    expect(cardFixHref(["a", "b"], "b", twice)).toBe("fix:b");
+    expect(cardFixHref(["a", "b"], "other", twice)).toBe("fix:a");
+  });
+});
+
+it("shows write verification for timeouts recorded only by flag", () => {
+  const step = { toolName: "refund", timedOut: true };
+  const html = renderToStaticMarkup(createElement(FixBox, { step, recovered: false }));
+  expect(html).toContain("original request status");
 });

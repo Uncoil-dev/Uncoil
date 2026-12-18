@@ -55,6 +55,13 @@ export async function register() {
   if (siteUrl !== expectedOrigin && !isLocalOrigin && !isStagingOrigin && !isUncoilOrigin) {
     throw new Error(`NEXT_PUBLIC_SITE_URL must be ${expectedOrigin} for the ${publicRegion.toUpperCase()} deployment`);
   }
+
+  // Self-hosted Inngest does not re-sync a healthy app, so each deploy pushes its
+  // own function list. Only with a pinned origin, or the loopback URL gets registered.
+  if (process.env.NODE_ENV === "production" && process.env.INNGEST_SERVE_ORIGIN?.trim()) {
+    const { syncInngestFunctions } = await import("@/lib/inngest-self-sync");
+    void syncInngestFunctions();
+  }
 }
 
 export async function onRequestError(

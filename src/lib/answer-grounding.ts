@@ -155,18 +155,30 @@ const LINK = /https?:\/\/[^\s<>"'`)\]]+/g;
 const CODE = /\b[A-Z0-9][A-Z0-9-]{7,}[A-Z0-9]\b/g;
 const flat = (text: string) => text.replace(/\\/g, "").replace(/\s+/g, "").toLowerCase();
 
-/** Links, and IDs such as order or tracking numbers: 9+ capitals and digits with 2+ digits and a letter, or 10+ digits. */
-function references(text: string) {
-  const links = [...text.matchAll(LINK)].map((m) => m[0].replace(/[.,;:!?]+$/, ""));
-  const codes = [...text.replace(LINK, " ").matchAll(CODE)].map((m) => m[0])
-    .filter((code) => /^\d{10,}$/.test(code) || ((code.match(/\d/g) ?? []).length >= 2 && /[A-Z]/.test(code)));
-  return [...links, ...codes];
+// Author-year citations inside brackets ("(Smith 2024, Lee 2023)") or with "et al.". The name is what must be found.
+const CITE_GROUP = /[([]([^()[\]]*\b(?:19|20)\d{2}\b[^()[\]]*)[)\]]/g;
+const CITE = /\b([A-Z][a-z]{2,})(?: et al\.?| (?:and|&) [A-Z][a-z]{2,})?,? (?:19|20)\d{2}\b/g;
+const ET_AL = /\b([A-Z][a-z]{2,}) et al\.?,? \(?(?:19|20)\d{2}\b/g;
+const NOT_NAMES = new Set(["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "Since", "From", "Until", "Before", "After", "During", "Spring", "Summer", "Autumn", "Fall", "Winter", "Version", "Release", "Year", "Fiscal", "The"]);
+
+type Reference = { text: string; kind: "link" | "id" | "citation"; match: string };
+
+/** Links, IDs such as order or tracking numbers (9+ capitals and digits with 2+ digits and a letter, or 10+ digits), and citations. */
+function references(text: string): Reference[] {
+  const links = [...text.matchAll(LINK)].map((m) => m[0].replace(/[.,;:!?]+$/, "")).map((link) => ({ text: link, kind: "link" as const, match: link.replace(/\/$/, "") }));
+  const rest = text.replace(LINK, " ");
+  const codes = [...rest.matchAll(CODE)].map((m) => m[0])
+    .filter((code) => /^\d{10,}$/.test(code) || ((code.match(/\d/g) ?? []).length >= 2 && /[A-Z]/.test(code)))
+    .map((code) => ({ text: code, kind: "id" as const, match: code }));
+  const cited = [...[...rest.matchAll(CITE_GROUP)].flatMap((group) => [...group[1]!.matchAll(CITE)]), ...rest.matchAll(ET_AL)]
+    .filter((m) => !NOT_NAMES.has(m[1]!)).map((m) => ({ text: m[0].trim(), kind: "citation" as const, match: m[1]! }));
+  return [...links, ...codes, ...cited];
 }
 
-export type MadeUpReference<S extends GroundingSpan = GroundingSpan> = { reference: string; kind: "link" | "id"; answer: S };
+export type MadeUpReference<S extends GroundingSpan = GroundingSpan> = { reference: string; kind: Reference["kind"]; answer: S };
 
 /**
- * Does the final answer give a link or an ID that appears in no recorded input or output of the run? Needs the answer
+ * Does the final answer give a link, an ID or a cited author that appears in no recorded input or output of the run? Needs the answer
  * step's own input (what the model was given) recorded and unmasked. A link also needs that input to hold a tool result
  * when tools ran first, which shows it is the whole context and not only the user's last message. Else null.
  */
@@ -190,9 +202,9 @@ export function findMadeUpReference<S extends GroundingSpan>(spans: S[]): MadeUp
     return [time === null || time <= at ? s.input ?? "" : "", earlier ? s.output ?? "" : ""];
   }).join(" "));
   const reference = references(found.answer.output!)
-    .filter((ref) => wholeContext || !/^https?:/.test(ref))
-    .find((ref) => !seen.includes(flat(ref).replace(/\/$/, "")));
-  return reference ? { reference, kind: /^https?:/.test(reference) ? "link" : "id", answer: found.answer } : null;
+    .filter((ref) => wholeContext || ref.kind !== "link")
+    .find((ref) => !seen.includes(flat(ref.match)));
+  return reference ? { reference: reference.text, kind: reference.kind, answer: found.answer } : null;
 }
 
 // Outputs that say outright that nothing was found. An empty string does not count: capture may be off.

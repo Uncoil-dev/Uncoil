@@ -30,6 +30,7 @@ import { PathsPanel, pathLabel, usePathsOpen } from "./paths-panel";
 import { VersionsPanel, useVersionsOpen } from "./versions-panel";
 import { ErrorGroupsPanel, errorGroupLabel, fixQuestion, whyFailingAnswer, type ErrorGroup, type ErrorGroups } from "./error-groups";
 import { suggestGroupFix, type GroupFix } from "@/lib/error-group-fix";
+import { safeGroupExplanation } from "@/lib/group-explain";
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
@@ -118,6 +119,8 @@ function ResolvableGroupsPanel({ projectId, onResolved, ...props }: Omit<PanelPr
   const groups = useMemo(() => props.data?.groups ?? [], [props.data]);
   const unexplained = useMemo(() => groups.filter((group) => !suggestGroupFix(group)).map((group) => group.id), [groups]);
   const saved = useQuery(api.errorGroups.explanations, unexplained.length ? { projectId: projectId as Id<"projects">, signatures: unexplained } : "skip");
+  // Saved rows can predate the safety rules, so each is checked against its group before it is shown.
+  const safeSaved = useMemo(() => Object.fromEntries(Object.entries(saved ?? {}).map(([id, fix]) => [id, safeGroupExplanation(fix, groups.find((group) => group.id === id) ?? {})])), [saved, groups]);
   const [written, setWritten] = useState<Record<string, GroupFix | "pending" | { error: string }>>({});
   const explain = useCallback(async (group: ErrorGroup) => {
     if (!group.sampleRunId) return;
@@ -129,7 +132,7 @@ function ResolvableGroupsPanel({ projectId, onResolved, ...props }: Omit<PanelPr
     const body = await response?.json().catch(() => null) as (GroupFix & { error?: string }) | null;
     setWritten((all) => ({ ...all, [group.id]: response?.ok && body?.fix ? { cause: body.cause, fix: body.fix } : { error: body?.error ?? "Couldn't explain this error right now." } }));
   }, [projectId]);
-  return <ErrorGroupsPanel {...props} aiFixes={{ ...written, ...saved }} onExplain={saved === undefined ? undefined : explain} onResolve={async (group) => {
+  return <ErrorGroupsPanel {...props} aiFixes={{ ...written, ...safeSaved }} onExplain={saved === undefined ? undefined : explain} onResolve={async (group) => {
     await resolve({ projectId: projectId as Id<"projects">, signature: group.id });
     onResolved();
   }} />;

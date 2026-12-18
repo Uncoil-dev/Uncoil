@@ -109,3 +109,15 @@ test("the first saved explanation for a group is kept and only members can read 
   expect(await member.query(api.errorGroups.explanations, { projectId, signatures: ["abc", "zzz"] })).toEqual({ abc: { cause: "first cause", fix: "first fix" } });
   await expect(outsider.mutation(api.errorGroups.saveExplanation, { projectId, signature: "abc", cause: "x", fix: "y" })).rejects.toThrow();
 });
+
+test("an explanation saved under an older prompt is not served and is written again", async () => {
+  const { t, owner, projectId } = await setup();
+  await t.run((ctx) => ctx.db.insert("errorGroupExplanations", {
+    projectId, signature: "abc", cause: "The payment gateway closed the stream.", fix: "Retry the charge call up to 3 times.", createdAt: 1,
+  }));
+  expect(await owner.query(api.errorGroups.explanation, { projectId, signature: "abc" })).toBeNull();
+  expect(await owner.query(api.errorGroups.explanations, { projectId, signatures: ["abc"] })).toEqual({});
+  const fresh = { cause: "new cause", fix: "Check the original request status first." };
+  expect(await owner.mutation(api.errorGroups.saveExplanation, { projectId, signature: "abc", ...fresh })).toEqual(fresh);
+  expect(await owner.query(api.errorGroups.explanation, { projectId, signature: "abc" })).toEqual(fresh);
+});

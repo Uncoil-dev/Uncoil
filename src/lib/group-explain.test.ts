@@ -102,9 +102,18 @@ describe("uncertain writes", () => {
     expect(read.fix).toContain(VERIFY_WRITE);
   });
 
-  it("keeps model-call fixes and unrelated fixes", () => {
+  it("requires verification for ambiguous model labels and keeps unrelated fixes", () => {
     const model = { tool: "gpt-4o", errorType: "ECONNRESET", message: "socket hang up" };
-    expect(safeGroupExplanation({ cause: "c", fix: "Retry with backoff." }, model).fix).toBe("Retry with backoff.");
+    expect(safeGroupExplanation({ cause: "c", fix: "Retry with backoff." }, model).fix).toBe(UNCERTAIN_WRITE_ADVICE);
     expect(safeGroupExplanation({ cause: "c", fix: "Add a lint script." }, { tool: "Bash", errorType: "tool_error", message: "Missing script: lint" }).fix).toBe("Add a lint script.");
   });
+});
+
+it("does not trust financial actions even when the label looks like a model", () => {
+  for (const tool of ["gpt-charge", "openai/issue_refund", "gpt-4o"]) {
+    const group = { tool, errorType: "ECONNRESET" };
+    const saved = { cause: "Connection reset", fix: "Submit the payment again." };
+    expect(safeGroupExplanation(saved, group).fix).toBe(UNCERTAIN_WRITE_ADVICE);
+    expect(readGroupExplanation(JSON.stringify(saved), group)?.fix).toBe(UNCERTAIN_WRITE_ADVICE);
+  }
 });

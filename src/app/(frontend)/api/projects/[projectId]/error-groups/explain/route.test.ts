@@ -55,8 +55,8 @@ describe("error group explanation route", () => {
     }
   });
 
-  it("keeps a fix for a model call", async () => {
+  it("does not infer a safe retry from a caller-supplied model label", async () => {
     state.saved = { cause: "c", fix: "Retry with backoff." };
-    expect((await post({ ...group, tool: "gpt-4o" })).fix).toBe("Retry with backoff.");
+    expect((await post({ ...group, tool: "gpt-4o" })).fix).toMatch(/original request status/);
   });
 });

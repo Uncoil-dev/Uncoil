@@ -141,3 +141,79 @@ describe("classifyRun, answers that contradict a tool result", () => {
     expect(classifyRun(late, { status: "completed" })).toBeNull();
   });
 });
+
+describe("classifyRun, answers that name a tool that never ran", () => {
+  const offer = (name: string) => JSON.stringify({ messages: [], tools: [{ type: "function", function: { name } }] });
+  const request = (name: string) => JSON.stringify({ tool_calls: [{ type: "function", function: { name, arguments: "{}" } }] });
+
+  it("flags a tool the answer says it called when no step for it exists, as suspected", () => {
+    const result = classifyRun([llm("a", { output: "I called track_package and it says your package was delivered." })], { status: "completed" });
+    expect(result).toMatchObject({ type: "claimed_tool_missing", stepId: "a", certainty: "suspected" });
+    expect(result?.evidence).toBe("Not confirmed: the answer says it used track_package, but no track_package step ran (this run recorded no tool steps, so tool tracing may be off)");
+    expect(classifyRun([llm("a", { output: "I checked get_inventory and we have 12 in stock." })])?.type).toBe("claimed_tool_missing");
+    expect(classifyRun([llm("a", { output: "We queried `stock_levels` and it is in stock." })])?.type).toBe("claimed_tool_missing");
+  });
+
+  it("calls it verified only when the tool was offered and the recorded tool requests never asked for it", () => {
+    const spans = [
+      llm("plan", { input: offer("get_inventory"), output: request("search_catalog") }),
+      tool("t", "search_catalog", { output: "[]" }),
+      llm("a", { input: offer("get_inventory"), output: "I checked get_inventory and we have 12 in stock." }),
+    ];
+    expect(classifyRun(spans, { status: "completed" })).toMatchObject({ type: "claimed_tool_missing", certainty: "verified",
+      evidence: "The answer says it used get_inventory, but the model never requested it and no get_inventory step ran" });
+    const asked = [llm("plan", { input: offer("get_inventory"), output: request("get_inventory") }), spans[2]!];
+    expect(classifyRun(asked, { status: "completed" })?.certainty).toBe("suspected");
+  });
+
+  it("stays quiet when the named tool ran, or the answer only mentions a tool without claiming to use it", () => {
+    expect(classifyRun([tool("t", "get_inventory", { output: "12" }), llm("a", { output: "I checked get_inventory and we have 12 in stock." })])).toBeNull();
+    expect(classifyRun([llm("a", { output: "You can call get_inventory yourself to see stock." })])).toBeNull();
+    expect(classifyRun([llm("a", { output: "I looked up your order and it is on its way." })])).toBeNull();
+  });
+});
+
+describe("classifyRun, links and IDs the model was never given", () => {
+  const ask = "Ship order 7 to me please.";
+  it("flags a tracking number that appears in no recorded input or step output", () => {
+    const result = classifyRun([llm("a", { input: ask, output: "Your shipping label is ready. Tracking number: 1Z999AA10123456784." })], { status: "completed" });
+    expect(result).toMatchObject({ type: "unsupported_reference", stepId: "a", certainty: "suspected",
+      evidence: "Not confirmed: the final answer gives an ID that is in nothing the model was given and no step returned" });
+  });
+
+  it("flags an ID no tool returned even when the answer input holds only the user message", () => {
+    const spans = [tool("t", "get_inventory", { output: '{"in_stock":90}' }), llm("a", { input: ask, output: "Done! Your tracking number is 1Z999AA10123456784." })];
+    expect(classifyRun(spans, { status: "completed" })?.type).toBe("unsupported_reference");
+    // A run end step that repeats the answer as its output is not a source for it.
+    const wrapped = [span("end", { spanType: "run_end", output: "Done! Your tracking number is 1Z999AA10123456784." }), ...spans];
+    expect(classifyRun(wrapped, { status: "completed" })?.type).toBe("unsupported_reference");
+  });
+
+  it("flags a source link no step fetched, when the answer input holds the tool results", () => {
+    const spans = [tool("t", "web_search", { output: "Result: https://example.com/a covers agent costs." }),
+      llm("a", { input: 'tool said: Result: https://example.com/a covers agent costs.', output: "See https://example.com/a and https://example.org/report-2025." })];
+    expect(classifyRun(spans, { status: "completed" })?.type).toBe("unsupported_reference");
+  });
+
+  it("stays quiet when the reference came from a step, or the evidence is missing", () => {
+    const tracked = [tool("t", "create_shipment", { output: '{"tracking":"1Z999AA10123456784"}' }),
+      llm("a", { input: 'Tool: {\\"tracking\\":\\"1Z999AA10123456784\\"}', output: "Tracking number: 1Z999AA10123456784." })];
+    expect(classifyRun(tracked, { status: "completed" })).toBeNull();
+    expect(classifyRun([llm("a", { output: "Tracking number: 1Z999AA10123456784." })], { status: "completed" })).toBeNull();
+    expect(classifyRun([llm("a", { input: "[redacted]", output: "Tracking number: 1Z999AA10123456784." })], { status: "completed" })).toBeNull();
+    // The answer input holds only the user message, so a link may come from an unrecorded system prompt.
+    const partial = [tool("t", "get_order", { output: '{"status":"created","carrier":"UPS"}' }), llm("a", { input: ask, output: "Details: https://example.com/orders/7" })];
+    expect(classifyRun(partial, { status: "completed" })).toBeNull();
+    const unrecorded = [tool("t", "get_order", { output: "" }), llm("a", { input: ask, output: "Tracking: 1Z999AA10123456784." })];
+    expect(classifyRun(unrecorded, { status: "completed" })).toBeNull();
+    expect(classifyRun([llm("a", { input: ask, output: "Order 7 ships on 2026-12-20 via GPT-4O." })], { status: "completed" })).toBeNull();
+  });
+});
+
+describe("classifyRun, retrieval steps count as tool results for the answer checks", () => {
+  it("compares the answer with a retrieval step's text", () => {
+    const spans = [span("r", { spanType: "retrieval", toolName: "retrieve_kb", output: "Returns are accepted within 14 days of delivery." }),
+      llm("a", { output: "You can return it within 90 days of delivery." })];
+    expect(classifyRun(spans, { status: "completed" })).toMatchObject({ type: "possible_wrong_answer", relatedStepIds: ["r"] });
+  });
+});

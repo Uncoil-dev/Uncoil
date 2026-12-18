@@ -37,7 +37,7 @@ export function toolCallOnly(output: string) {
 }
 
 const MODEL_TYPES = /^(llm|llm_call|generation|chat)$/i;
-const TOOL_TYPES = /^(tool|tool_call|function)$/i;
+const TOOL_TYPES = /^(tool|tool_call|function|retrieval|retriever)$/i;
 const failed = (span: GroundingSpan) => span.spanType === "error" || Boolean(span.errorType) || Boolean(span.timedOut);
 const usable = (span: GroundingSpan) => !failed(span) && !partialChunk(span) && Boolean(span.output?.trim()) && !isMaskedText(span.output!);
 
@@ -117,4 +117,80 @@ export function findValueMismatch<S extends GroundingSpan>(spans: S[]): ValueMis
   const { tool, fact } = matches[0]!;
   if (SCOPE_WORDS.test(fact.sentence) || fact.group !== claim.group || Math.abs(fact.value - claim.value) < 1e-9) return null;
   return { kind: claim.kind, tool, answer: found.answer, toolSentence: fact.sentence, answerSentence: claim.sentence };
+}
+
+// "I called track_package", "we've checked `get_inventory`": a first-person claim of using a named tool.
+const USED_TOOL = /\b(?:I|[Ww]e)(?:'ve| have| just| also)?\s+(?:called|checked|used|ran|queried|invoked|looked (?:it )?up (?:in|with)|searched)\s+(?:the\s+)?`?([a-z][a-z0-9]*(?:_[a-z0-9]+)+|[a-z]+(?:[A-Z][a-z0-9]+)+)`?/g;
+
+export type MissingTool<S extends GroundingSpan = GroundingSpan> = {
+  tool: string; answer: S; certainty: "verified" | "suspected"; toolStepsRecorded: boolean;
+};
+
+/** Tool names the model asked for in outputs that only request tool calls, or null when no such output was recorded. */
+function requestedTools(spans: GroundingSpan[]) {
+  const outputs = spans.filter((s) => MODEL_TYPES.test(s.spanType ?? "") && s.output && toolCallOnly(s.output));
+  if (!outputs.length) return null;
+  return new Set(outputs.flatMap((s) => [...s.output!.matchAll(/"name"\s*:\s*"([^"]+)"/g)].map((m) => m[1]!.toLowerCase())));
+}
+
+/**
+ * Does the final answer say it used a named tool that has no step in this run? "verified" needs the run to show the tool
+ * was on offer (its definition is in a model input) and to record the model's tool requests without one for it.
+ * Anything less is "suspected": the tool may run outside tracing.
+ */
+export function findMissingTool<S extends GroundingSpan>(spans: S[]): MissingTool<S> | null {
+  const found = answerAndTools(spans);
+  if (!found) return null;
+  const ran = new Set(spans.map((s) => s.toolName?.toLowerCase()).filter(Boolean));
+  const named = [...found.answer.output!.matchAll(USED_TOOL)].map((m) => m[1]!).find((name) => !ran.has(name.toLowerCase()));
+  if (!named) return null;
+  const key = named.toLowerCase();
+  const offered = spans.some((s) => MODEL_TYPES.test(s.spanType ?? "") && s.input && new RegExp(`"name"\\s*:\\s*"${named}"`, "i").test(s.input));
+  const requested = requestedTools(spans);
+  const certainty = offered && requested !== null && !requested.has(key) ? "verified" : "suspected";
+  return { tool: named, answer: found.answer, certainty, toolStepsRecorded: spans.some((s) => TOOL_TYPES.test(s.spanType ?? "")) };
+}
+
+const LINK = /https?:\/\/[^\s<>"'`)\]]+/g;
+const CODE = /\b[A-Z0-9][A-Z0-9-]{7,}[A-Z0-9]\b/g;
+const flat = (text: string) => text.replace(/\\/g, "").replace(/\s+/g, "").toLowerCase();
+
+/** Links, and IDs such as order or tracking numbers: 9+ capitals and digits with 2+ digits and a letter, or 10+ digits. */
+function references(text: string) {
+  const links = [...text.matchAll(LINK)].map((m) => m[0].replace(/[.,;:!?]+$/, ""));
+  const codes = [...text.replace(LINK, " ").matchAll(CODE)].map((m) => m[0])
+    .filter((code) => /^\d{10,}$/.test(code) || ((code.match(/\d/g) ?? []).length >= 2 && /[A-Z]/.test(code)));
+  return [...links, ...codes];
+}
+
+export type MadeUpReference<S extends GroundingSpan = GroundingSpan> = { reference: string; kind: "link" | "id"; answer: S };
+
+/**
+ * Does the final answer give a link or an ID that appears in no recorded input or output of the run? Needs the answer
+ * step's own input (what the model was given) recorded and unmasked. A link also needs that input to hold a tool result
+ * when tools ran first, which shows it is the whole context and not only the user's last message. Else null.
+ */
+export function findMadeUpReference<S extends GroundingSpan>(spans: S[]): MadeUpReference<S> | null {
+  const found = answerAndTools(spans);
+  const given = found?.answer.input?.trim();
+  if (!found || !given || isMaskedText(given)) return null;
+  const context = flat(given);
+  const results = found.tools.map((tool) => flat(tool.output!).slice(0, 24)).filter((part) => part.length >= 8);
+  // An input without the tool results may leave out the system prompt, where a link can live. An order or tracking
+  // number can't come from there, so IDs still count when every earlier tool step recorded its output.
+  const before = spans.filter((s) => TOOL_TYPES.test(s.spanType ?? "") && (startTime(s) ?? Infinity) < startTime(found.answer)!);
+  const wholeContext = !before.length || results.some((part) => context.includes(part));
+  if (!wholeContext && before.length !== found.tools.length) return null;
+  // What the run knew before answering: inputs up to the answer, and earlier tool and model outputs. Wrapper steps such as
+  // the agent or run end often repeat the answer as their own output, so their outputs don't count.
+  const at = startTime(found.answer)!;
+  const seen = flat(spans.flatMap((s) => {
+    const time = startTime(s);
+    const earlier = time !== null && time < at && (TOOL_TYPES.test(s.spanType ?? "") || MODEL_TYPES.test(s.spanType ?? ""));
+    return [time === null || time <= at ? s.input ?? "" : "", earlier ? s.output ?? "" : ""];
+  }).join(" "));
+  const reference = references(found.answer.output!)
+    .filter((ref) => wholeContext || !/^https?:/.test(ref))
+    .find((ref) => !seen.includes(flat(ref).replace(/\/$/, "")));
+  return reference ? { reference, kind: /^https?:/.test(reference) ? "link" : "id", answer: found.answer } : null;
 }

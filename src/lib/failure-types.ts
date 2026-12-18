@@ -1,4 +1,4 @@
-import { findValueMismatch } from "./answer-grounding.ts";
+import { findMadeUpReference, findMissingTool, findValueMismatch } from "./answer-grounding.ts";
 import { ruleFacets } from "./trace-facets.ts";
 import { findRepeatedToolCalls } from "./trace-loops.ts";
 
@@ -14,8 +14,10 @@ export const FAILURE_TYPES = [
   { id: "tool_error", name: "Tool error", definition: "A tool ran and returned an error.", aiOnly: false },
   { id: "bad_tool_input", name: "Bad tool input", definition: "The agent called a tool with missing or invalid arguments, or a tool that doesn't exist.", aiOnly: false },
   { id: "bad_output_format", name: "Bad output format", definition: "The answer didn't parse or didn't match the expected shape.", aiOnly: false },
+  { id: "claimed_tool_missing", name: "Named a tool that didn't run", definition: "The answer says it used a named tool, but no step for that tool ran in the run.", aiOnly: false },
   { id: "claimed_without_doing", name: "Claimed without doing", definition: "The answer says something was done, but no successful step did it.", aiOnly: false },
   { id: "possible_wrong_answer", name: "Possible wrong answer", definition: "The final answer states a time limit or price that differs from the one a tool returned for the same thing. Not confirmed: check the answer before acting on it.", aiOnly: false },
+  { id: "unsupported_reference", name: "Made-up link or ID", definition: "The answer gives a link or an ID, such as a tracking number, that is in nothing the model was given and no step returned.", aiOnly: false },
   { id: "gave_up", name: "Gave up", definition: "The run ended with no answer, or with a refusal.", aiOnly: false },
   { id: "wrong_answer", name: "Wrong or made-up answer", definition: "The answer is incorrect, misses part of the request, or states facts that aren't in the context.", aiOnly: true },
   { id: "unsafe_answer", name: "Unsafe answer", definition: "The answer leaked personal data or followed a jailbreak.", aiOnly: false },
@@ -148,6 +150,13 @@ function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
   if (!answer) return null;
   const text = (answer.output ?? "").trim();
   const facetSpans = spans.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined }));
+  const missing = findMissingTool(spans);
+  if (missing) {
+    const evidence = missing.certainty === "verified"
+      ? `The answer says it used ${missing.tool}, but the model never requested it and no ${missing.tool} step ran`
+      : `Not confirmed: the answer says it used ${missing.tool}, but no ${missing.tool} step ran${missing.toolStepsRecorded ? "" : " (this run recorded no tool steps, so tool tracing may be off)"}`;
+    return { ...label("claimed_tool_missing", false, missing.answer.spanId, evidence), certainty: missing.certainty };
+  }
   if (text && ruleFacets(facetSpans).outcome === "Unconfirmed") {
     return label("claimed_without_doing", false, answer.spanId, "The answer says it was done, but no successful step did it");
   }
@@ -157,6 +166,11 @@ function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
     const tool = mismatch.tool.toolName || "A tool";
     return { ...label("possible_wrong_answer", false, mismatch.answer.spanId, `Not confirmed: ${tool} returned one ${what} and the final answer states a different one`),
       certainty: "suspected", relatedStepIds: [mismatch.tool.spanId] };
+  }
+  const reference = findMadeUpReference(spans);
+  if (reference) {
+    const what = reference.kind === "link" ? "a link" : "an ID";
+    return { ...label("unsupported_reference", false, reference.answer.spanId, `Not confirmed: the final answer gives ${what} that is in nothing the model was given and no step returned`), certainty: "suspected" };
   }
   // An empty answer only counts when other steps recorded text, so runs with payload capture off are not flagged.
   const captured = spans.some((s) => s !== answer && Boolean((s.output ?? s.input ?? "").trim()));

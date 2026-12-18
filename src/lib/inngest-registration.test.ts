@@ -5,7 +5,8 @@ import { inngest } from "./inngest";
 import { inngestFunctions } from "@/inngest/functions";
 
 const SIGNING_KEY = `signkey-prod-${"ab".repeat(16)}`; // a made-up key for the hash check
-const servedIds = inngestFunctions.map((fn) => `uncoil-${fn.id()}`);
+// Includes the extra "-failure" function Inngest registers for each job with onFailure.
+const servedIds = registeredIdsFor(inngestFunctions);
 const notArchived = "0001-01-01T00:00:00Z";
 
 function inngestServer(functions: unknown, status = 200) {
@@ -23,13 +24,13 @@ const check = (fetchImpl: typeof fetch) =>
 describe("checkInngestRegistration", () => {
   it("is ok when the server has every served job", async () => {
     const server = inngestServer(servedIds.map((id) => ({ id, archived_at: notArchived })));
-    expect(await check(server.fetchImpl)).toEqual({ ok: true, expected: 9, registered: 9, missing: [], extra: [] });
+    expect(await check(server.fetchImpl)).toEqual({ ok: true, expected: servedIds.length, registered: servedIds.length, missing: [], extra: [] });
     expect(server.calls).toEqual([{ url: "http://inngest:8288/v1/apps/uncoil/functions", auth: `Bearer ${hashSigningKey(SIGNING_KEY)}` }]);
   });
 
   it("names a served job the server never registered", async () => {
     const server = inngestServer(servedIds.filter((id) => id !== "uncoil-crash-digest").map((id) => ({ id })));
-    expect(await check(server.fetchImpl)).toMatchObject({ ok: false, registered: 8, missing: ["uncoil-crash-digest"], extra: [] });
+    expect(await check(server.fetchImpl)).toMatchObject({ ok: false, registered: servedIds.length - 1, missing: ["uncoil-crash-digest"], extra: [] });
   });
 
   it("names a registered job this build no longer serves, ignoring archived ones", async () => {

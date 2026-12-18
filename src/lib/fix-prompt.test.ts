@@ -196,3 +196,29 @@ it("keeps uncertain writes actionable and hides alphabetic and short bearer cred
     expect(buildFixPrompt([{ ...call, errorMessage: "Authorization: Bearer " + token }])).not.toContain(token);
   }
 });
+
+describe("How to check the fix", () => {
+  const checkOf = (prompt: string) => prompt.split("## How to check the fix\n")[1]?.split("\n\n")[0] ?? "";
+
+  it("replays a plain tool error with the step named, then points at Check fix", () => {
+    const check = checkOf(buildFixPrompt(run)!);
+    expect(check).toContain("confirm search_docs no longer fails");
+    expect(check).toContain("Check fix");
+    expect(check).not.toContain("did not go through");
+  });
+
+  it("starts with a status check when a write timed out", () => {
+    const prompt = buildFixPrompt([span({ spanId: "r", parentSpanId: "", spanType: "agent" }), span({ spanId: "w", spanType: "tool_call", toolName: "issue_refund", errorType: "Timeout", errorMessage: "timed out after 30s" })])!;
+    expect(checkOf(prompt).split("\n")[0]).toContain("confirm the original issue_refund call did not go through");
+  });
+
+  it("checks the key itself for an auth error, not a mocked replay", () => {
+    const prompt = buildFixPrompt([span({ spanId: "r", parentSpanId: "", spanType: "agent" }), span({ spanId: "m", modelId: "gpt-5-mini", errorType: "AuthError", errorMessage: "401 Unauthorized" })])!;
+    expect(checkOf(prompt)).toContain("returns a 200");
+    expect(checkOf(prompt)).not.toContain("mocked");
+  });
+
+  it("is absent when no step failed", () => {
+    expect(buildFixPrompt([span({ spanId: "ok", parentSpanId: "" })])).toBeNull();
+  });
+});

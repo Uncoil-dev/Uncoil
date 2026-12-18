@@ -1,3 +1,4 @@
+import { needsReconciliation } from "./delivery-uncertainty.ts";
 import { explainFailure } from "./explain-failure.ts";
 import { actionableFailures, recoveredFailures } from "./step-fix.ts";
 import { redactString } from "./redaction";
@@ -25,6 +26,28 @@ const clean = (text: string | undefined, max = FIELD_MAX_CHARS) => {
   const redacted = redactString(value.slice(0, max + 200));
   return redacted.length > max || value.length > max + 200 ? `${redacted.slice(0, max)}… [cut, ${value.length - max} more characters]` : redacted;
 };
+// Runs after a fix before a verdict is possible. Keep in step with MIN_RUNS_AFTER in fix-check.ts.
+const RUNS_BEFORE_VERDICT = 20;
+const AUTH_ERROR = /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid api key|incorrect api key/i;
+
+/** Concrete checks for one failing step, built only from what the trace recorded. */
+function howToCheck(failing: FixPromptSpan, loopSentence: boolean): string {
+  const name = clean(stepName(failing));
+  const text = `${failing.errorType ?? ""} ${failing.errorMessage ?? ""}`;
+  const lines: string[] = [];
+  if (needsReconciliation(failing)) {
+    lines.push(`Before re-running, confirm the original ${name} call did not go through: check its status in the system it calls.`);
+  }
+  if (AUTH_ERROR.test(text)) {
+    lines.push("Send one request with the key the agent loads in this environment and confirm it returns a 200.");
+  } else if (loopSentence) {
+    lines.push(`Confirm the run makes at most one ${name} call per distinct input.`);
+  } else {
+    lines.push(`Re-run this input with the recorded tool responses mocked and confirm ${name} no longer fails.`);
+  }
+  lines.push(`After ${RUNS_BEFORE_VERDICT} more runs, open the error group and press Check fix, or run \`uncoil verify\` with the run id below.`);
+  return lines.map((line) => `- ${line}`).join("\n");
+}
 const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
 
 /**
@@ -75,6 +98,7 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
         `## Models used\n${clean(models.join(", ")) || "none recorded"}`,
         `## Tools used\n${clean(tools.join(", ")) || "none recorded"}`,
         "## What to do\nLocate the code that runs this step, explain the root cause in one or two sentences, then make the smallest fix and add a test that would have caught it. Values shown as [REDACTED_…] were hidden on purpose; do not try to recover them.",
+        `## How to check the fix\n${howToCheck(failing, Boolean(whatBroke && /looped on|times with the same input/.test(whatBroke)))}`,
       ].filter(Boolean);
 
       return clip(sections.join("\n\n"), FIX_PROMPT_MAX_CHARS);

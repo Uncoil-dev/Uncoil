@@ -30,7 +30,7 @@ export const processSpan = inngest.createFunction(
   async ({ event, step }) => {
     const span = event.data;
 
-    // /api/ingest stores spans itself before acknowledging them; only older queued events still need storing here.
+    // /api/ingest and /api/otel store spans themselves before acknowledging them; only older queued events still need storing here.
     if (!span.persisted) {
       // Separate steps: a retry after a Convex failure must not write the ClickHouse row again or add the span's cost to the run twice.
       await step.run("store-span-row", async () => {

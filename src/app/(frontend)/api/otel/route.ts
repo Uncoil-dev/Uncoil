@@ -2,7 +2,9 @@ import { gunzipSync } from "node:zlib";
 import { recordKeyUse } from "@/lib/api-key-last-used";
 import { keyAccessError } from "@/lib/api-key-auth";
 import { withRequestId } from "@/lib/request-id";
-import { type NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
+import { reportHandledError } from "@/lib/crash-report";
+import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
@@ -13,15 +15,21 @@ import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 import { DEFAULT_REDACTION_RULES, redactPayload, redactRecord } from "@/lib/redaction";
-import { apiKeyProjectCache, cachedProjectForKey } from "@/lib/ingest-cache";
+import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
-import { consumeRateLimit } from "@/lib/redis-cache";
+import { claimOnce, consumeRateLimit, extendClaim, releaseClaim } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
 import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
 const QUEUE_SEND_CONCURRENCY = 25;
+/** Runs stored side by side. Spans of one run update the same run summary, so only a few of them are stored at once. */
+const STORE_RUN_CONCURRENCY = 10;
+const STORE_SPANS_PER_RUN_CONCURRENCY = 4;
+/** Same de-duplication window and key as /api/ingest, so a retried export does not store a span twice. */
+const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
+const PENDING_SPAN_TTL_SECONDS = 60;
 const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
 
 // ─── OTLP protobuf-JSON types ────────────────────────────────────
@@ -591,10 +599,8 @@ async function handlePost(request: NextRequest) {
   );
   if (keyUse === "revoked") return Response.json({ error: "Invalid API key" }, { status: 401 });
 
-  // Map OTel spans → internal span payloads and enqueue
-  const enqueued: string[] = [];
-  let failed = 0;
-  const pending: { spanId: string; payload: unknown }[] = [];
+  // Map OTel spans → internal span payloads
+  const pending: SpanEvent[] = [];
 
   for (const resourceSpans of body.resourceSpans) {
     // A span without a model is labelled with the service of the resource that sent it.
@@ -634,7 +640,7 @@ async function handlePost(request: NextRequest) {
         const cost = resolveCost(attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, LIST_PRICES, [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata));
         const metadata = withCostSource(attrs.metadata, cost.source);
 
-        const payload = {
+        const payload: SpanEvent = {
           spanId: otelSpan.spanId,
           runId,
           projectId: projectDocId,
@@ -676,41 +682,87 @@ async function handlePost(request: NextRequest) {
             : nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
         };
 
-        pending.push({ spanId: otelSpan.spanId, payload });
+        pending.push(payload);
       }
     }
   }
 
-  // The queue is a network round trip away, so spans are sent a group at a time instead of one
-  // after another; each span still succeeds or fails on its own.
-  for (let start = 0; start < pending.length; start += QUEUE_SEND_CONCURRENCY) {
-    const group = pending.slice(start, start + QUEUE_SEND_CONCURRENCY);
-    const results = await Promise.allSettled(
-      group.map(({ payload }) => inngest.send({ name: "uncoil/span.received", data: payload })),
-    );
-    results.forEach((result, index) => {
-      if (result.status === "fulfilled") {
-        enqueued.push(group[index].spanId);
-      } else {
-        console.error("Inngest send failed for OTel span:", group[index].spanId, result.reason);
-        failed++;
+  // Spans are stored before the export is answered, so a queue outage only delays alerts and
+  // evaluations and never loses a span. If storage fails, the whole export gets a 503 and the
+  // exporter retries it; spans already stored are then skipped by their de-duplication claim.
+  const byRun = new Map<string, SpanEvent[]>();
+  for (const span of pending) byRun.set(span.runId, [...(byRun.get(span.runId) ?? []), span]);
+  const runs = [...byRun.values()];
+  const stored: SpanEvent[] = [];
+  let duplicates = 0;
+  let storageError: unknown;
+  const storeOnce = async (span: SpanEvent) => {
+    const seenKey = `ingest-seen:${projectDocId}:${span.spanId}:${span.streamSequence}:${span.createdAt}`;
+    let claimed = false;
+    try {
+      claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
+      if (!claimed) {
+        duplicates++;
+        return;
       }
+    } catch {
+      // Redis is unavailable: store the span rather than risk dropping it.
+    }
+    try {
+      await persistSpan(span);
+      stored.push(span);
+      if (claimed) await extendClaim(seenKey, SEEN_SPAN_TTL_SECONDS);
+    } catch (error) {
+      if (claimed) await releaseClaim(seenKey);
+      storageError ??= error;
+    }
+  };
+  for (let start = 0; start < runs.length && storageError === undefined; start += STORE_RUN_CONCURRENCY) {
+    await Promise.all(runs.slice(start, start + STORE_RUN_CONCURRENCY).map(async (spans) => {
+      for (let first = 0; first < spans.length && storageError === undefined; first += STORE_SPANS_PER_RUN_CONCURRENCY) {
+        await Promise.all(spans.slice(first, first + STORE_SPANS_PER_RUN_CONCURRENCY).map(storeOnce));
+      }
+    }));
+  }
+  // Evaluations and failed-run alerts run in the background on spans that are already stored.
+  // Each job is billed as several queue executions, so projects known to have no evaluators only queue errors.
+  // This also runs before a 503: spans stored so far are skipped as duplicates on the retry, so their
+  // follow-up work must be queued now.
+  const queueFollowUps = () => {
+    const evaluatorsMayExist = project.hasOnlineEvaluators !== false && !noEvaluatorsCache.get(String(projectDocId));
+    const followUps = stored.filter((span) => span.spanType === "error" || evaluatorsMayExist);
+    if (followUps.length > 0) after(async () => {
+      let failed = 0;
+      let lastError: unknown;
+      for (let start = 0; start < followUps.length; start += QUEUE_SEND_CONCURRENCY) {
+        const results = await Promise.allSettled(followUps.slice(start, start + QUEUE_SEND_CONCURRENCY).map((span) =>
+          inngest.send({ name: "uncoil/span.received", data: { ...span, persisted: true } }),
+        ));
+        for (const result of results) if (result.status === "rejected") { failed++; lastError = result.reason; }
+      }
+      if (failed > 0) await reportHandledError(`POST /api/otel follow-up queue (${failed} of ${followUps.length} spans)`, lastError);
     });
+  };
+  if (storageError !== undefined) {
+    queueFollowUps();
+    await reportHandledError("POST /api/otel span storage", storageError);
+    return Response.json(
+      { error: "Span storage is temporarily unavailable. Retry this export.", code: "storage_unavailable" },
+      { status: 503, headers: { "Retry-After": "5" } },
+    );
   }
 
+  queueFollowUps();
+
+  const accepted = stored.length + duplicates;
   if (isProtobuf) {
-    return new Response(encodeTracesResponse(failed) as BodyInit, {
+    return new Response(encodeTracesResponse(0) as BodyInit, {
       status: 200,
       headers: { "content-type": "application/x-protobuf", "X-RateLimit-Remaining": String(quota.remaining) },
     });
   }
-  // OTLP exporters read partialSuccess to log spans the server did not take.
-  const partialSuccess = failed > 0
-    ? { rejectedSpans: failed, errorMessage: `${failed} span${failed === 1 ? "" : "s"} could not be queued. Retry them later.` }
-    : undefined;
-
   return Response.json(
-    { ok: true, accepted: enqueued.length, failed, ...(partialSuccess ? { partialSuccess } : {}) },
+    { ok: true, accepted, failed: 0 },
     { status: 202, headers: { "X-RateLimit-Remaining": String(quota.remaining) } },
   );
 }

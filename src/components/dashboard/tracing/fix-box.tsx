@@ -9,9 +9,11 @@ import { FixFeedback, useFirstFix } from "./fix-feedback";
 export type StepFixActions = { links: FixAgentLink[]; text: string };
 
 /** Why a failed step failed and what to change, right under its error, with the buttons that hand the fix to a coding agent. */
-export function FixBox({ step, recovered, actions, askFeedback = false }: {
+export function FixBox({ step, recovered, laterSuccess = false, actions, askFeedback = false }: {
   step: { toolName?: string; errorType?: string; errorMessage?: string };
   recovered: boolean;
+  /** A later identical call succeeded, but this attempt's own outcome is unknown, so it is not recovered. */
+  laterSuccess?: boolean;
   actions?: StepFixActions;
   /** Signed-in projects only: after the first fix hand-off, ask "Did that help?". */
   askFeedback?: boolean;
@@ -33,6 +35,9 @@ export function FixBox({ step, recovered, actions, askFeedback = false }: {
   const [main, ...rest] = actions?.links ?? [];
   return (
     <section aria-label="Fix" className="rounded-lg border border-[#F4D44D] bg-[#15140E] p-3 text-sm">
+      {laterSuccess ? (
+        <p role="status" className="mb-2 text-[#C9CED6]">A later identical call succeeded. That does not show what happened to this attempt, so it stays unresolved until you check the original request.</p>
+      ) : null}
       {fix ? (
         <>
           <p className={label}>Why it failed</p>

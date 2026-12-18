@@ -117,7 +117,7 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
       <div data-lenis-prevent className="min-h-0 flex-1 overflow-auto overscroll-contain p-4">
         {messages.length === 0 ? (
           <div className="flex flex-col gap-3">
-            <p className="text-sm leading-6 text-[#C9CED6]">{check ? `Check “${check}” returned false. Compare the answer with the evaluator rule.` : passed ? `Quality checks passed on this run (${passed}). Ask anything about it. Answers point to the exact steps they come from.` : "Ask anything about this run. Answers point to the exact steps they come from. No quality check has scored it."}</p>
+            <p className="text-sm leading-6 text-[#C9CED6]">{check ? `Check “${check}” returned false. Compare the answer with the evaluator rule.` : passed ? `Quality checks passed on this run (${passed}). Ask anything about it. Answers point to the exact steps they come from.` : `Ask anything about this run. Answers point to the exact steps they come from.${feedback.checksLoaded ? " No pass or fail check has scored it." : ""}`}</p>
             <div className="flex flex-col gap-1.5">
               {(check ? [CHECK_QUESTION, ...SUGGESTED_QUESTIONS.slice(1)] : SUGGESTED_QUESTIONS).map((question) => (
                 <button key={question} type="button" onClick={() => void ask(question)} className="rounded-md border border-[#262C35] bg-[#111418] px-3 py-2 text-left text-sm text-[#E6E9EE] hover:border-[#4A5260]">{question}</button>

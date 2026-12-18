@@ -14,6 +14,8 @@ export type FeedbackState = {
   failedChecks: Record<string, string>;
   /** Boolean checks whose latest result passed, per run. A run in neither map has no recorded check result. */
   passedChecks: Record<string, string[]>;
+  /** False until the check results have arrived, so a missing result is not read as "unchecked". */
+  checksLoaded: boolean;
 };
 
 /** Reads the signed-in person's thumbs for the runs on the page and saves a tap at once, undoing it if saving fails. */
@@ -37,7 +39,7 @@ export function useFeedback(projectId: string, runIds: string[], enabled: boolea
       .finally(() => setPending((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== runId))));
   }, [projectId, save, value]);
 
-  return useMemo(() => ({ value, rate, failed, failedChecks: saved?.failedChecks ?? {}, passedChecks: saved?.passedChecks ?? {} }), [value, rate, failed, saved]);
+  return useMemo(() => ({ value, rate, failed, failedChecks: saved?.failedChecks ?? {}, passedChecks: saved?.passedChecks ?? {}, checksLoaded: saved !== undefined }), [value, rate, failed, saved]);
 }
 
 const Thumb = ({ down }: { down?: boolean }) => (

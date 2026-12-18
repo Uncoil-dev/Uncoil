@@ -706,7 +706,7 @@ function cell(id: string, row: TraceRow, update: (patch: TraceQuery, resetPage?:
     : <span className="text-[#4A5260]">—</span>;
   switch (id) {
     case "startedAt": return <time dateTime={new Date(parseTime(row.startedAt)).toISOString()} title={fullTimestamp(row.startedAt)} className="font-mono text-xs text-[#C9CED6]">{relativeTime(row.startedAt, clock)}</time>;
-    case "status": return <StatusCell row={row} failedCheck={feedback.failedChecks[row.runId]} passedChecks={feedback.passedChecks[row.runId]} />;
+    case "status": return <StatusCell row={row} failedCheck={feedback.failedChecks[row.runId]} passedChecks={feedback.passedChecks[row.runId]} checksLoaded={feedback.checksLoaded} />;
     case "name": return <span className="font-medium">{row.traceName || <span className="font-mono text-xs text-[#8B93A1]">{row.runId.slice(0, 12)}</span>}</span>;
     case "input": return <span className="text-[#C9CED6]">{previewText(row.inputPreview) || <span className="text-[#4A5260]">—</span>}</span>;
     case "output": return <span className="text-[#C9CED6]">{previewText(row.outputPreview) || <span className="text-[#4A5260]">—</span>}</span>;

@@ -187,6 +187,57 @@ function toolCallOnly(output: string) {
     (content == null || content === "" || (Array.isArray(content) && !content.length));
 }
 
+
+const UNIT_DAYS: Record<string, number> = { hour: 1 / 24, day: 1, week: 7 };
+const WORDS_IGNORED = new Set(["the", "a", "an", "of", "to", "for", "and", "or", "is", "are", "be", "within", "in", "on", "your", "you", "we", "our", "it", "this", "that", "with", "from", "by", "at", "as", "can", "will", "have", "has", "up", "after", "before", "day", "days", "week", "weeks", "hour", "hours", "month", "months", "year", "years", "policy", "allows", "allow"]);
+const SCOPE_WORDS = /\b(except|unless|excluding|exclude|only|if|when|depending|varies|may|members?|premium|enterprise|sale|damaged|custom|different|region|eu|uk|us|international|digital|subscription)\b/i;
+
+type Duration = { days: number | null; unit: string; amount: number; sentence: string; subject: Set<string> };
+
+/** Durations stated in a text, each with the words of its sentence that name what it applies to. */
+function durations(text: string): Duration[] {
+  const found: Duration[] = [];
+  for (const sentence of text.split(/(?<=[.!?\n])\s+/)) {
+    for (const match of sentence.matchAll(/\b(\d+(?:\.\d+)?)[\s-]*(hour|day|week|month|year)s?\b/gi)) {
+      const unit = match[2]!.toLowerCase();
+      const amount = Number(match[1]);
+      const subject = new Set((sentence.toLowerCase().match(/[a-z]{3,}/g) ?? []).map((word) => word.replace(/(ing|ed|es|s)$/, "")).filter((word) => !WORDS_IGNORED.has(word)));
+      found.push({ days: unit in UNIT_DAYS ? amount * UNIT_DAYS[unit]! : null, unit, amount, sentence: sentence.trim().slice(0, 200), subject });
+    }
+  }
+  return found;
+}
+
+/**
+ * A cautious check on a run with no execution error: does the final answer state a time limit that differs from the one a tool
+ * returned for the same rule? Returns a hedged note only when both sides state exactly one duration, share at least two subject
+ * words, use units that can be compared, and neither sentence narrows the rule (exceptions, plans, regions). Otherwise null.
+ * A missing evaluation never counts as evidence by itself.
+ */
+export function possibleLimitMismatch(spans: AskSpan[]): AskAnswer | null {
+  const labeled = labelSteps(spans).filter(({ span }) => !failed(span) && !span.timedOut && !partialChunk(span) && span.output?.trim() && !isMaskedText(span.output));
+  const answers = labeled.filter(({ span }) => /^(llm|llm_call|generation|chat)$/i.test(span.spanType ?? "") && !toolCallOnly(span.output!) && startTime(span) !== null);
+  const model = answers.at(-1);
+  if (!model) return null;
+  const said = durations(model.span.output!);
+  if (said.length !== 1) return null;
+  const claim = said[0]!;
+  const tools = labeled.filter(({ span }) => /^(tool|tool_call|function)$/i.test(span.spanType ?? "") && startTime(span) !== null && startTime(span)! < startTime(model.span)!);
+  const matches = tools.flatMap((item) => durations(item.span.output!).map((fact) => ({ item, fact })))
+    .filter(({ fact }) => [...fact.subject].filter((word) => claim.subject.has(word)).length >= 2);
+  if (matches.length !== 1) return null;
+  const { item, fact } = matches[0]!;
+  if (SCOPE_WORDS.test(fact.sentence) || SCOPE_WORDS.test(claim.sentence)) return null;
+  const comparable = fact.unit === claim.unit || (fact.days !== null && claim.days !== null);
+  if (!comparable) return null;
+  const equal = fact.unit === claim.unit ? fact.amount === claim.amount : Math.abs(fact.days! - claim.days!) < 1e-9;
+  if (equal) return null;
+  return {
+    answer: `Possible mismatch, not confirmed: ${item.label} returned "${fact.sentence}" and the final answer says "${claim.sentence}". They look like the same rule, but check the policy scope before treating the answer as wrong.`,
+    stepIds: [item.span.spanId, model.span.spanId],
+  };
+}
+
 /**
  * Plain answers that need no AI: used when no AI key is set, or the provider is down.
  * Returns null when the question is not one of the common ones.
@@ -223,7 +274,11 @@ export function quickAnswer(question: string, spans: AskSpan[]): AskAnswer | nul
 
   if (/(wrong|fail|error|broke|bug|crash|why)/.test(q)) {
     const bad = labeled.filter((item) => failed(item.span)).map((item) => item.span);
-    if (!bad.length) return { answer: "No step reported an execution error. Check the final answer against the expected result and any recorded scores.", stepIds: [] };
+    if (!bad.length) {
+      const mismatch = possibleLimitMismatch(spans);
+      const base = "No step reported an execution error. Check the final answer against the expected result and any recorded scores.";
+      return mismatch ? { answer: `${base} ${mismatch.answer}`, stepIds: mismatch.stepIds } : { answer: base, stepIds: [] };
+    }
     const first = bad[0]!;
     const detail = `${first.errorType || "an error"}${first.errorMessage ? `: ${first.errorMessage.slice(0, 240).replace(/[.\s]+$/, "")}` : ""}${first.timedOut ? ", and it timed out" : ""}`;
     const rest = bad.length > 1 ? ` ${bad.length - 1} more step${bad.length === 2 ? "" : "s"} failed after it.` : "";

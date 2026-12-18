@@ -9,11 +9,32 @@ const MAX_BEFORE_DAYS = 30;
 export const MAX_SINCE_DAYS = 90;
 
 export type FixCounts = { runsBefore: number; failedBefore: number; runsAfter: number; failedAfter: number };
-export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline";
+/** The last stretch of the "after" window is checked on its own, so a failure that returned late is not averaged away. */
+export const RECENT_HOURS = 24;
+/** Fewer failures than this expected after the fix (at the earlier rate) cannot show a fix: a "fixed" would be noise. */
+const MIN_EXPECTED_FAILURES = 3;
+/** The earlier rate needs at least this many runs and failures to be trusted: 1 failure in 4 runs could be a 5% or a 70% rate. */
+export const MIN_BASELINE_RUNS = 20;
+export const MIN_BASELINE_FAILURES = 3;
+
+export type FixStatus = "fixed" | "better" | "still_failing" | "too_early" | "no_baseline" | "came_back" | "weak_baseline" | "not_comparable";
+/** Runs that started in the last RECENT_HOURS, and how many failed this way. */
+export type RecentCounts = { runs: number; failed: number };
+import type { FixCohort } from "./fix-cohort";
+export { fixCohortLabel, type FixCohort } from "./fix-cohort";
 export type FixCheck = FixCounts & {
   groupId: string;
+  /** Missing when the error never happened before the fix, so no cohort was compared. */
+  cohort?: FixCohort;
+  /** The last day of the "after" window, only when the fix is over two days old. */
+  recent?: RecentCounts & { hours: number };
   since: string;
   status: FixStatus;
+  /**
+   * The newest run since the fix (in the compared setup) failed this way. An observed fact that does not depend on the
+   * verdict: a check can read "better" while this is true.
+   */
+  latestRunFailed: boolean;
   /** Newest run that still failed this way after the fix. */
   lastFailedRunId: string | null;
   lastFailedAt: string | null;
@@ -22,14 +43,26 @@ export type FixCheck = FixCounts & {
 /**
  * Compares how often a failure happened before and after a fix. "fixed": enough runs since and none failed this way.
  * "better": it still happens, at under half the earlier rate. "still_failing": anything else with enough runs, or two or
- * more failures at the earlier rate or worse. "no_baseline": it never failed this way before the fix and has not since,
- * so there is nothing to compare.
+ * more failures at the earlier rate or worse. "came_back": the whole window looks fine, but the last day failed at over
+ * half the earlier rate. "weak_baseline": the earlier rate rests on under 20 runs or under 3 failures, or is too low to
+ * expect even 3 failures after the fix, so no improvement can be shown. "no_baseline": it never failed this way before
+ * the fix and has not since.
+ *
+ * Order of checks: no_baseline or still_failing when it never failed before; still_failing (2+ failures since at
+ * half the earlier rate or more, however few runs); too_early (under 20 runs since); still_failing (any failure at
+ * half the earlier rate or more; the comparison includes the half rate itself); came_back (2+ failures in the last
+ * day at half the earlier rate or more); weak_baseline; then fixed or better. A small baseline therefore never hides a
+ * recurrence, it only blocks the improvement verdicts.
  */
-export function fixStatus({ runsBefore, failedBefore, runsAfter, failedAfter }: FixCounts): FixStatus {
+export function fixStatus({ runsBefore, failedBefore, runsAfter, failedAfter }: FixCounts, recent?: RecentCounts): FixStatus {
   if (failedBefore === 0) return failedAfter > 0 ? "still_failing" : "no_baseline";
-  if (failedAfter >= 2 && failedAfter / runsAfter >= failedBefore / runsBefore / 2) return "still_failing";
+  const rateBefore = failedBefore / runsBefore;
+  if (failedAfter >= 2 && failedAfter / runsAfter >= rateBefore / 2) return "still_failing";
   if (runsAfter < MIN_RUNS_AFTER) return "too_early";
-  return failedAfter === 0 ? "fixed" : failedAfter / runsAfter < failedBefore / runsBefore / 2 ? "better" : "still_failing";
+  if (failedAfter > 0 && failedAfter / runsAfter >= rateBefore / 2) return "still_failing";
+  if (recent && recent.failed >= 2 && recent.failed / recent.runs >= rateBefore / 2) return "came_back";
+  if (runsBefore < MIN_BASELINE_RUNS || failedBefore < MIN_BASELINE_FAILURES || rateBefore * runsAfter < MIN_EXPECTED_FAILURES) return "weak_baseline";
+  return failedAfter === 0 ? "fixed" : "better";
 }
 
 const GROUP_ID = /^[0-9a-f]{1,32}$/;
@@ -55,8 +88,18 @@ export async function releaseFirstSeen(projectId: string, release: string) {
   return row && num(row.n) > 0 ? Date.parse(iso(row.first)) : null;
 }
 
+/** The tool and model of a cohort's operation key (a JSON pair, or "" for a step with neither). */
+function operationParts(operation: string) {
+  try {
+    const [toolName, modelId] = JSON.parse(operation) as [string, string];
+    return { toolName: String(toolName ?? ""), modelId: String(modelId ?? "") };
+  } catch {
+    return { toolName: "", modelId: "" };
+  }
+}
+
 /**
- * Runs that failed with one error group, and all runs, since a fix versus the same length of time before it
+ * Runs that failed with one error group and comparable runs before and after a fix
  * (capped at 30 days). A run belongs to the side its first step falls on, and counts as failed this way when any of
  * its steps has that error group.
  */
@@ -67,23 +110,76 @@ export async function checkFix(projectId: string, groupId: string, sinceMs: numb
   const since = seconds(sinceMs);
   const matches = `(${IS_ERROR} AND ${ERROR_GROUP_ID} = '${groupId}')`;
   const after = `start >= toDateTime(${since})`;
+  const window = `createdAt >= toDateTime(${seconds(sinceMs - span)}) AND createdAt <= toDateTime(${Math.ceil(nowMs / 1000)})`;
+  const operation = "if(toolName != '' OR modelId != '', toJSONString([toolName, modelId]), '')";
+  // An empty environment, trace name or operation is a value like any other (the SDK sends no environment by default).
+  // When the error happened in several cohorts before the fix, the one with the most failing runs is compared.
+  // Only runs with a matching error are looked up for their start, through the sort key, so the run set stays as
+  // small as the failure instead of holding every run from before the fix.
+  const [cohort] = await tinybirdRows<{ environment: string; traceName: string; operation: string; cohorts: number }>(`
+    SELECT environment, traceName, ${operation} AS operation, count() OVER () AS cohorts
+    FROM spans WHERE projectId = '${sqlString(projectId)}' AND ${window} AND ${matches}
+      AND runId IN (
+        SELECT runId FROM spans WHERE projectId = '${sqlString(projectId)}' AND ${window}
+          AND runId IN (SELECT runId FROM spans WHERE projectId = '${sqlString(projectId)}' AND ${window} AND ${matches})
+        GROUP BY runId HAVING min(createdAt) < toDateTime(${since})
+      )
+    GROUP BY environment, traceName, operation
+    ORDER BY uniqExact(runId) DESC, environment, traceName, operation
+    LIMIT 1`);
+  if (!cohort) {
+    // It never failed this way before the fix: project-wide run counts give context only,
+    // and a matching failure is still evidence of recurrence.
+    const [recurrence] = await tinybirdRows<{ n: number; total: number; run: string; at: string; latestFailed: number }>(`
+      SELECT countIf(${after} AND failed) AS n, countIf(${after}) AS total,
+        argMaxIf(runId, (lastFail, runId), ${after} AND failed) AS run,
+        maxIf(lastFail, ${after} AND failed) AS at,
+        argMaxIf(failed, (start, runId), ${after}) AS latestFailed
+      FROM (
+        SELECT runId, min(createdAt) AS start, countIf(${matches}) > 0 AS failed,
+          maxIf(createdAt, ${matches}) AS lastFail
+        FROM spans WHERE projectId = '${sqlString(projectId)}' AND ${window}
+        GROUP BY runId
+      )`);
+    const recurring = num(recurrence?.n) > 0;
+    return { groupId, since: new Date(sinceMs).toISOString(), runsBefore: 0, failedBefore: 0,
+      runsAfter: num(recurrence?.total), failedAfter: num(recurrence?.n), status: recurring ? "still_failing" : "no_baseline",
+      latestRunFailed: num(recurrence?.latestFailed) > 0, lastFailedRunId: recurring ? recurrence.run : null, lastFailedAt: recurring ? iso(recurrence.at) : null };
+  }
+  // A step with no tool, model or trace name says nothing about which task ran, so any run could be pooled with it.
+  const cohortInfo = { environment: cohort.environment, traceName: cohort.traceName, ...operationParts(cohort.operation), others: num(cohort.cohorts) - 1 };
+  if (!cohort.traceName && !cohort.operation) {
+    return { groupId, since: new Date(sinceMs).toISOString(), runsBefore: 0, failedBefore: 0, runsAfter: 0, failedAfter: 0,
+      status: "not_comparable", cohort: cohortInfo, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null };
+  }
+  const recentFrom = seconds(nowMs - RECENT_HOURS * 3_600_000);
+  const wantsRecent = nowMs - sinceMs > 2 * RECENT_HOURS * 3_600_000;
+  const recent = `start >= toDateTime(${recentFrom})`;
+  const inCohort = `(environment = '${sqlString(cohort.environment)}' AND traceName = '${sqlString(cohort.traceName)}' AND ${operation} = '${sqlString(cohort.operation)}')`;
   const [row] = await tinybirdRows<Record<string, string | number>>(`
     SELECT
       countIf(NOT ${after}) AS runsBefore, countIf(NOT ${after} AND failed) AS failedBefore,
       countIf(${after}) AS runsAfter, countIf(${after} AND failed) AS failedAfter,
+      countIf(${recent}) AS runsRecent, countIf(${recent} AND failed) AS failedRecent,
       argMaxIf(runId, (lastFail, runId), ${after} AND failed) AS lastFailedRunId,
-      maxIf(lastFail, ${after} AND failed) AS lastFailedAt
+      maxIf(lastFail, ${after} AND failed) AS lastFailedAt,
+      argMaxIf(failed, (start, runId), ${after}) AS latestFailed
     FROM (
-      SELECT runId, min(createdAt) AS start, countIf(${matches}) > 0 AS failed, maxIf(createdAt, ${matches}) AS lastFail
+      SELECT runId, min(createdAt) AS start, countIf(${matches} AND ${inCohort}) > 0 AS failed,
+        maxIf(createdAt, ${matches} AND ${inCohort}) AS lastFail
       FROM spans
-      WHERE projectId = '${sqlString(projectId)}'
-        AND createdAt >= toDateTime(${seconds(sinceMs - span)}) AND createdAt <= toDateTime(${Math.ceil(nowMs / 1000)})
+      WHERE projectId = '${sqlString(projectId)}' AND ${window}
       GROUP BY runId
+      HAVING countIf(${inCohort}) > 0
     )`);
   const counts = { runsBefore: num(row?.runsBefore), failedBefore: num(row?.failedBefore), runsAfter: num(row?.runsAfter), failedAfter: num(row?.failedAfter) };
   const failedSince = counts.failedAfter > 0 && row?.lastFailedRunId;
+  const recentCounts = wantsRecent ? { runs: num(row?.runsRecent), failed: num(row?.failedRecent) } : undefined;
   return {
-    groupId, since: new Date(sinceMs).toISOString(), ...counts, status: fixStatus(counts),
+    groupId, since: new Date(sinceMs).toISOString(), ...counts, status: fixStatus(counts, recentCounts),
+    latestRunFailed: num(row?.latestFailed) > 0,
+    ...(recentCounts && { recent: { ...recentCounts, hours: RECENT_HOURS } }),
+    cohort: cohortInfo,
     lastFailedRunId: failedSince ? String(row.lastFailedRunId) : null,
     lastFailedAt: failedSince ? iso(String(row.lastFailedAt)) : null,
   };
@@ -128,12 +224,12 @@ export async function fixCheckFor(projectId: string, { runId, group, since }: Fi
 /** Most resolved groups per trace list that get a check, to bound the extra queries. */
 export const MAX_LIST_CHECKS = 5;
 const LIST_CHECK_TTL_MS = 60_000;
-const listCheckCache = new Map<string, { at: number; check: FixCheck }>();
+const listCheckCache = new Map<string, { at: number; check: Promise<FixCheck> }>();
 
 /**
  * Adds a fix check, counted from the resolve time, to the first few resolved or came-back error groups. Groups resolved
- * more than 90 days ago are skipped, results are reused for a minute (the list refreshes often), and a failed check
- * leaves that group without one so the list still loads.
+ * more than 90 days ago are skipped, results are reused for a minute (the list refreshes often) and shared with list loads that ask while a check is
+ * still running, and a failed check leaves that group without one so the list still loads.
  */
 export async function withFixChecks<T extends { id: string; resolved: boolean; cameBack: boolean }>(
   projectId: string, groups: T[], resolvedAt: Record<string, number>,
@@ -144,13 +240,16 @@ export async function withFixChecks<T extends { id: string; resolved: boolean; c
   return Promise.all(groups.map(async (group) => {
     if (!picked.has(group.id)) return group;
     const key = `${projectId}:${group.id}:${resolvedAt[group.id]}`;
-    const cached = listCheckCache.get(key);
-    if (cached && now - cached.at < LIST_CHECK_TTL_MS) return { ...group, fixCheck: cached.check };
-    try {
-      const fixCheck = await check(projectId, group.id, resolvedAt[group.id], now);
+    let entry = listCheckCache.get(key);
+    if (!entry || now - entry.at >= LIST_CHECK_TTL_MS) {
       if (listCheckCache.size > 1000) listCheckCache.clear();
-      listCheckCache.set(key, { at: now, check: fixCheck });
-      return { ...group, fixCheck };
+      const fresh = { at: now, check: check(projectId, group.id, resolvedAt[group.id], now) };
+      listCheckCache.set(key, fresh);
+      fresh.check.catch(() => { if (listCheckCache.get(key) === fresh) listCheckCache.delete(key); });
+      entry = fresh;
+    }
+    try {
+      return { ...group, fixCheck: await entry.check };
     } catch (error) {
       await onError?.(error);
       return group;
@@ -175,7 +274,7 @@ export async function cameBackGroups(projectId: string, resolvedAt: Record<strin
     SELECT ${ERROR_GROUP_ID} AS id, if(toolName != '', toolName, modelId) AS tool, errorType,
       substring(argMax(errorMessage, createdAt), 1, 200) AS sample, argMax(runId, createdAt) AS runId, max(createdAt) AS lastSeen
     FROM spans
-    WHERE projectId = '${sqlString(projectId)}' AND ${IS_ERROR} AND createdAt > toDateTime(${seconds(from)})
+    WHERE projectId = '${sqlString(projectId)}' AND ${IS_ERROR} AND createdAt >= toDateTime(${seconds(from)})
       AND ${ERROR_GROUP_ID} IN (${Object.keys(watched).map((id) => `'${id}'`).join(",")})
     GROUP BY id, tool, errorType
     HAVING ${condition}`);

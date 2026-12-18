@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { checkInngestRegistration, hashSigningKey } from "./inngest-registration";
 import { inngestFunctions } from "@/inngest/functions";
 
-const SIGNING_KEY = "signkey-prod-0123456789abcdef0123456789abcdef";
+const SIGNING_KEY = `signkey-prod-${"ab".repeat(16)}`; // a made-up key for the hash check
 const servedIds = inngestFunctions.map((fn) => `uncoil-${fn.id()}`);
 const notArchived = "0001-01-01T00:00:00Z";
 
@@ -49,7 +49,7 @@ describe("checkInngestRegistration", () => {
 
 describe("hashSigningKey", () => {
   it("hashes the key bytes and keeps the prefix, as the Inngest server expects", () => {
-    const digest = createHash("sha256").update(Buffer.from("0123456789abcdef0123456789abcdef", "hex")).digest("hex");
+    const digest = createHash("sha256").update(Buffer.from("ab".repeat(16), "hex")).digest("hex");
     expect(hashSigningKey(SIGNING_KEY)).toBe(`signkey-prod-${digest}`);
   });
 });

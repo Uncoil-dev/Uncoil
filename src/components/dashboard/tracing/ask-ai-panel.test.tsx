@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { AskAiPanel } from "./ask-ai-panel";
+import { StatusCell } from "./status-cell";
+import { CHECK_QUESTION, quickAnswer, type AskSpan } from "@/lib/ask-ai";
 
 vi.mock("./feedback", () => ({
   useFeedback: () => ({ failedChecks: { runA: "quality" }, passedChecks: { runC: ["policy"] }, value: () => undefined, rate: () => {}, failed: null }),
@@ -22,5 +24,29 @@ describe("AskAiPanel", () => {
     expect(render("runC")).not.toContain("returned false");
     expect(render("runB")).toContain("No quality check has scored it");
     expect(render("runB")).not.toContain("passed");
+  });
+
+  // Completed run whose answer contradicts the knowledge-base result: nothing errored, only a recorded check can say it is wrong.
+  const wrong: AskSpan[] = [
+    { spanId: "kb", spanType: "tool", toolName: "search_kb", output: "Refund policy (2019): refunds within 30 days.", createdAt: "2026-01-01T10:00:01Z" },
+    { spanId: "reply", spanType: "llm", output: "You can get a refund within 90 days.", createdAt: "2026-01-01T10:00:02Z" },
+  ];
+  it("flags a completed but wrong run in the list, the panel and the answer when a check failed", () => {
+    const row = { errorCount: 0 };
+    expect(renderToStaticMarkup(createElement(StatusCell, { row, failedCheck: "policy" }))).toContain("check failed");
+    expect(render("runA")).toContain("Why did the quality check fail?");
+    const answer = quickAnswer(CHECK_QUESTION, wrong)!;
+    expect(answer.stepIds).toEqual(["kb", "reply"]);
+  });
+  it("keeps an unscored completed run honest in the list, the panel and the answer", () => {
+    const row = { errorCount: 0 };
+    const cell = renderToStaticMarkup(createElement(StatusCell, { row }));
+    expect(cell).not.toContain("check failed");
+    expect(cell).toContain("No quality check has scored this run yet");
+    expect(render("runB")).not.toContain("Why did the quality check fail?");
+    expect(quickAnswer("What went wrong in this trace?", wrong)!.answer).toMatch(/no step reported an execution error/i);
+  });
+  it("shows which checks passed for a scored run", () => {
+    expect(renderToStaticMarkup(createElement(StatusCell, { row: { errorCount: 0 }, passedChecks: ["policy"] }))).toContain("Passed: policy.");
   });
 });

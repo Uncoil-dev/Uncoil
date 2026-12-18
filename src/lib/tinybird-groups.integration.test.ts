@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { listTraces, traceAgentTable } from "./tinybird";
+import { getDailyCosts, listTraces, traceAgentTable, traceStats } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
@@ -245,5 +245,28 @@ describe.skipIf(!url)("investigation names against ClickHouse", () => {
     expect(users.total).toBe(5);
     const detail = await groupDetail(project, "session", "S1", (second + 1) * 1000);
     expect(detail.row).toMatchObject({ runs: 2, totalCostUsd: 11 });
+  });
+});
+
+describe.skipIf(!url)("a span stored twice against ClickHouse", () => {
+  const project = "duplicate_fixture";
+  const second = Math.floor(NOW / 1000);
+  const range = { from: String((second - 3600) * 1000), to: String((second + 1) * 1000) };
+  beforeAll(async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    // An SDK replay after a crash, or a queue retry after the insert, stores the same span again.
+    const first = { run: "d1", session: "ds", user: "u", cost: 1, at: 10, tin: 100, tout: 50 };
+    await insert([first, { ...first, cost: 2, at: 9 }], project);
+    await insert([first], project);
+  });
+
+  it("counts its cost, tokens and steps once", async () => {
+    const traces = await listTraces(project, parseTraceFilters(new URLSearchParams(range), (second + 1) * 1000));
+    expect(traces.rows).toMatchObject([{ runId: "d1", spanCount: 2, totalCostUsd: 3, inputTokens: 200, outputTokens: 100 }]);
+    const stats = await traceStats(project, parseTraceFilters(new URLSearchParams(range), (second + 1) * 1000));
+    expect(stats).toMatchObject({ traces: 1, totalCostUsd: 3, inputTokens: 200 });
+    const sessions = await listGroups(project, "session", parseGroupFilters(new URLSearchParams(range), (second + 1) * 1000));
+    expect(sessions.rows).toMatchObject([{ id: "ds", spanCount: 2, totalCostUsd: 3 }]);
+    expect((await getDailyCosts(project, 1)).reduce((sum, day) => sum + day.totalCostUsd, 0)).toBe(3);
   });
 });

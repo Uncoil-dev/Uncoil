@@ -724,7 +724,27 @@ async function handlePost(request: NextRequest) {
       }
     }));
   }
+  // Evaluations and failed-run alerts run in the background on spans that are already stored.
+  // Each job is billed as several queue executions, so projects known to have no evaluators only queue errors.
+  // This also runs before a 503: spans stored so far are skipped as duplicates on the retry, so their
+  // follow-up work must be queued now.
+  const queueFollowUps = () => {
+    const evaluatorsMayExist = project.hasOnlineEvaluators !== false && !noEvaluatorsCache.get(String(projectDocId));
+    const followUps = stored.filter((span) => span.spanType === "error" || evaluatorsMayExist);
+    if (followUps.length > 0) after(async () => {
+      let failed = 0;
+      let lastError: unknown;
+      for (let start = 0; start < followUps.length; start += QUEUE_SEND_CONCURRENCY) {
+        const results = await Promise.allSettled(followUps.slice(start, start + QUEUE_SEND_CONCURRENCY).map((span) =>
+          inngest.send({ name: "uncoil/span.received", data: { ...span, persisted: true } }),
+        ));
+        for (const result of results) if (result.status === "rejected") { failed++; lastError = result.reason; }
+      }
+      if (failed > 0) await reportHandledError(`POST /api/otel follow-up queue (${failed} of ${followUps.length} spans)`, lastError);
+    });
+  };
   if (storageError !== undefined) {
+    queueFollowUps();
     await reportHandledError("POST /api/otel span storage", storageError);
     return Response.json(
       { error: "Span storage is temporarily unavailable. Retry this export.", code: "storage_unavailable" },
@@ -732,21 +752,7 @@ async function handlePost(request: NextRequest) {
     );
   }
 
-  // Evaluations and failed-run alerts run in the background on spans that are already stored.
-  // Each job is billed as several queue executions, so projects known to have no evaluators only queue errors.
-  const evaluatorsMayExist = project.hasOnlineEvaluators !== false && !noEvaluatorsCache.get(String(projectDocId));
-  const followUps = stored.filter((span) => span.spanType === "error" || evaluatorsMayExist);
-  if (followUps.length > 0) after(async () => {
-    let failed = 0;
-    let lastError: unknown;
-    for (let start = 0; start < followUps.length; start += QUEUE_SEND_CONCURRENCY) {
-      const results = await Promise.allSettled(followUps.slice(start, start + QUEUE_SEND_CONCURRENCY).map((span) =>
-        inngest.send({ name: "uncoil/span.received", data: { ...span, persisted: true } }),
-      ));
-      for (const result of results) if (result.status === "rejected") { failed++; lastError = result.reason; }
-    }
-    if (failed > 0) await reportHandledError(`POST /api/otel follow-up queue (${failed} of ${followUps.length} spans)`, lastError);
-  });
+  queueFollowUps();
 
   const accepted = stored.length + duplicates;
   if (isProtobuf) {

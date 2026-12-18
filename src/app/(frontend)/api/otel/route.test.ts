@@ -141,6 +141,9 @@ test("when storage fails the export gets a 503 so the exporter retries, and the 
   assert.equal(response.headers.get("retry-after"), "5");
   assert.equal((await response.json()).code, "storage_unavailable");
   assert.deepEqual(g.__reported, ["POST /api/otel span storage"]);
+  // The stored span is skipped on the retry, so its follow-up work is queued with the 503.
+  await Promise.all(g.__after);
+  assert.deepEqual(g.__queued.map((event) => [event.data.spanId, event.data.persisted]), [["kept", true]]);
 
   const retry = await exportSpans([span({ spanId: "kept" }), span({ spanId: "fixed" })]);
   assert.deepEqual(await retry.json(), { ok: true, accepted: 2, failed: 0 });

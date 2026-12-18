@@ -183,9 +183,11 @@ export function demoStats(runs: DemoRun[]): TraceStats {
 
 export function demoFacets(filters: TraceListFilters, nowMs = Date.now()): FacetCounts {
   const out: FacetCounts = {};
+  const filtered = demoFilter(filters, undefined, nowMs);
   for (const key of FACET_KEYS) {
     const counts = new Map<string, number>();
-    for (const run of demoFilter(filters, key, nowMs)) for (const value of new Set(facetValues(run, key))) if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
+    const runs = filters.facets?.[key]?.length ? demoFilter(filters, key, nowMs) : filtered;
+    for (const run of runs) for (const value of new Set(facetValues(run, key))) if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
     const list = [...counts.entries()].map(([value, traces]) => ({ value, traces })).sort((a, b) => b.traces - a.traces || a.value.localeCompare(b.value)).slice(0, 100);
     if (list.length) out[key] = list;
   }
@@ -212,13 +214,23 @@ export function demoErrorGroups(runs: DemoRun[]) {
 }
 
 /** A demo run's path, by the same rules as the analytics query: start order (same second by name), repeats folded, root left out. */
-function demoRunPath(run: DemoRun) {
+function buildPath(run: DemoRun) {
   const steps = flowSteps(run).map((step) => ({ second: Math.floor(step.startedAt / 1000), key: `${stepKind(step.type)}:${step.name}`, root: !step.parentSpanId }))
     .sort((a, b) => a.second - b.second || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const kept = steps.some((step) => !step.root) ? steps.filter((step) => !step.root) : steps;
   const full = kept.map((step) => step.key).filter((key, index, keys) => index === 0 || key !== keys[index - 1]);
   const path = full.slice(0, PATH_MAX_STEPS);
   return { id: demoGroupId(run.traceName, "path", path.join("\n")), path, truncated: full.length > PATH_MAX_STEPS };
+}
+
+// Keep only derived paths while their immutable runs are in the demo history.
+const pathCache = new WeakMap<DemoRun, ReturnType<typeof buildPath>>();
+function demoRunPath(run: DemoRun) {
+  const cached = pathCache.get(run);
+  if (cached) return cached;
+  const path = buildPath(run);
+  pathCache.set(run, path);
+  return path;
 }
 
 /** The most common paths through the demo runs, like `traceAgentPaths`. */
@@ -244,13 +256,12 @@ export function demoPaths(runs: DemoRun[]) {
 }
 
 /** The prompts a demo run's model steps were given (cached per run, since a run never changes), with their step, by the same rules the run was built with. */
-const promptCache = new Map<string, Array<{ id: string; step: string; preview: string }>>();
+const promptCache = new WeakMap<DemoRun, ReturnType<typeof runPrompts>>();
 function demoRunPrompts(run: DemoRun) {
-  const cached = promptCache.get(run.runId);
+  const cached = promptCache.get(run);
   if (cached) return cached;
-  if (promptCache.size > 50_000) promptCache.clear();
   const prompts = runPrompts(run);
-  promptCache.set(run.runId, prompts);
+  promptCache.set(run, prompts);
   return prompts;
 }
 function runPrompts(run: DemoRun) {
@@ -274,7 +285,12 @@ function demoVersionRuns(rangeRuns: DemoRun[]) {
     const used = demoRunPrompts(run);
     if (!used.length) continue;
     agentFirst.set(run.traceName, Math.min(agentFirst.get(run.traceName) ?? Infinity, run.startMs));
-    for (const step of new Set(used.map((prompt) => prompt.step))) stepStarts.set(`${run.traceName}\n${step}`, [...(stepStarts.get(`${run.traceName}\n${step}`) ?? []), run.startMs]);
+    for (const step of new Set(used.map((prompt) => prompt.step))) {
+      const key = `${run.traceName}\n${step}`;
+      const times = stepStarts.get(key) ?? [];
+      times.push(run.startMs);
+      stepStarts.set(key, times);
+    }
     for (const prompt of new Map(used.map((item) => [`${item.id}\n${item.step}`, item])).values()) {
       const key = `${run.traceName}\n${prompt.id}\n${prompt.step}`;
       const seen = prompts.get(key) ?? { agent: run.traceName, ...prompt, firstSeen: run.startMs, runs: 0 };
@@ -304,11 +320,16 @@ function demoVersionRuns(rangeRuns: DemoRun[]) {
 export function demoVersions(rangeRuns: DemoRun[], runs: DemoRun[]): AgentVersions[] {
   const { changes, starts, runVersion } = demoVersionRuns(rangeRuns);
   const members = new Map<string, DemoRun[]>();
+  const totals = new Map<string, number>();
   for (const run of runs) {
     const version = runVersion.get(run.runId);
-    if (version) members.set(version.id, [...(members.get(version.id) ?? []), run]);
+    if (!version) continue;
+    const group = members.get(version.id) ?? [];
+    group.push(run);
+    members.set(version.id, group);
+    totals.set(run.traceName, (totals.get(run.traceName) ?? 0) + 1);
   }
-  const agentRuns = (agent: string) => runs.filter((run) => run.traceName === agent && runVersion.has(run.runId)).length;
+  const agentRuns = (agent: string) => totals.get(agent) ?? 0;
   return [...starts.keys()].sort((a, b) => agentRuns(b) - agentRuns(a) || a.localeCompare(b)).slice(0, VERSION_AGENT_LIMIT).map((agent) => {
     const list = starts.get(agent)!;
     const versions = list.map((startMs, index) => {

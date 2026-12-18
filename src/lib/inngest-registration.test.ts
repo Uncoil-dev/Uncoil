@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { checkInngestRegistration, hashSigningKey } from "./inngest-registration";
+import { checkInngestRegistration, hashSigningKey, registeredIdsFor } from "./inngest-registration";
+import { inngest } from "./inngest";
 import { inngestFunctions } from "@/inngest/functions";
 
 const SIGNING_KEY = `signkey-prod-${"ab".repeat(16)}`; // a made-up key for the hash check
@@ -44,6 +45,17 @@ describe("checkInngestRegistration", () => {
     expect(await check(inngestServer({ error: "Authentication failed" }, 401).fetchImpl)).toEqual({ ok: false, error: "inngest answered 401" });
     expect(await check((async () => { throw new Error("ECONNREFUSED"); }) as unknown as typeof fetch)).toEqual({ ok: false, error: "inngest unreachable" });
     expect(await checkInngestRegistration({ baseUrl: "", signingKey: "" })).toEqual({ ok: false, error: "not configured" });
+  });
+});
+
+describe("registeredIdsFor", () => {
+  it("expects the extra failure function a job with onFailure registers", () => {
+    const plain = inngest.createFunction({ id: "plain", triggers: [{ event: "test/plain" }] }, async () => null);
+    const guarded = inngest.createFunction(
+      { id: "guarded", triggers: [{ event: "test/guarded" }], onFailure: async () => null },
+      async () => null,
+    );
+    expect(registeredIdsFor([plain, guarded])).toEqual(["uncoil-plain", "uncoil-guarded", "uncoil-guarded-failure"]);
   });
 });
 

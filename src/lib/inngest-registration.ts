@@ -19,6 +19,15 @@ export function hashSigningKey(signingKey: string) {
 // Go writes an unset time as year 1; anything else means the function was removed.
 const isArchived = (fn: RegisteredFunction) => Boolean(fn.archived_at) && !fn.archived_at!.startsWith("0001-01-01");
 
+type ConfigSource = { getConfig(options: { baseUrl: URL; appPrefix: string }): { id: string }[] };
+
+// The ids the serve route registers. The SDK's own config is used because a job with an
+// onFailure handler registers a second function, "<id>-failure".
+export function registeredIdsFor(functions: readonly unknown[]) {
+  const baseUrl = new URL("http://localhost/api/inngest");
+  return functions.flatMap((fn) => (fn as ConfigSource).getConfig({ baseUrl, appPrefix: inngest.id }).map((config) => config.id));
+}
+
 /**
  * Compares the jobs this build serves with the jobs the Inngest server has registered for the
  * app. A job that is served but not registered never runs; one that is registered but no longer
@@ -33,7 +42,7 @@ export async function checkInngestRegistration(options: {
   const signingKey = (options.signingKey ?? process.env.INNGEST_SIGNING_KEY)?.trim();
   if (!baseUrl || !signingKey) return { ok: false, error: "not configured" };
 
-  const expectedIds = inngestFunctions.map((fn) => fn.id(inngest.id)).sort();
+  const expectedIds = registeredIdsFor(inngestFunctions).sort();
   let registered: RegisteredFunction[];
   try {
     const response = await (options.fetchImpl ?? fetch)(`${baseUrl}/v1/apps/${encodeURIComponent(inngest.id)}/functions`, {

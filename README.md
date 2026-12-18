@@ -9,7 +9,7 @@
   <a href="https://github.com/Uncoil-dev/Uncoil/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/Uncoil-dev/Uncoil?style=flat&color=f4d44d&labelColor=090909"></a>
 </p>
 
-**Uncoil shows the exact step where your AI agent went wrong, what it cost, and how to fix it.**
+**Uncoil ([uncoil.dev](https://www.uncoil.dev)) shows the exact step where your AI agent went wrong, what it cost, and how to fix it.**
 
 [Open the live demo](https://www.uncoil.dev/demo/project) · [Start free](https://eu.cloud.uncoil.dev/sign-up) · [Docs](https://www.uncoil.dev/docs) · [Blog](https://www.uncoil.dev/blog) · [Status](https://www.uncoil.dev/status)
 

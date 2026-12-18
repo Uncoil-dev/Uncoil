@@ -12,7 +12,8 @@ const stubs: Record<string, string> = {
     if (sends.failNext) { sends.failNext = false; throw new Error("inngest unavailable"); }
     sends.sent.push(event);
   } };`,
-  "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};`,
+  "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};
+    export const getStoredSpanText = async (projectId, runId, spanId) => ({ input: "stored input of " + spanId, output: "stored output", metadata: "{\\"k\\":1}" });`,
   "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
   "@/lib/project-llm": `export const getProjectLlm = async (_convex, projectId) => projectId === "own-key-project" ? { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" } : null;`,
   "@/lib/span-pipeline": `
@@ -179,4 +180,19 @@ test("a failed-run alert carries the step's own error, so the failure email can 
     process.env = env;
   }
   assert.equal(sends.sent.at(-1)?.data.message, "WarehouseError: Warehouse PLANT_WH is suspended");
+});
+
+test("a slim follow-up event is graded on the span text read back from storage", async () => {
+  const env = process.env;
+  const realFetch = globalThis.fetch;
+  let body: Record<string, unknown> = {};
+  process.env = { ...env, NEXT_PUBLIC_CONVEX_SITE_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" };
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => { body = JSON.parse(String(init?.body)); return Response.json({ alerts: [], results: [] }); }) as typeof fetch;
+  try {
+    await processSpan.handler({ event: { data: { spanId: "s10", runId: "run-10", projectDocId: "p-slim", spanType: "llm_call", persisted: true } }, step });
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+  assert.deepEqual({ input: body.input, output: body.output, metadata: body.metadata }, { input: "stored input of s10", output: "stored output", metadata: '{"k":1}' });
 });

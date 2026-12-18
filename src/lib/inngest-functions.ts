@@ -54,6 +54,12 @@ export const processSpan = inngest.createFunction(
         const noConnectionUntil = noConnectionCache.get(span.projectDocId) ?? 0;
         const own = noConnectionUntil > Date.now() ? null : await getProjectLlm(getConvexClient(), span.projectDocId, true);
         if (!own) noConnectionCache.set(span.projectDocId, Math.max(noConnectionUntil, Date.now() + 60_000));
+        // Events for stored spans carry only ids, so the text to grade is read back from span storage.
+        const text = span.input === undefined
+          ? await (await import("@/lib/tinybird")).getStoredSpanText(span.projectId ?? span.projectDocId, span.runId, span.spanId, span.streamSequence)
+          : { input: span.input, output: span.output, metadata: JSON.stringify(span.metadata ?? {}) };
+        // A span that is no longer stored (deleted or past retention) is not graded on empty text.
+        if (!text) return { skipped: true, reason: "span-not-stored" };
         const response = await fetch(`${convexSite}/evaluation/online`, {
           method: "POST",
           // A stalled evaluation call must not hold the span's background run open until the platform kills it.
@@ -64,10 +70,10 @@ export const processSpan = inngest.createFunction(
             traceId: span.runId,
             spanId: span.spanId,
             spanType: span.spanType,
-            input: span.input ?? "",
-            output: span.output ?? "",
+            input: text.input ?? "",
+            output: text.output ?? "",
             modelId: span.modelId ?? "",
-            metadata: JSON.stringify(span.metadata ?? {}),
+            metadata: text.metadata || "{}",
             judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model, provider: own.provider } : undefined,
           }),
         });

@@ -24,7 +24,7 @@ process.env.CLICKHOUSE_URL = "https://ch.example.test/";
 process.env.CLICKHOUSE_USER = "reader";
 process.env.CLICKHOUSE_PASSWORD = "pw" + "-" + "fake";
 
-const { sqlString, IS_ERROR, ensureRunLabelsTable, failureImpact, RUN_LABELS_DDL, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, findSubjectRuns, deleteRunAnalytics, getSpansForRun, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
+const { sqlString, IS_ERROR, ensureRunLabelsTable, failureImpact, RUN_LABELS_DDL, insertRunLabels, tinybirdRows, checkTinybirdHealth, analyticsBackend, exportAnalyticsPage, deleteProjectAnalytics, purgeExpiredAnalytics, findSubjectRuns, deleteRunAnalytics, getSpansForRun, getStoredSpanText, searchTraces, resolveTraceFlowFilters, listTraces, getDailyCosts, getCostByModel, getCostByTool, getCostByUser, getOrchestrationSavings, costBreakdown } =
   await import("./tinybird.ts");
 
 const { traceStats } = await import("./tinybird.ts");
@@ -135,6 +135,17 @@ test("searchTraces floors and clamps the day window and row limit to whole numbe
 test("getSpansForRun filters by run and project", async () => {
   await getSpansForRun("run'1", "proj1");
   assert.match(String(calls[0].init.body), /run''1/);
+});
+
+test("getStoredSpanText reads one span chunk and hides the internal start-time key", async () => {
+  reply = () => Response.json({ data: [{ input: "in", output: "out", metadata: '{"uncoil.start_ms":42,"custom":7}' }] });
+  const text = await getStoredSpanText("p", "run'1", "s1", 2);
+  const sql = String(calls[0].init.body);
+  assert.match(sql, /runId = 'run''1'/);
+  assert.match(sql, /spanId = 's1' AND streamSequence = 2/);
+  assert.deepEqual(text, { input: "in", output: "out", metadata: '{"custom":7}' });
+  reply = () => Response.json({ data: [] });
+  assert.equal(await getStoredSpanText("p", "r", "gone"), null);
 });
 
 test("getSpansForRun returns one row per re-sent span but keeps distinct stream chunks", async () => {

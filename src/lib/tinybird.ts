@@ -250,6 +250,25 @@ export async function getSpansForRun(runId: string, projectId: string) {
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.spanId < b.spanId ? -1 : a.spanId > b.spanId ? 1 : 0));
 }
 
+/** Input, output and metadata of one stored span, for background jobs whose event carries only ids. */
+export async function getStoredSpanText(projectId: string, runId: string, spanId: string, streamSequence = 0) {
+  const sql = `SELECT input, output, metadata FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId = '${sqlString(runId)}' AND spanId = '${sqlString(spanId)}' AND streamSequence = ${Math.max(0, Math.floor(Number(streamSequence) || 0))} LIMIT 1`;
+  const res = await analyticsSql(sql);
+  if (!res.ok) throw new Error(`Analytics query failed: ${res.status} ${await res.text()}`);
+  const data = await res.json();
+  const row = (data.data as Array<{ input: string; output: string; metadata: string }>)[0];
+  if (!row) return null;
+  // Storage adds an internal start-time key to metadata; evaluators get the metadata as it was sent.
+  if (!row.metadata.includes(START_MS)) return row;
+  try {
+    const metadata = JSON.parse(row.metadata);
+    delete metadata[START_MS];
+    return { ...row, metadata: JSON.stringify(metadata) };
+  } catch {
+    return row;
+  }
+}
+
 /** ClickHouse sends 64-bit counts as strings; the stats cache stores numbers, so every column except the label becomes a number. */
 function numericRows<T>(rows: Array<Record<string, unknown>>, label: string): T[] {
   return rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, key === label ? value : Number(value)]))) as T[];

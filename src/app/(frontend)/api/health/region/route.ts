@@ -10,6 +10,7 @@ type DependencyState = { ok: boolean; latencyMs: number };
 // A dependency that ignores its own timeout must not keep the whole response waiting: the browser
 // probe on the status page gives up after 5 seconds and would show the region as not responding.
 const CHECK_DEADLINE_MS = 4_500;
+const JOB_READ_DEADLINE_MS = 400;
 
 async function check(name: "convex" | "tinybird" | "redis", task: () => Promise<void>): Promise<[string, DependencyState]> {
   const startedAt = Date.now();
@@ -43,7 +44,10 @@ export async function GET() {
   const dependencies = Object.fromEntries(dependencyEntries) as Record<"convex" | "tinybird" | "redis", DependencyState>;
   const eventPipelineConfigured = Boolean(process.env.INNGEST_EVENT_KEY?.trim());
   // Scheduled jobs record each finished run in Redis, so without Redis their state is unknown.
-  const jobs = dependencies.redis.ok ? await readJobHealth() : null;
+  // Redis just answered, but a read that hangs now must not push the response past the status page's limit.
+  const jobs = dependencies.redis.ok
+    ? await Promise.race([readJobHealth(), new Promise<null>((resolve) => setTimeout(() => resolve(null), JOB_READ_DEADLINE_MS))])
+    : null;
   const backgroundJobs = {
     ok: eventPipelineConfigured && jobs?.ok === true,
     mode: "live",

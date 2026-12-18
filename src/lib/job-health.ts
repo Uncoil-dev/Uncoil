@@ -43,10 +43,11 @@ export function judgeJobs(now: number, watchSince: number | null, lastRuns: Part
 }
 
 /**
- * Records that a scheduled job finished its work. Call it as the last line before the handler returns:
- * Inngest re-enters the handler once per step and only reaches that line on the final pass, so it runs
- * once per run. Runs that skip their work (a missing secret) return earlier and are not recorded, so
- * they read as stalled. Never throws: a missing stamp must not fail the job.
+ * Records that a scheduled job finished its work. Call it as the last line before the handler returns,
+ * after every step. Inngest may run that line more than once for one run (when it falls back from
+ * running steps inline), which only writes the same stamp again. Runs that skip their work (a missing
+ * secret) return earlier and are not recorded, so they read as stalled. Never throws: a missing stamp
+ * must not fail the job.
  */
 export async function recordJobRun(id: WatchedJobId, now = Date.now()) {
   await setStrings([[LAST_RUN_PREFIX + id, String(now)]], LAST_RUN_TTL_SECONDS);

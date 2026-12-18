@@ -100,3 +100,28 @@ test("placeholder masks cannot establish recovery, plain short requests still ca
     assert.deepEqual([...recoveredFailures([step("a", 1, { errorType: "tool_error", input }), step("b", 2, { input })])], ["a"], input);
   }
 });
+
+test("a possible write with unknown delivery is never recovered by an identical later call", () => {
+  const later = step("b", 5, { toolName: "issue_refund", input: '{"order":"A1","amount":40}' });
+  const failures: Array<Record<string, string>> = [
+    { errorType: "ECONNRESET" },
+    { errorType: "tool_error", errorMessage: "socket hang up" },
+    { errorType: "tool_error", errorMessage: "Connection closed before response" },
+    { errorType: "tool_error", errorMessage: "client disconnected" },
+    { errorType: "tool_error", errorMessage: "503 Service Unavailable" },
+    { errorType: "tool_error", errorMessage: "502 Bad Gateway" },
+    { errorType: "tool_error", errorMessage: "fetch failed" },
+  ];
+  for (const failure of failures) {
+    const first = step("a", 1, { toolName: "issue_refund", input: '{"order":"A1","amount":40}', ...failure });
+    assert.deepEqual([...recoveredFailures([first, later])], [], JSON.stringify(failure));
+    assert.deepEqual([...actionableFailures([first, later])], ["a"], JSON.stringify(failure));
+  }
+});
+
+test("recovery is still proven for reads with a network failure and for writes the service rejected", () => {
+  const read = step("a", 1, { toolName: "get_order", input: '{"id":"A1"}', errorType: "ECONNRESET" });
+  assert.deepEqual([...recoveredFailures([read, step("b", 2, { toolName: "get_order", input: '{"id":"A1"}' })])], ["a"]);
+  const rejected = step("a", 1, { toolName: "issue_refund", input: '{"order":"A1"}', errorType: "tool_error", errorMessage: "400 invalid amount" });
+  assert.deepEqual([...recoveredFailures([rejected, step("b", 2, { toolName: "issue_refund", input: '{"order":"A1"}' })])], ["a"]);
+});

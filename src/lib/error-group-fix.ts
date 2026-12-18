@@ -6,9 +6,12 @@ type GroupFixInput = { traces?: number; recoveredTraces?: number; tool?: string;
 type Rule = { test: RegExp; fix: (tool: string) => GroupFix };
 
 // Error groups name a model step by its model id; a step with no name is a model call too.
-const MODEL_STEP = /^$|^(?:(?:openai|anthropic|google|meta-llama|mistralai|deepseek|qwen|x-ai|cohere|bedrock|azure|vertex_ai|openrouter|groq|together|fireworks)\/|(?:gpt|chatgpt|claude|gemini|gemma|llama|mistral|mixtral|codestral|deepseek|qwen|grok|phi)-?\d|(?:gpt|chatgpt|claude|gemini|mistral|deepseek|grok)-[a-z]|o\d(?:-|$)|command-(?:r|a|light|nightly)\b|text-(?:davinci|embedding)\b)/i;
+export const MODEL_STEP = /^$|^(?:(?:openai|anthropic|google|meta-llama|mistralai|deepseek|qwen|x-ai|cohere|bedrock|azure|vertex_ai|openrouter|groq|together|fireworks)\/|(?:gpt|chatgpt|claude|gemini|gemma|llama|mistral|mixtral|codestral|deepseek|qwen|grok|phi)-?\d|(?:gpt|chatgpt|claude|gemini|mistral|deepseek|grok)-[a-z]|o\d(?:-|$)|command-(?:r|a|light|nightly)\b|text-(?:davinci|embedding)\b)/i;
 
 export const VERIFY_WRITE = "For writes, check the original request status first. If the outcome is unknown, stop for review. Reuse the original idempotency key only if the service supports it.";
+
+/** What to show instead of any generated action when a write may already have happened. */
+export const UNCERTAIN_WRITE_ADVICE = `Do not run this step again yet. ${VERIFY_WRITE}`;
 
 const DELIVERY_RULES: Rule[] = [
   {

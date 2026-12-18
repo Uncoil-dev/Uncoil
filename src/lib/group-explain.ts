@@ -1,13 +1,14 @@
 import { buildDigest, type AskSpan } from "./ask-ai.ts";
-import { VERIFY_WRITE } from "./error-group-fix.ts";
+import { isReadOnlyTool, isUncertainDelivery } from "./delivery-uncertainty.ts";
+import { MODEL_STEP, UNCERTAIN_WRITE_ADVICE, VERIFY_WRITE } from "./error-group-fix.ts";
 
 /** Why one group of similar errors happens and what to change, written once per group by a model and kept for the whole project. */
 export type GroupExplanation = { cause: string; fix: string };
 
 const MAX_CAUSE = 300;
 const MAX_FIX = 500;
-// A model fix that repeats a call could repeat a write, so it always carries the verify-first step.
-const REPEAT = /\b(?:re-?(?:try|tries|tried|trying|send|sent|sending|run|runs|running)|repeat)\b/i;
+// Any wording that asks for the same call to be made again. A repeated write could run twice.
+const REPEAT = /\b(?:retr(?:y|ies|ied|ying)|re-?(?:send|sent|sending|submit\w*|run\w*|issu\w*|play\w*|attempt\w*|do|call\w*|process\w*|charg\w*|fund\w*)|repeat\w*|resubmit\w*|replay\w*|again|once more|second time|back-?off)\b/i;
 
 export const GROUP_EXPLAIN_SYSTEM = `You explain one repeated error in an AI agent to the developer who owns it.
 You get the steps of one example run. The FAILED step is the error that keeps happening.
@@ -30,16 +31,32 @@ function clean(value: unknown, max: number) {
   return text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text;
 }
 
+type GroupInfo = { tool?: string; errorType?: string; message?: string };
+
+/**
+ * Makes a generated explanation safe to follow. For a step that may change state, a failure with unknown delivery
+ * (timeout, reset, disconnect, ambiguous server error) gets the verify-first advice in place of whatever the model
+ * suggested, and so does any fix that asks for the call to be made again. Read-only tools keep their fix. The same
+ * function runs on saved and fresh explanations, so older saved rows are corrected when they are read.
+ */
+export function safeGroupExplanation(explanation: GroupExplanation, group: GroupInfo = {}): GroupExplanation {
+  // Model calls and lookups do not change state, so repeating them is safe.
+  if (isReadOnlyTool(group.tool) || (group.tool?.trim() && MODEL_STEP.test(group.tool.trim()))) return explanation;
+  const uncertain = isUncertainDelivery(group.errorType, group.message, explanation.cause);
+  const fixText = explanation.fix.replace(UNCERTAIN_WRITE_ADVICE, "").replace(VERIFY_WRITE, "");
+  if (uncertain || REPEAT.test(fixText)) return { cause: explanation.cause, fix: UNCERTAIN_WRITE_ADVICE };
+  return explanation;
+}
+
 /** Reads the model's JSON (bare or inside a code fence); null when either part is missing. */
-export function readGroupExplanation(raw: string): GroupExplanation | null {
+export function readGroupExplanation(raw: string, group: GroupInfo = {}): GroupExplanation | null {
   const match = raw.match(/\{[\s\S]*\}/);
   if (!match) return null;
   try {
     const parsed = JSON.parse(match[0]) as { cause?: unknown; fix?: unknown };
     const cause = clean(parsed.cause, MAX_CAUSE);
-    let fix = clean(parsed.fix, MAX_FIX);
-    if (REPEAT.test(fix) && !fix.includes(VERIFY_WRITE)) fix = `${clean(parsed.fix, MAX_FIX - VERIFY_WRITE.length - 1)} ${VERIFY_WRITE}`;
-    return cause && fix ? { cause, fix } : null;
+    const fix = clean(parsed.fix, MAX_FIX);
+    return cause && fix ? safeGroupExplanation({ cause, fix }, group) : null;
   } catch {
     return null;
   }

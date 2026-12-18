@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { editorRunUrl } from "@/components/dashboard/tracing/format";
 import { buildFixPrompt, fixAgentLinks, fixPromptText, fixPromptForRun, FIX_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
 
 const FAKE_KEY = ["sk", "live", "abcdef123456"].join("_");
@@ -61,6 +62,19 @@ describe("fixPromptForRun", () => {
     expect(fixPromptForRun("running", run)).toBeNull();
     expect(fixPromptForRun("failed", run.filter((s) => !s.errorType))).toBeNull();
     expect(fixPromptForRun("failed", [])).toBeNull();
+  });
+});
+
+describe("editor handoff address", () => {
+  it("carries only the trace path, trace and step in the copied text and both decoded editor links", () => {
+    const url = editorRunUrl("https://app.example/dashboard/p1/tracing?search=api_key%3Dsk-live-123&range=7d#token=abc", "run_1", "tool");
+    const prompt = buildFixPrompt(run, "tool")!;
+    const texts = [fixPromptText(prompt, { runId: "run_1", url }), ...fixAgentLinks(prompt, { runId: "run_1", url }).map((link) => decodeURIComponent(link.href))];
+    expect(texts).toHaveLength(3);
+    for (const text of texts) {
+      expect(text).toContain("https://app.example/dashboard/p1/tracing?trace=run_1&step=tool");
+      expect(text).not.toMatch(/sk-live|api_key|range=7d|token=abc/);
+    }
   });
 });
 

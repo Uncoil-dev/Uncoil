@@ -123,6 +123,8 @@ describe("fixCohortLabel", () => {
       .toBe("Checked no environment · unnamed trace · no tool or model.");
     expect(fixCohortLabel(check({ environment: "dev", traceName: "bot", toolName: "", modelId: "model-a", others: 2 })))
       .toBe("Checked dev · bot · model-a. Also seen in 2 other setups, not checked.");
+    expect(fixCohortLabel(check({ environment: "prod", traceName: "agent", toolName: "answer", modelId: "model-a", others: 0 })))
+      .toBe("Checked prod · agent · answer (model-a).");
     expect(fixCohortLabel(check(undefined))).toBeNull();
   });
 });
@@ -297,6 +299,22 @@ describe.skipIf(!url)("comparable SDK spans", () => {
     ], project);
     const group = (await errorGroupOfRun(project, "before"))!;
     expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsBefore: 1, runsAfter: 0, status: "too_early" });
+  });
+});
+
+describe.skipIf(!url)("same tool, different models", () => {
+  it("compares the model with the most failures and reports the tool and model together", async () => {
+    const project = P + "_two_models";
+    await insert([
+      { run: "a1", hoursAgo: 15, operation: "answer", model: "model-a", spanType: "llm_call", error: "context timeout" },
+      { run: "a2", hoursAgo: 14, operation: "answer", model: "model-a", spanType: "llm_call", error: "context timeout" },
+      { run: "b1", hoursAgo: 13, operation: "answer", model: "model-b", spanType: "llm_call", error: "context timeout" },
+      { run: "b-after", hoursAgo: 4, operation: "answer", model: "model-b", spanType: "llm_call" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "a1"))!;
+    const check = await checkFix(project, group, NOW - 10 * HOUR, NOW);
+    expect(check).toMatchObject({ runsBefore: 2, failedBefore: 2, runsAfter: 0, cohort: { toolName: "answer", modelId: "model-a", others: 1 } });
+    expect(fixCohortLabel(check)).toBe("Checked prod · agent · answer (model-a). Also seen in 1 other setup, not checked.");
   });
 });
 

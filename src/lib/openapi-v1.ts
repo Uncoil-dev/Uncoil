@@ -255,10 +255,10 @@ export const openApiV1 = {
           },
           cohort: {
             type: "object",
-            description: "The setup that was compared: the one where the error failed the most runs before the fix. Missing when it never failed before the fix; the counts then cover every run in the project. Empty text means the runs sent none.",
+            description: "The setup that was compared: environment, trace name and step (tool and model), the one where the error failed the most runs before the fix. Missing when it never failed before the fix; the counts then cover every run in the project. Empty text means the runs sent none.",
             properties: {
               environment: { type: "string" }, traceName: { type: "string" },
-              toolName: { type: "string" }, modelId: { type: "string", description: "Set when the step has no tool." },
+              toolName: { type: "string" }, modelId: { type: "string", description: "The step's model, when it has one. A step can have both a tool and a model." },
               others: { type: "integer", description: "Other setups with this error before the fix that were not checked." },
             },
             required: ["environment", "traceName", "toolName", "modelId", "others"],

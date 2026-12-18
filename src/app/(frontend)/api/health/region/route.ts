@@ -1,5 +1,7 @@
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
+import { after } from "next/server";
 import { readJobHealth } from "@/lib/job-health";
+import { alertStalledJobs } from "@/lib/job-stall-alert";
 import { checkRedisHealth } from "@/lib/redis-cache";
 import { checkTinybirdHealth } from "@/lib/tinybird";
 
@@ -48,6 +50,8 @@ export async function GET() {
   const jobs = dependencies.redis.ok
     ? await Promise.race([readJobHealth(), new Promise<null>((resolve) => setTimeout(() => resolve(null), JOB_READ_DEADLINE_MS))])
     : null;
+  // Mail the owner after the response is sent; at most once per window, see alertStalledJobs.
+  if (jobs && !jobs.ok) after(() => alertStalledJobs(jobs));
   const backgroundJobs = {
     ok: eventPipelineConfigured && jobs?.ok === true,
     mode: "live",

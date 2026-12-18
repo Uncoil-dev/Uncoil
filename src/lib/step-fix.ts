@@ -1,19 +1,59 @@
-type StepLike = { spanId: string; spanType: string; toolName?: string; createdAt: string; errorType?: string };
+import { failedStepIds } from "./failed-steps.ts";
+import { isMaskedText } from "./masked-text.ts";
+import { isFailed } from "./trace-diff.ts";
 
-const failed = (span: StepLike) => span.spanType === "error" || Boolean(span.errorType);
+type StepLike = {
+  spanId: string; spanType: string; toolName?: string; createdAt: string;
+  errorType?: string; errorMessage?: string; parentSpanId?: string; input?: string | null; timedOut?: boolean;
+};
 
-/**
- * Failed tool steps the agent got past: the same tool worked later in the run, and the run did not end in an error.
- * These are normal for coding agents (a wrong path, then the right one), so they show as recovered, not as the problem.
- */
+const TIMEOUT = /timed?[\s_-]?out|deadline[\s_-]?exceeded/i;
+
+export function isTimeout(span: Pick<StepLike, "errorType" | "errorMessage" | "timedOut">): boolean {
+  return !!span.timedOut || TIMEOUT.test(span.errorType ?? "") || TIMEOUT.test(span.errorMessage ?? "");
+}
+
+export const failedOrTimedOut = (span: Pick<StepLike, "spanType" | "errorType" | "errorMessage" | "timedOut">) => isFailed(span) || isTimeout(span);
+
+function requestKey(span: StepLike): string | null {
+  const input = span.input;
+  if (!span.toolName?.trim() || !input?.trim() || isMaskedText(input)) return null;
+  if (/^(?:\{\s*\}|\[\s*\]|null|undefined|\[content not recorded\])$/i.test(input.trim()) || input.length > 65536) return null;
+  return JSON.stringify([span.parentSpanId || "", span.spanType, span.toolName, input]);
+}
+
+/** A later successful call must identify the same recorded request. */
 export function recoveredFailures(spans: StepLike[]): Set<string> {
-  const ordered = [...spans].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const failed = failedStepIds(spans, failedOrTimedOut);
   const recovered = new Set<string>();
-  ordered.forEach((span, index) => {
-    if (!failed(span) || !span.toolName) return;
-    const later = ordered.slice(index + 1);
-    if (later.some((next) => next.spanType === "error")) return;
-    if (later.some((next) => next.toolName === span.toolName && !failed(next))) recovered.add(span.spanId);
-  });
+  const successes = new Map<string, number>();
+  const parentOf = new Map<string, string>();
+  for (const span of spans) if (span.parentSpanId) parentOf.set(span.spanId, span.parentSpanId);
+  // Every ancestor of a failed or timed out span is tainted. Each id is added once, so this is linear.
+  const tainted = new Set<string>();
+  for (const span of spans) {
+    if (!failedOrTimedOut(span)) continue;
+    let up = span.parentSpanId;
+    while (up && !tainted.has(up)) {
+      tainted.add(up);
+      up = parentOf.get(up);
+    }
+  }
+  const entries = spans.map((span) => ({ span, key: requestKey(span), time: Date.parse(span.createdAt) }));
+  for (const { span, key, time } of entries) {
+    if (!key || !Number.isFinite(time) || failedOrTimedOut(span) || tainted.has(span.spanId)) continue;
+    successes.set(key, Math.max(successes.get(key) ?? -Infinity, time));
+  }
+  for (const { span, key, time } of entries) {
+    // A timed out call may have run, so a later identical call proves nothing about it.
+    if (key && failed.has(span.spanId) && !isTimeout(span) && Number.isFinite(time) && (successes.get(key) ?? -Infinity) > time) {
+      recovered.add(span.spanId);
+    }
+  }
   return recovered;
+}
+
+export function actionableFailures<T extends StepLike>(spans: T[]): Set<string> {
+  const recovered = recoveredFailures(spans);
+  return new Set([...failedStepIds(spans, failedOrTimedOut)].filter((id) => !recovered.has(id)));
 }

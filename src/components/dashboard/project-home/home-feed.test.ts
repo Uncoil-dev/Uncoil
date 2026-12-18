@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFeed, feedSince, hoursFromBuckets, type FeedGroup } from "./home-feed";
+import { buildFeed, feedSince, hoursFromBuckets, isFirstVisit, type FeedGroup } from "./home-feed";
 
 const now = Date.parse("2026-12-12T12:00:00Z");
 const since = Date.parse("2026-12-12T03:00:00Z");
@@ -90,5 +90,15 @@ describe("hoursFromBuckets", () => {
     expect(hours[0]).toEqual({ start, runs: 5, failed: 1 });
     expect(hours[23].runs).toBe(4);
     expect(hours.reduce((s, h) => s + h.runs, 0)).toBe(9);
+  });
+});
+
+describe("isFirstVisit", () => {
+  it("is true until a visit has been stored", () => {
+    expect(isFirstVisit(null)).toBe(true);
+    expect(isFirstVisit("")).toBe(true);
+    expect(isFirstVisit("not a time")).toBe(true);
+    expect(isFirstVisit("0")).toBe(true);
+    expect(isFirstVisit(String(Date.now()))).toBe(false);
   });
 });

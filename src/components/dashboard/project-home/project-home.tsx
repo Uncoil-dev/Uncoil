@@ -15,7 +15,7 @@ import { HourStrip } from "../hub/your-projects";
 import { SetupBrokeNotice } from "../setup-broke-notice";
 import { FailOpenAlert } from "../fail-open-alert";
 import { HelpUsCard } from "./help-us-card";
-import { buildFeed, FEED_DAYS, feedSince, hoursFromBuckets, type FeedGroup, type FeedItem, type FeedTone } from "./home-feed";
+import { buildFeed, FEED_DAYS, feedSince, hoursFromBuckets, isFirstVisit, type FeedGroup, type FeedItem, type FeedTone } from "./home-feed";
 
 type Stats = { traces: number; errors: number; recovered?: number; totalCostUsd: number; p95DurationMs: number; runningTraces: number };
 type Day = { stats: Stats; histogram: { buckets: { bucket: string; traces: number; errors: number }[] }; lastRunAt: string | null };
@@ -94,7 +94,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#1F242C] px-4 py-2.5">
         <h1 className="font-pixel text-xl tracking-[-0.02em]">Home</h1>
         <p className="mr-auto min-w-0 truncate font-mono text-[11px] text-[#6B7380]">
-          {project?.name ?? " "}{since !== null ? ` · since you were last here, ${relativeTime(new Date(since).toISOString(), now)}` : ""}
+          {project?.name ?? " "}{since === null ? "" : isFirstVisit(stored ?? null) ? " · first visit, showing the last 24 hours" : ` · since you were last here, ${relativeTime(new Date(since).toISOString(), now)}`}
         </p>
         <button type="button" onClick={markSeen} disabled={!items?.length}
           className="h-8 border border-[#262C35] bg-[#0E1115] px-2.5 font-mono text-[11px] text-[#C9CED6] hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none disabled:opacity-40">

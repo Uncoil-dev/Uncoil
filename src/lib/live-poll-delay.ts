@@ -16,3 +16,23 @@ export function livePollDelay(input: { hasMark: boolean; msSinceMarkChange: numb
   const base = !input.hasMark ? LIVE_UNMARKED_MS : input.msSinceMarkChange < LIVE_ACTIVE_WINDOW_MS ? LIVE_ACTIVE_MS : LIVE_IDLE_MS;
   return Math.min(base * 2 ** Math.max(0, input.failures), LIVE_IDLE_MS);
 }
+
+type ReturnTarget = {
+  document: Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener">;
+  window: Pick<Window, "addEventListener" | "removeEventListener">;
+};
+
+/**
+ * Calls `catchUp` when the tab becomes visible again or the browser comes back online, so a poll that
+ * slept (or skipped a tick while hidden) refreshes right away instead of after its next interval.
+ * Returns a function that removes the listeners.
+ */
+export function catchUpOnReturn(catchUp: () => void, target: ReturnTarget = { document, window }): () => void {
+  const onVisible = () => { if (target.document.visibilityState !== "hidden") catchUp(); };
+  target.document.addEventListener("visibilitychange", onVisible);
+  target.window.addEventListener("online", catchUp);
+  return () => {
+    target.document.removeEventListener("visibilitychange", onVisible);
+    target.window.removeEventListener("online", catchUp);
+  };
+}

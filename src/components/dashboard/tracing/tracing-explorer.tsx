@@ -33,7 +33,7 @@ import { suggestGroupFix, type GroupFix } from "@/lib/error-group-fix";
 import { safeGroupExplanation } from "@/lib/group-explain";
 import { FACETS, FacetGroup, decodeValues, encodeValues, type FacetCounts } from "./facet-filter";
 import { useActivityPoll } from "@/hooks/use-activity-poll";
-import { livePollDelay } from "@/lib/live-poll-delay";
+import { catchUpOnReturn, livePollDelay } from "@/lib/live-poll-delay";
 import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { neighbourRunIds, prefetchSpans } from "./span-prefetch";
@@ -296,7 +296,9 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     let delay = livePollDelay({ hasMark, msSinceMarkChange: Date.now() - markChangedAt, failures });
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
+    let lastTick = Date.now();
     const tick = async () => {
+      lastTick = Date.now();
       if (!document.hidden && settledKey === requestKey) {
         const issued = requestId.current;
         const params = new URLSearchParams(listParams);
@@ -327,7 +329,9 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     };
     // A moved activity mark means new data: refetch now instead of waiting out the interval.
     timer = setTimeout(tick, takeFreshMark() ? 0 : delay);
-    return () => { stopped = true; clearTimeout(timer); };
+    // Back in the tab, or back online: refresh now rather than waiting out a long idle interval.
+    const stopCatchUp = catchUpOnReturn(() => { if (stopped || Date.now() - lastTick < 2000) return; clearTimeout(timer); timer = setTimeout(tick, 0); });
+    return () => { stopped = true; clearTimeout(timer); stopCatchUp(); };
   }, [markChangedAtFn, takeFreshMark, activityMark, listParams, live, projectId, query.from, query.range, query.to, requestKey, settledKey]);
 
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);

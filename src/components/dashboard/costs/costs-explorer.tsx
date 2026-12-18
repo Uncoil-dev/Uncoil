@@ -7,7 +7,7 @@ import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
 import { compactNumber, downloadFile, formatDuration, toCsv } from "../tracing/format";
 import { useActivityPoll } from "@/hooks/use-activity-poll";
-import { livePollDelay } from "@/lib/live-poll-delay";
+import { catchUpOnReturn, livePollDelay } from "@/lib/live-poll-delay";
 import { StartedAt } from "./started-at";
 import { changePercent, formatCostUsd, metadataLedger, costPerSuccessfulTrace, costPerThousandTokens, cumulative, projectMonthEnd, stackSeries, type StackedSeries, spendChartLabel } from "@/lib/cost-breakdown";
 import type { CostBreakdown, CostDimension, CostGroup } from "@/lib/tinybird";
@@ -128,7 +128,9 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
     let delay = livePollDelay({ hasMark, msSinceMarkChange: Date.now() - markChangedAt, failures });
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
+    let lastTick = Date.now();
     const tick = async () => {
+      lastTick = Date.now();
       if (!document.hidden && settledKey === requestKey) {
         const issued = requestId.current;
         const params = new URLSearchParams(apiParams);
@@ -149,7 +151,9 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
       if (!stopped) timer = setTimeout(tick, delay);
     };
     timer = setTimeout(tick, takeFreshMark() ? 0 : delay);
-    return () => { stopped = true; clearTimeout(timer); };
+    // Back in the tab, or back online: refresh now rather than waiting out a long idle interval.
+    const stopCatchUp = catchUpOnReturn(() => { if (stopped || Date.now() - lastTick < 2000) return; clearTimeout(timer); timer = setTimeout(tick, 0); });
+    return () => { stopped = true; clearTimeout(timer); stopCatchUp(); };
   }, [markChangedAtFn, takeFreshMark, activityMark, apiParams, base, fixedWindow, live, range.ms, requestKey, settledKey]);
 
   const loading = settledKey !== requestKey && !data;

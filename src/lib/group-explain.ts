@@ -1,6 +1,6 @@
 import { buildDigest, type AskSpan } from "./ask-ai.ts";
 import { isUncertainDelivery } from "./delivery-uncertainty.ts";
-import { MODEL_STEP, UNCERTAIN_WRITE_ADVICE, VERIFY_WRITE } from "./error-group-fix.ts";
+import { UNCERTAIN_WRITE_ADVICE, VERIFY_WRITE } from "./error-group-fix.ts";
 
 /** Why one group of similar errors happens and what to change, written once per group by a model and kept for the whole project. */
 export type GroupExplanation = { cause: string; fix: string };
@@ -11,7 +11,7 @@ const MAX_FIX = 500;
 const REPEAT = /\b(?:retr(?:y|ies|ied|ying)|re-?(?:send|sent|sending|submit\w*|run\w*|issu\w*|play\w*|attempt\w*|do|call\w*|process\w*|charg\w*|fund\w*)|repeat\w*|resubmit\w*|replay\w*|again|once more|second time|back-?off)\b/i;
 
 // Wording that tells someone to move money or change a record. A tool name never proves such a step is a lookup, so
-// this is checked for every step that is not a model call.
+// this is checked for every step.
 const STATE_CHANGE = /\b(?:charg\w*|refund\w*|pay(?:s|ing|ments?|outs?)?|captur\w*|transfer\w*|debit\w*|withdraw\w*|purchas\w*|invoic\w*|top[\s-]?up|submit\w*|create|creating|delete|deleting|cancel\w*|issu(?:e|ing))\b/i;
 const REVIEW_ACTION_ADVICE = `Do not act on a generated suggestion that moves money or changes records without review. ${VERIFY_WRITE}`;
 
@@ -41,12 +41,11 @@ type GroupInfo = { tool?: string; errorType?: string; message?: string };
 /**
  * Makes a generated explanation safe to follow. For a step that may change state, a failure with unknown delivery
  * (timeout, reset, disconnect, ambiguous server error) gets the verify-first advice in place of whatever the model
- * suggested, and so does any fix that asks for the call to be made again. Only model calls keep their fix untouched. The same
+ * suggested, and so does any fix that asks for the call to be made again. The same
  * function runs on saved and fresh explanations, so older saved rows are corrected when they are read.
  */
 export function safeGroupExplanation(explanation: GroupExplanation, group: GroupInfo = {}): GroupExplanation {
-  // Only a model call is known to leave nothing behind. A tool name that starts with get, check or find is not proof.
-  if (group.tool?.trim() && MODEL_STEP.test(group.tool.trim())) return explanation;
+  // The group label can be a tool name or a model ID. It cannot prove what action is safe.
   const uncertain = isUncertainDelivery(group.errorType, group.message, explanation.cause);
   const fixText = explanation.fix.replace(UNCERTAIN_WRITE_ADVICE, "").replace(REVIEW_ACTION_ADVICE, "").replace(VERIFY_WRITE, "");
   if (uncertain || REPEAT.test(fixText)) return { cause: explanation.cause, fix: UNCERTAIN_WRITE_ADVICE };

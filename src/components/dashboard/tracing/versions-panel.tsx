@@ -81,14 +81,14 @@ function Metric({ label, before, after, change }: { label: string; before: strin
 }
 
 /** The newest prompt change per agent, with how its runs did before and after. Clicking a side filters the list to those runs. */
-export function VersionsPanel({ projectId, params, open, active, clock, onToggle, onSelect }: {
-  projectId: string; params: URLSearchParams; open: boolean; active?: string; clock: number;
+export function VersionsPanel({ projectId, params, open, defer = false, active, clock, onToggle, onSelect }: {
+  projectId: string; params: URLSearchParams; open: boolean; defer?: boolean; active?: string; clock: number;
   onToggle: () => void; onSelect: (agent: string, version: PromptVersion) => void;
 }) {
   const request = versionsRequest(params);
   const [state, setState] = useState<{ key: string; data: VersionsResponse | null; error: string | null } | null>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open || defer) return;
     let cancelled = false;
     fetch(`/api/projects/${encodeURIComponent(projectId)}/traces/versions?${request}`, { cache: "no-store" })
       .then(async (response) => {
@@ -98,7 +98,7 @@ export function VersionsPanel({ projectId, params, open, active, clock, onToggle
       })
       .catch((error: unknown) => { if (!cancelled) setState({ key: request, data: null, error: error instanceof Error ? error.message : "Prompt versions are unavailable right now." }); });
     return () => { cancelled = true; };
-  }, [open, projectId, request]);
+  }, [open, defer, projectId, request]);
   const data = state?.data;
   const loading = open && state?.key !== request;
   const changed = data?.agents.filter((agent) => agent.versions.length > 1) ?? [];

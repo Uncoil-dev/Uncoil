@@ -241,6 +241,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   }, [apiParams, errorsOpen, listInput.mode, columns]);
   const requestKey = listParams.toString();
   const loading = settledKey !== requestKey;
+  // Both demo summaries scan the generated history on the same server as the trace list.
+  const deferSummaries = projectId === DEMO_PROJECT_ID && !data && loading;
 
   useEffect(() => {
     const id = ++requestId.current;
@@ -592,12 +594,12 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           {!chartMode && projectId !== DEMO_PROJECT_ID && rows.some((row) => row.environment === "sample") ? <SampleDataBanner projectId={projectId} onDone={() => setRefreshKey((key) => key + 1)} /> : null}
 
           {chartMode ? null : (
-            <PathsPanel projectId={projectId} params={apiParams} open={pathsOpen} active={query.path} onToggle={() => setPathsOpen(!pathsOpen)}
+            <PathsPanel projectId={projectId} params={apiParams} defer={deferSummaries} open={pathsOpen} active={query.path} onToggle={() => setPathsOpen(!pathsOpen)}
               onSelect={(path) => { setPickedPath({ id: path.id, label: pathLabel(path) }); update({ path: query.path === path.id ? "" : path.id }); }} />
           )}
 
           {chartMode ? null : (
-            <VersionsPanel projectId={projectId} params={apiParams} open={versionsOpen} active={query.version} clock={clock} onToggle={() => setVersionsOpen(!versionsOpen)}
+            <VersionsPanel projectId={projectId} params={apiParams} defer={deferSummaries} open={versionsOpen} active={query.version} clock={clock} onToggle={() => setVersionsOpen(!versionsOpen)}
               onSelect={(agent, version) => { setPickedVersion({ id: version.id, label: `${agent} v${version.number}` }); update({ version: query.version === version.id ? "" : version.id }); }} />
           )}
 

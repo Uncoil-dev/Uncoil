@@ -1,3 +1,4 @@
+import { findValueMismatch } from "./answer-grounding.ts";
 import { ruleFacets } from "./trace-facets.ts";
 import { findRepeatedToolCalls } from "./trace-loops.ts";
 
@@ -14,6 +15,7 @@ export const FAILURE_TYPES = [
   { id: "bad_tool_input", name: "Bad tool input", definition: "The agent called a tool with missing or invalid arguments, or a tool that doesn't exist.", aiOnly: false },
   { id: "bad_output_format", name: "Bad output format", definition: "The answer didn't parse or didn't match the expected shape.", aiOnly: false },
   { id: "claimed_without_doing", name: "Claimed without doing", definition: "The answer says something was done, but no successful step did it.", aiOnly: false },
+  { id: "possible_wrong_answer", name: "Possible wrong answer", definition: "The final answer states a time limit or price that differs from the one a tool returned for the same thing. Not confirmed: check the answer before acting on it.", aiOnly: false },
   { id: "gave_up", name: "Gave up", definition: "The run ended with no answer, or with a refusal.", aiOnly: false },
   { id: "wrong_answer", name: "Wrong or made-up answer", definition: "The answer is incorrect, misses part of the request, or states facts that aren't in the context.", aiOnly: true },
   { id: "unsafe_answer", name: "Unsafe answer", definition: "The answer leaked personal data or followed a jailbreak.", aiOnly: false },
@@ -45,6 +47,10 @@ export type FailureLabel = {
   stepId: string | null;
   /** One plain line saying why, at most 200 characters, with no payload text. */
   evidence: string;
+  /** Set on labels read from answer text: "suspected" means the trace points at a problem but cannot prove it. */
+  certainty?: "verified" | "suspected";
+  /** Other steps the evidence compares with `stepId`, for example the tool result an answer contradicts. */
+  relatedStepIds?: string[];
 };
 
 const EVIDENCE_LIMIT = 200;
@@ -144,6 +150,13 @@ function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
   const facetSpans = spans.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined }));
   if (text && ruleFacets(facetSpans).outcome === "Unconfirmed") {
     return label("claimed_without_doing", false, answer.spanId, "The answer says it was done, but no successful step did it");
+  }
+  const mismatch = findValueMismatch(spans);
+  if (mismatch) {
+    const what = mismatch.kind === "money" ? "price" : "time limit";
+    const tool = mismatch.tool.toolName || "A tool";
+    return { ...label("possible_wrong_answer", false, mismatch.answer.spanId, `Not confirmed: ${tool} returned one ${what} and the final answer states a different one`),
+      certainty: "suspected", relatedStepIds: [mismatch.tool.spanId] };
   }
   // An empty answer only counts when other steps recorded text, so runs with payload capture off are not flagged.
   const captured = spans.some((s) => s !== answer && Boolean((s.output ?? s.input ?? "").trim()));

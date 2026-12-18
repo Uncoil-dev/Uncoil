@@ -12,7 +12,7 @@ const REPEAT = /\b(?:retr(?:y|ies|ied|ying)|re-?(?:send|sent|sending|submit\w*|r
 
 // Wording that tells someone to move money or change a record. A tool name never proves such a step is a lookup, so
 // this is checked for every step that is not a model call.
-const STATE_CHANGE = /\b(?:charg\w*|refund\w*|pay(?:s|ing|ment|ments|out|outs)?|captur\w*|transfer\w*|debit\w*|withdraw\w*|purchas\w*|invoic\w*|top[\s-]?up|submit\w*|create|creating|delete|deleting|cancel\w*|issu(?:e|ing))\b/i;
+const STATE_CHANGE = /\b(?:charg\w*|refund\w*|pay(?:s|ing|ments?|outs?)?|captur\w*|transfer\w*|debit\w*|withdraw\w*|purchas\w*|invoic\w*|top[\s-]?up|submit\w*|create|creating|delete|deleting|cancel\w*|issu(?:e|ing))\b/i;
 const REVIEW_ACTION_ADVICE = `Do not act on a generated suggestion that moves money or changes records without review. ${VERIFY_WRITE}`;
 
 export const GROUP_EXPLAIN_SYSTEM = `You explain one repeated error in an AI agent to the developer who owns it.

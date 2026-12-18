@@ -74,9 +74,10 @@ export function fixCheckLine(check: FixCheck, clock: number) {
       ? `Error seen again since resolution ${since}. No comparable baseline.`
       : "No comparable baseline. Check the workflow, environment and operation.";
   }
-  const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", too_early: "Too early to tell", came_back: "Came back in the last day", weak_baseline: "Too few earlier failures to tell" }[check.status];
+  const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", too_early: "Too early to tell", came_back: "Came back in the last day", weak_baseline: "Earlier baseline too small to tell" }[check.status];
+  const latest = check.latestRunFailed && check.status !== "still_failing" && check.status !== "came_back" ? " The latest run failed this way." : "";
   const recent = check.recent ? ` Last ${check.recent.hours} hours: ${compactNumber(check.recent.failed)} of ${compactNumber(check.recent.runs)}.` : "";
-  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${recent}${cohort ? ` ${cohort}` : ""}`;
+  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${latest}${recent}${cohort ? ` ${cohort}` : ""}`;
 }
 function CopyMessage({ text }: { text: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");

@@ -74,21 +74,30 @@ describe("ErrorGroupsPanel", () => {
   });
 
   it("names the setup a fix check compared", () => {
-    const fixCheck = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, lastFailedRunId: null, lastFailedAt: null, cohort: { environment: "", traceName: "agent", toolName: "search", modelId: "", others: 1 } };
+    const fixCheck = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null, cohort: { environment: "", traceName: "agent", toolName: "search", modelId: "", others: 1 } };
     expect(fixCheckLine(fixCheck, clock)).toContain("previously 9 of 120. Checked no environment · agent");
     expect(fixCheckLine(fixCheck, clock)).toContain("Also seen in 1 other setup, not checked.");
   });
 
   it("shows the tool and the model together, and the last day beside the whole window", () => {
-    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 100, failedBefore: 20, runsAfter: 400, failedAfter: 4, status: "came_back" as const, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
+    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 100, failedBefore: 20, runsAfter: 400, failedAfter: 4, status: "came_back" as const, latestRunFailed: true, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
     const line = fixCheckLine({ ...base, recent: { runs: 30, failed: 4, hours: 24 }, cohort: { environment: "prod", traceName: "agent", toolName: "answer", modelId: "model-a", others: 0 } }, clock);
     expect(line).toContain("Came back in the last day");
     expect(line).toContain("Last 24 hours: 4 of 30.");
     expect(line).toContain("Checked prod · agent · answer (model-a).");
   });
 
+  it("states that the latest run failed even when the whole window reads better", () => {
+    const base = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 100, failedBefore: 20, runsAfter: 120, failedAfter: 1, status: "better" as const, latestRunFailed: true, lastFailedRunId: "r", lastFailedAt: "2026-11-28T10:00:00.000Z" };
+    expect(fixCheckLine(base, clock)).toContain("Lower error rate");
+    expect(fixCheckLine(base, clock)).toContain("The latest run failed this way.");
+    expect(fixCheckLine({ ...base, latestRunFailed: false }, clock)).not.toContain("latest run");
+    expect(fixCheckLine({ ...base, status: "weak_baseline", runsBefore: 4, failedBefore: 1 }, clock)).toContain("The latest run failed this way.");
+    expect(fixCheckLine({ ...base, status: "still_failing" }, clock)).not.toContain("The latest run failed this way.");
+  });
+
   it("says it cannot compare when the failing step names nothing to match on", () => {
-    const line = fixCheckLine({ groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 0, failedBefore: 0, runsAfter: 0, failedAfter: 0, status: "not_comparable", lastFailedRunId: null, lastFailedAt: null,
+    const line = fixCheckLine({ groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 0, failedBefore: 0, runsAfter: 0, failedAfter: 0, status: "not_comparable", latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null,
       cohort: { environment: "", traceName: "", toolName: "", modelId: "", others: 0 } }, clock);
     expect(line).toContain("Cannot compare");
     expect(line).not.toContain("0 of 0");

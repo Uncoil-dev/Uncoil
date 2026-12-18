@@ -369,6 +369,14 @@ describe("formatVerify", () => {
     expect(formatVerify(base)).not.toContain("Checked");
   });
 
+  it("states a recurrence as a fact even when the verdict is better or too weak to judge", () => {
+    expect(formatVerify({ ...base, status: "better", latestRunFailed: true })).toContain("The latest run failed this way.");
+    expect(formatVerify({ ...base, status: "weak_baseline", latestRunFailed: true })).toContain("The latest run failed this way.");
+    expect(formatVerify({ ...base, status: "better", latestRunFailed: false })).not.toContain("latest run failed");
+    // Already part of the verdict, so it is not said twice.
+    expect(formatVerify({ ...base, status: "still_failing", latestRunFailed: true })).not.toContain("The latest run failed this way.");
+  });
+
   it("shows both the tool and the model when the step has both", () => {
     expect(formatVerify({ ...base, cohort: { environment: "prod", traceName: "agent", toolName: "answer", modelId: "model-a", others: 0 } }))
       .toContain("Checked prod · agent · answer (model-a).");
@@ -376,7 +384,7 @@ describe("formatVerify", () => {
 
   it("says plainly when a check cannot compare, and shows the last day beside the totals", () => {
     expect(formatVerify({ ...base, status: "not_comparable", runsBefore: 0, failedBefore: 0, runsAfter: 0 })).toContain("Cannot compare");
-    expect(formatVerify({ ...base, status: "weak_baseline" })).toContain("too few earlier failures");
+    expect(formatVerify({ ...base, status: "weak_baseline" })).toContain("under 20 earlier runs or under 3 earlier failures");
     const text = formatVerify({ ...base, status: "came_back", failedAfter: 4, recent: { runs: 30, failed: 4, hours: 24 } });
     expect(text).toContain("Came back");
     expect(text).toContain("Last 24 hours: 4 of 30 runs failed this way.");

@@ -194,3 +194,39 @@ export function findMadeUpReference<S extends GroundingSpan>(spans: S[]): MadeUp
     .find((ref) => !seen.includes(flat(ref).replace(/\/$/, "")));
   return reference ? { reference, kind: /^https?:/.test(reference) ? "link" : "id", answer: found.answer } : null;
 }
+
+// Outputs that say outright that nothing was found. An empty string does not count: capture may be off.
+const NOTHING = /^(?:\[\s*\]|\{\s*\}|null|none|no (?:results?|matches|documents?|hits) found\.?|no results\.?|0 (?:results?|chunks?|documents?|hits|matches))$/i;
+const RESULT_LISTS = ["results", "documents", "docs", "hits", "items", "chunks", "matches", "data"];
+const ADMITS = /\b(?:couldn't|could not|can't|cannot|unable to|didn't find|did not find|don't have|do not have|not sure|no (?:results|information|documents|matches|data|record)|nothing (?:came up|was found|matched))\b/i;
+const FIGURE = /\d+(?:[.,]\d+)*/g;
+
+function foundNothing(output: string) {
+  const text = output.trim();
+  if (NOTHING.test(text)) return true;
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return false; }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const lists = Object.entries(value).filter(([key, item]) => RESULT_LISTS.includes(key.toLowerCase()) && Array.isArray(item));
+  return lists.length > 0 && lists.every(([, item]) => (item as unknown[]).length === 0);
+}
+
+export type EmptySearchAnswer<S extends GroundingSpan = GroundingSpan> = { answer: S; searches: S[]; figures: string[] };
+
+/**
+ * Did every tool step before the answer say it found nothing, while the answer still states at least two figures that
+ * appear in no recorded input or output before it? Answers that admit nothing was found are left alone. The model may
+ * know the figures from an unrecorded system prompt, so this is never more than suspected.
+ */
+export function findEmptySearchAnswer<S extends GroundingSpan>(spans: S[]): EmptySearchAnswer<S> | null {
+  const found = answerAndTools(spans);
+  if (!found || ADMITS.test(found.answer.output!)) return null;
+  const at = startTime(found.answer)!;
+  const searches = spans.filter((s) => TOOL_TYPES.test(s.spanType ?? "") && !failed(s) && (startTime(s) ?? Infinity) < at);
+  if (!searches.length || !searches.every((s) => s.output != null && foundNothing(s.output))) return null;
+  const known = spans.filter((s) => (startTime(s) ?? Infinity) <= at)
+    .map((s) => `${s.input ?? ""} ${s !== found.answer && MODEL_TYPES.test(s.spanType ?? "") ? s.output ?? "" : ""}`).join(" ");
+  const seen = new Set(known.match(FIGURE) ?? []);
+  const figures = [...new Set(found.answer.output!.match(FIGURE) ?? [])].filter((figure) => !seen.has(figure));
+  return figures.length >= 2 ? { answer: found.answer, searches, figures } : null;
+}

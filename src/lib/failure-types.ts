@@ -1,4 +1,4 @@
-import { findMadeUpReference, findMissingTool, findValueMismatch } from "./answer-grounding.ts";
+import { findEmptySearchAnswer, findMadeUpReference, findMissingTool, findValueMismatch } from "./answer-grounding.ts";
 import { ruleFacets } from "./trace-facets.ts";
 import { findRepeatedToolCalls } from "./trace-loops.ts";
 
@@ -17,6 +17,7 @@ export const FAILURE_TYPES = [
   { id: "claimed_tool_missing", name: "Named a tool that didn't run", definition: "The answer says it used a named tool, but no step for that tool ran in the run.", aiOnly: false },
   { id: "claimed_without_doing", name: "Claimed without doing", definition: "The answer says something was done, but no successful step did it.", aiOnly: false },
   { id: "possible_wrong_answer", name: "Possible wrong answer", definition: "The final answer states a time limit or price that differs from the one a tool returned for the same thing. Not confirmed: check the answer before acting on it.", aiOnly: false },
+  { id: "answered_without_results", name: "Answered after an empty search", definition: "Every lookup before the answer found nothing, but the answer still gives specific figures that appear nowhere in the run.", aiOnly: false },
   { id: "unsupported_reference", name: "Made-up link or ID", definition: "The answer gives a link or an ID, such as a tracking number, that is in nothing the model was given and no step returned.", aiOnly: false },
   { id: "gave_up", name: "Gave up", definition: "The run ended with no answer, or with a refusal.", aiOnly: false },
   { id: "wrong_answer", name: "Wrong or made-up answer", definition: "The answer is incorrect, misses part of the request, or states facts that aren't in the context.", aiOnly: true },
@@ -166,6 +167,12 @@ function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
     const tool = mismatch.tool.toolName || "A tool";
     return { ...label("possible_wrong_answer", false, mismatch.answer.spanId, `Not confirmed: ${tool} returned one ${what} and the final answer states a different one`),
       certainty: "suspected", relatedStepIds: [mismatch.tool.spanId] };
+  }
+  const empty = findEmptySearchAnswer(spans);
+  if (empty) {
+    const lookups = empty.searches.length === 1 ? `${empty.searches[0]!.toolName || "The lookup"} found nothing` : `All ${empty.searches.length} lookups found nothing`;
+    return { ...label("answered_without_results", false, empty.answer.spanId, `Not confirmed: ${lookups}, but the final answer gives ${empty.figures.length} figures that appear nowhere in the run`),
+      certainty: "suspected", relatedStepIds: empty.searches.map((s) => s.spanId) };
   }
   const reference = findMadeUpReference(spans);
   if (reference) {

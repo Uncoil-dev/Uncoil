@@ -217,3 +217,26 @@ describe("classifyRun, retrieval steps count as tool results for the answer chec
     expect(classifyRun(spans, { status: "completed" })).toMatchObject({ type: "possible_wrong_answer", relatedStepIds: ["r"] });
   });
 });
+
+describe("classifyRun, answers given after every lookup found nothing", () => {
+  const search = (spanId: string, output: string) => span(spanId, { spanType: "retrieval", toolName: "vector_search", input: "Q3 revenue", output });
+  const answer = (output: string) => llm("a", { input: "What was revenue in Q3?", output });
+
+  it("flags specific figures after an empty search, and names the search", () => {
+    const result = classifyRun([search("s", "[]"), answer("Revenue was $4.2M in Q3, up 12% on Q2, with 318 new accounts.")], { status: "completed" });
+    expect(result).toMatchObject({ type: "answered_without_results", stepId: "a", certainty: "suspected", relatedStepIds: ["s"],
+      evidence: "Not confirmed: vector_search found nothing, but the final answer gives 4 figures that appear nowhere in the run" });
+    expect(classifyRun([search("s", '{"results":[]}'), answer("It grew 12% to 318 accounts.")])?.type).toBe("answered_without_results");
+  });
+
+  it("leaves answers that admit nothing was found, that repeat the question's figures, or that had any result", () => {
+    expect(classifyRun([search("s", "[]"), answer("I couldn't find Q3 numbers, so I can't give revenue for Q3 or 2026.")])).toBeNull();
+    expect(classifyRun([search("s", "0 results"), llm("a", { input: "Compare 2024 and 2025", output: "You asked about 2024 and 2025." })])).toBeNull();
+    expect(classifyRun([search("s", '[{"id":"d17","text":"Revenue 4.2M"}]'), answer("Revenue was $4.2M in Q3, up 12%.")])?.type).not.toBe("answered_without_results");
+    expect(classifyRun([search("s", "[]"), tool("t", "get_metrics", { output: '{"revenue":4.2}' }), answer("Revenue was $4.2M in Q3, up 12%.")])).toBeNull();
+  });
+
+  it("does not read an empty recorded output as an empty search", () => {
+    expect(classifyRun([search("s", ""), answer("Revenue was $4.2M in Q3, up 12% on Q2.")])).toBeNull();
+  });
+});

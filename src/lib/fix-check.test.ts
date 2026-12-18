@@ -1,8 +1,8 @@
 // @vitest-environment node
 // The ClickHouse block runs only when CLICKHOUSE_URL is set:
-//   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=... npx vitest run src/lib/fix-check.test.ts
+//   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_DATABASE=tracify_preview CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=... npx vitest run src/lib/fix-check.test.ts
 import { describe, expect, it } from "vitest";
-import { MAX_LIST_CHECKS, cameBackGroups, checkFix, errorGroupOfRun, fixStatus, parseSince, releaseFirstSeen, withFixChecks, type FixCheck } from "./fix-check";
+import { MAX_LIST_CHECKS, cameBackGroups, checkFix, errorGroupOfRun, fixCohortLabel, fixStatus, parseSince, releaseFirstSeen, withFixChecks, type FixCheck } from "./fix-check";
 
 describe("fixStatus", () => {
   it("calls a failure fixed only once enough runs came through without it", () => {
@@ -28,18 +28,21 @@ describe("fixStatus", () => {
 });
 
 const url = process.env.CLICKHOUSE_URL;
+if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
+  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=tracify_preview");
+}
 const P = `proj_fixcheck_${Date.now()}`;
 const NOW = Date.now();
 const HOUR = 3_600_000;
 
 async function sql(query: string) {
-  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "tracify"}`, { method: "POST", body: query });
+  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "tracify"}`, { method: "POST", headers: process.env.CLICKHOUSE_PASSWORD ? { Authorization: "Basic " + Buffer.from((process.env.CLICKHOUSE_USER ?? "default") + ":" + process.env.CLICKHOUSE_PASSWORD).toString("base64") } : undefined, body: query });
   if (!res.ok) throw new Error(await res.text());
 }
 
-type Step = { run: string; hoursAgo: number; error?: string; release?: string };
+type Step = { run: string; hoursAgo?: number; at?: number; error?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string };
 async function insert(steps: Step[], project = P) {
-  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','tool','','',1,0,'','search','','','','prod','${s.release ?? ""}',[],'agent','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((NOW - s.hoursAgo * HOUR) / 1000)}))`).join(",");
+  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','${s.spanType ?? "tool"}','','',1,0,'${s.model ?? ""}','${s.operation ?? "search"}','','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
   await sql(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,errorType,errorMessage,createdAt) VALUES ${values}`);
 }
 
@@ -70,6 +73,19 @@ describe.skipIf(!url)("checkFix against ClickHouse", () => {
       { id: group, runId: "a2", seenAt: Math.floor((NOW - 4 * HOUR) / 1000) * 1000, error: "search · TimeoutError · search timed out after 12s (req 0a0b0c0d0e)" },
     ]);
     expect(await cameBackGroups(P, { [group!]: NOW - 3 * HOUR }, NOW)).toEqual([]);
+  });
+});
+
+describe("fixCohortLabel", () => {
+  const check = (cohort: FixCheck["cohort"]) => ({ cohort }) as FixCheck;
+  it("names the checked environment, workflow and step, and how many others were left out", () => {
+    expect(fixCohortLabel(check({ environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 1 })))
+      .toBe("Checked prod · agent · search. Also seen in 1 other setup, not checked.");
+    expect(fixCohortLabel(check({ environment: "", traceName: "", toolName: "", modelId: "", others: 0 })))
+      .toBe("Checked no environment · unnamed trace · no tool or model.");
+    expect(fixCohortLabel(check({ environment: "dev", traceName: "bot", toolName: "", modelId: "model-a", others: 2 })))
+      .toBe("Checked dev · bot · model-a. Also seen in 2 other setups, not checked.");
+    expect(fixCohortLabel(check(undefined))).toBeNull();
   });
 });
 
@@ -113,5 +129,173 @@ describe("withFixChecks", () => {
     expect(errors).toHaveLength(1);
     await withFixChecks("p2", [group("ok")], resolvedAt, { now: now + 30_000, check });
     expect(calls).toBe(2);
+  });
+
+  it("shares a check that is still running with a list load that asks for it at the same time", async () => {
+    let calls = 0;
+    let finish = () => {};
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    const check = async (_p: string, id: string) => { calls++; await gate; return fake(id); };
+    const load = () => withFixChecks("p3", [group("a"), group("b")], { a: now - HOUR, b: now - HOUR }, { now, check });
+    const both = Promise.all([load(), load()]);
+    finish();
+    const [first, second] = await both;
+    expect(calls).toBe(2);
+    expect(second.map((g) => g.fixCheck?.groupId)).toEqual(first.map((g) => g.fixCheck?.groupId));
+  });
+});
+describe.skipIf(!url)("scoped fix evidence", () => {
+  it("ignores unrelated traffic and links the latest recurrence", async () => {
+    const project = P + "_scope";
+    await insert(Array.from({ length: 5 }, (_, i) => ({ run: "ship-b" + i, hoursAgo: 15, error: "shipping timeout", operation: "shipping" })), project);
+    await insert(Array.from({ length: 100 }, (_, i) => ({ run: "chat" + i, hoursAgo: 5, agent: "chat", operation: "chat" })), project);
+    const group = (await errorGroupOfRun(project, "ship-b0"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsBefore: 5, runsAfter: 0, status: "too_early" });
+    await insert(Array.from({ length: 20 }, (_, i) => ({ run: "ship-a" + i, hoursAgo: 3, operation: "shipping" })), project);
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsAfter: 20, status: "fixed" });
+    await insert([{ run: "ship-recur", hoursAgo: 1, operation: "shipping", error: "shipping timeout" }], project);
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsAfter: 21, failedAfter: 1, lastFailedRunId: "ship-recur", status: "better" });
+  });
+});
+
+describe.skipIf(!url)("fix evidence boundaries", () => {
+  it("keeps a run that started before resolution on the before side when its error arrives later", async () => {
+    const project = P + "_boundary";
+    await insert([
+      { run: "cross", hoursAgo: 12, trace: "", environment: "", operation: "" },
+      { run: "cross", hoursAgo: 8, trace: "", environment: "", operation: "", error: "boundary timeout" },
+      { run: "clean", hoursAgo: 3, trace: "", environment: "", operation: "" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "cross"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
+      runsBefore: 1, failedBefore: 1, failedAfter: 0, lastFailedRunId: null, status: "too_early",
+    });
+  });
+  it("compares runs with no environment, trace name or operation as their own cohort", async () => {
+    const project = P + "_missing";
+    await insert([
+      { run: "before", hoursAgo: 15, trace: "", environment: "", operation: "", error: "missing timeout" },
+      { run: "after", hoursAgo: 5, trace: "", environment: "", operation: "", error: "missing timeout" },
+      { run: "healthy", hoursAgo: 4, trace: "", environment: "", operation: "" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "before"))!;
+    const check = await checkFix(project, group, NOW - 10 * HOUR, NOW);
+    expect(check).toMatchObject({ runsBefore: 1, failedBefore: 1, runsAfter: 2, failedAfter: 1, lastFailedRunId: "after", status: "too_early" });
+  });
+});
+
+describe.skipIf(!url)("comparable SDK spans", () => {
+  it("keeps model differences when named LLM spans also have a tool name", async () => {
+    const project = P + "_models";
+    await insert([
+      { run: "before", hoursAgo: 15, operation: "answer", model: "model-a", spanType: "llm_call", error: "model timeout" },
+      { run: "after", hoursAgo: 5, operation: "answer", model: "model-b", spanType: "llm_call" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "before"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsBefore: 1, runsAfter: 0, status: "too_early" });
+  });
+});
+
+describe.skipIf(!url)("cohort evidence", () => {
+  it("counts runs once and keeps cross-boundary errors on their starting side", async () => {
+    const project = P + "_duplicates";
+    await insert([
+      { run: "before", hoursAgo: 16, error: "duplicate timeout" },
+      { run: "before", hoursAgo: 15, error: "duplicate timeout" },
+      { run: "cross", hoursAgo: 12 },
+      { run: "cross", hoursAgo: 8, error: "duplicate timeout" },
+      { run: "after", hoursAgo: 4 },
+      { run: "after", hoursAgo: 3 },
+      { run: "wrong-env", hoursAgo: 2, environment: "staging", error: "duplicate timeout" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "before"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
+      runsBefore: 2, failedBefore: 2, runsAfter: 1, failedAfter: 0,
+      lastFailedRunId: null, status: "too_early",
+    });
+  });
+  it("verifies the cohort with the most failing runs when the failure spans several, and names it", async () => {
+    const project = P + "_multiple";
+    await insert([
+      ...Array.from({ length: 3 }, (_, i) => ({ run: "prod" + i, hoursAgo: 15, error: "shared timeout" })),
+      { run: "stage", hoursAgo: 14, environment: "staging", error: "shared timeout" },
+      ...Array.from({ length: 20 }, (_, i) => ({ run: "prod-after" + i, hoursAgo: 4 })),
+      { run: "stage-after", hoursAgo: 5, environment: "staging", error: "shared timeout" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "prod0"))!;
+    const check = await checkFix(project, group, NOW - 10 * HOUR, NOW);
+    expect(check).toMatchObject({
+      runsBefore: 3, failedBefore: 3, runsAfter: 20, failedAfter: 0, status: "fixed",
+      cohort: { environment: "prod", traceName: "agent", toolName: "search", modelId: "", others: 1 },
+    });
+  });
+  it("checks runs sent with no environment, the SDK default", async () => {
+    const project = P + "_noenv";
+    await insert([
+      ...Array.from({ length: 5 }, (_, i) => ({ run: "b" + i, hoursAgo: 15, environment: "", error: "default timeout" })),
+      ...Array.from({ length: 200 }, (_, i) => ({ run: "a" + i, hoursAgo: 4, environment: "" })),
+    ], project);
+    const group = (await errorGroupOfRun(project, "b0"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
+      runsBefore: 5, failedBefore: 5, runsAfter: 200, failedAfter: 0, status: "fixed", cohort: { environment: "", others: 0 },
+    });
+  });
+  it("distinguishes a tool name from a model with the same name", async () => {
+    const project = P + "_kind";
+    await insert([
+      { run: "before", hoursAgo: 15, operation: "shared", error: "kind timeout" },
+      { run: "after", hoursAgo: 5, operation: "", model: "shared", spanType: "llm_call" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "before"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ runsAfter: 0, status: "too_early" });
+  });
+});
+
+describe.skipIf(!url)("spans stored twice", () => {
+  it("gives the same answer when ingest stored every span a second time", async () => {
+    const steps: Step[] = [
+      ...Array.from({ length: 3 }, (_, i) => ({ run: "b" + i, hoursAgo: 15, error: "twice timeout" })),
+      { run: "stage", hoursAgo: 14, environment: "staging", error: "twice timeout" },
+      ...Array.from({ length: 20 }, (_, i) => ({ run: "a" + i, hoursAgo: 4 })),
+      { run: "again", hoursAgo: 2, error: "twice timeout" },
+    ];
+    await insert(steps, P + "_once");
+    await insert(steps, P + "_twice");
+    await insert(steps, P + "_twice");
+    const once = await checkFix(P + "_once", (await errorGroupOfRun(P + "_once", "b0"))!, NOW - 10 * HOUR, NOW);
+    const twice = await checkFix(P + "_twice", (await errorGroupOfRun(P + "_twice", "b0"))!, NOW - 10 * HOUR, NOW);
+    expect(twice).toEqual(once);
+    expect(once).toMatchObject({ runsBefore: 3, failedBefore: 3, runsAfter: 21, failedAfter: 1, cohort: { others: 1 } });
+  });
+});
+
+describe.skipIf(!url)("resolve boundary", () => {
+  it("puts a failure stored in the resolve's own second after it, in the fix check and the came-back scan alike", async () => {
+    const project = P + "_second";
+    const second = Math.floor((NOW - 2 * HOUR) / 1000);
+    await insert([
+      { run: "early", at: (second - 1) * 1000, error: "second timeout" },
+      { run: "same", at: second * 1000, error: "second timeout" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "early"))!;
+    const resolvedAt = second * 1000 + 500;
+    expect(await checkFix(project, group, resolvedAt, NOW)).toMatchObject({ runsBefore: 1, failedBefore: 1, runsAfter: 1, failedAfter: 1, lastFailedRunId: "same" });
+    expect(await cameBackGroups(project, { [group]: resolvedAt }, NOW)).toMatchObject([{ id: group, runId: "same", seenAt: second * 1000 }]);
+    expect(await cameBackGroups(project, { [group]: (second + 1) * 1000 }, NOW)).toEqual([]);
+  });
+});
+
+describe.skipIf(!url)("baseline discovery", () => {
+  it("finds a baseline when the first matching error arrives after resolution in a run started before it", async () => {
+    const project = P + "_late";
+    await insert([
+      { run: "cross", hoursAgo: 12 },
+      { run: "cross", hoursAgo: 8, error: "late timeout" },
+      ...Array.from({ length: 20 }, (_, i) => ({ run: "after" + i, hoursAgo: 3 })),
+    ], project);
+    const group = (await errorGroupOfRun(project, "cross"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({
+      runsBefore: 1, failedBefore: 1, runsAfter: 20, failedAfter: 0, status: "fixed",
+    });
   });
 });

@@ -192,7 +192,7 @@ export const openApiV1 = {
           { name: "since", in: "query", required: false, schema: { type: "string", maxLength: 200 }, description: "2h, 7d, a date, or a release name. Default: when the newest fix note for the run's failure was saved." },
         ],
         responses: {
-          "200": { description: "Counts before and after the fix.", content: { "application/json": { schema: { type: "object", properties: { check: { type: "object" } }, required: ["check"] }, example: { check: { groupId: "3db86d95b9afcec3", since: "2026-12-09T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed", lastFailedRunId: null, lastFailedAt: null } } } } },
+          "200": { description: "Counts before and after the fix.", content: { "application/json": { schema: { type: "object", properties: { check: { $ref: "#/components/schemas/FixCheck" } }, required: ["check"] }, example: { check: { groupId: "3db86d95b9afcec3", since: "2026-12-09T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed", lastFailedRunId: null, lastFailedAt: null, cohort: { environment: "production", traceName: "support-agent", toolName: "search_docs", modelId: "", others: 0 } } } } } },
           "400": { $ref: "#/components/responses/Error" },
           "401": { $ref: "#/components/responses/Error" },
           "404": { $ref: "#/components/responses/Error" },
@@ -235,6 +235,30 @@ export const openApiV1 = {
       },
     },
     schemas: {
+      FixCheck: {
+        type: "object",
+        description: "Runs in one setup that failed with an error group before and after a fix. A run counts on the side where it started.",
+        properties: {
+          groupId: { type: "string" },
+          since: { type: "string", description: "When the fix took effect (ISO time)." },
+          status: { type: "string", enum: ["fixed", "better", "still_failing", "too_early", "no_baseline"] },
+          runsBefore: { type: "integer" }, failedBefore: { type: "integer" },
+          runsAfter: { type: "integer" }, failedAfter: { type: "integer" },
+          lastFailedRunId: { type: ["string", "null"], description: "Newest run that still failed this way after the fix." },
+          lastFailedAt: { type: ["string", "null"] },
+          cohort: {
+            type: "object",
+            description: "The setup that was compared: the one where the error failed the most runs before the fix. Missing when it never failed before the fix; the counts then cover every run in the project. Empty text means the runs sent none.",
+            properties: {
+              environment: { type: "string" }, traceName: { type: "string" },
+              toolName: { type: "string" }, modelId: { type: "string", description: "Set when the step has no tool." },
+              others: { type: "integer", description: "Other setups with this error before the fix that were not checked." },
+            },
+            required: ["environment", "traceName", "toolName", "modelId", "others"],
+          },
+        },
+        required: ["groupId", "since", "status", "runsBefore", "failedBefore", "runsAfter", "failedAfter", "lastFailedRunId", "lastFailedAt"],
+      },
       Fix: {
         type: "object",
         properties: { id: { type: "string" }, fingerprint: { type: "string" }, note: { type: "string" }, runId: { type: ["string", "null"] }, release: { type: ["string", "null"] }, createdAt: { type: "string" } },

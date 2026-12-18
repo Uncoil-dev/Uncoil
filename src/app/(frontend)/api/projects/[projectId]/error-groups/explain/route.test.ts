@@ -41,8 +41,22 @@ describe("error group explanation route", () => {
     expect(body.fix).not.toMatch(/immediately/i);
   });
 
-  it("keeps a safe saved fix for a read", async () => {
-    state.saved = { cause: "c", fix: "Retry the lookup with backoff." };
-    expect((await post({ ...group, tool: "get_order" })).fix).toBe("Retry the lookup with backoff.");
+  it("does not trust a lookup-style tool name, for saved or fresh advice", async () => {
+    for (const tool of ["get_order", "get_or_create_payment", "check_and_charge"]) {
+      state.saved = { cause: "The connection was reset.", fix: "Submit the payment again." };
+      const saved = await post({ ...group, tool });
+      expect(saved.fix).toMatch(/original request status/);
+      expect(saved.fix).not.toMatch(/submit the payment/i);
+      state.saved = null;
+      state.reply = JSON.stringify({ cause: "The call lost its connection.", fix: "Retry the lookup with backoff." });
+      const fresh = await post({ ...group, tool });
+      expect(fresh.fix).toMatch(/original request status/);
+      expect(fresh.fix).not.toMatch(/retry/i);
+    }
+  });
+
+  it("keeps a fix for a model call", async () => {
+    state.saved = { cause: "c", fix: "Retry with backoff." };
+    expect((await post({ ...group, tool: "gpt-4o" })).fix).toBe("Retry with backoff.");
   });
 });

@@ -6,6 +6,7 @@ import type { MutationCtx } from "./_generated/server";
 import { requireServer } from "./serverAuth";
 import { internal } from "./_generated/api";
 import { FAILURE_ANNOUNCE_DELAY_MS } from "./agentRuns";
+import { isInternalProject } from "../src/lib/internal-test";
 
 function getOrgId(identity: unknown) {
   const orgId = (identity as { orgId?: unknown; org_id?: unknown }).orgId ??
@@ -32,6 +33,7 @@ async function scheduleDelivery(
 ) {
   const project = await ctx.db.get(alert.projectId);
   const { projectId, runId, type, message } = alert;
+  if (isInternalProject(project)) return;
   if (project?.discordWebhookUrl) {
     await ctx.scheduler.runAfter(0, internal.discordAlerts.deliver, { projectId, runId, type, message, failingStep });
   }

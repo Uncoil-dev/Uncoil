@@ -7,7 +7,7 @@ export const MAX_PROJECTS: Record<string, number | null> = { free: FREE_MAX_PROJ
 export function maxProjects(tier: string | undefined): number | null {
   const plan = tier ?? "free";
   // Enterprise is stored as null (no limit), so only an unknown plan falls back to the Free limit.
-  return plan in MAX_PROJECTS ? MAX_PROJECTS[plan] : FREE_MAX_PROJECTS;
+  return Object.hasOwn(MAX_PROJECTS, plan) ? MAX_PROJECTS[plan] : FREE_MAX_PROJECTS;
 }
 
 export function projectLimitMessage(tier: string | undefined, limit: number): string {

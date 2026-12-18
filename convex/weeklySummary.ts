@@ -12,6 +12,7 @@ import { buildWeeklySummary, costliestRunSlackLines, periodBounds, renderSummary
 import type { BudgetLine } from "./spendMetrics";
 import { siteBase } from "./alertMessages";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
+import { isInternalProject } from "../src/lib/internal-test";
 
 const DAY = 24 * 60 * 60_000;
 export const DEFAULT_SEND_DAY = 0;
@@ -141,7 +142,7 @@ export const content = internalQuery({
   args: { summaryId: v.id("weeklySummaries") },
   handler: async (ctx, { summaryId }) => {
     const settings = await ctx.db.get(summaryId);
-    if (!settings) return null;
+    if (!settings || isInternalProject(await ctx.db.get(settings.projectId))) return null;
     const built = await build(ctx, settings.projectId, Date.now());
     return { settings: { emailTo: settings.emailTo, slackUrl: settings.slackUrl }, ...built };
   },

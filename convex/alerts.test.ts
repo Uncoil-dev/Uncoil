@@ -354,3 +354,28 @@ test("listNeedingAttention returns only active alerts from the caller's projects
   expect(items[0].projectId).toBe(projectId);
   expect(await t.query(api.alerts.listNeedingAttention, {})).toEqual([]);
 });
+
+test("an internal test project sends no Slack, Discord, email or automation messages and gets no setup, usage or weekly mail", async () => {
+  const t = convexTest(schema, modules);
+  const make = (isInternalTest: boolean) => t.run((ctx) => ctx.db.insert("projects", {
+    name: "P", clerkOrgId: "org", clerkUserId: "owner", slackWebhookUrl: "https://hooks.slack.test/x", discordWebhookUrl: "https://discord.test/x", isInternalTest,
+  }));
+  const [flagged, real] = [await make(true), await make(false)];
+  await t.run(async (ctx) => {
+    for (const projectId of [flagged, real]) {
+      await ctx.db.insert("automations", { projectId, name: "A", eventSource: "run.failed", actionType: "webhook", destination: "https://example.test/h", active: true, createdBy: "owner", createdAt: Date.now(), updatedAt: Date.now() } as never);
+    }
+  });
+  expect(await t.query(internal.chatAlerts.webhooksForProject, { projectId: flagged })).toEqual({ slack: null, teams: null });
+  expect((await t.query(internal.chatAlerts.webhooksForProject, { projectId: real })).slack).toBe("https://hooks.slack.test/x");
+  expect(await t.query(internal.discordAlerts.webhookForProject, { projectId: flagged })).toBeNull();
+  expect(await t.query(internal.discordAlerts.webhookForProject, { projectId: real })).not.toBeNull();
+  expect(await t.query(internal.failureEmail.target, { projectId: flagged })).toBeNull();
+  expect(await t.query(internal.failureEmail.target, { projectId: real })).not.toBeNull();
+  expect(await t.query(internal.automations.matching, { projectId: flagged, eventSource: "run.failed" })).toEqual([]);
+  expect(await t.query(internal.automations.matching, { projectId: real, eventSource: "run.failed" })).toHaveLength(1);
+  const page = await t.query(internal.usageNotices.pageToCheck, { cursor: null });
+  expect(page.due.some((d) => d.projectId === flagged)).toBe(false);
+  const nudge = await t.query(internal.setupNudge.due, { now: Date.now() });
+  expect(nudge.some((d) => d.projectId === flagged)).toBe(false);
+});

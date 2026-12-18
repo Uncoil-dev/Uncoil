@@ -88,7 +88,7 @@ test("failure email says when a resolved error came back", () => {
 test("failure email carries the likely cause and fix when the error matches a known one", () => {
   const email = renderFailureEmail({ projectName: "Bot", projectId: "p1", runId: "r1", message: "OpenAI 429: rate limit reached for gpt-4o", cameBack: false, unsubscribe: "https://x", origin });
   assert.ok(email.html.includes("Why it failed") && email.html.includes("rate-limited"));
-  assert.match(email.text, /Fix: Retry with exponential backoff/);
+  assert.match(email.text, /Fix: Reduce concurrency/);
   assert.ok(email.html.includes("Open the run to fix it"));
   const plain = renderFailureEmail({ projectName: "Bot", projectId: "p1", runId: "r1", message: "boom", cameBack: false, unsubscribe: "https://x", origin });
   assert.ok(!plain.html.includes("Why it failed") && !plain.text.includes("Fix:"));

@@ -15,7 +15,9 @@ type Message =
 export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuestion }: {
   projectId: string; runId: string; spans: AskSpan[]; onSelectStep: (spanId: string) => void; initialQuestion?: string;
 }) {
-  const check = useFeedback(projectId, [runId], projectId !== DEMO_PROJECT_ID).failedChecks[runId];
+  const feedback = useFeedback(projectId, [runId], projectId !== DEMO_PROJECT_ID);
+  const check = feedback.failedChecks[runId];
+  const passed = feedback.passedChecks[runId]?.join(", ");
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState(initialQuestion ?? "");
   const [busy, setBusy] = useState(false);
@@ -115,7 +117,7 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
       <div data-lenis-prevent className="min-h-0 flex-1 overflow-auto overscroll-contain p-4">
         {messages.length === 0 ? (
           <div className="flex flex-col gap-3">
-            <p className="text-sm leading-6 text-[#C9CED6]">{check ? `Check “${check}” returned false. Compare the answer with the evaluator rule.` : "Ask anything about this run. Answers point to the exact steps they come from."}</p>
+            <p className="text-sm leading-6 text-[#C9CED6]">{check ? `Check “${check}” returned false. Compare the answer with the evaluator rule.` : passed ? `Quality checks passed on this run (${passed}). Ask anything about it. Answers point to the exact steps they come from.` : "Ask anything about this run. Answers point to the exact steps they come from. No quality check has scored it."}</p>
             <div className="flex flex-col gap-1.5">
               {(check ? [CHECK_QUESTION, ...SUGGESTED_QUESTIONS.slice(1)] : SUGGESTED_QUESTIONS).map((question) => (
                 <button key={question} type="button" onClick={() => void ask(question)} className="rounded-md border border-[#262C35] bg-[#111418] px-3 py-2 text-left text-sm text-[#E6E9EE] hover:border-[#4A5260]">{question}</button>

@@ -90,8 +90,8 @@ test("the prompt asks for rule breaks, unsupported claims, quoted evidence and w
 
 test("a failed quality check can coexist with successful execution", () => {
   const steps = [
-    { spanId: "policy", spanType: "tool", toolName: "check_policy", output: "ELIGIBLE" },
-    { spanId: "answer", spanType: "llm", output: "private answer" },
+    { spanId: "policy", spanType: "tool", toolName: "check_policy", output: "ELIGIBLE", createdAt: "2026-01-01T00:00:01Z" },
+    { spanId: "answer", spanType: "llm", output: "private answer", createdAt: "2026-01-01T00:00:02Z" },
   ];
   const result = quickAnswer("Why did the quality check fail?", steps)!;
   assert.deepEqual(result.stepIds, ["policy", "answer"]);
@@ -138,9 +138,9 @@ test("incomplete tool captures are not check evidence", () => {
 
 test("check evidence recognizes SDK step names and excludes cut payloads", () => {
   const result = quickAnswer("Why did the quality check fail?", [
-    { spanId: "tool", spanType: "tool_call", output: "result" },
-    { spanId: "model", spanType: "llm_call", output: "answer" },
-    { spanId: "cut", spanType: "function", output: "partial [cut, 12 more characters]" },
+    { spanId: "tool", spanType: "tool_call", output: "result", createdAt: "2026-01-01T00:00:01Z" },
+    { spanId: "model", spanType: "llm_call", output: "answer", createdAt: "2026-01-01T00:00:02Z" },
+    { spanId: "cut", spanType: "function", output: "partial [cut, 12 more characters]", createdAt: "2026-01-01T00:00:00Z" },
   ])!;
   assert.deepEqual(result.stepIds, ["tool", "model"]);
 });
@@ -182,4 +182,54 @@ test("check evidence cites only tools that ran before a real final answer", () =
     { spanId: "answer", spanType: "llm", output: '[{"function":"sum","result":3}]', createdAt: at(2) },
   ])!;
   assert.deepEqual(data.stepIds, ["lookup", "answer"]);
+});
+
+test("labels put steps without a usable start time after the dated ones, in recorded order", () => {
+  const steps: AskSpan[] = [
+    { spanId: "none-a", spanType: "tool" },
+    { spanId: "bad", spanType: "tool", createdAt: "not a date" },
+    { spanId: "dated", spanType: "llm", createdAt: "2026-01-01T00:00:05Z" },
+    { spanId: "none-b", spanType: "tool", createdAt: "" },
+  ];
+  assert.deepEqual(labelSteps(steps).map(({ span }) => span.spanId), ["dated", "none-a", "bad", "none-b"]);
+});
+
+test("check evidence never places an undated tool result before a dated answer", () => {
+  const result = quickAnswer("Why did the quality check fail?", [
+    { spanId: "undated-tool", spanType: "tool", output: "ELIGIBLE" },
+    { spanId: "answer", spanType: "llm", output: "Not eligible.", createdAt: "2026-01-01T00:00:05Z" },
+  ])!;
+  assert.deepEqual(result.stepIds, ["answer"]);
+  assert.match(result.answer, /order .*(could not|cannot) be established/i);
+  assert.doesNotMatch(result.answer, /highlighted tool results/i);
+});
+
+test("check evidence treats equal and invalid start times as unordered", () => {
+  const at = "2026-01-01T00:00:05Z";
+  for (const [toolTime, modelTime] of [[at, at], ["garbage", at], [at, "garbage"], [undefined, undefined]] as const) {
+    const result = quickAnswer("Why did the quality check fail?", [
+      { spanId: "tool", spanType: "tool", output: "ELIGIBLE", createdAt: toolTime },
+      { spanId: "answer", spanType: "llm", output: "Not eligible.", createdAt: modelTime },
+    ])!;
+    assert.ok(!result.stepIds.includes("tool"), `${toolTime} / ${modelTime}`);
+    assert.match(result.answer, /order .*(could not|cannot) be established/i);
+  }
+});
+
+test("check evidence still links a tool that strictly precedes the answer", () => {
+  const result = quickAnswer("Why did the quality check fail?", [
+    { spanId: "tool", spanType: "tool", output: "ELIGIBLE", createdAt: "2026-01-01 10:00:01" },
+    { spanId: "answer", spanType: "llm", output: "Not eligible.", createdAt: "2026-01-01T10:00:02Z" },
+  ])!;
+  assert.deepEqual(result.stepIds, ["tool", "answer"]);
+  assert.doesNotMatch(result.answer, /could not be established/i);
+});
+
+test("the digest marks steps with no usable start time so the model cannot order them", () => {
+  const digest = buildDigest([
+    { spanId: "a", spanType: "tool", toolName: "lookup" },
+    { spanId: "b", spanType: "llm", createdAt: "2026-01-01T00:00:05Z" },
+  ]);
+  assert.match(digest, /s1 llm[^\n]*\n(.*\n)*s2 tool "lookup" \| start=unknown/);
+  assert.doesNotMatch(digest.split("\n").find((line) => line.startsWith("s1"))!, /start=unknown/);
 });

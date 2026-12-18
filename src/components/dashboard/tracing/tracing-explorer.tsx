@@ -712,7 +712,7 @@ function cell(id: string, row: TraceRow, update: (patch: TraceQuery, resetPage?:
       ? <span className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{Number(row.errorCount)} error{Number(row.errorCount) === 1 ? "" : "s"}</span>
       : feedback.failedChecks[row.runId]
       ? <span title={`Run completed. Failed check: ${feedback.failedChecks[row.runId]}`} className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">check failed</span>
-      : <span title="No execution errors. Answer quality depends on your checks." className="rounded bg-[#15301F] px-2 py-0.5 font-mono text-xs text-[#5BE3A0]">ok</span>;
+      : <span title={feedback.passedChecks[row.runId]?.length ? `No execution errors. Passed: ${feedback.passedChecks[row.runId]!.join(", ")}.` : "No execution errors. No quality check has scored this run yet."} className="rounded bg-[#15301F] px-2 py-0.5 font-mono text-xs text-[#5BE3A0]">ok</span>;
     case "name": return <span className="font-medium">{row.traceName || <span className="font-mono text-xs text-[#8B93A1]">{row.runId.slice(0, 12)}</span>}</span>;
     case "input": return <span className="text-[#C9CED6]">{previewText(row.inputPreview) || <span className="text-[#4A5260]">—</span>}</span>;
     case "output": return <span className="text-[#C9CED6]">{previewText(row.outputPreview) || <span className="text-[#4A5260]">—</span>}</span>;

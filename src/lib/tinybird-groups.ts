@@ -122,7 +122,7 @@ export async function listGroups(projectId: string, kind: GroupKind, filters: Gr
       GROUP BY environment ORDER BY groups DESC LIMIT 20`),
     wantsUntagged ? tinybirdRows<Record<string, unknown>>(`
       SELECT uniqExact(runId) AS untaggedRuns, uniqExactIf(runId, ${failed}) AS untaggedFailed, sum(costUsd) AS untaggedCost
-      FROM spans WHERE ${scope(projectId, kind, filters).replace("endUserId != ''", "endUserId = ''")}`) : Promise.resolve([]),
+      FROM ${uniqueSpans(scope(projectId, kind, filters).replace("endUserId != ''", "endUserId = ''"))}`) : Promise.resolve([]),
   ]);
   const untaggedRow = untaggedRows[0];
   const untagged: UntaggedRuns | null = untaggedRow && num(untaggedRow.untaggedRuns) > 0
@@ -148,7 +148,7 @@ export async function groupDetail(projectId: string, kind: GroupKind, id: string
     // A user's sessions, or a session's users, newest first.
     tinybirdRows<Record<string, unknown>>(`
       SELECT ${other} AS id, uniqExact(runId) AS runs, uniqExactIf(runId, ${failed}) AS failedRuns, sum(costUsd) AS totalCostUsd, max(createdAt) AS lastSeenAt
-      FROM spans WHERE ${where} AND ${other} != '' GROUP BY id ORDER BY lastSeenAt DESC LIMIT 25`),
+      FROM ${uniqueSpans(`${where} AND ${other} != ''`)} GROUP BY id ORDER BY lastSeenAt DESC LIMIT 25`),
   ]);
   const row = rows[0];
   return {

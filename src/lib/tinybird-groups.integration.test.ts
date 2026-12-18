@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { getDailyCosts, listTraces, traceAgentTable, traceStats } from "./tinybird";
+import { costBreakdown, getDailyCosts, listTraces, traceAgentTable, traceStats, traceSteps } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { traceCsv } from "./trace-csv";
 import { groupCsv } from "@/components/dashboard/groups/group-explorer";
@@ -268,5 +268,11 @@ describe.skipIf(!url)("a span stored twice against ClickHouse", () => {
     const sessions = await listGroups(project, "session", parseGroupFilters(new URLSearchParams(range), (second + 1) * 1000));
     expect(sessions.rows).toMatchObject([{ id: "ds", spanCount: 2, totalCostUsd: 3 }]);
     expect((await getDailyCosts(project, 1)).reduce((sum, day) => sum + day.totalCostUsd, 0)).toBe(3);
+    const traceRange = parseTraceFilters(new URLSearchParams(range), (second + 1) * 1000);
+    expect((await costBreakdown(project, traceRange)).totals).toMatchObject({ costUsd: 3, steps: 2, inputTokens: 200 });
+    expect(await traceAgentTable(project, traceRange)).toMatchObject([{ name: "agent", runs: 1, costUsd: 3 }]);
+    expect((await traceSteps(project, traceRange)).total).toBe(2);
+    const user = await groupDetail(project, "user", "u", (second + 1) * 1000);
+    expect(user.siblings).toMatchObject([{ id: "ds", totalCostUsd: 3 }]);
   });
 });

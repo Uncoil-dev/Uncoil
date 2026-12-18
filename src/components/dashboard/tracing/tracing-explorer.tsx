@@ -67,6 +67,7 @@ const ERRORS_STORAGE = "uncoil.tracing.errorGroups";
 const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step", "ask"];
 const EDGE_SEPARATOR = "\u2192";
 const HOVER_PREFETCH_MS = 120;
+const KEPT_VIEW_MAX_AGE_MS = 10 * 60_000;
 // Long enough that the open trace's own request goes first.
 const NEIGHBOUR_PREFETCH_MS = 400;
 
@@ -263,9 +264,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   // once, dimmed like any pending load, and is replaced as soon as the fresh answer lands.
   const viewKey = listViewKey(projectId, listParams, listInput);
   // The list already on screen wins when it is for this view (a Refresh or a moved window), being newer.
-  const keptView = loading && loadedView !== viewKey ? dashboardCache.peek<ListResponse>(scope, viewKey)?.value : undefined;
+  // A kept list older than KEPT_VIEW_MAX_AGE_MS is too far behind to be worth showing.
+  const kept = loading && loadedView !== viewKey ? dashboardCache.peek<ListResponse>(scope, viewKey) : undefined;
+  const keptView = kept && kept.ageMs < KEPT_VIEW_MAX_AGE_MS ? kept.value : undefined;
   const data = keptView ?? loaded;
-  const facets = keptView?.facets ?? loadedFacets;
+  const facets = keptView ? keptView.facets ?? {} : loadedFacets;
   // Both demo summaries scan the generated history on the same server as the trace list.
   const deferSummaries = projectId === DEMO_PROJECT_ID && !loaded && loading;
 

@@ -284,25 +284,37 @@ export async function withFixChecks<T extends { id: string; resolved: boolean; c
 export const CAME_BACK_LOOKBACK_MS = 2 * 86_400_000;
 export type CameBack = { id: string; runId: string; seenAt: number; error: string };
 
+/** A run counts as finished once it has a closing root step, or once nothing has arrived for this long. */
+const QUIET_FINISH_MS = 5 * 60_000;
+
 /**
  * Resolved groups (resolve time in ms by group id) that failed again after their resolve time, each with the newest
- * run that hit it and a short error text. Only errors from the last two days are searched.
+ * run that hit it and a short error text. Only errors from the last two days are searched. A run counts only once it
+ * has finished without a retry saving it: a run still going may yet recover, and a run that ended with run_end did
+ * not fail, so neither raises a "came back" alert. Such a run is picked up by a later pass once it ends failed.
  */
 export async function cameBackGroups(projectId: string, resolvedAt: Record<string, number>, now = Date.now()): Promise<CameBack[]> {
   const watched = Object.fromEntries(Object.entries(resolvedAt).filter(([id]) => GROUP_ID.test(id)).slice(0, MAX_RESOLVED_IN_QUERY));
   const condition = unresolvedGroupCondition(watched, "id", "max(createdAt)");
   if (!condition) return [];
   const from = Math.max(Math.min(...Object.values(watched)), now - CAME_BACK_LOOKBACK_MS);
-  const rows = await tinybirdRows<{ id: string; tool: string; errorType: string; sample: string; runId: string; lastSeen: string }>(`
+  const scope = `projectId = '${sqlString(projectId)}' AND createdAt >= toDateTime(${seconds(from)})`;
+  const ids = Object.keys(watched).map((id) => `'${id}'`).join(",");
+  const finished = `(countIf(parentSpanId = '' AND spanType IN ('run_end', 'error')) > 0 OR max(createdAt) < toDateTime(${seconds(now - QUIET_FINISH_MS)}))`;
+  const rows = await tinybirdRows<{ id: string; tool: string; errorType: string; sample: string; latestRunId: string; lastSeen: string }>(`
     SELECT ${ERROR_GROUP_ID} AS id, if(toolName != '', toolName, modelId) AS tool, errorType,
-      substring(argMax(errorMessage, createdAt), 1, 200) AS sample, argMax(runId, createdAt) AS runId, max(createdAt) AS lastSeen
+      substring(argMax(errorMessage, createdAt), 1, 200) AS sample, argMax(runId, createdAt) AS latestRunId, max(createdAt) AS lastSeen
     FROM spans
-    WHERE projectId = '${sqlString(projectId)}' AND ${IS_ERROR} AND createdAt >= toDateTime(${seconds(from)})
-      AND ${ERROR_GROUP_ID} IN (${Object.keys(watched).map((id) => `'${id}'`).join(",")})
+    WHERE ${scope} AND ${IS_ERROR} AND ${ERROR_GROUP_ID} IN (${ids})
+      AND runId IN (
+        SELECT runId FROM spans
+        WHERE ${scope} AND runId IN (SELECT runId FROM spans WHERE ${scope} AND ${IS_ERROR} AND ${ERROR_GROUP_ID} IN (${ids}))
+        GROUP BY runId HAVING ${finished} AND NOT ${ENDED_WITH_RUN_END}
+      )
     GROUP BY id, tool, errorType
     HAVING ${condition}`);
   return rows.map((row) => ({
-    id: row.id, runId: row.runId, seenAt: Date.parse(iso(row.lastSeen)),
+    id: row.id, runId: row.latestRunId, seenAt: Date.parse(iso(row.lastSeen)),
     error: [row.tool, row.errorType, row.sample].filter(Boolean).join(" · "),
   }));
 }

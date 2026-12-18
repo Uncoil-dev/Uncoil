@@ -27,6 +27,7 @@ const stubs: Record<string, string> = {
     export const recordSessionSummary = async () => { calls.sessions++; };`,
   "@/lib/retention-job": `export const runRetention = async () => ({});`,
   "@/lib/job-health": `export const recordJobRun = async () => {};`,
+  "@/lib/crash-report": `export const reportHandledError = async (where, error) => { (globalThis.__reported ??= []).push({ where, message: error.message }); };`,
 };
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};
@@ -62,6 +63,16 @@ test("retrying a span after the Convex write failed does not store the ClickHous
 test("processSpan limits concurrent runs per project and keeps its id", () => {
   assert.equal(processSpan.config.id, "process-span");
   assert.deepEqual(processSpan.config.concurrency, { limit: 5, key: "event.data.projectDocId" });
+});
+
+test("span and alert jobs that run out of retries land in the owner's error digest", async () => {
+  const mod = (await import("./inngest-functions.ts")) as unknown as Record<string, { config: { onFailure?: (ctx: { error: Error }) => Promise<void> } }>;
+  await mod.processSpan.config.onFailure?.({ error: new Error("clickhouse down") });
+  await mod.processAlert.config.onFailure?.({ error: new Error("slack 500") });
+  assert.deepEqual((globalThis as unknown as { __reported: unknown[] }).__reported, [
+    { where: "background job process-span failed after retries", message: "clickhouse down" },
+    { where: "background job process-alert failed after retries", message: "slack 500" },
+  ]);
 });
 
 test("a failed alert send is retried without calling the evaluation endpoint again", async () => {

@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ErrorGroupsPanel, fixQuestion, topFailure, whyFailingAnswer, type ErrorGroup } from "./error-groups";
+import { ErrorGroupsPanel, fixCheckLine, fixQuestion, topFailure, whyFailingAnswer, type ErrorGroup } from "./error-groups";
 
 const clock = Date.parse("2026-11-26T12:00:00Z");
 const group = (id: string, firstSeen: string, sampleRunId?: string): ErrorGroup => ({
@@ -64,10 +64,19 @@ describe("ErrorGroupsPanel", () => {
   it("shows whether the fix worked on a resolved group, and nothing on groups never resolved", () => {
     const fixCheck = { groupId: "back", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, lastFailedRunId: null, lastFailedAt: null };
     const html = render([{ ...group("back", "2026-11-20 01:00:00"), resolved: true, fixCheck }, group("plain", "2026-11-20 01:00:00")], { showResolved: true });
-    expect(rowFor(html, "back")).toContain("Fix worked · since resolved 2h ago: 0 of 140 runs failed this way, was 9 of 120");
-    expect(rowFor(html, "plain")).not.toContain("since resolved");
+    expect(rowFor(html, "back")).toContain("No recurrence observed · 0 of 140 comparable runs hit this error since resolution 2h ago, previously 9 of 120");
+    const unknown = { ...fixCheck, runsBefore: 0, failedBefore: 0, runsAfter: 1, failedAfter: 1, status: "still_failing" as const };
+    expect(fixCheckLine(unknown, clock)).toContain("No comparable baseline");
+    expect(fixCheckLine(unknown, clock)).not.toContain("1 of 1");
+    expect(rowFor(html, "plain")).not.toContain("since resolution");
     const still = render([{ ...group("back", "2026-11-20 01:00:00"), cameBack: true, fixCheck: { ...fixCheck, failedAfter: 30, status: "still_failing" as const } }]);
-    expect(rowFor(still, "back")).toContain("Still failing · since resolved 2h ago: 30 of 140");
+    expect(rowFor(still, "back")).toContain("Still failing · 30 of 140 comparable runs");
+  });
+
+  it("names the setup a fix check compared", () => {
+    const fixCheck = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, lastFailedRunId: null, lastFailedAt: null, cohort: { environment: "", traceName: "agent", toolName: "search", modelId: "", others: 1 } };
+    expect(fixCheckLine(fixCheck, clock)).toContain("previously 9 of 120. Checked no environment · agent");
+    expect(fixCheckLine(fixCheck, clock)).toContain("Also seen in 1 other setup, not checked.");
   });
 
   it("answers why runs are failing with the open group that hit the most runs", () => {

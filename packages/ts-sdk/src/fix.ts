@@ -62,6 +62,12 @@ export interface VerifyResult {
   failedAfter: number;
   lastFailedRunId: string | null;
   lastFailedAt: string | null;
+  /**
+   * The setup that was compared: environment, trace name and step (its tool, or its model when it has no tool). Empty
+   * text means the runs sent none. `others` counts setups with this error that were not checked. Missing when the
+   * error never happened before the fix.
+   */
+  cohort?: { environment: string; traceName: string; toolName: string; modelId: string; others: number };
 }
 
 /**
@@ -96,5 +102,9 @@ export function formatVerify(result: VerifyResult): string {
     too_early: "Too early to tell: fewer than 20 runs since.",
     no_baseline: "Nothing to compare: it did not fail this way before either.",
   }[result.status];
-  return [verdict, counts, result.lastFailedRunId ? `Last failed run: ${result.lastFailedRunId} (${result.lastFailedAt})` : ""].filter(Boolean).join("\n");
+  const cohort = result.cohort;
+  const setup = cohort
+    ? `Checked ${[cohort.environment || "no environment", cohort.traceName || "unnamed trace", cohort.toolName || cohort.modelId || "no tool or model"].join(" · ")}.${cohort.others > 0 ? ` Also seen in ${cohort.others} other ${cohort.others === 1 ? "setup" : "setups"}, not checked.` : ""}`
+    : "";
+  return [verdict, counts, setup, result.lastFailedRunId ? `Last failed run: ${result.lastFailedRunId} (${result.lastFailedAt})` : ""].filter(Boolean).join("\n");
 }

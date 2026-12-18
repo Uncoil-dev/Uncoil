@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { suggestGroupFix, type GroupFix } from "@/lib/error-group-fix";
 import type { FixCheck } from "@/lib/fix-check";
+import { fixCohortLabel } from "@/lib/fix-cohort";
 import { compactNumber, formatTime, parseTime, relativeTime } from "./format";
 
 export type ErrorGroup = {
@@ -63,12 +64,17 @@ const FIX_TONE: Record<FixCheck["status"], string> = {
   fixed: "text-[#5BE3A0]", better: "text-[#F4D44D]", still_failing: "text-[#FF8A8A]", too_early: "text-[#8B93A1]", no_baseline: "text-[#8B93A1]",
 };
 
-/** "Since resolved 2h ago: 0 of 140 runs failed this way, was 9 of 120", with a plain verdict first. */
 export function fixCheckLine(check: FixCheck, clock: number) {
-  const verdict = { fixed: "Fix worked", better: "Better", still_failing: "Still failing", too_early: "Too early to tell", no_baseline: "No earlier failures to compare" }[check.status];
-  return `${verdict} · since resolved ${relativeTime(check.since, clock)}: ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs failed this way, was ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}`;
+  const since = relativeTime(check.since, clock);
+  if (!check.runsBefore || check.status === "no_baseline") {
+    return check.failedAfter
+      ? `Error seen again since resolution ${since}. No comparable baseline.`
+      : "No comparable baseline. Check the workflow, environment and operation.";
+  }
+  const verdict = { fixed: "No recurrence observed", better: "Lower error rate", still_failing: "Still failing", too_early: "Too early to tell" }[check.status];
+  const cohort = fixCohortLabel(check);
+  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} comparable runs hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}${cohort ? `. ${cohort}` : ""}`;
 }
-
 function CopyMessage({ text }: { text: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   async function copy() {

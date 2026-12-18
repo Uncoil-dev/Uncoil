@@ -14,13 +14,14 @@ export type FeedbackState = {
   failedChecks: Record<string, string>;
   /** Boolean checks whose latest result passed, per run. A run in neither map has no recorded check result. */
   passedChecks: Record<string, string[]>;
-  /** False until the check results have arrived, so a missing result is not read as "unchecked". */
+  /** False only while an enabled query is waiting for results. */
   checksLoaded: boolean;
 };
 
 /** Reads the signed-in person's thumbs for the runs on the page and saves a tap at once, undoing it if saving fails. */
 export function useFeedback(projectId: string, runIds: string[], enabled: boolean): FeedbackState {
-  const saved = useQuery(api.evaluation.traceFeedback, enabled && runIds.length ? { projectId: projectId as Id<"projects">, traceIds: runIds } : "skip");
+  const querying = enabled && runIds.length > 0;
+  const saved = useQuery(api.evaluation.traceFeedback, querying ? { projectId: projectId as Id<"projects">, traceIds: runIds } : "skip");
   const save = useMutation(api.evaluation.setFeedback);
   const [pending, setPending] = useState<Record<string, boolean | null>>({});
   const [failed, setFailed] = useState<string | null>(null);
@@ -39,7 +40,7 @@ export function useFeedback(projectId: string, runIds: string[], enabled: boolea
       .finally(() => setPending((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== runId))));
   }, [projectId, save, value]);
 
-  return useMemo(() => ({ value, rate, failed, failedChecks: saved?.failedChecks ?? {}, passedChecks: saved?.passedChecks ?? {}, checksLoaded: saved !== undefined }), [value, rate, failed, saved]);
+  return useMemo(() => ({ value, rate, failed, failedChecks: saved?.failedChecks ?? {}, passedChecks: saved?.passedChecks ?? {}, checksLoaded: !querying || saved !== undefined }), [value, rate, failed, saved, querying]);
 }
 
 const Thumb = ({ down }: { down?: boolean }) => (

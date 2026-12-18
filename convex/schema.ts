@@ -51,6 +51,8 @@ export default defineSchema({
     usageWarnedMonth: v.optional(v.string()),
     // Month for which the owner was already emailed that new data is paused at the Free span limit.
     usagePausedMonth: v.optional(v.string()),
+    // Set by hand on Uncoil's own test projects: left out of admin totals and never given AI checks on Uncoil's model key.
+    isInternalTest: v.optional(v.boolean()),
     usageReachedMonth: v.optional(v.string()),
     apiKeyLastUsedAt: v.optional(v.number()),
     // When the owner was sent the one setup reminder for a project that had received no trace.

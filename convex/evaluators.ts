@@ -315,7 +315,7 @@ async function takeTopupChecks(ctx: MutationCtx, projectId: Id<"projects">, coun
   return granted;
 }
 
-/** Takes up to `count` AI checks on Uncoil's key and returns how many it got: the plan's own checks first, then prepaid top-ups. Enterprise and unknown plans are not limited. */
+/** Takes up to `count` AI checks on Uncoil's key and returns how many it got: the plan's own checks first, then prepaid top-ups. Enterprise and unknown plans are not limited, except internal test projects, which get none. */
 async function takeAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count: number, kind: "judge" | "tests") {
   const granted = await grantAiChecks(ctx, projectId, count);
   if (granted > 0) await countDaily(ctx, projectId, kind, granted);
@@ -333,6 +333,7 @@ async function countDaily(ctx: MutationCtx, projectId: Id<"projects">, kind: "ju
 async function grantAiChecks(ctx: MutationCtx, projectId: Id<"projects">, count: number) {
   const now = Date.now();
   const project = await ctx.db.get(projectId);
+  if (project?.isInternalTest) return 0;
   const tier = project ? projectPlanTier(project, now) : undefined;
   const daily = aiCheckDailyLimit(tier);
   const monthly = aiCheckMonthlyLimit(tier, project?.aiCheckLevel);

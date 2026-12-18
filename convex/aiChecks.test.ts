@@ -51,3 +51,14 @@ test("a paid project's owner is emailed once at 80% of the month's AI checks and
   await owner.mutation(api.aiChecks.setAlerts, { projectId, alerts: false });
   expect((await owner.query(api.aiChecks.summary, { projectId })).alerts).toBe(false);
 });
+
+test("an internal test project never gets AI checks on Uncoil's key, even on the Enterprise plan", async () => {
+  const t = convexTest(schema, modules);
+  const [normal, internal] = await t.run(async (ctx) => [
+    await ctx.db.insert("projects", { name: "Enterprise", clerkOrgId: "org", clerkUserId: "owner", planTier: "enterprise" as const }),
+    await ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner", planTier: "enterprise" as const, isInternalTest: true }),
+  ]);
+  const owner = t.withIdentity({ subject: "owner", orgId: "org" });
+  expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: normal })).toBe(true);
+  expect(await owner.mutation(api.evaluators.useAiCheck, { projectId: internal })).toBe(false);
+});

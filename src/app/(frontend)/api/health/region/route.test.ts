@@ -3,8 +3,9 @@ import { register } from "node:module";
 import test, { beforeEach, mock } from "node:test";
 
 // The route runs unchanged with the real region lookup. Only the three dependencies (Convex over
-// fetch, Tinybird, Redis) are stubbed.
+// fetch, Tinybird, Redis) and the scheduled job stamps are stubbed.
 const stubs: Record<string, string> = {
+  "@/lib/job-health": `export const readJobHealth = async () => globalThis.__health.jobs ?? { ok: true, stalled: [], lastRunAgeS: {} };`,
   "@/lib/redis-cache": `export const checkRedisHealth = async () => { if (globalThis.__health.redisHangs) await new Promise(() => {}); if (globalThis.__health.redis) throw globalThis.__health.redis; };`,
   "@/lib/tinybird": `export const checkTinybirdHealth = async () => { if (globalThis.__health.tinybird) throw globalThis.__health.tinybird; };`,
 };
@@ -18,14 +19,15 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-type State = { redisHangs?: boolean; redis?: Error; tinybird?: Error; convex: { status: number; body: unknown } | Error };
+type Jobs = { ok: boolean; stalled: string[]; lastRunAgeS: Record<string, number | null> };
+type State = { jobs?: Jobs; redisHangs?: boolean; redis?: Error; tinybird?: Error; convex: { status: number; body: unknown } | Error };
 const g = globalThis as unknown as { __health: State };
 const { GET } = await import("./route.ts");
 
 const originalFetch = globalThis.fetch;
 const originalEnv = { ...process.env };
 
-type Body = { ok: boolean; region: string; dependencies: Record<string, { ok: boolean; latencyMs?: number }> };
+type Body = { ok: boolean; region: string; dependencies: Record<string, { ok: boolean; latencyMs?: number; mode?: string; stalled?: string[] | null }> };
 const call = async () => {
   const response = await GET();
   return { response, body: (await response.json()) as Body };
@@ -103,4 +105,24 @@ test("a dependency that never settles is reported failed instead of hanging the 
   } finally {
     mock.timers.reset();
   }
+});
+
+test("a stalled scheduled job fails the background jobs check but leaves the region up", async () => {
+  g.__health.jobs = { ok: false, stalled: ["crash-digest"], lastRunAgeS: { "crash-digest": null } };
+  const { response, body } = await call();
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.dependencies.inngest.ok, false);
+  assert.equal(body.dependencies.inngest.mode, "live");
+  assert.deepEqual(body.dependencies.inngest.stalled, ["crash-digest"]);
+});
+
+test("background jobs count as not ok when Redis is down or the queue key is missing", async () => {
+  g.__health.redis = new Error("down");
+  assert.equal((await call()).body.dependencies.inngest.ok, false);
+  g.__health = { convex: { status: 200, body: { ok: true, region: "eu" } } };
+  delete process.env.INNGEST_EVENT_KEY;
+  const { response, body } = await call();
+  assert.equal(body.dependencies.inngest.ok, false);
+  assert.equal(response.status, 503);
 });

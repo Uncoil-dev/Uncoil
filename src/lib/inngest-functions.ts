@@ -6,6 +6,7 @@ import { getProjectLlm } from "@/lib/project-llm";
 
 const noConnectionCache = new Map<string, number>();
 import { inngest } from "@/lib/inngest";
+import { recordJobRun } from "@/lib/job-health";
 import { noEvaluatorsCache } from "@/lib/ingest-cache";
 import { recordRunSummary, recordSessionSummary, storeSpanRow, type SpanEvent } from "@/lib/span-pipeline";
 import { runRetention } from "@/lib/retention-job";
@@ -166,6 +167,8 @@ export const dailyRetention = inngest.createFunction(
   async ({ step }) => {
     const secret = (process.env.UNCOIL_RETENTION_SECRET ?? process.env.TRACIFY_RETENTION_SECRET);
     if (!secret) return { skipped: true, reason: "UNCOIL_RETENTION_SECRET is not set" };
-    return step.run("purge", () => runRetention(secret));
+    const result = await step.run("purge", () => runRetention(secret));
+    await recordJobRun("daily-retention");
+    return result;
   },
 );

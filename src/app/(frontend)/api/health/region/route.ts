@@ -1,4 +1,5 @@
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
+import { readJobHealth } from "@/lib/job-health";
 import { checkRedisHealth } from "@/lib/redis-cache";
 import { checkTinybirdHealth } from "@/lib/tinybird";
 
@@ -41,6 +42,16 @@ export async function GET() {
   ]);
   const dependencies = Object.fromEntries(dependencyEntries) as Record<"convex" | "tinybird" | "redis", DependencyState>;
   const eventPipelineConfigured = Boolean(process.env.INNGEST_EVENT_KEY?.trim());
+  // Scheduled jobs record each finished run in Redis, so without Redis their state is unknown.
+  const jobs = dependencies.redis.ok ? await readJobHealth() : null;
+  const backgroundJobs = {
+    ok: eventPipelineConfigured && jobs?.ok === true,
+    mode: "live",
+    configured: eventPipelineConfigured,
+    stalled: jobs?.stalled ?? null,
+    lastRunAgeS: jobs?.lastRunAgeS ?? null,
+  };
+  // A stalled job is reported under `inngest` but does not mark the region down: the app and ingest still serve.
   const ok = Object.values(dependencies).every((dependency) => dependency.ok) && eventPipelineConfigured;
   return Response.json(
     {
@@ -50,7 +61,7 @@ export async function GET() {
       hostname: region.hostname,
       dependencies: {
         ...dependencies,
-        inngest: { ok: eventPipelineConfigured, mode: "configuration" },
+        inngest: backgroundJobs,
       },
       checkedAt: new Date().toISOString(),
     },

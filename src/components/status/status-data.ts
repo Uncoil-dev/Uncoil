@@ -3,7 +3,7 @@ export const PROBE_CHECKS = [
   { key: "convex", name: "App data", body: "The app database answers its own health call and reports the same region.", kind: "Live check" },
   { key: "tinybird", name: "Trace queries", body: "The telemetry store answers a query, so the dashboard can read runs and spans.", kind: "Live check" },
   { key: "redis", name: "Cache", body: "The cache between the telemetry store and the dashboard answers.", kind: "Live check" },
-  { key: "inngest", name: "Event pipeline", body: "The ingest queue is configured. This is a configuration check, not a live round trip.", kind: "Configuration only" },
+  { key: "inngest", name: "Background jobs", body: "Every scheduled job (alerts, labels, retention, error digest) finished a run within its window.", kind: "Live check" },
 ] as const;
 
 /** Time the route gives each live check before it counts as failed, and the browser's own limit. */

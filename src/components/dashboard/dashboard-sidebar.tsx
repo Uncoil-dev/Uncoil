@@ -318,7 +318,10 @@ export function DashboardSidebar({
     window.dispatchEvent(new Event("uncoil:open-command"));
   }
 
+  // Demo destinations generate their own reports. Keep them off the trace list request path.
+  const prefetch = demo && pathname === `${DEMO_BASE_PATH}/tracing` ? false : undefined;
   const ctx: RowContext = {
+    prefetch,
     expanded: showPanel,
     projectId: hasProject ? projectId : undefined,
     isLeafActive,
@@ -376,7 +379,7 @@ export function DashboardSidebar({
       <DashboardCommandMenu projectId={projectId} showTrigger={false} basePath={demo ? DEMO_BASE_PATH : isSynthetic ? "/playground" : undefined} />
 
       <div className="flex h-14 shrink-0 items-center px-3">
-        <Link href={projectDashboardHref} aria-label="Uncoil dashboard" onClick={close} className="block">
+        <Link prefetch={prefetch} href={projectDashboardHref} aria-label="Uncoil dashboard" onClick={close} className="block">
           {/* One logo for both states: the icon never moves, collapsing just clips the name away. Smooth-scaling copy of the official lockup (public/logos/uncoil); the original uses crisp edges, which breaks the dither when small. */}
           <span className={cn("block overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none", showPanel ? "w-[128px]" : "w-[34px]")}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -442,7 +445,7 @@ export function DashboardSidebar({
                     return (
                       <Link
                         key={recent.href}
-                        href={resolveHref(recent.href)}
+                        prefetch={prefetch} href={resolveHref(recent.href)}
                         onClick={close}
                         aria-current={active ? "page" : undefined}
                         title={recent.section}
@@ -528,6 +531,7 @@ const leafActive = "!bg-[#1c1c1c] font-semibold !text-white before:absolute befo
 const leafIdle = "!text-[#b4b4b4] hover:!bg-[#181818] hover:!text-white";
 
 type RowContext = {
+  prefetch?: false;
   expanded: boolean;
   projectId?: string;
   isLeafActive: (href: string) => boolean;
@@ -585,7 +589,7 @@ function SidebarRow({ row, ctx }: { row: NavRow; ctx: RowContext }) {
         <Icon className="size-[16px]" strokeWidth={1.7} />
       </a>
     ) : (
-      <Link href={ctx.resolveHref(row.href ?? "/dashboard")} title={row.title} aria-label={row.title} aria-current={active ? "page" : undefined} className={state} onClick={ctx.close}>
+      <Link prefetch={ctx.prefetch} href={ctx.resolveHref(row.href ?? "/dashboard")} title={row.title} aria-label={row.title} aria-current={active ? "page" : undefined} className={state} onClick={ctx.close}>
         <Icon className="size-[16px]" strokeWidth={1.7} />
       </Link>
     );
@@ -605,7 +609,7 @@ function SidebarRow({ row, ctx }: { row: NavRow; ctx: RowContext }) {
               const leafOn = ctx.isLeafActive(child.href);
               const link = (
                 <Link
-                  href={ctx.resolveHref(child.href)}
+                  prefetch={ctx.prefetch} href={ctx.resolveHref(child.href)}
                   aria-current={leafOn ? "page" : undefined}
                   onClick={ctx.close}
                   className={cn(leafClass, ctx.pin && "pr-9", leafOn ? leafActive : leafIdle)}
@@ -650,7 +654,7 @@ function SidebarRow({ row, ctx }: { row: NavRow; ctx: RowContext }) {
     );
   }
   const link = (
-    <Link href={ctx.resolveHref(row.href ?? "/dashboard")} aria-current={active ? "page" : undefined} className={cn(rowState, ctx.pin && "pr-9")} onClick={ctx.close}>
+    <Link prefetch={ctx.prefetch} href={ctx.resolveHref(row.href ?? "/dashboard")} aria-current={active ? "page" : undefined} className={cn(rowState, ctx.pin && "pr-9")} onClick={ctx.close}>
       {label}
     </Link>
   );

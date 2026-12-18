@@ -52,14 +52,14 @@ export function pathsRequest(params: URLSearchParams) {
 }
 
 /** The most common step paths through the runs matching the filters. Clicking one filters the list to its runs. */
-export function PathsPanel({ projectId, params, open, active, onToggle, onSelect }: {
-  projectId: string; params: URLSearchParams; open: boolean; active?: string;
+export function PathsPanel({ projectId, params, open, defer = false, active, onToggle, onSelect }: {
+  projectId: string; params: URLSearchParams; open: boolean; defer?: boolean; active?: string;
   onToggle: () => void; onSelect: (path: AgentPath) => void;
 }) {
   const request = pathsRequest(params);
   const [state, setState] = useState<{ key: string; data: AgentPaths | null; error: string | null } | null>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open || defer) return;
     let cancelled = false;
     fetch(`/api/projects/${encodeURIComponent(projectId)}/traces/paths?${request}`, { cache: "no-store" })
       .then(async (response) => {
@@ -69,7 +69,7 @@ export function PathsPanel({ projectId, params, open, active, onToggle, onSelect
       })
       .catch((error: unknown) => { if (!cancelled) setState({ key: request, data: null, error: error instanceof Error ? error.message : "Paths are unavailable right now." }); });
     return () => { cancelled = true; };
-  }, [open, projectId, request]);
+  }, [open, defer, projectId, request]);
   const data = state?.data;
   const loading = open && state?.key !== request;
 
